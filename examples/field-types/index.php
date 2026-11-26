@@ -7,7 +7,7 @@ $path=parse_url($_SERVER['REQUEST_URI']??'/',PHP_URL_PATH);
 $styles=['vitrine.css'];
 $scripts=[
     'vitrine-theme.js','vitrine-grid-scope.js','workspace-paths.js','vitrine-notifications.js',
-    'vitrine.js','vitrine-display.js','vitrine-select.js','vitrine-slot.js','vitrine-editor.js',
+    'vitrine.js','vitrine-display.js','vitrine-select.js','vitrine-statuses.js','vitrine-slot.js','vitrine-editor.js',
     'vitrine-rows.js','vitrine-catalog-search.js','vitrine-table-export.js',
 ];
 $asset=substr($path,strlen('/assets/'));
@@ -26,6 +26,8 @@ header("Content-Security-Policy: default-src 'self'; font-src 'self' data:; img-
 require $app.'/src/bootstrap.php';
 require $app.'/src/WorkspaceFleetPhones.php';
 require $app.'/src/WorkspaceFleetDetails.php';
+require $app.'/src/VitrineClipboard.php';
+require $app.'/src/WorkspaceCatalogs.php';
 
 function preview_error(string $message): never {
     json_response(['error'=>['message'=>$message]],422);
@@ -34,6 +36,14 @@ function preview_error(string $message): never {
 function preview_value(string $type, string $input, bool $paste): string {
     if ($input==='') return '';
     if ($type==='phone') return workspace_phone_display(workspace_phone_storage($input));
+    if ($type==='slot') {
+        $slot=vitrine_slot_input($input);
+        if ($slot===null) throw new ApiError('slot_format','Введите два часа и дату: ЧЧЧЧДДММГГ.');
+        if (!vitrine_slot_date_in_window($slot)) {
+            throw new ApiError('slot_date_out_of_range','Укажите дату слота от сегодняшней до 30 календарных дней вперёд включительно.');
+        }
+        return $slot;
+    }
     if (preg_match('/^[0-9]{6}$/D',$input)) {
         $input=substr($input,0,2).'.'.substr($input,2,2).'.'.substr($input,4);
     } elseif ($paste || !preg_match('/^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$/D',$input)) {
@@ -48,9 +58,26 @@ function preview_value(string $type, string $input, bool $paste): string {
     return "$day.$month.".substr($year,-2);
 }
 
+$palette=workspace_palette();
+$fillByName=array_column($palette,'fill','name');
+$statuses=[];
+foreach (['в пути'=>'Красный','выгружают'=>'Оранжевый','на терминале'=>'Фиолетовый',
+    'ожидает сдачу'=>'Бирюзовый','сдан'=>'Зелёный'] as $name=>$color) {
+    $statuses[]=['id'=>count($statuses)+1,'name'=>$name,'color'=>$fillByName[$color]];
+}
+$statusByName=array_column($statuses,null,'name');
+$slotDate=(new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->modify('+7 days')->format('d.m.y');
 $examples=[
-    1=>['type'=>'date','label'=>'Дата','value'=>'26.11.26'],
-    2=>['type'=>'phone','label'=>'Телефон','value'=>'+7 (916) 000 00 00'],
+    1=>['type'=>'date','label'=>'Дата','value'=>'26.11.26',
+        'rule'=>'Ввод ДДММГГ. Показ ДД.ММ.ГГ. Для рейса от −10 до +60 дней.'],
+    2=>['type'=>'phone','label'=>'Телефон','value'=>'+7 (916) 000 00 00',
+        'rule'=>'Набор цифрами. Вставка с плюсом и разделителями. Показ с кодом страны.'],
+    3=>['type'=>'status','label'=>'Статус','value'=>'в пути',
+        'rule'=>'Один пункт из справочника. Образец в списке и заливка ячейки берутся из активного пресета.'],
+    4=>['type'=>'slot','label'=>'Слот','value'=>'с 08 до 12 - '.$slotDate,
+        'rule'=>'Десять цифр ЧЧЧЧДДММГГ. Часы 00–23. Дата с сегодня до +30 дней по Москве.'],
+    5=>['type'=>'slot','label'=>'Запрос слота','value'=>'Слот?',
+        'rule'=>'«Запросить слот» сохраняет «Слот?» с красной заливкой. Набор интервала снимает флажок.'],
 ];
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if ($method==='POST' && $path==='/api/workspace/preferences') {
@@ -61,12 +88,20 @@ if ($method==='POST' && in_array($path,['/api/vitrine/cell','/api/vitrine/paste-
     $column=$request['column']??null;
     $input=$request['value']??null;
     $row=$request['row']??null;
-    if (!is_int($row) || !isset($examples[$row]) || $column!=='F' || !is_string($input) || strlen($input)>128) {
+    if (!is_int($row) || !isset($examples[$row]) || $column!=='A' || !is_string($input) || strlen($input)>128) {
         preview_error('Проверьте значение ячейки.');
     }
     $sample=$examples[$row];
+    $status=null;
     try {
-        $shown=($request['reset']??false)===true ? $sample['value'] : preview_value($sample['type'],$input,isset($request['paste']));
+        $value=($request['reset']??false)===true ? $sample['value'] : $input;
+        if ($sample['type']==='status') {
+            $status=$statusByName[vitrine_clipboard_status_key($value)]??null;
+            if (trim($value)!=='' && !$status) preview_error('Выберите статус из справочника.');
+            $shown=$status['name']??'';
+        } else {
+            $shown=($request['reset']??false)===true ? $value : preview_value($sample['type'],$value,isset($request['paste']));
+        }
     } catch (ApiError $error) {
         preview_error($error->publicMessage);
     }
@@ -74,6 +109,7 @@ if ($method==='POST' && in_array($path,['/api/vitrine/cell','/api/vitrine/paste-
     json_response([
         'value'=>$shown,'original'=>$sample['value'],'baseHash'=>'preview',
         'revision'=>(int)($request['revision']??0)+1,'edited'=>$shown!==$sample['value'],
+        'statusColor'=>$status['color']??null,'statusId'=>$status['id']??null,
     ]);
 }
 if ($method!=='GET' || $path!=='/') {
@@ -85,7 +121,8 @@ $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUO
 $columnClass=static fn(array $column): string=>$column['letter']==='G' ? ' vitrine-time-column' : '';
 $columns=json_decode(file_get_contents(__DIR__.'/columns.json'),true,flags:JSON_THROW_ON_ERROR);
 foreach ($columns as &$column) {
-    if ($column['letter']==='F') $column['label']='Пример';
+    if ($column['letter']==='A') $column['label']='Пример';
+    if ($column['letter']==='B') $column['label']='Правила';
 }
 unset($column);
 $currentTable=['title'=>'Автовывоз','slug'=>'vyvoz'];
@@ -97,16 +134,23 @@ $gridWidth=$defaultGridWidth='full';
 $rows=[];
 for ($row=1;$row<=12;$row++) {
     $sample=$rowArchive ? null : ($examples[$row]??null);
+    $type=$sample['type']??null;
+    $compact=in_array($type,['date','phone'],true);
+    $status=$type==='status' ? $statusByName[$sample['value']] : null;
     $rows[]=[
-        'rowIndex'=>$row,'rowLabel'=>$sample['label']??$row,'values'=>$sample ? ['F'=>$sample['value']] : [],
-        'baseHash'=>'preview','singleLine'=>$sample ? ['F'=>true] : [],
-        'compactInputs'=>$sample ? ['F'=>$sample['type']] : [],
-        'draftTypes'=>$sample ? ['F'=>$sample['type']] : [],
-        'readOnly'=>array_fill_keys(array_diff(array_column($columns,'letter'),$sample ? ['F'] : []),
-            'В примере доступны для редактирования две заполненные ячейки.'),
+        'rowIndex'=>$row,'rowLabel'=>$sample['label']??$row,
+        'values'=>$sample ? ['A'=>$sample['value'],'B'=>$sample['rule']] : [],
+        'baseHash'=>'preview','singleLine'=>$compact ? ['A'=>true] : [],
+        'compactInputs'=>$compact ? ['A'=>$type] : [],
+        'draftTypes'=>$compact ? ['A'=>$type] : [],
+        'kinds'=>$sample ? ['A'=>$type] : [],
+        'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,
+        'readOnly'=>array_fill_keys(array_diff(array_column($columns,'letter'),$sample ? ['A'] : []),
+            'Для редактирования выберите ячейку с примером.'),
     ];
 }
-$preferences=['layoutOverrides'=>['pinned'=>['F']]];
+$preferences=['layoutOverrides'=>['pinned'=>['A'],'widths'=>['A'=>185,'B'=>640]]];
+if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'night','version'=>1];
 ?>
 <!doctype html>
 <html lang="ru">
@@ -116,6 +160,7 @@ $preferences=['layoutOverrides'=>['pinned'=>['F']]];
   <meta name="app-base-path" content="">
   <meta id="workspace-preferences" content="<?= $escape(json_encode($preferences)) ?>">
   <meta id="vitrine-row-manifest" content="<?= $escape(json_encode(array_column($rows,'rowIndex'))) ?>">
+  <meta id="vitrine-status-data" content="<?= $escape(json_encode(compact('statuses','palette'))) ?>">
   <title>Автовывоз — проверка форматов</title>
   <link rel="stylesheet" href="/assets/vitrine.css">
   <?php foreach ($scripts as $script): ?>
