@@ -22,7 +22,7 @@
     return value;
   }
 
-  function bindDigits(field, {maxDigits, placeholder, format, read}) {
+  function bindDigits(field, {maxDigits, placeholder, format, read, digitsOnlyPaste}) {
     field.inputMode = 'numeric';
     field.placeholder = placeholder;
 
@@ -54,9 +54,11 @@
       const position = digitOffset(field.selectionStart);
       setValue(digitsOnly(field.value).slice(0,maxDigits),position);
     });
+    if (digitsOnlyPaste) field.addEventListener('drop',event=>event.preventDefault());
     field.addEventListener('paste',event=>{
       event.preventDefault();
-      const value = read(event.clipboardData.getData('text/plain'));
+      const text=event.clipboardData.getData('text/plain');
+      const value=digitsOnlyPaste ? (/^[0-9]+$/.test(text) ? text : '') : read(text);
       if (!value) return;
       const start = digitOffset(field.selectionStart);
       const end = digitOffset(field.selectionEnd);
@@ -130,7 +132,7 @@
   }
 
   function mask(maxDigits,placeholder,format,read) {
-    return {format,read,bind:field=>bindDigits(field,{maxDigits,placeholder,format,read})};
+    return {format,read,bind:(field,{digitsOnlyPaste=false}={})=>bindDigits(field,{maxDigits,placeholder,format,read,digitsOnlyPaste})};
   }
   window.VitrineSlot = Object.freeze({
     ...mask(maxDigits,'с 00 до 12 - 25.10.26',format,read),requestLabel,isRequest
