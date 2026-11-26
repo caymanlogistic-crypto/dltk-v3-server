@@ -78,6 +78,13 @@
     return iso ? iso.slice(1).reverse().join('') : '';
   }
 
+  function readPhone(value) {
+    if (/^[0-9]{1,17}$/.test(value)) return value;
+    if (!/^\+[0-9() ]+$/.test(value)) return '';
+    const digits=digitsOnly(value);
+    return /^(?:\+7|\+375)/.test(value) ? digits : '00'+digits;
+  }
+
   function validDate(digits) {
     if (digits.length!==6) return false;
     const [day,month,year]=digits.match(/../g).map(Number);
@@ -140,6 +147,7 @@
   window.VitrineCompactInput = Object.freeze({
     date:{...mask(6,'25.10.26',digits=>digits.match(/.{1,2}/g)?.join('.') ?? '',readDate),
       valid:validDate,invalidMessage:'Введите действительную дату в формате ДДММГГ.'},
+    phone:mask(17,'79160000000',digits=>digits,readPhone),
     time:mask(4,'08:00',digits=>digits.length>2
       ? digits.slice(0,-2)+':'+digits.slice(-2) : digits,readTime),
     weight:mask(15000,'25 990',formatInteger,readInteger),

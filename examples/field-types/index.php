@@ -32,13 +32,10 @@ function preview_error(string $message): never {
 }
 
 function preview_value(string $type, string $input, bool $paste): string {
-    if ($type==='phone') $input=trim($input," \t");
     if ($input==='') return '';
     if ($type==='phone') {
-        $display=preg_match('/^[+0-9(). \x{00A0}\x{202F}\-–—]+$/uD',$input)
-            ? workspace_fleet_phone_number($input) : null;
-        return $display ?? throw new ApiError('phone_format',
-            'Введите один полный номер +7 или +375. Допустимы цифры, плюс, пробелы, скобки, точки и дефисы.');
+        return workspace_phone_digits_display($input) ?? throw new ApiError('phone_format',
+            'Введите телефон цифрами. Для международного номера укажите код страны перед номером, при необходимости начните с 00.');
     }
     if (preg_match('/^[0-9]{6}$/D',$input)) {
         $input=substr($input,0,2).'.'.substr($input,2,2).'.'.substr($input,4);
@@ -106,7 +103,7 @@ for ($row=1;$row<=12;$row++) {
     $rows[]=[
         'rowIndex'=>$row,'rowLabel'=>$sample['label']??$row,'values'=>$sample ? ['F'=>$sample['value']] : [],
         'baseHash'=>'preview','singleLine'=>$sample ? ['F'=>true] : [],
-        'compactInputs'=>($sample['type']??null)==='date' ? ['F'=>'date'] : [],
+        'compactInputs'=>$sample ? ['F'=>$sample['type']] : [],
         'draftTypes'=>$sample ? ['F'=>$sample['type']] : [],
         'readOnly'=>array_fill_keys(array_diff(array_column($columns,'letter'),$sample ? ['F'] : []),
             'В примере доступны для редактирования две заполненные ячейки.'),
