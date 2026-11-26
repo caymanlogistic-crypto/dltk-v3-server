@@ -525,6 +525,8 @@
     field.autocomplete = draftType === 'password' ? 'new-password' : 'off';
     if (draftType === 'password') field.type = 'password';
     if (draftType === 'email') field.inputMode = 'email';
+    if (draftType === 'date') field.inputMode = 'numeric';
+    if (draftType === 'phone') field.inputMode = 'tel';
     if (cell.hasAttribute('data-draft-allow-empty')) field.placeholder = 'Можно оставить пустым';
     field.maxLength = draftType === 'email' ? 254 : draftType === 'password' ? 72 : isSingleLine && catalog ? 160 : 20000;
     field.value = mask && firstCharacter !== null ? mask.format(firstCharacter) : firstCharacter ?? initialValue;
