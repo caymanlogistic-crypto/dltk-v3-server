@@ -50,11 +50,12 @@ function preview_value(string $type, string $input, bool $paste): string {
     if ($stored<$today->modify('-10 days')->format('Y-m-d') || $stored>$today->modify('+60 days')->format('Y-m-d')) {
         throw new ApiError('trip_date_range','Дата рейса может быть от 10 дней назад до 60 дней вперёд включительно.');
     }
-    return implode('.',array_reverse(explode('-',$stored)));
+    [$year,$month,$day]=explode('-',$stored);
+    return "$day.$month.".substr($year,-2);
 }
 
 $examples=[
-    1=>['type'=>'date','label'=>'Дата','value'=>'26.11.2026'],
+    1=>['type'=>'date','label'=>'Дата','value'=>'26.11.26'],
     2=>['type'=>'phone','label'=>'Телефон','value'=>'+7 (916) 000 00 00'],
 ];
 $method=$_SERVER['REQUEST_METHOD']??'GET';
