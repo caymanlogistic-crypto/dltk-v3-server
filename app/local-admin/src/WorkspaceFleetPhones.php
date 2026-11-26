@@ -40,6 +40,27 @@ function workspace_phone_paste_digits(string $value): ?string {
     return str_starts_with($value,'+') && !$knownCode ? '00'.$digits : $digits;
 }
 
+function workspace_phone_display(string $value): string {
+    $digits=workspace_phone_paste_digits($value);
+    return ($digits===null ? null : workspace_phone_digits_display($digits)) ?? $value;
+}
+
+function workspace_phone_storage(mixed $value, ?string $previous=null): string {
+    if (!is_string($value) || mb_strlen($value)>100) {
+        throw new ApiError('phone_format','Укажите один полный номер телефона с кодом страны.');
+    }
+    if ($previous!==null) {
+        $shown=workspace_phone_display($previous);
+        $singleLine=str_replace(["\r","\n"],'',$shown);
+        if ($value===$previous || $value===$singleLine || ($value!=='' && $value===trim($shown))) return $previous;
+    }
+    $digits=workspace_phone_paste_digits($value);
+    if ($digits==='') return '';
+    $shown=$digits===null ? null : workspace_phone_digits_display($digits);
+    if ($shown===null) throw new ApiError('phone_format','Укажите один полный номер телефона с кодом страны.');
+    return '+'.preg_replace('/[^0-9]/','',$shown);
+}
+
 function workspace_fleet_phone_list(string $value): ?array {
     $value=preg_replace('/\b(?:телефоны?\s+водителя|контактный\s+телефон|тел(?:ефон)?|моб(?:ильный)?|раб(?:очий)?|лич(?:ный)?|сот(?:овый)?|водитель|доп(?:олнительный)?\s+телефон)\b[.:\s№]*/iu',' ',trim($value));
     $parts=preg_split('/[,;\/\r\n]+|\s+(?=\+)/u',trim($value),-1,PREG_SPLIT_NO_EMPTY);

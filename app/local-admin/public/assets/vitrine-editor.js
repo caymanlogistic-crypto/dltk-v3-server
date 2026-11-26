@@ -401,12 +401,15 @@
       input.autocomplete = 'off';
       const date = ['P','O','L','M'].includes(column);
       input.maxLength = ({A:28,B:160,H:28,I:160,D:65,E:45,F:45,G:100,Q:100,J:50,N:400,K:80})[column] ?? 10;
-      if (['G','Q'].includes(column)) input.inputMode = 'tel';
+      const phone = peer.dataset.compactInput === 'phone';
       if (date) {
         input.inputMode = 'numeric';
         input.placeholder = 'ДД.ММ.ГГГГ';
       }
-      if (input !== field) input.value = initial[index];
+      if (input !== field) {
+        input.value=initial[index];
+        if (phone) window.VitrineCompactInput.phone.bind(input);
+      }
       const title = peer.dataset.label;
       const label = element('label','vitrine-editor-field-group');
       input.setAttribute('aria-label',title);
@@ -519,7 +522,7 @@
     if (mask) {
       const digits = mask.read(initialValue);
       replaceLegacyValue = !isSlot && initialValue !== '' && digits === '';
-      if (!replaceLegacyValue) initialValue = mask.format(digits);
+      if (!replaceLegacyValue && cell.dataset.compactInput !== 'phone') initialValue = mask.format(digits);
       const digitsOnlyPaste = cell.dataset.compactInput === 'date' && cell.dataset.draftType === 'date';
       mask.bind(field,{digitsOnlyPaste});
     }

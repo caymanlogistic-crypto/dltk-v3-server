@@ -27,6 +27,11 @@ function workspace_catalog_directory_model(): array {
     $columns = [];
     foreach ($labels as $letter=>$label) {
         $column=compact('letter','label');
+        $kind=$catalog['kind'];
+        if (($kind==='managers' && $letter==='E') ||
+            (in_array($kind,WORKSPACE_FLEET_KINDS,true) && in_array($letter,workspace_fleet_phone_columns($kind),true))) {
+            $column['compactInput']='phone';
+        }
         if ($catalog['kind']==='margin-rules') {
             $column['kind']=$column['compactInput']=workspace_margin_rule_inputs()[$letter];
         }
@@ -241,7 +246,7 @@ function workspace_catalog_directory_cell(bool $pasteCheck = false): never {
             }
         }
         if ($pasteCheck) {
-            workspace_fleet_values_validated($kind,$values);
+            workspace_fleet_values_validated($kind,$values,$oldValues);
             json_response(['accepted'=>true]);
         }
         $baseHash=workspace_catalog_directory_hash($id,$body['row']);
@@ -267,7 +272,7 @@ function workspace_catalog_directory_cell(bool $pasteCheck = false): never {
         $values[$column]=$body['value'];
         $baseHash=workspace_catalog_directory_hash($id,$body['row']);
         if ($pasteCheck) {
-            workspace_manager_validate($values);
+            workspace_manager_validate($values,$manager['phone']);
             json_response(['accepted'=>true]);
         }
         if (($body['baseHash']??null)!==$baseHash || !is_int($body['revision']??null)) workspace_directory_conflict();

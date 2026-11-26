@@ -113,7 +113,7 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
 function workspace_directory_excel_payload(array $schema,array $values,?array $old): array {
     ['id'=>$id,'kind'=>$kind]=$schema;
     $payload=['catalogId'=>$id];
-    if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) return [workspace_fleet_values_validated($kind,$values)['key'],$payload];
+    if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) return [workspace_fleet_values_validated($kind,$values,$old['values']??[])['key'],$payload];
     if (in_array($kind,['roles','employees'],true)) return workspace_access_excel_payload($kind,$values,$old);
     if ($kind==='margin-rules') {
         $date=workspace_margin_rule_date($values['A']);
@@ -131,7 +131,7 @@ function workspace_directory_excel_payload(array $schema,array $values,?array $o
         return [strtolower($code),$payload+['operatorCode'=>$code,'name'=>workspace_catalog_validate_name($values['B'])]];
     }
     if ($kind==='managers') {
-        $profile=workspace_manager_validate($values);
+        $profile=workspace_manager_validate($values,$old['detail']['phone']??null);
         $key=hash('sha256',implode("\n",array_map('vitrine_catalog_key',[$profile['surname'],$profile['name'],$profile['patronymic']])));
     } elseif ($kind==='unload-points') {
         $point=workspace_unload_validate_point($values,$old['detail']??null);
@@ -196,7 +196,12 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
             if (!$id) {
                 $lookup=$kind==='employees' ? $values['B'] : $values['A'];
                 if (in_array($kind,['managers','unload-points','margin-rules','edo-counterparties',...WORKSPACE_FLEET_KINDS],true)) {
-                    [$lookup]=workspace_directory_excel_payload($schema,$values,null);
+                    $lookupValues=$values;
+                    if ($kind==='managers') $lookupValues['E']='';
+                    if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) {
+                        $lookupValues=array_replace($lookupValues,array_fill_keys(workspace_fleet_phone_columns($kind),''));
+                    }
+                    [$lookup]=workspace_directory_excel_payload($schema,$lookupValues,null);
                 } else {
                     $lookup=vitrine_status_key($lookup);
                 }

@@ -170,6 +170,7 @@
     finally { busy=false;fields.forEach(field=>field.disabled=false); }
   }
   add.addEventListener('click',()=>edit(null,add));
+  window.VitrineCompactInput.phone.bind(createForm.elements.phone);
   function openProfile(employee,button) {
     profile=employee;
     returnFocus=button;

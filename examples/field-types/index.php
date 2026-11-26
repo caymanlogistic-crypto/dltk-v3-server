@@ -33,13 +33,7 @@ function preview_error(string $message): never {
 
 function preview_value(string $type, string $input, bool $paste): string {
     if ($input==='') return '';
-    if ($type==='phone') {
-        $digits=$paste ? workspace_phone_paste_digits($input) : $input;
-        if ($digits==='') return '';
-        $display=$digits===null ? null : workspace_phone_digits_display($digits);
-        return $display ?? throw new ApiError('phone_format',
-            'Укажите один полный номер. Введите цифры или вставьте номер с плюсом и разделителями.');
-    }
+    if ($type==='phone') return workspace_phone_display(workspace_phone_storage($input));
     if (preg_match('/^[0-9]{6}$/D',$input)) {
         $input=substr($input,0,2).'.'.substr($input,2,2).'.'.substr($input,4);
     } elseif ($paste || !preg_match('/^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$/D',$input)) {

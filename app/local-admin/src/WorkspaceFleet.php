@@ -22,12 +22,24 @@ function workspace_fleet_entries(string $kind,int $catalogId): array {
         ORDER BY e.name,e.id",[$catalogId])->fetchAll(),null,'id');
 }
 
-function workspace_fleet_values(string $kind,array $entry): array {
-    if ($kind==='fleet-drivers') return ['A'=>$entry['surname'],'B'=>$entry['given_name'],'C'=>$entry['patronymic'],'D'=>$entry['phone'],'E'=>$entry['additional_phone']];
-    return ['B'=>$entry['brand'],'A'=>$entry['name'],'C'=>$entry['vehicle_type'],
-        'I'=>$entry['trailer_brand']??'','H'=>$entry['trailer_plate']??'',
-        'D'=>$entry['surname']??'','E'=>$entry['given_name']??'','F'=>$entry['patronymic']??'',
-        'G'=>$entry['phone']??'','Q'=>$entry['additional_phone']??''];
+function workspace_fleet_phone_columns(string $kind): array {
+    return $kind==='fleet-drivers' ? ['D','E'] : ['G','Q'];
+}
+
+function workspace_fleet_display_values(string $kind,array $values): array {
+    foreach (workspace_fleet_phone_columns($kind) as $column) {
+        $values[$column]=workspace_phone_display($values[$column]??'');
+    }
+    return $values;
+}
+
+function workspace_fleet_values(string $kind,array $entry,bool $display=true): array {
+    $values=$kind==='fleet-drivers' ? ['A'=>$entry['surname'],'B'=>$entry['given_name'],'C'=>$entry['patronymic'],'D'=>$entry['phone'],'E'=>$entry['additional_phone']]
+        : ['B'=>$entry['brand'],'A'=>$entry['name'],'C'=>$entry['vehicle_type'],
+            'I'=>$entry['trailer_brand']??'','H'=>$entry['trailer_plate']??'',
+            'D'=>$entry['surname']??'','E'=>$entry['given_name']??'','F'=>$entry['patronymic']??'',
+            'G'=>$entry['phone']??'','Q'=>$entry['additional_phone']??''];
+    return $display ? workspace_fleet_display_values($kind,$values) : $values;
 }
 
 function workspace_fleet_driver_columns(): array {
@@ -48,13 +60,13 @@ function workspace_fleet_plate_key(string $value): string {
     ]);
 }
 
-function workspace_fleet_values_validated(string $kind,array $values): array {
+function workspace_fleet_values_validated(string $kind,array $values,array $previous=[]): array {
     if ($kind==='fleet-drivers') {
         $surname=workspace_unload_text($values['A']??'',65);
         $given=workspace_unload_text($values['B']??'',45);
         $patronymic=workspace_unload_text($values['C']??'',45);
-        $phone=workspace_fleet_phone_input(workspace_unload_text($values['D']??'',100));
-        $additionalPhone=workspace_fleet_phone_input(workspace_unload_text($values['E']??'',100));
+        $phone=workspace_phone_storage($values['D']??'',$previous['D']??null);
+        $additionalPhone=workspace_phone_storage($values['E']??'',$previous['E']??null);
         if ($surname==='' || $given==='') throw new ApiError('invalid_driver','Укажите фамилию и имя водителя.');
         foreach ([$surname,$given,$patronymic] as $part) {
             if ($part!=='' && !preg_match("/^\p{L}[\p{L}\p{M}'’ -]*$/uD",$part)) {
@@ -76,9 +88,9 @@ function workspace_fleet_values_validated(string $kind,array $values): array {
     $type=workspace_unload_text($values['C']??'',100);
     $driverValues=[];
     foreach (array_combine(['A','B','C','D','E'],array_keys(workspace_fleet_driver_columns())) as $target=>$column) {
-        $driverValues[$target]=trim($values[$column]??'');
+        $driverValues[$target]=$values[$column]??'';
     }
-    $driver=array_filter($driverValues,'strlen') ? workspace_fleet_values_validated('fleet-drivers',$driverValues) : null;
+    $driver=array_filter($driverValues,'strlen') ? workspace_fleet_values_validated('fleet-drivers',$driverValues,['D'=>$previous['G']??null,'E'=>$previous['Q']??null]) : null;
     return ['name'=>$plate,'key'=>$key,'profile'=>[$brand,$type],
         'driver'=>$driver,'trailer'=>$trailer,'values'=>['B'=>$brand,'A'=>$plate,'C'=>$type,'I'=>$trailer['brand'],'H'=>$trailer['plate']]+
             array_combine(array_keys(workspace_fleet_driver_columns()),array_values($driver['values']??$driverValues))];
@@ -94,7 +106,7 @@ function workspace_fleet_resolve_driver(?array $driver,?int $previous): ?array {
     if (!$entry) return workspace_fleet_write('fleet-drivers',$catalog,$driver['values']);
     if (!$entry['active']) throw new ApiError('inactive_driver','Водитель находится в архиве.');
     $id=(int)$entry['id'];
-    $known=workspace_fleet_values('fleet-drivers',$entry);
+    $known=workspace_fleet_values('fleet-drivers',$entry,false);
     $next=$known;
     foreach (['D','E'] as $column) {
         $value=$driver['values'][$column];
@@ -109,8 +121,8 @@ function workspace_fleet_write(string $kind,int $catalogId,array $values,?int $i
     workspace_require('catalog',(string)$catalogId,'edit');
     $old=$id ? (workspace_fleet_entries($kind,$catalogId)[$id]??null) : null;
     if ($id && (!$old || !$old['active'] || (int)$old['revision']!==$revision)) workspace_directory_conflict();
-    $next=workspace_fleet_values_validated($kind,$values);
-    $before=$old ? workspace_fleet_values($kind,$old) : null;
+    $before=$old ? workspace_fleet_values($kind,$old,false) : null;
+    $next=workspace_fleet_values_validated($kind,$values,$before??[]);
     if ($old && $before===$next['values']) return ['id'=>$id,'revision'=>$revision,'values'=>$before];
     try {
         if ($kind==='fleet-vehicles') {
@@ -174,6 +186,7 @@ function workspace_fleet_save(string $kind,int $catalogId,array $values,?int $id
             }
         }
         workspace_db()->commit();
+        $result['values']=workspace_fleet_display_values($kind,$result['values']);
         return $result;
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();
@@ -192,6 +205,7 @@ function workspace_fleet_assigned_driver(int $vehicle): ?array {
         WHERE v.entry_id=? AND d.active=TRUE',[$vehicle])->fetch();
     if (!$driver) return null;
     $phones=workspace_fleet_phone_pair($driver['phone'],$driver['additional_phone']);
+    $phones=array_map('workspace_phone_display',$phones);
     return ['id'=>$driver['id'],'name'=>$driver['name'],'phones'=>implode(', ',array_unique(array_filter($phones,'strlen')))];
 }
 
