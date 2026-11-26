@@ -520,8 +520,7 @@
       const digits = mask.read(initialValue);
       replaceLegacyValue = !isSlot && initialValue !== '' && digits === '';
       if (!replaceLegacyValue) initialValue = mask.format(digits);
-      const digitsOnlyPaste = cell.dataset.compactInput === 'phone'
-        || (cell.dataset.compactInput === 'date' && cell.dataset.draftType === 'date');
+      const digitsOnlyPaste = cell.dataset.compactInput === 'date' && cell.dataset.draftType === 'date';
       mask.bind(field,{digitsOnlyPaste});
     }
     field.autocomplete = draftType === 'password' ? 'new-password' : 'off';

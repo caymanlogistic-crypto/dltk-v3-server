@@ -79,10 +79,12 @@
   }
 
   function readPhone(value) {
-    if (/^[0-9]{1,17}$/.test(value)) return value;
-    if (!/^\+[0-9() ]+$/.test(value)) return '';
-    const digits=digitsOnly(value);
-    return /^(?:\+7|\+375)/.test(value) ? digits : '00'+digits;
+    const input=value.trim();
+    if (!/^\+?[0-9(). \u00a0\u2009\u202f\-–—]+$/.test(input)) return '';
+    const digits=digitsOnly(input);
+    if (!digits) return '';
+    const knownCode=/^(?:7[0-9]{10}|375[0-9]{9})$/.test(digits);
+    return input.startsWith('+') && !knownCode ? '00'+digits : digits;
   }
 
   function validDate(digits) {

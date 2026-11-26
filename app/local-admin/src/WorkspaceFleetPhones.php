@@ -30,6 +30,16 @@ function workspace_phone_digits_display(string $value): ?string {
     return '+'.$number;
 }
 
+function workspace_phone_paste_digits(string $value): ?string {
+    $value=preg_replace('/^[ \t\r\n\x{00A0}\x{2009}\x{202F}]+|[ \t\r\n\x{00A0}\x{2009}\x{202F}]+$/u','',$value);
+    if ($value==='') return '';
+    if ($value===null || !preg_match('/^\+?[0-9(). \x{00A0}\x{2009}\x{202F}\-–—]+$/uD',$value)) return null;
+    $digits=preg_replace('/[^0-9]/','',$value);
+    if ($digits==='') return null;
+    $knownCode=preg_match('/^(?:7[0-9]{10}|375[0-9]{9})$/D',$digits);
+    return str_starts_with($value,'+') && !$knownCode ? '00'.$digits : $digits;
+}
+
 function workspace_fleet_phone_list(string $value): ?array {
     $value=preg_replace('/\b(?:телефоны?\s+водителя|контактный\s+телефон|тел(?:ефон)?|моб(?:ильный)?|раб(?:очий)?|лич(?:ный)?|сот(?:овый)?|водитель|доп(?:олнительный)?\s+телефон)\b[.:\s№]*/iu',' ',trim($value));
     $parts=preg_split('/[,;\/\r\n]+|\s+(?=\+)/u',trim($value),-1,PREG_SPLIT_NO_EMPTY);

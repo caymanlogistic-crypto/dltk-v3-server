@@ -34,8 +34,11 @@ function preview_error(string $message): never {
 function preview_value(string $type, string $input, bool $paste): string {
     if ($input==='') return '';
     if ($type==='phone') {
-        return workspace_phone_digits_display($input) ?? throw new ApiError('phone_format',
-            'Введите телефон цифрами. Для международного номера укажите код страны перед номером, при необходимости начните с 00.');
+        $digits=$paste ? workspace_phone_paste_digits($input) : $input;
+        if ($digits==='') return '';
+        $display=$digits===null ? null : workspace_phone_digits_display($digits);
+        return $display ?? throw new ApiError('phone_format',
+            'Укажите один полный номер. Введите цифры или вставьте номер с плюсом и разделителями.');
     }
     if (preg_match('/^[0-9]{6}$/D',$input)) {
         $input=substr($input,0,2).'.'.substr($input,2,2).'.'.substr($input,4);
