@@ -7,13 +7,15 @@ $path=parse_url($_SERVER['REQUEST_URI']??'/',PHP_URL_PATH);
 $styles=['vitrine.css'];
 $scripts=[
     'vitrine-theme.js','vitrine-grid-scope.js','workspace-paths.js','vitrine-notifications.js',
-    'vitrine.js','vitrine-display.js','vitrine-select.js','vitrine-statuses.js','vitrine-slot.js','vitrine-editor.js',
+    'vitrine.js','vitrine-display.js','vitrine-select.js','vitrine-statuses.js','vitrine-slot.js',
+    'vitrine-dropoff.js','preview.js','vitrine-editor.js',
     'vitrine-rows.js','vitrine-catalog-search.js','vitrine-table-export.js',
 ];
+if (is_file(__DIR__.'/calendar.js')) $scripts[]='calendar.js';
 $asset=substr($path,strlen('/assets/'));
 if (str_starts_with($path,'/assets/') && in_array($asset,[...$styles,...$scripts],true)) {
     header('Content-Type: '.(in_array($asset,$styles,true) ? 'text/css' : 'text/javascript').'; charset=UTF-8');
-    readfile($app.'/public/assets/'.$asset);
+    readfile(in_array($asset,['preview.js','calendar.js'],true) ? __DIR__.'/'.$asset : $app.'/public/assets/'.$asset);
     return;
 }
 if ($path==='/favicon.ico') {
@@ -21,42 +23,15 @@ if ($path==='/favicon.ico') {
     return;
 }
 header('Cache-Control: no-store');
-header("Content-Security-Policy: default-src 'self'; font-src 'self' data:; img-src 'self' data:; base-uri 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; base-uri 'none'; form-action 'self'");
 
-require $app.'/src/bootstrap.php';
-require $app.'/src/WorkspaceFleetPhones.php';
-require $app.'/src/WorkspaceFleetDetails.php';
-require $app.'/src/VitrineClipboard.php';
-require $app.'/src/WorkspaceCatalogs.php';
-
-function preview_error(string $message): never {
-    json_response(['error'=>['message'=>$message]],422);
-}
-
-function preview_value(string $type, string $input, bool $paste): string {
-    if ($input==='') return '';
-    if ($type==='phone') return workspace_phone_display(workspace_phone_storage($input));
-    if ($type==='slot') {
-        $slot=vitrine_slot_input($input);
-        if ($slot===null) throw new ApiError('slot_format','Введите два часа и дату: ЧЧЧЧДДММГГ.');
-        if (!vitrine_slot_date_in_window($slot)) {
-            throw new ApiError('slot_date_out_of_range','Укажите дату слота от сегодняшней до 30 календарных дней вперёд включительно.');
-        }
-        return $slot;
-    }
-    if (preg_match('/^[0-9]{6}$/D',$input)) {
-        $input=substr($input,0,2).'.'.substr($input,2,2).'.'.substr($input,4);
-    } elseif ($paste || !preg_match('/^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$/D',$input)) {
-        throw new ApiError('date_format','Введите шесть цифр в формате ДДММГГ.');
-    }
-    $stored=workspace_fleet_document_date($input);
-    $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
-    if ($stored<$today->modify('-10 days')->format('Y-m-d') || $stored>$today->modify('+60 days')->format('Y-m-d')) {
-        throw new ApiError('trip_date_range','Дата рейса может быть от 10 дней назад до 60 дней вперёд включительно.');
-    }
-    [$year,$month,$day]=explode('-',$stored);
-    return "$day.$month.".substr($year,-2);
-}
+require_once $app.'/src/bootstrap.php';
+require_once $app.'/src/WorkspaceFleet.php';
+require_once $app.'/src/WorkspaceFleetDetails.php';
+require_once $app.'/src/WorkspaceTripMargin.php';
+require_once $app.'/src/WorkspaceEmployees.php';
+require_once $app.'/src/WorkspaceCatalogs.php';
+require_once __DIR__.'/validation.php';
 
 $palette=workspace_palette();
 $fillByName=array_column($palette,'fill','name');
@@ -65,52 +40,87 @@ foreach (['в пути'=>'Красный','выгружают'=>'Оранжев�
     'ожидает сдачу'=>'Бирюзовый','сдан'=>'Зелёный'] as $name=>$color) {
     $statuses[]=['id'=>count($statuses)+1,'name'=>$name,'color'=>$fillByName[$color]];
 }
-$statusByName=array_column($statuses,null,'name');
-$slotDate=(new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->modify('+7 days')->format('d.m.y');
-$examples=[
-    1=>['type'=>'date','label'=>'Дата','value'=>'26.11.26',
-        'rule'=>'Ввод ДДММГГ. Показ ДД.ММ.ГГ. Для рейса от −10 до +60 дней.'],
-    2=>['type'=>'phone','label'=>'Телефон','value'=>'+7 (916) 000 00 00',
-        'rule'=>'Набор цифрами. Вставка с плюсом и разделителями. Показ с кодом страны.'],
-    3=>['type'=>'status','label'=>'Статус','value'=>'в пути',
-        'rule'=>'Один пункт из справочника. Образец в списке и заливка ячейки берутся из активного пресета.'],
-    4=>['type'=>'slot','label'=>'Слот','value'=>'с 08 до 12 - '.$slotDate,
-        'rule'=>'Десять цифр ЧЧЧЧДДММГГ. Часы 00–23. Дата с сегодня до +30 дней по Москве.'],
-    5=>['type'=>'slot','label'=>'Запрос слота','value'=>'Слот?',
-        'rule'=>'«Запросить слот» сохраняет «Слот?» с красной заливкой. Набор интервала снимает флажок.'],
+$statusByName=[];
+foreach ($statuses as $status) $statusByName[vitrine_clipboard_status_key($status['name'])]=$status;
+$orderStatuses=[
+    'work'=>['label'=>'В работу','color'=>$fillByName['Бирюзовый']],
+    'preliminary'=>['label'=>'Предварительный заказ','color'=>$fillByName['Оранжевый']],
 ];
+$dropoffProfiles=[
+    'площадка а'=>['B'=>'Учебная ул., 10','D'=>'Въезд со двора.'],
+    'площадка б'=>['B'=>'Учебная ул., 12','D'=>'Регистрация на въезде.'],
+];
+date_default_timezone_set('Europe/Moscow');
+$today=new DateTimeImmutable('today');
+$examples=include __DIR__.'/cases.php';
+$examples=array_combine(range(1,count($examples)),$examples);
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if ($method==='POST' && $path==='/api/workspace/preferences') {
     json_response(['saved'=>true]);
 }
 if ($method==='POST' && in_array($path,['/api/vitrine/cell','/api/vitrine/paste-check'],true)) {
-    $request=json_decode(file_get_contents('php://input',false,null,0,4096),true);
+    $body=file_get_contents('php://input',false,null,0,150000);
+    $request=json_decode($body?:'',true);
     $column=$request['column']??null;
     $input=$request['value']??null;
     $row=$request['row']??null;
-    if (!is_int($row) || !isset($examples[$row]) || $column!=='A' || !is_string($input) || strlen($input)>128) {
+    if (!is_int($row) || !isset($examples[$row]) || $column!=='A' || !is_string($input) || mb_strlen($input)>20000) {
         preview_error('Проверьте значение ячейки.');
     }
     $sample=$examples[$row];
+    if (!empty($sample['readOnly'])) preview_error('Это значение доступно только для просмотра.');
+    if (isset($sample['dropoff'],$request['paste'])) {
+        preview_error('Откройте поле «Сдача» и выберите точку из справочника.','invalid_dropoff');
+    }
+    $source=$request['paste']['source']??null;
+    if ($source!==null) {
+        $sourceRow=$source['row']??null;
+        if (!is_int($sourceRow) || !isset($examples[$sourceRow]) || ($source['column']??null)!=='A') {
+            preview_error('Скопируйте значение примера заново.','clipboard_source_missing');
+        }
+        if (preview_clipboard_type($examples[$sourceRow])!==preview_clipboard_type($sample)) {
+            preview_error('Форматы ячеек не совпадают. Вставка отменена.','clipboard_type_mismatch');
+        }
+    }
     $status=null;
+    $extra=[];
     try {
-        $value=($request['reset']??false)===true ? $sample['value'] : $input;
-        if ($sample['type']==='status') {
+        $reset=($request['reset']??false)===true;
+        $value=$reset ? $sample['value'] : $input;
+        $type=$sample['type'];
+        if ($type==='status') {
             $status=$statusByName[vitrine_clipboard_status_key($value)]??null;
             if (trim($value)!=='' && !$status) preview_error('Выберите статус из справочника.');
             $shown=$status['name']??'';
+        } elseif ($type==='choice') {
+            $choice=preview_choice($sample['choices'],$value,($sample['required']??false)===true);
+            $shown=$choice['value'];
+            $extra['catalogFill']=$choice['color']??null;
+            if (array_key_exists('initialOrderStatus',$sample)) {
+                $orderCode=$request['orderStatus']??$sample['initialOrderStatus'];
+                if (!is_string($orderCode) || ($orderCode!=='' && !isset($orderStatuses[$orderCode]))) {
+                    preview_error('Выберите статус заказа из списка.');
+                }
+                $extra['orderStatus']=$shown==='' ? '' : $orderCode;
+                $extra['catalogFill']=null;
+                $extra['orderFill']=$orderStatuses[$extra['orderStatus']]['color']??'';
+            }
+            if (isset($sample['dropoff'])) {
+                $extra['referenceId']=$shown==='' ? 0 : 1;
+                $extra['dropoffDetails']=$shown==='' ? [] : workspace_dropoff_flight_details($request['dropoffDetails']??$sample['dropoff']);
+            }
         } else {
-            $shown=($request['reset']??false)===true ? $value : preview_value($sample['type'],$value,isset($request['paste']));
+            $shown=$reset ? $value : preview_value($sample,$value,isset($request['paste']),$today);
         }
     } catch (ApiError $error) {
-        preview_error($error->publicMessage);
+        preview_error($error->publicMessage,$error->publicCode);
     }
     if ($path==='/api/vitrine/paste-check') json_response(['accepted'=>true]);
     json_response([
         'value'=>$shown,'original'=>$sample['value'],'baseHash'=>'preview',
         'revision'=>(int)($request['revision']??0)+1,'edited'=>$shown!==$sample['value'],
         'statusColor'=>$status['color']??null,'statusId'=>$status['id']??null,
-    ]);
+    ]+$extra);
 }
 if ($method!=='GET' || $path!=='/') {
     http_response_code(404);
@@ -123,6 +133,7 @@ $columns=json_decode(file_get_contents(__DIR__.'/columns.json'),true,flags:JSON_
 foreach ($columns as &$column) {
     if ($column['letter']==='A') $column['label']='Пример';
     if ($column['letter']==='B') $column['label']='Правила';
+    if ($column['letter']==='C') $column['label']='Оценка';
 }
 unset($column);
 $currentTable=['title'=>'Автовывоз','slug'=>'vyvoz'];
@@ -131,25 +142,62 @@ $directory=$catalogGrid=$tripDraft=null;
 $isAvtovyvoz=$showDraftRows=false;
 $rowArchive=($_GET['archive']??null)==='1';
 $gridWidth=$defaultGridWidth='full';
-$rows=[];
-for ($row=1;$row<=12;$row++) {
-    $sample=$rowArchive ? null : ($examples[$row]??null);
-    $type=$sample['type']??null;
-    $compact=in_array($type,['date','phone'],true);
-    $status=$type==='status' ? $statusByName[$sample['value']] : null;
-    $rows[]=[
-        'rowIndex'=>$row,'rowLabel'=>$sample['label']??$row,
-        'values'=>$sample ? ['A'=>$sample['value'],'B'=>$sample['rule']] : [],
-        'baseHash'=>'preview','singleLine'=>$compact ? ['A'=>true] : [],
-        'compactInputs'=>$compact ? ['A'=>$type] : [],
-        'draftTypes'=>$compact ? ['A'=>$type] : [],
-        'kinds'=>$sample ? ['A'=>$type] : [],
+$rows=$sharedChoices=$initialOrderStatuses=$calendars=$compactEditors=$derived=[];
+$ratings=require __DIR__.'/ratings.php';
+foreach ($examples as $row=>$sample) {
+    $type=$sample['type'];
+    $calendar=preview_calendar($sample,$today);
+    if ($calendar!==null) $calendars[$row]=$calendar;
+    $score=$ratings[$sample['label']]??null;
+    $rating=$score===null ? '—' : rtrim(rtrim(number_format($score,1,',',''),'0'),',');
+    $mask=match ($type) {
+        'rule-date','dropoff-date'=>'date',
+        'expense','minimum'=>'money',
+        'phone','date','time','weight','distance','money','cargo-value','cargo-places','percent'=>$type,
+        default=>null,
+    };
+    $status=$type==='status' ? $statusByName[vitrine_clipboard_status_key($sample['value'])] : null;
+    $choices=$sample['choices']??[];
+    if (!empty($sample['search'])) {
+        $choices=array_map(static fn($choice): array=>(is_array($choice) ? $choice : ['value'=>$choice])+['previewSearch'=>true],$choices);
+    }
+    $shared=$sample['shared']??null;
+    if ($shared!==null) $sharedChoices[$shared]=$choices;
+    $chosen=$type==='choice' ? preview_choice($choices,$sample['value'],false) : [];
+    $fill=$chosen['color']??'';
+    if (array_key_exists('initialOrderStatus',$sample)) {
+        $code=$sample['initialOrderStatus'];
+        $initialOrderStatuses[$row]=$code;
+        $fill=$orderStatuses[$code]['color']??'';
+    }
+    $readOnly=$sample['readOnly']??false;
+    if (isset($sample['derived'])) $derived[$row]=$sample['derived'];
+    if (!empty($sample['compactEditor']) || array_key_exists('initialOrderStatus',$sample)) $compactEditors[]=$row;
+    $rule=$sample['rule'].($calendar!==null ? ' Календарь: Alt+↓.' : '');
+    $singleLine=!$readOnly && !in_array($type,['choice','status','slot','text'],true);
+    $model=[
+        'rowIndex'=>$row,'rowLabel'=>$sample['label'],'values'=>['A'=>$sample['value'],'B'=>$rule,'C'=>$rating],
+        'baseHash'=>'preview','singleLine'=>$singleLine ? ['A'=>true] : [],
+        'compactInputs'=>$mask ? ['A'=>$mask] : [],
+        'draftTypes'=>in_array($type,['date','phone','email'],true) ? ['A'=>$type] : [],
+        'kinds'=>['A'=>$type==='choice' || $type==='expense' || $type==='minimum' ? ($mask??'text') : $type],
         'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,
-        'readOnly'=>array_fill_keys(array_diff(array_column($columns,'letter'),$sample ? ['A'] : []),
-            'Для редактирования выберите ячейку с примером.'),
+        'choices'=>$choices ? ['A'=>$choices] : [],
+        'requiredChoices'=>!empty($sample['required']) ? ['A'=>true] : [],
+        'sharedChoices'=>$shared!==null ? ['A'=>$shared] : [],
+        'catalogFills'=>$fill!=='' ? ['A'=>$fill] : [],
+        'readOnly'=>array_fill_keys(array_diff(array_column($columns,'letter'),$readOnly ? [] : ['A']),
+            'Это значение доступно только для просмотра.'),
     ];
+    if (isset($sample['dropoff'])) {
+        $model['dropoffDetails']=$sample['dropoff'];
+        $model['catalogBindings']=['A'=>1];
+        $model['references']=['A'=>['id'=>1]];
+    }
+    $rows[]=$model;
 }
-$preferences=['layoutOverrides'=>['pinned'=>['A'],'widths'=>['A'=>185,'B'=>640]]];
+if ($rowArchive) $rows=[];
+$preferences=['layoutOverrides'=>['pinned'=>[],'widths'=>['A'=>260,'B'=>770,'C'=>110]]];
 if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'night','version'=>1];
 ?>
 <!doctype html>
@@ -161,6 +209,12 @@ if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'nigh
   <meta id="workspace-preferences" content="<?= $escape(json_encode($preferences)) ?>">
   <meta id="vitrine-row-manifest" content="<?= $escape(json_encode(array_column($rows,'rowIndex'))) ?>">
   <meta id="vitrine-status-data" content="<?= $escape(json_encode(compact('statuses','palette'))) ?>">
+  <meta id="vitrine-order-statuses" content="<?= $escape(json_encode($orderStatuses)) ?>">
+  <meta id="vitrine-preview-order-statuses" content="<?= $escape(json_encode($initialOrderStatuses)) ?>">
+  <meta id="vitrine-shared-options" content="<?= $escape(json_encode($sharedChoices)) ?>">
+  <meta id="vitrine-dropoff-options" content="<?= $escape(json_encode($dropoffProfiles)) ?>">
+  <meta id="vitrine-preview-calendars" content="<?= $escape(json_encode($calendars)) ?>">
+  <meta id="vitrine-preview-presentation" content="<?= $escape(json_encode(compact('compactEditors','derived'))) ?>">
   <title>Автовывоз — проверка форматов</title>
   <link rel="stylesheet" href="/assets/vitrine.css">
   <?php foreach ($scripts as $script): ?>
