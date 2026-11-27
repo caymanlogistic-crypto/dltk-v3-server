@@ -108,6 +108,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($clientCatalog || $directory === 'entries'): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-client-catalog.js')) ?>"></script>
   <?php elseif ($directory === 'employees'): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=5')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-employees.js')) ?>"></script>
   <?php endif; ?>
 </head>

@@ -119,7 +119,11 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
         }
         if ($kind==='fleet-vehicles') unset($values['C']);
         if ($roleFilter!=='' && $values[$roleFilter]!=='Да') continue;
-        if ($search !== '' && mb_stripos(implode(' ',$values),$search) === false) continue;
+        if ($search !== '' && mb_stripos(implode(' ',$values),$search) === false) {
+            $plateQuery=$kind==='fleet-vehicles' ? workspace_fleet_plate_key($search) : '';
+            if ($plateQuery==='' || (!str_contains(workspace_fleet_plate_key($values['A']),$plateQuery)
+                && !str_contains(workspace_fleet_plate_key($values['H']),$plateQuery))) continue;
+        }
         $rowIds[] = $entryId;
         if ($requested === null ? count($rows)>=100 : !isset($requested[$entryId])) continue;
         $row = ['rowIndex'=>$entryId,'rowLabel'=>count($rowIds),'values'=>$values,'rowActions'=>$canEdit,
@@ -234,8 +238,8 @@ function workspace_catalog_directory_cell(bool $pasteCheck = false): never {
         }
         $values=array_replace($oldValues,$changes);
         if ($isFleet && isset($changes['H']) && $values['I']===$oldValues['I']
-            && workspace_fleet_trailer_key($values['H'])!==workspace_fleet_trailer_key($oldValues['H'])) {
-            $key=workspace_fleet_trailer_key($values['H']);
+            && workspace_fleet_trailer_profile_key($values['H'])!==workspace_fleet_trailer_profile_key($oldValues['H'])) {
+            $key=workspace_fleet_trailer_profile_key($values['H']);
             $values['I']=$key ? (string)wquery('SELECT brand FROM fleet_trailer_profiles WHERE plate_key=?',[$key])->fetchColumn() : '';
         }
         if ($isFleet && array_intersect_key($changes,array_flip(['D','E','F']))) {
@@ -246,8 +250,13 @@ function workspace_catalog_directory_cell(bool $pasteCheck = false): never {
             }
         }
         if ($pasteCheck) {
-            workspace_fleet_values_validated($kind,$values,$oldValues);
-            json_response(['accepted'=>true]);
+            $validated=workspace_fleet_values_validated($kind,$values,$oldValues);
+            $response=['accepted'=>true];
+            if ($isFleet && in_array($column,['A','H'],true)) {
+                $plate=$validated['values'][$column];
+                $response['editorValue']=workspace_fleet_plate_format($plate,$column==='H')??$plate;
+            }
+            json_response($response);
         }
         $baseHash=workspace_catalog_directory_hash($id,$body['row']);
         if (($body['baseHash']??null)!==$baseHash || !is_int($body['revision']??null)) workspace_directory_conflict();

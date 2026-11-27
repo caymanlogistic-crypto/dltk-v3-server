@@ -69,7 +69,13 @@ $searchLabel = $directory === 'clients' ? 'Поиск по клиенту или
     <div class="modal-body">
       <label class="field"><span class="field-label">ФИО</span><input class="field-input" name="name" maxlength="160" required autofocus></label>
       <label class="field"><span class="field-label">Логин</span><input class="field-input" name="login" maxlength="60" required autocomplete="off"></label>
-      <label class="field"><span class="field-label" id="employee-password-label">Пароль</span><input class="field-input" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72"></label>
+      <div class="field">
+        <label class="field-label" id="employee-password-label" for="employee-password">Пароль</label>
+        <div class="auth-password">
+          <input class="field-input" id="employee-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72">
+          <?php $passwordEyeField='employee-password'; require __DIR__.'/password-eye.php'; ?>
+        </div>
+      </div>
       <label class="field"><span class="field-label">Email</span><input class="field-input" name="email" type="email" maxlength="254" autocomplete="off"></label>
       <div class="field"><span class="field-label" id="employee-role-label">Роль</span><div data-employee-role></div></div>
       <label class="checkbox-item"><input type="checkbox" name="active"> Учётная запись активна</label>
@@ -78,6 +84,9 @@ $searchLabel = $directory === 'clients' ? 'Поиск по клиенту или
     <footer class="modal-foot"><button class="btn btn-primary" type="submit">Сохранить</button><button class="btn btn-secondary" type="button" data-close>Отмена</button></footer>
   </form>
 </dialog>
+<template id="vitrine-password-eye">
+  <?php $passwordEyeField='vitrine-editor-field'; require __DIR__.'/password-eye.php'; ?>
+</template>
 <?php endif; ?>
 
 <?php if ($directory === 'entries' && !empty($catalogGrid['hasDetails'])): ?>

@@ -46,15 +46,14 @@ function preview_passport(string $value): string {
     preview_error('Введите 10 цифр, 9 цифр или две буквы и 7 цифр номера паспорта.');
 }
 
-function preview_plate_display(string $plate,bool $trailer=false): string {
-    $compact=preg_replace('/[\s-]+/u','',$plate);
-    $pattern=$trailer ? '/^([АВЕКМНОРСТУХABEKMHOPCTYX]{2}[0-9]{4})([0-9]{2,3})$/uD'
-        : '/^([АВЕКМНОРСТУХABEKMHOPCTYX])([0-9]{3})([АВЕКМНОРСТУХABEKMHOPCTYX]{2})([0-9]{2,3})$/uD';
-    return preg_match($pattern,$compact,$groups) ? implode(' ',array_slice($groups,1)) : $plate;
-}
-
 function preview_value(array $sample,string $input,bool $paste,DateTimeImmutable $today): string {
     $type=$sample['type'];
+    if ($type==='password') {
+        if (mb_strlen($input)<8 || strlen($input)>72 || str_contains($input,"\0")) {
+            preview_error('Пароль должен содержать от 8 символов и занимать до 72 байт.');
+        }
+        return $sample['value'];
+    }
     if ($input==='' && !in_array($type,['percent','minimum','rule-date','login','edo-code','name','plate','surname','given-name','unload-address'],true)) return '';
     if ($type==='phone') return workspace_phone_display(workspace_phone_storage($input));
     if ($type==='slot') {
@@ -107,8 +106,8 @@ function preview_value(array $sample,string $input,bool $paste,DateTimeImmutable
         'birth-date','license-issued','license-date'=>preview_document_date($input,$type),
         'document-line'=>workspace_unload_text($input,$sample['limit']),
         'passport'=>preview_passport($input),
-        'plate'=>preview_plate_display(workspace_fleet_values_validated('fleet-vehicles',['A'=>$input])['name']),
-        'trailer'=>preview_plate_display(workspace_fleet_trailer_values(['H'=>$input])['plate'],true),
+        'plate'=>workspace_fleet_display_values('fleet-vehicles',workspace_fleet_values_validated('fleet-vehicles',['A'=>$input])['values'])['A'],
+        'trailer'=>workspace_fleet_plate_format(workspace_fleet_trailer_values(['H'=>$input])['plate'],true)??'',
         'vehicle-brand'=>mb_strtoupper(workspace_fleet_values_validated('fleet-vehicles',['A'=>'А000АА00','B'=>$input])['values']['B']),
         'unload-address'=>workspace_unload_validate_point(['A'=>'Учебный клиент А','B'=>$input],['client'=>'Учебный клиент А','client_id'=>1])['address'],
         'dropoff-address'=>workspace_dropoff_text($input,1500,true),

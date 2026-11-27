@@ -44,7 +44,17 @@
       else if (optionBounds.bottom>listBounds.bottom) list.scrollTop += optionBounds.bottom-listBounds.bottom;
     }
 
-    function select(option) {
+    const mask = slot ? window.VitrineSlot : window.VitrineCompactInput.time;
+
+    function commit(first,second) {
+      const suffix = slot ? mask.read(field.value).slice(4) : '';
+      field.value = mask.format(pad(first)+pad(second)+suffix);
+      field.setSelectionRange(field.value.length,field.value.length);
+      field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}));
+      close(true);
+    }
+
+    function selectTime(option) {
       const part = Number(option.parentElement.dataset.part);
       selected[part] = Number(option.dataset.value);
       const previous = option.parentElement.querySelector('[aria-selected="true"]');
@@ -57,16 +67,34 @@
         option.tabIndex = 0;
         const options = [...popup.querySelectorAll('[data-part="1"] button')];
         options.forEach(button => { button.disabled = false; });
-        focusOption(options[selected[1] ?? (slot ? selected[0] : 0)]);
+        focusOption(options[selected[1] ?? 0]);
         return;
       }
-      const digits = selected.map(pad).join('');
-      const mask = slot ? window.VitrineSlot : window.VitrineCompactInput.time;
-      const suffix = slot ? mask.read(field.value).slice(4) : '';
-      field.value = mask.format(digits+suffix);
-      field.setSelectionRange(field.value.length,field.value.length);
-      field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}));
-      close(true);
+      commit(...selected);
+    }
+
+    function slotGrid() {
+      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-slot-stage" aria-live="polite">Начало периода</span>'+
+        '<output class="ui-time-preview"></output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
+        optionMarkup(24,'Час')+'</div>';
+      const grid = popup.querySelector('[role="listbox"]');
+      let start = null;
+      grid.addEventListener('click',event => {
+        const option = event.target.closest('button[data-value]');
+        if (!option) return;
+        const hour = Number(option.dataset.value);
+        if (start!==null) {
+          commit(start,hour);
+          return;
+        }
+        start = hour;
+        option.setAttribute('aria-selected','true');
+        option.classList.add('is-selected');
+        popup.querySelector('#vitrine-slot-stage').textContent = 'Окончание периода';
+        popup.querySelector('output').textContent = pad(start)+' — …';
+        focusOption(option);
+      });
+      return grid.children;
     }
 
     function open() {
@@ -75,10 +103,7 @@
       active?.close();
       window.dispatchEvent(new Event('vitrine-preview-time-opening'));
       selected = [null,null];
-      const mask = slot ? window.VitrineSlot : window.VitrineCompactInput.time;
       const digits = mask.read(field.value);
-      const first = slot ? 'Начало' : 'Часы';
-      const second = slot ? 'Окончание' : 'Минуты';
       const name = slot ? 'Выбор периода' : 'Выбор времени';
       popup = document.createElement('div');
       popup.id = 'vitrine-preview-time-menu';
@@ -86,17 +111,24 @@
       popup.setAttribute('role','dialog');
       popup.setAttribute('aria-label',name);
       popup.setAttribute('popover','manual');
-      popup.innerHTML = '<div class="ui-time-columns"><div><div class="ui-time-label" id="vitrine-time-first">'+first+
-        '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-first" data-part="0">'+
-        optionMarkup(24,first)+'</div></div><div><div class="ui-time-label" id="vitrine-time-second">'+second+
-        '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-second" data-part="1">'+
-        optionMarkup(slot ? 24 : 60,second)+'</div></div></div>';
-      const [hours,ends] = popup.querySelectorAll('.ui-time-list');
-      for (const option of ends.children) option.disabled = true;
-      popup.addEventListener('click',event => {
-        const option = event.target.closest('button:not(:disabled)');
-        if (option) select(option);
-      });
+      let hours;
+      if (slot) hours = slotGrid();
+      else {
+        popup.innerHTML = '<div class="ui-time-columns"><div><div class="ui-time-label" id="vitrine-time-first">Часы'+
+          '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-first" data-part="0">'+
+          optionMarkup(24,'Часы')+'</div></div><div><div class="ui-time-label" id="vitrine-time-second">Минуты'+
+          '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-second" data-part="1">'+
+          optionMarkup(60,'Минуты')+'</div></div></div>';
+        const [hourList,minuteList] = popup.querySelectorAll('.ui-time-list');
+        hours = hourList.children;
+        for (const option of minuteList.children) option.disabled = true;
+        const minute = Number(digits.slice(2,4));
+        if (digits.length>=4 && minuteList.children[minute]) selected[1] = minute;
+        popup.addEventListener('click',event => {
+          const option = event.target.closest('button:not(:disabled)');
+          if (option) selectTime(option);
+        });
+      }
       popup.addEventListener('keydown',event => {
         if (event.key==='Escape') {
           event.preventDefault();
@@ -109,7 +141,7 @@
         const list = option.parentElement;
         if (event.key==='Tab') {
           const adjacent = Number(list.dataset.part)+(event.shiftKey ? -1 : 1);
-          const nextOption = popup.querySelector('[data-part="'+adjacent+'"] [tabindex="0"]');
+          const nextOption = slot ? null : popup.querySelector('[data-part="'+adjacent+'"] [tabindex="0"]');
           event.stopPropagation();
           if (nextOption) {
             event.preventDefault();
@@ -122,7 +154,9 @@
         }
         const value = Number(option.dataset.value);
         const last = list.children.length-1;
-        const next = {ArrowUp:value-1,ArrowDown:value+1,Home:0,End:last}[event.key];
+        const stride = slot ? 4 : 1;
+        const horizontal = slot ? {ArrowLeft:value-1,ArrowRight:value+1} : {};
+        const next = {ArrowUp:value-stride,ArrowDown:value+stride,Home:0,End:last,...horizontal}[event.key];
         if (next===undefined) return;
         event.preventDefault();
         event.stopPropagation();
@@ -138,9 +172,7 @@
       popup.style.top = Math.max(8,anchor.bottom+popup.offsetHeight+5<innerHeight-8
         ? anchor.bottom+5 : anchor.top-popup.offsetHeight-5)+'px';
       const hour = digits.length===4 || (slot && digits.length>=4) ? Number(digits.slice(0,2)) : 0;
-      const end = Number(digits.slice(2,4));
-      if (digits.length>=4 && ends.children[end]) selected[1] = end;
-      focusOption(hours.children[hour] ?? hours.children[0]);
+      focusOption(hours[hour] ?? hours[0]);
     }
 
     toggle.addEventListener('click',open);

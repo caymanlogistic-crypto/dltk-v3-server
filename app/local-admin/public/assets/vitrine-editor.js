@@ -488,8 +488,7 @@
     const useCustom = !mask && (catalog || !isSingleLine) && (isStatus || choices.length > 0 || Number(cell.dataset.catalogId) > 0);
     const typeEditor = isContainerTypeCell(cell);
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
-    const fleetSearchKey = value => value.toUpperCase().replace(/[АВЕКМНОРСТУХ]/g,
-      letter => 'ABEKMHOPCTYX'['АВЕКМНОРСТУХ'.indexOf(letter)]).replace(/[\s-]+/g,'');
+    const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
     const searchableCatalog = isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
     let control = null;
     if (useCustom) {
@@ -607,6 +606,12 @@
       field.addEventListener('input',event=>{
         if (field.value && event.inputType?.startsWith('insert')) requestField.checked = false;
       });
+    } else if (draftType==='password' && window.DltkPasswordVisibility && document.getElementById('vitrine-password-eye')) {
+      const wrapper = element('div','auth-password');
+      const toggle = document.getElementById('vitrine-password-eye').content.firstElementChild.cloneNode(true);
+      wrapper.append(field,toggle);
+      panel.append(wrapper);
+      window.DltkPasswordVisibility(field,toggle);
     } else panel.append(control?.element || field);
     if (!dropoff && !mask && !isSingleLine && !isStatus && !documentStatusEditor && !incomeEditor && !catalog && !orderField) {
       panel.append(element('p', 'vitrine-editor-help', useCustom ? 'Стрелки — выбор · Enter — подтвердить · Esc — отменить' : 'Enter — сохранить · Esc — отменить'));

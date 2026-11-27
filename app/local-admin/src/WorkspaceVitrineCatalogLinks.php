@@ -87,6 +87,22 @@ function vitrine_find_catalog_entry(int $catalog,string $name,bool $includeArchi
     return $alias?wquery('SELECT id,name,color FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalog,$alias])->fetch():false;
 }
 
+function vitrine_find_fleet_vehicle(int $catalog,string $value): array|false {
+    $key=workspace_fleet_trip_vehicle_key($value);
+    $entry=vitrine_find_catalog_entry($catalog,$value,normalized:$key);
+    if (!preg_match('/^([ABEIKMHOPCTX]{2})([0-9]{4})([0-9])$/D',$key,$belarusian)) return $entry;
+    if ($entry && workspace_fleet_plate_key($entry['name'])===$key) return $entry;
+    // Older entries may keep the two printed lines in order or use Cyrillic І in their index.
+    [, $series,$number,$region]=$belarusian;
+    $ordered=$series.$region.$number;
+    $olderKeys=array_diff(array_unique([$ordered,str_replace('I','І',$key),str_replace('I','І',$ordered)]),[$key]);
+    foreach ($olderKeys as $olderKey) {
+        $entry=vitrine_find_catalog_entry($catalog,$value,normalized:$olderKey);
+        if ($entry && workspace_fleet_plate_key($entry['name'])===$key) return $entry;
+    }
+    return false;
+}
+
 function vitrine_find_unload_point(array $table,array $record,array $values,int $catalogId,string $value): ?array {
     $clientRef=wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='B'",[$record['id']])->fetchColumn();
     $clientName=workspace_string($values['B']??'');

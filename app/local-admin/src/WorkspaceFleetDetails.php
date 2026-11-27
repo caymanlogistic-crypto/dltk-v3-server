@@ -2,16 +2,43 @@
 declare(strict_types=1);
 
 function workspace_fleet_trailer_key(string $plate): string {
+    // Keep the existing classification of standalone trailer entries.
     $key=workspace_fleet_plate_key($plate);
     return preg_match('/^[ABEKMHOPCTYX]{2}[0-9]{6,7}$/D',$key) ? $key : '';
 }
 
+function workspace_fleet_plate_format(string $plate,bool $trailer=false): ?string {
+    $value=workspace_fleet_plate_compact($plate);
+    $russian='[АВЕКМНОРСТУХABEKMHOPCTYX]';
+    $belarusian='[АВЕІКМНОРСТХABEIKMHOPCTX]';
+    $patterns=$trailer ? [
+        "/^({$russian}{2}[0-9]{4})([0-9]{2,3})$/uD"=>'$1 $2',
+        "/^({$belarusian})([0-9]{4})({$belarusian})([0-9])$/uD"=>'$1 $2 $3-$4',
+    ] : [
+        "/^({$russian})([0-9]{3})({$russian}{2})([0-9]{2,3})$/uD"=>'$1 $2 $3 $4',
+    ];
+    $patterns += [
+        "/^({$belarusian}{2})([0-9]{4})([0-9])$/uD"=>'$1 $2-$3',
+        "/^([0-9]{4})({$belarusian}{2})([0-9])$/uD"=>'$1 $2-$3',
+    ];
+    foreach ($patterns as $pattern=>$format) {
+        if (preg_match($pattern,$value)) return preg_replace($pattern,$format,$value);
+    }
+    $key=workspace_fleet_plate_key($plate);
+    $kazakh=$trailer ? '/^([0-9]{2})([A-Z]{3})([0-9]{2})$/D' : '/^([0-9]{3})([A-Z]{2,3})([0-9]{2})$/D';
+    return preg_match($kazakh,$key,$parts) ? implode(' ',array_slice($parts,1)) : null;
+}
+
+function workspace_fleet_trailer_profile_key(string $plate): string {
+    return workspace_fleet_plate_format($plate,true)!==null ? workspace_fleet_plate_key($plate) : '';
+}
+
 function workspace_fleet_trailer_values(array $values): array {
-    $plate=mb_strtoupper(workspace_unload_text($values['H']??'',28));
+    $plate=mb_strtoupper(workspace_unload_text(workspace_fleet_plate_reorder($values['H']??''),28));
     $brand=workspace_unload_text($values['I']??'',160);
-    $key=workspace_fleet_trailer_key($plate);
+    $key=workspace_fleet_trailer_profile_key($plate);
     if (($plate!=='' || $brand!=='') && $key==='') {
-        throw new ApiError('invalid_trailer','Укажите госномер полуприцепа в формате АВ123477.');
+        throw new ApiError('invalid_trailer','Проверьте госномер полуприцепа. Например: АА1234 77, А 1234 В-7 или 24 ANM 01.');
     }
     return ['key'=>$key,'plate'=>$plate,'brand'=>$brand];
 }
@@ -29,12 +56,13 @@ function workspace_fleet_write_trailer(int $vehicle,array $trailer): void {
 }
 
 function workspace_fleet_trip_vehicle_label(string $tractor,?string $trailer): string {
-    return $trailer ? $tractor.' / '.$trailer : $tractor;
+    $tractor=workspace_fleet_plate_format($tractor)??$tractor;
+    return $trailer ? $tractor.' / '.(workspace_fleet_plate_format($trailer,true)??$trailer) : $tractor;
 }
 
 function workspace_fleet_trip_vehicle_key(string $value): string {
     [$tractor,$trailer]=array_pad(explode(' / ',$value,2),2,'');
-    return workspace_fleet_plate_key($trailer!=='' && !workspace_fleet_trailer_key($trailer) ? $value : $tractor);
+    return workspace_fleet_plate_key($trailer!=='' && !workspace_fleet_trailer_profile_key($trailer) ? $value : $tractor);
 }
 
 function workspace_fleet_retired_kind(string $kind): bool {

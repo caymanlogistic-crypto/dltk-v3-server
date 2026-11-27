@@ -164,7 +164,10 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
     [$positions,$header,$exportedContacts]=workspace_directory_excel_header($schema['labels'],$sheet,$kind);
     unset($sheet[1]);
     $keys=[];
-    foreach ($entries as $id=>$entry) $keys[$entry['normalized']][]=(int)$id;
+    foreach ($entries as $id=>$entry) {
+        $key=$kind==='fleet-vehicles' ? workspace_fleet_plate_key($entry['name']) : $entry['normalized'];
+        $keys[$key][]=(int)$id;
+    }
     $aliases=in_array($kind,['clients','terminals-main'],true) ? workspace_client_catalog_aliases($schema['id']) : [];
     $seen=$names=$operations=[];
     $counts=['added'=>0,'updated'=>0,'archived'=>0,'restored'=>0,'unchanged'=>0];

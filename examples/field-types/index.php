@@ -10,6 +10,7 @@ $scripts=[
     'vitrine.js','vitrine-display.js','vitrine-select.js','vitrine-statuses.js','vitrine-slot.js',
     'vitrine-dropoff.js','preview.js','vitrine-editor.js',
     'vitrine-rows.js','vitrine-catalog-search.js','vitrine-table-export.js','time-picker.js',
+    'workspace-auth.js','vitrine-trip-driver.js',
 ];
 if (is_file(__DIR__.'/calendar.js')) $scripts[]='calendar.js';
 $asset=substr($path,strlen('/assets/'));
@@ -55,6 +56,20 @@ $today=new DateTimeImmutable('today');
 $examples=include __DIR__.'/cases.php';
 $examples=array_combine(range(1,count($examples)),$examples);
 $method=$_SERVER['REQUEST_METHOD']??'GET';
+if ($method==='GET' && $path==='/api/vitrine/rows' && ($_GET['tripDriver']??null)==='1') {
+    $row=(int)($_GET['ids']??0);
+    $sample=$examples[$row]??null;
+    if (empty($sample['tripDriver'])) json_response(['error'=>['message'=>'Учебная карточка не найдена.']],404);
+    $vehicle=$_GET['vehicle']??$sample['value'];
+    if (!is_string($vehicle)) preview_error('Выберите машину из списка.');
+    $driver=preview_choice($sample['choices'],$vehicle,true)['label'];
+    [$tractor,$trailer]=array_pad(explode(' / ',$vehicle,2),2,'');
+    json_response(['sections'=>[
+        'Водитель'=>['ФИО'=>str_ends_with($driver,'Тестов П.') ? 'Тестов Пётр' : 'Примеров Иван','Телефон'=>'+7 (916) 000 00 00'],
+        'Автотранспорт'=>['Тягач'=>$tractor,'Полуприцеп'=>$trailer],
+        'Документы'=>['Паспорт'=>'00 00 000000','Водительское удостоверение'=>'00 00 000000'],
+    ]]);
+}
 if ($method==='POST' && $path==='/api/workspace/preferences') {
     json_response(['saved'=>true]);
 }
@@ -109,6 +124,7 @@ if ($method==='POST' && in_array($path,['/api/vitrine/cell','/api/vitrine/paste-
                 $extra['referenceId']=$shown==='' ? 0 : 1;
                 $extra['dropoffDetails']=$shown==='' ? [] : workspace_dropoff_flight_details($request['dropoffDetails']??$sample['dropoff']);
             }
+            if (!empty($sample['tripDriver'])) $extra['referenceId']=$shown==='' ? 0 : 1;
         } else {
             $shown=$reset ? $value : preview_value($sample,$value,isset($request['paste']),$today);
         }
@@ -198,6 +214,7 @@ foreach ($examples as $row=>$sample) {
         $model['catalogBindings']=['A'=>1];
         $model['references']=['A'=>['id'=>1]];
     }
+    if (!empty($sample['tripDriver'])) $model['tripDriverCards']=['A'=>true];
     $rows[]=$model;
 }
 if ($rowArchive) $rows=[];
@@ -245,6 +262,10 @@ if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'nigh
     </section>
     <?php require $view.'/vitrine-clear-cell-dialog.php'; ?>
     <?php require $view.'/vitrine-hide-column-dialog.php'; ?>
+    <?php require $view.'/vitrine-trip-driver-dialog.php'; ?>
+    <template id="vitrine-preview-password-eye">
+      <?php $passwordEyeField='vitrine-editor-field'; require $view.'/password-eye.php'; ?>
+    </template>
     <?php require $view.'/vitrine-table.php'; ?>
   </main>
 </div>

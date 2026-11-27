@@ -30,6 +30,10 @@ function workspace_fleet_display_values(string $kind,array $values): array {
     foreach (workspace_fleet_phone_columns($kind) as $column) {
         $values[$column]=workspace_phone_display($values[$column]??'');
     }
+    if ($kind==='fleet-vehicles') {
+        $values['A']=workspace_fleet_plate_format($values['A'])??$values['A'];
+        $values['H']=workspace_fleet_plate_format($values['H'],true)??$values['H'];
+    }
     return $values;
 }
 
@@ -53,10 +57,21 @@ function workspace_fleet_draft_fields(string $kind): array {
     return ['A'=>$required,'B'=>$text]+array_fill_keys([...array_keys(workspace_fleet_driver_columns()),'H','I'],$text);
 }
 
+function workspace_fleet_plate_compact(string $value): string {
+    $value=workspace_fleet_plate_reorder($value);
+    return mb_strtoupper(preg_replace('/[\s\p{Pd}]+/u','',$value)??trim($value));
+}
+
+function workspace_fleet_plate_reorder(string $value): string {
+    if (preg_match('/^\s*([АВЕІКМНОРСТХABEIKMHOPCTX]{2})\s*\p{Pd}\s*([0-9])\s+([0-9]{4})\s*$/iuD',$value,$parts)) {
+        return "$parts[1] $parts[3]-$parts[2]";
+    }
+    return $value;
+}
+
 function workspace_fleet_plate_key(string $value): string {
-    $plate=mb_strtoupper(trim($value));
-    return strtr(preg_replace('/[\s-]+/u','',$plate),[
-        'А'=>'A','В'=>'B','Е'=>'E','К'=>'K','М'=>'M','Н'=>'H','О'=>'O','Р'=>'P','С'=>'C','Т'=>'T','У'=>'Y','Х'=>'X',
+    return strtr(workspace_fleet_plate_compact($value),[
+        'А'=>'A','В'=>'B','Е'=>'E','І'=>'I','К'=>'K','М'=>'M','Н'=>'H','О'=>'O','Р'=>'P','С'=>'C','Т'=>'T','У'=>'Y','Х'=>'X',
     ]);
 }
 
@@ -77,7 +92,7 @@ function workspace_fleet_values_validated(string $kind,array $values,array $prev
         return ['name'=>$name,'key'=>vitrine_catalog_key($name),'profile'=>[$surname,$given,$patronymic,$phone,$additionalPhone],
             'values'=>['A'=>$surname,'B'=>$given,'C'=>$patronymic,'D'=>$phone,'E'=>$additionalPhone]];
     }
-    $plate=mb_strtoupper(workspace_unload_text($values['A']??'',28));
+    $plate=mb_strtoupper(workspace_unload_text(workspace_fleet_plate_reorder($values['A']??''),28));
     $key=workspace_fleet_plate_key($plate);
     if (!preg_match('/^(?=[\p{L}\d]{4,14}$)(?=.*\d)(?=.*\p{L})[\p{L}\d]+$/uD',$key)) {
         throw new ApiError('invalid_vehicle','Укажите один госномер с буквами и цифрами.');

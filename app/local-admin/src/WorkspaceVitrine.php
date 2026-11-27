@@ -353,8 +353,11 @@ function vitrine_store(array $body): array {
                 $value=workspace_edo_party_label($partyName,$partyProfiles[$reference]);
             } elseif (!$party && $value!=='') {
                 $unload=$link['kind']==='unload-points';
-                $entry=$unload ? ($body['reset']?null:vitrine_find_unload_point($t,$r,$values,$binding,$value))
-                    : vitrine_find_catalog_entry($binding,$value,normalized:$key==='O'?workspace_fleet_trip_vehicle_key($value):null);
+                $entry=match (true) {
+                    $unload=>$body['reset']?null:vitrine_find_unload_point($t,$r,$values,$binding,$value),
+                    $key==='O'=>vitrine_find_fleet_vehicle($binding,$value),
+                    default=>vitrine_find_catalog_entry($binding,$value),
+                };
                 if ($key==='O' && $entry && workspace_fleet_trailer_key($entry['name'])) $entry=false;
                 if($entry){
                     $reference=(int)$entry['id'];
