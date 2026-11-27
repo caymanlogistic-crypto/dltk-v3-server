@@ -721,17 +721,18 @@
     else report(active.saving ? 'Дождитесь сохранения ячейки.' : 'Сначала сохраните правку или нажмите «Отмена»');
     (active.field.disabled && active.requestField ? active.requestField : active.field).focus();
   }, true);
-  document.addEventListener('click', event => {
-    if (event.target.closest('[data-trip-driver-button]')) return;
-    const cell = event.target.closest('td[data-edit-cell]');
+  const clickedCell = event => event.target.closest('button, a[href], input, select, textarea')
+    ? null : event.target.closest('td[data-edit-cell]');
+  table?.addEventListener('click', event => {
+    const cell = clickedCell(event);
+    if (!cell || active) return;
+    select(cell);
+    cell.focus({preventScroll:true});
+  });
+  table?.addEventListener('dblclick', event => {
+    const cell = clickedCell(event);
     if (!cell) return;
-    if (['unload-contacts','client-unload-points','client-managers'].includes(cell.dataset.kind)) { open(cell); return; }
-    const compactTime=cell.dataset.compactInput==='time';
-    if ((cell.dataset.kind === 'time' && !compactTime) || cell.dataset.derivedSource || cell.hasAttribute('data-readonly-cell')) {
-      select(cell);
-      cell.focus({preventScroll:true});
-      if (cell.dataset.derivedSource) notifyDerivedCell(cell);
-    } else open(cell,null,{showTimePicker:compactTime});
+    open(cell,null,{showTimePicker:cell.dataset.compactInput==='time'});
   });
   let cells = Array.from(document.querySelectorAll('td[data-edit-cell]'));
   const visibleRows = () => Array.from(document.querySelectorAll('[data-vitrine-row]')).map(row => Array.from(row.querySelectorAll('td[data-edit-cell]:not([hidden])')));

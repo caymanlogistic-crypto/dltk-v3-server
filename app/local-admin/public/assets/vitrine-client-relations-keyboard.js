@@ -9,6 +9,13 @@
   };
   const rowControls=row=>[...row.querySelectorAll('td button')].filter(visible);
 
+  function bindCellActivation(button,activate) {
+    button.addEventListener('click',event=>{
+      if (event.detail===0) activate();
+    });
+    button.addEventListener('dblclick',activate);
+  }
+
   function moveTab(dialog,event,hadMenu=false) {
     const controls=[...dialog.querySelectorAll('button,input,textarea,select,a[href],[tabindex]')]
       .filter(element=>element.tabIndex>=0 && visible(element));
@@ -104,5 +111,5 @@
     });
     return {focusFirst,focusRow};
   }
-  window.VitrineClientRelationsKeyboard=Object.freeze({bind,moveTab});
+  window.VitrineClientRelationsKeyboard=Object.freeze({bind,moveTab,bindCellActivation});
 })();
