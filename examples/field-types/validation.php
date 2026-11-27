@@ -38,11 +38,8 @@ function preview_document_date(string $input,string $type): string {
 }
 
 function preview_passport(string $value): string {
-    $value=mb_strtoupper(workspace_unload_text($value,50));
-    $key=preg_replace('/[\s-]+/u','',$value);
-    if (preg_match('/^([0-9]{2})([0-9]{2})([0-9]{6})$/D',$key,$parts)) return "$parts[1] $parts[2] $parts[3]";
-    if (preg_match('/^(\p{L}{2})([0-9]{7})$/uD',$key,$parts)) return "$parts[1] $parts[2]";
-    if (preg_match('/^[0-9]{9}$/D',$key)) return $key;
+    $formatted=workspace_fleet_passport_format(workspace_unload_text($value,50));
+    if ($formatted!==null) return $formatted;
     preview_error('Введите 10 цифр, 9 цифр или две буквы и 7 цифр номера паспорта.');
 }
 

@@ -35,7 +35,7 @@ function workspace_fleet_trailer_profile_key(string $plate): string {
 
 function workspace_fleet_trailer_values(array $values): array {
     $plate=mb_strtoupper(workspace_unload_text(workspace_fleet_plate_reorder($values['H']??''),28));
-    $brand=workspace_unload_text($values['I']??'',160);
+    $brand=mb_strtoupper(workspace_unload_text($values['I']??'',160));
     $key=workspace_fleet_trailer_profile_key($plate);
     if (($plate!=='' || $brand!=='') && $key==='') {
         throw new ApiError('invalid_trailer','Проверьте госномер полуприцепа. Например: АА1234 77, А 1234 В-7 или 24 ANM 01.');
@@ -129,6 +129,7 @@ function workspace_driver_directory_requisites(array $ids): array {
             if ($value!=='' && in_array($column,['F','I','L','M'],true)) {
                 $value=implode('.',array_reverse(explode('-',$value)));
             }
+            if ($field==='passport_number') $value=workspace_fleet_passport_format($value)??$value;
             $values[(int)$driver['id']][$column]=$value;
         }
     }
@@ -142,6 +143,14 @@ function workspace_fleet_document_fields(): array {
 
 function workspace_fleet_document_text_limits(): array {
     return ['passport_number'=>50,'passport_issuer'=>400,'license_number'=>80];
+}
+
+function workspace_fleet_passport_format(string $value): ?string {
+    $key=preg_replace('/[\s-]+/u','',mb_strtoupper(trim($value)));
+    if ($key==='') return '';
+    if (preg_match('/^([0-9]{2})([0-9]{2})([0-9]{6})$/D',$key,$parts)) return "$parts[1] $parts[2] $parts[3]";
+    if (preg_match('/^(\p{L}{2})([0-9]{7})$/uD',$key,$parts)) return "$parts[1] $parts[2]";
+    return preg_match('/^[0-9]{9}$/D',$key) ? $key : null;
 }
 
 function workspace_fleet_document_target(int $vehicle): array {
@@ -168,6 +177,7 @@ function workspace_fleet_document_state(int $vehicle,int $driver,bool $editable,
     $textLimits=workspace_fleet_document_text_limits();
     foreach (workspace_fleet_document_fields() as $column=>$field) {
         $value=(string)($data[$field]??'');
+        if ($field==='passport_number') $value=workspace_fleet_passport_format($value)??$value;
         $values[$column]=!isset($textLimits[$field]) && $value!=='' ? implode('.',array_reverse(explode('-',$value))) : $value;
     }
     return ['values'=>$values,'revision'=>(int)($data['revision']??0),'baseHash'=>hash('sha256',"fleet-documents:$vehicle:$driver"),
@@ -238,6 +248,13 @@ function workspace_fleet_validate_documents(array $previous,array $values): arra
         } else {
             if (mb_strlen($value)>$limit || preg_match('/[\x00-\x1F]/u',$value)) {
                 throw new ApiError('invalid_documents','Проверьте длину и формат данных документов.');
+            }
+            if ($field==='passport_number') {
+                $original=(string)($previous[$field]??'');
+                $normalized=workspace_fleet_passport_format($value);
+                if ($value===(workspace_fleet_passport_format($original)??$original)) $value=$original;
+                elseif ($normalized!==null) $value=$normalized;
+                else throw new ApiError('invalid_documents','Введите 10 цифр, 9 цифр или две буквы и 7 цифр номера паспорта.');
             }
             $next[$field]=$value;
         }

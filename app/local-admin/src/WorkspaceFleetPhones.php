@@ -86,6 +86,11 @@ function workspace_fleet_phone_list(string $value): ?array {
     return array_values(array_unique($numbers));
 }
 
+function workspace_fleet_trip_phone_display(string $value): string {
+    $numbers=workspace_fleet_phone_list($value);
+    return $numbers ? implode(', ',$numbers) : workspace_phone_display($value);
+}
+
 function workspace_fleet_phone_input(string $value): string {
     $numbers=workspace_fleet_phone_list($value);
     if (count($numbers??[])===1) return $numbers[0];

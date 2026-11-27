@@ -120,6 +120,9 @@ function vitrine_validate_paste(array $body, array $data, array $target): void {
     if (!$accepted) throw new ApiError('clipboard_value_mismatch','Значение не подходит для формата «'.$labels[$kind].'» или заданного списка. Вставка отменена.');
     if ($kind === 'slot') vitrine_require_slot_date_limit(vitrine_slot_input($body['value']));
     if ($compact && $kind === 'date' && $data['table']['slug']==='vyvoz' && $body['column']==='F') {
+        if ($paste['source']===null && !preg_match('/^[0-9]{6}$/D',$body['value'])) {
+            throw new ApiError('invalid_date','Вставьте дату рейса шестью цифрами в формате ДДММГГ.');
+        }
         vitrine_require_trip_date_limit($normalized);
     }
 }
@@ -171,6 +174,7 @@ function vitrine_save_cell(): never {
     }
     vitrine_require_manual_field($data['table'],$body['column']);
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
+    $submittedValue=$body['value'];
     $compactInteger=$compactKind!==null && vitrine_compact_integer_bounds($compactKind)!==null;
     if (!$clear && !$body['reset'] && $compactKind !== null) {
         $normalized = vitrine_compact_input($body['value'],$compactKind);
@@ -210,7 +214,7 @@ function vitrine_save_cell(): never {
         $body['value'] = $normalized;
     }
     if (!$body['reset']) {
-        if (isset($body['paste'])) vitrine_validate_paste($body,$data,$current);
+        if (isset($body['paste'])) vitrine_validate_paste(array_replace($body,['value'=>$submittedValue]),$data,$current);
         else vitrine_validate_single_line($body['value'],$current,$body['column']);
     }
     $statusId = null;
@@ -241,8 +245,8 @@ function vitrine_save_cell(): never {
     }
     if ($compactInteger) $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);
-    $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'']+$orderEdit+$comparison);
-    if ($compactInteger) $result['value']=vitrine_compact_input($result['value'],$compactKind)??$result['value'];
+    $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'','compactKind'=>$compactKind]+$orderEdit+$comparison);
+    $result['value']=vitrine_compact_display($result['value'],$compactKind);
     if (($current['kinds'][$body['column']] ?? '') === 'slot') {
         $result['value'] = vitrine_slot_input($result['value']) ?? $result['value'];
     }

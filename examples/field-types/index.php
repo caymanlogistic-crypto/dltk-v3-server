@@ -9,14 +9,13 @@ $scripts=[
     'vitrine-theme.js','vitrine-grid-scope.js','workspace-paths.js','vitrine-notifications.js',
     'vitrine.js','vitrine-display.js','vitrine-select.js','vitrine-statuses.js','vitrine-slot.js',
     'vitrine-dropoff.js','preview.js','vitrine-editor.js',
-    'vitrine-rows.js','vitrine-catalog-search.js','vitrine-table-export.js','time-picker.js',
+    'vitrine-rows.js','vitrine-catalog-search.js','vitrine-table-export.js','vitrine-time-picker.js','vitrine-calendar.js',
     'workspace-auth.js','vitrine-trip-driver.js',
 ];
-if (is_file(__DIR__.'/calendar.js')) $scripts[]='calendar.js';
 $asset=substr($path,strlen('/assets/'));
 if (str_starts_with($path,'/assets/') && in_array($asset,[...$styles,...$scripts],true)) {
     header('Content-Type: '.(in_array($asset,$styles,true) ? 'text/css' : 'text/javascript').'; charset=UTF-8');
-    readfile(in_array($asset,['preview.js','calendar.js','time-picker.js'],true) ? __DIR__.'/'.$asset : $app.'/public/assets/'.$asset);
+    readfile($asset==='preview.js' ? __DIR__.'/'.$asset : $app.'/public/assets/'.$asset);
     return;
 }
 if ($path==='/favicon.ico') {

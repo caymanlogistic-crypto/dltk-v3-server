@@ -2,14 +2,14 @@
 
 // Calendar markup and controls follow UIDatePicker in the Vitrine design demo.
 (() => {
-  const settings = JSON.parse(document.getElementById('vitrine-preview-calendars').content);
+  const examples = JSON.parse(document.getElementById('vitrine-preview-calendars')?.content || '{}');
   const today = new Intl.DateTimeFormat('sv-SE', {
     timeZone:'Europe/Moscow', year:'numeric', month:'2-digit', day:'2-digit',
   }).format(new Date());
   const months = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
   const weekdays = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   const pad = value => String(value).padStart(2,'0');
-  const fullYear = new Set(['birth-date','license-issued','license-date']);
+  const fullYear = new Set(['birth-date','passport-issued','license-issued','license-date']);
   const daySteps = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
   let dismiss = null;
 
@@ -60,7 +60,7 @@
       const group = document.createElement('div');
       group.className = enclosingLabel.className;
       enclosingLabel.replaceWith(group);
-      field.id = 'vitrine-preview-dropoff-date';
+      field.id ||= 'vitrine-dropoff-date';
       enclosingLabel.htmlFor = field.id;
       enclosingLabel.className = 'field-label';
       group.append(enclosingLabel,wrapper);
@@ -76,6 +76,7 @@
     let pendingDay = '';
     let popup = null;
     let view;
+    let bounds = config;
 
     function update(value, inputType='insertReplacementText') {
       field.value = value;
@@ -95,13 +96,13 @@
     }
 
     function allowed(value) {
-      return (!config.min || value>=config.min) && (!config.max || value<=config.max);
+      return (!bounds.min || value>=bounds.min) && (!bounds.max || value<=bounds.max);
     }
 
     function bounded(date) {
       const value = iso(date);
-      if (config.min && value<config.min) return parse(config.min);
-      if (config.max && value>config.max) return parse(config.max);
+      if (bounds.min && value<bounds.min) return parse(bounds.min);
+      if (bounds.max && value>bounds.max) return parse(bounds.max);
       return date;
     }
 
@@ -135,8 +136,8 @@
       const anchor = wrapper.getBoundingClientRect();
       const below = anchor.bottom+5;
       const above = anchor.top-popup.offsetHeight-5;
-      popup.style.left = Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px';
-      popup.style.top = Math.max(8,below+popup.offsetHeight<innerHeight-8 ? below : above)+'px';
+      popup.style.setProperty('--vitrine-picker-left',Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px');
+      popup.style.setProperty('--vitrine-picker-top',Math.max(8,below+popup.offsetHeight<innerHeight-8 ? below : above)+'px');
     }
 
     function draw(focusDay=false) {
@@ -207,10 +208,19 @@
 
     function open() {
       if (popup) { close(true); return; }
-      window.dispatchEvent(new Event('vitrine-preview-date-opening'));
+      if (field.disabled) return;
+      dismiss?.close();
+      window.dispatchEvent(new Event('vitrine-date-opening'));
+      bounds = config;
+      if (config.kind==='license-issued' || config.kind==='license-date') {
+        const expires=config.kind==='license-date';
+        const peer=panel.querySelector('[data-calendar-kind="'+(expires ? 'license-issued' : 'license-date')+'"]');
+        const boundary=peer && read(peer);
+        if (boundary) bounds={...config,[expires ? 'min' : 'max']:boundary};
+      }
       view = bounded(parse(pendingDay || read(field)) || parse(today));
       popup = document.createElement('div');
-      popup.id = 'vitrine-preview-date-menu';
+      popup.id = 'vitrine-date-menu';
       popup.className = 'ui-calendar';
       popup.setAttribute('role','dialog');
       popup.setAttribute('aria-label','Выбор даты');
@@ -262,15 +272,29 @@
   }
 
   window.addEventListener('vitrine-editor-opened',event => {
-    const config = settings[event.detail.row];
-    if (!config) return;
-    const panel = document.querySelector('.vitrine-editor');
-    const field = config.kind==='dropoff'
-      ? [...panel.querySelectorAll('label')].find(label => label.textContent.trim()==='Действует до')?.querySelector('input')
-      : panel.querySelector('#vitrine-editor-field');
-    attach(panel,field,config);
+    const {row,panel,cell,field,dropoffDate} = event.detail;
+    if (!field) return;
+    for (const input of panel.querySelectorAll('[data-calendar-kind]')) {
+      const kind=input.dataset.calendarKind;
+      const max=['birth-date','passport-issued'].includes(kind) ? today : '9999-12-31';
+      attach(panel,input,{kind,min:'1900-01-01',max});
+    }
+    const shiftToday = days => {
+      const day = parse(today);
+      day.setDate(day.getDate()+days);
+      return iso(day);
+    };
+    let config = examples[row];
+    if (!config && cell.dataset.kind==='slot') config={kind:'slot',min:today,max:shiftToday(30)};
+    if (!config && cell.dataset.compactInput==='date') {
+      config = !document.body.dataset.vitrineCatalog && cell.dataset.column==='F'
+        ? {kind:'date',min:shiftToday(-10),max:shiftToday(60)}
+        : {kind:'date',min:'2000-01-01',max:'2099-12-31',required:document.body.dataset.vitrineCatalogKind==='margin-rules'};
+    }
+    if (!config && dropoffDate) config={kind:'dropoff',min:'2000-01-01',max:'2099-12-31'};
+    if (config) attach(panel,config.kind==='dropoff' ? dropoffDate : field,config);
   });
-  window.addEventListener('vitrine-preview-time-opening',()=>dismiss?.close());
+  window.addEventListener('vitrine-time-opening',()=>dismiss?.close());
   window.addEventListener('vitrine-editor-closed',()=>dismiss?.close());
   window.addEventListener('resize',()=>dismiss?.close());
   document.addEventListener('pointerdown',event => {

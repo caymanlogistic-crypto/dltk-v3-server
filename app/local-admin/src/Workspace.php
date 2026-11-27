@@ -110,12 +110,45 @@ function workspace_archive_row_visible(): string {
     return "NOT EXISTS (SELECT 1 FROM workspace_meta WHERE `key`=CONCAT('directory_deleted_record_',r.id))";
 }
 
+function workspace_vyvoz_filter(string $key): string {
+    $value=$_GET[$key]??'';
+    return is_string($value) ? mb_substr(trim($value),0,160) : '';
+}
+
 function workspace_manifest(array $t, bool $archive=false): array {
     $filter=$archive ? 'AND '.workspace_archive_row_visible()
         : "AND (metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,?)),''),'[^[:space:] ]')
             OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))";
     $args=$archive ? [$t['id'],1] : [$t['id'],0,'$.'.$t['carrier_column'],$t['carrier_column']];
-    $ids=array_map('intval',wquery("SELECT row_num FROM records r WHERE table_id=? AND archived=? $filter ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT,$args)->fetchAll(PDO::FETCH_COLUMN));
+    $visibleRows="FROM records r WHERE table_id=? AND archived=? $filter ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT;
+    $conditions=[];
+    if ($t['slug']==='vyvoz') {
+        $valueSql=static fn(string $column): string=>"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.$column')),'')";
+        foreach (['tripStatus'=>'A','tripClient'=>'B'] as $parameter=>$column) {
+            $value=workspace_vyvoz_filter($parameter);
+            if ($value!=='' && workspace_can('field',$column,'view',$t['id'])) {
+                $conditions[]='LOWER(TRIM('.$valueSql($column).'))=?';
+                $args[]=mb_strtolower($value);
+            }
+        }
+        $query=workspace_vyvoz_filter('q');
+        if ($query!=='') {
+            $search=[];
+            foreach (['A','B','H'] as $column) {
+                if (!workspace_can('field',$column,'view',$t['id'])) continue;
+                $search[]='LOCATE(?,LOWER('.$valueSql($column).'))>0';
+                $args[]=mb_strtolower($query);
+            }
+            if (ctype_digit($query)) {
+                $search[]='row_num=?';
+                $args[]=(int)$query;
+            }
+            $conditions[]=$search ? '('.implode(' OR ',$search).')' : 'FALSE';
+        }
+    }
+    $sql=$conditions ? "SELECT row_num FROM (SELECT row_num,values_json $visibleRows) AS visible_rows WHERE ".implode(' AND ',$conditions).' ORDER BY row_num DESC'
+        : 'SELECT row_num '.$visibleRows;
+    $ids=array_map('intval',wquery($sql,$args)->fetchAll(PDO::FETCH_COLUMN));
     return !$archive && $t['slug']==='vyvoz' ? array_reverse($ids) : $ids;
 }
 function workspace_create_record(array $table): int {

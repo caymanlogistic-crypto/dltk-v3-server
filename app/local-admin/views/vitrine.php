@@ -76,6 +76,8 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-select.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js')) ?>"></script>
@@ -116,7 +118,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-employees.js')) ?>"></script>
   <?php endif; ?>
 </head>
-<body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>"<?php endif; ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>">
+<body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>" data-vitrine-catalog-kind="<?= $escape($currentTable['catalogKind']??'') ?>"<?php endif; ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>">
 <a class="vitrine-skip" href="#workspace">К таблице</a>
 <div class="app app--workspace">
   <header class="vitrine-topbar">
@@ -204,10 +206,36 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
     <?php else: ?>
     <section class="vitrine-catalog-toolbar" aria-label="Управление таблицей">
       <h1>Таблица: <strong><?= $escape($currentTable['title']) ?></strong></h1>
+      <?php if ($currentTable['slug']==='vyvoz'): ?>
+      <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>">
+        <input type="hidden" name="table" value="vyvoz">
+        <?php if ($rowArchive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
+        <?php require __DIR__.'/vitrine-archive-filter.php'; ?>
+        <?php
+        $tripFilters=[
+            'tripStatus'=>['A','Статус рейса','Все статусы',array_column($data['statuses'],'name')],
+            'tripClient'=>['B','Клиент','Все клиенты',$data['sharedOptions']['B']??[]],
+        ];
+        foreach ($tripFilters as $parameter=>[$column,$label,$all,$choices]):
+            if (!workspace_can('field',$column,'view',$currentTable['id'])) continue;
+            $options=[['value'=>'all','label'=>$all]];
+            foreach ($choices as $choice) {
+                $options[]=is_array($choice) ? $choice : ['value'=>$choice,'label'=>$choice];
+            }
+        ?>
+        <div class="vitrine-directory-visibility" data-vitrine-filter-param="<?= $escape($parameter) ?>"
+             data-filter-label="<?= $escape($label) ?>" data-filter-options="<?= $escape(wjson($options)) ?>"></div>
+        <?php endforeach; ?>
+        <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape(workspace_vyvoz_filter('q')) ?>"
+               aria-label="Поиск по рейсам" placeholder="Поиск по рейсам">
+        <?php require __DIR__.'/vitrine-export-button.php'; ?>
+      </form>
+      <?php else: ?>
       <div class="vitrine-grid-tools">
         <?php require __DIR__.'/vitrine-archive-filter.php'; ?>
         <?php require __DIR__.'/vitrine-export-button.php'; ?>
       </div>
+      <?php endif; ?>
     </section>
     <?php endif; ?>
     <?php if ($canManageRows || $rowRelatedLabel) require __DIR__.'/vitrine-directory-row-actions.php';

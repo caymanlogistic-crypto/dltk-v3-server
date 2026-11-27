@@ -13,7 +13,7 @@
     if (rowFilters) {
       if (catalog === 'entries' && pageFilters.has('partyRole')) params.set('partyRole',pageFilters.get('partyRole'));
       if (pageFilters.has('archive')) params.set('archive',pageFilters.get('archive'));
-      if ((catalog || immediateFilters.length) && search) params.set('q',search);
+      if ((catalog || tableSlug==='vyvoz') && search) params.set('q',search);
       if (immediateFilters.length) {
         const current=new URLSearchParams(location.search);
         for (const key of immediateFilters) {

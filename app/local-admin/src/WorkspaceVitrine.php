@@ -218,9 +218,11 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             if (isset($values[$key])) $values[$key] = vitrine_slot_input($values[$key]) ?? $values[$key];
         }
         foreach ($compactInputs as $key=>$kind) {
-            if (vitrine_compact_integer_bounds($kind)!==null && isset($values[$key])) {
-                $values[$key]=vitrine_compact_input($values[$key],$kind)??$values[$key];
-            }
+            if (isset($values[$key])) $values[$key]=vitrine_compact_display($values[$key],$kind);
+        }
+        $phoneColumn=$links['O']['phoneTarget']??null;
+        if ($phoneColumn!==null && isset($values[$phoneColumn])) {
+            $values[$phoneColumn]=workspace_fleet_trip_phone_display($values[$phoneColumn]);
         }
         if ($showMargin) {
             foreach (['X','Y'] as $key) {
@@ -424,7 +426,7 @@ function vitrine_store(array $body): array {
                 $phoneColumn=$link['phoneTarget'];
                 $phones=$body['reset'] ? vitrine_catalog_original_value($r,$phoneColumn) : ($assigned['phones']??'');
                 $phonePatch=vitrine_update_catalog_value($t,$r,$values,$phoneColumn,$phones,
-                    workspace_string($values[$phoneColumn]??''),$u,$action,$request,$operation,false);
+                    workspace_string($values[$phoneColumn]??''),$u,$action,$request,$operation,false,workspace_fleet_trip_phone_display($phones));
                 $documentsChanged=workspace_fleet_trip_documents_save($t,$r,(int)($assigned['id']??0),
                     $body['reset'],$action,$request,$operation);
             } elseif (!empty($party)) {
@@ -482,7 +484,7 @@ function vitrine_store(array $body): array {
         if ($key==='M' && !$clear && $value===$before && !$reference && !empty($priorPoint)) $reference=$priorPoint;
         $status=$statusId?wquery('SELECT color FROM catalog_entries WHERE id=?',[$statusId])->fetch():null;$result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
-        workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>$value,'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+$dropoffEvent);
+        workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+$dropoffEvent);
         if($created || $key===$t['carrier_column'])workspace_event('row.changed',['tableSlug'=>$t['slug'],'row'=>$body['row']]);
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);workspace_db()->commit();return $result;
     }catch(Throwable $e){if(workspace_db()->inTransaction())workspace_db()->rollBack();throw $e;}

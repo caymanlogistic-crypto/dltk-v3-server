@@ -95,6 +95,15 @@
     return iso ? iso.slice(1).reverse().join('') : '';
   }
 
+  function readDocumentDate(value) {
+    const input=value.trim();
+    if (/^[0-9]{1,8}$/.test(input)) return input;
+    const local=/^([0-9]{2})\.([0-9]{2})\.([0-9]{4})$/.exec(input);
+    if (local) return local.slice(1).join('');
+    const iso=/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(input);
+    return iso ? iso.slice(1).reverse().join('') : '';
+  }
+
   function readPhone(value) {
     const input=value.trim();
     if (!/^\+?[0-9(). \u00a0\u2009\u202f\-–—]+$/.test(input)) return '';
@@ -183,6 +192,7 @@
   window.VitrineCompactInput = Object.freeze({
     date:{...mask(6,'25.10.26',digits=>digits.match(/.{1,2}/g)?.join('.') ?? '',readDate),
       valid:validDate,invalidMessage:'Введите действительную дату в формате ДДММГГ.'},
+    documentDate:mask(8,'ДД.ММ.ГГГГ',digits=>[digits.slice(0,2),digits.slice(2,4),digits.slice(4)].filter(Boolean).join('.'),readDocumentDate),
     phone:{format:formatPhone,read:readPhone,bind:bindPhone},
     time:mask(4,'08:00',digits=>digits.length>2
       ? digits.slice(0,-2)+':'+digits.slice(-2) : digits,readTime),

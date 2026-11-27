@@ -322,7 +322,7 @@
   async function save(reset = false) {
     if (!active || active.saving) return;
     const editor = active;
-    if (!reset && editor.cell.dataset.compactInput && !hasDraft(editor)) {
+    if (!reset && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') && !hasDraft(editor)) {
       close();
       return;
     }
@@ -399,17 +399,24 @@
       const input = column === cell.dataset.column ? field : element('input','field-input vitrine-editor-field');
       input.type = 'text';
       input.autocomplete = 'off';
-      const date = ['P','O','L','M'].includes(column);
+      const calendarKind = {P:'birth-date',O:'passport-issued',L:'license-issued',M:'license-date'}[column];
       input.maxLength = ({A:28,B:160,H:28,I:160,D:65,E:45,F:45,G:100,Q:100,J:50,N:400,K:80})[column] ?? 10;
       const phone = peer.dataset.compactInput === 'phone';
-      if (date) {
-        input.inputMode = 'numeric';
-        input.placeholder = 'ДД.ММ.ГГГГ';
+      if (calendarKind) {
+        input.dataset.calendarKind=calendarKind;
+        input.id ||= 'vitrine-fleet-date-'+column;
+        window.VitrineCompactInput.documentDate.bind(input);
       }
       if (input !== field) {
         input.value=initial[index];
         if (phone) window.VitrineCompactInput.phone.bind(input);
       }
+      if (column==='B' || column==='I') input.addEventListener('input',()=>{
+        const start=input.value.slice(0,input.selectionStart).toUpperCase().length;
+        const end=input.value.slice(0,input.selectionEnd).toUpperCase().length;
+        input.value=input.value.toUpperCase();
+        input.setSelectionRange(start,end);
+      });
       const title = peer.dataset.label;
       const label = element('label','vitrine-editor-field-group');
       input.setAttribute('aria-label',title);
@@ -522,7 +529,7 @@
       const digits = mask.read(initialValue);
       replaceLegacyValue = !isSlot && initialValue !== '' && digits === '';
       if (!replaceLegacyValue && cell.dataset.compactInput !== 'phone') initialValue = mask.format(digits);
-      const digitsOnlyPaste = cell.dataset.compactInput === 'date' && cell.dataset.draftType === 'date';
+      const digitsOnlyPaste = cell.dataset.compactInput === 'date';
       mask.bind(field,{digitsOnlyPaste});
     }
     field.autocomplete = draftType === 'password' ? 'new-password' : 'off';
@@ -638,7 +645,7 @@
     cell.classList.add('is-editing');
     select(cell);
     active = { panel, cell, field, initialValue, orderField, initialOrder:orderField?.value, requestField, initialRequest, dropoff, fleetDriver, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
-    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column}}));
+    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
@@ -652,7 +659,8 @@
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField || fleetDriver?.fields.includes(event.target)) && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
-        const focusable = [...(fleetDriver?.fields ?? [field]), orderField, requestField, ...(dropoff?.fields??[]), ...buttons].filter(node => node && !node.disabled);
+        const focusable = [...panel.querySelectorAll('input,textarea,button,select')].filter(node=>
+          node.tabIndex>=0 && !node.disabled && !node.closest('[hidden]') && node.getClientRects().length);
         const first = focusable[0], last = focusable[focusable.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -921,6 +929,7 @@
     if (copied) event.clipboardData.setData('application/x-dltk-cell',JSON.stringify(copied));
   });
   document.addEventListener('paste', async event => {
+    if (event.defaultPrevented) return;
     let cell = eventCell(event);
     const inEditor = active && event.target === active.field;
     if ((!cell && !inEditor) || !event.clipboardData) return;

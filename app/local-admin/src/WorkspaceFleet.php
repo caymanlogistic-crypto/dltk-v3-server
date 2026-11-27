@@ -33,6 +33,8 @@ function workspace_fleet_display_values(string $kind,array $values): array {
     if ($kind==='fleet-vehicles') {
         $values['A']=workspace_fleet_plate_format($values['A'])??$values['A'];
         $values['H']=workspace_fleet_plate_format($values['H'],true)??$values['H'];
+        $values['B']=mb_strtoupper($values['B']);
+        $values['I']=mb_strtoupper($values['I']);
     }
     return $values;
 }
@@ -99,7 +101,7 @@ function workspace_fleet_values_validated(string $kind,array $values,array $prev
     }
     if (workspace_fleet_trailer_key($plate)) throw new ApiError('invalid_vehicle','Госномер полуприцепа укажите в отдельном столбце.');
     $trailer=workspace_fleet_trailer_values($values);
-    $brand=workspace_unload_text($values['B']??'',160);
+    $brand=mb_strtoupper(workspace_unload_text($values['B']??'',160));
     $type=workspace_unload_text($values['C']??'',100);
     $driverValues=[];
     foreach (array_combine(['A','B','C','D','E'],array_keys(workspace_fleet_driver_columns())) as $target=>$column) {

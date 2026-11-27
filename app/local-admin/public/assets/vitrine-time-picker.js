@@ -139,12 +139,12 @@
       if (field.disabled) return;
       if (popup) { close(true); return; }
       active?.close();
-      window.dispatchEvent(new Event('vitrine-preview-time-opening'));
+      window.dispatchEvent(new Event('vitrine-time-opening'));
       selected = [null,null];
       const digits = mask.read(field.value);
       const name = slot ? 'Выбор периода' : 'Выбор времени';
       popup = document.createElement('div');
-      popup.id = 'vitrine-preview-time-menu';
+      popup.id = 'vitrine-time-menu';
       popup.className = 'ui-time-picker';
       popup.setAttribute('role','dialog');
       popup.setAttribute('aria-label',name);
@@ -209,9 +209,9 @@
       toggle.setAttribute('aria-controls',popup.id);
       popup.showPopover();
       const anchor = wrapper.getBoundingClientRect();
-      popup.style.left = Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px';
-      popup.style.top = Math.max(8,anchor.bottom+popup.offsetHeight+5<innerHeight-8
-        ? anchor.bottom+5 : anchor.top-popup.offsetHeight-5)+'px';
+      popup.style.setProperty('--vitrine-picker-left',Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px');
+      popup.style.setProperty('--vitrine-picker-top',Math.max(8,anchor.bottom+popup.offsetHeight+5<innerHeight-8
+        ? anchor.bottom+5 : anchor.top-popup.offsetHeight-5)+'px');
       const hour = digits.length===4 || (slot && digits.length>=4) ? Number(digits.slice(0,2)) : 0;
       focusOption(hours[hour] ?? hours[0]);
     }
@@ -226,14 +226,12 @@
     });
   }
 
-  window.addEventListener('vitrine-editor-opened',() => {
-    const panel = document.querySelector('.vitrine-editor');
-    const field = panel.querySelector('#vitrine-editor-field');
-    const cell = document.querySelector('[data-edit-cell].is-editing');
+  window.addEventListener('vitrine-editor-opened',event => {
+    const {panel,field,cell} = event.detail;
     const slot = cell?.dataset.kind==='slot';
     if (field && (slot || cell?.dataset.compactInput==='time')) attach(panel,field,slot);
   });
-  window.addEventListener('vitrine-preview-date-opening',()=>active?.close());
+  window.addEventListener('vitrine-date-opening',()=>active?.close());
   window.addEventListener('vitrine-editor-closed',()=>active?.close());
   window.addEventListener('resize',()=>active?.close());
   document.addEventListener('pointerdown',event => {
