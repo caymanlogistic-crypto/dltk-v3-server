@@ -641,8 +641,10 @@
         const shared=cell.dataset.sharedChoices;
         if (shared) sharedOptions[shared]=choices;
         else cell.dataset.choices=JSON.stringify(choices);
+        Object.assign(sharedOptions,data.relatedChoices);
       }
       if (data.dropoffOptions) window.VitrineDropoff?.replaceOptions(data.dropoffOptions);
+      if (data.unloadOptions) window.VitrineRows?.replaceUnloadChoices(data.unloadOptions,data.unloadClients);
       if (field.isConnected) {
         control.replaceOptions(catalogOptions());
         if (dropoff) field.dispatchEvent(new Event('change'));
@@ -663,7 +665,7 @@
     saveButton.addEventListener('click', () => save());
     cancelButton.addEventListener('click', close);
     actions.append(saveButton, cancelButton);
-    if (!dropoff && !isStatus && !documentStatusEditor && !orderField && cell.classList.contains('local-edited')) {
+    if (!dropoff && !isStatus && !documentStatusEditor && !orderField && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
       const resetButton = element('button', 'btn btn-secondary vitrine-editor-reset', 'Исходное');
       resetButton.type = 'button'; resetButton.addEventListener('click', () => save(true));
       buttons.push(resetButton); actions.append(resetButton);
@@ -733,7 +735,9 @@
     if (!active) cell.focus({ preventScroll:true });
   });
   table?.addEventListener('selectstart', event => event.preventDefault());
-  table?.addEventListener('dragstart', event => event.preventDefault());
+  table?.addEventListener('dragstart', event => {
+    if (!event.target.closest('[data-quick-row-drag]')) event.preventDefault();
+  });
   table?.addEventListener('animationend', event => {
     if (event.animationName === 'vitrine-cell-saved') event.target.classList.remove('just-saved','just-remote');
   });
@@ -761,12 +765,6 @@
   table?.addEventListener('dblclick', event => {
     const cell = clickedCell(event);
     if (!cell) return;
-    open(cell);
-  });
-  document.querySelector('[data-quick-add]')?.addEventListener('click',()=>{
-    const cell=document.querySelector('tr[data-draft-slot] td[data-edit-cell]:not([hidden],[data-readonly-cell],[data-derived-source])');
-    if (!cell || active) return;
-    reveal(cell);
     open(cell);
   });
   let cells = Array.from(document.querySelectorAll('td[data-edit-cell]'));

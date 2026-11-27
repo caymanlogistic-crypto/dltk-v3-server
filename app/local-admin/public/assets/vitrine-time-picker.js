@@ -10,6 +10,20 @@
   }).join('');
   let active;
 
+  function bindGridPreview(grid, show, initial=null) {
+    let keyboardIndex = initial;
+    grid.addEventListener('pointermove',event => {
+      if (event.pointerType==='touch') return;
+      const option = event.target.closest('button[data-value]');
+      show(option ? Number(option.dataset.value) : keyboardIndex);
+    });
+    grid.addEventListener('pointerleave',() => show(keyboardIndex));
+    return index => {
+      keyboardIndex = index;
+      show(index);
+    };
+  }
+
   function attach(panel, field, slot) {
     const wrapper = document.createElement('span');
     wrapper.className = slot ? 'ui-time-field ui-slot-field' : 'ui-time-field';
@@ -63,7 +77,6 @@
       const grid = popup.querySelector('[role="listbox"]');
       const preview = popup.querySelector('output');
       let start = null;
-      let keyboardHour = null;
       let visibleEnd;
 
       function showRange(end) {
@@ -83,12 +96,7 @@
           : 'с '+formatHour(start)+' до '+(end===null ? '…' : formatHour(end));
       }
 
-      grid.addEventListener('pointermove',event => {
-        if (event.pointerType==='touch') return;
-        const option = event.target.closest('button[data-value]');
-        showRange(option ? Number(option.dataset.value) : keyboardHour);
-      });
-      grid.addEventListener('pointerleave',() => showRange(keyboardHour));
+      const previewOption = bindGridPreview(grid,showRange);
       grid.addEventListener('click',event => {
         const option = event.target.closest('button[data-value]');
         if (!option) return;
@@ -98,41 +106,45 @@
           return;
         }
         start = hour;
-        keyboardHour = null;
         visibleEnd = undefined;
         option.setAttribute('aria-selected','true');
         popup.querySelector('#vitrine-slot-stage').textContent = 'Окончание периода';
         focusOption(option);
-        showRange(null);
+        previewOption(null);
       });
-      return {
-        hours:grid.children,
-        previewKeyboardHour(hour) {
-          keyboardHour = hour;
-          showRange(hour);
-        },
-      };
+      return {options:grid.children,previewOption};
     }
 
-    function timeGrid(currentTime) {
-      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-time-hours">Время</span></div>'+
+    function timeGrid(currentTime,currentValue) {
+      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-time-hours">Время:</span>'+
+        '<output class="ui-time-preview"></output></div>'+
         '<div class="form-grid-4 ui-time-grid" role="listbox" aria-labelledby="vitrine-time-hours">'+optionMarkup(48,index=>{
           const label=pad(Math.floor(index/2))+':'+pad(index%2*30);
           return [label,label];
         })+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
+      popup.querySelector('output').textContent = currentValue || '\u00a0';
       const selected = grid.children[currentTime];
       if (selected) {
         selected.setAttribute('aria-selected','true');
         selected.classList.add('is-selected');
       }
+      let highlighted;
+      function showTime(index) {
+        const option = grid.children[index];
+        if (option===highlighted) return;
+        if (highlighted!==selected) highlighted?.classList.remove('is-selected');
+        option?.classList.add('is-selected');
+        highlighted = option;
+      }
+      const previewOption = bindGridPreview(grid,showTime);
       grid.addEventListener('click',event => {
         const option = event.target.closest('button[data-value]');
         if (!option) return;
         const index=Number(option.dataset.value);
         commit(Math.floor(index/2),index%2*30);
       });
-      return grid.children;
+      return {options:grid.children,previewOption};
     }
 
     function open() {
@@ -148,11 +160,12 @@
       popup.setAttribute('role','dialog');
       popup.setAttribute('aria-label',name);
       popup.setAttribute('popover','manual');
-      const slotOptions = slot ? slotGrid() : null;
       const hour = digits.length>=4 ? Number(digits.slice(0,2)) : null;
       const minute = Number(digits.slice(2,4));
-      const time = hour!==null && hour<24 && [0,30].includes(minute) ? hour*2+minute/30 : null;
-      const options = slotOptions?.hours ?? timeGrid(time);
+      const validTime = hour!==null && hour<24 && minute<60;
+      const time = validTime && [0,30].includes(minute) ? hour*2+minute/30 : null;
+      const currentValue = validTime ? mask.format(digits) : '';
+      const {options,previewOption} = slot ? slotGrid() : timeGrid(time,currentValue);
       popup.addEventListener('keydown',event => {
         if (event.key==='Escape') {
           event.preventDefault();
@@ -175,9 +188,9 @@
         if (next===undefined) return;
         event.preventDefault();
         event.stopPropagation();
-        const targetHour = Math.max(0,Math.min(last,next));
-        focusOption(list.children[targetHour]);
-        slotOptions?.previewKeyboardHour(targetHour);
+        const targetIndex = Math.max(0,Math.min(last,next));
+        focusOption(options[targetIndex]);
+        previewOption(targetIndex);
       });
       panel.append(popup);
       active = {close,contains:target=>wrapper.contains(target)||popup?.contains(target)};

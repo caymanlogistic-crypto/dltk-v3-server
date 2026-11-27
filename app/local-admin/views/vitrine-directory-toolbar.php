@@ -39,9 +39,6 @@ $searchLabel = $directory === 'clients' ? 'Поиск по клиенту или
     <?php endif; ?>
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
-    <?php if ($embeddedCatalog && $showDraftRows): ?>
-    <button class="btn btn-secondary" type="button" data-quick-add>Добавить запись</button>
-    <?php endif; ?>
     <?php if (!$embeddedCatalog) require __DIR__.'/vitrine-export-button.php'; ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import

@@ -37,9 +37,53 @@ function vitrine_quick_catalog_require(mixed $key): array {
     return $catalog;
 }
 
+function vitrine_quick_catalog_validate_directory(mixed $key,?string $directory): array {
+    $catalog = vitrine_quick_catalog_require($key);
+    if ($directory!==$catalog['directory'] || ($directory==='entries' && (string)$catalog['id']!==($_GET['id']??null))) {
+        throw new ApiError('forbidden','Этот справочник не связан с ячейкой.',403);
+    }
+    return $catalog;
+}
+
+function vitrine_quick_catalog_reorder(): never {
+    if ($_SERVER['REQUEST_METHOD']!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
+    $directory = vitrine_directory_requested();
+    $catalog = vitrine_quick_catalog_validate_directory($_GET['quickOrder'],$directory);
+    $move = wbody();
+    $source = $move['source']??null;
+    $target = $move['target']??null;
+    $after = $move['after']??null;
+    if (!is_int($source) || !is_int($target) || $source===$target || !is_bool($after)) {
+        throw new ApiError('invalid_order','Выберите две разные строки справочника.');
+    }
+    unset($_GET['archive'],$_GET['q'],$_GET['client'],$_GET['partyRole']);
+    workspace_begin();
+    try {
+        $current = workspace_directory_grid_data($catalog['directory'],[])['rowIds'];
+        if (!in_array($source,$current,true) || !in_array($target,$current,true)) {
+            throw new ApiError('not_found','Строка справочника больше не доступна.',404);
+        }
+        $next = array_values(array_filter($current,static fn(int $row): bool=>$row!==$source));
+        $position = array_search($target,$next,true)+(int)$after;
+        array_splice($next,$position,0,[$source]);
+        if ($next!==$current) {
+            $key = workspace_directory_row_order_key($catalog['id'] ?: $catalog['directory']);
+            wquery('INSERT INTO workspace_meta(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+                [$key,wjson($next)]);
+            workspace_audit(['label'=>'Порядок строк справочника','before'=>array_search($source,$current,true)+1,
+                'after'=>$position+1,'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
+        }
+        workspace_db()->commit();
+    } catch (Throwable $error) {
+        if (workspace_db()->inTransaction()) workspace_db()->rollBack();
+        throw $error;
+    }
+    json_response(['saved'=>true]);
+}
+
 function vitrine_quick_catalog_options(): never {
     $key = $_GET['quickOptions'];
-    vitrine_quick_catalog_require($key);
+    $catalog = vitrine_quick_catalog_require($key);
     if ($key==='orderStatus') json_response(['orderStatuses'=>workspace_active_client_order_statuses()]);
     $number = filter_var($_GET['ids']??null,FILTER_VALIDATE_INT);
     if ($number===false || $number===0) throw new ApiError('invalid_rows','Выберите один рейс.');
@@ -48,8 +92,19 @@ function vitrine_quick_catalog_options(): never {
     if (!$row) throw new ApiError('not_found','Строка не найдена.',404);
     if ($key==='A') json_response(['statuses'=>$data['statuses']]);
     $shared = $row['sharedChoices'][$key]??null;
+    $related = array_filter($row['catalogBindings'],static fn(int $id): bool=>$id===$catalog['id']);
+    $unloadOptions = $key==='K' ? $data['unloadOptions'] : null;
+    $unloadClients = $unloadOptions !== null && isset($data['sharedOptionCatalogs']['B'])
+        ? array_filter(
+            $data['unloadClients'],
+            static fn(int $id,string|int $name): bool=>isset($unloadOptions['id:'.$id]) || isset($unloadOptions['name:'.$name]),
+            ARRAY_FILTER_USE_BOTH
+        ) : null;
     json_response([
         'choices'=>$shared===null ? ($row['choices'][$key]??[]) : ($data['sharedOptions'][$shared]??[]),
+        'relatedChoices'=>array_intersect_key($data['sharedOptions'],$related),
         'dropoffOptions'=>$key==='M' ? $data['dropoffOptions'] : null,
+        'unloadOptions'=>$unloadOptions,
+        'unloadClients'=>$unloadClients,
     ]);
 }

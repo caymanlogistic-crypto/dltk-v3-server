@@ -9,6 +9,10 @@
 
   function closeCatalog() {
     const child=frame.contentWindow;
+    if (child?.document.querySelector('[data-quick-order-saving]')) {
+      child.PlanexNotifications.show({message:'Дождитесь сохранения порядка строк.',tone:'warning'});
+      return;
+    }
     if (child?.VitrineGrid?.editing() || child?.document.querySelector('dialog[open]')) {
       child.PlanexNotifications.show({message:'Сначала сохраните правку или нажмите «Отмена».',tone:'warning'});
       return;
@@ -57,8 +61,9 @@
     wrapper.className='vitrine-quick-catalog-field';
     const button=document.createElement('button');
     button.type='button';
-    button.className='btn btn-secondary';
-    button.textContent='Добавить';
+    button.className='btn btn-secondary btn-icon vitrine-excel-button';
+    button.setAttribute('aria-label','Открыть справочник');
+    button.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
     button.setAttribute('data-quick-open','');
     button.setAttribute('aria-haspopup','dialog');
     control.element.before(wrapper);

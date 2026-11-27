@@ -148,6 +148,7 @@ function vitrine_paste_check(): never {
 }
 
 function vitrine_save_cell(): never {
+    if (isset($_GET['quickOrder'])) vitrine_quick_catalog_reorder();
     $directory = vitrine_directory_requested();
     if ($directory !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $directoryBody = wbody();
@@ -275,10 +276,7 @@ function render_vitrine(): void {
     $directory = vitrine_directory_requested();
     $embeddedCatalog = isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
-        $linkedCatalog=vitrine_quick_catalog_require($_GET['quickCatalog']);
-        if ($directory!==$linkedCatalog['directory'] || ($directory==='entries' && (string)$linkedCatalog['id']!==($_GET['id']??null))) {
-            throw new ApiError('forbidden','Этот справочник не связан с ячейкой.',403);
-        }
+        vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         app_frame_headers(true);
     }
     if ($directory==='entries' && is_scalar($_GET['id']??null)) {
