@@ -28,9 +28,9 @@ function workspace_directory_excel_schema(string $directory): array {
     }
     if (!$id && !in_array($kind,['order-statuses','roles','employees'],true)) throw new ApiError('not_found','Справочник не найден.',404);
     if ($kind==='fleet-vehicles') workspace_require('catalog',(string)workspace_fleet_catalog('fleet-drivers'),'view');
-    $labels=array_column($model['columns'],'label','letter');
+    $labels=array_column(array_filter($model['columns'],
+        static fn(array $column): bool=>($column['export']??true)!==false),'label','letter');
     if ($kind==='clients') unset($labels['C']);
-    if ($kind==='fleet-vehicles') $labels=array_diff_key($labels,workspace_fleet_document_fields());
     if ($kind==='unload-points') $labels['C']='Основной контакт';
     return ['id'=>$id,'kind'=>$kind,'labels'=>$labels,'orderKey'=>$id ?: $directory];
 }

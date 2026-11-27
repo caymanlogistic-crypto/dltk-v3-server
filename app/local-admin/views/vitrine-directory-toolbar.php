@@ -49,6 +49,9 @@ $searchLabel = $directory === 'clients' ? 'Поиск по клиенту или
   <?php if ($catalogGrid['canEdit'] && !$archive && !empty($catalogGrid['syncLabel'])): ?>
   <button class="btn" type="button" id="client-catalog-sync"><?= $escape($catalogGrid['syncLabel']) ?></button>
   <?php endif; ?>
+  <?php if (!empty($catalogGrid['standaloneCard'])): ?>
+  <button class="btn" type="button" data-standalone-card-open>Транспорт перевозчика</button>
+  <?php endif; ?>
   <?php if ($directory === 'entries' && !empty($catalogGrid['hasDetails'])): ?>
   <button class="btn" type="button" data-directory-details>Реквизиты</button>
   <?php if (!empty($catalogGrid['unkeyedCount'])): ?>
@@ -97,6 +100,7 @@ $searchLabel = $directory === 'clients' ? 'Поиск по клиенту или
 </dialog>
 <?php endif; ?>
 
+<?php if (!empty($catalogGrid['standaloneCard'])) require __DIR__.'/vitrine-standalone-card.php'; ?>
 <?php if (!empty($catalogGrid['clientUnloadCatalog'])) require __DIR__.'/vitrine-client-unload-dialog.php'; ?>
 <?php if (!empty($catalogGrid['clientManagers'])) require __DIR__.'/vitrine-client-managers-dialog.php'; ?>
 <?php if (!empty($catalogGrid['unloadPoints'])): ?>

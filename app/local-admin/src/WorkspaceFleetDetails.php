@@ -66,7 +66,7 @@ function workspace_fleet_trip_vehicle_key(string $value): string {
 }
 
 function workspace_fleet_retired_kind(string $kind): bool {
-    return in_array($kind,['fleet-drivers','transport','drivers-detailed','drivers-legacy'],true)
+    return in_array($kind,['transport','drivers-detailed','drivers-legacy'],true)
         && workspace_fleet_catalog('fleet-vehicles')>0;
 }
 
@@ -96,6 +96,43 @@ function workspace_fleet_edit_values(array $body): array {
 function workspace_fleet_document_labels(): array {
     return ['P'=>'Дата рождения','J'=>'Серия и номер паспорта','N'=>'Кем выдан паспорт','O'=>'Дата выдачи паспорта',
         'K'=>'Серия и номер ВУ','L'=>'Дата выдачи ВУ','M'=>'ВУ действует до'];
+}
+
+function workspace_driver_directory_fields(): array {
+    return [
+        'F'=>['Дата рождения','birth_date'],
+        'G'=>['Серия и номер паспорта','passport_number'],
+        'H'=>['Кем выдан паспорт','passport_issuer'],
+        'I'=>['Дата выдачи паспорта','passport_issued'],
+        'J'=>['Код подразделения','passportDepartment'],
+        'K'=>['Серия и номер ВУ','license_number'],
+        'L'=>['Дата выдачи ВУ','license_issued'],
+        'M'=>['ВУ действует до','license_expires'],
+        'N'=>['ИНН','inn'],
+    ];
+}
+
+function workspace_driver_directory_requisites(array $ids): array {
+    if (!$ids) return [];
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $source=wquery("SELECT e.id,d.birth_date,d.passport_number,d.passport_issuer,d.passport_issued,
+        d.license_number,d.license_issued,d.license_expires,m.value AS imported
+        FROM catalog_entries e LEFT JOIN fleet_driver_documents d ON d.driver_id=e.id
+        LEFT JOIN workspace_meta m ON m.`key`=CONCAT('driver_import_details_',e.id)
+        WHERE e.id IN ($slots)",$ids)->fetchAll();
+    $values=[];
+    $fields=workspace_driver_directory_fields();
+    foreach ($source as $driver) {
+        $imported=json_decode($driver['imported']??'{}',true)??[];
+        foreach ($fields as $column=>[, $field]) {
+            $value=(string)($driver[$field]??$imported[$field]??'');
+            if ($value!=='' && in_array($column,['F','I','L','M'],true)) {
+                $value=implode('.',array_reverse(explode('-',$value)));
+            }
+            $values[(int)$driver['id']][$column]=$value;
+        }
+    }
+    return $values;
 }
 
 function workspace_fleet_document_fields(): array {
