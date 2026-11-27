@@ -42,7 +42,9 @@
       const address=cell ? cell.dataset.column+(cell.closest('tr').querySelector('th')?.firstChild?.textContent??'') : '';
       throw new Error([address,'Ячейка недоступна для вставки.'].filter(Boolean).join(' · '));
     }
-    if (Number(cell.dataset.row)<1) throw new Error('Вставьте диапазон в сохранённые строки.');
+    if (Number(cell.dataset.row)<1 && !cell.closest('[data-trip-draft]')) {
+      throw new Error('Вставьте диапазон в сохранённые строки справочника.');
+    }
   }
 
   function rememberBefore(cell) {
@@ -69,14 +71,16 @@
     for (const [i,item] of data.cells.entries()) {
       const {cell,payload:target}=changes[i];
       if (item.row!==target.row || item.column!==target.column) throw new Error('Изменился состав диапазона. Обновите таблицу.');
+      if (target.row<0) continue;
       grid.applyRangeSave(window.VitrineRows.resolveCell(cell),item.result);
       keys.add(String(item.row));
     }
     retry=null;
     rows.invalidateRangeRows(keys);
-    return new Map(data.cells.map((item,index)=>[
+    const saved=new Map(data.cells.map((item,index)=>[
       item.row+':'+item.column,{cell:rows.resolveCell(changes[index].cell),result:item.result}
     ]));
+    return {saved,createdRows:data.createdRows??{}};
   }
 
   async function paste(anchor,source) {
@@ -92,8 +96,9 @@
       for (const [r,row] of loaded.entries()) {
         for (const [c,column] of columns.entries()) {
           const cell=cellAt(row,column);
-          check(cell);
           const {value,source:ref}=source[r%source.length][c%source[0].length];
+          if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
+          check(cell);
           const change=rememberBefore(cell);
           if (value!=='' && requiresForm(cell)) throw new Error('Откройте форму «Сдача» для выбора точки.');
           clears ||= value==='' && change.before!=='';
@@ -109,14 +114,21 @@
           changes.push({...change,payload:{...payload(cell,value),...(ref ? {source:ref} : {})}});
         }
       }
+      if (!changes.length) throw new Error('В буфере нет данных для новых строк.');
       if (clears && !await confirmClearing()) return;
-      const saved=await send('pasteRange',changes);
+      const {saved,createdRows}=await send('pasteRange',changes);
       const history=[];
       let blocked=false;
       for (const change of changes) {
         const {initial,before,reset}=change;
         const key=initial.row+':'+initial.column;
         const {cell,result}=saved.get(key);
+        const createdRow=createdRows[initial.row];
+        if (createdRow) {
+          history.push({row:createdRow,column:initial.column,value:'',reset:false,
+            revision:result.revision,baseHash:result.baseHash,beforeRevision:0,beforeHash:result.baseHash});
+          continue;
+        }
         const orderStatus=priorOrderStatus.get(key);
         history.push({...payload(cell,before),reset,beforeRevision:initial.revision,beforeHash:initial.baseHash,
           ...(orderStatus!==undefined && orderStatus!==cell.dataset.orderStatus && before!=='' ? {orderStatus} : {})});
@@ -131,6 +143,18 @@
       }
       grid.rememberRange({cells:history,blocked});
       range.pasted();
+      const firstCreated=Object.values(createdRows)[0];
+      if (firstCreated) {
+        try {
+          await rows.refreshManifest();
+          if (Number(anchor.dataset.row)<0) {
+            const target=createdRows[anchor.dataset.row]??firstCreated;
+            await rows.activate({dataset:{row:String(target),column:anchor.dataset.column}});
+          }
+        } catch (error) {
+          window.PlanexNotifications.show({tone:'danger',message:'Рейсы сохранены. Обновите таблицу, чтобы их увидеть.'});
+        }
+      }
     });
   }
 
@@ -149,7 +173,7 @@
         }
         return {cell,payload:item};
       });
-      const restored=await send('undoRange',changes);
+      const {saved:restored}=await send('undoRange',changes);
       return snapshot.map(item=>({row:item.row,column:item.column,beforeRevision:item.beforeRevision,beforeHash:item.beforeHash,
         ...payload(restored.get(item.row+':'+item.column).cell,item.value)}));
     });

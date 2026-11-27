@@ -11,7 +11,8 @@ function vitrine_save_range(?string $directory, array $body): array {
     }
     $ids = $targets = [];
     foreach ($cells as $cell) {
-        if (!is_array($cell) || !is_int($cell['row']??null) || $cell['row']<1 ||
+        if (!is_array($cell) || !is_int($cell['row']??null) || $cell['row']===0 ||
+            ($cell['row']<0 && (!$paste || $directory!==null || $cell['row'] < -WORKSPACE_AVTOVYVOZ_DRAFT_ROWS)) ||
             !is_string($cell['column']??null) || !preg_match('/^[A-Z]{1,3}$/D',$cell['column']) ||
             !is_string($cell['value']??null) || mb_strlen($cell['value'])>20000 ||
             !is_int($cell['revision']??null) || $cell['revision']<0 ||
@@ -31,6 +32,25 @@ function vitrine_save_range(?string $directory, array $body): array {
     return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user) {
         $cached = wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
+        $newRows = [];
+        $draftSlots = array_filter(array_keys($targets),static fn(int $row): bool=>$row<0);
+        if ($draftSlots) {
+            $draftData = vitrine_data([min($draftSlots)]);
+            $draft = $draftData['tripDraft'];
+            if (!$draft) throw new ApiError('forbidden','Нет доступа к созданию рейсов.',403);
+            foreach ($draftSlots as $slot) {
+                foreach ($targets[$slot] as $cell) {
+                    if ($cell['revision']!==0 || !hash_equals($draft['baseHash'],$cell['baseHash'])) {
+                        throw new ApiError('revision_conflict','Шаблон новой строки изменился. Обновите таблицу.',409);
+                    }
+                    if (trim($cell['value'])!=='') {
+                        $newRows[$slot] ??= workspace_create_record($draftData['table']);
+                    }
+                }
+                unset($ids[$slot]);
+                if (isset($newRows[$slot])) $ids[$newRows[$slot]] = $newRows[$slot];
+            }
+        }
         $data = $directory === null ? vitrine_data(array_values($ids)) : null;
         $directoryRows = $directory === null ? [] :
             array_column(workspace_directory_grid_data($directory,array_keys($targets))['rows'],null,'rowIndex');
@@ -50,6 +70,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             $row = $cell['row'];
             $column = $cell['column'];
             $value = $cell['value'];
+            if ($row<0 && trim($value)==='') continue;
             $reset = !$paste && $directory === null && ($cell['reset']??false) === true;
             $clear = $value === '' && !$reset;
             $cell = array_intersect_key($cell,array_flip(['row','column','value','revision','baseHash','source']));
@@ -63,6 +84,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
             try {
                 if ($directory === null) {
+                    $cell['row'] = $newRows[$row] ?? $row;
                     if (isset($updated[$row][$column])) $cell['revision'] = $updated[$row][$column];
                     $state = $column==='K' && isset($refreshUnload[$row]) ? vitrine_data(array_values($ids)) : $data;
                     $result = vitrine_table_cell($cell,$state);
@@ -97,13 +119,14 @@ function vitrine_save_range(?string $directory, array $body): array {
                         'after'=>$result['revision'],'hash'=>$result['baseHash']];
                 }
             } catch (ApiError $error) {
-                $label = $directoryRows[$row]['rowLabel']??$row;
-                throw new ApiError($error->publicCode,$column.$label.' · '.$error->publicMessage,$error->httpStatus);
+                $label = $row<0 ? 'Новая строка '.abs($row).', столбец '.$column : $column.($directoryRows[$row]['rowLabel']??$row);
+                throw new ApiError($error->publicCode,$label.' · '.$error->publicMessage,$error->httpStatus);
             }
             $results[$index] = ['row'=>$row,'column'=>$column,'result'=>$result];
         }
+        foreach ($newRows as $row) workspace_event('row.changed',['tableSlug'=>$data['table']['slug'],'row'=>$row]);
         ksort($results);
-        $result = ['cells'=>array_values($results)];
+        $result = ['cells'=>array_values($results),'createdRows'=>(object)$newRows];
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user,$request,wjson($result)]);
         return $result;
     });
