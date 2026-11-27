@@ -10,10 +10,10 @@
 
   function attach(panel, field, slot) {
     const wrapper = document.createElement('span');
-    wrapper.className = slot ? 'input-group' : 'ui-time-field';
+    wrapper.className = slot ? 'ui-time-field ui-slot-field' : 'ui-time-field';
     const toggle = document.createElement('button');
     toggle.type = 'button';
-    toggle.className = slot ? 'input-affix is-suffix' : 'ui-time-toggle';
+    toggle.className = 'ui-time-toggle';
     toggle.setAttribute('aria-label',slot ? 'Открыть выбор периода' : 'Открыть выбор времени');
     toggle.setAttribute('aria-haspopup','dialog');
     toggle.setAttribute('aria-expanded','false');

@@ -45,8 +45,9 @@
 
   function attach(panel, field, config) {
     if (!field || field.readOnly || field.disabled) return;
-    const wrapper = document.createElement('span');
-    wrapper.className = 'ui-date-field';
+    const slotWrapper = config.kind==='slot' ? field.closest('.ui-slot-field') : null;
+    const wrapper = slotWrapper ?? document.createElement('span');
+    if (!slotWrapper) wrapper.className = 'ui-date-field';
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'ui-date-toggle';
@@ -63,10 +64,11 @@
       enclosingLabel.htmlFor = field.id;
       enclosingLabel.className = 'field-label';
       group.append(enclosingLabel,wrapper);
-    } else {
+    } else if (!slotWrapper) {
       field.before(wrapper);
     }
-    wrapper.append(field,toggle);
+    if (slotWrapper) wrapper.append(toggle);
+    else wrapper.append(field,toggle);
 
     const isSlot = config.kind==='slot';
     const originalPlaceholder = field.placeholder;

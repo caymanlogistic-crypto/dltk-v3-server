@@ -142,7 +142,7 @@ if ($method==='POST' && in_array($path,['/api/vitrine/cell','/api/vitrine/paste-
         'statusColor'=>$status['color']??null,'statusId'=>$status['id']??null,
     ]+$extra);
 }
-if ($method!=='GET' || $path!=='/') {
+if ($method!=='GET' || !in_array($path,['/','/api/workspace/manifest','/api/vitrine/rows'],true)) {
     http_response_code(404);
     return;
 }
@@ -162,13 +162,27 @@ $directory=$catalogGrid=$tripDraft=null;
 $isAvtovyvoz=$showDraftRows=false;
 $rowArchive=($_GET['archive']??null)==='1';
 $gridWidth=$defaultGridWidth='full';
-$rows=$sharedChoices=$initialOrderStatuses=$calendars=$editorTypes=$derived=[];
+$rows=$sharedChoices=$calendars=$editorTypes=$formats=[];
+$formatLabels=[''=>'Все форматы','date'=>'Дата и время','select'=>'Списки',
+    'number'=>'Числа','text'=>'Текст','view'=>'Только просмотр'];
+$ratingLabels=[''=>'Все оценки','10'=>'10','9,8'=>'9,8','9,5'=>'9,5'];
+$filterValue=static fn(string $name): string=>is_string($_GET[$name]??null) ? trim($_GET[$name]) : '';
+$query=$filterValue('q');
+$formatFilter=$filterValue('format');
+$ratingFilter=$filterValue('rating');
 $ratings=require __DIR__.'/ratings.php';
 foreach ($examples as $row=>$sample) {
     $type=$sample['type'];
     $editorTypes[$row]=$type;
     $calendar=preview_calendar($sample,$today);
     if ($calendar!==null) $calendars[$row]=$calendar;
+    $formats[$row]=match (true) {
+        !empty($sample['readOnly'])=>'view',
+        in_array($type,['status','choice'],true)=>'select',
+        $calendar!==null || $type==='time'=>'date',
+        in_array($type,['weight','distance','money','expense','minimum','cargo-value','cargo-places','percent'],true)=>'number',
+        default=>'text',
+    };
     $score=$ratings[$sample['label']]??null;
     $rating=$score===null ? '—' : rtrim(rtrim(number_format($score,1,',',''),'0'),',');
     $mask=match ($type) {
@@ -188,11 +202,9 @@ foreach ($examples as $row=>$sample) {
     $fill=$chosen['color']??'';
     if (array_key_exists('initialOrderStatus',$sample)) {
         $code=$sample['initialOrderStatus'];
-        $initialOrderStatuses[$row]=$code;
         $fill=$orderStatuses[$code]['color']??'';
     }
     $readOnly=$sample['readOnly']??false;
-    if (isset($sample['derived'])) $derived[$row]=$sample['derived'];
     $rule=$sample['rule'];
     $singleLine=!$readOnly && !in_array($type,['choice','status','slot','text'],true);
     $model=[
@@ -215,9 +227,22 @@ foreach ($examples as $row=>$sample) {
         $model['references']=['A'=>['id'=>1]];
     }
     if (!empty($sample['tripDriver'])) $model['tripDriverCards']=['A'=>true];
+    if (array_key_exists('initialOrderStatus',$sample)) $model['orderStatuses']=['A'=>$sample['initialOrderStatus']];
+    if (isset($sample['derived'])) $model['derivedSources']=['A'=>$sample['derived']];
     $rows[]=$model;
 }
-if ($rowArchive) $rows=[];
+$rows=$rowArchive ? [] : array_values(array_filter($rows,static fn(array $row): bool=>
+    ($formatFilter==='' || !isset($formatLabels[$formatFilter]) || $formats[$row['rowIndex']]===$formatFilter)
+    && ($ratingFilter==='' || !isset($ratingLabels[$ratingFilter]) || $row['values']['C']===$ratingFilter)
+    && ($query==='' || mb_stripos($row['rowLabel'].' '.implode(' ',$row['values']),$query)!==false)));
+if ($path==='/api/workspace/manifest') json_response(['rowIds'=>array_column($rows,'rowIndex')]);
+if ($path==='/api/vitrine/rows') {
+    $requested=array_fill_keys(explode(',',$filterValue('ids')),true);
+    $rows=array_filter($rows,static fn(array $row): bool=>isset($requested[$row['rowIndex']]));
+    ob_start();
+    require $view.'/vitrine-rows.php';
+    json_response(['rowIds'=>array_column($rows,'rowIndex'),'html'=>ob_get_clean()]);
+}
 $preferences=['layoutOverrides'=>['pinned'=>[],'widths'=>['A'=>260,'B'=>770,'C'=>110]]];
 if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'night','version'=>1];
 ?>
@@ -231,11 +256,10 @@ if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'nigh
   <meta id="vitrine-row-manifest" content="<?= $escape(json_encode(array_column($rows,'rowIndex'))) ?>">
   <meta id="vitrine-status-data" content="<?= $escape(json_encode(compact('statuses','palette'))) ?>">
   <meta id="vitrine-order-statuses" content="<?= $escape(json_encode($orderStatuses)) ?>">
-  <meta id="vitrine-preview-order-statuses" content="<?= $escape(json_encode($initialOrderStatuses)) ?>">
   <meta id="vitrine-shared-options" content="<?= $escape(json_encode($sharedChoices)) ?>">
   <meta id="vitrine-dropoff-options" content="<?= $escape(json_encode($dropoffProfiles)) ?>">
   <meta id="vitrine-preview-calendars" content="<?= $escape(json_encode($calendars)) ?>">
-  <meta id="vitrine-preview-presentation" content="<?= $escape(json_encode(compact('editorTypes','derived'))) ?>">
+  <meta id="vitrine-preview-presentation" content="<?= $escape(json_encode($editorTypes)) ?>">
   <title>Автовывоз — проверка форматов</title>
   <link rel="stylesheet" href="/assets/vitrine.css">
   <?php foreach ($scripts as $script): ?>
@@ -255,10 +279,20 @@ if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'nigh
   <main class="content ui-detail-card" id="workspace" tabindex="-1">
     <section class="vitrine-catalog-toolbar" aria-label="Управление таблицей">
       <h1>Таблица: <strong>Автовывоз</strong></h1>
-      <div class="vitrine-grid-tools">
-        <?php require $view.'/vitrine-archive-filter.php'; ?>
+      <form class="vitrine-catalog-search" method="get" action="/">
+        <?php foreach ([
+            'archive'=>['Фильтр записей',['0'=>'Активные','1'=>'Архив']],
+            'format'=>['Фильтр по формату',$formatLabels],
+            'rating'=>['Фильтр по оценке',$ratingLabels],
+        ] as $parameter=>[$label,$options]): ?>
+        <div class="vitrine-directory-visibility" data-vitrine-filter-param="<?= $escape($parameter) ?>"
+             data-filter-label="<?= $escape($label) ?>"
+             data-filter-options="<?= $escape(json_encode(array_map(static fn($value,$label): array=>['value'=>(string)$value,'label'=>$label],array_keys($options),array_values($options)))) ?>"></div>
+        <?php endforeach; ?>
+        <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($query) ?>"
+               aria-label="Поиск по таблице" placeholder="Поиск по таблице">
         <?php require $view.'/vitrine-export-button.php'; ?>
-      </div>
+      </form>
     </section>
     <?php require $view.'/vitrine-clear-cell-dialog.php'; ?>
     <?php require $view.'/vitrine-hide-column-dialog.php'; ?>

@@ -314,10 +314,12 @@
       do{
         refreshAgain=false;
         const query=requestedSearch;
-        const response=await fetch(window.VitrineGridScope.url('/api/workspace/manifest',{rowFilters:true,search:query}),{credentials:'same-origin'});
-        if(query!==requestedSearch){refreshAgain=true;continue;}
+        const manifestUrl=()=>window.VitrineGridScope.url('/api/workspace/manifest',{rowFilters:true,search:requestedSearch});
+        const urlRequested=manifestUrl();
+        const response=await fetch(urlRequested,{credentials:'same-origin'});
+        if(query!==requestedSearch||urlRequested!==manifestUrl()){refreshAgain=true;continue;}
         const result=await response.json();
-        if(query!==requestedSearch){refreshAgain=true;continue;}
+        if(query!==requestedSearch||urlRequested!==manifestUrl()){refreshAgain=true;continue;}
         if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось обновить список строк.');
         if(!Array.isArray(result.rowIds)||result.rowIds.some(id=>!Number.isInteger(id)))throw new Error('Некорректный список строк.');
         if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
@@ -387,9 +389,9 @@
     refreshFleetDocuments,
     applyFleetDocuments,
     exportRows,
-    filterDirectory(query){
+    filterDirectory(query,{force=false}={}){
       requestedSearch=query;
-      if(query!==appliedSearch||refreshTask)return refreshManifest();
+      if(force||query!==appliedSearch||refreshTask)return refreshManifest();
     },
     catalogPatch(patch){
       if(!patch.catalogId||!patch.id||typeof patch.name!=='string')return;

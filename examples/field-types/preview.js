@@ -1,18 +1,9 @@
 'use strict';
 
 (() => {
-  const orderStatuses = JSON.parse(document.getElementById('vitrine-preview-order-statuses').content);
-  const {editorTypes,derived} = JSON.parse(document.getElementById('vitrine-preview-presentation').content);
+  const editorTypes = JSON.parse(document.getElementById('vitrine-preview-presentation').content);
   let demoPassword = 'Учебный-123';
   const cellFor = row => document.querySelector('tr[data-row-number="' + row + '"] td[data-column="A"]');
-  for (const [row, code] of Object.entries(orderStatuses)) {
-    const cell = cellFor(row);
-    if (cell) cell.dataset.orderStatus = code;
-  }
-  for (const [row, source] of Object.entries(derived)) {
-    const cell = cellFor(row);
-    if (cell) cell.dataset.derivedSource = source;
-  }
 
   window.addEventListener('vitrine-editor-opened', event => {
     const panel = document.querySelector('.vitrine-editor');
