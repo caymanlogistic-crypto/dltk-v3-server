@@ -3,12 +3,12 @@
 // The Vitrine time picker also serves hour intervals in the slot editor.
 (() => {
   const pad = value => String(value).padStart(2,'0');
-  const optionMarkup = (count, label) => Array.from({length:count},(_,value) =>
+  const hourMarkup = label => Array.from({length:24},(_,value) =>
     '<button type="button" class="ui-time-option" role="option" aria-selected="false" '+
     'tabindex="-1" data-value="'+value+'" aria-label="'+label+' '+pad(value)+'">'+pad(value)+'</button>').join('');
   let active;
 
-  function attach(panel, field, slot, showTimePicker) {
+  function attach(panel, field, slot) {
     const wrapper = document.createElement('span');
     wrapper.className = slot ? 'ui-time-field ui-slot-field' : 'ui-time-field';
     const toggle = document.createElement('button');
@@ -37,10 +37,6 @@
       list.querySelector('[tabindex="0"]')?.setAttribute('tabindex','-1');
       option.tabIndex = 0;
       option.focus({preventScroll:true});
-      const optionBounds = option.getBoundingClientRect();
-      const listBounds = list.getBoundingClientRect();
-      if (optionBounds.top<listBounds.top) list.scrollTop -= listBounds.top-optionBounds.top;
-      else if (optionBounds.bottom>listBounds.bottom) list.scrollTop += optionBounds.bottom-listBounds.bottom;
     }
 
     const mask = slot ? window.VitrineSlot : window.VitrineCompactInput.time;
@@ -60,7 +56,7 @@
       popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading">Слот:</span>'+
         '<span class="vitrine-sr-only" id="vitrine-slot-stage" aria-live="polite">Начало периода</span>'+
         '<output class="ui-time-preview">'+emptyPreview+'</output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
-        optionMarkup(24,'Час')+'</div>';
+        hourMarkup('Час')+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
       const preview = popup.querySelector('output');
       let start = null;
@@ -115,6 +111,22 @@
       };
     }
 
+    function hourGrid(currentHour) {
+      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-time-hours">Часы</span></div>'+
+        '<div class="form-grid-4" role="listbox" aria-labelledby="vitrine-time-hours">'+hourMarkup('Часы')+'</div>';
+      const grid = popup.querySelector('[role="listbox"]');
+      const selected = grid.children[currentHour];
+      if (selected) {
+        selected.setAttribute('aria-selected','true');
+        selected.classList.add('is-selected');
+      }
+      grid.addEventListener('click',event => {
+        const option = event.target.closest('button[data-value]');
+        if (option) commit(Number(option.dataset.value),0);
+      });
+      return grid.children;
+    }
+
     function open() {
       if (!field.isConnected || field.disabled) return;
       if (popup) { close(true); return; }
@@ -129,35 +141,8 @@
       popup.setAttribute('aria-label',name);
       popup.setAttribute('popover','manual');
       const slotOptions = slot ? slotGrid() : null;
-      const [hour,minute] = digits.length>=4 && (slot || digits.length===4)
-        ? [Number(digits.slice(0,2)),Number(digits.slice(2,4))] : [0,0];
-      let hours;
-      if (slotOptions) hours = slotOptions.hours;
-      else {
-        popup.innerHTML = '<div class="ui-time-columns"><div><div class="ui-time-label" id="vitrine-time-first">Часы'+
-          '</div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-time-first" data-part="0">'+
-          optionMarkup(24,'Часы')+'</div></div><div><div class="ui-time-label" id="vitrine-time-second">Минуты'+
-          '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-second" data-part="1">'+
-          optionMarkup(60,'Минуты')+'</div></div></div>';
-        const [hourList,minuteList] = popup.querySelectorAll('[data-part]');
-        hours = hourList.children;
-        const currentHour=hours[hour];
-        const currentMinute=minuteList.children[minute];
-        if (digits.length===4 && currentHour && currentMinute) {
-          for (const option of [currentHour,currentMinute]) {
-            option.setAttribute('aria-selected','true');
-            option.classList.add('is-selected');
-          }
-        }
-        (currentMinute ?? minuteList.firstElementChild).tabIndex=0;
-        popup.addEventListener('click',event => {
-          const option = event.target.closest('button[data-value]');
-          if (!option) return;
-          const value=Number(option.dataset.value);
-          if (option.parentElement===hourList) commit(value,currentMinute ? minute : 0);
-          else commit(currentHour ? hour : 0,value);
-        });
-      }
+      const hour = digits.length>=4 ? Number(digits.slice(0,2)) : null;
+      const hours = slotOptions?.hours ?? hourGrid(hour);
       popup.addEventListener('keydown',event => {
         if (event.key==='Escape') {
           event.preventDefault();
@@ -169,24 +154,14 @@
         if (!option) return;
         const list = option.parentElement;
         if (event.key==='Tab') {
-          const adjacent = Number(list.dataset.part)+(event.shiftKey ? -1 : 1);
-          const nextOption = slot ? null : popup.querySelector('[data-part="'+adjacent+'"] [tabindex="0"]');
           event.stopPropagation();
-          if (nextOption) {
-            event.preventDefault();
-            focusOption(nextOption);
-          } else {
-            close();
-            toggle.focus({preventScroll:true});
-          }
+          close();
+          toggle.focus({preventScroll:true});
           return;
         }
         const value = Number(option.dataset.value);
         const last = list.children.length-1;
-        const hourGrid = slot || list.dataset.part==='0';
-        const stride = hourGrid ? 4 : 1;
-        const horizontal = hourGrid ? {ArrowLeft:value-1,ArrowRight:value+1} : {};
-        const next = {ArrowUp:value-stride,ArrowDown:value+stride,Home:0,End:last,...horizontal}[event.key];
+        const next = {ArrowUp:value-4,ArrowDown:value+4,ArrowLeft:value-1,ArrowRight:value+1,Home:0,End:last}[event.key];
         if (next===undefined) return;
         event.preventDefault();
         event.stopPropagation();
@@ -207,20 +182,19 @@
     }
 
     toggle.addEventListener('click',open);
-    field.addEventListener('keydown',event => {
+    if (slot) field.addEventListener('keydown',event => {
       if (event.altKey && event.key==='ArrowUp') {
         event.preventDefault();
         event.stopPropagation();
         open();
       }
     });
-    if (showTimePicker) queueMicrotask(open);
   }
 
   window.addEventListener('vitrine-editor-opened',event => {
-    const {panel,field,cell,showTimePicker} = event.detail;
+    const {panel,field,cell} = event.detail;
     const slot = cell?.dataset.kind==='slot';
-    if (field && (slot || cell?.dataset.compactInput==='time')) attach(panel,field,slot,showTimePicker);
+    if (field && (slot || cell?.dataset.compactInput==='time')) attach(panel,field,slot);
   });
   window.addEventListener('vitrine-date-opening',()=>active?.close());
   window.addEventListener('vitrine-editor-closed',()=>active?.close());
