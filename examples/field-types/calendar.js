@@ -9,7 +9,7 @@
   const months = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
   const weekdays = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   const pad = value => String(value).padStart(2,'0');
-  const fullYear = new Set(['birth-date','passport-date','license-issued','license-date']);
+  const fullYear = new Set(['birth-date','license-issued','license-date']);
   const daySteps = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
   let dismiss = null;
 
@@ -83,12 +83,12 @@
 
     if (isSlot) {
       field.addEventListener('input',() => {
-        const hours = slotHours();
-        if (!pendingDay || hours.length<4) return;
+        const digits = window.VitrineSlot.read(field.value) || field.value.replace(/[^0-9]/g,'');
+        if (!pendingDay || digits.length<4) return;
         const date = pendingDay;
         pendingDay = '';
         field.placeholder = originalPlaceholder;
-        update(window.VitrineSlot.format(hours+format(date).replaceAll('.','')));
+        if (digits.length===4) update(window.VitrineSlot.format(digits+format(date).replaceAll('.','')));
       });
     }
 
@@ -205,6 +205,7 @@
 
     function open() {
       if (popup) { close(true); return; }
+      window.dispatchEvent(new Event('vitrine-preview-date-opening'));
       view = bounded(parse(pendingDay || read(field)) || parse(today));
       popup = document.createElement('div');
       popup.id = 'vitrine-preview-date-menu';
@@ -267,6 +268,7 @@
       : panel.querySelector('#vitrine-editor-field');
     attach(panel,field,config);
   });
+  window.addEventListener('vitrine-preview-time-opening',()=>dismiss?.close());
   window.addEventListener('vitrine-editor-closed',()=>dismiss?.close());
   window.addEventListener('resize',()=>dismiss?.close());
   document.addEventListener('pointerdown',event => {

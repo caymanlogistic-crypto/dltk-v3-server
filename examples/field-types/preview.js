@@ -2,7 +2,7 @@
 
 (() => {
   const orderStatuses = JSON.parse(document.getElementById('vitrine-preview-order-statuses').content);
-  const {compactEditors,derived} = JSON.parse(document.getElementById('vitrine-preview-presentation').content);
+  const {editorTypes,derived} = JSON.parse(document.getElementById('vitrine-preview-presentation').content);
   const cellFor = row => document.querySelector('tr[data-row-number="' + row + '"] td[data-column="A"]');
   for (const [row, code] of Object.entries(orderStatuses)) {
     const cell = cellFor(row);
@@ -15,12 +15,23 @@
 
   window.addEventListener('vitrine-editor-opened', event => {
     const panel = document.querySelector('.vitrine-editor');
-    panel.querySelector(':scope > .vitrine-editor-note')?.remove();
+    panel.querySelectorAll(':scope > .vitrine-editor-note, :scope > .vitrine-editor-help').forEach(node => node.remove());
     const title = panel.querySelector(':scope > .vitrine-editor-title');
-    if (title && compactEditors.includes(event.detail.row)) {
+    if (title) {
       panel.setAttribute('aria-label',title.textContent);
       panel.removeAttribute('aria-labelledby');
       title.remove();
+    }
+    if (editorTypes[event.detail.row]==='vehicle-brand') {
+      const field = panel.querySelector('#vitrine-editor-field');
+      field.addEventListener('input', () => {
+        if (field.value === field.value.toUpperCase()) return;
+        const {selectionStart,selectionEnd} = field;
+        const start = field.value.slice(0,selectionStart).toUpperCase().length;
+        const end = field.value.slice(0,selectionEnd).toUpperCase().length;
+        field.value = field.value.toUpperCase();
+        field.setSelectionRange(start,end);
+      });
     }
   });
 

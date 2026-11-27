@@ -9,13 +9,13 @@ $scripts=[
     'vitrine-theme.js','vitrine-grid-scope.js','workspace-paths.js','vitrine-notifications.js',
     'vitrine.js','vitrine-display.js','vitrine-select.js','vitrine-statuses.js','vitrine-slot.js',
     'vitrine-dropoff.js','preview.js','vitrine-editor.js',
-    'vitrine-rows.js','vitrine-catalog-search.js','vitrine-table-export.js',
+    'vitrine-rows.js','vitrine-catalog-search.js','vitrine-table-export.js','time-picker.js',
 ];
 if (is_file(__DIR__.'/calendar.js')) $scripts[]='calendar.js';
 $asset=substr($path,strlen('/assets/'));
 if (str_starts_with($path,'/assets/') && in_array($asset,[...$styles,...$scripts],true)) {
     header('Content-Type: '.(in_array($asset,$styles,true) ? 'text/css' : 'text/javascript').'; charset=UTF-8');
-    readfile(in_array($asset,['preview.js','calendar.js'],true) ? __DIR__.'/'.$asset : $app.'/public/assets/'.$asset);
+    readfile(in_array($asset,['preview.js','calendar.js','time-picker.js'],true) ? __DIR__.'/'.$asset : $app.'/public/assets/'.$asset);
     return;
 }
 if ($path==='/favicon.ico') {
@@ -115,7 +115,11 @@ if ($method==='POST' && in_array($path,['/api/vitrine/cell','/api/vitrine/paste-
     } catch (ApiError $error) {
         preview_error($error->publicMessage,$error->publicCode);
     }
-    if ($path==='/api/vitrine/paste-check') json_response(['accepted'=>true]);
+    if ($path==='/api/vitrine/paste-check') {
+        $pasteResult=['accepted'=>true];
+        if (in_array($type,['vehicle-brand','plate','trailer','passport'],true)) $pasteResult['editorValue']=$shown;
+        json_response($pasteResult);
+    }
     json_response([
         'value'=>$shown,'original'=>$sample['value'],'baseHash'=>'preview',
         'revision'=>(int)($request['revision']??0)+1,'edited'=>$shown!==$sample['value'],
@@ -142,16 +146,17 @@ $directory=$catalogGrid=$tripDraft=null;
 $isAvtovyvoz=$showDraftRows=false;
 $rowArchive=($_GET['archive']??null)==='1';
 $gridWidth=$defaultGridWidth='full';
-$rows=$sharedChoices=$initialOrderStatuses=$calendars=$compactEditors=$derived=[];
+$rows=$sharedChoices=$initialOrderStatuses=$calendars=$editorTypes=$derived=[];
 $ratings=require __DIR__.'/ratings.php';
 foreach ($examples as $row=>$sample) {
     $type=$sample['type'];
+    $editorTypes[$row]=$type;
     $calendar=preview_calendar($sample,$today);
     if ($calendar!==null) $calendars[$row]=$calendar;
     $score=$ratings[$sample['label']]??null;
     $rating=$score===null ? '—' : rtrim(rtrim(number_format($score,1,',',''),'0'),',');
     $mask=match ($type) {
-        'rule-date','dropoff-date'=>'date',
+        'rule-date'=>'date',
         'expense','minimum'=>'money',
         'phone','date','time','weight','distance','money','cargo-value','cargo-places','percent'=>$type,
         default=>null,
@@ -172,8 +177,7 @@ foreach ($examples as $row=>$sample) {
     }
     $readOnly=$sample['readOnly']??false;
     if (isset($sample['derived'])) $derived[$row]=$sample['derived'];
-    if (!empty($sample['compactEditor']) || array_key_exists('initialOrderStatus',$sample)) $compactEditors[]=$row;
-    $rule=$sample['rule'].($calendar!==null ? ' Календарь: Alt+↓.' : '');
+    $rule=$sample['rule'];
     $singleLine=!$readOnly && !in_array($type,['choice','status','slot','text'],true);
     $model=[
         'rowIndex'=>$row,'rowLabel'=>$sample['label'],'values'=>['A'=>$sample['value'],'B'=>$rule,'C'=>$rating],
@@ -214,7 +218,7 @@ if (($_GET['preset']??'')==='night') $preferences['colorPreset']=['value'=>'nigh
   <meta id="vitrine-shared-options" content="<?= $escape(json_encode($sharedChoices)) ?>">
   <meta id="vitrine-dropoff-options" content="<?= $escape(json_encode($dropoffProfiles)) ?>">
   <meta id="vitrine-preview-calendars" content="<?= $escape(json_encode($calendars)) ?>">
-  <meta id="vitrine-preview-presentation" content="<?= $escape(json_encode(compact('compactEditors','derived'))) ?>">
+  <meta id="vitrine-preview-presentation" content="<?= $escape(json_encode(compact('editorTypes','derived'))) ?>">
   <title>Автовывоз — проверка форматов</title>
   <link rel="stylesheet" href="/assets/vitrine.css">
   <?php foreach ($scripts as $script): ?>

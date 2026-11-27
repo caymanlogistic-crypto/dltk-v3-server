@@ -948,9 +948,10 @@
           ...(fleetGroups.length && target.dataset.column==='P' ? {fleetGroup:{P:value},birthRevision:fleetBirthRevision(target)} : {})})});
         const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || 'Не удалось проверить формат.');
         if (active !== editor) return;
+        const editorValue = typeof result.editorValue === 'string' ? result.editorValue : value;
         if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
         else if (active.field.dataset.customSelect) active.field.value = value;
-        else active.field.setRangeText(value,active.field.selectionStart,active.field.selectionEnd,'end');
+        else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
         active.paste = paste;
         fitEditor();
       } catch(error) { report(error.message || 'Не удалось проверить вставку.','danger'); }

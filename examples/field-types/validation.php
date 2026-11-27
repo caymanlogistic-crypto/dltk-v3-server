@@ -24,7 +24,6 @@ function preview_document_date(string $input,string $type): string {
     $seed='2021-08-11';
     switch ($type) {
         case 'birth-date': $column='P'; break;
-        case 'passport-date': $column='O'; break;
         case 'license-issued':
             $column='L';
             $fields['license_expires']='2031-08-11';
@@ -36,6 +35,22 @@ function preview_document_date(string $input,string $type): string {
     $field=workspace_fleet_document_fields()[$column];
     $values=workspace_fleet_validate_documents($fields,[$column=>$input]);
     return $values[$field]===null ? '' : workspace_margin_rule_date_label($values[$field]);
+}
+
+function preview_passport(string $value): string {
+    $value=mb_strtoupper(workspace_unload_text($value,50));
+    $key=preg_replace('/[\s-]+/u','',$value);
+    if (preg_match('/^([0-9]{2})([0-9]{2})([0-9]{6})$/D',$key,$parts)) return "$parts[1] $parts[2] $parts[3]";
+    if (preg_match('/^(\p{L}{2})([0-9]{7})$/uD',$key,$parts)) return "$parts[1] $parts[2]";
+    if (preg_match('/^[0-9]{9}$/D',$key)) return $key;
+    preview_error('Введите 10 цифр, 9 цифр или две буквы и 7 цифр номера паспорта.');
+}
+
+function preview_plate_display(string $plate,bool $trailer=false): string {
+    $compact=preg_replace('/[\s-]+/u','',$plate);
+    $pattern=$trailer ? '/^([АВЕКМНОРСТУХABEKMHOPCTYX]{2}[0-9]{4})([0-9]{2,3})$/uD'
+        : '/^([АВЕКМНОРСТУХABEKMHOPCTYX])([0-9]{3})([АВЕКМНОРСТУХABEKMHOPCTYX]{2})([0-9]{2,3})$/uD';
+    return preg_match($pattern,$compact,$groups) ? implode(' ',array_slice($groups,1)) : $plate;
 }
 
 function preview_value(array $sample,string $input,bool $paste,DateTimeImmutable $today): string {
@@ -79,10 +94,8 @@ function preview_value(array $sample,string $input,bool $paste,DateTimeImmutable
     }
     return match ($type) {
         'rule-date'=>vitrine_compact_input(workspace_margin_rule_date($input),'date'),
-        'dropoff-date'=>workspace_dropoff_flight_details(['validUntil'=>$input])['validUntil'],
         'percent'=>workspace_margin_rule_percent_label(workspace_margin_rule_profile(['B'=>$input,'C'=>'5000'])['basis']),
         'line'=>preview_single_line($input),
-        'dropoff-line'=>workspace_dropoff_text($input,160),
         'email','login'=>workspace_employee_profile_value($type,$input),
         'name'=>workspace_employee_profile_value('name',$input),
         'carrier-inn'=>workspace_carrier_details(['B'=>$input])['B'],
@@ -91,12 +104,12 @@ function preview_value(array $sample,string $input,bool $paste,DateTimeImmutable
         'ogrn'=>workspace_edo_party_profile(['D'=>$input])['D'],
         'edo-id'=>workspace_carrier_edo_id($input),
         'edo-code'=>workspace_edo_operator_code($input),
-        'birth-date','passport-date','license-issued','license-date'=>preview_document_date($input,$type),
+        'birth-date','license-issued','license-date'=>preview_document_date($input,$type),
         'document-line'=>workspace_unload_text($input,$sample['limit']),
-        'plate'=>workspace_fleet_values_validated('fleet-vehicles',['A'=>$input])['name'],
-        'trailer'=>workspace_fleet_trailer_values(['H'=>$input])['plate'],
-        'vehicle-brand'=>workspace_fleet_values_validated('fleet-vehicles',['A'=>'А000АА00','B'=>$input])['values']['B'],
-        'trailer-brand'=>workspace_fleet_trailer_values(['H'=>'АА000000','I'=>$input])['brand'],
+        'passport'=>preview_passport($input),
+        'plate'=>preview_plate_display(workspace_fleet_values_validated('fleet-vehicles',['A'=>$input])['name']),
+        'trailer'=>preview_plate_display(workspace_fleet_trailer_values(['H'=>$input])['plate'],true),
+        'vehicle-brand'=>mb_strtoupper(workspace_fleet_values_validated('fleet-vehicles',['A'=>'А000АА00','B'=>$input])['values']['B']),
         'unload-address'=>workspace_unload_validate_point(['A'=>'Учебный клиент А','B'=>$input],['client'=>'Учебный клиент А','client_id'=>1])['address'],
         'dropoff-address'=>workspace_dropoff_text($input,1500,true),
         'dropoff-instruction'=>workspace_dropoff_text($input,6000,true),
@@ -116,8 +129,8 @@ function preview_single_line(string $value): string {
 function preview_clipboard_type(array $sample): string {
     return match ($sample['type']) {
         'expense','minimum'=>'money',
-        'rule-date','dropoff-date'=>'date',
-        'line','dropoff-line','document-line','dropoff-address','dropoff-instruction','unload-address'=>'text',
+        'rule-date'=>'date',
+        'line','document-line','dropoff-address','dropoff-instruction','unload-address'=>'text',
         default=>$sample['type'],
     };
 }
@@ -127,8 +140,8 @@ function preview_calendar(array $sample,DateTimeImmutable $today): ?array {
     $bounds=match ($kind) {
         'date'=>[$today->modify('-10 days')->format('Y-m-d'),$today->modify('+60 days')->format('Y-m-d')],
         'slot'=>[$today->format('Y-m-d'),$today->modify('+30 days')->format('Y-m-d')],
-        'rule-date','dropoff-date','dropoff'=>['2000-01-01','2099-12-31'],
-        'birth-date','passport-date'=>['1900-01-01',$today->format('Y-m-d')],
+        'rule-date','dropoff'=>['2000-01-01','2099-12-31'],
+        'birth-date'=>['1900-01-01',$today->format('Y-m-d')],
         'license-issued'=>['1900-01-01','2031-08-11'],
         'license-date'=>['2021-08-11','9999-12-31'],
         default=>null,
