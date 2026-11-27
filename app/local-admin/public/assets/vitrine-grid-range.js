@@ -12,6 +12,8 @@
   const report = error => window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обработать диапазон.'});
   let range = null;
   let copiedRange = null;
+  let copiedSelection = null;
+  let singleSelection = null;
   let clipboard = null;
   let drag = null;
   let scrollFrame = 0;
@@ -59,8 +61,14 @@
       cell.removeAttribute('data-vitrine-range-edges');
       if (!cell.classList.contains('is-current-cell')) cell.setAttribute('aria-selected','false');
     }
-    mark(bounds(),'selected');
-    mark(copiedRange,'copied');
+    const selected = bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
+    if (copiedRange && (range!==copiedSelection || singleSelection)) {
+      mark(copiedRange,'copied');
+      mark(selected,'selected');
+    } else {
+      mark(selected,'selected');
+      mark(copiedRange,'copied');
+    }
     for (const [cell,{kind,edges}] of marks) {
       cell.dataset.vitrineRange=kind;
       cell.dataset.vitrineRangeEdges=edges;
@@ -100,6 +108,10 @@
     clearSelection();
     drag={pointer:event.pointerId,anchor:point(cell),started:false,x:event.clientX,y:event.clientY};
     grid.select(cell);
+    if (copiedRange) {
+      singleSelection=drag.anchor;
+      draw();
+    }
   },true);
 
   function updateDrag() {
@@ -144,7 +156,12 @@
   },true);
   window.addEventListener('vitrine-cell-selected',()=>{
     const active=table.querySelector('.is-current-cell');
-    if (range && active && !same(point(active),range.anchor)) clearSelection();
+    if (!active) return;
+    const previousSingle=singleSelection;
+    if (copiedRange && table.classList.contains('keyboard-navigation')) singleSelection=point(active);
+    else if (singleSelection && !same(point(active),singleSelection)) singleSelection=null;
+    if (range && !same(point(active),range.anchor)) clearSelection();
+    else if (!same(previousSingle,singleSelection)) draw();
   });
   for (const name of ['vitrine-rows-updated','vitrine-columns-updated']) {
     window.addEventListener(name,()=>{if (painted.size || range || copiedRange) draw();});
@@ -196,14 +213,17 @@
     return {text,values};
   }
 
-  function copied(area,data) {
+  function copied(area,data,selection) {
     clipboard=data;
     copiedRange=area;
+    copiedSelection=selection;
+    singleSelection=null;
     draw();
   }
 
   async function copy(cell,event=null) {
     const area=addresses(cell);
+    const selection=range;
     const mountedRows=rows.cachedRangeRows(area.rowKeys);
     event?.preventDefault();
     if (mountedRows.every(Boolean)) {
@@ -214,14 +234,14 @@
           event.clipboardData.setData('application/x-dltk-cell',JSON.stringify(data.values[0][0].source));
         }
       } else await navigator.clipboard.writeText(data.text);
-      copied(area,data);
+      copied(area,data,selection);
       return;
     }
     const data=rows.readRangeRows(area.rowKeys).then(complete=>copyData(area,complete));
     if (window.ClipboardItem && navigator.clipboard?.write) {
       await navigator.clipboard.write([new ClipboardItem({'text/plain':data.then(item=>new Blob([item.text],{type:'text/plain'}))})]);
     } else await navigator.clipboard.writeText((await data).text);
-    copied(area,await data);
+    copied(area,await data,selection);
   }
 
   function parse(text) {
@@ -269,6 +289,6 @@
     blocksHover:()=>Boolean(drag || range), clearSelection, selectContext,
     copy, parse, cellText, destination,
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
-    pasted(){if (copiedRange) {copiedRange=null;draw();}}
+    pasted(){if (copiedRange) {copiedRange=null;copiedSelection=null;singleSelection=null;draw();}}
   });
 })();

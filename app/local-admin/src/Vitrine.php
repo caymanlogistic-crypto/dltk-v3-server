@@ -95,7 +95,8 @@ function vitrine_require_trip_date_limit(string $value): void {
     }
 }
 
-function vitrine_validate_paste(array $body, array $data, array $target): void {
+/** Returns true when a verified copy preserves a historical terminal name. */
+function vitrine_validate_paste(array $body, array $data, array $target): bool {
     vitrine_require_manual_field($data['table'],$body['column']);
     if ($body['column']==='M' && !empty($target['catalogBindings']['M'])) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
@@ -107,14 +108,26 @@ function vitrine_validate_paste(array $body, array $data, array $target): void {
     $compact = isset($target['compactInputs'][$body['column']]);
     if (!$compact && $kind === 'time') $body['value'] = vitrine_time_input($body['value']) ?? $body['value'];
     $labels = ['status'=>'Статус','text'=>'Текст','number'=>'Число','date'=>'Дата','datetime'=>'Дата и время','time'=>'Время','slot'=>'Слот','container'=>'Номер КТК','weight'=>'Вес','distance'=>'КМ','money'=>'Сумма','cargo-value'=>'Стоимость груза','cargo-places'=>'Места','boolean'=>'TRUE/FALSE'];
-    if ($paste['source'] !== null) {
-        $source = $paste['source'];
+    $sourceRow = null;
+    $source = $paste['source'];
+    if ($source !== null) {
         if (!is_array($source) || !is_int($source['row']??null) || !is_string($source['column']??null) || !is_int($source['revision']??null) || !is_string($source['baseHash']??null) || !is_string($source['value']??null)) throw new ApiError('invalid_clipboard','Некорректный формат скопированной ячейки.');
-        $sourceRow = null;
         foreach ($data['rows'] as $row) if ($row['rowIndex']===$source['row']) $sourceRow=$row;
         if ($sourceRow===null || !isset($sourceRow['kinds'][$source['column']])) throw new ApiError('clipboard_source_missing','Скопированная ячейка больше не входит в текущую выборку. Скопируйте значение заново.',409);
         $sourceKind = $sourceRow['kinds'][$source['column']];
         if ($sourceKind!==$kind) throw new ApiError('clipboard_type_mismatch','Форматы ячеек не совпадают: '.$labels[$sourceKind].' → '.$labels[$kind].'. Вставка отменена.');
+    }
+    $value = $body['value'];
+    $terminalCatalog = $data['table']['slug']==='vyvoz' && $body['column']==='E'
+        ? ($target['catalogBindings']['E']??null) : null;
+    if ($terminalCatalog !== null && $value!=='') {
+        if (in_array($value,$target['choices']['E']??[],true)) return false;
+        if ($sourceRow !== null && $source['column']==='E' && $source['value']===$value &&
+            ($sourceRow['values']['E']??null)===$value && ($sourceRow['edits']['E']['revision']??0)===$source['revision'] &&
+            hash_equals($sourceRow['baseHash'],$source['baseHash'])) {
+            return true;
+        }
+        throw new ApiError('invalid_reference','Выберите терминал постановки из справочника.');
     }
     $normalized = $compact ? vitrine_compact_input($body['value'],$kind) : null;
     if ($normalized !== null) vitrine_require_compact_integer_range($normalized,$kind);
@@ -128,6 +141,7 @@ function vitrine_validate_paste(array $body, array $data, array $target): void {
         }
         vitrine_require_trip_date_limit($normalized);
     }
+    return false;
 }
 
 function vitrine_paste_check(): never {
@@ -226,8 +240,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null): array {
         vitrine_require_slot_date_limit($normalized);
         $body['value'] = $normalized;
     }
+    $legacyTerminalPaste = false;
     if (!$body['reset']) {
-        if (isset($body['paste'])) vitrine_validate_paste(array_replace($body,['value'=>$submittedValue]),$data,$current);
+        if (isset($body['paste'])) $legacyTerminalPaste = vitrine_validate_paste(array_replace($body,['value'=>$submittedValue]),$data,$current);
         else vitrine_validate_single_line($body['value'],$current,$body['column']);
     }
     $statusId = null;
@@ -247,6 +262,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null): array {
         $orderEdit=['orderStatus'=>$code];
     }
     $comparison = $rangeEdit ? ['rangeEdit'=>true] : [];
+    if ($legacyTerminalPaste) $comparison['legacyTerminalPaste'] = true;
     if (!$clear && $body['column']==='M' && !empty($current['catalogBindings']['M']) && !array_key_exists('dropoffDetails',$body)) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
     }

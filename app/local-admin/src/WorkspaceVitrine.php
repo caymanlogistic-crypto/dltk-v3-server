@@ -187,7 +187,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         foreach($columns as $f){$key=$f['letter'];$cell=$raw[(string)column_number($key)]??[];$kinds[$key]=$key==='A'?'status':(mb_strtolower(trim($f['label']))==='время'?'time':vitrine_clipboard_kind($cell,$key));
             if(!$raw){$kinds[$key]=match(mb_strtolower($f['label'])){'дата'=>'date','время'=>'time',default=>$key==='A'?'status':'text'};}
             if (isset($compactInputs[$key])) $kinds[$key]=$compactInputs[$key];
-            if (in_array($key,['I','K','M','O','T','U',...$partyColumns],true) && isset($links[$key])) $kinds[$key]='text';
+            if (in_array($key,['E','I','K','M','O','T','U',...$partyColumns],true) && isset($links[$key])) $kinds[$key]='text';
             if (isset($slots[$key])) $kinds[$key]='slot';
             if (isset($singleLine[$key])) $kinds[$key]='text';
             if ($t['slug']==='vyvoz' && $key==='AK') $kinds[$key]='text';
@@ -369,7 +369,8 @@ function vitrine_store(array $body): array {
                             WHERE l.vehicle_id=?',[$reference])->fetchColumn();
                         if (!$body['reset']) $value=workspace_fleet_trip_vehicle_label($entry['name'],$trailer ?: null);
                     } else $value=$unload?$entry['address']:$entry['name'];
-                }elseif(!$body['reset']&&($unload||$value!==$before)){
+                } elseif (!$body['reset'] && ($unload || $value!==$before) &&
+                    !($link['kind']==='terminals-main' && !empty($body['legacyTerminalPaste']))) {
                     throw new ApiError('invalid_reference',$link['invalid']);
                 }
             }
