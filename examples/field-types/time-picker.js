@@ -74,8 +74,10 @@
     }
 
     function slotGrid() {
+      // Reserve the same line height before a time is shown and between selections.
+      const emptyPreview = '\u00a0';
       popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-slot-stage" aria-live="polite">Начало периода</span>'+
-        '<output class="ui-time-preview"></output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
+        '<output class="ui-time-preview">'+emptyPreview+'</output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
         optionMarkup(24,'Час')+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
       const preview = popup.querySelector('output');
@@ -96,7 +98,7 @@
           option.classList.toggle('is-in-range',between);
         }
         preview.textContent = start===null
-          ? (end===null ? '' : pad(end))
+          ? (end===null ? emptyPreview : pad(end))
           : pad(start)+' — '+(end===null ? '…' : pad(end));
       }
 
