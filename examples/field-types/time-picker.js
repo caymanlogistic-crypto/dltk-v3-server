@@ -76,7 +76,9 @@
     function slotGrid() {
       // Reserve the same line height before a time is shown and between selections.
       const emptyPreview = '\u00a0';
-      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-slot-stage" aria-live="polite">Начало периода</span>'+
+      const formatHour = hour => pad(hour)+':00';
+      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading">Слот:</span>'+
+        '<span class="vitrine-sr-only" id="vitrine-slot-stage" aria-live="polite">Начало периода</span>'+
         '<output class="ui-time-preview">'+emptyPreview+'</output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
         optionMarkup(24,'Час')+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
@@ -98,8 +100,8 @@
           option.classList.toggle('is-in-range',between);
         }
         preview.textContent = start===null
-          ? (end===null ? emptyPreview : pad(end))
-          : pad(start)+' — '+(end===null ? '…' : pad(end));
+          ? (end===null ? emptyPreview : formatHour(end))
+          : 'с '+formatHour(start)+' до '+(end===null ? '…' : formatHour(end));
       }
 
       grid.addEventListener('pointermove',event => {
