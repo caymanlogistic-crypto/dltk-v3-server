@@ -428,7 +428,7 @@
       dirty:() => fields.some((input,index) => input.value !== initial[index]),
       values:() => Object.fromEntries(peers.map((peer,index) => [peer.dataset.column,fields[index].value]))};
   }
-  function open(cell, firstCharacter = null) {
+  function open(cell, firstCharacter = null, {showTimePicker=false} = {}) {
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
       'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
     if (cell.hasAttribute('data-readonly-cell') && !card) {
@@ -645,7 +645,7 @@
     cell.classList.add('is-editing');
     select(cell);
     active = { panel, cell, field, initialValue, orderField, initialOrder:orderField?.value, requestField, initialRequest, dropoff, fleetDriver, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
-    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
+    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,showTimePicker,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
@@ -726,11 +726,12 @@
     const cell = event.target.closest('td[data-edit-cell]');
     if (!cell) return;
     if (['unload-contacts','client-unload-points','client-managers'].includes(cell.dataset.kind)) { open(cell); return; }
-    if (cell.dataset.kind === 'time' || cell.dataset.derivedSource || cell.hasAttribute('data-readonly-cell')) {
+    const compactTime=cell.dataset.compactInput==='time';
+    if ((cell.dataset.kind === 'time' && !compactTime) || cell.dataset.derivedSource || cell.hasAttribute('data-readonly-cell')) {
       select(cell);
       cell.focus({preventScroll:true});
       if (cell.dataset.derivedSource) notifyDerivedCell(cell);
-    } else open(cell);
+    } else open(cell,null,{showTimePicker:compactTime});
   });
   let cells = Array.from(document.querySelectorAll('td[data-edit-cell]'));
   const visibleRows = () => Array.from(document.querySelectorAll('[data-vitrine-row]')).map(row => Array.from(row.querySelectorAll('td[data-edit-cell]:not([hidden])')));

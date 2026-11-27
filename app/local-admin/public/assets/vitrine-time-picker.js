@@ -8,7 +8,7 @@
     'tabindex="-1" data-value="'+value+'" aria-label="'+label+' '+pad(value)+'">'+pad(value)+'</button>').join('');
   let active;
 
-  function attach(panel, field, slot) {
+  function attach(panel, field, slot, showTimePicker) {
     const wrapper = document.createElement('span');
     wrapper.className = slot ? 'ui-time-field ui-slot-field' : 'ui-time-field';
     const toggle = document.createElement('button');
@@ -21,7 +21,6 @@
     field.before(wrapper);
     wrapper.append(field,toggle);
     let popup;
-    let selected;
 
     function close(refocus=false) {
       if (!popup) return;
@@ -52,25 +51,6 @@
       field.setSelectionRange(field.value.length,field.value.length);
       field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}));
       close(true);
-    }
-
-    function selectTime(option) {
-      const part = Number(option.parentElement.dataset.part);
-      selected[part] = Number(option.dataset.value);
-      const previous = option.parentElement.querySelector('[aria-selected="true"]');
-      previous?.classList.remove('is-selected');
-      previous?.setAttribute('aria-selected','false');
-      option.setAttribute('aria-selected','true');
-      option.classList.add('is-selected');
-      if (part===0) {
-        option.parentElement.querySelector('[tabindex="0"]')?.setAttribute('tabindex','-1');
-        option.tabIndex = 0;
-        const options = [...popup.querySelectorAll('[data-part="1"] button')];
-        options.forEach(button => { button.disabled = false; });
-        focusOption(options[selected[1] ?? 0]);
-        return;
-      }
-      commit(...selected);
     }
 
     function slotGrid() {
@@ -136,11 +116,10 @@
     }
 
     function open() {
-      if (field.disabled) return;
+      if (!field.isConnected || field.disabled) return;
       if (popup) { close(true); return; }
       active?.close();
       window.dispatchEvent(new Event('vitrine-time-opening'));
-      selected = [null,null];
       const digits = mask.read(field.value);
       const name = slot ? 'Выбор периода' : 'Выбор времени';
       popup = document.createElement('div');
@@ -150,22 +129,33 @@
       popup.setAttribute('aria-label',name);
       popup.setAttribute('popover','manual');
       const slotOptions = slot ? slotGrid() : null;
+      const [hour,minute] = digits.length>=4 && (slot || digits.length===4)
+        ? [Number(digits.slice(0,2)),Number(digits.slice(2,4))] : [0,0];
       let hours;
       if (slotOptions) hours = slotOptions.hours;
       else {
         popup.innerHTML = '<div class="ui-time-columns"><div><div class="ui-time-label" id="vitrine-time-first">Часы'+
-          '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-first" data-part="0">'+
+          '</div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-time-first" data-part="0">'+
           optionMarkup(24,'Часы')+'</div></div><div><div class="ui-time-label" id="vitrine-time-second">Минуты'+
           '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-second" data-part="1">'+
           optionMarkup(60,'Минуты')+'</div></div></div>';
-        const [hourList,minuteList] = popup.querySelectorAll('.ui-time-list');
+        const [hourList,minuteList] = popup.querySelectorAll('[data-part]');
         hours = hourList.children;
-        for (const option of minuteList.children) option.disabled = true;
-        const minute = Number(digits.slice(2,4));
-        if (digits.length>=4 && minuteList.children[minute]) selected[1] = minute;
+        const currentHour=hours[hour];
+        const currentMinute=minuteList.children[minute];
+        if (digits.length===4 && currentHour && currentMinute) {
+          for (const option of [currentHour,currentMinute]) {
+            option.setAttribute('aria-selected','true');
+            option.classList.add('is-selected');
+          }
+        }
+        (currentMinute ?? minuteList.firstElementChild).tabIndex=0;
         popup.addEventListener('click',event => {
-          const option = event.target.closest('button:not(:disabled)');
-          if (option) selectTime(option);
+          const option = event.target.closest('button[data-value]');
+          if (!option) return;
+          const value=Number(option.dataset.value);
+          if (option.parentElement===hourList) commit(value,currentMinute ? minute : 0);
+          else commit(currentHour ? hour : 0,value);
         });
       }
       popup.addEventListener('keydown',event => {
@@ -193,8 +183,9 @@
         }
         const value = Number(option.dataset.value);
         const last = list.children.length-1;
-        const stride = slot ? 4 : 1;
-        const horizontal = slot ? {ArrowLeft:value-1,ArrowRight:value+1} : {};
+        const hourGrid = slot || list.dataset.part==='0';
+        const stride = hourGrid ? 4 : 1;
+        const horizontal = hourGrid ? {ArrowLeft:value-1,ArrowRight:value+1} : {};
         const next = {ArrowUp:value-stride,ArrowDown:value+stride,Home:0,End:last,...horizontal}[event.key];
         if (next===undefined) return;
         event.preventDefault();
@@ -212,7 +203,6 @@
       popup.style.setProperty('--vitrine-picker-left',Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px');
       popup.style.setProperty('--vitrine-picker-top',Math.max(8,anchor.bottom+popup.offsetHeight+5<innerHeight-8
         ? anchor.bottom+5 : anchor.top-popup.offsetHeight-5)+'px');
-      const hour = digits.length===4 || (slot && digits.length>=4) ? Number(digits.slice(0,2)) : 0;
       focusOption(hours[hour] ?? hours[0]);
     }
 
@@ -224,12 +214,13 @@
         open();
       }
     });
+    if (showTimePicker) queueMicrotask(open);
   }
 
   window.addEventListener('vitrine-editor-opened',event => {
-    const {panel,field,cell} = event.detail;
+    const {panel,field,cell,showTimePicker} = event.detail;
     const slot = cell?.dataset.kind==='slot';
-    if (field && (slot || cell?.dataset.compactInput==='time')) attach(panel,field,slot);
+    if (field && (slot || cell?.dataset.compactInput==='time')) attach(panel,field,slot,showTimePicker);
   });
   window.addEventListener('vitrine-date-opening',()=>active?.close());
   window.addEventListener('vitrine-editor-closed',()=>active?.close());
