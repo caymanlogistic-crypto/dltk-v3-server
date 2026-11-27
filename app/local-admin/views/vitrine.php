@@ -26,6 +26,7 @@ $canOpenStatuses = !$directory || in_array('vyvoz',array_column($workspaceTables
 $canViewClientColors = workspace_can('system','client-order-statuses','view');
 $preferences=empty($error) ? workspace_preferences($currentTable) : [];
 $isAvtovyvoz = !$directory && $currentTable['slug']==='vyvoz';
+$quickCatalogs = $isAvtovyvoz && !$rowArchive && empty($error) ? vitrine_quick_catalogs($currentTable) : [];
 $loginArrival = $isAvtovyvoz && !$rowArchive && empty($error) && ($_GET['from']??null)==='login';
 $arrivalBlocking = $loginArrival ? ' blocking="render"' : '';
 $defaultGridWidth = $currentTable['defaultGridWidth'] ?? 'full';
@@ -45,6 +46,10 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
   <meta id="vitrine-status-data" name="vitrine-status-data" content="<?= $escape(json_encode(['statuses'=>$data['statuses'] ?? [], 'palette'=>$data['palette'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>">
   <meta id="vitrine-order-statuses" content="<?= $escape(wjson(workspace_active_client_order_statuses())) ?>">
+  <?php if ($quickCatalogs): ?>
+  <meta id="vitrine-quick-catalogs" content="<?= $escape(wjson($quickCatalogs)) ?>">
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js')) ?>"></script>
+  <?php endif; ?>
   <?php if (($currentTable['catalogKind']??null)==='fleet-vehicles'): ?>
   <meta id="vitrine-fleet-edit-groups" content="<?= $escape(wjson(workspace_fleet_edit_groups())) ?>">
   <?php endif; ?>
@@ -121,6 +126,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
 <body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>" data-vitrine-catalog-kind="<?= $escape($currentTable['catalogKind']??'') ?>"<?php endif; ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>">
 <a class="vitrine-skip" href="#workspace">К таблице</a>
 <div class="app app--workspace">
+  <?php if (!$embeddedCatalog): ?>
   <header class="vitrine-topbar">
     <a class="sidebar-brand vitrine-brand" href="<?= htmlspecialchars(app_url_path('/vitrine'),ENT_QUOTES,'UTF-8') ?>"><span class="logo-mark" aria-hidden="true"></span><span class="brand-name">ЛК ДЛТК</span></a>
     <nav class="vitrine-topnav" aria-label="Основная навигация">
@@ -194,6 +200,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
       </details>
     </nav>
   </header>
+  <?php endif; ?>
   <main class="content ui-detail-card" id="workspace" tabindex="-1">
     <?php if (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
@@ -244,6 +251,13 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
     require __DIR__.'/vitrine-hide-column-dialog.php';
     if (in_array(true,array_column($columns,'tripDriverCard'),true)) require __DIR__.'/vitrine-trip-driver-dialog.php'; ?>
     <?php require __DIR__.'/vitrine-table.php'; ?>
+    <?php if ($quickCatalogs): ?>
+    <dialog class="vitrine-catalog-dialog vitrine-quick-catalog" data-vitrine-quick-catalog aria-labelledby="vitrine-quick-catalog-title">
+      <header class="modal-head"><h2 class="modal-title" id="vitrine-quick-catalog-title">Быстрое редактирование</h2></header>
+      <iframe title="Справочник"></iframe>
+      <footer class="modal-foot"><button type="button" class="btn btn-secondary" data-quick-close autofocus>Закрыть</button></footer>
+    </dialog>
+    <?php endif; ?>
     <?php endif; ?>
     <?php endif; ?>
   </main>

@@ -3,9 +3,11 @@
 // The Vitrine time picker also serves hour intervals in the slot editor.
 (() => {
   const pad = value => String(value).padStart(2,'0');
-  const hourMarkup = label => Array.from({length:24},(_,value) =>
-    '<button type="button" class="ui-time-option" role="option" aria-selected="false" '+
-    'tabindex="-1" data-value="'+value+'" aria-label="'+label+' '+pad(value)+'">'+pad(value)+'</button>').join('');
+  const optionMarkup = (count, valueAt) => Array.from({length:count},(_,index) => {
+    const [label,name] = valueAt(index);
+    return '<button type="button" class="ui-time-option" role="option" aria-selected="false" '+
+      'tabindex="-1" data-value="'+index+'" aria-label="'+name+'">'+label+'</button>';
+  }).join('');
   let active;
 
   function attach(panel, field, slot) {
@@ -37,6 +39,7 @@
       list.querySelector('[tabindex="0"]')?.setAttribute('tabindex','-1');
       option.tabIndex = 0;
       option.focus({preventScroll:true});
+      if (list.scrollHeight>list.clientHeight) option.scrollIntoView({block:'nearest'});
     }
 
     const mask = slot ? window.VitrineSlot : window.VitrineCompactInput.time;
@@ -56,7 +59,7 @@
       popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading">Слот:</span>'+
         '<span class="vitrine-sr-only" id="vitrine-slot-stage" aria-live="polite">Начало периода</span>'+
         '<output class="ui-time-preview">'+emptyPreview+'</output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
-        hourMarkup('Час')+'</div>';
+        optionMarkup(24,hour=>[pad(hour),'Час '+pad(hour)])+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
       const preview = popup.querySelector('output');
       let start = null;
@@ -111,18 +114,23 @@
       };
     }
 
-    function hourGrid(currentHour) {
-      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-time-hours">Часы</span></div>'+
-        '<div class="form-grid-4" role="listbox" aria-labelledby="vitrine-time-hours">'+hourMarkup('Часы')+'</div>';
+    function timeGrid(currentTime) {
+      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-time-hours">Время</span></div>'+
+        '<div class="form-grid-4 ui-time-grid" role="listbox" aria-labelledby="vitrine-time-hours">'+optionMarkup(48,index=>{
+          const label=pad(Math.floor(index/2))+':'+pad(index%2*30);
+          return [label,label];
+        })+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
-      const selected = grid.children[currentHour];
+      const selected = grid.children[currentTime];
       if (selected) {
         selected.setAttribute('aria-selected','true');
         selected.classList.add('is-selected');
       }
       grid.addEventListener('click',event => {
         const option = event.target.closest('button[data-value]');
-        if (option) commit(Number(option.dataset.value),0);
+        if (!option) return;
+        const index=Number(option.dataset.value);
+        commit(Math.floor(index/2),index%2*30);
       });
       return grid.children;
     }
@@ -142,7 +150,9 @@
       popup.setAttribute('popover','manual');
       const slotOptions = slot ? slotGrid() : null;
       const hour = digits.length>=4 ? Number(digits.slice(0,2)) : null;
-      const hours = slotOptions?.hours ?? hourGrid(hour);
+      const minute = Number(digits.slice(2,4));
+      const time = hour!==null && hour<24 && [0,30].includes(minute) ? hour*2+minute/30 : null;
+      const options = slotOptions?.hours ?? timeGrid(time);
       popup.addEventListener('keydown',event => {
         if (event.key==='Escape') {
           event.preventDefault();
@@ -178,7 +188,7 @@
       popup.style.setProperty('--vitrine-picker-left',Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px');
       popup.style.setProperty('--vitrine-picker-top',Math.max(8,anchor.bottom+popup.offsetHeight+5<innerHeight-8
         ? anchor.bottom+5 : anchor.top-popup.offsetHeight-5)+'px');
-      focusOption(hours[hour] ?? hours[0]);
+      focusOption(options[slot ? hour : time??(hour??0)*2] ?? options[0]);
     }
 
     toggle.addEventListener('click',open);
