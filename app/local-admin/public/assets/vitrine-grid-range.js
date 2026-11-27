@@ -12,6 +12,8 @@
   const report = error => window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обработать диапазон.'});
   let range = null;
   let copiedRange = null;
+  let copyCheck = null;
+  const invalidCopies = new Set();
   let copiedSelection = null;
   let singleSelection = null;
   let clipboard = null;
@@ -59,6 +61,7 @@
     for (const cell of painted) {
       cell.removeAttribute('data-vitrine-range');
       cell.removeAttribute('data-vitrine-range-edges');
+      cell.removeAttribute('data-vitrine-copy-error');
       if (!cell.classList.contains('is-current-cell')) cell.setAttribute('aria-selected','false');
     }
     const selected = bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
@@ -72,6 +75,9 @@
     for (const [cell,{kind,edges}] of marks) {
       cell.dataset.vitrineRange=kind;
       cell.dataset.vitrineRangeEdges=edges;
+      if (kind==='copied' && invalidCopies.has(rowKey(cell)+':'+cell.dataset.column)) {
+        cell.setAttribute('data-vitrine-copy-error','');
+      }
     }
     painted = new Set(marks.keys());
   }
@@ -215,12 +221,39 @@
     return {text,values};
   }
 
+  function resetCopyCheck() {
+    copyCheck?.abort();
+    invalidCopies.clear();
+  }
+
+  async function checkCopiedFormats(area) {
+    const ids=area.rowKeys.map(Number).filter(id=>id>0);
+    const controller=new AbortController();
+    copyCheck=controller;
+    const url=window.VitrineGridScope.url('/api/vitrine/paste-check',{rowFilters:true});
+    const csrf=document.querySelector('meta[name="csrf-token"]').content;
+    for (let i=0; i<ids.length; i+=100) {
+      const response=await fetch(url,{
+        method:'POST',credentials:'same-origin',signal:controller.signal,
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+        body:JSON.stringify({action:'copyDiagnostics',rows:ids.slice(i,i+100),columns:area.columns})
+      });
+      if (!response.ok) return;
+      const {invalid}=await response.json();
+      if (controller.signal.aborted || !Array.isArray(invalid)) return;
+      for (const {row,column} of invalid) invalidCopies.add(row+':'+column);
+      if (invalid.length) draw();
+    }
+  }
+
   function copied(area,data,selection) {
+    resetCopyCheck();
     clipboard=data;
     copiedRange=area;
     copiedSelection=selection;
     singleSelection=null;
     draw();
+    if (document.body.hasAttribute('data-copy-diagnostics')) checkCopiedFormats(area).catch(()=>{});
   }
 
   async function copy(cell,event=null) {
@@ -291,6 +324,6 @@
     blocksHover:()=>Boolean(drag || range), clearSelection, selectContext,
     copy, parse, cellText, destination,
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
-    pasted(){if (copiedRange) {copiedRange=null;copiedSelection=null;singleSelection=null;draw();}}
+    pasted(){if (copiedRange) {resetCopyCheck();copiedRange=null;copiedSelection=null;singleSelection=null;draw();}}
   });
 })();

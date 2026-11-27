@@ -77,27 +77,65 @@
       const grid = popup.querySelector('[role="listbox"]');
       const preview = popup.querySelector('output');
       let start = null;
+      let visibleStart;
       let visibleEnd;
+      let gesture = null;
+      let suppressClick = false;
 
       function showRange(end) {
-        if (end===visibleEnd) return;
+        const first = gesture?.dragging ? gesture.first : start;
+        if (first===visibleStart && end===visibleEnd) return;
+        visibleStart = first;
         visibleEnd = end;
         for (const option of grid.children) {
           const hour = Number(option.dataset.value);
-          const edge = hour===start || hour===end;
-          const between = start!==null && end!==null && (start<=end
-            ? hour>start && hour<end
-            : hour>start || hour<end);
+          const edge = hour===first || hour===end;
+          const between = first!==null && end!==null && (first<=end
+            ? hour>first && hour<end
+            : hour>first || hour<end);
           option.classList.toggle('is-selected',edge);
           option.classList.toggle('is-in-range',between);
         }
-        preview.textContent = start===null
+        preview.textContent = first===null
           ? (end===null ? emptyPreview : formatHour(end))
-          : 'с '+formatHour(start)+' до '+(end===null ? '…' : formatHour(end));
+          : 'с '+formatHour(first)+' до '+(end===null ? '…' : formatHour(end));
       }
 
-      const previewOption = bindGridPreview(grid,showRange);
+      const previewOption = bindGridPreview(grid,end => { if (!gesture) showRange(end); });
+      function hourAtPointer(event) {
+        const option = document.elementFromPoint(event.clientX,event.clientY)?.closest('button[data-value]');
+        return option?.parentElement===grid ? Number(option.dataset.value) : null;
+      }
+      grid.addEventListener('pointerdown',event => {
+        suppressClick = false;
+        const option = event.target.closest('button[data-value]');
+        if (!option || event.pointerType!=='mouse' || event.button!==0) return;
+        event.preventDefault();
+        gesture = {pointer:event.pointerId,first:Number(option.dataset.value),dragging:false};
+        option.setPointerCapture(event.pointerId);
+      });
+      grid.addEventListener('pointermove',event => {
+        if (gesture?.pointer!==event.pointerId) return;
+        const hour = hourAtPointer(event);
+        if (hour!==null && hour!==gesture.first) gesture.dragging = true;
+        if (gesture.dragging) showRange(hour);
+      });
+      grid.addEventListener('pointerup',event => {
+        if (gesture?.pointer!==event.pointerId || event.button!==0) return;
+        const {first,dragging} = gesture;
+        const end = hourAtPointer(event);
+        gesture = null;
+        suppressClick = dragging || end!==first;
+        if (dragging && end!==null) commit(first,end);
+        else if (suppressClick) showRange(null);
+      });
+      grid.addEventListener('lostpointercapture',event => {
+        if (gesture?.pointer!==event.pointerId) return;
+        gesture = null;
+        showRange(null);
+      });
       grid.addEventListener('click',event => {
+        if (suppressClick && event.detail!==0) return;
         const option = event.target.closest('button[data-value]');
         if (!option) return;
         const hour = Number(option.dataset.value);
@@ -106,7 +144,6 @@
           return;
         }
         start = hour;
-        visibleEnd = undefined;
         option.setAttribute('aria-selected','true');
         popup.querySelector('#vitrine-slot-stage').textContent = 'Окончание периода';
         focusOption(option);

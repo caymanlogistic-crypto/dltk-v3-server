@@ -30,7 +30,8 @@
   const pageSize=Number(table.dataset.rowPageSize)||100,cache=new Map(),loaded=new Map(),pending=new Map();
   const compactWindow=table.hasAttribute('data-row-page-size');
   const openAtLastRow=table.hasAttribute('data-open-at-last-row');
-  const centerLastRow=()=>openAtLastRow && !appliedSearch && !appliedTripFilter;
+  const openUnfiltered=openAtLastRow && !appliedSearch && !appliedTripFilter;
+  const centerOnLogin=openUnfiltered && table.hasAttribute('data-center-on-login');
   const bufferBefore=compactWindow ? 6 : 20;
   const bufferAfter=compactWindow ? 12 : 20;
   const refillMargin=compactWindow ? 3 : 5;
@@ -141,18 +142,17 @@
     })().finally(()=>{if(pending.get(number)===task)pending.delete(number);});
     pending.set(number,task);return task;
   }
-  let focusLastRow=centerLastRow() && initial.length>0;
+  let focusLastRow=openUnfiltered && initial.length>0;
   function stamp(spacer,size){spacer.hidden=size===0;spacer.firstElementChild.style.setProperty('--spacer-height',size+'px');}
   const availableHeight=()=>scroll.clientHeight-headHeight;
-  // Extra space lets the final row reach the middle even in a one-row table.
-  const endPadding=()=>centerLastRow() ? Math.max(0,(availableHeight()-height)/2) : 0;
-  const startPadding=()=>centerLastRow() ? Math.max(0,availableHeight()/2-(ids.length-.5)*height) : 0;
-  const rowOffset=index=>startPadding()+index*height;
-  const viewportIndex=()=>Math.max(0,Math.min(ids.length-1,Math.floor((scroll.scrollTop-startPadding())/height)));
+  // Only the login arrival adds space to center the last row of a short table.
+  let endPadding=centerOnLogin ? Math.max(0,(availableHeight()-height)/2) : 0;
+  let startPadding=centerOnLogin ? Math.max(0,availableHeight()/2-(ids.length-.5)*height) : 0;
+  const rowOffset=index=>startPadding+index*height;
+  const viewportIndex=()=>Math.max(0,Math.min(ids.length-1,Math.floor((scroll.scrollTop-startPadding)/height)));
   function stampEnd(end) {
-    const padding=endPadding();
-    stamp(bottom,(ids.length-end)*height+(tripDraftBody ? 0 : padding));
-    if(tripDraftBody)stamp(tail,Math.max(0,padding-drafts.length*height));
+    stamp(bottom,(ids.length-end)*height+(tripDraftBody ? 0 : endPadding));
+    if(tripDraftBody)stamp(tail,Math.max(0,endPadding-drafts.length*height));
   }
   async function render(){
     if(window.VitrineGrid?.editing())return;
@@ -387,6 +387,7 @@
         appliedTripFilter=tripFilter;
         setCounts();
         const resetScroll=searchChanged || filterChanged;
+        if (resetScroll) startPadding=endPadding=0;
         const newAnchor=resetScroll?0:positions.get(String(anchor))??Math.min(anchorIndex,Math.max(ids.length-1,0));
         scroll.scrollTop=resetScroll?0:Math.max(0,rowOffset(newAnchor)+offset);
         await render();
@@ -483,13 +484,20 @@
     get total(){return ids.length;}
   });
   if(tripDraftBody)tripDraftBody.append(tail);
-  if(centerLastRow() && initial.length){
+  if(openUnfiltered && initial.length){
     stamp(top,rowOffset(initialStart));
     stampEnd(ids.length);
     body.prepend(top);
     body.append(bottom);
-    scroll.scrollTop=Math.max(0,rowOffset(ids.length-1)+(height-availableHeight())/2);
+    const alignment=centerOnLogin ? (height-availableHeight())/2 : height-availableHeight();
+    scroll.scrollTop=Math.max(0,rowOffset(ids.length-1)+alignment);
     lastScrollTop=scroll.scrollTop;
+  }
+  if (table.hasAttribute('data-center-on-login')) {
+    const url=new URL(location.href);
+    url.searchParams.delete('from');
+    url.searchParams.delete('viewport');
+    history.replaceState(history.state,'',url);
   }
   render();
 })();

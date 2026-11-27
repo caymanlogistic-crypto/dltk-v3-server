@@ -3333,6 +3333,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   --vitrine-range-color:var(--p-info);
   --vitrine-range-fill:color-mix(in srgb,var(--p-info-fill) 66%,transparent);
 }
+.vitrine .vitrine-table tbody tr > td[data-edit-cell][data-vitrine-range][data-vitrine-copy-error] {
+  --vitrine-range-fill:var(--p-error-fill);
+}
 .vitrine .vitrine-table td[data-vitrine-range-edges]:not([data-vitrine-range-edges=""]) {
   overflow:clip;
   overflow-clip-margin:border-box;

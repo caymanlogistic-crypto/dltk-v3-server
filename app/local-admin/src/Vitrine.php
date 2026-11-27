@@ -148,6 +148,44 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     return [];
 }
 
+function vitrine_copy_diagnostics_enabled(): bool {
+    return in_array(parse_url(runtime_config()['APP_URL'],PHP_URL_HOST),['localhost','127.0.0.1','[::1]'],true);
+}
+
+function vitrine_copy_diagnostics(array $body): never {
+    if (!vitrine_copy_diagnostics_enabled() || workspace_table()['slug']!=='vyvoz') {
+        throw new ApiError('not_found','Страница не найдена.',404);
+    }
+    $ids=$body['rows']??null;
+    $columns=$body['columns']??null;
+    if (!is_array($ids) || !$ids || count($ids)>100 ||
+        array_filter($ids,static fn($id)=>!is_int($id) || $id<1) ||
+        !is_array($columns) || !$columns || count($columns)>100 ||
+        array_filter($columns,static fn($column)=>!is_string($column) || !preg_match('/^[A-Z]{1,3}$/D',$column))) {
+        throw new ApiError('invalid_clipboard','Некорректный диапазон.');
+    }
+    header('Cache-Control: no-store');
+    $data=vitrine_data($ids,($_GET['archive']??null)==='1');
+    $available=array_column($data['columns'],null,'letter');
+    $invalid=[];
+    foreach ($data['rows'] as $row) {
+        foreach (array_unique($columns) as $column) {
+            $value=(string)($row['values'][$column]??'');
+            if ($value==='' || !isset($available[$column],$row['kinds'][$column]) ||
+                isset($available[$column]['derivedSource']) || isset($row['derivedSources'][$column]) ||
+                ($column==='M' && isset($row['catalogBindings']['M']))) continue;
+            $source=['row'=>$row['rowIndex'],'column'=>$column,'value'=>$value,
+                'revision'=>$row['edits'][$column]['revision']??0,'baseHash'=>$row['baseHash']];
+            try {
+                vitrine_validate_paste($source+['paste'=>['source'=>$source]],$data,$row,[$row]);
+            } catch (ApiError $error) {
+                if ($error->httpStatus===400 || $error->httpStatus===422) $invalid[]=['row'=>$row['rowIndex'],'column'=>$column];
+            }
+        }
+    }
+    json_response(['invalid'=>$invalid]);
+}
+
 function vitrine_paste_check(): never {
     $directory = vitrine_directory_requested();
     if ($directory === 'entries') workspace_catalog_directory_cell(true);
@@ -158,6 +196,7 @@ function vitrine_paste_check(): never {
     if ($directory !== null) throw new ApiError('readonly','Запись доступна только для просмотра.',403);
     if ($_SERVER['REQUEST_METHOD']!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
     $body=json_decode((string)file_get_contents('php://input',false,null,0,100000),true);
+    if (($body['action']??null)==='copyDiagnostics') vitrine_copy_diagnostics($body);
     if (!is_array($body) || !is_int($body['row']??null) || !is_string($body['column']??null) || !is_string($body['value']??null)) throw new ApiError('invalid_clipboard','Некорректные данные для вставки.');
     $data=vitrine_data(vitrine_edit_row_ids($body)); $target=null;
     foreach ($data['rows'] as $row) if ($row['rowIndex']===$body['row']) $target=$row;
