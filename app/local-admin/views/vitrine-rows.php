@@ -31,7 +31,7 @@
               $edit = $row['edits'][$letter] ?? [];
               $edited = !empty($edit['active']);
               $conflict = !empty($edit['conflict']);
-              $readOnlyMessage = $row['readOnly'][$letter] ?? (!empty($row['archived']) ? 'Запись в архиве.' : ($catalogReadOnly ? 'Запись доступна только для просмотра.' : ''));
+              $readOnlyMessage = $column['readOnly'] ?? $row['readOnly'][$letter] ?? (!empty($row['archived']) ? 'Запись в архиве.' : ($catalogReadOnly ? 'Запись доступна только для просмотра.' : ''));
               $requiredChoice = !empty($row['requiredChoices'][$letter]);
               $statusColor = $letter === 'A' ? (string)($row['statusColor'] ?? '') : '';
               $hasStatusColor = preg_match('/^#[0-9a-fA-F]{6}$/D', $statusColor) === 1;

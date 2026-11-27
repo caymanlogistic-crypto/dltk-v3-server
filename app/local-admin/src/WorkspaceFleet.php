@@ -156,7 +156,10 @@ function workspace_fleet_write(string $kind,int $catalogId,array $values,?int $i
         }
         $rev=$old ? $revision+1 : 1;
         if ($old) {
-            wquery('UPDATE catalog_entries SET name=?,normalized=?,revision=? WHERE id=?',[$next['name'],$next['key'],$rev,$id]);
+            $sameName=$kind==='fleet-drivers' && array_intersect_key($before,array_flip(['A','B','C']))===
+                array_intersect_key($next['values'],array_flip(['A','B','C']));
+            wquery('UPDATE catalog_entries SET name=?,normalized=?,revision=? WHERE id=?',
+                [$sameName?$old['name']:$next['name'],$sameName?$old['normalized']:$next['key'],$rev,$id]);
         } else {
             wquery('INSERT INTO catalog_entries(catalog_id,name,normalized) VALUES(?,?,?)',[$catalogId,$next['name'],$next['key']]);
             $id=(int)workspace_db()->lastInsertId();

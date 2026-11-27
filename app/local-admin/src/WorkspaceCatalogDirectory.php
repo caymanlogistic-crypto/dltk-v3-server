@@ -18,12 +18,14 @@ function workspace_catalog_directory_model(): array {
         'container-types'=>['A'=>'Тип контейнера'],
         'unload-points'=>['A'=>'Клиент','B'=>'Адрес','C'=>'Контакты'],
         'dropoff-points'=>['A'=>'Точка сдачи','B'=>'Адрес','C'=>'Контакты','D'=>'Постоянная инструкция'],
-        'fleet-drivers'=>['A'=>'Фамилия','B'=>'Имя','C'=>'Отчество','D'=>'Телефон','E'=>'Доп. телефон'],
+        'fleet-drivers'=>['A'=>'Фамилия','B'=>'Имя','C'=>'Отчество','D'=>'Телефон','E'=>'Доп. телефон']+
+            array_map(static fn(array $field): string=>$field[0], workspace_driver_directory_fields()),
         'fleet-vehicles'=>['B'=>'Марка тягача','A'=>'Госномер тягача',
             'I'=>'Марка полуприцепа','H'=>'Госномер полуприцепа']+workspace_fleet_driver_columns()+workspace_fleet_document_labels(),
         'managers'=>['A'=>'Фамилия','B'=>'Имя','C'=>'Отчество','D'=>'Роль','E'=>'Телефон','F'=>'Email'],
         default=>['A'=>'Название'],
     };
+    $driverFields=$catalog['kind']==='fleet-drivers' ? workspace_driver_directory_fields() : [];
     $columns = [];
     foreach ($labels as $letter=>$label) {
         $column=compact('letter','label');
@@ -40,6 +42,10 @@ function workspace_catalog_directory_model(): array {
             $column['derivedEmptyLabel']='Оператор ЭДО не определён';
         }
         if ($catalog['kind']==='fleet-vehicles' && isset(workspace_fleet_document_fields()[$letter])) $column['export']=false;
+        if (isset($driverFields[$letter])) {
+            $column['export']=false;
+            $column['readOnly']='Реквизит доступен для просмотра.';
+        }
         $columns[]=$column;
     }
     if ($catalog['kind']==='unload-points') $columns[2]['kind']='unload-contacts';
@@ -178,11 +184,21 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
         }
         $rows[] = $row;
     }
+    if ($kind==='fleet-drivers') {
+        $documents=workspace_driver_directory_requisites(array_column($rows,'rowIndex'));
+        foreach ($rows as &$row) {
+            $values=$documents[$row['rowIndex']]??[];
+            $row['values']+=$values;
+            $row['singleLine']+=array_fill_keys(array_keys($values),true);
+        }
+        unset($row);
+    }
     $details = wquery("SELECT COALESCE(JSON_LENGTH(JSON_EXTRACT(value,'$.unkeyed')),0) AS unkeyedCount
         FROM workspace_meta WHERE `key`=?",['catalog_details_'.$id])->fetch();
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
         'catalogGrid'=>['id'=>$id,'archive'=>$archive,'showAll'=>$showAll,'search'=>$search,'canEdit'=>$canEdit,
             'syncLabel'=>$canEdit && function_exists('workspace_catalog_source_label') ? workspace_catalog_source_label($id) : null,
+            'standaloneCard'=>$kind==='carriers',
             'hasDetails'=>(bool)$details,'unkeyedCount'=>(int)($details['unkeyedCount'] ?? 0),
             'unloadPoints'=>$unload,'partyRoles'=>$partyRoles,'partyRole'=>$roleFilter,
             'relatedLabel'=>$clientCatalog ? 'Открыть клиента' : null,
@@ -215,6 +231,9 @@ function workspace_catalog_directory_cell(bool $pasteCheck = false): never {
     $entry = wquery('SELECT * FROM catalog_entries WHERE catalog_id=? AND id=? AND active=TRUE',[$id,$body['row']])->fetch();
     if (!$entry) throw new ApiError('not_found','Запись не найдена.',404);
     $kind = $model['catalogKind'];
+    if ($kind==='fleet-drivers' && isset(workspace_driver_directory_fields()[$column])) {
+        throw new ApiError('forbidden','Реквизит доступен для просмотра.',403);
+    }
     if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) {
         $isFleet=$kind==='fleet-vehicles';
         if ($isFleet && isset(workspace_fleet_document_fields()[$column]) && ($column!=='P' || !isset($body['fleetGroup']))) {
