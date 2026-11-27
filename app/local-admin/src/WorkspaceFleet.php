@@ -188,8 +188,7 @@ function workspace_fleet_write(string $kind,int $catalogId,array $values,?int $i
 }
 
 function workspace_fleet_save(string $kind,int $catalogId,array $values,?int $id=null,?int $revision=null,?array $birth=null): array {
-    workspace_begin();
-    try {
+    return workspace_transaction(static function() use ($kind,$catalogId,$values,$id,$revision,$birth) {
         if ($birth!==null) {
             $previousDriver=workspace_fleet_driver_id($id);
             $previousDocuments=workspace_fleet_documents($previousDriver);
@@ -205,13 +204,10 @@ function workspace_fleet_save(string $kind,int $catalogId,array $values,?int $id
                 workspace_fleet_store_documents($driver,$documents,array_replace($documents,['birth_date'=>$newBirth]));
             }
         }
-        workspace_db()->commit();
+
         $result['values']=workspace_fleet_display_values($kind,$result['values']);
         return $result;
-    } catch (Throwable $error) {
-        if (workspace_db()->inTransaction()) workspace_db()->rollBack();
-        throw $error;
-    }
+    });
 }
 
 function workspace_fleet_driver_id(int $vehicle): int {

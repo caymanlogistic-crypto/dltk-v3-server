@@ -294,8 +294,8 @@ function vitrine_store(array $body): array {
     vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
-    workspace_begin();try{
-        $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){workspace_db()->commit();return json_decode($cached,true);}
+    return workspace_transaction(static function() use ($body,$t,$u,$request) {
+        $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
         $created=[];
         if ($body['row']<0) {
             if ($t['slug']!=='vyvoz' || $body['row'] < -WORKSPACE_AVTOVYVOZ_DRAFT_ROWS || $body['revision']!==0 ||
@@ -411,6 +411,7 @@ function vitrine_store(array $body): array {
                 $unloadChanged=$unloadChanged || $patch!==null;
                 if ($patch && workspace_can('field',$column,'view',$t['id'])) $unloadResult['unloadCells'][]=$patch;
             }
+            if ($unloadChanged && isset($body['rangeEdit'])) $unloadResult['unloadChanged']=true;
         }
         $dependentPatch=$phonePatch=null;
         $documentsChanged=false;
@@ -463,7 +464,7 @@ function vitrine_store(array $body): array {
                 $result+=['referenceId'=>0,'catalogId'=>(int)$binding];
             }
             if($dependentPatch || $phonePatch || $unloadChanged)wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$r['id']]);
-            wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);workspace_db()->commit();return $result;
+            wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;
         }
         $updateMargin=$before!==$value && in_array($key,['X','Y'],true) && workspace_trip_margin_enabled($t);
         $previousMargin=$updateMargin ? workspace_trip_margin($values) : '';
@@ -487,6 +488,6 @@ function vitrine_store(array $body): array {
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
         workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+$dropoffEvent);
         if($created || $key===$t['carrier_column'])workspace_event('row.changed',['tableSlug'=>$t['slug'],'row'=>$body['row']]);
-        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);workspace_db()->commit();return $result;
-    }catch(Throwable $e){if(workspace_db()->inTransaction())workspace_db()->rollBack();throw $e;}
+        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;
+    });
 }

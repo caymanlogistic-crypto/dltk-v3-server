@@ -74,13 +74,5 @@ function workspace_manager_write(int $catalogId,array $values,?int $entryId=null
 }
 
 function workspace_manager_save(int $catalogId,array $values,?int $entryId=null,?int $revision=null): array {
-    workspace_begin();
-    try {
-        $result=workspace_manager_write($catalogId,$values,$entryId,$revision);
-        workspace_db()->commit();
-        return $result;
-    } catch (Throwable $error) {
-        if (workspace_db()->inTransaction()) workspace_db()->rollBack();
-        throw $error;
-    }
+    return workspace_transaction(static fn()=>workspace_manager_write($catalogId,$values,$entryId,$revision));
 }

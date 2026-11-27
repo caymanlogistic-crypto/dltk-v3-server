@@ -5,6 +5,7 @@ require_once __DIR__.'/Format.php';
 require_once __DIR__.'/VitrineClipboard.php';
 
 require_once __DIR__.'/WorkspaceVitrine.php';
+require_once __DIR__.'/VitrineRange.php';
 require_once __DIR__.'/WorkspaceVitrineQuickCatalog.php';
 require_once __DIR__.'/WorkspaceDirectoryExcel.php';
 require_once __DIR__.'/WorkspaceClientCatalogGrid.php';
@@ -152,6 +153,9 @@ function vitrine_save_cell(): never {
     $directory = vitrine_directory_requested();
     if ($directory !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $directoryBody = wbody();
+        if (in_array($directoryBody['action']??null,['pasteRange','undoRange'],true)) {
+            json_response(vitrine_save_range($directory,$directoryBody));
+        }
         if (isset($directoryBody['action'])) workspace_directory_rows_endpoint($directory,$directoryBody);
     }
     if ($directory === 'entries') workspace_catalog_directory_cell();
@@ -163,9 +167,15 @@ function vitrine_save_cell(): never {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') throw new ApiError('method','Метод не поддерживается.',405);
     $raw = file_get_contents('php://input', false, null, 0, 100000);
     $body = json_decode((string)$raw, true);
+    if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
+    json_response(vitrine_table_cell($body));
+}
+
+function vitrine_table_cell(mixed $body, ?array $data=null): array {
     if (!is_array($body) || !is_int($body['row'] ?? null) || !is_string($body['column'] ?? null) || !is_string($body['value'] ?? null) || mb_strlen($body['value'])>20000 || !is_int($body['revision'] ?? null) || $body['revision']<0 || !is_string($body['baseHash'] ?? null) || !is_bool($body['reset'] ?? null)) throw new ApiError('invalid_edit','Некорректные данные ячейки или текст длиннее 20 000 символов.');
-    $data = vitrine_data(vitrine_edit_row_ids($body));
+    $rangeEdit = $data !== null;
+    $data ??= vitrine_data(vitrine_edit_row_ids($body));
     if (!in_array($body['column'], array_column($data['columns'],'letter'),true)) throw new ApiError('invalid_column','Столбец не найден.',404);
     $current = null;
     foreach ($data['rows'] as $row) if ($row['rowIndex'] === $body['row']) $current = $row;
@@ -205,10 +215,10 @@ function vitrine_save_cell(): never {
         if ($normalized !== null) $body['value'] = $normalized;
     }
     $original = $current['originalValues'][$body['column']] ?? '';
-    if ($compactKind==='date' && $data['table']['slug']==='vyvoz' && $body['column']==='F') {
+    if (!$clear && $compactKind==='date' && $data['table']['slug']==='vyvoz' && $body['column']==='F') {
         vitrine_require_trip_date_limit($body['reset'] ? $original : $body['value']);
     }
-    if (($current['kinds'][$body['column']] ?? '') === 'slot') {
+    if (!$clear && ($current['kinds'][$body['column']] ?? '') === 'slot') {
         $normalized = vitrine_slot_input($body['reset'] ? $original : $body['value']);
         if ($normalized === null) {
             throw new ApiError('invalid_slot','Введите 10 цифр: часы начала и окончания от 00 до 23 и действительную дату ДДММГГ.');
@@ -236,7 +246,7 @@ function vitrine_save_cell(): never {
         }
         $orderEdit=['orderStatus'=>$code];
     }
-    $comparison = [];
+    $comparison = $rangeEdit ? ['rangeEdit'=>true] : [];
     if (!$clear && $body['column']==='M' && !empty($current['catalogBindings']['M']) && !array_key_exists('dropoffDetails',$body)) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
     }
@@ -262,7 +272,7 @@ function vitrine_save_cell(): never {
     }
     $statusColor = null; $resultStatusId = null;
     if ($body['column']==='A') foreach ($data['statuses'] as $status) if (vitrine_status_key($status['name'])===vitrine_status_key($result['value'])) { $statusColor=$status['color']; $resultStatusId=$status['id']; }
-    json_response($result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId]);
+    return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
 function render_vitrine(): void {

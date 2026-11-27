@@ -39,15 +39,7 @@ function workspace_catalog_validate_name(string $value): string {
 }
 
 function workspace_catalog_save(array $b, ?string $deleteReason=null): array {
-    workspace_begin();
-    try {
-        $result=workspace_catalog_write($b,$deleteReason);
-        workspace_db()->commit();
-        return $result;
-    } catch (Throwable $error) {
-        if (workspace_db()->inTransaction()) workspace_db()->rollBack();
-        throw $error;
-    }
+    return workspace_transaction(static fn()=>workspace_catalog_write($b,$deleteReason));
 }
 
 function workspace_catalog_write(array $b, ?string $deleteReason=null): array {

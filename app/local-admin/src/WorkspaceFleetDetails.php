@@ -199,15 +199,14 @@ function workspace_fleet_document_date(string $value,bool $fullYear=false): ?str
     return $value;
 }
 
-function workspace_fleet_document_cell(array $body,bool $pasteCheck): never {
+function workspace_fleet_document_cell(array $body,bool $pasteCheck): array {
     $driverCatalog=(string)workspace_fleet_catalog('fleet-drivers');
     workspace_require('catalog',$driverCatalog,'view');
     workspace_require('catalog',$driverCatalog,'edit');
     $vehicle=$body['row'];
     $column=$body['column'];
     $values=workspace_fleet_edit_values($body);
-    workspace_begin();
-    try {
+    return workspace_transaction(static function() use ($body,$vehicle,$column,$values,$pasteCheck) {
         $target=workspace_fleet_document_target($vehicle);
         $driver=(int)$target['driver_id'];
         $previous=workspace_fleet_documents($driver);
@@ -216,20 +215,14 @@ function workspace_fleet_document_cell(array $body,bool $pasteCheck): never {
             workspace_directory_conflict();
         }
         $next=workspace_fleet_validate_documents($previous,$values);
-        if ($pasteCheck) {
-            workspace_db()->rollBack();
-            json_response(['accepted'=>true]);
-        }
+        if ($pasteCheck) return ['accepted'=>true];
         $next=workspace_fleet_store_documents($driver,$previous,$next);
-        workspace_db()->commit();
+
         $result=workspace_fleet_document_state($vehicle,$driver,true,$next);
         $shown=$result['values'][$column];
-        json_response(['value'=>$shown,'original'=>$shown,'baseHash'=>$result['baseHash'],'revision'=>$result['revision'],
-            'edited'=>false,'fleetDocumentEdit'=>true,'fleetDocuments'=>$result]);
-    } catch (Throwable $error) {
-        if (workspace_db()->inTransaction()) workspace_db()->rollBack();
-        throw $error;
-    }
+        return ['value'=>$shown,'original'=>$shown,'baseHash'=>$result['baseHash'],'revision'=>$result['revision'],
+            'edited'=>false,'fleetDocumentEdit'=>true,'fleetDocuments'=>$result];
+    });
 }
 
 function workspace_fleet_validate_documents(array $previous,array $values): array {

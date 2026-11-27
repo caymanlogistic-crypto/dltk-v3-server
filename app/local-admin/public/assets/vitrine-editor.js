@@ -118,10 +118,33 @@
   function rememberPaste(before, result) {
     pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash});
   }
+  function updatePreviousUndo(state) {
+    for (let index=pasteUndo.length-1;index>=0;index--) {
+      const entry=pasteUndo[index];
+      const items=entry.range?.cells??[entry];
+      const item=items.find(candidate=>Number(candidate.row??candidate.cell?.dataset.row)===state.row &&
+        (candidate.column??candidate.cell?.dataset.column)===state.column);
+      if (!item) continue;
+      if (item.revision===state.beforeRevision && item.baseHash===state.beforeHash) {
+        item.revision=state.revision;
+        item.baseHash=state.baseHash;
+      }
+      return;
+    }
+  }
   async function undoPaste() {
     if (undoing || pendingCells.size) { report('Дождитесь сохранения ячейки.'); return; }
     const entry = pasteUndo.at(-1);
     if (!entry) return;
+    if (entry.range) {
+      try {
+        const restored=await window.VitrineRangePaste.undo(entry.range);
+        pasteUndo.pop();
+        for (const state of restored) updatePreviousUndo(state);
+      }
+      catch(error) { report(error.message || 'Не удалось отменить вставку диапазона.','danger'); }
+      return;
+    }
     const cell = window.VitrineRows?.resolveCell(entry.cell) || entry.cell;
     if (Number(cell.dataset.revision) !== entry.revision || (catalog === 'employees' && cell.dataset.base !== entry.baseHash)) {
       report('Ячейка изменилась после вставки. Отмена не выполнена.', 'danger'); return;
@@ -130,12 +153,8 @@
     try {
       const result = await writeCell(cell,entry.value,!entry.edited,null,'undo');
       applyResult(cell,result); pasteUndo.pop();
-      const previous = pasteUndo.findLast(item => item.cell === cell);
-      if (previous && previous.revision === entry.beforeRevision &&
-          (catalog !== 'employees' || previous.baseHash === entry.beforeHash)) {
-        previous.revision = result.revision;
-        previous.baseHash = result.baseHash;
-      }
+      updatePreviousUndo({row:Number(cell.dataset.row),column:cell.dataset.column,
+        beforeRevision:entry.beforeRevision,beforeHash:entry.beforeHash,revision:result.revision,baseHash:result.baseHash});
       const shown=window.VitrineRows&&!cell.isConnected?await window.VitrineRows.activate(cell):cell;
       if(shown){flash(shown);table?.classList.add('keyboard-navigation');select(shown);shown.focus({preventScroll:true});reveal(shown);}
     } catch(error) {
@@ -256,6 +275,10 @@
     }
     if (typeof result.value !== 'string' || !Number.isInteger(result.revision) || typeof result.baseHash !== 'string') throw new Error('Неполный ответ сервера. Обновите страницу.');
     if(draft)tripDraftRequests.delete(cell);
+    applySavedEffects(cell,result,editAction);
+    return result;
+  }
+  function applySavedEffects(cell,result,editAction) {
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
     for (const patch of result.dependentCells ?? []) window.VitrineRows?.patch(patch);
     for (const patch of result.unloadCells ?? []) window.VitrineRows?.patch(patch);
@@ -263,7 +286,6 @@
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
-    return result;
   }
   async function showCreatedTrip(cell,row) {
     try {
@@ -722,7 +744,8 @@
   });
   const table = document.querySelector('.vitrine-table');
   table?.addEventListener('pointermove', event => {
-    if (event.pointerType === 'touch' || (!event.movementX && !event.movementY) || active) return;
+    if (event.pointerType === 'touch' || (!event.movementX && !event.movementY) || active ||
+        window.VitrineClipboardMenu?.opened() || window.VitrineRange?.blocksHover() || window.VitrineRangePaste?.busy()) return;
     const cell = event.target.closest('td[data-edit-cell]');
     if (table.classList.contains('keyboard-navigation')) table.classList.remove('keyboard-navigation');
     if (cell !== selected) select(cell);
@@ -730,7 +753,9 @@
   table?.addEventListener('mousedown', event => {
     table.classList.remove('keyboard-navigation');
     const cell = event.target.closest('td[data-edit-cell]');
-    if (event.button !== 0 || !cell) return;
+    if (!cell) return;
+    if (event.button === 2) { event.preventDefault(); return; }
+    if (event.button !== 0) return;
     event.preventDefault();
     if (!active) cell.focus({ preventScroll:true });
   });
@@ -758,13 +783,13 @@
     ? null : event.target.closest('td[data-edit-cell]');
   table?.addEventListener('click', event => {
     const cell = clickedCell(event);
-    if (!cell || active) return;
+    if (!cell || active || window.VitrineRangePaste?.busy()) return;
     select(cell);
     cell.focus({preventScroll:true});
   });
   table?.addEventListener('dblclick', event => {
     const cell = clickedCell(event);
-    if (!cell) return;
+    if (!cell || window.VitrineRangePaste?.busy()) return;
     open(cell);
   });
   let cells = Array.from(document.querySelectorAll('td[data-edit-cell]'));
@@ -890,6 +915,7 @@
   });
 
   document.addEventListener('keydown', event => {
+    if (window.VitrineRangePaste?.busy()) return;
     if (event.key === 'F6' && !document.querySelector('dialog[open]')) {
       event.preventDefault();
       table?.classList.add('keyboard-navigation');
@@ -955,16 +981,13 @@
     }
     if (['Enter','F2'].includes(event.key)) { event.preventDefault(); const action=next=>{if(event.key==='Enter'&&next.dataset.kind==='time'&&!next.dataset.compactInput)editTime(next);else open(next);};if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,action);else action(cell); }
   });
-  let copied = null;
   document.addEventListener('copy', event => {
     const cell = eventCell(event);
-    if (active || !cell || !event.clipboardData) return;
-    copied = cell.closest('[data-draft-slot]') ? null : {row:Number(cell.dataset.row),column:cell.dataset.column,revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,value:cell.textContent};
-    event.preventDefault(); event.clipboardData.setData('text/plain',cell.textContent);
-    if (copied) event.clipboardData.setData('application/x-dltk-cell',JSON.stringify(copied));
+    if (active || !cell || !event.clipboardData || !window.VitrineRange) return;
+    window.VitrineRange.copy(cell,event).catch(error=>report(error.message || 'Не удалось скопировать диапазон.','danger'));
   });
   document.addEventListener('paste', async event => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
     let cell = eventCell(event);
     const inEditor = active && event.target === active.field;
     if ((!cell && !inEditor) || !event.clipboardData) return;
@@ -973,6 +996,27 @@
     event.preventDefault();
     if(cell&&!cell.isConnected&&window.VitrineRows){cell=await window.VitrineRows.activate(cell);if(!cell)return;}
     const target = cell || active.cell;
+    let value = event.clipboardData.getData('text/plain');
+    let source = null;
+    if (!inEditor && !active && window.VitrineRange) {
+      if (!value && !window.VitrineRange.containsMany(target)) {
+        report('В буфере обмена нет текста.','info'); return;
+      }
+      try {
+        const data = window.VitrineRange.parse(value);
+        if (data.length>1 || data[0].length>1 || window.VitrineRange.containsMany(target)) {
+          if (value === '' && !data[0][0].source) {
+            report('В буфере обмена нет текста.','info'); return;
+          }
+          await window.VitrineRangePaste.paste(target,data);
+          return;
+        }
+        value=data[0][0].value;
+        source=data[0][0].source??null;
+      } catch (error) {
+        report(error.message || 'Не удалось вставить диапазон.','danger');return;
+      }
+    }
     if (target.dataset.kind==='client-managers') { report('Откройте список менеджеров из ячейки.','info'); return; }
     if (target.dataset.kind==='client-unload-points') { report('Откройте точки выгрузки из ячейки.','info'); return; }
     if (target.dataset.kind==='unload-contacts') { report('Откройте редактор контактов из ячейки.','info'); return; }
@@ -983,11 +1027,10 @@
     if (target.dataset.derivedSource) { notifyDerivedCell(target); return; }
     if (target.hasAttribute('data-readonly-cell')) { report(target.dataset.readonlyCell, 'info'); return; }
     if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
-    const value = event.clipboardData.getData('text/plain');
-    let source = null;
-    try { source = JSON.parse(event.clipboardData.getData('application/x-dltk-cell') || 'null'); } catch {}
-    if (!source && copied?.value === value) source = copied;
-    if (value.length > 20000 || value.includes('\t')) { report('Вставляйте одну ячейку размером до 20 000 символов.','danger'); return; }
+    if (!source) {
+      try { source = JSON.parse(event.clipboardData.getData('application/x-dltk-cell') || 'null'); } catch {}
+    }
+    if (value.length > 20000) { report('Вставляйте одну ячейку размером до 20 000 символов.','danger'); return; }
     const paste = {source};
     if (inEditor) {
       const editor = active;
@@ -1002,6 +1045,7 @@
         else if (active.field.dataset.customSelect) active.field.value = value;
         else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
         active.paste = paste;
+        window.VitrineRange?.pasted();
         fitEditor();
       } catch(error) { report(error.message || 'Не удалось проверить вставку.','danger'); }
       return;
@@ -1012,6 +1056,7 @@
     let created=false;
     try {
       const result = await writeCell(target,value,false,paste);
+      window.VitrineRange?.pasted();
       if(result.createdRow){
         created=true;
         await showCreatedTrip(target,result.createdRow);
@@ -1025,5 +1070,14 @@
   });
   document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll', position);
   window.addEventListener('resize', fitEditor);
-  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,editing:()=>Boolean(active || clearTarget),editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions});
+  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,editing:()=>Boolean(active || clearTarget),
+    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,
+    rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
+    rememberRange:range=>pasteUndo.push({range}),
+    applyRangeSave(cell,result){
+      applySavedEffects(cell,result);
+      applyResult(cell,result);
+      if (cell.isConnected) flash(cell);
+    }
+  });
 })();

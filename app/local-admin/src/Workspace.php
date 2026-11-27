@@ -163,6 +163,19 @@ function workspace_begin(): void {
     // One short writer lock gives outbox IDs commit order. No locks while the user types.
     wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
 }
+function workspace_transaction(callable $write): mixed {
+    $db = workspace_db();
+    if ($db->inTransaction()) return $write();
+    try {
+        workspace_begin();
+        $result = $write();
+        $db->commit();
+        return $result;
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
+}
 function workspace_event(string $type,array $payload): int {wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);return (int)workspace_db()->lastInsertId();}
 function workspace_audit(array $e): int {
     $u=workspace_current_user();

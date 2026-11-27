@@ -3324,6 +3324,23 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-table tbody tr > td { background:var(--table-row); transition:none; }
 .vitrine .vitrine-table tbody tr.is-current-row > :is(td, th) { background:var(--table-row-hover); }
 .vitrine .vitrine-table tbody tr > td[data-edit-cell].is-current-cell { background:var(--table-row-selected); box-shadow:inset 0 0 0 2px var(--accent); }
+.vitrine .vitrine-table tbody tr > td[data-edit-cell][data-vitrine-range] {
+  --vitrine-range-color:var(--accent);
+  --vitrine-range-fill:color-mix(in srgb,var(--accent-bg) 60%,transparent);
+  box-shadow:inset var(--vitrine-range-left,0px) 0 var(--vitrine-range-color),
+    inset var(--vitrine-range-right,0px) 0 var(--vitrine-range-color),
+    inset 0 var(--vitrine-range-top,0px) var(--vitrine-range-color),
+    inset 0 var(--vitrine-range-bottom,0px) var(--vitrine-range-color),
+    inset 0 0 0 100vmax var(--vitrine-range-fill);
+}
+.vitrine .vitrine-table tbody tr > td[data-edit-cell][data-vitrine-range="copied"] {
+  --vitrine-range-color:var(--p-info);
+  --vitrine-range-fill:color-mix(in srgb,var(--p-info-fill) 66%,transparent);
+}
+.vitrine td[data-vitrine-range-edges~="left"] { --vitrine-range-left:2px; }
+.vitrine td[data-vitrine-range-edges~="right"] { --vitrine-range-right:-2px; }
+.vitrine td[data-vitrine-range-edges~="top"] { --vitrine-range-top:2px; }
+.vitrine td[data-vitrine-range-edges~="bottom"] { --vitrine-range-bottom:-2px; }
 .vitrine .vitrine-table tbody tr:not([data-trip-draft]) > td[data-derived-source]:not(.is-current-cell),
 .vitrine .vitrine-table tbody tr.is-current-row:not([data-trip-draft]) > td[data-derived-source]:not(.is-current-cell) {
   background:var(--vitrine-readonly-fill,var(--vitrine-preset-gray));

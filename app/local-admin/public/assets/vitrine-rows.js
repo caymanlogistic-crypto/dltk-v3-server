@@ -210,6 +210,43 @@
   window.addEventListener('vitrine-statuses-updated',()=>loaded.clear());
   window.addEventListener('vitrine-cell-selected',()=>{navigation=null;});
   window.addEventListener('vitrine-columns-updated',()=>{for(const spacer of [top,bottom,tail])spacer.firstElementChild.colSpan=visibleColumns().length+1;first=-1;queue();});
+  const rangeRows=()=>[...ids.map(String),...drafts.map(row=>row.dataset.rowNumber)];
+  function cachedRangeRows(keys){
+    return keys.map(key=>Number(key)>0 ? cache.get(Number(key)) : drafts.find(row=>row.dataset.rowNumber===key));
+  }
+  async function readRangeRows(keys){
+    const version=manifestVersion;
+    const rows=cachedRangeRows(keys);
+    const missing=keys.filter((_,index)=>!rows[index]).map(Number);
+    const fresh=new Map();
+    for (let offset=0;offset<missing.length;offset+=100) {
+      const page=await fetchRows(missing.slice(offset,offset+100),appliedSearch);
+      for (const row of page.rows) fresh.set(row.dataset.rowNumber,row);
+    }
+    if (version!==manifestVersion) throw new Error('Состав таблицы изменился. Выберите диапазон заново.');
+    const resolved=cachedRangeRows(keys).map((row,index)=>row??fresh.get(keys[index]));
+    if (resolved.some(row=>!row)) throw new Error('Не удалось загрузить диапазон таблицы.');
+    return resolved;
+  }
+  async function revealRangeEnd(key,column){
+    const index=rangeRows().indexOf(key);
+    if (index<0) return;
+    if (index<ids.length) {
+      ensureVisible(index);
+      await render(index);
+    }
+    const row=cachedRangeRows([key])[0];
+    const cell=row?.querySelector('td[data-column="'+column+'"]');
+    if (cell?.isConnected) window.VitrineGrid.reveal(cell);
+  }
+  function invalidateRangeRows(keys){
+    for (const key of keys) {
+      const index=positions.get(String(key));
+      if (index===undefined || cache.get(Number(key))?.isConnected) continue;
+      cache.delete(Number(key));
+      loaded.delete(Math.floor(index/pageSize));
+    }
+  }
   function visibleColumns(){return Array.from(table.querySelectorAll('thead th[data-column]:not([hidden])')).map(node=>node.dataset.column);}
   function ensureVisible(index){
     const available=availableHeight(),offset=rowOffset(index);
@@ -397,6 +434,12 @@
     refreshFleetDocuments,
     applyFleetDocuments,
     exportRows,
+    rangeRows,
+    cachedRangeRows,
+    readRangeRows,
+    revealRangeEnd,
+    invalidateRangeRows,
+    visibleColumns,
     replaceUnloadChoices(groups,clients){
       for (const row of cache.values()) {
         const client=row.querySelector('td[data-column="B"]');

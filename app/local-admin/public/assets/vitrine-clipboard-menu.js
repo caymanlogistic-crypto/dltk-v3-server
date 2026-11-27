@@ -21,12 +21,6 @@
   }
 
   function copyValue(target) {
-    if (target.matches(gridCell)) {
-      window.VitrineGrid.select(target);
-      const data = new DataTransfer();
-      clipboardEvent(target,'copy',data);
-      return data.getData('text/plain') || target.textContent;
-    }
     if (target.matches('select')) return target.selectedOptions[0]?.label ?? '';
     if (!target.matches(textField)) return target.textContent.trim();
     return target.value.slice(target.selectionStart,target.selectionEnd) || target.value;
@@ -75,7 +69,7 @@
       (!target.readOnly || window.VitrineSelect?.canPasteOption(target))));
     const cell = target.matches(gridCell) && !target.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]') &&
       !['client-managers','client-unload-points','unload-contacts'].includes(target.dataset.kind) &&
-      target.dataset.draftType!=='password';
+      target.dataset.draftType!=='password' && !window.VitrineRangePaste?.requiresForm(target);
     return {copy, paste:edit || cell};
   }
 
@@ -90,12 +84,15 @@
     return button;
   }
 
-  document.addEventListener('contextmenu',event=>{
-    const field = event.target.closest(textField+', select');
-    const target = field || event.target.closest(visibleCell);
-    if (!target || (!field && window.VitrineGrid?.editing())) return;
-    event.preventDefault();
+  function targetFor(element) {
+    const field = element.closest(textField+', select');
+    if (!field && (window.VitrineGrid?.editing() || window.VitrineGrid?.rangeBusy())) return null;
+    return field || element.closest(visibleCell);
+  }
+
+  function open(target,x,y) {
     close();
+    if (target.matches(gridCell)) target = window.VitrineRange?.selectContext(target) ?? target;
     source = target;
     menu = document.createElement('div');
     menu.className = 'vitrine-select vitrine-clipboard-menu';
@@ -108,7 +105,10 @@
     const actions = actionsFor(target);
     options.append(item('Копировать',actions.copy,async ()=>{
       close(true);
-      try { await navigator.clipboard.writeText(copyValue(target)); }
+      try {
+        if (target.matches(gridCell) && window.VitrineRange) await window.VitrineRange.copy(target);
+        else await navigator.clipboard.writeText(copyValue(target));
+      }
       catch { report('Не удалось скопировать значение в буфер обмена.'); }
     }),item('Вставить',actions.paste,async ()=>{
       close(true);
@@ -117,15 +117,19 @@
       catch { report('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.'); return; }
       if (!target.isConnected || !actionsFor(target).paste) return;
       if (value === '') { report('В буфере обмена нет текста.'); return; }
-      try { pasteValue(target,value); }
+      try {
+        const original = target.value;
+        pasteValue(target,value);
+        if (original!==undefined && original!==target.value) window.VitrineRange?.pasted();
+      }
       catch (error) { report(error.message); }
     }));
     dropdown.append(options);
     menu.append(dropdown);
     const mount = target.closest('dialog[open], .vitrine-editor') || document.body;
     mount.append(menu);
-    menu.style.setProperty('--vitrine-menu-left',Math.max(8,Math.min(event.clientX,innerWidth-dropdown.offsetWidth-8))+'px');
-    menu.style.setProperty('--vitrine-menu-top',Math.max(8,Math.min(event.clientY,innerHeight-dropdown.offsetHeight-8))+'px');
+    menu.style.setProperty('--vitrine-menu-left',Math.max(8,Math.min(x,innerWidth-dropdown.offsetWidth-8))+'px');
+    menu.style.setProperty('--vitrine-menu-top',Math.max(8,Math.min(y,innerHeight-dropdown.offsetHeight-8))+'px');
     const enabled = Array.from(options.querySelectorAll('button:not(:disabled)'));
     const highlight = button=>enabled.forEach(item=>item.classList.toggle('is-active',item===button));
     enabled.forEach(button=>{
@@ -143,8 +147,26 @@
         enabled.find(button=>button!==document.activeElement)?.focus({preventScroll:true});
       }
     });
+  }
+  document.addEventListener('contextmenu',event=>{
+    const target=targetFor(event.target);
+    if (!target) return;
+    event.preventDefault();
+    open(target,event.clientX,event.clientY);
   });
-  document.addEventListener('pointerdown',event=>{ if (menu && !menu.contains(event.target)) close(); });
+  document.addEventListener('keydown',event=>{
+    if (event.key!=='ContextMenu' && !(event.key==='F10' && event.shiftKey && !event.altKey)) return;
+    const target=targetFor(event.target);
+    if (!target) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const rect=target.getBoundingClientRect();
+    open(target,rect.left,rect.bottom);
+  },true);
+  document.addEventListener('pointerdown',event=>{
+    if (menu && !menu.contains(event.target)) close(true);
+  },true);
+  window.VitrineClipboardMenu=Object.freeze({opened:()=>Boolean(menu?.isConnected)});
   document.addEventListener('scroll',()=>close(),{capture:true,passive:true});
   window.addEventListener('resize',()=>close());
 })();

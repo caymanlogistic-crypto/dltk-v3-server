@@ -104,15 +104,7 @@ function workspace_unload_validate_point(array $values,?array $old=null): array 
 }
 
 function workspace_unload_save_point(int $catalogId,array $values,?int $entryId=null,?int $revision=null,?int $clientId=null,?string $primaryContact=null): array {
-    workspace_begin();
-    try {
-        $result=workspace_unload_write_point($catalogId,$values,$entryId,$revision,$clientId,$primaryContact);
-        workspace_db()->commit();
-        return $result;
-    } catch (Throwable $error) {
-        if (workspace_db()->inTransaction()) workspace_db()->rollBack();
-        throw $error;
-    }
+    return workspace_transaction(static fn()=>workspace_unload_write_point($catalogId,$values,$entryId,$revision,$clientId,$primaryContact));
 }
 
 function workspace_unload_write_point(int $catalogId,array $values,?int $entryId=null,?int $revision=null,?int $clientId=null,?string $primaryContact=null): array {
