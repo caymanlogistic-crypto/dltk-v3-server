@@ -78,7 +78,34 @@
         '<output class="ui-time-preview"></output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
         optionMarkup(24,'Час')+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
+      const preview = popup.querySelector('output');
       let start = null;
+      let keyboardHour = null;
+      let visibleEnd;
+
+      function showRange(end) {
+        if (end===visibleEnd) return;
+        visibleEnd = end;
+        for (const option of grid.children) {
+          const hour = Number(option.dataset.value);
+          const edge = hour===start || hour===end;
+          const between = start!==null && end!==null && (start<=end
+            ? hour>start && hour<end
+            : hour>start || hour<end);
+          option.classList.toggle('is-selected',edge);
+          option.classList.toggle('is-in-range',between);
+        }
+        preview.textContent = start===null
+          ? (end===null ? '' : pad(end))
+          : pad(start)+' — '+(end===null ? '…' : pad(end));
+      }
+
+      grid.addEventListener('pointermove',event => {
+        if (event.pointerType==='touch') return;
+        const option = event.target.closest('button[data-value]');
+        showRange(option ? Number(option.dataset.value) : keyboardHour);
+      });
+      grid.addEventListener('pointerleave',() => showRange(keyboardHour));
       grid.addEventListener('click',event => {
         const option = event.target.closest('button[data-value]');
         if (!option) return;
@@ -88,13 +115,20 @@
           return;
         }
         start = hour;
+        keyboardHour = null;
+        visibleEnd = undefined;
         option.setAttribute('aria-selected','true');
-        option.classList.add('is-selected');
         popup.querySelector('#vitrine-slot-stage').textContent = 'Окончание периода';
-        popup.querySelector('output').textContent = pad(start)+' — …';
         focusOption(option);
+        showRange(null);
       });
-      return grid.children;
+      return {
+        hours:grid.children,
+        previewKeyboardHour(hour) {
+          keyboardHour = hour;
+          showRange(hour);
+        },
+      };
     }
 
     function open() {
@@ -111,8 +145,9 @@
       popup.setAttribute('role','dialog');
       popup.setAttribute('aria-label',name);
       popup.setAttribute('popover','manual');
+      const slotOptions = slot ? slotGrid() : null;
       let hours;
-      if (slot) hours = slotGrid();
+      if (slotOptions) hours = slotOptions.hours;
       else {
         popup.innerHTML = '<div class="ui-time-columns"><div><div class="ui-time-label" id="vitrine-time-first">Часы'+
           '</div><div class="ui-time-list" role="listbox" tabindex="-1" aria-labelledby="vitrine-time-first" data-part="0">'+
@@ -160,7 +195,9 @@
         if (next===undefined) return;
         event.preventDefault();
         event.stopPropagation();
-        focusOption(list.children[Math.max(0,Math.min(last,next))]);
+        const targetHour = Math.max(0,Math.min(last,next));
+        focusOption(list.children[targetHour]);
+        slotOptions?.previewKeyboardHour(targetHour);
       });
       panel.append(popup);
       active = {close,contains:target=>wrapper.contains(target)||popup?.contains(target)};
