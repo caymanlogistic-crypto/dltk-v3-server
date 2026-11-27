@@ -5,6 +5,7 @@ $currentUser=workspace_current_user();
 $directory = $directory ?? null;
 $clientCatalog = $directory === 'clients';
 $catalogGrid = $data['catalogGrid'] ?? null;
+$terminalTariffs = $data['terminalTariffs'] ?? null;
 $canManageDirectory = $catalogGrid['canEdit'] ?? false;
 $canManageRows = $canManageDirectory || (!$directory && !empty($data['table']['id']) &&
     workspace_can('table',(string)$data['table']['id'],'edit',$data['table']['id']));
@@ -86,6 +87,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js')) ?>"></script>
+  <?php if ($terminalTariffs !== null): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js')) ?>"></script>
+  <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js')) ?>"></script>
   <?php if ($canManageDirectory && workspace_directory_excel_supported($directory)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js')) ?>"></script>
@@ -192,6 +196,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
     <?php if (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
     <?php else: ?>
+    <?php if ($terminalTariffs !== null): ?>
+      <?php require __DIR__.'/vitrine-terminal-tariffs.php'; ?>
+    <?php else: ?>
     <?php if ($directory): ?>
       <?php require __DIR__.'/vitrine-directory-toolbar.php'; ?>
     <?php else: ?>
@@ -209,6 +216,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
     require __DIR__.'/vitrine-hide-column-dialog.php';
     if (in_array(true,array_column($columns,'tripDriverCard'),true)) require __DIR__.'/vitrine-trip-driver-dialog.php'; ?>
     <?php require __DIR__.'/vitrine-table.php'; ?>
+    <?php endif; ?>
     <?php endif; ?>
   </main>
 </div>

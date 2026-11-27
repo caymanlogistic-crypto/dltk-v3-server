@@ -12,6 +12,26 @@ function workspace_terminal_tariff_grid(array $catalog): array {
     return $catalog;
 }
 
+function workspace_terminal_tariff_rows(array $tariffs): array {
+    $date=static fn(string $value): string => (new DateTimeImmutable($value))->format('d.m.Y');
+    $amount=static fn(int|float $value): string => number_format($value,(float)(int)$value===(float)$value ? 0 : 2,',',' ');
+    $labels=['dash'=>'—','available'=>'Да','unavailable'=>'Нет','approval'=>'По согласованию','request'=>'По запросу'];
+    $rows=[];
+    foreach ($tariffs['rows'] as $index=>$row) {
+        $price=$row['amount'];
+        $rate=$price!==null ? $amount($price).' ₽' : ($row['freeDays']!==null
+            ? $amount($row['freeDays']) : ($labels[$row['status']]??$row['raw']));
+        $position=$tariffs['offset']+$index+1;
+        $rows[]=['rowIndex'=>$position,'rowLabel'=>(string)$position,'baseHash'=>'','kinds'=>['G'=>'money'],
+            'values'=>['A'=>$row['terminal'],'B'=>$row['sheet'],'C'=>$row['service'],
+                'D'=>$row['containerType'] ?: ($row['size'] ? $row['size'].' футов' : ''),
+                'E'=>$row['mode'],'F'=>implode(' · ',array_filter([$row['cargo'],$row['shipment'],$row['stage'],$row['condition']])),
+                'G'=>$rate,'H'=>$row['unit'],'I'=>$price===null ? '' : $row['vat'].'%',
+                'J'=>$date($row['from']),'K'=>$row['through'] ? $date($row['through']) : '']];
+    }
+    return $rows;
+}
+
 function workspace_terminal_tariffs(int $catalogId, array $filters): array {
     workspace_require('catalog',(string)$catalogId,'view');
     $string=static fn(string $key): string => is_string($filters[$key]??null) ? mb_substr(trim($filters[$key]),0,160) : '';

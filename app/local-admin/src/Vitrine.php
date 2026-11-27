@@ -275,7 +275,17 @@ function render_vitrine(): void {
             return;
         }
     }
-    try { $data = $directory ? workspace_directory_grid_data($directory) : vitrine_data(archive:($_GET['archive']??null)==='1'); }
+    try {
+        $data = $directory ? workspace_directory_grid_data($directory) : vitrine_data(archive:($_GET['archive']??null)==='1');
+        if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
+            require_once __DIR__.'/WorkspaceTerminalTariffs.php';
+            $data['table']=workspace_terminal_tariff_grid($data['table']);
+            $data['columns']=$data['table']['columns'];
+            $data['terminalTariffs']=workspace_terminal_tariffs((int)$data['table']['catalogId'],$_GET);
+            $data['rows']=workspace_terminal_tariff_rows($data['terminalTariffs']);
+            $data['rowIds']=array_column($data['rows'],'rowIndex');
+        }
+    }
     catch (Throwable $e) {
         http_response_code($directory && $e instanceof ApiError ? $e->httpStatus : 503);
         $error = $e instanceof ApiError ? $e->publicMessage : 'Не удалось прочитать данные. Проверьте доступность локальной базы и обновите страницу.';

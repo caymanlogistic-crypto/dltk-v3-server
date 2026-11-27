@@ -158,6 +158,10 @@ function workspace_api(string $path): never {
     if($path==='/api/workspace/preferences'){
         $directory=vitrine_directory_requested();
         $model=$directory ? workspace_directory_grid_model($directory) : workspace_table();
+        if (($model['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
+            require_once __DIR__.'/WorkspaceTerminalTariffs.php';
+            $model=workspace_terminal_tariff_grid($model);
+        }
         json_response(workspace_preferences($model,$method==='POST'?wbody():null));
     }
     if($path==='/api/workspace/ws-ticket'&&$method==='POST'){
