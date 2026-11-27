@@ -2,7 +2,6 @@
 (() => {
   const grid=window.VitrineGrid, range=window.VitrineRange, rows=window.VitrineRows;
   if (!grid || !range || !rows) return;
-  const dialog=document.querySelector('[data-range-paste-dialog]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   let busy=false;
   let retry=null;
@@ -12,13 +11,6 @@
     busy=true;
     try { return await work(); }
     finally { busy=false; }
-  }
-
-  function confirmClearing() {
-    dialog.returnValue='';
-    const result=new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='paste'),{once:true}));
-    dialog.showModal();
-    return result;
   }
 
   function payload(cell,value) {
@@ -92,16 +84,19 @@
       const addressSnapshots=new Map();
       const priorOrderStatus=new Map();
       const byTarget=new Set();
-      let clears=false;
       for (const [r,row] of loaded.entries()) {
+        const copiedRow=source[r%source.length];
         for (const [c,column] of columns.entries()) {
           const cell=cellAt(row,column);
-          const {value,source:ref}=source[r%source.length][c%source[0].length];
+          const {value,source:ref}=copiedRow[c%copiedRow.length];
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
+          if (ref?.column===column && cell?.dataset.derivedFrom?.split(' ').some(primary=>{
+            const offset=columns.indexOf(primary);
+            return offset>=0 && copiedRow[offset%copiedRow.length].source?.column===primary;
+          })) continue;
           check(cell);
           const change=rememberBefore(cell);
           if (value!=='' && requiresForm(cell)) throw new Error('Откройте форму «Сдача» для выбора точки.');
-          clears ||= value==='' && change.before!=='';
           const key=change.initial.row+':'+column;
           byTarget.add(key);
           if (column==='B' && cell.hasAttribute('data-order-status')) {
@@ -115,7 +110,6 @@
         }
       }
       if (!changes.length) throw new Error('В буфере нет данных для новых строк.');
-      if (clears && !await confirmClearing()) return;
       const {saved,createdRows}=await send('pasteRange',changes);
       const history=[];
       let blocked=false;

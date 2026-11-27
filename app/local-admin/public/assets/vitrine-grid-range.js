@@ -168,7 +168,9 @@
   }
 
   document.addEventListener('keydown',event=>{
-    if (!event.target.closest(cellSelector) || grid.editing() || grid.rangeBusy() || window.VitrineClipboardMenu?.opened()) return;
+    const cell=event.target.closest(cellSelector);
+    const focusLeftViewport=range && (event.target===document.body || event.target===scroll);
+    if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy() || window.VitrineClipboardMenu?.opened()) return;
     if (event.key==='Escape' && range) {
       event.preventDefault();
       clearSelection();
@@ -178,7 +180,7 @@
     if (!event.shiftKey || !movement || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     event.stopPropagation();
-    const anchor=range?.anchor??point(event.target.closest(cellSelector)), end=range?.end??anchor;
+    const anchor=range?.anchor??point(cell), end=range?.end??anchor;
     const rowKeys=rows.rangeRows(), columns=rows.visibleColumns();
     const row=rowKeys[rowKeys.indexOf(end.row)+movement[0]], column=columns[columns.indexOf(end.column)+movement[1]];
     if (!row || !column) return;

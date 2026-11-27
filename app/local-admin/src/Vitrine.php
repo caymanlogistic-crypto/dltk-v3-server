@@ -95,8 +95,8 @@ function vitrine_require_trip_date_limit(string $value): void {
     }
 }
 
-/** Returns true when a verified copy preserves a historical terminal name. */
-function vitrine_validate_paste(array $body, array $data, array $target): bool {
+/** Returns server-verified data that travels with a copied cell. */
+function vitrine_validate_paste(array $body, array $data, array $target, ?array $sourceRows=null): array {
     vitrine_require_manual_field($data['table'],$body['column']);
     if ($body['column']==='M' && !empty($target['catalogBindings']['M'])) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
@@ -112,22 +112,26 @@ function vitrine_validate_paste(array $body, array $data, array $target): bool {
     $source = $paste['source'];
     if ($source !== null) {
         if (!is_array($source) || !is_int($source['row']??null) || !is_string($source['column']??null) || !is_int($source['revision']??null) || !is_string($source['baseHash']??null) || !is_string($source['value']??null)) throw new ApiError('invalid_clipboard','Некорректный формат скопированной ячейки.');
-        foreach ($data['rows'] as $row) if ($row['rowIndex']===$source['row']) $sourceRow=$row;
+        foreach ($sourceRows??$data['rows'] as $row) if ($row['rowIndex']===$source['row']) $sourceRow=$row;
         if ($sourceRow===null || !isset($sourceRow['kinds'][$source['column']])) throw new ApiError('clipboard_source_missing','Скопированная ячейка больше не входит в текущую выборку. Скопируйте значение заново.',409);
         $sourceKind = $sourceRow['kinds'][$source['column']];
         if ($sourceKind!==$kind) throw new ApiError('clipboard_type_mismatch','Форматы ячеек не совпадают: '.$labels[$sourceKind].' → '.$labels[$kind].'. Вставка отменена.');
     }
-    $value = $body['value'];
-    $terminalCatalog = $data['table']['slug']==='vyvoz' && $body['column']==='E'
-        ? ($target['catalogBindings']['E']??null) : null;
-    if ($terminalCatalog !== null && $value!=='') {
-        if (in_array($value,$target['choices']['E']??[],true)) return false;
-        if ($sourceRow !== null && $source['column']==='E' && $source['value']===$value &&
-            ($sourceRow['values']['E']??null)===$value && ($sourceRow['edits']['E']['revision']??0)===$source['revision'] &&
-            hash_equals($sourceRow['baseHash'],$source['baseHash'])) {
-            return true;
+    $column=$body['column'];
+    $value=$body['value'];
+    if ($value!=='' && $data['table']['slug']==='vyvoz' && isset($target['catalogBindings'][$column]) && in_array($column,['E','K'],true)) {
+        $verified=$sourceRow!==null && $source['column']===$column && $source['value']===$value &&
+            ($sourceRow['values'][$column]??null)===$value && ($sourceRow['edits'][$column]['revision']??0)===$source['revision'] &&
+            hash_equals($sourceRow['baseHash'],$source['baseHash']);
+        if ($column==='K' && $verified && workspace_can('field','L','view',$data['table']['id'])) {
+            return ['copiedUnload'=>['client'=>$sourceRow['values']['B']??'','clientId'=>$sourceRow['references']['B']['id']??0,
+                'pointId'=>$sourceRow['references']['K']['id']??0,'contact'=>$sourceRow['values']['L']??'']];
         }
-        throw new ApiError('invalid_reference','Выберите терминал постановки из справочника.');
+        if ($column==='E') {
+            if (in_array($value,$target['choices']['E']??[],true)) return [];
+            if ($verified) return ['legacyTerminalPaste'=>true];
+            throw new ApiError('invalid_reference','Выберите терминал постановки из справочника.');
+        }
     }
     $normalized = $compact ? vitrine_compact_input($body['value'],$kind) : null;
     if ($normalized !== null) vitrine_require_compact_integer_range($normalized,$kind);
@@ -141,7 +145,7 @@ function vitrine_validate_paste(array $body, array $data, array $target): bool {
         }
         vitrine_require_trip_date_limit($normalized);
     }
-    return false;
+    return [];
 }
 
 function vitrine_paste_check(): never {
@@ -186,7 +190,7 @@ function vitrine_save_cell(): never {
     json_response(vitrine_table_cell($body));
 }
 
-function vitrine_table_cell(mixed $body, ?array $data=null): array {
+function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceRows=null): array {
     if (!is_array($body) || !is_int($body['row'] ?? null) || !is_string($body['column'] ?? null) || !is_string($body['value'] ?? null) || mb_strlen($body['value'])>20000 || !is_int($body['revision'] ?? null) || $body['revision']<0 || !is_string($body['baseHash'] ?? null) || !is_bool($body['reset'] ?? null)) throw new ApiError('invalid_edit','Некорректные данные ячейки или текст длиннее 20 000 символов.');
     $rangeEdit = $data !== null;
     $data ??= vitrine_data(vitrine_edit_row_ids($body));
@@ -240,9 +244,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null): array {
         vitrine_require_slot_date_limit($normalized);
         $body['value'] = $normalized;
     }
-    $legacyTerminalPaste = false;
+    $pasteData = [];
     if (!$body['reset']) {
-        if (isset($body['paste'])) $legacyTerminalPaste = vitrine_validate_paste(array_replace($body,['value'=>$submittedValue]),$data,$current);
+        if (isset($body['paste'])) $pasteData = vitrine_validate_paste(array_replace($body,['value'=>$submittedValue]),$data,$current,$pasteSourceRows);
         else vitrine_validate_single_line($body['value'],$current,$body['column']);
     }
     $statusId = null;
@@ -261,8 +265,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null): array {
         }
         $orderEdit=['orderStatus'=>$code];
     }
-    $comparison = $rangeEdit ? ['rangeEdit'=>true] : [];
-    if ($legacyTerminalPaste) $comparison['legacyTerminalPaste'] = true;
+    $comparison = $pasteData + ($rangeEdit ? ['rangeEdit'=>true] : []);
     if (!$clear && $body['column']==='M' && !empty($current['catalogBindings']['M']) && !array_key_exists('dropoffDetails',$body)) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
     }

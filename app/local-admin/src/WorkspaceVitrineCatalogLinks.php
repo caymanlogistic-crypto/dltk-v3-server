@@ -74,6 +74,24 @@ function vitrine_catalog_values(array $link): array {
     return is_array($map)?$map:[];
 }
 
+function vitrine_catalog_reference_label(array $reference,?array $link): string {
+    if (($link['kind']??null)!=='edo-counterparties' || $reference['catalogId']!==$link['id']) return $reference['name'];
+    return workspace_edo_party_label($reference['name'],workspace_edo_party_profiles($link['id'])[$reference['id']]??[]);
+}
+
+function vitrine_apply_catalog_dependents(array &$values,array $references,array $links,array $names,array $dependentValues): void {
+    foreach ($links as $source=>$link) {
+        if ($link['kind']==='edo-counterparties') {
+            $reference=$references[$source]??null;
+            if (!$reference || $reference['catalogId']!==$link['id']) continue;
+            $entryId=$reference['id'];
+        } else {
+            $entryId=$names[$source][vitrine_catalog_key($values[$source]??'')]??0;
+        }
+        $values[$link['target']]=$dependentValues[$source][$entryId]??'';
+    }
+}
+
 function vitrine_catalog_uses_cell_fill(string $kind): bool {
     return $kind==='terminals-main' || workspace_is_document_status_catalog($kind);
 }
@@ -103,14 +121,18 @@ function vitrine_find_fleet_vehicle(int $catalog,string $value): array|false {
     return false;
 }
 
-function vitrine_find_unload_point(array $table,array $record,array $values,int $catalogId,string $value): ?array {
-    $clientRef=wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='B'",[$record['id']])->fetchColumn();
-    $clientName=workspace_string($values['B']??'');
+function vitrine_unload_client_key(array $table,string $clientName,int $clientId=0): string {
     $clientCatalog=vitrine_catalog_links($table)['B']['id']??0;
-    $clientId=$clientRef ? (int)$clientRef : ($clientCatalog?(int)(vitrine_find_catalog_entry($clientCatalog,$clientName,true)['id']??0):0);
-    $clientKey=workspace_unload_client_key($clientId?:null,$clientName);
+    if (!$clientId && $clientCatalog) $clientId=(int)(vitrine_find_catalog_entry($clientCatalog,$clientName,true)['id']??0);
+    return workspace_unload_client_key($clientId?:null,$clientName);
+}
+
+function vitrine_find_unload_point(array $table,array $record,array $values,int $catalogId,string $value,int $pointId=0): ?array {
+    $clientRef=(int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='B'",[$record['id']])->fetchColumn();
+    $clientKey=vitrine_unload_client_key($table,workspace_string($values['B']??''),$clientRef);
     $input=vitrine_catalog_key($value);
     foreach (workspace_unload_points($catalogId) as $point) {
+        if ($pointId && (int)$point['id']!==$pointId) continue;
         if (!$point['active'] || $point['review_required'] || $point['client']==='') continue;
         if ($input!==vitrine_catalog_key($point['address'])) continue;
         $key=workspace_unload_client_key($point['client_id']===null?null:(int)$point['client_id'],$point['client']);
@@ -126,10 +148,11 @@ function vitrine_catalog_original_value(array $record,string $column): string {
 }
 
 function vitrine_derived_catalog_columns(array $links): array {
-    $columns=array_column(array_filter($links,static fn(array $link): bool=>isset($link['target'])),null,'target');
-    foreach ($links as $link) {
+    $columns=[];
+    foreach ($links as $source=>$link) {
+        if (isset($link['target'])) $columns[$link['target']]=$link+['field'=>$source];
         foreach (['phone','documents'] as $field) {
-            if (isset($link[$field.'Target'])) $columns[$link[$field.'Target']]=['source'=>$link['source'],'empty'=>$link[$field.'Empty']];
+            if (isset($link[$field.'Target'])) $columns[$link[$field.'Target']]=['source'=>$link['source'],'empty'=>$link[$field.'Empty'],'field'=>$source];
         }
     }
     return $columns;

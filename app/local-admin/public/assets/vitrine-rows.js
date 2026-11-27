@@ -154,10 +154,10 @@
     stamp(bottom,(ids.length-end)*height+(tripDraftBody ? 0 : padding));
     if(tripDraftBody)stamp(tail,Math.max(0,padding-drafts.length*height));
   }
-  async function render(forceIndex=null){
+  async function render(){
     if(window.VitrineGrid?.editing())return;
     if(!ids.length){body.replaceChildren(top,bottom);stamp(top,0);stamp(bottom,0);stamp(tail,0);first=last=0;windowStartPage=0;windowEndPage=-1;prune();table.removeAttribute('aria-busy');return;}
-    const visible=Math.max(1,Math.ceil(availableHeight()/height)),viewportStart=forceIndex??viewportIndex(),viewportEnd=Math.min(ids.length,viewportStart+visible+1);
+    const visible=Math.max(1,Math.ceil(availableHeight()/height)),viewportStart=viewportIndex(),viewportEnd=Math.min(ids.length,viewportStart+visible+1);
     if(first>=0&&(first===0||viewportStart>=first+refillMargin)&&(last===ids.length||viewportEnd<=last-refillMargin))return;
     const start=Math.max(0,Math.min(ids.length-1,viewportStart-bufferBefore));
     const end=Math.min(ids.length,compactWindow ? viewportEnd+bufferAfter : start+visible+bufferBefore+bufferAfter);
@@ -228,13 +228,15 @@
     if (resolved.some(row=>!row)) throw new Error('Не удалось загрузить диапазон таблицы.');
     return resolved;
   }
+  let rangeReveal=0;
   async function revealRangeEnd(key,column){
-    const index=rangeRows().indexOf(key);
-    if (index<0) return;
-    if (index<ids.length) {
+    const ticket=++rangeReveal;
+    const index=positions.get(key);
+    if (index!==undefined) {
       ensureVisible(index);
-      await render(index);
+      await render();
     }
+    if (ticket!==rangeReveal) return;
     const row=cachedRangeRows([key])[0];
     const cell=row?.querySelector('td[data-column="'+column+'"]');
     if (cell?.isConnected) window.VitrineGrid.reveal(cell);
@@ -387,7 +389,7 @@
         const resetScroll=searchChanged || filterChanged;
         const newAnchor=resetScroll?0:positions.get(String(anchor))??Math.min(anchorIndex,Math.max(ids.length-1,0));
         scroll.scrollTop=resetScroll?0:Math.max(0,rowOffset(newAnchor)+offset);
-        await render(newAnchor);
+        await render();
         if(chosenRow&&!chosen?.closest('[data-draft-slot]')&&!positions.has(chosenRow)){
           const candidate=body.querySelector('td[data-column="'+chosenColumn+'"]:not([hidden])')||table.querySelector('tbody td[data-edit-cell]:not([hidden])');
           if(candidate)window.VitrineGrid?.select(candidate);

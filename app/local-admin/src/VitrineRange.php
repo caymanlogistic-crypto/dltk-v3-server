@@ -87,7 +87,7 @@ function vitrine_save_range(?string $directory, array $body): array {
                     $cell['row'] = $newRows[$row] ?? $row;
                     if (isset($updated[$row][$column])) $cell['revision'] = $updated[$row][$column];
                     $state = $column==='K' && isset($refreshUnload[$row]) ? vitrine_data(array_values($ids)) : $data;
-                    $result = vitrine_table_cell($cell,$state);
+                    $result = vitrine_table_cell($cell,$state,$data['rows']);
                     if ($column==='B' && isset($targets[$row]['K'])) $refreshUnload[$row] = true;
                     foreach ($result['unloadCells']??[] as $patch) {
                         $next = $targets[$row][$patch['column']]??null;

@@ -120,7 +120,8 @@ function workspace_manifest(array $t, bool $archive=false): array {
         : "AND (metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,?)),''),'[^[:space:] ]')
             OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))";
     $args=$archive ? [$t['id'],1] : [$t['id'],0,'$.'.$t['carrier_column'],$t['carrier_column']];
-    $visibleRows="FROM records r WHERE table_id=? AND archived=? $filter ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT;
+    $baseRows="FROM records r WHERE table_id=? AND archived=? $filter";
+    $visibleRows="$baseRows ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT;
     $conditions=[];
     if ($t['slug']==='vyvoz') {
         $valueSql=static fn(string $column): string=>"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.$column')),'')";
@@ -133,17 +134,19 @@ function workspace_manifest(array $t, bool $archive=false): array {
         }
         $query=workspace_vyvoz_filter('q');
         if ($query!=='') {
-            $search=[];
-            foreach (['A','B','H'] as $column) {
-                if (!workspace_can('field',$column,'view',$t['id'])) continue;
-                $search[]='LOCATE(?,LOWER('.$valueSql($column).'))>0';
-                $args[]=mb_strtolower($query);
-            }
-            if (ctype_digit($query)) {
-                $search[]='row_num=?';
-                $args[]=(int)$query;
-            }
-            $conditions[]=$search ? '('.implode(' OR ',$search).')' : 'FALSE';
+            require_once __DIR__.'/WorkspaceTripSearch.php';
+            $scope=$archive ? "FROM (SELECT id,row_num,values_json $visibleRows) AS r WHERE TRUE" : $baseRows;
+            $extra=$conditions ? ' AND '.implode(' AND ',$conditions) : '';
+            $documents=workspace_fleet_trip_documents_can_view($t['id'])
+                ? '(SELECT document_text FROM fleet_trip_documents d WHERE d.record_id=r.id)' : 'NULL';
+            $records=wquery("SELECT r.row_num,r.values_json,$documents AS documents,
+                (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
+                 FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+                 WHERE rr.record_id=r.id) AS cell_references,
+                (SELECT status_id FROM cell_versions cv WHERE cv.record_id=r.id AND cv.field_key='A') AS status_id
+                $scope $extra ORDER BY row_num DESC",$args);
+            $ids=workspace_trip_search_ids($t,$records,$query);
+            return $archive ? $ids : array_reverse($ids);
         }
     }
     $sql=$conditions ? "SELECT row_num FROM (SELECT row_num,values_json $visibleRows) AS visible_rows WHERE ".implode(' AND ',$conditions).' ORDER BY row_num DESC'
