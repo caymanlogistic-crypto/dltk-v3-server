@@ -9,6 +9,8 @@
   const directoryRowCount=document.querySelector('[data-directory-row-count]');
   const search=document.querySelector('.vitrine-catalog-search input[type="search"]');
   let appliedSearch=search?.value.trim() ?? '', requestedSearch=appliedSearch;
+  const hasTripFilter=params=>['tripStatus','tripClient'].some(key=>params.has(key));
+  let appliedTripFilter=hasTripFilter(new URLSearchParams(location.search));
   const draftIndex=cell=>drafts.indexOf(cell.closest?.('[data-draft-slot]'));
   const rowIndex=cell=>positions.get(cell.dataset.row) ?? ids.length+draftIndex(cell);
   function setCounts() {
@@ -28,6 +30,7 @@
   const pageSize=Number(table.dataset.rowPageSize)||100,cache=new Map(),loaded=new Map(),pending=new Map();
   const compactWindow=table.hasAttribute('data-row-page-size');
   const openAtLastRow=table.hasAttribute('data-open-at-last-row');
+  const centerLastRow=()=>openAtLastRow && !appliedSearch && !appliedTripFilter;
   const bufferBefore=compactWindow ? 6 : 20;
   const bufferAfter=compactWindow ? 12 : 20;
   const refillMargin=compactWindow ? 3 : 5;
@@ -138,12 +141,12 @@
     })().finally(()=>{if(pending.get(number)===task)pending.delete(number);});
     pending.set(number,task);return task;
   }
-  let focusLastRow=openAtLastRow && initial.length>0;
+  let focusLastRow=centerLastRow() && initial.length>0;
   function stamp(spacer,size){spacer.hidden=size===0;spacer.firstElementChild.style.setProperty('--spacer-height',size+'px');}
   const availableHeight=()=>scroll.clientHeight-headHeight;
   // Extra space lets the final row reach the middle even in a one-row table.
-  const endPadding=()=>openAtLastRow ? Math.max(0,(availableHeight()-height)/2) : 0;
-  const startPadding=()=>openAtLastRow ? Math.max(0,availableHeight()/2-(ids.length-.5)*height) : 0;
+  const endPadding=()=>centerLastRow() ? Math.max(0,(availableHeight()-height)/2) : 0;
+  const startPadding=()=>centerLastRow() ? Math.max(0,availableHeight()/2-(ids.length-.5)*height) : 0;
   const rowOffset=index=>startPadding()+index*height;
   const viewportIndex=()=>Math.max(0,Math.min(ids.length-1,Math.floor((scroll.scrollTop-startPadding())/height)));
   function stampEnd(end) {
@@ -325,7 +328,9 @@
         if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
         const next=[...new Set(result.rowIds)];
         const searchChanged=query!==appliedSearch;
-        if(!searchChanged && next.join(',')===ids.join(','))continue;
+        const tripFilter=hasTripFilter(new URL(urlRequested,location.href).searchParams);
+        const filterChanged=tripFilter!==appliedTripFilter;
+        if(!searchChanged && !filterChanged && next.join(',')===ids.join(','))continue;
         const anchorIndex=Math.max(0,Math.min(ids.length-1,viewportIndex()));
         const anchor=ids[anchorIndex],offset=scroll.scrollTop-rowOffset(anchorIndex);
         const chosen=table.querySelector('td.is-current-cell'),chosenRow=chosen?.dataset.row,chosenColumn=chosen?.dataset.column;
@@ -340,9 +345,11 @@
           if(query)url.searchParams.set('q',query);else url.searchParams.delete('q');
           history.replaceState(history.state,'',url);
         }
+        appliedTripFilter=tripFilter;
         setCounts();
-        const newAnchor=searchChanged?0:positions.get(String(anchor))??Math.min(anchorIndex,Math.max(ids.length-1,0));
-        scroll.scrollTop=searchChanged?0:Math.max(0,rowOffset(newAnchor)+offset);
+        const resetScroll=searchChanged || filterChanged;
+        const newAnchor=resetScroll?0:positions.get(String(anchor))??Math.min(anchorIndex,Math.max(ids.length-1,0));
+        scroll.scrollTop=resetScroll?0:Math.max(0,rowOffset(newAnchor)+offset);
         await render(newAnchor);
         if(chosenRow&&!chosen?.closest('[data-draft-slot]')&&!positions.has(chosenRow)){
           const candidate=body.querySelector('td[data-column="'+chosenColumn+'"]:not([hidden])')||table.querySelector('tbody td[data-edit-cell]:not([hidden])');
@@ -431,7 +438,7 @@
     get total(){return ids.length;}
   });
   if(tripDraftBody)tripDraftBody.append(tail);
-  if(openAtLastRow && initial.length){
+  if(centerLastRow() && initial.length){
     stamp(top,rowOffset(initialStart));
     stampEnd(ids.length);
     body.prepend(top);

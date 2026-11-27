@@ -3753,7 +3753,13 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-remote-author.is-paste-flash { animation-duration:var(--vitrine-author-duration,700ms); }
 .vitrine .vitrine-directory-row-menu { left:var(--vitrine-menu-left); top:var(--vitrine-menu-top); }
-.vitrine .vitrine-editor.vitrine-history-menu { width:220px; padding:8px; z-index:100; }
+.vitrine .vitrine-clipboard-menu .cs-dropdown {
+  position:fixed; left:var(--vitrine-menu-left); top:var(--vitrine-menu-top); right:auto; min-width:176px;
+}
+.vitrine .vitrine-clipboard-menu .cs-option {
+  width:100%; border:0; background:transparent; font-family:inherit; text-align:left; cursor:pointer;
+}
+.vitrine .vitrine-clipboard-menu .cs-option:disabled { opacity:.4; pointer-events:none; }
 
 /* Одинаковое перемещение столбцов при закреплении и смене порядка. */
 .vitrine .vitrine-column-moving { animation:vitrine-column-move 230ms ease-out; }
