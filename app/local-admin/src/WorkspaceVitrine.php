@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
-const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 10;
+const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
 
 function vitrine_requested_records(array $table, array $wanted, bool $archive, bool $checkArchiveWindow): array {
     if (!$wanted) return [];
