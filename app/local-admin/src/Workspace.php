@@ -162,6 +162,22 @@ function workspace_vyvoz_filter(string $key): string {
 }
 
 function workspace_manifest(array $t, bool $archive=false): array {
+    if (!$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' &&
+        workspace_vyvoz_filter('q')==='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')==='' &&
+        wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records'
+            AND INDEX_NAME='idx_vyvoz_manifest_scan' AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn()) {
+        try {
+            // The index covers the active list without fetching the trip JSON or the imported snapshot.
+            $ids=wquery("SELECT row_num FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)
+                WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible
+                    OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))
+                ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT,[$t['id']])->fetchAll(PDO::FETCH_COLUMN);
+            return array_reverse(array_map('intval',$ids));
+        } catch (PDOException $error) {
+            // The administrator may have made the index invisible after the check above.
+            if (($error->errorInfo[1]??null)!==1176) throw $error;
+        }
+    }
     $filter=$archive ? 'AND '.workspace_archive_row_visible()
         : "AND (metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,?)),''),'[^[:space:] ]')
             OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))";
