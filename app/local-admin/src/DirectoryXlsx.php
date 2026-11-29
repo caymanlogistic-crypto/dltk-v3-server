@@ -29,12 +29,13 @@ function directory_xlsx_text(DOMNode $node): string {
     },$text);
 }
 
-function directory_xlsx_cell(DOMElement $cell,array $shared,int $row): string {
-    if ($cell->getElementsByTagNameNS('*','f')->length) {
-        directory_xlsx_error('Строка '.$row.'. Замените формулы готовыми значениями.');
-    }
+function directory_xlsx_cell(DOMElement $cell,array $shared,int $row,bool $cachedFormula=false): string {
     $type = $cell->getAttribute('t');
     $value = $cell->getElementsByTagNameNS('*','v')->item(0)?->textContent ?? '';
+    if ($cell->getElementsByTagNameNS('*','f')->length &&
+        (!$cachedFormula || !in_array($type,['','n'],true) || !is_numeric($value))) {
+        directory_xlsx_error('Строка '.$row.'. Замените формулы готовыми значениями.');
+    }
     return match ($type) {
         's' => ctype_digit($value) && isset($shared[(int)$value])
             ? $shared[(int)$value] : directory_xlsx_error(),
@@ -44,7 +45,7 @@ function directory_xlsx_cell(DOMElement $cell,array $shared,int $row): string {
     };
 }
 
-function directory_xlsx_read(array $file): array {
+function directory_xlsx_read(array $file,array $cachedFormulaColumns=[],int $maxColumns=64): array {
     if (($file['error']??null)!==UPLOAD_ERR_OK || !is_string($file['name']??null) ||
         !preg_match('/\.xlsx$/iD',$file['name']) || ($file['size']??0)>DIRECTORY_XLSX_MAX_BYTES) {
         directory_xlsx_error('Выберите файл .xlsx размером до 1,9 МБ.');
@@ -97,8 +98,8 @@ function directory_xlsx_read(array $file): array {
                 if ($reference!=='' && (!preg_match('/^([A-Z]{1,3})([1-9][0-9]*)$/D',$reference,$address) ||
                     (int)$address[2]!==$number)) directory_xlsx_error();
                 $column = $reference==='' ? $next : column_number($address[1]);
-                if ($column>64 || isset($cells[$column])) directory_xlsx_error('Проверьте столбцы в строке '.$number.'.');
-                $cells[$column] = directory_xlsx_cell($cell,$shared,$number);
+                if ($column>$maxColumns || isset($cells[$column])) directory_xlsx_error('Проверьте столбцы в строке '.$number.'.');
+                $cells[$column] = directory_xlsx_cell($cell,$shared,$number,in_array($column,$cachedFormulaColumns,true));
                 $next = $column+1;
             }
             if (array_filter($cells,static fn(string $value): bool=>trim($value)!=='')) $result[$number]=$cells;

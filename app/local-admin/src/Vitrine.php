@@ -399,11 +399,12 @@ function render_vitrine(): void {
         $data = $directory ? workspace_directory_grid_data($directory) : vitrine_data(archive:($_GET['archive']??null)==='1');
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             require_once __DIR__.'/WorkspaceTerminalTariffs.php';
-            $data['table']=workspace_terminal_tariff_grid($data['table']);
-            $data['columns']=$data['table']['columns'];
             $data['terminalTariffs']=workspace_terminal_tariffs((int)$data['table']['catalogId'],$_GET);
-            $data['rows']=workspace_terminal_tariff_rows($data['terminalTariffs']);
-            $data['rowIds']=array_column($data['rows'],'rowIndex');
+            $data['table']=workspace_terminal_tariff_grid($data['table'],$data['terminalTariffs']['terminalOptions']);
+            $data['columns']=[];
+            $data['rows']=$data['rowIds']=[];
+            $data['catalogGrid']['canEdit']=false;
+            $data['catalogGrid']['relatedLabel']=null;
         }
     }
     catch (Throwable $e) {

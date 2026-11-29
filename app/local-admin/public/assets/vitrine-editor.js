@@ -499,6 +499,11 @@
       values:() => Object.fromEntries(peers.map((peer,index) => [peer.dataset.column,fields[index].value]))};
   }
   function open(cell, firstCharacter = null) {
+    const terminalPriceLink=cell.querySelector('[data-terminal-price-link]');
+    if (terminalPriceLink) {
+      terminalPriceLink.click();
+      return;
+    }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
       'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
     if (cell.hasAttribute('data-readonly-cell') && !card) {
@@ -908,7 +913,7 @@
     window.dispatchEvent(new CustomEvent('vitrine-cell-selected'));
   }
   function eventCell(event) {
-    if (event.target.closest('.vitrine-derived-icon, .display-column-controls, [data-quick-row-drag], [data-employee-access-indicator], .vitrine-clipboard-menu, input, textarea, select')) return null;
+    if (event.target.closest('.vitrine-derived-icon, .display-column-controls, [data-quick-row-drag], [data-employee-access-indicator], [data-terminal-price-link], .vitrine-clipboard-menu, input, textarea, select')) return null;
     return event.target === document.body || event.target.closest('.vitrine-table-scroll') ? selected : null;
   }
   if (!isTripGrid) select(selected);

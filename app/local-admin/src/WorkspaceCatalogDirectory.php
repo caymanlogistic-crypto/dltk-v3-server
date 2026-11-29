@@ -14,7 +14,7 @@ function workspace_catalog_directory_model(): array {
         'margin-rules'=>['A'=>'Дата начала','B'=>'Минимум, %','C'=>'Минимум, ₽'],
         'status'=>['A'=>'Статус','B'=>'Цвет'],
         'assignment-statuses','etrn-statuses','etrn-signing-statuses'=>['A'=>'Статус','B'=>'Цвет'],
-        'terminals-main'=>['A'=>'Терминал','B'=>'Цвет'],
+        'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Прайс'],
         'container-types'=>['A'=>'Тип контейнера','B'=>'Цвет типа','C'=>'Порог веса, кг','D'=>'Цвет превышения'],
         'unload-points'=>['A'=>'Клиент','B'=>'Адрес','C'=>'Контакты'],
         'dropoff-points'=>['A'=>'Точка сдачи','B'=>'Адрес','C'=>'Контакты','D'=>'Постоянная инструкция'],
@@ -38,6 +38,10 @@ function workspace_catalog_directory_model(): array {
             $column['kind']=$column['compactInput']=workspace_margin_rule_inputs()[$letter];
         }
         if ($kind==='container-types' && $letter==='C') $column['kind']=$column['compactInput']='weight';
+        if ($kind==='terminals-main' && $letter==='C') {
+            $column['kind']='terminal-price-action';
+            $column['export']=false;
+        }
         if (in_array([$catalog['kind'],$letter],[['carriers','D'],['edo-counterparties','E']],true)) {
             $column['derivedSource']='По идентификатору ЭДО';
             $column['derivedEmptyLabel']='Оператор ЭДО не определён';
@@ -86,6 +90,10 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
     $marginRules=$kind==='margin-rules' ? workspace_margin_rule_profiles($id) : [];
     $dropoffProfiles=$kind==='dropoff-points' ? workspace_dropoff_profiles($id) : [];
     $containerRules=$kind==='container-types' ? workspace_container_type_rules($id) : [];
+    if ($kind==='terminals-main' && ($_GET['tariffs']??null)!=='1') {
+        require_once __DIR__.'/WorkspaceTerminalTariffs.php';
+        $terminalPrices=workspace_terminal_tariff_directory_dates($id);
+    }
     $showAll=$managers && ($_GET['archive'] ?? '')==='all';
     $managerRoles=$managers ? array_keys(workspace_manager_roles()) : [];
     $clientCatalog=$unload ? workspace_client_grid_catalog() : null;
@@ -191,6 +199,20 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
             }
         }
         if ($kind==='dropoff-points') $row['singleLine']=['A'=>true];
+        if (isset($terminalPrices)) {
+            $canonical=$terminalPrices['ids'][$entryId]??$entryId;
+            $priceDate=$terminalPrices['dates'][$canonical]??null;
+            if ($priceDate!==null || ($canEdit && !$archive)) {
+                $row['relatedUrl']='/vitrine?catalog=entries&id='.$id.'&tariffs=1&tariffScope='.$entryId;
+                if ($priceDate!==null && $priceDate!==$terminalPrices['today']) $row['relatedUrl'].='&tariffDate='.$priceDate;
+                $row['terminalPriceAction']=$priceDate!==null ? 'Посмотреть прайс' : 'Добавить прайс';
+                if ($priceDate===null) {
+                    $row['terminalPriceExcelUrl']='/api/vitrine/terminal-tariff-excel?'.http_build_query([
+                        'id'=>$id,'tariffDate'=>$terminalPrices['today'],'tariffTerminal'=>$entryId]);
+                }
+                $row['rowActions']=true;
+            }
+        }
         if ($unload) {
             $row['singleLine']=['A'=>true];
             $row['readOnly']['A']='Клиент сохранённой точки закреплён.';
@@ -218,7 +240,7 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
             'standaloneCard'=>$kind==='carriers','clientManagers'=>$clientManagerCard,
             'hasDetails'=>(bool)$details,'unkeyedCount'=>(int)($details['unkeyedCount'] ?? 0),
             'unloadPoints'=>$unload,'partyRoles'=>$partyRoles,'partyRole'=>$roleFilter,
-            'relatedLabel'=>$clientCatalog ? 'Открыть клиента' : null,
+            'relatedLabel'=>$kind==='terminals-main' ? 'Открыть тарифы' : ($clientCatalog ? 'Открыть клиента' : null),
             'clientFilter'=>$clientFilter,
             'draftVersion'=>$unload ? 'client-address' : ($kind==='fleet-vehicles' ? 'vehicle-driver' : ''),
             'draftFields'=>$unload ? workspace_unload_draft_fields($clientFilter
@@ -252,6 +274,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $entry = wquery('SELECT * FROM catalog_entries WHERE catalog_id=? AND id=? AND active=TRUE',[$id,$body['row']])->fetch();
     if (!$entry) throw new ApiError('not_found','Запись не найдена.',404);
     $kind = $model['catalogKind'];
+    if ($kind==='terminals-main' && $column==='C') throw new ApiError('forbidden','Откройте прайс из ячейки.',403);
     if ($kind==='clients' && $column==='B' && workspace_client_account_managers_enabled() &&
         (int)(workspace_client_grid_catalog()['id']??0)===$id) workspace_client_guard_manager_cell($body,$pasteCheck);
     if ($kind==='fleet-drivers' && isset(workspace_driver_directory_fields()[$column])) {

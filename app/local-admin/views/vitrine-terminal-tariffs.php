@@ -2,45 +2,57 @@
 declare(strict_types=1);
 $tariffs=$terminalTariffs;
 $selectedTerminal=$tariffs['terminalOptions'][$tariffs['terminal']]??'';
-$baseQuery=['catalog'=>'entries','id'=>(int)$catalogGrid['id'],'tariffs'=>'1','tariffDate'=>$tariffs['date'],
-    'tariffSheet'=>$tariffs['sheet'],'tariffTerminal'=>$tariffs['terminal'],'tariffSize'=>$tariffs['size'],'tariffQuery'=>$tariffs['query']];
-$pageUrl=static fn(int $index): string => $viewUrl('/vitrine?'.http_build_query($baseQuery+['tariffPage'=>$index]));
-$filterOptions=[
-    'tariffTerminal'=>['Терминал',array_map(static fn($value,$label): array => ['value'=>(string)$value,'label'=>$label],
-        array_keys($tariffs['terminalOptions']),array_values($tariffs['terminalOptions'])),$tariffs['terminal'],true],
-    'tariffSheet'=>['Раздел КП',array_map(static fn($value): array => ['value'=>$value,'label'=>$value],array_values($tariffs['sheetOptions'])),$tariffs['sheet'],false],
-    'tariffSize'=>['Размер',array_map(static fn($value): array => ['value'=>$value,'label'=>$value.' футов'],['20','40','45']),$tariffs['size'],false],
-];
+$canDownload=$tariffs['canDownload'];
+$excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
+    'id'=>(int)$catalogGrid['id'],'tariffDate'=>$tariffs['date'],'tariffTerminal'=>$tariffs['terminal']]));
 ?>
 <section class="vitrine-catalog-toolbar" aria-label="Терминальные тарифы">
-  <h1><?php if ($selectedTerminal!==''): ?>Тарифы терминала: <strong><?= $escape($selectedTerminal) ?></strong><?php else: ?>Тарифы терминалов<?php endif; ?></h1>
-  <a class="btn btn-secondary" href="<?= $escape($viewUrl($directoryUrl)) ?>">Терминалы</a>
-  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>" data-terminal-tariff-filters>
+  <h1><?php if ($selectedTerminal!==''): ?>Тарифы терминала: <strong><?= $escape($selectedTerminal) ?></strong><?php if ($tariffs['priceSince']): ?>
+    (действуют тарифы с <time datetime="<?= $escape($tariffs['priceSince']) ?>"><?= $escape((new DateTimeImmutable($tariffs['priceSince']))->format('d.m.Y')) ?></time>)<?php endif; ?>
+    <?php else: ?><strong>Тарифы терминалов</strong><?php endif; ?></h1>
+  <?php if ($selectedTerminal!==''): ?>
+  <a class="vitrine-tariff-back" href="<?= $escape($viewUrl($directoryUrl)) ?>">
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
+    Вернуться в справочник терминалов
+  </a>
+  <?php endif; ?>
+  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>" data-terminal-tariff-filters
+        data-terminal="<?= $escape($tariffs['terminal']) ?>">
     <input type="hidden" name="catalog" value="entries">
     <input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>">
     <input type="hidden" name="tariffs" value="1">
-    <label class="vitrine-directory-visibility">На дату <input class="field-input" type="date" name="tariffDate" value="<?= $escape($tariffs['date']) ?>" required></label>
-    <?php foreach ($filterOptions as $param=>[$label,$options,$selected,$searchable]): ?>
-      <div class="vitrine-directory-visibility" data-tariff-filter data-options="<?= $escape(wjson([['value'=>'','label'=>$label],...$options])) ?>"
-           data-label="<?= $escape($label) ?>" data-searchable="<?= $searchable?'1':'0' ?>">
-        <input type="hidden" name="<?= $escape($param) ?>" value="<?= $escape($selected) ?>">
-      </div>
-    <?php endforeach; ?>
+    <?php if ($tariffs['scope']): ?><input type="hidden" name="tariffScope" value="<?= (int)$tariffs['scope'] ?>"><?php endif; ?>
+    <?php if (!$tariffs['scope'] && $tariffs['terminal']!==''): ?><input type="hidden" name="tariffTerminal" value="<?= $escape($tariffs['terminal']) ?>"><?php endif; ?>
+    <?php if ($tariffs['sheet']!==''): ?><input type="hidden" name="tariffSheet" value="<?= $escape($tariffs['sheet']) ?>"><?php endif; ?>
+    <input type="hidden" name="tariffDate" value="<?= $escape($tariffs['date']) ?>">
+    <div class="vitrine-tariff-edition" data-tariff-edition data-selected="<?= $escape($tariffs['editionDate']) ?>"
+         data-options="<?= $escape(wjson($tariffs['editionOptions'])) ?>">
+      <span id="tariff-edition-label">На дату</span>
+    </div>
     <input class="field-input" type="search" name="tariffQuery" maxlength="160" value="<?= $escape($tariffs['query']) ?>"
            aria-label="Услуга или условие" placeholder="Услуга или условие">
+    <?php if ($tariffs['needsPrice']): $tariffExcelUrl=$excelUrl; $terminalPriceDialog=true; ?>
+    <button class="btn btn-primary" type="button" data-terminal-price-open data-terminal-name="<?= $escape($selectedTerminal) ?>"
+            aria-haspopup="dialog" aria-controls="terminal-price-import">Добавить прайс</button>
+    <?php endif; ?>
+    <?php if ($canDownload && !$tariffs['needsPrice']): ?>
+    <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-tariff-export="<?= $escape($excelUrl) ?>" aria-label="Скачать Excel">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>
+      </svg>
+    </button>
+    <?php if ($tariffs['canEdit']): $tariffExcelUrl=$excelUrl; ?>
+    <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import aria-label="Загрузить Excel">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 15V3m-4 4 4-4 4 4M4 16v4h16v-4"/>
+      </svg>
+    </button>
+    <?php endif; ?>
+    <?php endif; ?>
   </form>
 </section>
 <?php
+if (isset($tariffExcelUrl)) require __DIR__.'/vitrine-directory-import.php';
 $showDraftRows=false;
-$rowArchive=false;
-$catalogGrid['canEdit']=false;
-require __DIR__.'/vitrine-hide-column-dialog.php';
-require __DIR__.'/vitrine-table.php';
+require __DIR__.'/vitrine-terminal-tariff-matrix.php';
 ?>
-<?php if ($tariffs['total']>0): ?>
-<nav class="pagination-wrap" aria-label="Страницы ставок">
-  <?php if ($tariffs['page']>1): ?><a class="btn" href="<?= $escape($pageUrl($tariffs['page']-1)) ?>">Назад</a><?php endif; ?>
-  <span>Страница <?= (int)$tariffs['page'] ?> из <?= (int)$tariffs['pages'] ?> · <?= (int)$tariffs['total'] ?> позиций</span>
-  <?php if ($tariffs['page']<$tariffs['pages']): ?><a class="btn" href="<?= $escape($pageUrl($tariffs['page']+1)) ?>">Далее</a><?php endif; ?>
-</nav>
-<?php endif; ?>

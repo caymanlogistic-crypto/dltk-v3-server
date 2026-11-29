@@ -232,11 +232,16 @@ function workspace_api(string $path): never {
     if($path==='/api/workspace/preferences'){
         $directory=vitrine_directory_requested();
         $model=$directory ? workspace_directory_grid_model($directory) : workspace_table();
+        $body=$method==='POST'?wbody():null;
         if (($model['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             require_once __DIR__.'/WorkspaceTerminalTariffs.php';
             $model=workspace_terminal_tariff_grid($model);
+            if (isset(($body['changes']??$body['settings']??[])['widths'])
+                && !workspace_edits_layout_defaults(workspace_current_user()['id'])) {
+                throw new ApiError('forbidden','Ширину столбцов тарифов настраивает суперадминистратор.',403);
+            }
         }
-        json_response(workspace_preferences($model,$method==='POST'?wbody():null));
+        json_response(workspace_preferences($model,$body));
     }
     if($path==='/api/workspace/ws-ticket'&&$method==='POST'){
         $ticket=bin2hex(random_bytes(32));

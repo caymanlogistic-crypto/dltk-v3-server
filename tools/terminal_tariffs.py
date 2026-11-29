@@ -230,6 +230,116 @@ def collect(file, default_date, previous):
                 vatIncluded=True, groups=groups, notes=notes)
 
 
+def matrix_storage(section, service, kind):
+    heading = normalize(section)
+    if any(marker in heading for marker in ('до окончания то', 'до окончания таможенного оформления', 'до завершения')):
+        stage = 'before_clearance'
+    elif any(marker in heading for marker in ('после окончания то', 'после окончания таможенного оформления',
+                                             'после завершения')):
+        stage = 'after_clearance'
+    else:
+        return None
+    if kind == 'norm':
+        return dict(stage=stage, kind='free_days')
+    start, end = levels(service, r'д(ень|ня|ней)|сут')
+    if start is None or start < 1 or end is not None and end < start:
+        raise ValueError(f'Invalid storage tariff days: {service}')
+    return dict(stage=stage, kind='daily_rate', dayFrom=start, dayTo=end)
+
+
+def collect_matrix(file, default_date):
+    """Read a complete tariff matrix with terminal, customs mode and size headings."""
+    from openpyxl import load_workbook
+    from base64 import b64encode
+
+    book = load_workbook(file, data_only=True)
+    if book.sheetnames != ['Терминалы']:
+        raise ValueError('Expected a single Терминалы worksheet')
+    sheet = book.active
+    original = load_workbook(file).active
+    if normalize(sheet['A1'].value) != 'вид услуги' or normalize(sheet['A4'].value) != 'тип контейнера':
+        raise ValueError('Unrecognized terminal matrix header')
+
+    columns = {}
+    layout_columns = {}
+    groups = {}
+    terminal = mode = ''
+    for column in range(3, sheet.max_column + 1):
+        title = text(sheet.cell(1, column).value)
+        if title:
+            terminal, mode = title, ''
+        mode_title = text(sheet.cell(3, column).value).upper()
+        if mode_title:
+            if mode_title not in ('ГТД', 'ВТТ'):
+                raise ValueError(f'Unknown customs mode in {sheet.cell(3, column).coordinate}')
+            mode = mode_title
+        size = size_of(sheet.cell(4, column).value)
+        if not size and not title and not mode_title:
+            continue
+        if not terminal or not size:
+            raise ValueError(f'Missing terminal or container size in {sheet.cell(4, column).coordinate}')
+        label = f'{terminal} ({mode})' if mode else terminal
+        group_columns = groups.setdefault(label, {})
+        if size in group_columns:
+            raise ValueError(f'Duplicate container size in {label}: {size}')
+        group_columns[size] = column
+        columns[column] = (label, size)
+        suffix = MODE_SUFFIX.search(label)
+        customs_mode = (suffix[1] or suffix[2]).upper() if suffix else 'Общий'
+        layout_columns[column] = dict(label=label, size=size, mode=customs_mode)
+
+    rows_by_group = {label: [] for label in groups}
+    notes = []
+    services = {}
+    section = ''
+    for index in range(5, sheet.max_row + 1):
+        service = text(sheet.cell(index, 1).value)
+        unit = text(sheet.cell(index, 2).value)
+        filled = {col: sheet.cell(index, col).value for col in columns
+                  if sheet.cell(index, col).value is not None or original.cell(index, col).data_type == 'f'}
+        if not service:
+            if filled:
+                raise ValueError(f'Rates without a service in row {index}')
+            continue
+        if not filled:
+            if service.startswith('*'):
+                notes.append(dict(sheet=sheet.title, cell=f'A{index}', text=service))
+            else:
+                section = service
+            continue
+        if (normalize(service) == 'проведение таможенного досмотра'
+                and all(type(value) is int and value == columns[col][1] for col, value in filled.items())):
+            section = service
+            continue
+        kind = 'norm' if normalize(service) == 'срок хранения' else 'rate'
+        storage = matrix_storage(section, service, kind)
+        services[index] = dict(service=service, unit=unit, sourceSection=section, storage=storage)
+        for column in filled:
+            label, size = columns[column]
+            item = record(sheet, original, index, column, service, unit, size, kind=kind)
+            if item:
+                item['sourceSection'] = section
+                if storage:
+                    item['storage'] = storage
+                rows_by_group[label].append(item)
+    if not columns or not any(rows_by_group.values()):
+        raise ValueError('Terminal matrix contains no tariff entries')
+    workbook_bytes = file.read_bytes()
+    structure = {}
+    for row in range(1, sheet.max_row + 1):
+        for column in range(1, max(columns) + 1):
+            if row in services and column in columns:
+                continue
+            value = text(sheet.cell(row, column).value)
+            if value:
+                structure.setdefault(row, {})[column] = value
+    return dict(version=1, complete=True, file=file.name, hash=hashlib.sha256(workbook_bytes).hexdigest(),
+                effectiveFrom=default_date.isoformat(), currency='RUB',
+                groups=[group(sheet.title, label, default_date, rows_by_group[label]) for label in groups],
+                notes=notes, matrix=dict(columns=layout_columns, services=services, structure=structure,
+                                         workbook=b64encode(workbook_bytes).decode('ascii')))
+
+
 def write_offer(data, mysql_config, port, database):
     import pymysql
 
@@ -238,6 +348,8 @@ def write_offer(data, mysql_config, port, database):
         'тлк чехов': 'тлц чехов', 'кт усады': 'усады',
         'орехво-зуево': 'орехово-зуево',
     }
+    if data.get('complete'):
+        terminal_matches['раменское'] = 'транс бизнес раменское'
     key = PREFIX + data['hash']
     with pymysql.connect(read_default_file=str(mysql_config), host='127.0.0.1', port=port,
                          database=database, charset='utf8mb4') as db, db.cursor() as cursor:
@@ -266,21 +378,37 @@ def write_offer(data, mysql_config, port, database):
         existing = cursor.fetchone()
         if existing:
             old = json.loads(existing[0])
-            if old.get('effectiveFrom') != data['effectiveFrom'] or old.get('groups') != data['groups']:
+            if data.get('matrix') and not old.get('matrix') and old.get('complete'):
+                plain_groups = [
+                    {**group, 'rows': [{k: v for k, v in row.items() if k != 'storage'} for row in group['rows']]}
+                    for group in data['groups']
+                ]
+                if old['effectiveFrom'] != data['effectiveFrom'] or old['groups'] != plain_groups:
+                    raise RuntimeError('Saved matrix differs from source prices or terminal mappings')
+                old.update(groups=data['groups'], matrix=data['matrix'])
+                cursor.execute('UPDATE workspace_meta SET `value`=%s WHERE `key`=%s',
+                               (json.dumps(old,ensure_ascii=False,allow_nan=False),key))
+                db.commit()
+                print('Added matrix template and storage intervals to the saved edition')
+                return
+            if (old.get('effectiveFrom') != data['effectiveFrom'] or old.get('groups') != data['groups']
+                    or bool(old.get('complete')) != bool(data.get('complete'))):
                 raise RuntimeError('Workbook already imported with a different interpretation')
             print('Already imported')
             return
         cursor.execute('SELECT COALESCE(MAX(JSON_EXTRACT(`value`,\'$.sequence\')+0),0) FROM workspace_meta WHERE LEFT(`key`,%s)=%s',
                        (len(PREFIX),PREFIX))
         data['sequence'] = int(cursor.fetchone()[0]) + 1
-        cursor.execute('INSERT INTO workspace_meta(`key`,`value`) VALUES(%s,%s)',(key,json.dumps(data,ensure_ascii=False,allow_nan=False)))
         counts = {'groups':len(data['groups']),'rows':sum(len(item['rows']) for item in data['groups']),
                   'matched':sum(item['terminalId'] is not None for item in data['groups'])}
         cursor.execute('''INSERT INTO change_history
             (actor_name,column_label,after_value,action,category,operation_id)
             VALUES(%s,%s,%s,'import','catalog',%s)''',
             ('Импорт тарифов (локально)','Тарифы терминалов',json.dumps({**counts,'file':data['file'],
-             'effectiveFrom':data['effectiveFrom']},ensure_ascii=False),data['hash']))
+             'effectiveFrom':data['effectiveFrom'],'complete':bool(data.get('complete'))},ensure_ascii=False),data['hash']))
+        if data.get('complete'):
+            data['auditVersion'] = cursor.lastrowid
+        cursor.execute('INSERT INTO workspace_meta(`key`,`value`) VALUES(%s,%s)',(key,json.dumps(data,ensure_ascii=False,allow_nan=False)))
         db.commit()
         print(json.dumps(counts))
 
@@ -292,7 +420,9 @@ def main():
     extract.add_argument('workbook',type=Path)
     extract.add_argument('output',type=Path)
     extract.add_argument('--from-date',type=date.fromisoformat,required=True)
-    extract.add_argument('--previous-hovrino-selyatino',action='store_true')
+    layout = extract.add_mutually_exclusive_group()
+    layout.add_argument('--previous-hovrino-selyatino',action='store_true')
+    layout.add_argument('--complete-matrix',action='store_true')
     store = modes.add_parser('store')
     store.add_argument('data',type=Path)
     store.add_argument('--config',type=Path,required=True)
@@ -300,7 +430,8 @@ def main():
     store.add_argument('--database',required=True)
     args = parser.parse_args()
     if args.action == 'extract':
-        data = collect(args.workbook,args.from_date,args.previous_hovrino_selyatino)
+        data = (collect_matrix(args.workbook,args.from_date) if args.complete_matrix
+                else collect(args.workbook,args.from_date,args.previous_hovrino_selyatino))
         args.output.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding='utf-8')
         print(json.dumps({'groups':len(data['groups']),'rows':sum(len(item['rows']) for item in data['groups'])}))
     else:
