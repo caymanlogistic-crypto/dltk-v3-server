@@ -232,6 +232,7 @@ function vitrine_require_manual_field(array $table,string $column): void {
     }
     if (workspace_trip_services_enabled($table)
         && (in_array($column,WORKSPACE_TRIP_SERVICE_FIELDS,true) || isset(WORKSPACE_TRIP_STORAGE_DATES[$column])
+            || !empty(array_column($table['columns'],null,'letter')[$column]['tripServiceSubtotal'])
             || isset(array_column($table['columns'],null,'letter')[$column]['tripServiceOperation']))) {
         throw new ApiError('derived_field',WORKSPACE_TRIP_SERVICE_RESULT_NOTE,403);
     }

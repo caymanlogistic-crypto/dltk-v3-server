@@ -19,12 +19,24 @@ function workspace_merge_preferences(array $current, array $changes): array {
     return $current;
 }
 
+function workspace_grid_new_hidden_columns(array $grid,mixed $previousVersion): array {
+    if (!isset($grid['columnVisibilityAdditions'])) {
+        return $grid['columnVisibilityNewHidden']??$grid['defaultHiddenColumns'];
+    }
+    $previous=is_int($previousVersion) ? $previousVersion : 0;
+    $columns=$previous<1 ? ($grid['columnVisibilityNewHidden']??[]) : [];
+    foreach ($grid['columnVisibilityAdditions'] as $version=>$additions) {
+        if ($previous<$version) array_push($columns,...$additions);
+    }
+    return $columns;
+}
+
 function workspace_upgrade_grid_preferences(array $grid,array $saved,bool $personal=false): array {
     $version=$grid['columnVisibilityVersion']??null;
     if ($version===null || ($saved['columnVisibilityVersion']??null)===$version
         || !is_array($saved['settings']??null)) return $saved;
 
-    $optional=$grid['columnVisibilityNewHidden']??$grid['defaultHiddenColumns'];
+    $optional=workspace_grid_new_hidden_columns($grid,$saved['columnVisibilityVersion']??null);
     if ($personal && empty($saved['settings']['_layoutOverrides'])) {
         // Legacy full snapshots used the old visible column set as the inherited baseline.
         $oldOrder=array_values(array_diff(array_column($grid['columns'],'letter'),$optional));
@@ -53,14 +65,31 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
     if (($saved['columnOrderVersion']??null)===$version) return $saved;
 
     $order=$saved['settings']['order']??null;
-    if (isset($grid['columnOrderBlock']) && is_array($order)) {
-        $block=array_values(array_intersect($grid['columnOrderBlock'],array_column($grid['columns'],'letter')));
+    $letters=array_column($grid['columns'],'letter');
+    if (isset($grid['columnOrderBlock']) && ($saved['columnOrderVersion']??0)<1 && is_array($order)) {
+        $block=array_values(array_intersect($grid['columnOrderBlock'],$letters));
         foreach ($order as $index=>$column) {
             if (!in_array($column,$block,true)) continue;
-            $saved['settings']['order']=[...array_slice($order,0,$index),...$block,
+            $order=[...array_slice($order,0,$index),...$block,
                 ...array_values(array_diff(array_slice($order,$index),$block))];
             break;
         }
+    }
+    foreach ($grid['columnOrderBefore']??[] as $anchor=>$columns) {
+        if (!in_array($anchor,$letters,true)) continue;
+        $before=array_values(array_intersect($columns,$letters));
+        if (is_array($order)) {
+            $order=array_values(array_diff($order,$before));
+            $position=array_search($anchor,$order,true);
+            if ($position===false) $order=[...$order,...$before,$anchor];
+            else array_splice($order,$position,0,$before);
+        }
+        if (is_array($saved['settings']['hidden']??null)) {
+            $saved['settings']['hidden']=array_values(array_diff($saved['settings']['hidden'],$before));
+        }
+    }
+    if (is_array($order) && (isset($grid['columnOrderBlock']) || isset($grid['columnOrderBefore']))) {
+        $saved['settings']['order']=$order;
     } else {
         unset($saved['settings']['order']);
     }
@@ -260,13 +289,17 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         }
         if ($staleOrder) unset($submitted['order']);
         $optional=$visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion
-            ? ($grid['columnVisibilityNewHidden']??$grid['defaultHiddenColumns']) : [];
+            ? workspace_grid_new_hidden_columns($grid,$body['columnVisibilityVersion']??null) : [];
         if ($grid['slug']==='vyvoz' && ($_GET['tripServiceColumns']??null)!=='1') {
             $optional=array_unique([...$optional,...array_intersect($columns,WORKSPACE_TRIP_SERVICE_NEW_COLUMNS)]);
         }
         if ($grid['slug']==='vyvoz' && ($_GET['tripOperationColumns']??null)!=='1') {
             $operations=array_filter($grid['columns'],static fn(array $column): bool=>isset($column['tripServiceOperation']));
             $optional=array_unique([...$optional,...array_column($operations,'letter')]);
+        }
+        if ($grid['slug']==='vyvoz' && ($_GET['tripServiceSubtotals']??null)!=='1') {
+            $subtotals=array_filter($grid['columns'],static fn(array $column): bool=>!empty($column['tripServiceSubtotal']));
+            $optional=array_unique([...$optional,...array_column($subtotals,'letter')]);
         }
         if ($optional) {
             // Pages with an old column list can only change that list.

@@ -99,15 +99,17 @@ function workspace_table_display_title(string $slug,string $title): string {
 }
 
 const WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
+const WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER=['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,'BL'];
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF',
-    ...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BJ','BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+    ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 
 function workspace_project_trip_service_columns(array $columns): array {
     $services=($_GET['tripServiceColumns']??null)==='1';
     $operations=($_GET['tripOperationColumns']??null)==='1';
     $projected=[];
     foreach ($columns as $column) {
-        if ((!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))) continue;
+        if ((!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))
+            || (($_GET['tripServiceSubtotals']??null)!=='1' && !empty($column['tripServiceSubtotal']))) continue;
         if (!$services) unset($column['tripServicesCard']);
         $projected[]=$column;
     }
@@ -131,14 +133,16 @@ function workspace_trip_expenses_columns(array $columns,bool $includeAdditional=
 function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']==='vyvoz' && ($_GET['tripView']??null)==='terminal-expenses') {
         unset($grid['columnVisibilityNewHidden']);
+        unset($grid['columnVisibilityAdditions']);
         $grid['tripView']='terminal-expenses';
         $grid['directoryKey']='vyvoz-terminal-expenses';
         $grid['columns']=workspace_trip_expenses_columns($grid['columns']);
         $grid['defaultHiddenColumns']=array_values(array_diff(
             array_column($grid['columns'],'letter'),WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS
         ));
-        $grid['columnOrderVersion']=1;
+        $grid['columnOrderVersion']=2;
         $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;
+        $grid['columnOrderBefore']=['BL'=>['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]];
         $grid['columnVisibilityVersion']=1;
     }
     return $grid;
@@ -164,6 +168,14 @@ function workspace_table(?string $slug=null): array {
             $t['columnVisibilityVersion']=1;
             $t['columnVisibilityNewHidden']=array_column($operations,'letter');
             array_push($t['defaultHiddenColumns'],...$t['columnVisibilityNewHidden']);
+        }
+        if (workspace_trip_services_enabled($t) &&
+            !in_array(WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,array_column($t['columns'],'letter'),true)) {
+            $t['columns'][]=['letter'=>WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,'label'=>'Доп. услуги',
+                'tripService'=>true,'tripServiceSubtotal'=>true];
+            $t['columnVisibilityVersion']=2;
+            $t['columnVisibilityAdditions']=[2=>[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]];
+            $t['defaultHiddenColumns'][]=WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN;
         }
     }
     return $t;
