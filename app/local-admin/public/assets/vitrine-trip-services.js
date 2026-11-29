@@ -18,6 +18,7 @@
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const currency=new Intl.NumberFormat('ru-RU');
   const limit=99999999999999n;
+  const quantityLimit=1000000000000n;
   let active=null;
 
   function node(tag,className,text) {
@@ -34,36 +35,61 @@
       +(cents ? ','+String(cents).padStart(2,'0') : '');
   }
 
-  function lineAmount(base,coefficient) {
+  function readRate(base) {
     const rate=base.trim().match(/^([+-]?)([0-9]+|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+)(?:[.,]([0-9]{1,2}))?$/);
-    const factor=coefficient.match(/^([0-9]{1,12})(?:[.,]([0-9]{1,6}))?$/);
-    if (!rate || !factor) return null;
+    if (!rate) return null;
     const whole=rate[2].replace(/\s/g,'');
     if (whole.length>12) return null;
     const minor=BigInt(whole)*100n+BigInt((rate[3]??'').padEnd(2,'0'));
+    return rate[1]==='-' ? -minor : minor;
+  }
+
+  function readQuantity(value) {
+    const factor=(value.trim()==='' ? '0' : value).match(/^([0-9]{1,12})(?:[.,]([0-9]{1,6}))?$/);
+    if (!factor) return null;
     const fraction=factor[2]??'';
-    const multiplier=BigInt(factor[1]+fraction);
-    if (multiplier===0n) return null;
-    const scale=10n**BigInt(fraction.length);
-    const result=(minor*multiplier+scale/2n)/scale;
-    return result>limit ? null : (rate[1]==='-' ? -result : result);
+    return {units:BigInt(factor[1]+fraction),places:fraction.length,scale:10n**BigInt(fraction.length)};
+  }
+
+  function shiftQuantity(value,step) {
+    const current=readQuantity(value);
+    if (!current) return step>0 ? '1' : null;
+    const {units,places,scale}=current;
+    if (step<0 && units===0n) return null;
+    const shifted=units+BigInt(step)*scale;
+    if (shifted<0n) return '0';
+    if (shifted>=quantityLimit*scale) return null;
+    const fraction=(shifted%scale).toString().padStart(places,'0').replace(/0+$/,'');
+    return (shifted/scale).toString()+(fraction ? ','+fraction : '');
+  }
+
+  function lineAmount(rate,quantity) {
+    if (rate===null || !quantity) return null;
+    const {units,scale}=quantity;
+    const absolute=rate<0n ? -rate : rate;
+    const result=(absolute*units+scale/2n)/scale;
+    return result>limit ? null : (rate<0n ? -result : result);
   }
 
   function preview() {
     let sum=0n, complete=true;
     for (const line of active.lines.values()) {
-      const amount=line.enabled.checked ? lineAmount(line.base.value,line.factor.value) : null;
+      const quantity=readQuantity(line.factor.value);
+      const amount=quantity?.units ? lineAmount(readRate(line.base.value),quantity) : null;
       line.amount.textContent=amount===null ? '—' : money(amount);
       if (amount!==null) sum+=amount;
-      else if (line.enabled.checked) complete=false;
+      else if (quantity?.units!==0n) complete=false;
     }
     totalAmount.textContent=complete ? money(sum)+' ₽' : '—';
   }
 
   function lineState(line) {
-    const {item,enabled,base,factor,repeat}=line;
-    enabled.disabled=!item.editable || active.saving;
-    base.disabled=factor.disabled=repeat.disabled=enabled.disabled || !enabled.checked;
+    const {item,base,factor,decrease,increase}=line;
+    const disabled=!item.editable || active.saving;
+    factor.disabled=disabled;
+    base.disabled=disabled || !readQuantity(factor.value)?.units;
+    decrease.disabled=disabled || shiftQuantity(factor.value,-1)===null;
+    increase.disabled=disabled || shiftQuantity(factor.value,1)===null;
   }
 
   function showPage(index) {
@@ -136,14 +162,11 @@
     });
   }
 
-  function renderLine(item,id,entry,after=null) {
+  function renderLine(item,id,entry) {
     const tr=node('tr');
     tr.dataset.serviceLine=id;
-    const service=node('th');service.scope='row';
-    const label=node('label','checkbox-item');
-    const enabled=node('input');enabled.type='checkbox';enabled.checked=Boolean(entry);
-    const mark=node('span','checkbox-mark');mark.setAttribute('aria-hidden','true');
-    label.append(enabled,mark,node('span','',item.label));service.append(label);
+    const service=node('th','',item.label);
+    service.scope='row';
     const rateCell=node('td');
     const base=node('input','field-input');base.type='text';base.inputMode='decimal';base.maxLength=22;
     base.value=entry?.base??item.rate?.amount??'';
@@ -161,48 +184,53 @@
     rateCell.append(rateFields);
     const multiplierCell=node('td');
     const factor=node('input','field-input');factor.type='text';factor.inputMode='decimal';factor.maxLength=19;
-    factor.value=entry?.factor??'1';factor.setAttribute('aria-label','Коэффициент — '+item.label);
-    multiplierCell.append(factor);
+    factor.value=entry?.factor??'0';factor.setAttribute('aria-label','Количество — '+item.label);
+    const decrease=node('button','number-btn','−');
+    const increase=node('button','number-btn','+');
+    decrease.type=increase.type='button';
+    decrease.setAttribute('aria-label','Уменьшить количество — '+item.label);
+    increase.setAttribute('aria-label','Увеличить количество — '+item.label);
+    const stepper=node('div','number-input');
+    stepper.append(decrease,factor,increase);
+    multiplierCell.append(stepper);
     const amount=node('td','vitrine-services-amount');
     amount.setAttribute('aria-label','Сумма — '+item.label);
-    const action=node('td');
-    const repeat=node('button','btn btn-secondary btn-icon','+');
-    repeat.type='button';
-    repeat.setAttribute('aria-label','Добавить ещё — '+item.label);
-    if (!item.editable || item.code.startsWith('manual-')) repeat.hidden=true;
-    action.append(repeat);tr.append(service,rateCell,multiplierCell,amount,action);
-    if (after) after.after(tr); else tbody.append(tr);
-    const line={item,enabled,base,factor,amount,repeat,entry};
+    tr.append(service,rateCell,multiplierCell,amount);
+    tbody.append(tr);
+    const line={item,base,factor,amount,decrease,increase,entry};
     active.lines.set(id,line);
     lineState(line);
     const updatePreview=()=>{
       preview();
       fitAfterInput(tr);
     };
-    enabled.addEventListener('change',()=>{
-      lineState(line);
-      updatePreview();
-    });
     base.addEventListener('input',()=>{
       base.removeAttribute('aria-invalid');
       showDate();
       updatePreview();
     });
-    factor.addEventListener('input',()=>{
+    function updateQuantity() {
       factor.removeAttribute('aria-invalid');
+      lineState(line);
       updatePreview();
+    }
+    function stepQuantity(step,button) {
+      const next=shiftQuantity(factor.value,step);
+      if (next===null) return;
+      factor.value=next;
+      updateQuantity();
+      if (button?.disabled) factor.focus({preventScroll:true});
+    }
+    factor.addEventListener('input',updateQuantity);
+    decrease.addEventListener('click',()=>stepQuantity(-1,decrease));
+    increase.addEventListener('click',()=>stepQuantity(1,increase));
+    factor.addEventListener('keydown',event=>{
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+      if (event.key==='ArrowUp' || event.key==='ArrowDown') {
+        event.preventDefault();
+        stepQuantity(event.key==='ArrowUp' ? 1 : -1);
+      }
     });
-    repeat.addEventListener('click',()=>{
-      let next=1;
-      while (active.lines.has(item.code+':'+next)) next++;
-      if (active.lines.size>=100) return;
-      const added=renderLine(item,item.code+':'+next,{base:base.value,factor:'1',from:
-        base.value===entry?.base ? entry.from : (base.value===item.rate?.amount ? item.rate.from : null)},tr);
-      preview();
-      fitPages(added);
-      added.querySelector('input[inputmode="decimal"]').focus();
-    });
-    return tr;
   }
 
   function render(data) {
@@ -217,7 +245,7 @@
         section=item.section;
         const heading=node('tr','vitrine-service-section');
         const title=node('th','',section);
-        title.colSpan=5;
+        title.colSpan=4;
         heading.append(title);
         tbody.append(heading);
       }
@@ -285,16 +313,20 @@
     context.fitAnchor=document.activeElement?.closest('[data-service-line]')??context.pages[context.page][0];
     const items={};
     for (const [id,line] of context.lines) {
-      if (!line.item.editable || !line.enabled.checked) continue;
+      if (!line.item.editable) continue;
       const base=line.base.value,factor=line.factor.value;
-      const legacy=line.entry?.base===base && line.entry.factor==='1' && factor==='1' && lineAmount(base,'1')===null;
-      if (!legacy && lineAmount(base,factor)===null) {
-        const invalid=lineAmount(base,'1')===null ? line.base : line.factor;
+      const quantity=readQuantity(factor);
+      if (quantity?.units===0n) continue;
+      const rate=readRate(base);
+      const legacy=rate===null && line.entry?.base===base && line.entry.factor==='1' && factor==='1';
+      const invalid=!quantity ? line.factor : legacy || lineAmount(rate,quantity)!==null ? null
+        : rate===null ? line.base : line.factor;
+      if (invalid) {
         invalid.setAttribute('aria-invalid','true');
         context.fitAnchor=invalid.closest('tr');
         showPageWith(context.fitAnchor);
         invalid.focus();
-        const field=invalid===line.base ? 'ставку' : 'коэффициент';
+        const field=invalid===line.base ? 'ставку' : 'количество';
         window.PlanexNotifications.show({tone:'danger',message:'Проверьте '+field+' услуги «'+line.item.label+'».'});
         return;
       }

@@ -3515,8 +3515,19 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-service-rates { inline-size:100%; border-collapse:collapse; font-size:12px; line-height:1.25; }
 .vitrine-service-rates :is(th,td) { border-block-end:1px solid var(--line); text-align:start; padding:2px 4px; }
 .vitrine-service-section { background:var(--surface-muted); }
-.vitrine-service-rates .checkbox-item { margin:0; overflow-wrap:anywhere; }
-.vitrine-service-rates .checkbox-item input:focus-visible + .checkbox-mark { outline:2px solid var(--accent) !important; outline-offset:2px; }
+.vitrine-service-rates th[scope="row"] { overflow-wrap:anywhere; }
+.vitrine-service-rates .number-input { vertical-align:middle; }
+.vitrine-service-rates .number-input:focus-within { border-color:var(--accent); }
+.vitrine-service-rates :is(.number-input:has(input[aria-invalid="true"]), .vitrine-services-rate .field-input[aria-invalid="true"]) {
+  border-color:var(--danger-border); background:var(--danger-field);
+}
+.vitrine-service-rates .number-input .field-input {
+  border:0; border-radius:0; box-shadow:none; text-align:center;
+}
+.vitrine-service-rates .number-btn { width:20px; }
+.vitrine-service-rates .number-btn:disabled { opacity:.55; }
+.vitrine-service-rates .number-btn:disabled:hover { color:var(--text-muted); }
+.vitrine-service-rates .number-btn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .vitrine-service-rates .field-input {
   box-sizing:border-box; block-size:24px; min-block-size:24px; line-height:1.25;
   inline-size:clamp(46px,9vw,68px); padding-inline:5px;
@@ -3525,7 +3536,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-services-rate .field-input { inline-size:clamp(62px,12vw,103px); }
 .vitrine-services-rate-date { white-space:nowrap; }
 .vitrine-service-rates td.vitrine-services-amount { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.vitrine-service-rates .btn-icon, .vitrine-trip-services-dialog [data-services-pages] .btn-icon {
+.vitrine-trip-services-dialog [data-services-pages] .btn-icon {
   inline-size:24px; block-size:24px; min-block-size:24px; padding:0;
 }
 .vitrine-trip-services-dialog [data-services-total] { margin-inline-end:auto; }
