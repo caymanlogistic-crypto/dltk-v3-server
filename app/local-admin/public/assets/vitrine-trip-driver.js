@@ -8,10 +8,11 @@
   let clipboardText = '';
   let request;
   let origin;
+  let returnFocus;
   let editingFrom;
 
   editButton.addEventListener('click',()=>{
-    editingFrom=origin;
+    if (!returnFocus) editingFrom=origin;
     dialog.close();
   });
 
@@ -28,28 +29,32 @@
     window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
   });
 
-  document.addEventListener('click', async event => {
-    const button = event.target.closest('[data-trip-driver-button]');
-    if (!button || dialog.open || window.VitrineGrid?.editing()) return;
-    origin = button.closest('td');
-    if (!origin) return;
+  async function open(cell, {fromEditor=null, savedNotice=false}={}) {
+    if (!cell || dialog.open || window.VitrineGrid?.editing()) return;
+    origin = cell;
+    returnFocus = fromEditor;
     editButton.hidden=!origin.hasAttribute('data-trip-transport-editor');
-    window.VitrineGrid?.select(origin);
+    if (!returnFocus) window.VitrineGrid?.select(origin);
     request = new AbortController();
     const {signal} = request;
     content.textContent = 'Загрузка…';
     content.setAttribute('aria-busy','true');
     dialog.showModal();
     try {
-      let url = window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(origin.dataset.row)],rowFilters:true,tripDriver:true});
+      let url = window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(cell.dataset.row)],rowFilters:true,tripDriver:true});
       if (document.body.dataset.workspaceUser==='preview') {
-        url += '&vehicle='+encodeURIComponent(origin.querySelector('[data-trip-vehicle-value]').textContent);
+        url += '&vehicle='+encodeURIComponent(cell.closest('tr')?.querySelector('[data-trip-vehicle-value]')?.textContent ?? '');
       }
       const response = await fetch(url,{signal,cache:'no-store'});
       const result = await response.json();
       if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось открыть данные рейса.');
       if (signal.aborted) return;
       content.replaceChildren();
+      if (savedNotice) {
+        const notice = document.createElement('p');
+        notice.textContent = 'Показаны сохранённые данные рейса.';
+        content.append(notice);
+      }
       const clipboardSections = [];
       for (const [heading,fields] of Object.entries(result.sections)) {
         const title = document.createElement('h3');
@@ -76,14 +81,22 @@
     } finally {
       if (!signal.aborted) content.removeAttribute('aria-busy');
     }
+  }
+
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-trip-driver-button]');
+    if (button) open(button.closest('td'));
   });
+  window.VitrineTripDetails=Object.freeze({open});
+
   dialog.addEventListener('close', () => {
     request?.abort();
     clipboardText = '';
     copyButton.disabled = true;
     content.replaceChildren();
-    origin?.focus({preventScroll:true});
+    (returnFocus ?? origin)?.focus({preventScroll:true});
     origin = null;
+    returnFocus = null;
     if (editingFrom) {
       const cell=editingFrom;
       editingFrom=null;

@@ -5,6 +5,7 @@
   const form=dialog.querySelector('form');
   const save=form.querySelector('button[type="submit"]');
   const cancel=dialog.querySelector('[data-transport-cancel]');
+  const copyData=dialog.querySelector('[data-transport-copy-data]');
   const status=dialog.querySelector('[data-transport-status]');
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
   const fields=dialog.querySelector('[data-transport-fields]');
@@ -48,6 +49,7 @@
     const validDriver=driverKey!==null && (!state.driverChanged || driverKey!=='legacy');
     state.ready=(state.transportChanged || state.driverChanged) && validTransport && validDriver;
     save.disabled=state.saving || !state.ready;
+    copyData.disabled=state.saving || Boolean(state.origin.closest('[data-trip-draft]')) || !window.VitrineTripDetails;
     state.tractor.field.disabled=state.saving || !state.fleet.tractors.length;
     state.trailer.field.disabled=state.saving || !state.fleet.trailers.length;
     if (state.driver) state.driver.field.disabled=state.saving;
@@ -81,6 +83,7 @@
     status.hidden=false;
     status.textContent='Загрузка…';
     save.disabled=true;
+    copyData.disabled=true;
     dialog.showModal();
     try {
       const url=window.VitrineGridScope.url('/api/vitrine/rows',{tripTransportRow:number});
@@ -138,6 +141,14 @@
     if (button) open(button.closest('td'));
   });
   window.VitrineTripTransport=Object.freeze({open});
+
+  copyData.addEventListener('click',()=>{
+    const state=active;
+    window.VitrineTripDetails.open(state.origin,{
+      fromEditor:copyData,
+      savedNotice:state.transportChanged || state.driverChanged,
+    });
+  });
 
   form.addEventListener('submit',async event=>{
     event.preventDefault();
