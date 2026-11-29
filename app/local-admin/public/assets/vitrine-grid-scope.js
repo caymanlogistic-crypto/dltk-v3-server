@@ -4,9 +4,10 @@
   const tableSlug = document.body.dataset.workspaceTable || 'vyvoz';
   const pageFilters = new URLSearchParams(location.search);
   const tripFilters = ['tripStatus','tripClient'];
-  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripStorage = false} = {}) {
+  const currentTripView = pageFilters.get('tripView')==='terminal-expenses' ? 'terminal-expenses' : '';
+  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripStorage = false, tripView = currentTripView} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
-    if (!catalog && tableSlug==='vyvoz' && pageFilters.get('tripView')==='terminal-expenses'
+    if (!catalog && tableSlug==='vyvoz' && tripView==='terminal-expenses'
         && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) params.set('tripView','terminal-expenses');
     if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
@@ -33,7 +34,7 @@
     const endpoint = path + '?' + params;
     return window.DltkPaths?.path(endpoint) ?? endpoint;
   }
-  document.querySelectorAll('[data-trip-view-link], [data-trip-settings-link]').forEach(link=>link.addEventListener('click',()=>{
+  document.querySelectorAll('[data-trip-view-link]').forEach(link=>link.addEventListener('click',()=>{
     const current=new URL(location.href);
     const target=new URL(link.href);
     for (const key of ['archive','q',...tripFilters]) {
@@ -43,5 +44,5 @@
     }
     link.href=target.href;
   }));
-  window.VitrineGridScope = Object.freeze({tableSlug,url});
+  window.VitrineGridScope = Object.freeze({tableSlug,url,currentTripView});
 })();

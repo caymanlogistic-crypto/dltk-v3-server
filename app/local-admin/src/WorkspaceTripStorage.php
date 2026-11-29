@@ -26,11 +26,6 @@ function workspace_trip_storage_enabled(array $table): bool {
     return in_array(mb_strtolower(trim($labels['BF']??'')),['хранен','хранение'],true);
 }
 
-function workspace_trip_storage_mode(mixed $value): string {
-    $mode=mb_strtoupper(trim(workspace_string($value)));
-    return in_array($mode,TERMINAL_STORAGE_MODES,true) ? $mode : '';
-}
-
 function workspace_trip_calc_input(string $value): string {
     if (trim($value)==='') return '';
     $minor=workspace_trip_amount_minor($value);
@@ -84,7 +79,7 @@ function workspace_trip_storage_result(array $values,array $references,int $cata
     $terminal=$catalog['ids'][$id];
     $editions=workspace_terminal_tariff_edition_dates($source['offers'],$source['savedRevisions'],$catalog,(string)$terminal);
     try {
-        $mode=workspace_trip_storage_mode($values['AZ']??'');
+        $mode=workspace_trip_storage_mode(workspace_string($values['AZ']??''));
         $calculation=workspace_terminal_storage_calculate($dates[0],$dates[1],$dates[2],(int)$size[1],$editions,
             static function(string $date) use ($catalogId,$source,$terminal,$editions,&$tariffs): array {
                 foreach ($editions as $edition) {

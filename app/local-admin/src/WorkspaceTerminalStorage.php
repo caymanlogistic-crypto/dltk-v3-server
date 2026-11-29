@@ -5,6 +5,11 @@ require_once __DIR__.'/WorkspaceTerminalTariffs.php';
 
 const TERMINAL_STORAGE_MODES = ['ГТД','ВТТ'];
 
+function workspace_trip_storage_mode(string $value): string {
+    $mode=mb_strtoupper(trim($value));
+    return in_array($mode,TERMINAL_STORAGE_MODES,true) ? $mode : '';
+}
+
 function workspace_terminal_storage_tiers(array $rows,string $stage,int $size,string $date,string $mode): array {
     $stageRows=array_filter($rows,static fn(array $row): bool=>
         $row['section']==='Терминалы' && ($row['storage']['stage']??null)===$stage);

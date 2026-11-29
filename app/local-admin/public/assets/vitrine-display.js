@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const {tableSlug,url}=window.VitrineGridScope;
+  const {tableSlug,url,currentTripView}=window.VitrineGridScope;
   const userId=document.body.dataset.workspaceUser||'anonymous';
   let serverPreferences={};try{serverPreferences=JSON.parse(document.getElementById('workspace-preferences')?.content||'{}');}catch{}
   let personalPreset=serverPreferences.colorPreset;
@@ -17,18 +17,26 @@
     for(const [key,value] of Object.entries(changes))if(key==='widths')target.widths={...(target.widths||{}),...value};else target[key]=value;
     return target;
   }
-  function persist(settings,savePreset=false){
-    const before=lastLocalSnapshot||settings,changes={};
+  function preferenceChanges(before,settings,savePreset=false){
+    const changes={};
     for(const key of ['order','hidden','pinned','preset','lines','layoutWidth'])if(JSON.stringify(before[key])!==JSON.stringify(settings[key]))changes[key]=copy(settings[key]);
     if(savePreset)changes.preset=settings.preset;
     for(const letter of new Set([...Object.keys(before.widths||{}),...Object.keys(settings.widths||{})]))if(before.widths?.[letter]!==settings.widths?.[letter]){changes.widths||={};changes.widths[letter]=settings.widths?.[letter]??null;}
+    return changes;
+  }
+  function persist(settings,savePreset=false){
+    const changes=preferenceChanges(lastLocalSnapshot||settings,settings,savePreset);
     lastLocalSnapshot=copy(settings);mergeChanges(pendingChanges,changes);
     clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushPreferences(),250);
   }
-  async function writePreferences(changes,keepalive=false){
-    const response=await fetch(url('/api/workspace/preferences'),{method:'POST',credentials:'same-origin',keepalive,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({changes,columnOrderVersion:serverPreferences.columnOrderVersion})});
+  async function postPreferences(endpoint,changes,columnOrderVersion,keepalive=false){
+    const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',keepalive,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({changes,columnOrderVersion})});
     const result=await response.json();
     if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось сохранить личные настройки.');
+    return result;
+  }
+  async function writePreferences(changes,keepalive=false){
+    const result=await postPreferences(url('/api/workspace/preferences'),changes,serverPreferences.columnOrderVersion,keepalive);
     queueRemote(result);
     receiveColorPreset(result.colorPreset,result.defaultColorPreset);
   }
@@ -176,21 +184,21 @@
   function applyLayoutWidth() {
     region.dataset.gridWidth=state.layoutWidth;
   }
-  function validOrder(value) {
-    const known = new Set(originalOrder);
+  function validOrder(value,knownOrder=originalOrder) {
+    const known = new Set(knownOrder);
     const result = Array.isArray(value) ? [...new Set(value.filter(letter => known.has(letter)))] : [];
-    return result.concat(originalOrder.filter(letter => !result.includes(letter)));
+    return result.concat(knownOrder.filter(letter => !result.includes(letter)));
   }
-  function validHidden(value) {
-    const hidden = Array.isArray(value) ? [...new Set(value.filter(letter=>originalOrder.includes(letter)))] : [];
-    return hidden.length === originalOrder.length ? hidden.slice(1) : hidden;
+  function validHidden(value,knownOrder=originalOrder) {
+    const hidden = Array.isArray(value) ? [...new Set(value.filter(letter=>knownOrder.includes(letter)))] : [];
+    return hidden.length === knownOrder.length ? hidden.slice(1) : hidden;
   }
   function validPinned(value) {
     return freezeColumns && Array.isArray(value) ? [...new Set(value.filter(letter=>headersByColumn.has(letter)))] : [];
   }
-  function validWidths(value) {
+  function validWidths(value,knownOrder=originalOrder) {
     const widths={};
-    if(value && typeof value==='object') for(const letter of originalOrder) if(Number.isFinite(value[letter])) widths[letter]=Math.max(44,Math.min(1200,Math.round(value[letter])));
+    if(value && typeof value==='object') for(const letter of knownOrder) if(Number.isFinite(value[letter])) widths[letter]=Math.max(44,Math.min(1200,Math.round(value[letter])));
     return widths;
   }
   function resolveLayout(preset) {
@@ -527,13 +535,15 @@
   }
   window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows});
   applyWidths(state.widths);applyLines();applyLayoutWidth();applyColumns();paintAll();
-  let dialog,body,foot,title,opener,draft,mode,dragged;
-  let savingAdditional=false;
+  let dialog,body,foot,title,opener,draft,mode,dragged,columnContext;
+  let savingDialog=false;
   const el = (tag,cls,text) => { const node=document.createElement(tag); if(cls) node.className=cls; if(text!==undefined) node.textContent=text; return node; };
   function button(text,action,primary=false) { const node=el('button','btn '+(primary?'btn-primary':'btn-secondary'),text); node.type='button'; node.addEventListener('click',action); return node; }
   function close() {
-    if(savingAdditional)return;
+    if(savingDialog)return;
     dialog.close();
+    dialog.removeAttribute('aria-busy');
+    columnContext=null;
     const focusTarget=mode==='additional' ? opener.closest('details')?.querySelector('summary') : opener;
     focusTarget?.focus({preventScroll:true});
   }
@@ -556,7 +566,7 @@
       const letter=draft.order.splice(from,1)[0]; draft.order.splice(to,0,letter); renderOrder(letter,focusDirection);
     }
     draft.order.forEach((letter,index)=>{
-      const column=columns.find(item=>item.letter===letter);
+      const column=columnContext.columns.find(item=>item.letter===letter);
       const row=el('div','display-order-row'); row.dataset.letter=letter; row.setAttribute('role','listitem');
       const handle=el('span','display-drag-handle','⠿'); handle.setAttribute('aria-hidden','true');
       handle.addEventListener('pointerdown',event=>{
@@ -664,7 +674,7 @@
       window.PlanexNotifications.show({tone:'warning',message:'Настройки отображения ещё сохраняются. Повторите попытку.'});
       return;
     }
-    savingAdditional=inFlight=true;
+    savingDialog=inFlight=true;
     const checkbox=body.querySelector('input');
     button.disabled=checkbox.disabled=true;
     let saved=false;
@@ -674,21 +684,49 @@
     }catch(error){
       window.PlanexNotifications.show({tone:'danger',message:error.message});
     }finally{
-      savingAdditional=inFlight=false;
+      savingDialog=inFlight=false;
       button.disabled=checkbox.disabled=false;
       if(saved)close();else checkbox.focus();
       if(Object.keys(pendingChanges).length)flushPreferences();else applyBuffered();
     }
   }
+  async function saveTripColumns(saveButton) {
+    const {initial,endpoint,columnOrderVersion}=columnContext;
+    const comparable=value=>({...value,hidden:[...value.hidden].sort()});
+    const changes=preferenceChanges(comparable(initial),comparable(draft));
+    if(!Object.keys(changes).length){close();return;}
+    if(!endpoint && (inFlight || Object.keys(pendingChanges).length)){
+      window.PlanexNotifications.show({tone:'warning',message:'Настройки отображения ещё сохраняются. Повторите попытку.'});
+      return;
+    }
+    savingDialog=body.inert=foot.inert=true;
+    if(!endpoint)inFlight=true;
+    dialog.setAttribute('aria-busy','true');
+    let saved=false;
+    try {
+      if(endpoint)await postPreferences(endpoint,changes,columnOrderVersion);
+      else await writePreferences(changes);
+      saved=true;
+    } catch(error) {
+      window.PlanexNotifications.show({tone:'danger',message:error.message});
+    } finally {
+      savingDialog=body.inert=foot.inert=false;
+      dialog.removeAttribute('aria-busy');
+      if(!endpoint)inFlight=false;
+      if(saved)close();else saveButton.focus({preventScroll:true});
+      if(!endpoint)applyBuffered();
+    }
+  }
   function save(event) {
     if(mode==='additional'){saveAdditional(event.currentTarget);return;}
-    if(!matrix && draft.hidden.length>=originalOrder.length){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
+    if(!matrix && draft.hidden.length>=(columnContext?.originalOrder||originalOrder).length){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
     const invalidWidth=Object.entries(draft.widths).find(([,width])=>!Number.isInteger(width) || width<44 || width>1200);
     if (invalidWidth) {
       window.PlanexNotifications.show({tone:'danger',message:'Укажите ширину от 44 до 1200 пикселей.'});
       body.querySelector('[data-column-width="'+invalidWidth[0]+'"]')?.focus();
       return;
     }
+    if(opener.hasAttribute('data-display-trip-settings')){saveTripColumns(event.currentTarget);return;}
     state=draft;
     applyWidths(state.widths);
     applyLines();applyLayoutWidth();
@@ -696,30 +734,69 @@
     paintAll();persist(state,mode==='colors');close();
   }
   const dialogModes={
-    columns:{title:'Столбцы: порядок и видимость',render:renderOrder,resetLabel:'Исходный порядок',reset:()=>{draft.order=[...originalOrder];}},
+    columns:{title:'Столбцы: порядок и видимость',render:renderOrder,resetLabel:'Исходный порядок',reset:()=>{draft.order=[...columnContext.originalOrder];}},
     lines:{title:'Линии таблицы',render:renderLines,resetLabel:'Текущие линии',reset:()=>{draft.lines='base';}},
     colors:{title:'Цветовые пресеты',render:renderColors,resetLabel:'Базовый пресет',reset:()=>{draft.preset='base';}},
     width:{title:'Ширина блока',render:renderWidth,resetLabel:'По умолчанию',reset:()=>{draft.layoutWidth=defaultWidth;}},
     additional:{title:'Дополнительные настройки',render:renderAdditional},
   };
-  function openDisplay(trigger) {
-    if(hasOpenEditor()){window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});return;}
-    document.querySelectorAll('.vitrine-folder[open]').forEach(folder=>folder.open=false);
-    createDialog();opener=trigger;mode=trigger.dataset.displayOpen;draft=copy(state);
-    const options=dialogModes[mode];
-    title.textContent=trigger.dataset.displayTitle||options.title;foot.replaceChildren();
+  function renderDisplay(options) {
+    foot.replaceChildren();
     const actions=el('div','modal-foot-actions display-actions');actions.append(button('Сохранить',save,true),button('Отмена',close));
     if(options.reset)foot.append(button(options.resetLabel,()=>{options.reset();options.render();}));
     if(mode==='columns')foot.append(button('Показать все',()=>{draft.hidden=[];renderOrder();}));
     if(mode==='columns')foot.append(button('Сбросить ширину',()=>{draft.widths={};renderOrder();}));
     foot.append(actions);
-    options.render();dialog.showModal();
+    options.render();
+  }
+  async function openDisplay(trigger) {
+    if(dialog?.open)return;
+    if(hasOpenEditor()){window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});return;}
+    document.querySelectorAll('.vitrine-folder[open]').forEach(folder=>folder.open=false);
+    createDialog();opener=trigger;mode=trigger.dataset.displayOpen;draft=copy(state);
+    const options=dialogModes[mode];
+    title.textContent=trigger.dataset.displayTitle||options.title;
+    const tripView=trigger.dataset.displayTripSettings;
+    const endpoint=tripView!==undefined && tripView!==currentTripView ? url('/api/workspace/preferences',{tripView}) : null;
+    columnContext=mode==='columns' ? {columns,originalOrder,initial:copy(draft),endpoint} : null;
+    if(!endpoint){renderDisplay(options);dialog.showModal();return;}
+    const context=columnContext;
+    dialog.setAttribute('aria-busy','true');
+    body.replaceChildren(el('p','display-description','Загружаем настройки…'));
+    foot.replaceChildren(button('Отмена',close));
+    dialog.showModal();
+    try {
+      const response=await fetch(endpoint,{credentials:'same-origin'});
+      const result=await response.json();
+      if(!response.ok||result.error||!Array.isArray(result.columns)||!result.columns.length){
+        throw new Error(result.error?.message||'Не удалось загрузить настройки столбцов.');
+      }
+      if(columnContext!==context)return;
+      context.columns=result.columns;
+      context.originalOrder=result.columns.map(column=>column.letter);
+      context.columnOrderVersion=result.columnOrderVersion;
+      const {order,hidden,widths}=result.settings;
+      context.initial={
+        order:validOrder(order,context.originalOrder),
+        hidden:validHidden(hidden,context.originalOrder),
+        widths:validWidths(result.editsLayoutDefaults ? result.layoutDefaults.settings.widths : widths,context.originalOrder),
+      };
+      draft=copy(context.initial);
+      dialog.removeAttribute('aria-busy');
+      renderDisplay(options);
+      body.querySelector('.display-column-visible')?.focus({preventScroll:true});
+    } catch(error) {
+      if(columnContext!==context)return;
+      close();
+      window.PlanexNotifications.show({tone:'danger',message:error.message});
+    }
   }
   document.querySelectorAll('[data-display-open]').forEach(trigger=>trigger.addEventListener('click',event=>{
     event.preventDefault();
     openDisplay(trigger);
   }));
-  const tripSettingsTrigger=document.querySelector('[data-display-trip-settings]');
+  const tripSettingsTrigger=[...document.querySelectorAll('[data-display-trip-settings]')]
+    .find(trigger=>trigger.dataset.displayTripSettings===currentTripView);
   const currentUrl=new URL(location.href);
   if (tripSettingsTrigger && currentUrl.searchParams.get('columnSettings')==='1') {
     currentUrl.searchParams.delete('columnSettings');

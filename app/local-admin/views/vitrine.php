@@ -33,7 +33,7 @@ $catalogFolders = [
         'fleet-vehicles' => null,
         'edo-counterparties' => null,
     ],
-    'Технические справочники' => ['edo-operators'=>null,'container-types'=>null],
+    'Технические справочники' => ['edo-operators'=>null,'container-types'=>null,'trip-customs-modes'=>null],
 ];
 $boundCatalogMenu = $documentColorMenu = [];
 $isGroupedCatalog = $clientCatalog;
@@ -137,11 +137,11 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=avtovyvoz-toolbar')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=trip-settings-popup')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=account-password-1')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=trip-views-grouping-2'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=trip-settings-popup'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!empty($data['containerTypeRules'])): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js')) ?>"></script>
   <?php endif; ?>
@@ -326,7 +326,6 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
           $selected=$tripView===$view;
           $query=$view==='' ? $tripViewQuery : $tripViewQuery+['tripView'=>$view];
           $settingsViewLabel=$label;
-          $settingsHref=$selected ? null : $viewUrl('/vitrine?'.http_build_query($query+['columnSettings'=>'1']));
         ?>
         <?php if ($view!==''): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
         <span class="vitrine-catalog-actions">

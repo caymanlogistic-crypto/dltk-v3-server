@@ -13,6 +13,7 @@ require_once __DIR__.'/WorkspaceEdoOperators.php';
 require_once __DIR__.'/WorkspaceEdoCounterparties.php';
 require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceContainerTypeRules.php';
+require_once __DIR__.'/WorkspaceTerminalStorage.php';
 
 function vitrine_catalog_key(string $name): string {
     return mb_strtolower(trim(preg_replace('/\s+/u',' ',$name)));
@@ -54,6 +55,10 @@ function workspace_catalog_save(array $b, ?string $deleteReason=null): array {
 function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
     $cid=(int)($b['catalogId']??0);$catalog=wquery('SELECT * FROM catalogs WHERE id=?',[$cid])->fetch();if(!$catalog||workspace_catalog_kind_retired($catalog['kind']))throw new ApiError('not_found','Справочник не найден.',404);
     workspace_require('catalog',(string)$cid,'edit');$name=workspace_catalog_validate_name((string)($b['name']??''));$color=$b['color']??null;
+    if ($catalog['kind']==='trip-customs-modes') {
+        $name=workspace_trip_storage_mode($name);
+        if ($name==='') throw new ApiError('invalid_tariff_mode','Укажите ГТД или ВТТ.');
+    }
     if(!workspace_catalog_has_palette($catalog['kind']))$color=null;
     if(($catalog['kind']==='status'||$color!==null)&&!in_array($color,array_column(workspace_palette(),'fill'),true)){
         throw new ApiError('invalid_color','Выберите цвет из палитры.');

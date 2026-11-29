@@ -264,7 +264,16 @@ function workspace_api(string $path): never {
                 throw new ApiError('forbidden','Ширину столбцов тарифов настраивает суперадминистратор.',403);
             }
         }
-        json_response(workspace_preferences($model,$body));
+        $preferences=workspace_preferences($model,$body);
+        if ($body===null && !$directory && $model['slug']==='vyvoz') {
+            $preferences['columns']=[];
+            foreach ($model['columns'] as $column) {
+                if (workspace_can('field',$column['letter'],'view',$model['id'])) {
+                    $preferences['columns'][]=['letter'=>$column['letter'],'label'=>$column['label']];
+                }
+            }
+        }
+        json_response($preferences);
     }
     if($path==='/api/workspace/ws-ticket'&&$method==='POST'){
         $ticket=bin2hex(random_bytes(32));

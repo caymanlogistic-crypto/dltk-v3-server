@@ -155,14 +155,14 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     [$boundChoices,$boundCatalogs,$entriesByName]=vitrine_catalog_options($t,$links);
     $partyColumns=array_keys(workspace_edo_party_links());
     $sharedCatalogs=$isAvtovyvoz ? array_intersect_key($boundCatalogs,
-        array_fill_keys(['B','E','I','M','S','T','U','U2'],true), array_fill_keys(array_column($columns,'letter'),true)) : [];
+        array_fill_keys(['B','E','I','M','S','T','U','U2','AZ'],true), array_fill_keys(array_column($columns,'letter'),true)) : [];
     $sharedChoices=[];
     foreach ($sharedCatalogs as $column=>$_) $sharedChoices[$column]=$column;
     if (isset($boundCatalogs['O'])) $sharedChoices['O']='vehicles';
     foreach ($partyColumns as $field) {
         if (isset($boundCatalogs[$field])) $sharedChoices[$field]=$field;
     }
-    foreach (['T','U','U2',...$partyColumns] as $column) {
+    foreach (['T','U','U2','AZ',...$partyColumns] as $column) {
         if (isset($links[$column]) && !isset($boundCatalogs[$column])) {
             $readOnly[$column]='Нет доступа к справочнику.';
         }
@@ -300,7 +300,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
         vitrine_apply_catalog_dependents($values,$refs[(int)$r['id']]??[],$dependentLinks,$entriesByName,$dependentValues);
         $choices=array_diff_key(array_replace($choices,$boundChoices),$slots,$singleLine,$compactInputs);
-        if ($storageEnabled) $choices['AZ']=TERMINAL_STORAGE_MODES;
+        if ($storageEnabled && !isset($links['AZ'])) $choices['AZ']=TERMINAL_STORAGE_MODES;
         if ($unloadLink) {
             $point=$unloadPoints[$refs[(int)$r['id']]['K']['id']??0]??null;
             if ($point) {

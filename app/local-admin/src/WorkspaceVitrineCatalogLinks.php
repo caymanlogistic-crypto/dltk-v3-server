@@ -14,6 +14,7 @@ function vitrine_catalog_links(array $table): array {
         'B'=>['kind'=>'clients','target'=>'AL','meta'=>'catalog_managers_','source'=>'Из справочника клиентов','empty'=>'У клиента не указан менеджер','invalid'=>'Выберите клиента из справочника.'],
         'E'=>['kind'=>'terminals-main','invalid'=>'Выберите терминал постановки из справочника.'],
         'I'=>['kind'=>'container-types','invalid'=>'Выберите тип контейнера из справочника.'],
+        'AZ'=>['kind'=>'trip-customs-modes','invalid'=>'Выберите ГТД или ВТТ из справочника «Режим».'],
         'K'=>['kind'=>'unload-points','target'=>'L','source'=>'Контакт из справочника точек выгрузки','empty'=>'У точки не указан контакт','invalid'=>'Выберите адрес выгрузки выбранного клиента.'],
         'M'=>['kind'=>'dropoff-points','invalid'=>'Выберите точку сдачи из справочника.'],
         'O'=>['kind'=>'fleet-vehicles','target'=>'P','source'=>'Из справочника автотранспорта','empty'=>'За машиной не закреплён водитель',
@@ -31,7 +32,7 @@ function vitrine_catalog_links(array $table): array {
             'empty'=>'Оператор ЭДО не определён'];
     }
     $links=[];
-    $bindings=wquery("SELECT b.field_key,c.id,c.kind FROM catalog_bindings b JOIN catalogs c ON c.id=b.catalog_id WHERE b.table_id=? AND b.field_key IN ('B','E','I','K','M','O','S','T','U','U2','AA','AC','AE','AG') ORDER BY c.id",[$table['id']])->fetchAll();
+    $bindings=wquery("SELECT b.field_key,c.id,c.kind FROM catalog_bindings b JOIN catalogs c ON c.id=b.catalog_id WHERE b.table_id=? AND b.field_key IN ('B','E','I','K','M','O','S','T','U','U2','AA','AC','AE','AG','AZ') ORDER BY c.id",[$table['id']])->fetchAll();
     foreach($bindings as $binding){
         $field=$binding['field_key'];$definition=$definitions[$field];
         if($definition['kind']===$binding['kind']&&!isset($links[$field])){
@@ -46,7 +47,8 @@ function vitrine_bound_catalog_menu(array $tables): array {
         if($table['slug']!=='vyvoz')continue;
         $links=vitrine_catalog_links($table);
         $items=[];
-        foreach(['E','I','K','M','O','S','T','U','U2'] as $field){
+        foreach(['E','I','K','M','O','S','T','U','U2','AZ'] as $field){
+            if ($field==='AZ' && !workspace_can('field',$field,'view',$table['id'])) continue;
             $link=$links[$field]??null;
             if(!$link||!workspace_can('catalog',(string)$link['id'],'view',$table['id']))continue;
             $title=wquery('SELECT title FROM catalogs WHERE id=?',[$link['id']])->fetchColumn();
