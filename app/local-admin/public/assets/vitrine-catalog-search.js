@@ -57,12 +57,12 @@
   if (!field || !grid) return;
   const progress=form.querySelector('[data-vitrine-search-progress]');
   let updateSequence=0;
-  async function update(force=false) {
+  async function update() {
     clearTimeout(timer);
     const sequence=++updateSequence;
     let showProgress;
     try {
-      const request=grid.filterDirectory(field.value.trim(),{force});
+      const request=grid.filterDirectory(field.value.trim());
       if (progress && request) {
         field.setAttribute('aria-busy','true');
         showProgress=setTimeout(()=>{if(sequence===updateSequence)progress.hidden=false;},120);
@@ -79,25 +79,6 @@
         field.removeAttribute('aria-busy');
       }
     }
-  }
-  for (const filter of form.querySelectorAll('[data-vitrine-filter-param]')) {
-    const parameter=filter.dataset.vitrineFilterParam;
-    const options=JSON.parse(filter.dataset.filterOptions);
-    const defaultValue=options[0].value;
-    const selected=new URLSearchParams(location.search).get(parameter) ?? defaultValue;
-    const initial=options.some(option=>option.value===selected) ? selected : defaultValue;
-    const selector=window.VitrineSelect.create(options,initial,{showLabels:true});
-    selector.field.setAttribute('aria-label',filter.dataset.filterLabel);
-    filter.append(selector.element);
-    selector.field.addEventListener('change',()=>{
-      const selectedValue=selector.resolveValue();
-      if (!options.some(option=>option.value===selectedValue)) return;
-      const url=new URL(location.href);
-      if (selectedValue===defaultValue) url.searchParams.delete(parameter); else url.searchParams.set(parameter,selectedValue);
-      if (url.href===location.href) return;
-      history.replaceState(history.state,'',url);
-      update(true);
-    });
   }
   function schedule() {
     clearTimeout(timer);
