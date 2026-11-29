@@ -5,7 +5,31 @@ require_once __DIR__.'/WorkspaceTerminalTariffs.php';
 
 const TERMINAL_STORAGE_MODES = ['ГТД','ВТТ'];
 
-function workspace_terminal_storage_tiers(array $rows,string $stage,int $size,string $date,string $mode): array {
+function workspace_terminal_storage_periods(string $closed,string $released,?string $departed): array {
+    $firstDay=new DateTimeImmutable($closed,new DateTimeZone('UTC'));
+    $releaseDay=new DateTimeImmutable($released,new DateTimeZone('UTC'));
+    $periods=[];
+    if ($closed<$released) $periods['before_clearance']=[$firstDay,$releaseDay];
+    if ($departed!==null) {
+        $terminalStart=$closed===$released ? $releaseDay : $releaseDay->modify('+1 day');
+        $lastDay=new DateTimeImmutable($departed,new DateTimeZone('UTC'));
+        if ($terminalStart<=$lastDay) $periods['after_clearance']=[$terminalStart,$lastDay];
+    }
+    return $periods;
+}
+
+function workspace_trip_storage_mode(string $value): string {
+    $mode=mb_strtoupper(trim($value));
+    return in_array($mode,TERMINAL_STORAGE_MODES,true) ? $mode : '';
+}
+
+function workspace_trip_tariff_mode(string $value): string {
+    return trim($value)==='' ? 'ВТТ' : workspace_trip_storage_mode($value);
+}
+
+function workspace_terminal_storage_tiers(
+    array $rows,string $stage,int $size,string $date,string $mode,?int $clientFreeDays=null
+): array {
     $stageRows=array_filter($rows,static fn(array $row): bool=>
         $row['section']==='Терминалы' && ($row['storage']['stage']??null)===$stage);
     $split=array_filter($stageRows,static fn(array $row): bool=>in_array($row['mode'],TERMINAL_STORAGE_MODES,true));
@@ -31,33 +55,41 @@ function workspace_terminal_storage_tiers(array $rows,string $stage,int $size,st
         $block=$split ? ' в блоке '.$tariffMode : '';
         throw new ApiError('storage_norm','Не удалось определить бесплатный срок '.$phase.$block.' на '.$date.'.');
     }
-    $freeDays=$norms[0];
-    $rates=array_values(array_filter($rates,static fn(array $rate): bool=>$rate['last']>$freeDays));
-    foreach ($rates as &$rate) $rate['first']=max($rate['first'],$freeDays+1);
+    $terminalFreeDays=$norms[0];
+    $rates=array_values(array_filter($rates,static fn(array $rate): bool=>$rate['last']>$terminalFreeDays));
+    foreach ($rates as &$rate) $rate['first']=max($rate['first'],$terminalFreeDays+1);
     unset($rate);
+    $freeDays=$clientFreeDays??$terminalFreeDays;
+    if ($freeDays<$terminalFreeDays) {
+        $firstPaid=array_values(array_filter($rates,static fn(array $rate): bool=>$rate['first']===$terminalFreeDays+1));
+        if (count($firstPaid)===1) {
+            $rates[]=['first'=>$freeDays+1,'last'=>$terminalFreeDays,'cents'=>$firstPaid[0]['cents']];
+        }
+    } elseif ($freeDays>$terminalFreeDays) {
+        $rates=array_values(array_filter($rates,static fn(array $rate): bool=>$rate['last']>$freeDays));
+        foreach ($rates as &$rate) $rate['first']=max($rate['first'],$freeDays+1);
+        unset($rate);
+    }
     if ($freeDays) $rates[]=['first'=>1,'last'=>$freeDays,'cents'=>0];
     usort($rates,static fn(array $a,array $b): int=>$a['first']<=>$b['first']);
     return $rates;
 }
 
 function workspace_terminal_storage_calculate(
-    string $closed,string $released,string $departed,int $size,array $editionDates,callable $rowsAt,string $mode=''
+    string $closed,string $released,?string $departed,int $size,array $editionDates,callable $rowsAt,
+    string $mode='',?int $clientFreeDays=null
 ): array {
-    foreach ([$closed,$released,$departed] as $date) {
-        if (workspace_terminal_tariff_date($date)===null) throw new ApiError('storage_date','Укажите три календарные даты.');
+    if (workspace_terminal_tariff_date($closed)===null || workspace_terminal_tariff_date($released)===null
+        || ($departed!==null && workspace_terminal_tariff_date($departed)===null)) {
+        throw new ApiError('storage_date','Укажите корректные календарные даты.');
     }
-    if ($closed>$released || $released>$departed) {
+    if ($closed>$released || ($departed!==null && $released>$departed)) {
         throw new ApiError('storage_date_order','Даты должны идти по порядку: закрытие, выпуск, убытие.');
     }
     if (!in_array($size,TERMINAL_TARIFF_SIZES,true)) throw new ApiError('storage_size','Выберите размер контейнера.');
 
     $day=static fn(string $date): DateTimeImmutable=>new DateTimeImmutable($date,new DateTimeZone('UTC'));
-    $release=$day($released);
-    $depart=$day($departed);
-    $stages=[];
-    if ($closed<$released) $stages['before_clearance']=[$day($closed),$release];
-    $terminalStart=$closed===$released ? $release : $release->modify('+1 day');
-    if ($terminalStart<=$depart) $stages['after_clearance']=[$terminalStart,$depart];
+    $stages=workspace_terminal_storage_periods($closed,$released,$departed);
 
     sort($editionDates,SORT_STRING);
     $rowsByEdition=$segments=[];
@@ -73,8 +105,16 @@ function workspace_terminal_storage_calculate(
                 if ($available>$boundary) break;
                 $edition=$available;
             }
+            if ($edition===null) {
+                $message='Нет действующего прайса на '.$day($boundary)->format('d.m.Y').'.';
+                if ($editionDates) {
+                    $message.=' Первая редакция прайса действует с '.$day($editionDates[0])->format('d.m.Y').'.';
+                }
+                throw new ApiError('storage_tariff_date',$message);
+            }
             $rowsByEdition[$boundary]??=$rowsAt($boundary);
-            $tiers=workspace_terminal_storage_tiers($rowsByEdition[$boundary],$stage,$size,$boundary,$mode);
+            $tiers=workspace_terminal_storage_tiers($rowsByEdition[$boundary],$stage,$size,$boundary,$mode,
+                $stage==='after_clearance' ? $clientFreeDays : null);
             $end=isset($boundaries[$index+1]) ? $day($boundaries[$index+1])->modify('-1 day') : $last;
             $ordinal=(int)$first->diff($day($boundary))->days+1;
             $lastOrdinal=(int)$first->diff($end)->days+1;

@@ -33,7 +33,7 @@ $catalogFolders = [
         'fleet-vehicles' => null,
         'edo-counterparties' => null,
     ],
-    'Технические справочники' => ['edo-operators'=>null,'container-types'=>null],
+    'Технические справочники' => ['edo-operators'=>null,'container-types'=>null,'trip-customs-modes'=>null],
 ];
 $boundCatalogMenu = $documentColorMenu = [];
 $isGroupedCatalog = $clientCatalog;
@@ -121,7 +121,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <meta id="vitrine-row-manifest" name="vitrine-row-manifest" content="<?= $escape(json_encode($data['rowIds'] ?? [])) ?>">
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <meta id="vitrine-trip-date-groups" content="<?= $escape(wjson($data['tripDateGroups']??[])) ?>">
+  <meta id="vitrine-trip-date-groups" data-today="<?= $escape($data['tripDateToday']??'') ?>" content="<?= $escape(wjson($data['tripDateGroups']??[])) ?>">
   <?php endif; ?>
   <?php if (!empty($data['containerTypeRules'])): ?>
   <meta id="vitrine-container-type-rules" content="<?= $escape(wjson($data['containerTypeRules'])) ?>">
@@ -133,43 +133,49 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta name="workspace-table" content="<?= $escape($currentTable['slug']) ?>">
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
   <title><?= $escape($currentTable['title']) ?> — ЛК ДЛТК</title>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=avtovyvoz-centered-toolbar'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-terminal-totals'),ENT_QUOTES,'UTF-8') ?>">
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=avtovyvoz-toolbar')) ?>"></script>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=trip-transport-terminal-subtotals')) ?>"></script>
+  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=account-password-1')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=trip-views-grouping-2'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=trip-settings-all-columns'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!empty($data['containerTypeRules'])): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js')) ?>"></script>
   <?php endif; ?>
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-statuses.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-select.js'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-select.js?v=trip-assignment'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=quick-catalog-2'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=trip-today-1')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=trip-services-dates')) ?>"></script>
   <?php if ($isAvtovyvoz): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js?v=trip-storage-2'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js?v=trip-vehicle-icon'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <?php if (in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-copy-preview')) ?>"></script>
+  <?php endif; ?>
   <?php if (in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview')) ?>"></script>
+  <?php endif; ?>
+  <?php if (in_array(true,array_column($columns,'tripServicesCard'),true)): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=11')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=trip-today-1')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=planned-trip-entry')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-rows.js?v=trip-storage-2'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-rows.js?v=trip-transport-terminal-totals'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=4')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=password-cell-1')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=account-password-1')) ?>"></script>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-grid.js?v=trip-storage-1'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=terminal-totals-pair')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=planned-entry-storage-dates')) ?>"></script>
+  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-grid.js?v=fast-trip-date-entry'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
@@ -326,7 +332,6 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
           $selected=$tripView===$view;
           $query=$view==='' ? $tripViewQuery : $tripViewQuery+['tripView'=>$view];
           $settingsViewLabel=$label;
-          $settingsHref=$selected ? null : $viewUrl('/vitrine?'.http_build_query($query+['columnSettings'=>'1']));
         ?>
         <?php if ($view!==''): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
         <span class="vitrine-catalog-actions">
@@ -368,7 +373,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
     if ($canDeleteRows) require __DIR__.'/vitrine-directory-row-dialogs.php';
     require __DIR__.'/vitrine-clear-cell-dialog.php';
     require __DIR__.'/vitrine-hide-column-dialog.php';
-    if (in_array(true,array_column($columns,'tripDriverCard'),true)) require __DIR__.'/vitrine-trip-driver-dialog.php'; ?>
+    if (in_array(true,array_column($columns,'tripTransportCard'),true)) require __DIR__.'/vitrine-trip-transport-dialog.php';
+    if (in_array(true,array_column($columns,'tripDriverCard'),true)) require __DIR__.'/vitrine-trip-driver-dialog.php';
+    if (in_array(true,array_column($columns,'tripServicesCard'),true)) require __DIR__.'/vitrine-trip-services-dialog.php'; ?>
     <?php require __DIR__.'/vitrine-table.php'; ?>
     <?php if ($quickCatalogs): ?>
     <dialog class="vitrine-catalog-dialog vitrine-quick-catalog" data-vitrine-quick-catalog aria-label="Быстрое редактирование">

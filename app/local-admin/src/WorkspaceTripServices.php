@@ -1,0 +1,610 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
+
+const WORKSPACE_TRIP_SERVICES = [
+    'train'=>['BK','Контейнерный поезд','Обработка'],
+    'wagon'=>['BK','Повагонная отправка','Обработка'],
+    'manual-BK'=>['BK','Ранее внесённое ТО','Обработка'],
+    'inspection-10-50'=>['BJ','Осмотр и вытарка 10–50%','Таможенный досмотр'],
+    'inspection-50-80'=>['BJ','Осмотр и вытарка 50–80%','Таможенный досмотр'],
+    'inspection-100'=>['BJ','Осмотр и вытарка 100%','Таможенный досмотр'],
+    'manual-BJ'=>['BJ','Ранее внесённый досмотр','Таможенный досмотр'],
+    'crane'=>['BG','Крановые операции на терминале, крановые КФК','Дополнительные услуги'],
+    'representative'=>['CJ','Представитель на досмотре, КФК','Дополнительные услуги','представитель на досмотре'],
+    'kfk'=>['CK','КФК','Дополнительные услуги','кфк'],
+    'documents'=>['BH','Документальное сопровождение за 1 ДТ','Дополнительные услуги'],
+    'telegram'=>['CL','Комплексная обработка тары / оформление телеграммы','Дополнительные услуги','комплексная обработка тары'],
+    'move-crane'=>['CM','Крановая операция при перемещении в другой сток','Дополнительные услуги','крановая операция при перемещении'],
+    'parties'=>['BI','Несколько товарных партий в одном транспортном средстве','Дополнительные услуги'],
+    'slot'=>['CN','Отмена или перенос слота клиентом','Дополнительные услуги','отмена перенос слота'],
+];
+const WORKSPACE_TRIP_SERVICE_PRIMARY = ['BG'=>'crane','BH'=>'documents','BI'=>'parties','BJ'=>'manual-BJ','BK'=>'manual-BK'];
+const WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT = 99999999999999;
+const WORKSPACE_TRIP_SERVICE_INPUTS = ['E','I','AZ','BB'];
+
+function workspace_trip_services_enabled(array $table): bool {
+    if (!workspace_trip_storage_enabled($table)) return false;
+    $columns=array_column($table['columns'],null,'letter');
+    if (array_diff([...WORKSPACE_TRIP_SERVICE_FIELDS,'BL'],array_keys($columns))) return false;
+    foreach (WORKSPACE_TRIP_SERVICE_NEW_COLUMNS as $column) {
+        if (empty($columns[$column]['tripService'])) return false;
+    }
+    return true;
+}
+
+function workspace_trip_service_code(string $id): string {
+    return explode(':',$id,2)[0];
+}
+
+function workspace_trip_service_operation_columns(array $table): array {
+    if (!workspace_trip_services_enabled($table)) return [];
+    $existing=array_column($table['columns'],null,'letter');
+    $columns=[];
+    foreach (array_diff_key(WORKSPACE_TRIP_SERVICE_OPERATION_COLUMNS,$existing) as $letter=>$code) {
+        [$parent,$label]=WORKSPACE_TRIP_SERVICES[$code];
+        $columns[]=['letter'=>$letter,'label'=>$label,'tripService'=>true,
+            'tripServiceParent'=>$parent,'tripServiceOperation'=>$code];
+    }
+    return $columns;
+}
+
+function workspace_trip_service_operation_amounts(array $services,array $columns): array {
+    $byCode=array_column($columns,'letter','tripServiceOperation');
+    $totals=[];
+    foreach ($services as $id=>$entry) {
+        $column=$byCode[workspace_trip_service_code($id)]??null;
+        if ($column===null) continue;
+        $base=workspace_trip_amount_minor($entry['base']);
+        $amount=$base===null ? null : workspace_trip_service_minor($base,$entry['factor']);
+        if ($amount!==null) $totals[$column]=($totals[$column]??0)+$amount;
+    }
+    return array_map('workspace_trip_amount_label',$totals);
+}
+
+function workspace_trip_services_access(array $table,bool $archive=false): array {
+    if (!workspace_trip_services_enabled($table) || !workspace_can('field','BL','view',$table['id'])) return [];
+    $canEdit=!$archive && workspace_can('table',(string)$table['id'],'edit',$table['id']);
+    $access=[];
+    foreach ([...WORKSPACE_TRIP_SERVICE_FIELDS,...array_keys(WORKSPACE_TRIP_STORAGE_DATES)] as $column) {
+        if (workspace_can('field',$column,'view',$table['id'])) {
+            $access[$column]=$canEdit && workspace_can('field',$column,'edit',$table['id']);
+        }
+    }
+    if (array_diff_key(WORKSPACE_TRIP_STORAGE_DATES,$access)) {
+        foreach (array_intersect_key($access,WORKSPACE_TRIP_STORAGE_DATES) as $column=>$_) $access[$column]=false;
+    }
+    return $access;
+}
+
+/** Stored rates are snapshots. Changing a tariff edition cannot alter a saved charge. */
+function workspace_trip_services_legacy(array $values,array $variants): array {
+    $services=[];
+    foreach (WORKSPACE_TRIP_SERVICE_PRIMARY as $column=>$fallback) {
+        $value=workspace_string($values[$column]??'');
+        if (trim($value)==='') continue;
+        $code=$variants[$column]??$fallback;
+        if ((WORKSPACE_TRIP_SERVICES[$code][0]??null)!==$column) $code=$fallback;
+        $services[$code]=['base'=>$value,'factor'=>'1','from'=>null];
+    }
+    return $services;
+}
+
+function workspace_trip_service_minor(int $base,string $factor): ?int {
+    if (strlen($factor)>20 || !preg_match('/^([0-9]{1,12})(?:[.,]([0-9]{1,6}))?$/D',$factor,$match)) return null;
+    $whole=(int)$match[1];
+    $fraction=(int)($match[2]??0);
+    if ($whole===0 && $fraction===0) return null;
+    $absolute=abs($base);
+    if ($absolute>intdiv(WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT,max(1,$whole))) return null;
+    $scale=10**strlen($match[2]??'');
+    $sum=$absolute*$whole+intdiv($absolute,$scale)*$fraction
+        +intdiv(($absolute%$scale)*$fraction+intdiv($scale,2),$scale);
+    return $sum>WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT ? null : ($base<0 ? -$sum : $sum);
+}
+
+function workspace_trip_service_factor(string $factor): ?string {
+    if (!preg_match('/^([0-9]{1,12})(?:[.,]([0-9]{1,6}))?$/D',$factor,$parts)) return null;
+    $whole=(string)(int)$parts[1];
+    $fraction=rtrim($parts[2]??'','0');
+    return $whole.($fraction==='' ? '' : ','.$fraction);
+}
+
+/** Keep field-level marks next to the saved values that they describe. */
+function workspace_trip_service_record(array $current,array $previous,array $baseline): array {
+    $modified=[];
+    foreach ($baseline as $field=>$original) {
+        if (!empty($previous['modified'][$field]) || $current[$field]!==$original) $modified[$field]=true;
+    }
+    if ($modified) $current['modified']=$modified;
+    return $current;
+}
+
+function workspace_trip_services_amounts(array $services): array {
+    $buckets=[];
+    foreach ($services as $id=>$entry) {
+        if ($entry['base']==='' || workspace_trip_service_factor($entry['factor'])==='0') continue;
+        $column=WORKSPACE_TRIP_SERVICES[workspace_trip_service_code($id)][0];
+        $base=workspace_trip_amount_minor($entry['base']);
+        $buckets[$column][]=$base===null ? $entry['base'] : workspace_trip_service_minor($base,$entry['factor']);
+    }
+    $amounts=[];
+    foreach ($buckets as $column=>$items) {
+        // A preexisting unparsed amount can remain untouched until it is replaced in the dialog.
+        if (count($items)===1 && is_string($items[0])) {
+            $amounts[$column]=$items[0];
+            continue;
+        }
+        $sum=0;
+        foreach ($items as $amount) {
+            if (!is_int($amount)) {
+                throw new ApiError('invalid_terminal_services','Уточните прежнюю сумму перед добавлением услуги в тот же столбец.');
+            }
+            $sum+=$amount;
+        }
+        if (abs($sum)>WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT) {
+            throw new ApiError('invalid_terminal_services','Сумма услуг в столбце превышает допустимый размер.');
+        }
+        $amounts[$column]=workspace_trip_amount_label($sum);
+    }
+    return $amounts;
+}
+
+function workspace_trip_services_rates(array $row,array $table,array $access): array {
+    $link=vitrine_catalog_links($table)['E']??null;
+    if (($link['kind']??null)!=='terminals-main' || !workspace_can('catalog',(string)$link['id'],'view',$table['id'])) return [];
+    foreach (WORKSPACE_TRIP_SERVICE_INPUTS as $field) {
+        if (!workspace_can('field',$field,'view',$table['id'])) return [];
+    }
+    return workspace_trip_services_tariff_rates($row,$link['id'],$access);
+}
+
+function workspace_trip_services_tariff_rates(array $row,int $catalogId,array $access): array {
+    $date=workspace_trip_storage_date($row['values']['BB']??null);
+    if ($date===null) return ['message'=>'Укажите дату выпуска для подстановки ставок.'];
+    $context=workspace_trip_charge_context($row,$catalogId,$date);
+    if (isset($context['message'])) return $context;
+    ['rows'=>$rows,'size'=>$size,'mode'=>$mode]=$context;
+    $candidates=[];
+    foreach (WORKSPACE_TRIP_CHARGE_FIELDS as $column) {
+        if (!array_key_exists($column,$access)) continue;
+        foreach (workspace_trip_charge_options($rows,$column,$size,$mode)['prices'] as $price) {
+            $code=$price['option'] ?: WORKSPACE_TRIP_SERVICE_PRIMARY[$column];
+            $candidates[$code][]=$price;
+        }
+    }
+    foreach (WORKSPACE_TRIP_SERVICES as $code=>[$column,$label,$section]) {
+        $prefix=WORKSPACE_TRIP_SERVICES[$code][3]??null;
+        if ($prefix===null || !array_key_exists($column,$access)) continue;
+        $byMode=[];
+        foreach ($rows as $rate) {
+            $service=vitrine_catalog_key($rate['service']);
+            if ($rate['section']!=='Терминалы' ||
+                ($code==='kfk' ? $service!==$prefix : !str_starts_with($service,$prefix))) continue;
+            $byMode[$rate['mode']][]=$rate;
+        }
+        foreach ($byMode[$mode]??$byMode['Общий']??[] as $rate) {
+            $value=$rate['rates'][$size]??null;
+            if (!is_numeric($value) || $value<=0 || empty($rate['from'])) continue;
+            $minor=(int)round((float)$value*100);
+            $candidates[$code][wjson([$minor,$rate['from']])]=[
+                'minor'=>$minor,'amount'=>workspace_trip_amount_label($minor),'from'=>$rate['from'],
+            ];
+        }
+    }
+    $rates=[];
+    foreach ($candidates as $code=>$matches) {
+        if (count($matches)===1) $rates[$code]=reset($matches);
+    }
+    return ['rates'=>$rates,'message'=>$rates ? '' : 'В прайсе нет ставок на дату выпуска для этих услуг.'];
+}
+
+function workspace_trip_services_repriced(array $services,array $rates): array {
+    foreach ($services as $id=>&$entry) {
+        $code=workspace_trip_service_code($id);
+        if (str_starts_with($code,'manual-') || !empty($entry['modified']['base'])
+            || (empty($entry['from']) && $entry['base']!=='')
+            || workspace_trip_service_factor($entry['factor'])==='0') continue;
+        $entry['base']=$rates[$code]['amount']??'';
+        $entry['from']=$rates[$code]['from']??null;
+    }
+    unset($entry);
+    return $services;
+}
+
+function workspace_trip_services_change_mode(
+    array $table,array $record,array &$values,array $user,string $before,string $action,string $request,string $operation
+): void {
+    $current=workspace_trip_tariff_mode(workspace_string($values['AZ']??''));
+    $services=$values['tripServices']??[];
+    if (!$services || $current==='' || $current===workspace_trip_tariff_mode($before)
+        || !workspace_trip_services_enabled($table)) return;
+
+    $link=vitrine_catalog_links($table)['E']??null;
+    if (($link['kind']??null)!=='terminals-main') return;
+    $entry=wquery("SELECT e.id,e.catalog_id FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+        WHERE rr.record_id=? AND rr.field_key='E'",[$record['id']])->fetch();
+    $references=$entry ? ['E'=>['id'=>(int)$entry['id'],'catalogId'=>(int)$entry['catalog_id']]] : [];
+    $quote=workspace_trip_services_tariff_rates(['values'=>$values,'references'=>$references],$link['id'],
+        array_fill_keys(WORKSPACE_TRIP_SERVICE_FIELDS,true));
+    if (!isset($quote['rates'])) return;
+    $updated=workspace_trip_services_repriced($services,$quote['rates']);
+    if ($updated===$services) return;
+
+    $beforeAmounts=workspace_trip_services_amounts($services);
+    $afterAmounts=workspace_trip_services_amounts($updated);
+    foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
+        $previous=$beforeAmounts[$column]??'';
+        $amount=$afterAmounts[$column]??'';
+        if ($amount!==$previous) {
+            vitrine_update_catalog_value($table,$record,$values,$column,$amount,$previous,$user,$action,$request,$operation,false,null,false);
+        }
+    }
+    $values['tripServices']=$updated;
+    workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],
+        'column'=>'BL','label'=>'Ставки услуг при смене ГТД/ВТТ','category'=>'terminal-services','before'=>$services,'after'=>$updated,
+        'requestId'=>$request,'operationId'=>$operation]);
+}
+
+function workspace_trip_services_state(array $row): array {
+    return $row['tripServices']??workspace_trip_services_legacy($row['values'],$row['tripChargeOptions']??[]);
+}
+
+function workspace_trip_services_version(array $row,array $services): string {
+    $fields=array_fill_keys(['B',...WORKSPACE_TRIP_SERVICE_INPUTS,...WORKSPACE_TRIP_SERVICE_FIELDS],true)
+        +WORKSPACE_TRIP_STORAGE_DATES;
+    return hash('sha256',wjson([$row['baseHash'],$services,$row['tripStorageOverrides']??[],
+        array_intersect_key($row['values'],$fields),array_intersect_key($row['edits'],$fields)]));
+}
+
+function workspace_trip_services_row(int $number,bool $archive): array {
+    $data=vitrine_data([$number],$archive);
+    $row=$data['rows'][0]??null;
+    if ($row===null || $row['rowIndex']!==$number) throw new ApiError('not_found','Рейс не найден.',404);
+    $access=workspace_trip_services_access($data['table'],$archive);
+    if (!$access) throw new ApiError('forbidden','Терминальные услуги недоступны.',403);
+    return [$data['table'],$row,$access,$data['columns']];
+}
+
+function workspace_trip_services_date_changes(mixed $input,array $values,array $access): array {
+    if (!is_array($input)) throw new ApiError('invalid_storage_dates','Проверьте даты хранения.');
+    if ($input && array_diff_key(WORKSPACE_TRIP_STORAGE_DATES,$access)) {
+        throw new ApiError('forbidden','Для изменения нужна возможность просмотра всех трёх дат хранения.',403);
+    }
+    $changes=[];
+    foreach ($input as $field=>$value) {
+        if (!isset(WORKSPACE_TRIP_STORAGE_DATES[$field]) || !is_string($value)) {
+            throw new ApiError('invalid_storage_dates','Проверьте даты хранения.');
+        }
+        if (empty($access[$field])) throw new ApiError('forbidden','Дата доступна только для просмотра.',403);
+        $date=vitrine_compact_input($value,'date');
+        if ($date===null) throw new ApiError('invalid_storage_dates','Введите действительную дату в формате ДДММГГ.');
+        if ($date!==workspace_string($values[$field]??'')) $changes[$field]=$date;
+    }
+    $proposed=array_replace($values,$changes);
+    foreach ([
+        ['BA','BB','Дата закрытия должна быть не позже даты выпуска.'],
+        ['BB','BD','Дата убытия должна быть не раньше даты выпуска.'],
+        ['BA','BD','Дата убытия должна быть не раньше даты закрытия.'],
+    ] as [$first,$second,$message]) {
+        if (!isset($changes[$first]) && !isset($changes[$second])) continue;
+        $start=workspace_trip_storage_date($proposed[$first]??null);
+        $end=workspace_trip_storage_date($proposed[$second]??null);
+        if ($start!==null && $end!==null && $start>$end) throw new ApiError('invalid_storage_dates',$message);
+    }
+    return $changes;
+}
+
+function workspace_trip_services_days(array $row,array $access,array $visible): array {
+    $days=[];
+    $canSeeBefore=isset($visible['BC']) && isset($access['BA'],$access['BB']);
+    $canSeeAfter=isset($visible['BE']) && isset($access['BA'],$access['BB'],$access['BD']);
+    if ($canSeeBefore) $days['BC']='';
+    if ($canSeeAfter) $days['BE']='';
+    if (!$days) return [];
+    $closed=workspace_trip_storage_date($row['values']['BA']??null);
+    $released=workspace_trip_storage_date($row['values']['BB']??null);
+    if ($closed===null || $released===null || $closed>$released) return $days;
+    $departed=$canSeeAfter ? workspace_trip_storage_date($row['values']['BD']??null) : null;
+    if ($departed!==null && $departed<$released) $departed=null;
+    $periods=workspace_terminal_storage_periods($closed,$released,$departed);
+    foreach (['BC'=>'before_clearance','BE'=>'after_clearance'] as $field=>$stage) {
+        if (!isset($days[$field]) || ($field==='BE' && $departed===null)) continue;
+        $days[$field]=isset($periods[$stage]) ? (string)($periods[$stage][0]->diff($periods[$stage][1])->days+1) : '0';
+    }
+    return $days;
+}
+
+function workspace_trip_storage_client_catalog(int $tableId): ?int {
+    $id=vitrine_catalog_links(['id'=>$tableId,'slug'=>'vyvoz'])['B']['id']??null;
+    return $id!==null && workspace_can('field','B','view',$tableId) && workspace_can('catalog',(string)$id,'view',$tableId) ? $id : null;
+}
+
+function workspace_trip_storage_client_free_days(array $profile): ?int {
+    $value=filter_var($profile[WORKSPACE_CLIENT_TERMINAL_FREE_DAYS]??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    return $value===false ? null : $value;
+}
+
+function workspace_trip_services_client_amount(array $values,?array $storage,array $overrides): string {
+    if ($storage===null) return '—';
+    [$total]=workspace_trip_storage_adjusted_total($storage,$overrides,'client');
+    foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
+        $value=trim($values[$column]??'');
+        if ($value==='') continue;
+        $amount=workspace_trip_amount_minor($value);
+        if ($amount===null) return '—';
+        $total+=$amount;
+    }
+    return workspace_trip_amount_label($total);
+}
+
+function workspace_trip_services_storage_quote(array $row,array $table,array $columns,bool $archive=false): array {
+    $links=vitrine_catalog_links($table);
+    $catalog=workspace_trip_storage_catalog($table,$columns,$links);
+    $visible=array_column($columns,null,'letter');
+    if ($catalog===null || array_diff([...WORKSPACE_TRIP_STORAGE_INPUTS,...WORKSPACE_TRIP_STORAGE_FIELDS],array_keys($visible))) return [];
+    $clientCatalog=workspace_trip_storage_client_catalog($table['id']);
+    $clientVisible=$clientCatalog!==null;
+    $edit=!$archive && workspace_can('table',(string)$table['id'],'edit',$table['id'])
+        && workspace_can('field','BF','edit',$table['id']);
+    $visibleOverrides=$row['tripStorageOverrides']??[];
+    if (!$clientVisible) unset($visibleOverrides['client:BC'],$visibleOverrides['client:BE']);
+    $clientFreeDays=null;
+    $clientMessage='';
+    if ($clientVisible) {
+        $reference=$row['references']['B']??[];
+        $client=($reference['catalogId']??null)===$clientCatalog ? (int)$reference['id']
+            : (int)(vitrine_find_catalog_entry($clientCatalog,workspace_string($row['values']['B']??''),true)['id']??0);
+        if ($client) {
+            $profile=workspace_client_catalog_metadata('client_requisites_'.$client);
+            $clientFreeDays=workspace_trip_storage_client_free_days($profile);
+            if ($clientFreeDays===null) $clientMessage='Укажите бесплатные дни на терминале в справочнике клиентов.';
+        } else {
+            $clientMessage='Выберите клиента из справочника.';
+        }
+    }
+    $storage=workspace_trip_storage_result($row['values'],$row['references'],$catalog,true,true,$clientFreeDays);
+    return [
+        'terminal'=>$storage['breakdown']??null,
+        'clientVisible'=>$clientVisible,
+        'client'=>$storage['clientBreakdown']??null,
+        'editable'=>['terminal'=>$edit,'client'=>$edit && $clientVisible],
+        'overrides'=>(object)$visibleOverrides,
+        'showTotals'=>!array_diff(WORKSPACE_TRIP_SERVICE_FIELDS,array_keys($visible)),
+        'message'=>isset($storage['breakdown']) ? '' : $storage['label'],
+        'clientMessage'=>$storage['clientMessage']??$clientMessage,
+    ];
+}
+
+function workspace_trip_storage_override_changes(mixed $input,array $before,array $quote): array {
+    $message='Укажите целое количество дней и положительную ставку за день хранения.';
+    if (!is_array($input) || count($input)>4) throw new ApiError('invalid_storage_charge',$message);
+    $after=$before;
+    foreach ($input as $key=>$entries) {
+        $parts=explode(':',(string)$key);
+        if (count($parts)!==2 || !isset(WORKSPACE_TRIP_STORAGE_PERIODS[$parts[1]])) {
+            throw new ApiError('invalid_storage_charge',$message);
+        }
+        $scope=$parts[0];
+        if (empty($quote['editable'][$scope])) throw new ApiError('forbidden','Хранение доступно только для просмотра.',403);
+        if ($entries===null) {
+            unset($after[$key]);
+            continue;
+        }
+        if (!isset($quote[$scope])) throw new ApiError('invalid_storage_charge','Сначала заполните данные для расчёта хранения.');
+        if (!is_array($entries) || !$entries || !array_is_list($entries) || count($entries)>100) {
+            throw new ApiError('invalid_storage_charge',$message);
+        }
+        $lines=[];
+        $total=0;
+        $verifiedRates=[];
+        $automatic=[];
+        foreach ($before[$key]??[] as $entry) {
+            if (!empty($entry['from'])) $verifiedRates[$entry['from']][$entry['rate']]=true;
+        }
+        foreach ($quote[$scope]['segments'] as $segment) {
+            if ($segment['stage']===WORKSPACE_TRIP_STORAGE_PERIODS[$parts[1]] && $segment['rate']>0) {
+                $edition=$segment['edition'];
+                $rate=(int)$segment['rate'];
+                $verifiedRates[$edition][$rate]=true;
+                $group=$edition.' '.$rate;
+                $automatic[$group]=['days'=>($automatic[$group]['days']??0)+$segment['days'],'rate'=>$rate];
+            }
+        }
+        $automatic=array_values($automatic);
+        foreach ($entries as $index=>$entry) {
+            if (!is_array($entry)) throw new ApiError('invalid_storage_charge',$message);
+            $days=$entry['days']??null;
+            $base=$entry['base']??null;
+            $rate=is_string($base) && trim($base)!=='' ? workspace_trip_amount_minor($base) : null;
+            if (!is_int($days) || $days<0 || $days>WORKSPACE_TRIP_STORAGE_MAX_DAYS || !is_string($base)
+                || ($rate===null && trim($base)!=='') || ($rate??0)<0
+                || ($days>0 && ($rate??0)<=0)
+                || ($rate??0)>intdiv(WORKSPACE_TRIP_STORAGE_OVERRIDE_LIMIT-$total,max(1,$days))) {
+                throw new ApiError('invalid_storage_charge',$message);
+            }
+            $from=$entry['from']??null;
+            $from=is_string($from) && isset($verifiedRates[$from][$rate]) ? $from : null;
+            $prior=$before[$key][$index]??[];
+            $baseline=$prior ?: ($automatic[$index]??['days'=>0,'rate'=>null]);
+            $lines[]=workspace_trip_service_record(['days'=>$days,'rate'=>$rate,'from'=>$from],$prior,
+                ['days'=>$baseline['days'],'rate'=>$baseline['rate']]);
+            $total+=$days*($rate??0);
+        }
+        if (!isset($before[$key]) && !array_column($lines,'modified')) continue;
+        $after[$key]=$lines;
+    }
+    ksort($after);
+    return $after;
+}
+
+function workspace_trip_services_preview(array $body): array {
+    $number=$body['row']??null;
+    if (!is_int($number) || $number<1) throw new ApiError('not_found','Рейс не найден.',404);
+    [$table,$row,$access,$columns]=workspace_trip_services_row($number,false);
+    $changes=workspace_trip_services_date_changes($body['dates']??[], $row['values'],$access);
+    $row['values']=array_replace($row['values'],$changes);
+    $days=workspace_trip_services_days($row,$access,array_column($columns,null,'letter'));
+    return ['days'=>(object)$days,'storage'=>(object)workspace_trip_services_storage_quote($row,$table,$columns),
+        'rates'=>(object)(workspace_trip_services_rates($row,$table,$access)['rates']??[])];
+}
+
+function workspace_trip_services_date_fields(array $row,array $access): array {
+    $dates=[];
+    foreach (array_intersect_key($access,WORKSPACE_TRIP_STORAGE_DATES) as $field=>$editable) {
+        $revision=$row['tripServiceDateEdits'][$field]??null;
+        $dates[$field]=['value'=>workspace_string($row['values'][$field]??''),'editable'=>$editable,
+            'modified'=>$revision!==null && $revision===($row['edits'][$field]['revision']??null)];
+    }
+    return $dates;
+}
+
+function workspace_trip_services_read(int $number,bool $archive): array {
+    [$table,$row,$access,$columns]=workspace_trip_services_row($number,$archive);
+    $services=workspace_trip_services_state($row);
+    $quotes=workspace_trip_services_rates($row,$table,$access);
+    $items=[];
+    foreach (WORKSPACE_TRIP_SERVICES as $code=>[$column,$label,$section]) {
+        if (!array_key_exists($column,$access)) continue;
+        $saved=array_filter($services,static fn(string $id): bool=>workspace_trip_service_code($id)===$code,ARRAY_FILTER_USE_KEY);
+        if (!$saved && str_starts_with($code,'manual-')) continue;
+        $items[]=['code'=>$code,'label'=>$label,'section'=>$section,'editable'=>$access[$column],
+            'rate'=>$quotes['rates'][$code]??null,'saved'=>(object)$saved];
+    }
+    $trip=[];
+    foreach (['container'=>'H','terminal'=>'E'] as $key=>$field) {
+        if (workspace_can('field',$field,'view',$table['id'])) {
+            $trip[$key]=trim(workspace_string($row['values'][$field]??''));
+        }
+    }
+    $dates=workspace_trip_services_date_fields($row,$access);
+    $storage=workspace_trip_services_storage_quote($row,$table,$columns,$archive);
+    return ['items'=>$items,'trip'=>(object)$trip,'dates'=>(object)$dates,
+        'days'=>(object)workspace_trip_services_days($row,$access,array_column($columns,null,'letter')),
+        'storage'=>(object)$storage,'version'=>workspace_trip_services_version($row,$services),
+        'editable'=>in_array(true,$access,true) || in_array(true,$storage['editable']??[],true)];
+}
+
+function workspace_trip_services_save(array $body): array {
+    $number=$body['row']??null;
+    $request=$body['requestId']??null;
+    $version=$body['version']??null;
+    $submitted=$body['items']??null;
+    $submittedDates=$body['dates']??[];
+    $storageEdits=$body['storageEdits']??[];
+    if (!is_int($number) || $number<1 || !is_string($request) || !preg_match('/^[a-z0-9-]{8,48}$/Di',$request)
+        || !is_string($version) || !preg_match('/^[0-9a-f]{64}$/D',$version)
+        || !is_array($submitted) || count($submitted)>100) {
+        throw new ApiError('invalid_terminal_services','Проверьте данные терминальных услуг.');
+    }
+    $user=workspace_current_user();
+    $tableId=workspace_table()['id'];
+    return workspace_transaction(static function() use ($number,$request,$version,$submitted,$submittedDates,$storageEdits,$user,$tableId): array {
+        $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$tableId,$number])->fetch();
+        if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
+        [$table,$row,$access,$columns]=workspace_trip_services_row($number,false);
+        if (!in_array(true,$access,true) && !$storageEdits) throw new ApiError('forbidden','Терминальные услуги доступны только для просмотра.',403);
+        $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user['id'],$request])->fetchColumn();
+        if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
+        $before=workspace_trip_services_state($row);
+        if (!hash_equals(workspace_trip_services_version($row,$before),$version)) {
+            throw new ApiError('revision_conflict','Рейс изменился. Откройте окно заново, чтобы сохранить услуги по актуальным данным.',409);
+        }
+
+        $services=$before;
+        foreach (array_keys($services) as $id) {
+            $column=WORKSPACE_TRIP_SERVICES[workspace_trip_service_code($id)][0];
+            if ($access[$column]??false) unset($services[$id]);
+        }
+        $dates=workspace_trip_services_date_changes($submittedDates,$row['values'],$access);
+        $quotedRow=$row;
+        $quotedRow['values']=array_replace($row['values'],$dates);
+        $beforeStorage=$row['tripStorageOverrides']??[];
+        $storage=$storageEdits===[] ? $beforeStorage : workspace_trip_storage_override_changes($storageEdits,$beforeStorage,
+            workspace_trip_services_storage_quote($quotedRow,$table,$columns));
+        $rates=workspace_trip_services_rates($quotedRow,$table,$access)['rates']??[];
+        foreach ($submitted as $id=>$item) {
+            if (!is_string($id) || !preg_match('/^[a-zA-Z0-9-]+(?::[1-9][0-9]{0,2})?$/D',$id) || !is_array($item)) {
+                throw new ApiError('invalid_terminal_service','Проверьте список терминальных услуг.');
+            }
+            $code=workspace_trip_service_code($id);
+            $definition=WORKSPACE_TRIP_SERVICES[$code]??null;
+            $base=$item['base']??null;
+            $factor=$item['factor']??null;
+            if ($definition===null || empty($access[$definition[0]]) || !is_string($base) || !is_string($factor)
+                || (str_starts_with($code,'manual-') && !isset($before[$id]))) {
+                throw new ApiError('invalid_terminal_service','Проверьте список терминальных услуг.');
+            }
+            $prior=$before[$id]??[];
+            $base=trim($base);
+            $priorBase=isset($prior['base']) ? trim($prior['base']) : null;
+            $factor=workspace_trip_service_factor($factor);
+            $baseMinor=workspace_trip_amount_minor($base);
+            if ($baseMinor===null && $base!=='' &&
+                !($base===$priorBase && in_array($factor,['0','1'],true))) {
+                throw new ApiError('invalid_terminal_service','Укажите ставку для услуги «'.$definition[1].'».');
+            }
+            if ($factor===null || ($baseMinor!==null && $factor!=='0' && workspace_trip_service_minor($baseMinor,$factor)===null)) {
+                throw new ApiError('invalid_terminal_service','Проверьте коэффициент и сумму услуги «'.$definition[1].'».');
+            }
+            $normalized=$baseMinor===null ? $base : workspace_trip_amount_label($baseMinor);
+            $baselineBase=$priorBase??($rates[$code]['amount']??'');
+            $baselineMinor=workspace_trip_amount_minor($baselineBase);
+            if ($baselineMinor!==null) $baselineBase=workspace_trip_amount_label($baselineMinor);
+            $baselineFactor=workspace_trip_service_factor($prior['factor']??'0');
+            if (!$prior && $factor==='0' && $normalized===$baselineBase) continue;
+            if ($prior && $normalized===$baselineBase && $factor===$baselineFactor) {
+                $services[$id]=$prior;
+                continue;
+            }
+            $from=$prior && $normalized===$baselineBase ? $prior['from']
+                : (($rates[$code]['minor']??null)===$baseMinor ? ($rates[$code]['from']??null) : null);
+            $services[$id]=workspace_trip_service_record(['base'=>$normalized,'factor'=>$factor,'from'=>$from],$prior,
+                ['base'=>$baselineBase,'factor'=>$baselineFactor]);
+        }
+        ksort($services);
+        ksort($before);
+        $result=['cells'=>[]];
+        $amounts=workspace_trip_services_amounts($services);
+        if ($services!==$before || $dates || $storage!==$beforeStorage) {
+            $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+            $operation=bin2hex(random_bytes(12));
+            $writes=$dates;
+            if ($storage!==$beforeStorage) {
+                if ($storage) $values['tripStorageOverrides']=$storage;
+                else unset($values['tripStorageOverrides']);
+                foreach (['terminal','client'] as $scope) {
+                    $keys=array_fill_keys([$scope.':BC',$scope.':BE'],true);
+                    $prior=array_intersect_key($beforeStorage,$keys);
+                    $updated=array_intersect_key($storage,$keys);
+                    if ($prior===$updated) continue;
+                    workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
+                        'column'=>'BF','label'=>$scope==='terminal' ? 'Хранение — терминалу' : 'Хранение — клиенту',
+                        'category'=>'terminal-storage-'.$scope,'before'=>$prior,'after'=>$updated,
+                        'requestId'=>$request,'operationId'=>$operation]);
+                }
+            }
+            if ($services!==$before) {
+                $values['tripServices']=$services;
+                foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
+                    if (!empty($access[$column])) $writes[$column]=$amounts[$column]??'';
+                }
+                workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
+                    'column'=>'BL','label'=>'Услуги терминала','category'=>'terminal-services',
+                    'before'=>$before,'after'=>$services,'requestId'=>$request,'operationId'=>$operation]);
+            }
+            foreach ($writes as $column=>$value) {
+                $patch=vitrine_update_catalog_value($table,$record,$values,$column,$value,
+                    $row['values'][$column]??'',$user,'edit',$request,$operation,false,null,false);
+                if ($patch===null) continue;
+                if (isset($dates[$column])) $values['tripServiceDateEdits'][$column]=$patch['revision'];
+                $result['cells'][]=$patch;
+            }
+            wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
+            workspace_event('trip.services.changed',['tableSlug'=>$table['slug'],'row'=>$number]);
+        }
+        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$request,wjson($result)]);
+        return $result;
+    });
+}

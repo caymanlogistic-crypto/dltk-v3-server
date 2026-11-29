@@ -56,6 +56,8 @@
   const isDropoffCell = cell => Boolean(window.VitrineDropoff?.supports(cell));
   function hasDraft(editor) {
     return editor.field.value !== editor.initialValue
+      || editor.tripChargeOption!==editor.initialTripChargeOption
+      || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
       || editor.fleetDriver?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
@@ -65,7 +67,7 @@
     window.PlanexNotifications.show({ tone, message:text });
   }
   function notifyDerivedCell(cell) {
-    if (!catalog && ['Тарифы терминалов','Расчёт рейса'].includes(cell.dataset.derivedSource)) {
+    if (!catalog && ['Тарифы терминалов','Расчёт рейса','Услуги терминала'].includes(cell.dataset.derivedSource)) {
       report(cell.dataset.emptyLabel,'info');
       return;
     }
@@ -141,7 +143,8 @@
     return {cell, value:cell.dataset.formula??cell.textContent, edited:cell.classList.contains('local-edited'), beforeRevision:Number(cell.dataset.revision), beforeHash:cell.dataset.base};
   }
   function rememberPaste(before, result) {
-    pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash});
+    pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash,
+      tripChargeOption:result.previousTripChargeOption});
   }
   function updatePreviousUndo(state) {
     for (let index=pasteUndo.length-1;index>=0;index--) {
@@ -176,7 +179,8 @@
     }
     undoing = true; pendingCells.add(cell); cell.setAttribute('aria-busy','true');
     try {
-      const result = await writeCell(cell,entry.value,!entry.edited,null,'undo');
+      const result = await writeCell(cell,entry.value,!entry.edited,null,'undo',undefined,undefined,undefined,undefined,
+        {tripChargeOption:entry.edited && entry.value!=='' ? entry.tripChargeOption : undefined});
       applyResult(cell,result); pasteUndo.pop();
       updatePreviousUndo({row:Number(cell.dataset.row),column:cell.dataset.column,
         beforeRevision:entry.beforeRevision,beforeHash:entry.beforeHash,revision:result.revision,baseHash:result.baseHash});
@@ -204,13 +208,27 @@
     const integerDigits = integerMask?.read(result.value);
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
       : integerDigits ? integerMask.format(integerDigits) : result.value;
-    const vehicleValue = cell.querySelector('[data-trip-vehicle-value]');
+    const tripValue = cell.querySelector('[data-trip-vehicle-value]');
     if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
-    } else (vehicleValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
-    if (vehicleValue) cell.querySelector('[data-trip-driver-button]').hidden = !displayValue.trim();
+    } else (tripValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
+    const driverCard=cell.querySelector('[data-trip-driver-button]');
+    if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
+    if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
+    if (cell.dataset.column==='S' && typeof result.expenseCarrierSelected==='boolean') {
+      const expense=cell.parentElement.querySelector('[data-expense-carrier-message]');
+      if (expense) {
+        if (result.expenseCarrierSelected) {
+          expense.removeAttribute('aria-readonly');
+          delete expense.dataset.readonlyCell;
+        } else {
+          expense.setAttribute('aria-readonly','true');
+          expense.dataset.readonlyCell=expense.dataset.expenseCarrierMessage;
+        }
+      }
+    }
     cell.dataset.original = result.original ?? '';
     cell.dataset.revision = String(result.revision);
     if (result.unloadChoices) {
@@ -220,8 +238,9 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const changed=sibling.textContent!==value;
-      sibling.textContent=value;
+      const output=sibling.querySelector('[data-trip-services-value]')||sibling;
+      const changed=output.textContent!==value;
+      output.textContent=value;
       if (sibling.dataset.derivedSource) {
         updateDerivedLabel(sibling,value);
         if (changed) flash(sibling);
@@ -281,18 +300,16 @@
     cell.classList.toggle('conflict', Boolean(result.conflict));
     window.VitrineDisplay?.paintCell(cell);
     if (['I','J'].includes(cell.dataset.column)) window.VitrineContainerRules?.paintRow(cell.parentElement);
-    if (cell.dataset.column==='P') window.VitrineRows?.updateVehicleDriver(cell.parentElement);
     if (cell.dataset.derivedSource) {
       updateDerivedLabel(cell,result.value);
       return;
     }
-    if (cell.dataset.column==='O') window.VitrineRows?.updateVehicleDriver(cell.parentElement);
   }
   function fleetBirthRevision(cell) {
     return Number(cell.parentElement.querySelector('td[data-column="J"]')?.dataset.revision || 0);
   }
   const tripDraftRequests=new WeakMap();
-  async function writeCell(cell, value, reset = false, paste = null, editAction = null, orderStatus = undefined, dropoffDetails = undefined, fleetGroup = undefined, birthRevision = undefined, fieldColorEdit = undefined) {
+  async function writeCell(cell, value, reset = false, paste = null, editAction = null, orderStatus = undefined, dropoffDetails = undefined, fleetGroup = undefined, birthRevision = undefined, editFields = undefined) {
     const draft=cell.closest('[data-trip-draft]');
     if (!draft && cell.closest('[data-draft-slot]')) return window.VitrineDirectoryDrafts.write(cell,value,fleetGroup);
     if (!fleetGroup && fleetGroups.length && cell.dataset.column==='P') {
@@ -302,21 +319,29 @@
     const payload={row:Number(cell.dataset.row),column:cell.dataset.column,value,
       revision:Number(cell.dataset.revision || 0),baseHash:cell.dataset.base,reset,editAction:editAction||(reset?'reset':paste?'paste':'edit'),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
-      ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...fieldColorEdit};
+      ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...editFields};
     const signature=draft ? JSON.stringify(payload) : null;
     const previous=tripDraftRequests.get(cell);
     const requestId=previous?.signature===signature ? previous.requestId : crypto.randomUUID();
     if(draft)tripDraftRequests.set(cell,{signature,requestId});
-    const response = await fetch(window.VitrineGridScope.url('/api/vitrine/cell'), {
+    const save = fetch(window.VitrineGridScope.url('/api/vitrine/cell'), {
       method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body:JSON.stringify({...payload,requestId})
+    }).then(async response => {
+      const result = await response.json();
+      if (!response.ok || result.error) {
+        throw Object.assign(new Error(result.error?.message || 'Не удалось сохранить ячейку.'),{code:result.error?.code});
+      }
+      if (typeof result.value !== 'string' || !Number.isInteger(result.revision) || typeof result.baseHash !== 'string') throw new Error('Неполный ответ сервера. Обновите страницу.');
+      return result;
     });
-    const result = await response.json();
-    if (!response.ok || result.error) {
-      throw Object.assign(new Error(result.error?.message || 'Не удалось сохранить ячейку.'),{code:result.error?.code});
+    if (isTripGrid && (draft || cell.dataset.column==='F')) {
+      window.VitrineRows?.trackRowWrite(requestId,save.then(
+        result=>Boolean(result.createdRow || (cell.dataset.column==='F' && !result.fieldColorOnly)),()=>false
+      ));
     }
-    if (typeof result.value !== 'string' || !Number.isInteger(result.revision) || typeof result.baseHash !== 'string') throw new Error('Неполный ответ сервера. Обновите страницу.');
+    const result = await save;
     if(draft)tripDraftRequests.delete(cell);
     applySavedEffects(cell,result,editAction,true);
     return result;
@@ -386,11 +411,20 @@
     });
     position(); field.focus(); field.setSelectionRange(field.value.length,field.value.length);
   }
-  async function save(reset = false) {
+  async function save(reset = false, clear = false) {
     if (!active || active.saving) return;
     const editor = active;
+    const multiplier=editor.tariff?.multiplier;
+    if (!reset && !clear && editor.tariff?.checkbox.checked && !multiplier.validity.valid) {
+      editor.error.textContent=multiplier.validationMessage;
+      editor.error.hidden=false;
+      multiplier.setAttribute('aria-invalid','true');
+      multiplier.focus();
+      fitEditor();
+      return;
+    }
     if (editor.cell.dataset.kind === 'password' && editor.field.value === '') { close(); return; }
-    if (!reset && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') && !hasDraft(editor)) {
+    if (!reset && !clear && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') && !hasDraft(editor)) {
       close();
       return;
     }
@@ -400,7 +434,7 @@
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
       editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.paste;
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
-    const value = colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
+    const value = clear ? '' : colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.dropoff && !colorOnly && !value) {
       report('Выберите точку сдачи из списка.','info');
@@ -415,10 +449,18 @@
       editor.field.focus();
       return;
     }
+    if (!reset && editor.clientFreeDays && value.trim()!=='' && !/^[0-9]+$/.test(value.trim())) {
+      report('Введите целое неотрицательное число бесплатных дней.','danger');
+      editor.field.focus();
+      return;
+    }
     editor.saving = true;
     editor.error.hidden = true;
     editor.buttons.forEach(button => { button.disabled = true; });
     editor.field.disabled = true;
+    if (editor.tripChargeControl) editor.tripChargeControl.disabled=true;
+    const tariffControls=[editor.tariff?.checkbox,multiplier].filter(control=>control && !control.disabled);
+    tariffControls.forEach(control=>control.disabled=true);
     if (editor.orderField) editor.orderField.disabled = true;
     if (editor.requestField) editor.requestField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
@@ -428,9 +470,10 @@
     const cell = editor.cell;
     const before = snapshot(cell);
     try {
-      const result = await writeCell(cell, value, reset, reset ? null : editor.paste,null,
+      const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
-        colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,fieldColorEdit);
+        colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
+        {...fieldColorEdit,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
       if(result.createdRow){
         editor.saving=false;
         close(false);
@@ -438,18 +481,20 @@
         return;
       }
       applyResult(cell,result);
-      if (!reset && editor.paste && !result.draft) rememberPaste(before,result);
+      if (!reset && !clear && editor.paste && !result.draft) rememberPaste(before,result);
       editor.saving = false;
       close();
       if (result.draftSaved) {
         await window.VitrineDirectoryDrafts.finish(cell);
         return;
       }
-      if (!result.draft) flash(cell);
+      if (!result.draft) flash(cell,false,clear);
     } catch (error) {
       editor.saving = false;
       editor.buttons.forEach(button => { button.disabled = false; });
       editor.field.disabled = false;
+      if (editor.tripChargeControl) editor.tripChargeControl.disabled=false;
+      tariffControls.forEach(control=>control.disabled=false);
       if (editor.orderField) editor.orderField.disabled = false;
       if (editor.requestField) editor.requestField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
@@ -503,7 +548,128 @@
       dirty:() => fields.some((input,index) => input.value !== initial[index]),
       values:() => Object.fromEntries(peers.map((peer,index) => [peer.dataset.column,fields[index].value]))};
   }
+  const tripChargeWholeRubles=new Intl.NumberFormat('ru-RU');
+  function multiplyTripCharge(rate, coefficient) {
+    const match=coefficient.trim().match(/^([0-9]+)(?:[.,]([0-9]+))?$/);
+    if (!match) return null;
+    const [,whole,fraction='']=match;
+    const factor=BigInt(whole+fraction);
+    if (factor===0n) return null;
+    const scale=10n**BigInt(fraction.length);
+    const minor=(BigInt(rate.minor)*factor+scale/2n)/scale;
+    if (minor===0n || minor>=100000000000000n) return null;
+    const cents=minor%100n;
+    return tripChargeWholeRubles.format(minor/100n).replace(/\u00a0/g,' ')
+      +(cents ? ','+String(cents).padStart(2,'0') : '');
+  }
+  async function fillTripCharge(editor, tariff, allowSuggestion) {
+    const {cell,field} = editor;
+    const {multiplierGroup,checkbox,caption,multiplier} = tariff;
+    const endpoint = window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(cell.dataset.row)],rowFilters:true});
+    const params = new URL(endpoint,location.href);
+    params.searchParams.set('tripCharge',cell.dataset.column);
+    try {
+      const response = await fetch(params,{credentials:'same-origin'});
+      if (!response.ok) throw new Error();
+      const {prices,message,selected,variants} = await response.json();
+      if (active!==editor || editor.saving) return;
+
+      let rate=null, manualValue=field.value;
+      const canPrefill=allowSuggestion && !editor.initialValue && !hasDraft(editor);
+      const pickRate = option => {
+        const available=prices.filter(price=>price.option===option);
+        return available.length===1 ? available[0] : null;
+      };
+      function clearMultiplierError() {
+        if (multiplier.hasAttribute('aria-invalid')) editor.error.hidden=true;
+        multiplier.removeAttribute('aria-invalid');
+        multiplier.setCustomValidity('');
+      }
+      function applyMultiplier() {
+        clearMultiplierError();
+        const amount=multiplyTripCharge(rate,multiplier.value);
+        if (amount===null) {
+          multiplier.setCustomValidity('Введите положительный коэффициент, при котором сумма от 0,01 ₽ до 999 999 999 999,99 ₽.');
+          return;
+        }
+        field.value=amount;
+      }
+      function setTariff(next, useTariff, hint) {
+        if (checkbox.checked) field.value=manualValue;
+        rate=next;
+        checkbox.disabled=multiplier.disabled=!rate;
+        checkbox.checked=Boolean(rate && useTariff);
+        clearMultiplierError();
+        if (rate) {
+          const [year,month,day]=rate.from.split('-');
+          caption.replaceChildren('Тариф: ',element('strong','',
+            `${rate.amount} ₽ (действует с ${day}.${month}.${year.slice(-2)})`));
+          manualValue=field.value;
+          if (checkbox.checked) applyMultiplier();
+        } else caption.textContent=hint || message || 'Ставка в прайсе не найдена.';
+        fitEditor();
+      }
+      checkbox.addEventListener('change',()=>{
+        if (!rate) return;
+        if (checkbox.checked) {
+          manualValue=field.value;
+          applyMultiplier();
+        } else {
+          field.value=manualValue;
+          clearMultiplierError();
+        }
+        fitEditor();
+      });
+      multiplier.addEventListener('input',()=>{
+        if (!rate) return;
+        if (!checkbox.checked) manualValue=field.value;
+        checkbox.checked=true;
+        applyMultiplier();
+        fitEditor();
+      });
+      field.addEventListener('input',()=>{
+        checkbox.checked=false;
+        clearMultiplierError();
+      });
+
+      const variantNames=Object.entries(variants);
+      if (!variantNames.length) {
+        setTariff(pickRate(''),canPrefill);
+        return;
+      }
+
+      const variantLabel=cell.dataset.column==='BJ' ? 'Вид досмотра' : 'Вид отправки';
+      const chooseHint='Выберите '+variantLabel.toLocaleLowerCase('ru')+'.';
+      const options=[{value:'',label:'Не выбран'},...variantNames.map(([code,name])=>{
+        const found=pickRate(code);
+        return {value:code,label:found ? name+' · '+found.amount+' ₽' : name};
+      })];
+      const initial=options.some(option=>option.value===selected) ? selected : '';
+      const control=window.VitrineSelect.create(options,initial,{showLabels:true});
+      control.field.setAttribute('aria-label',variantLabel);
+      const group=element('div','vitrine-editor-field-group');
+      group.append(element('div','field-label',variantLabel),control.element);
+      multiplierGroup.after(group);
+      editor.tripChargeControl=control.field;
+      editor.initialTripChargeOption=editor.tripChargeOption=initial;
+      setTariff(initial ? pickRate(initial) : null,canPrefill,initial ? '' : chooseHint);
+      control.field.addEventListener('change',()=>{
+        const choice=control.resolveValue() || '';
+        editor.tripChargeOption=choice;
+        setTariff(choice ? pickRate(choice) : null,true,choice ? '' : chooseHint);
+      });
+    } catch {
+      if (active===editor) {
+        caption.textContent = 'Не удалось загрузить тариф.';
+        fitEditor();
+      }
+    }
+  }
   function open(cell, firstCharacter = null) {
+    if (cell.hasAttribute('data-trip-transport-editor') && window.VitrineTripTransport) {
+      window.VitrineTripTransport.open(cell,firstCharacter);
+      return;
+    }
     const terminalPriceLink=cell.querySelector('[data-terminal-price-link]');
     if (terminalPriceLink) {
       terminalPriceLink.click();
@@ -511,6 +677,11 @@
     }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
       'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
+    const tripAction=cell.querySelector('[data-trip-services-button]');
+    if (tripAction) {
+      tripAction.click();
+      return;
+    }
     if (cell.hasAttribute('data-readonly-cell') && !card) {
       report(cell.dataset.readonlyCell, 'info');
       return;
@@ -552,6 +723,7 @@
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
     const catalogEditor = documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
     const incomeEditor = !catalog && cell.dataset.column==='X' && document.body.dataset.workspaceTable==='vyvoz';
+    const tripCharge = isTripGrid && ['BG','BH','BI','BJ','BK'].includes(cell.dataset.column) && Number(cell.dataset.row)>0;
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
     const slotApplicationEditor = !catalog && cell.dataset.column==='N' && document.body.dataset.workspaceTable==='vyvoz';
     const commentEditor = !catalog && ['V','AK'].includes(cell.dataset.column) && document.body.dataset.workspaceTable==='vyvoz';
@@ -589,13 +761,10 @@
       const options = required ? [] : [{value:'',label:'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
         if (!option || typeof option !== 'object') return {value:String(option),label:String(option)};
-        if (!fleetEditor) return option;
-        const driver = option.driver ?? '';
-        const shortName = window.VitrineRows.shortDriverName(driver);
-        return {value:option.value, label:shortName ? option.value+' '+shortName : option.value,
-          search:option.search+' '+fleetSearchKey(driver)};
+        return option;
       });
-      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && cell.textContent && !items.some(item => item.value === cell.textContent)) options.push({value:cell.textContent,label:cell.textContent + (fleetEditor ? cell.dataset.fleetDriverSuffix ?? '' : ' · вне справочника')});
+      const current=cell.textContent;
+      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
@@ -606,6 +775,8 @@
         ...(fleetEditor ? {searchKey:fleetSearchKey,showLabels:true} : {})})
       : null;
     const field = control?.field || element(mask || isSingleLine ? 'input' : 'textarea', 'field-input');
+    const clientFreeDays=cell.dataset.column==='F' && Boolean(cell.closest('[data-client-requisites]'));
+    if (clientFreeDays) field.inputMode='numeric';
     field.classList.add('vitrine-editor-field');
     if (['money','cargo-value'].includes(cell.dataset.compactInput)) field.classList.add('vitrine-money-input');
     field.id = 'vitrine-editor-field';
@@ -699,6 +870,32 @@
         if (field.value && event.inputType?.startsWith('insert')) requestField.checked = false;
       });
     } else panel.append(control?.element || field);
+    let tariff=null;
+    if (tripCharge) {
+      const label=element('label','checkbox-item vitrine-editor-help');
+      const checkbox=element('input');
+      checkbox.type='checkbox';
+      checkbox.disabled=true;
+      const mark=element('span','checkbox-mark');
+      mark.setAttribute('aria-hidden','true');
+      const caption=element('span','','Загружаю тариф…');
+      caption.setAttribute('aria-live','polite');
+      label.append(checkbox,mark,caption);
+      const multiplierGroup=element('label','vitrine-tariff-multiplier');
+      const times=element('span','','×');
+      times.setAttribute('aria-hidden','true');
+      const multiplier=element('input','field-input vitrine-editor-field');
+      multiplier.type='text';
+      multiplier.inputMode='decimal';
+      multiplier.autocomplete='off';
+      multiplier.maxLength=24;
+      multiplier.value='1';
+      multiplier.disabled=true;
+      multiplier.setAttribute('aria-label','Коэффициент тарифа');
+      multiplierGroup.append(times,multiplier);
+      panel.append(label,multiplierGroup);
+      tariff={multiplierGroup,checkbox,caption,multiplier};
+    }
     const fieldColor=fieldColorLists[cell.dataset.column];
     if (fieldColor || cell.hasAttribute('data-order-status')) {
       const statuses=fieldColor ? fieldColor.statuses : orderStatuses;
@@ -758,7 +955,13 @@
     saveButton.addEventListener('click', () => save());
     cancelButton.addEventListener('click', close);
     actions.append(saveButton, cancelButton);
-    if (!password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
+    if (tripCharge) {
+      const clearButton = element('button','btn btn-secondary','Очистить');
+      clearButton.type = 'button';
+      clearButton.addEventListener('click',() => save(false,true));
+      buttons.push(clearButton);
+      actions.append(clearButton);
+    } else if (!password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
       const resetButton = element('button', 'btn btn-secondary vitrine-editor-reset', 'Исходное');
       resetButton.type = 'button'; resetButton.addEventListener('click', () => save(true));
       buttons.push(resetButton); actions.append(resetButton);
@@ -784,20 +987,22 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
       if (!directions[event.key] || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || active?.saving) return;
       if (field.dataset.customSelect && (field.getAttribute('aria-expanded') === 'true' || event.key === 'ArrowDown' || event.key === 'ArrowUp')) return;
-      if (dropoff || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
+      if (event.target!==field || dropoff || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
       event.preventDefault(); event.stopImmediatePropagation();
       close(); move(cell,...directions[event.key],false);
     }, true);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField || fleetDriver?.fields.includes(event.target)) && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
+      if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField
+          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target))
+          && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
         const focusable = [...panel.querySelectorAll('input,textarea,button,select')].filter(node=>
           node.tabIndex>=0 && !node.disabled && !node.closest('[hidden]') && node.getClientRects().length);
@@ -809,6 +1014,7 @@
     field.addEventListener('input',fitEditor);
     fitEditor();
     field.focus();
+    if (tariff) fillTripCharge(active,tariff,firstCharacter===null);
     const caret=firstCharacter===null && searchableCatalog ? 0 : field.value.length;
     field.setSelectionRange(caret,caret);
     if ((fleetEditor || dropoffEditor || typeEditor || unloadEditor) && firstCharacter !== null) {
@@ -983,7 +1189,10 @@
     if (!clearDialog || clearDialog.open || pendingCells.has(cell)) return;
     if (cell.closest('[data-draft-slot]') && !cell.textContent) return;
     clearTarget=cell;
-    clearDialog.querySelector('[data-clear-cell-label]').textContent=cell.dataset.label;
+    const label=element('strong','',cell.dataset.label);
+    const transport=isTripGrid && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
+    clearDialog.querySelector('[data-clear-cell-message]').replaceChildren('Поле ',label,
+      transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
     clearDialog.showModal();
   }
 
@@ -1054,9 +1263,9 @@
       open(cell);
       return;
     }
-    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell]')) {
+    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]')) {
       event.preventDefault();
-      cell.querySelector('[data-trip-driver-button]:not([hidden])')?.click();
+      cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]')?.click();
       return;
     }
     if (event.key==='Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
@@ -1171,6 +1380,7 @@
         else if (active.field.dataset.customSelect) active.field.value = value;
         else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
         active.paste = paste;
+        if (editor.tariff) editor.field.dispatchEvent(new Event('input',{bubbles:true}));
         window.VitrineRange?.pasted();
         fitEditor();
       } catch(error) { report(error.message || 'Не удалось проверить вставку.','danger'); }
