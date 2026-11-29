@@ -239,9 +239,9 @@ function workspace_transaction(callable $write): mixed {
     }
 }
 function workspace_event(string $type,array $payload): int {wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);return (int)workspace_db()->lastInsertId();}
-function workspace_publish_inserted_rows(array $table,array $rows,int $actorId): void {
+function workspace_publish_inserted_rows(array $table,array $rows,int $actorId,?string $requestId=null): void {
     workspace_event('row.changed',['tableSlug'=>$table['slug'],'row'=>$rows[0],
-        'insertedRows'=>$rows,'actorId'=>$actorId]);
+        'insertedRows'=>$rows,'actorId'=>$actorId,'requestId'=>$requestId]);
 }
 function workspace_audit(array $e): int {
     $u=workspace_current_user();

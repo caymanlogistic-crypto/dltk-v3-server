@@ -610,6 +610,19 @@
   }
   window.addEventListener('vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
   let refreshTask=null,refreshAgain=false,manifestDeferred=false,createdFocus=null,keepAbsoluteTop=false,manifestWriteEpoch=0;
+  const localRowWrites=new Map();
+  function trackRowWrite(requestId,result) {
+    localRowWrites.set(requestId,result);
+    result.then(()=>setTimeout(()=>{
+      if(localRowWrites.get(requestId)===result)localRowWrites.delete(requestId);
+    },30000));
+  }
+  function refreshAfterRowChange(patch,options) {
+    const local=localRowWrites.get(patch.requestId);
+    if(!local)return refreshManifest(options);
+    // Other tabs and failed responses still refresh from the event.
+    return local.then(confirmed=>{if(!confirmed)return refreshManifest(options);});
+  }
   function rememberTripFocus(focus) {
     manifestWriteEpoch++;
     const headBottom=table.tHead.getBoundingClientRect().bottom;
@@ -827,6 +840,8 @@
 
   window.VitrineRows=Object.freeze({
     refreshManifest,
+    trackRowWrite,
+    refreshAfterRowChange,
     animateRowRemoval,
     moveRow,
     visibleRowRect,

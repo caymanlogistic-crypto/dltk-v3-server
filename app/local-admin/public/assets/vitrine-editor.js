@@ -312,16 +312,24 @@
     const previous=tripDraftRequests.get(cell);
     const requestId=previous?.signature===signature ? previous.requestId : crypto.randomUUID();
     if(draft)tripDraftRequests.set(cell,{signature,requestId});
-    const response = await fetch(window.VitrineGridScope.url('/api/vitrine/cell'), {
+    const save = fetch(window.VitrineGridScope.url('/api/vitrine/cell'), {
       method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body:JSON.stringify({...payload,requestId})
+    }).then(async response => {
+      const result = await response.json();
+      if (!response.ok || result.error) {
+        throw Object.assign(new Error(result.error?.message || 'Не удалось сохранить ячейку.'),{code:result.error?.code});
+      }
+      if (typeof result.value !== 'string' || !Number.isInteger(result.revision) || typeof result.baseHash !== 'string') throw new Error('Неполный ответ сервера. Обновите страницу.');
+      return result;
     });
-    const result = await response.json();
-    if (!response.ok || result.error) {
-      throw Object.assign(new Error(result.error?.message || 'Не удалось сохранить ячейку.'),{code:result.error?.code});
+    if (isTripGrid && (draft || cell.dataset.column==='F')) {
+      window.VitrineRows?.trackRowWrite(requestId,save.then(
+        result=>Boolean(result.createdRow || (cell.dataset.column==='F' && !result.fieldColorOnly)),()=>false
+      ));
     }
-    if (typeof result.value !== 'string' || !Number.isInteger(result.revision) || typeof result.baseHash !== 'string') throw new Error('Неполный ответ сервера. Обновите страницу.');
+    const result = await save;
     if(draft)tripDraftRequests.delete(cell);
     applySavedEffects(cell,result,editAction,true);
     return result;

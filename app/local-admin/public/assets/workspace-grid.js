@@ -45,7 +45,7 @@
           && Array.isArray(patch.insertedRows)) {
         window.VitrineRows?.flashInsertedTrips(patch.insertedRows);
       }
-      window.VitrineRows?.refreshManifest(options).catch(e=>error(e.message));
+      window.VitrineRows?.refreshAfterRowChange(patch,options).catch(e=>error(e.message));
     }
     if(envelope.event==='catalog.changed'){
       window.VitrineRows?.catalogPatch(patch);
