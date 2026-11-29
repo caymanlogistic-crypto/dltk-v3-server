@@ -25,15 +25,19 @@
     lastLocalSnapshot=copy(settings);mergeChanges(pendingChanges,changes);
     clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushPreferences(),250);
   }
+  async function writePreferences(changes,keepalive=false){
+    const response=await fetch(url('/api/workspace/preferences'),{method:'POST',credentials:'same-origin',keepalive,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({changes,columnOrderVersion:serverPreferences.columnOrderVersion})});
+    const result=await response.json();
+    if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось сохранить личные настройки.');
+    queueRemote(result);
+    receiveColorPreset(result.colorPreset,result.defaultColorPreset);
+  }
   async function flushPreferences(keepalive=false){
     clearTimeout(saveTimer);saveTimer=0;
     if(inFlight||!Object.keys(pendingChanges).length)return;
     const changes=pendingChanges;pendingChanges={};inFlight=true;
     try{
-      const response=await fetch(url('/api/workspace/preferences'),{method:'POST',credentials:'same-origin',keepalive,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({changes,columnOrderVersion:serverPreferences.columnOrderVersion})});
-      const result=await response.json();if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось сохранить личные настройки.');
-      queueRemote(result);
-      receiveColorPreset(result.colorPreset,result.defaultColorPreset);
+      await writePreferences(changes,keepalive);
     }catch(error){
       pendingChanges=mergeChanges(mergeChanges({},changes),pendingChanges);
       window.PlanexNotifications.show({tone:'danger',message:error.message});
@@ -72,11 +76,17 @@
       layoutOverrides=incoming.layoutOverrides||{};
     }
     const next=resolveLayout(preset);
+    const groupingChanged=state.groupTripsByDate!==next.groupTripsByDate;
     if(JSON.stringify(state)!==JSON.stringify(next)||defaultsChanged){
       state=next;applyWidths(state.widths);applyLines();applyLayoutWidth();applyColumns();paintAll();
     }
     defaultsChanged=false;
     lastLocalSnapshot=copy(state);
+    if(groupingChanged && document.getElementById('vitrine-trip-date-groups')){
+      window.VitrineRows?.refreshManifest().catch(error=>{
+        window.PlanexNotifications.show({tone:'danger',message:error.message||'Не удалось обновить список строк.'});
+      });
+    }
   }
   const matrix = document.querySelector('.vitrine-tariff-matrix, [data-tariff-empty-grid]');
   const table = document.querySelector('.vitrine-table') ?? matrix;
@@ -94,7 +104,7 @@
     }
     if(item?.event!=='preferences.changed'||!data||(data.userId&&String(data.userId)!==userId))return;
     receiveColorPreset(data.colorPreset,data.defaultColorPreset);
-    if(data.tableSlug===tableSlug)queueRemote(data);
+    if(data.tableSlug===tableSlug && data.layoutDefaultsKey===serverPreferences.layoutDefaultsKey)queueRemote(data);
   });
   window.addEventListener('pagehide',()=>flushPreferences(true));
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flushPreferences(true);else applyBuffered();});
@@ -188,7 +198,8 @@
     const saved={...defaults,...layoutOverrides};
     return {order:validOrder(saved.order),hidden:validHidden(saved.hidden),pinned:validPinned(saved.pinned),
       widths:validWidths(editsDefaults ? defaults.widths : layoutOverrides.widths),
-      preset,lines:linePresets.some(p=>p.id===saved.lines)?saved.lines:'base',layoutWidth:validWidthMode(saved.layoutWidth)};
+      preset,lines:linePresets.some(p=>p.id===saved.lines)?saved.lines:'base',layoutWidth:validWidthMode(saved.layoutWidth),
+      groupTripsByDate:saved.groupTripsByDate!==false};
   }
   let state=resolveLayout(activePreset());
   lastLocalSnapshot=copy(state);
@@ -517,9 +528,15 @@
   window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows});
   applyWidths(state.widths);applyLines();applyLayoutWidth();applyColumns();paintAll();
   let dialog,body,foot,title,opener,draft,mode,dragged;
+  let savingAdditional=false;
   const el = (tag,cls,text) => { const node=document.createElement(tag); if(cls) node.className=cls; if(text!==undefined) node.textContent=text; return node; };
   function button(text,action,primary=false) { const node=el('button','btn '+(primary?'btn-primary':'btn-secondary'),text); node.type='button'; node.addEventListener('click',action); return node; }
-  function close() { dialog.close(); opener?.focus({preventScroll:true}); }
+  function close() {
+    if(savingAdditional)return;
+    dialog.close();
+    const focusTarget=mode==='additional' ? opener.closest('details')?.querySelector('summary') : opener;
+    focusTarget?.focus({preventScroll:true});
+  }
   function createDialog() {
     if (dialog) return;
     dialog=el('dialog','vitrine-status-dialog vitrine-display-dialog'); dialog.setAttribute('aria-labelledby','display-dialog-title');
@@ -529,7 +546,10 @@
     dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
   }
   function renderOrder(focusLetter=null,focusDirection=null) {
-    body.replaceChildren(el('p','display-description','Галочка показывает столбец. Снимите её, чтобы скрыть. Порядок меняйте ручкой или кнопками ↑ и ↓. Данные сохраняются.'));
+    const editWidths=opener.hasAttribute('data-display-column-widths');
+    const description='Порядок меняйте ручкой или кнопками ↑ и ↓. Снимите галочку, чтобы скрыть столбец.';
+    const widthHint=editWidths ? ' Ширина указывается в пикселях. Пустое поле берёт ширину по умолчанию.' : '';
+    body.replaceChildren(el('p','display-description',description+widthHint));
     const list=el('div','display-order-list'); list.setAttribute('role','list');
     function move(from,to,focusDirection) {
       if (to<0 || to>=draft.order.length || from===to) return;
@@ -563,7 +583,26 @@
       visible.addEventListener('change',()=>{draft.hidden=visible.checked?draft.hidden.filter(item=>item!==letter):[...draft.hidden,letter];row.classList.toggle('is-column-hidden',!visible.checked);});
       const up=button('↑',()=>move(index,index-1,'up')); up.dataset.direction='up'; up.disabled=index===0; up.setAttribute('aria-label','Переместить '+letter+' вверх');
       const down=button('↓',()=>move(index,index+1,'down')); down.dataset.direction='down'; down.disabled=index===draft.order.length-1; down.setAttribute('aria-label','Переместить '+letter+' вниз');
-      row.append(handle,visible,label,up,down);list.append(row);
+      row.append(handle,visible,label);
+      if (editWidths) {
+        const wrapper=el('span');
+        const width=el('input','field-input');
+        width.type='text';
+        width.inputMode='numeric';
+        width.size=4;
+        width.maxLength=4;
+        width.value=draft.widths[letter]??'';
+        width.placeholder='пкс';
+        width.dataset.columnWidth=letter;
+        width.setAttribute('aria-label','Ширина '+letter+', пиксели');
+        width.addEventListener('input',()=>{
+          if (width.value==='') delete draft.widths[letter];
+          else draft.widths[letter]=/^[0-9]{1,4}$/.test(width.value) ? Number(width.value) : width.value;
+        });
+        wrapper.append(width);
+        row.append(wrapper);
+      }
+      row.append(up,down);list.append(row);
     });
     body.append(list);
     if(focusLetter){const row=list.querySelector('[data-letter="'+focusLetter+'"]');(row.querySelector('[data-direction="'+(focusDirection||'up')+'"]:not(:disabled)')||row.querySelector('button:not(:disabled)'))?.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});}
@@ -609,8 +648,47 @@
     }
     body.replaceChildren(list);
   }
-  function save() {
+  function renderAdditional() {
+    const label=el('label','display-preset-title');
+    const checkbox=el('input','ui-checkbox field-input');
+    checkbox.type='checkbox';
+    checkbox.autofocus=true;
+    checkbox.checked=draft.groupTripsByDate;
+    checkbox.addEventListener('change',()=>draft.groupTripsByDate=checkbox.checked);
+    label.append(checkbox,el('span','checkbox-label','Распределить рейсы по датам'));
+    body.replaceChildren(label);
+  }
+  async function saveAdditional(button) {
+    if(draft.groupTripsByDate===state.groupTripsByDate){close();return;}
+    if(inFlight){
+      window.PlanexNotifications.show({tone:'warning',message:'Настройки отображения ещё сохраняются. Повторите попытку.'});
+      return;
+    }
+    savingAdditional=inFlight=true;
+    const checkbox=body.querySelector('input');
+    button.disabled=checkbox.disabled=true;
+    let saved=false;
+    try{
+      await writePreferences({groupTripsByDate:draft.groupTripsByDate});
+      saved=true;
+    }catch(error){
+      window.PlanexNotifications.show({tone:'danger',message:error.message});
+    }finally{
+      savingAdditional=inFlight=false;
+      button.disabled=checkbox.disabled=false;
+      if(saved)close();else checkbox.focus();
+      if(Object.keys(pendingChanges).length)flushPreferences();else applyBuffered();
+    }
+  }
+  function save(event) {
+    if(mode==='additional'){saveAdditional(event.currentTarget);return;}
     if(!matrix && draft.hidden.length>=originalOrder.length){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
+    const invalidWidth=Object.entries(draft.widths).find(([,width])=>!Number.isInteger(width) || width<44 || width>1200);
+    if (invalidWidth) {
+      window.PlanexNotifications.show({tone:'danger',message:'Укажите ширину от 44 до 1200 пикселей.'});
+      body.querySelector('[data-column-width="'+invalidWidth[0]+'"]')?.focus();
+      return;
+    }
     state=draft;
     applyWidths(state.widths);
     applyLines();applyLayoutWidth();
@@ -622,19 +700,30 @@
     lines:{title:'Линии таблицы',render:renderLines,resetLabel:'Текущие линии',reset:()=>{draft.lines='base';}},
     colors:{title:'Цветовые пресеты',render:renderColors,resetLabel:'Базовый пресет',reset:()=>{draft.preset='base';}},
     width:{title:'Ширина блока',render:renderWidth,resetLabel:'По умолчанию',reset:()=>{draft.layoutWidth=defaultWidth;}},
+    additional:{title:'Дополнительные настройки',render:renderAdditional},
   };
-  document.querySelectorAll('[data-display-open]').forEach(trigger=>trigger.addEventListener('click',event=>{
-    event.preventDefault();
+  function openDisplay(trigger) {
     if(hasOpenEditor()){window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});return;}
     document.querySelectorAll('.vitrine-folder[open]').forEach(folder=>folder.open=false);
     createDialog();opener=trigger;mode=trigger.dataset.displayOpen;draft=copy(state);
     const options=dialogModes[mode];
-    title.textContent=options.title;foot.replaceChildren();
-    const reset=button(options.resetLabel,()=>{options.reset();options.render();});
-    const actions=el('div','modal-foot-actions display-actions');actions.append(button('Сохранить',save,true),button('Отмена',close));foot.append(reset);
+    title.textContent=trigger.dataset.displayTitle||options.title;foot.replaceChildren();
+    const actions=el('div','modal-foot-actions display-actions');actions.append(button('Сохранить',save,true),button('Отмена',close));
+    if(options.reset)foot.append(button(options.resetLabel,()=>{options.reset();options.render();}));
     if(mode==='columns')foot.append(button('Показать все',()=>{draft.hidden=[];renderOrder();}));
-    if(mode==='columns')foot.append(button('Сбросить ширину',()=>{draft.widths={};}));
+    if(mode==='columns')foot.append(button('Сбросить ширину',()=>{draft.widths={};renderOrder();}));
     foot.append(actions);
     options.render();dialog.showModal();
+  }
+  document.querySelectorAll('[data-display-open]').forEach(trigger=>trigger.addEventListener('click',event=>{
+    event.preventDefault();
+    openDisplay(trigger);
   }));
+  const tripSettingsTrigger=document.querySelector('[data-display-trip-settings]');
+  const currentUrl=new URL(location.href);
+  if (tripSettingsTrigger && currentUrl.searchParams.get('columnSettings')==='1') {
+    currentUrl.searchParams.delete('columnSettings');
+    history.replaceState(history.state,'',currentUrl);
+    openDisplay(tripSettingsTrigger);
+  }
 })();

@@ -729,6 +729,57 @@
     }
   }
 
+  const storageRequests=new Map();
+  let storageFrame=0;
+  function refreshTripStorage(rowNumber,column) {
+    const row=Number(rowNumber);
+    const element=cache.get(row);
+    if (row<=0 || !element) return;
+    const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
+    if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column))) return;
+    storageRequests.set(row,{element,calculated});
+    if (storageFrame) return;
+    storageFrame=requestAnimationFrame(async()=>{
+      storageFrame=0;
+      const requested=[...storageRequests.entries()].filter(([,request])=>!request.sent);
+      for (const [,request] of requested) request.sent=true;
+      for (let start=0; start<requested.length; start+=100) {
+        const batch=requested.slice(start,start+100);
+        try {
+          const url=window.VitrineGridScope.url('/api/vitrine/rows',{ids:batch.map(([id])=>id),rowFilters:true,tripStorage:true});
+          const response=await fetch(url,{credentials:'same-origin',cache:'no-store'});
+          const data=await response.json();
+          if (!response.ok) throw new Error(data.error?.message || 'Не удалось обновить сумму хранения.');
+          for (const [id,request] of batch) {
+            if (storageRequests.get(id)!==request || cache.get(id)!==request.element) continue;
+            for (const cell of request.calculated) {
+              const result=data.calculations?.[id]?.[cell.dataset.column];
+              if (!result) continue;
+              cell.textContent=result.value;
+              cell.dataset.emptyLabel=result.label;
+              if (result.value) cell.removeAttribute('aria-label');
+              else cell.setAttribute('aria-label',result.label);
+            }
+          }
+        } catch (error) {
+          report(error);
+        } finally {
+          for (const [id,request] of batch) if (storageRequests.get(id)===request) storageRequests.delete(id);
+        }
+      }
+    });
+  }
+
+  function refreshTripStorageTariffs(catalogId) {
+    for (const [id,row] of cache) {
+      const terminal=row.querySelector('td[data-column="E"]');
+      if (Number(terminal?.dataset.catalogId)!==catalogId) continue;
+      if (['BA','BB','BD'].every(column=>row.querySelector('td[data-column="'+column+'"]')?.textContent.trim())) {
+        refreshTripStorage(id,'E');
+      }
+    }
+  }
+
   window.VitrineRows=Object.freeze({
     refreshManifest,
     animateRowRemoval,
@@ -736,6 +787,8 @@
     visibleRowRect,
     flashInsertedTrips,
     refreshTripDates,
+    refreshTripStorage,
+    refreshTripStorageTariffs,
     refreshFleetDocuments,
     applyFleetDocuments,
     exportRows,

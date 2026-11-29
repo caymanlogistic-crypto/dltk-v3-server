@@ -15,6 +15,8 @@ function runtime_config(): array {
     $config=$parsed['workspace'];
     $config['APP_BASE_PATH']=$config['APP_BASE_PATH']??'';
     if(!is_string($config['APP_BASE_PATH'])||($config['APP_BASE_PATH']!==''&&!preg_match('~^/(?:[A-Za-z0-9_-]+)(?:/[A-Za-z0-9_-]+)*$~D',$config['APP_BASE_PATH'])))throw new ApiError('configuration_invalid','Некорректный путь приложения.',503);
+    $config['APP_SESSION_COOKIE']=$config['APP_SESSION_COOKIE']??'dltk_v3_server';
+    if(!is_string($config['APP_SESSION_COOKIE'])||!preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/D',$config['APP_SESSION_COOKIE']))throw new ApiError('configuration_invalid','Некорректное имя cookie сессии.',503);
     foreach(['APP_URL','WS_URL','DB_NAME','DB_USER','DB_PASSWORD','PRIVATE_DIR'] as $key)if(!array_key_exists($key,$config)||!is_string($config[$key])||($key!=='DB_PASSWORD'&&$config[$key]===''))throw new ApiError('configuration_invalid','Не все параметры сервера настроены.',503);
     $config['DB_SOCKET']=$config['DB_SOCKET']??'';
     if(!preg_match('/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/D',$config['DB_NAME'])||!is_string($config['DB_SOCKET']))throw new ApiError('configuration_invalid','Некорректные параметры рабочей БД.',503);
@@ -61,7 +63,7 @@ function secure_request(): void {
     if(strtolower($_SERVER['HTTP_HOST']??'')!==$authority)throw new ApiError('invalid_host','Неизвестный адрес сервера.',403);
     header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');app_frame_headers();
     ini_set('display_errors','0');ini_set('log_errors','0');ini_set('session.use_strict_mode','1');
-    session_name('dltk_v3_server');
+    session_name($config['APP_SESSION_COOKIE']);
     session_set_cookie_params(['httponly'=>true,'secure'=>str_starts_with($origin,'https://'),'samesite'=>'Strict','path'=>app_url_path('/')]);
     session_start();
     if(!isset($_SESSION['csrf']))$_SESSION['csrf']=bin2hex(random_bytes(32));

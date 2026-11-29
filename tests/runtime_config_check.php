@@ -13,7 +13,7 @@ if (($argv[1] ?? '') === '--probe') {
             try{app_route_path($basePath.'-other/login');throw new RuntimeException('Prefix boundary accepted');}
             catch(ApiError $error){if($error->httpStatus!==404)throw $error;}
         }
-        echo json_encode(['ok'=>true,'dsn'=>workspace_database_dsn($config)], JSON_THROW_ON_ERROR);
+        echo json_encode(['ok'=>true,'dsn'=>workspace_database_dsn($config),'cookie'=>$config['APP_SESSION_COOKIE']], JSON_THROW_ON_ERROR);
     } catch (ApiError $error) {
         echo json_encode(['ok'=>false,'code'=>$error->publicCode], JSON_THROW_ON_ERROR);
     }
@@ -40,6 +40,8 @@ $cases = [
     ['Trailing slash prefix rejected', ['APP_BASE_PATH'=>'/dltk-v3/'], null],
     ['Traversal prefix rejected', ['APP_BASE_PATH'=>'/demo/../dltk-v3'], null],
     ['Protocol-relative prefix rejected', ['APP_BASE_PATH'=>'//example.invalid'], null],
+    ['Separate session cookie', ['APP_SESSION_COOKIE'=>'dltk_v3_storage_33855'], 'mysql:host=127.0.0.1;port=3306;dbname=dltk_v3_test;charset=utf8mb4'],
+    ['Invalid cookie name rejected', ['APP_SESSION_COOKIE'=>'dltk session'], null],
 ];
 $failed = 0;
 foreach ($cases as [$name, $extra, $expectedDsn]) {
@@ -60,7 +62,8 @@ foreach ($cases as [$name, $extra, $expectedDsn]) {
         $passed = $exitCode === 0 && is_array($result)
             && ($expectedDsn === null
                 ? (($result['ok'] ?? null) === false && ($result['code'] ?? '') === 'configuration_invalid')
-                : (($result['ok'] ?? null) === true && ($result['dsn'] ?? '') === $expectedDsn));
+                : (($result['ok'] ?? null) === true && ($result['dsn'] ?? '') === $expectedDsn
+                    && ($result['cookie'] ?? '') === ($extra['APP_SESSION_COOKIE'] ?? 'dltk_v3_server')));
         echo ($passed ? 'PASS ' : 'FAIL ').$name.PHP_EOL;
         if (!$passed) $failed++;
     } finally {
