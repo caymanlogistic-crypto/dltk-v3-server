@@ -65,6 +65,10 @@
     window.PlanexNotifications.show({ tone, message:text });
   }
   function notifyDerivedCell(cell) {
+    if (!catalog && ['Тарифы терминалов','Расчёт рейса'].includes(cell.dataset.derivedSource)) {
+      report(cell.dataset.emptyLabel,'info');
+      return;
+    }
     const margin=!catalog && cell.dataset.column==='Z' && cell.dataset.derivedSource;
     report(margin ? 'Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.'
       : 'Данные берутся из справочника. Эту ячейку нельзя редактировать.', 'info');
@@ -318,6 +322,7 @@
     return result;
   }
   function applySavedEffects(cell,result,editAction,followDate=false) {
+    if (!result.createdRow) window.VitrineRows?.refreshTripStorage(cell.dataset.row,cell.dataset.column);
     if (cell.dataset.column==='F' && !result.createdRow && !result.fieldColorOnly) window.VitrineRows?.refreshTripDates(cell,followDate);
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
     for (const patch of result.dependentCells ?? []) window.VitrineRows?.patch(patch);
@@ -547,10 +552,11 @@
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
     const catalogEditor = documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
     const incomeEditor = !catalog && cell.dataset.column==='X' && document.body.dataset.workspaceTable==='vyvoz';
+    const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
     const slotApplicationEditor = !catalog && cell.dataset.column==='N' && document.body.dataset.workspaceTable==='vyvoz';
     const commentEditor = !catalog && ['V','AK'].includes(cell.dataset.column) && document.body.dataset.workspaceTable==='vyvoz';
     const dialogName = cell.dataset.column + cell.dataset.row + (cell.dataset.label ? ' · ' + cell.dataset.label : '');
-    const compactEditor = mask || isSingleLine || isStatus || catalogEditor || incomeEditor || commentEditor || slotApplicationEditor || catalog;
+    const compactEditor = mask || isSingleLine || isStatus || catalogEditor || incomeEditor || tripModeEditor || commentEditor || slotApplicationEditor || catalog;
     if (compactEditor && !unloadEditor) {
       panel.setAttribute('aria-label', dialogName);
     } else {
@@ -589,12 +595,13 @@
         return {value:option.value, label:shortName ? option.value+' '+shortName : option.value,
           search:option.search+' '+fleetSearchKey(driver)};
       });
-      if (!required && !typeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && cell.textContent && !items.some(item => item.value === cell.textContent)) options.push({value:cell.textContent,label:cell.textContent + (fleetEditor ? cell.dataset.fleetDriverSuffix ?? '' : ' · вне справочника')});
+      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && cell.textContent && !items.some(item => item.value === cell.textContent)) options.push({value:cell.textContent,label:cell.textContent + (fleetEditor ? cell.dataset.fleetDriverSuffix ?? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
+    const initialChoice = tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
     const control = useCustom
-      ? window.VitrineSelect.create(catalogOptions(),cell.textContent,{searchable:searchableCatalog,
+      ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
         ...(fleetEditor ? {searchKey:fleetSearchKey,showLabels:true} : {})})
       : null;
@@ -605,6 +612,7 @@
     field.setAttribute('aria-label', 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
+    if (tripModeEditor) initialValue=initialChoice;
     if (fleetEditor && control) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     if (mask) {
@@ -857,7 +865,8 @@
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.target.closest('td[data-derived-source]')) notifyDerivedCell();
+    const derived=event.target.closest('td[data-derived-source]');
+    if (derived) notifyDerivedCell(derived);
     else report(active.saving ? 'Дождитесь сохранения ячейки.' : 'Сначала сохраните правку или нажмите «Отмена»');
     (active.field.disabled && active.requestField ? active.requestField : active.field).focus();
   }, true);

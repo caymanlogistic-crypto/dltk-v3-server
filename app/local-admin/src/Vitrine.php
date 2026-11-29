@@ -28,6 +28,12 @@ function vitrine_edit_row_ids(array $body): array {
     return array_values(array_unique($ids));
 }
 
+function vitrine_apply_trip_view(array $data): array {
+    $data['table']=workspace_trip_view_grid($data['table']);
+    if (isset($data['table']['tripView'])) $data['columns']=workspace_trip_expenses_columns($data['columns']);
+    return $data;
+}
+
 function vitrine_rows_endpoint(): never {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Доступен только просмотр.',405);
     if (isset($_GET['quickOptions'])) vitrine_quick_catalog_options();
@@ -51,7 +57,22 @@ function vitrine_rows_endpoint(): never {
         if ($value===null) throw new ApiError('not_found','Рейс не найден.',404);
         json_response(['value'=>$value]);
     }
-    $data = $directory ? workspace_directory_grid_data($directory,$ids) : vitrine_data($ids,($_GET['archive']??null)==='1');
+    $data = $directory ? workspace_directory_grid_data($directory,$ids)
+        : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1'));
+    if (($_GET['tripStorage']??null)==='1') {
+        if ($directory!==null || !workspace_trip_storage_enabled($data['table'])) {
+            throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
+        }
+        $amounts=$storage=[];
+        foreach ($data['rows'] as $row) {
+            $rowId=$row['rowIndex'];
+            foreach ($row['derivedLabels']??[] as $field=>$label) {
+                $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'','label'=>$label];
+            }
+            if (isset($amounts[$rowId]['BF'])) $storage[$rowId]=$amounts[$rowId]['BF'];
+        }
+        json_response(['storage'=>(object)$storage,'calculations'=>(object)$amounts]);
+    }
     $catalogGrid = $data['catalogGrid'] ?? null;
     $columns=$data['columns']; $rows=$data['rows'];
     if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='1') {
@@ -123,6 +144,10 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     }
     $column=$body['column'];
     $value=$body['value'];
+    if (isset(WORKSPACE_TRIP_CALC_INPUTS[$column]) && workspace_trip_storage_enabled($data['table'])) {
+        workspace_trip_calc_input($value);
+        return [];
+    }
     if ($value!=='' && $data['table']['slug']==='vyvoz' && isset($target['catalogBindings'][$column]) && in_array($column,['E','K'],true)) {
         $verified=$sourceRow!==null && $source['column']===$column && $source['value']===$value &&
             ($sourceRow['values'][$column]??null)===$value && ($sourceRow['edits'][$column]['revision']??0)===$source['revision'] &&
@@ -147,11 +172,12 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         : vitrine_clipboard_accepts($body['value'],$kind,$target['choices'][$body['column']]??[]);
     if (!$accepted) throw new ApiError('clipboard_value_mismatch','Значение не подходит для формата «'.$labels[$kind].'» или заданного списка. Вставка отменена.');
     if ($kind === 'slot') vitrine_require_slot_date_limit(vitrine_slot_input($body['value']));
-    if ($compact && $kind === 'date' && $data['table']['slug']==='vyvoz' && $body['column']==='F') {
+    if ($compact && $kind === 'date' && $data['table']['slug']==='vyvoz' &&
+        ($column==='F' || isset(WORKSPACE_TRIP_STORAGE_DATES[$column]))) {
         if ($paste['source']===null && !preg_match('/^[0-9]{6}$/D',$body['value'])) {
-            throw new ApiError('invalid_date','Вставьте дату рейса шестью цифрами в формате ДДММГГ.');
+            throw new ApiError('invalid_date','Вставьте дату шестью цифрами в формате ДДММГГ.');
         }
-        vitrine_require_trip_date_limit($normalized);
+        if ($column==='F') vitrine_require_trip_date_limit($normalized);
     }
     return [];
 }
@@ -396,10 +422,16 @@ function render_vitrine(): void {
         }
     }
     try {
-        $data = $directory ? workspace_directory_grid_data($directory) : vitrine_data(archive:($_GET['archive']??null)==='1');
+        $data = $directory ? workspace_directory_grid_data($directory)
+            : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
+            if (($_GET['storage']??null)==='1') {
+                header('Location: '.app_url_path('/vitrine?table=vyvoz'),true,302);
+                return;
+            }
+            $catalogId=(int)$data['table']['catalogId'];
             require_once __DIR__.'/WorkspaceTerminalTariffs.php';
-            $data['terminalTariffs']=workspace_terminal_tariffs((int)$data['table']['catalogId'],$_GET);
+            $data['terminalTariffs']=workspace_terminal_tariffs($catalogId,$_GET);
             $data['table']=workspace_terminal_tariff_grid($data['table'],$data['terminalTariffs']['terminalOptions']);
             $data['columns']=[];
             $data['rows']=$data['rowIds']=[];

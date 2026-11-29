@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTripFormula.php';
 require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
+require_once __DIR__.'/WorkspaceTripStorage.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
 const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
@@ -68,6 +69,9 @@ function vitrine_trip_compact_inputs(array $columns): array {
     foreach (['AH'=>'cargo-value','AI'=>'weight','AJ'=>'cargo-places'] as $letter=>$kind) {
         if (isset($labels[$letter])) $compactInputs[$letter]=$kind;
     }
+    foreach (WORKSPACE_TRIP_STORAGE_DATES as $letter=>$label) {
+        if (mb_strtolower(trim($labels[$letter]??''))===$label) $compactInputs[$letter]='date';
+    }
     return $compactInputs;
 }
 
@@ -79,6 +83,11 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $singleLine=array_fill_keys(array_column(array_filter($columns,
         static fn(array $column): bool=>mb_strtolower(trim($column['label']))==='релиз'),'letter'),true);
     $links=vitrine_catalog_links($t);
+    $storageCatalog=workspace_trip_storage_catalog($t,$columns,$links);
+    $storageEnabled=workspace_trip_storage_enabled($t);
+    $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter')) : [];
+    $numericInputs=$storageEnabled ? WORKSPACE_TRIP_CALC_INPUTS : [];
+    $singleLine+=array_fill_keys(array_keys($numericInputs),true);
     $orderStatusEnabled=isset($links['B']) && workspace_client_order_status_can_view($t);
     $fieldColorLists=[];
     foreach (workspace_trip_field_status_directories() as $column=>$details) {
@@ -92,6 +101,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     if ($showMargin) {
         $derivedByColumn['Z']=['source'=>'Доход минус расход','empty'=>'Укажите доход и расход','field'=>'X Y'];
     }
+    $derivedByColumn+=$calculated;
     $documentsColumn=$links['O']['documentsTarget']??null;
     $canViewDocuments=$documentsColumn!==null && workspace_fleet_trip_documents_can_view($t['id']);
     foreach($columns as &$column){
@@ -111,7 +121,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     }
     unset($column);
     $needsManifest=$requestedRows===null || !$isAvtovyvoz;
-    $manifest=$needsManifest ? workspace_manifest_payload($t,$archive) : ['rowIds'=>[]];
+    $preferences=$requestedRows===null && $isAvtovyvoz && !$archive
+        ? workspace_preferences(workspace_trip_view_grid($t)) : null;
+    $manifest=$needsManifest ? workspace_manifest_payload($t,$archive,$preferences['settings']['groupTripsByDate']??null) : ['rowIds'=>[]];
     $rowIds=$manifest['rowIds'];
     $pageSize=$isAvtovyvoz ? WORKSPACE_AVTOVYVOZ_PAGE_SIZE : 100;
     $initialLimit=$pageSize;
@@ -206,6 +218,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     }
     $rows=[];foreach($records as $r){
         $values=json_decode($r['values_json'],true);$baseline=json_decode($r['baseline_json'],true);$raw=$r['metadata_zlib']?blob_json($r['metadata_zlib']):[];$kinds=[];$choices=[];
+        $storageDates=array_intersect_key($values,WORKSPACE_TRIP_STORAGE_DATES);
         $tripFormulas=$isAvtovyvoz ? array_intersect_key($values['tripFormulas']??[],$compactInputs) : [];
         unset($values['tripFormulas']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
@@ -222,6 +235,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         foreach($columns as $f){$key=$f['letter'];$cell=vitrine_cell_metadata($raw,$key);$kinds[$key]=$key==='A'?'status':(mb_strtolower(trim($f['label']))==='время'?'time':vitrine_clipboard_kind($cell,$key));
             if(!$raw){$kinds[$key]=match(mb_strtolower($f['label'])){'дата'=>'date','время'=>'time',default=>$key==='A'?'status':'text'};}
             if (isset($compactInputs[$key])) $kinds[$key]=$compactInputs[$key];
+            if (isset($calculated[$key])) $kinds[$key]=in_array($key,['BC','BE'],true) ? 'number' : 'money';
+            if (isset($numericInputs[$key])) $kinds[$key]=$numericInputs[$key];
+            if ($storageEnabled && $key==='AZ') $kinds[$key]='text';
             if (in_array($key,['E','I','K','M','O','T','U','U2',...$partyColumns],true) && isset($links[$key])) $kinds[$key]='text';
             if (isset($slots[$key])) $kinds[$key]='slot';
             if (isset($singleLine[$key])) $kinds[$key]='text';
@@ -252,6 +268,22 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         foreach ($compactInputs as $key=>$kind) {
             if (isset($values[$key])) $values[$key]=vitrine_compact_display($values[$key],$kind);
         }
+        foreach (array_keys($numericInputs) as $key) {
+            $minor=workspace_trip_amount_minor($values[$key]??null);
+            if ($minor!==null) $values[$key]=workspace_trip_amount_label($minor);
+        }
+        foreach ($storageDates as $key=>$original) {
+            if (!isset($compactInputs[$key]) || isset($rowEdits[$key]) || (!is_int($original) && !is_float($original))) continue;
+            $date=workspace_trip_storage_date($original);
+            if ($date!==null) $values[$key]=vitrine_compact_display($date,'date');
+        }
+        $storage=null;
+        if ($storageCatalog!==null) {
+            $storage=workspace_trip_storage_result($values,$refs[(int)$r['id']]??[],$storageCatalog);
+            $values['BF']=$storage['value'];
+            $values=array_replace($values,$storage['days']??[]);
+        }
+        workspace_trip_apply_totals($values,$calculated);
         $phoneColumn=$links['O']['phoneTarget']??null;
         if ($phoneColumn!==null && isset($values[$phoneColumn])) {
             $values[$phoneColumn]=workspace_fleet_trip_phone_display($values[$phoneColumn]);
@@ -268,6 +300,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
         vitrine_apply_catalog_dependents($values,$refs[(int)$r['id']]??[],$dependentLinks,$entriesByName,$dependentValues);
         $choices=array_diff_key(array_replace($choices,$boundChoices),$slots,$singleLine,$compactInputs);
+        if ($storageEnabled) $choices['AZ']=TERMINAL_STORAGE_MODES;
         if ($unloadLink) {
             $point=$unloadPoints[$refs[(int)$r['id']]['K']['id']??0]??null;
             if ($point) {
@@ -290,6 +323,15 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         $rows[]=['catalogFills'=>$catalogFills,'references'=>$refs[(int)$r['id']]??[],'catalogBindings'=>$boundCatalogs,'recordId'=>(int)$r['id'],'rowIndex'=>(int)$r['row_num'],'values'=>$values,'originalValues'=>$baseline,'baseHash'=>hash('sha256',$r['baseline_json']),'choices'=>$choices,'kinds'=>$kinds,'compactInputs'=>$compactInputs,'singleLine'=>$singleLine,'edits'=>$rowEdits,'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,'orderStatus'=>$orderStatus,'tripDate'=>$tripDate,
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills];
         if ($tripFormulas) $rows[array_key_last($rows)]['tripFormulas']=$tripFormulas;
+        $derivedLabels=[];
+        foreach ($calculated as $field=>$column) {
+            if ($column['field']!=='') {
+                $derivedLabels[$field]=in_array($field,WORKSPACE_TRIP_STORAGE_FIELDS,true)
+                    ? ($storage['label']??$column['empty'])
+                    : (($values[$field]??'')==='' ? $column['empty'] : 'Сумма рассчитывается автоматически.');
+            }
+        }
+        if ($derivedLabels) $rows[array_key_last($rows)]['derivedLabels']=$derivedLabels;
         if ($r['id']===0) {
             $tripDraft=array_pop($rows)+['readOnly'=>$readOnly,'sharedChoices'=>$sharedChoices];
             if ($requestedRows!==null) {
@@ -308,7 +350,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     }
     return ['rowIds'=>$rowIds,'tripDateGroups'=>$manifest['tripDateGroups']??[],'columns'=>$columns,'rows'=>$rows,'tripDraft'=>$tripDraft,'lastSuccess'=>null,'sheetTitle'=>$t['title'],'sourceKey'=>'workspace','sheetKey'=>$t['slug'],'table'=>$t,'statuses'=>$catalog['statuses'],'palette'=>$catalog['palette'],'sharedOptions'=>$sharedOptions,'sharedOptionCatalogs'=>$sharedCatalogs,'dropoffOptions'=>$dropoffOptions,'dropoffEnabled'=>(bool)$dropoffCatalog,
         'unloadOptions'=>$unloadOptions,'unloadClients'=>$entriesByName['B']??[],'containerTypeRules'=>$containerTypeRules,
-        'fieldColorLists'=>$fieldColorLists];
+        'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences];
 }
 
 function vitrine_store(array $body): array {
@@ -344,6 +386,14 @@ function vitrine_store(array $body): array {
             return $result;
         }
         $value=$body['reset']?$body['original']:$body['value'];
+        if ($key==='AZ' && !$body['reset'] && workspace_trip_storage_enabled($t)) {
+            $mode=workspace_trip_storage_mode($value);
+            if (trim($value)!=='' && $mode==='') throw new ApiError('invalid_tariff_mode','Выберите ГТД или ВТТ.');
+            $value=$mode;
+        }
+        if (isset(WORKSPACE_TRIP_CALC_INPUTS[$key]) && !$body['reset'] && workspace_trip_storage_enabled($t)) {
+            $value=workspace_trip_calc_input($value);
+        }
         $clear=($body['editAction']??null)==='clear';
         $formulaField=array_key_exists('tripFormula',$body);
         $previousFormula=$formulaField ? ($values['tripFormulas'][$key]??null) : null;

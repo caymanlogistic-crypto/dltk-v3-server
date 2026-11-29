@@ -4,8 +4,10 @@
   const tableSlug = document.body.dataset.workspaceTable || 'vyvoz';
   const pageFilters = new URLSearchParams(location.search);
   const immediateFilters=[...document.querySelectorAll('[data-vitrine-filter-param]')].map(node=>node.dataset.vitrineFilterParam);
-  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false} = {}) {
+  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripStorage = false} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
+    if (!catalog && tableSlug==='vyvoz' && pageFilters.get('tripView')==='terminal-expenses'
+        && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) params.set('tripView','terminal-expenses');
     if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
     if ((catalog === 'entries' || catalog === 'clients') && pageFilters.has('client')) params.set('client',pageFilters.get('client'));
@@ -28,8 +30,19 @@
     }
     if (fleetDocuments) params.set('fleetDocuments','1');
     if (tripDriver) params.set('tripDriver','1');
+    if (tripStorage) params.set('tripStorage','1');
     const endpoint = path + '?' + params;
     return window.DltkPaths?.path(endpoint) ?? endpoint;
   }
+  document.querySelectorAll('[data-trip-view-link], [data-trip-settings-link]').forEach(link=>link.addEventListener('click',()=>{
+    const current=new URL(location.href);
+    const target=new URL(link.href);
+    for (const key of ['archive','q','tripStatus','tripClient']) {
+      const value=current.searchParams.get(key);
+      if (value) target.searchParams.set(key,value);
+      else target.searchParams.delete(key);
+    }
+    link.href=target.href;
+  }));
   window.VitrineGridScope = Object.freeze({tableSlug,url});
 })();

@@ -16,6 +16,9 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $links=vitrine_catalog_links($table);
     $phoneColumn=$links['O']['phoneTarget']??null;
     $margin=workspace_trip_margin_enabled($table);
+    $storageCatalog=workspace_trip_storage_catalog($table,$columns,$links);
+    $calculated=workspace_trip_storage_enabled($table)
+        ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible)) : [];
     $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         !in_array($link['kind'],['unload-points','fleet-vehicles'],true));
@@ -48,6 +51,11 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             $values=json_decode($record['values_json'],true);
             $references=json_decode($record['cell_references']??'{}',true);
             if ($numeric && $margin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
+            if ($numeric && $storageCatalog!==null && !empty($values['BD'])) {
+                $storage=workspace_trip_storage_result($values,$references,$storageCatalog);
+                $values=array_replace($values,['BF'=>$storage['value']],$storage['days']??[]);
+            }
+            if ($numeric) workspace_trip_apply_totals($values,$calculated);
             $status=$statuses[(int)$record['status_id']]??null;
             if ($status!==null) $values['A']=$status;
             $pointId=$references['K']['id']??0;
@@ -98,9 +106,9 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                         default=>vitrine_compact_display($value,$compact[$field]),
                     };
                     $shownMatches=$display!==$value && $contains($display);
-                    if (!$shownMatches && $field==='F' && ($compact[$field]??null)==='date' &&
-                        (is_int($raw) || is_float($raw)) && ($date=workspace_trip_date_key($raw))!==null) {
-                        $shownMatches=$contains(vitrine_compact_display($date,'date'));
+                    if (!$shownMatches && ($compact[$field]??null)==='date' && (is_int($raw) || is_float($raw))) {
+                        $date=$field==='F' ? workspace_trip_date_key($raw) : workspace_trip_storage_date($raw);
+                        $shownMatches=$date!==null && $contains(vitrine_compact_display($date,'date'));
                     }
                     if (strlen($value)<=128 && count($formattedMatches[$field]??[])<1024) {
                         $formattedMatches[$field][$cacheKey]=$shownMatches;

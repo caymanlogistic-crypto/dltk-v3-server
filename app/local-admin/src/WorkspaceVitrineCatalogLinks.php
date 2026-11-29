@@ -58,6 +58,7 @@ function vitrine_bound_catalog_menu(array $tables): array {
             [$table['id']])->fetchAll();
         $fleetEnabled=isset($links['O']);
         foreach($additional as $catalog){
+            if (workspace_catalog_kind_hidden_in_vitrine($catalog['kind'])) continue;
             if ($fleetEnabled && in_array($catalog['kind'],['transport','drivers-detailed','drivers-legacy'],true)) continue;
             if(workspace_can('catalog',(string)$catalog['id'],'view',$table['id'])) $items[]=$catalog;
         }
@@ -182,6 +183,10 @@ function vitrine_derived_catalog_columns(array $links): array {
 function vitrine_require_manual_field(array $table,string $column): void {
     if ($column==='Z' && workspace_trip_margin_enabled($table)) {
         throw new ApiError('derived_field','Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.',403);
+    }
+    if (workspace_trip_storage_enabled($table) &&
+        (in_array($column,WORKSPACE_TRIP_STORAGE_FIELDS,true) || isset(WORKSPACE_TRIP_TOTAL_FIELDS[$column]))) {
+        throw new ApiError('derived_field','Ячейка рассчитывается автоматически.',403);
     }
     if (isset(vitrine_derived_catalog_columns(vitrine_catalog_links($table))[$column])) {
         throw new ApiError('derived_field','Данные берутся из справочника. Эту ячейку нельзя редактировать.',403);

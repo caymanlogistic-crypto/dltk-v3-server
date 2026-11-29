@@ -1,0 +1,108 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
+
+function storage_check(mixed $actual,mixed $expected,string $case): void {
+    if ($actual!==$expected) {
+        throw new RuntimeException($case.': expected '.json_encode($expected).', got '.json_encode($actual));
+    }
+}
+
+function storage_rows(string $stage,int $free,array $intervals,string $mode='Общий'): array {
+    $rows=[[
+        'section'=>'Терминалы','mode'=>$mode,'rawRates'=>[40=>$free],
+        'storage'=>['stage'=>$stage,'kind'=>'free_days'],
+    ]];
+    foreach ($intervals as [$first,$last,$value]) {
+        $rows[]=[
+            'section'=>'Терминалы','mode'=>$mode,'rawRates'=>[40=>$value],
+            'storage'=>['stage'=>$stage,'kind'=>'daily_rate','dayFrom'=>$first,'dayTo'=>$last],
+        ];
+    }
+    return $rows;
+}
+
+$before='before_clearance';
+$after='after_clearance';
+$first='2026-11-01';
+$next='2026-11-05';
+$prior=[
+    ...storage_rows($before,2,[[3,4,100.25],[5,null,200]],'ВТТ'),
+    ...storage_rows($after,2,[[3,null,300]],'ВТТ'),
+    ...storage_rows($after,1,[[2,null,999]],'ГТД'),
+];
+$new=[
+    ...storage_rows($before,1,[[2,3,400],[4,4,500.5],[5,null,600]],'ВТТ'),
+    ...storage_rows($after,1,[[2,null,700]],'ВТТ'),
+    ...storage_rows($after,1,[[2,null,999]],'ГТД'),
+];
+$irrelevant=storage_rows($before,0,[[1,null,1]],'ВТТ');
+foreach ($irrelevant as $row) $new[]=array_replace($row,['section'=>'ОПАСКА']);
+$rowsAt=static fn(string $date): array=>$date<$next ? $prior : $new;
+$result=workspace_terminal_storage_calculate('2026-11-02','2026-11-06','2026-11-09',40,[$next,$first],$rowsAt,'ВТТ');
+storage_check($result['total'],260075,'Tariff change while in storage');
+storage_check(array_map(static fn(array $part): array=>[
+    $part['stage'],$part['from'],$part['firstDay'],$part['lastDay'],$part['rate'],$part['edition'],
+],$result['segments']),[
+    [$before,'2026-11-02',1,2,0,$first],
+    [$before,'2026-11-04',3,3,10025,$first],
+    [$before,'2026-11-05',4,4,50050,$next],
+    [$before,'2026-11-06',5,5,60000,$next],
+    [$after,'2026-11-07',1,1,0,$next],
+    [$after,'2026-11-08',2,3,70000,$next],
+],'Rates, phase ordinals and edition days');
+
+$result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ВТТ');
+storage_check($result['total'],140000,'Same-day release starts terminal storage');
+storage_check(array_column($result['segments'],'firstDay'),[1,2],'Edition change after release keeps the day number');
+$result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ГТД');
+storage_check($result['total'],199800,'Apply the chosen mode instead of the other tariff block');
+foreach ([''=>'storage_mode','ГТД'=>'storage_norm'] as $mode=>$expected) {
+    try {
+        workspace_terminal_storage_calculate('2026-11-02','2026-11-06','2026-11-09',40,[$first,$next],$rowsAt,$mode);
+        throw new RuntimeException('Expected mode error');
+    } catch (ApiError $error) {
+        storage_check($error->publicCode,$expected,'Require a choice and never use the other block as fallback');
+    }
+}
+
+$commonRows=storage_rows($before,2,[[3,null,55]]);
+$result=workspace_terminal_storage_calculate('2026-11-02','2026-11-04','2026-11-04',40,[$first],static fn()=>$commonRows);
+storage_check($result['total'],5500,'Departure on release day and common rate');
+
+foreach ([
+    ['2026-09-31','2026-11-05','2026-11-07',40,'storage_date'],
+    ['2026-11-06','2026-11-07','2026-11-05',40,'storage_date_order'],
+    ['2026-11-02','2026-11-02','2026-11-02',45,'storage_norm'],
+    ['2026-11-02','2026-11-04','2026-11-05',40,'storage_norm'],
+] as [$closed,$released,$departed,$size,$expected]) {
+    try {
+        workspace_terminal_storage_calculate($closed,$released,$departed,$size,[$first],static fn()=>$commonRows);
+        throw new RuntimeException('Expected error '.$expected);
+    } catch (ApiError $error) {
+        storage_check($error->publicCode,$expected,'Validation');
+    }
+}
+
+foreach ([[[4,null,55]],[[3,4,55],[4,null,50]]] as $intervals) {
+    try {
+        workspace_terminal_storage_calculate('2026-11-01','2026-11-04','2026-11-04',40,[$first],
+            static fn()=>storage_rows($before,2,$intervals));
+        throw new RuntimeException('Expected error for missing or overlapping rate');
+    } catch (ApiError $error) {
+        storage_check($error->publicCode,'storage_rate','Missing or overlapping rate');
+    }
+}
+storage_check(workspace_trip_storage_date(46328),'2026-11-02','Imported Excel date');
+storage_check(workspace_trip_storage_date('02.11.26'),'2026-11-02','Grid date');
+storage_check(workspace_trip_storage_date('31.09.26'),null,'Invalid date');
+storage_check(workspace_trip_storage_date('02.11 — 04.11.26'),null,'Date ranges cannot be used for storage');
+$inputs=['BF'=>'6 200','BG'=>'4 400','BM'=>'2','BN'=>'1 500','BP'=>'3','BQ'=>'2 500','BS'=>'500','BT'=>'30 000'];
+$totals=['BL'=>'10 600','BO'=>'3 000','BR'=>'7 500','BU'=>'41 000','BV'=>'51 600'];
+$columns=workspace_trip_calculation_columns(12,array_keys($inputs+$totals+WORKSPACE_TRIP_CALC_INPUTS));
+workspace_trip_apply_totals($inputs,$columns);
+storage_check(array_intersect_key($inputs,$totals),$totals,'Avtovyvoz subtotals and total');
+storage_check(workspace_trip_calc_input('1000.5'),'1 000,50','Trip amount formatting');
+echo "Terminal storage checks passed.\n";
