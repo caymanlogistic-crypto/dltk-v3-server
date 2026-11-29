@@ -3437,8 +3437,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
     var(--vitrine-range-bottom,0px) var(--vitrine-range-left,0px);
   pointer-events:none;
 }
-.vitrine .vitrine-table tbody tr:not([data-trip-draft]) > td[data-derived-source]:not(.is-current-cell),
-.vitrine .vitrine-table tbody tr.is-current-row:not([data-trip-draft]) > td[data-derived-source]:not(.is-current-cell) {
+.vitrine .vitrine-table tbody tr:not([data-trip-draft]) > td:is([data-derived-source],[data-trip-storage-date]):not(.is-current-cell),
+.vitrine .vitrine-table tbody tr.is-current-row:not([data-trip-draft]) > td:is([data-derived-source],[data-trip-storage-date]):not(.is-current-cell) {
   background:var(--vitrine-readonly-fill,var(--vitrine-preset-gray));
 }
 .vitrine tr:not([data-trip-draft]) > td[data-derived-source]:empty::before { content:"—"; color:var(--text-muted); }
