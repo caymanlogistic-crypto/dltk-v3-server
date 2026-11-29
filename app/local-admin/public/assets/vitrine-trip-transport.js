@@ -73,7 +73,7 @@
   }
 
   async function open(origin,firstCharacter=null) {
-    if (!origin || dialog.open || window.VitrineGrid.editing()) return;
+    if (!origin || active || window.VitrineGrid.editing()) return;
     const state={origin,request:new AbortController(),saving:false};
     const signal=state.request.signal;
     const number=Number(origin.dataset.row);
@@ -143,11 +143,8 @@
   window.VitrineTripTransport=Object.freeze({open});
 
   copyData.addEventListener('click',()=>{
-    const state=active;
-    window.VitrineTripDetails.open(state.origin,{
-      fromEditor:copyData,
-      savedNotice:state.transportChanged || state.driverChanged,
-    });
+    active.showDetails=true;
+    dialog.close();
   });
 
   form.addEventListener('submit',async event=>{
@@ -204,8 +201,22 @@
   cancel.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('cancel',event=>{if (active?.saving) event.preventDefault();});
   dialog.addEventListener('close',()=>{
-    active?.request.abort();
-    active?.origin.focus({preventScroll:true});
+    const state=active;
     active=null;
+    if (!state) return;
+    if (state.showDetails) {
+      state.showDetails=false;
+      window.VitrineTripDetails.open(state.origin,{
+        savedNotice:state.transportChanged || state.driverChanged,
+        onClose:()=>{
+          active=state;
+          dialog.showModal();
+          copyData.focus();
+        },
+      });
+    } else {
+      state.request.abort();
+      state.origin.focus({preventScroll:true});
+    }
   });
 })();

@@ -8,11 +8,11 @@
   let clipboardText = '';
   let request;
   let origin;
-  let returnFocus;
-  let editingFrom;
+  let resumeEditor;
+  let editRequested = false;
 
   editButton.addEventListener('click',()=>{
-    if (!returnFocus) editingFrom=origin;
+    editRequested = true;
     dialog.close();
   });
 
@@ -29,12 +29,12 @@
     window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
   });
 
-  async function open(cell, {fromEditor=null, savedNotice=false}={}) {
-    if (!cell || dialog.open || window.VitrineGrid?.editing()) return;
+  async function open(cell, {onClose=null, savedNotice=false}={}) {
+    if (!cell || origin || window.VitrineGrid?.editing()) return;
     origin = cell;
-    returnFocus = fromEditor;
+    resumeEditor = onClose;
     editButton.hidden=!origin.hasAttribute('data-trip-transport-editor');
-    if (!returnFocus) window.VitrineGrid?.select(origin);
+    if (!resumeEditor) window.VitrineGrid?.select(origin);
     request = new AbortController();
     const {signal} = request;
     content.textContent = 'Загрузка…';
@@ -94,13 +94,14 @@
     clipboardText = '';
     copyButton.disabled = true;
     content.replaceChildren();
-    (returnFocus ?? origin)?.focus({preventScroll:true});
+    const cell = origin;
+    const resume = resumeEditor;
+    const edit = editRequested;
     origin = null;
-    returnFocus = null;
-    if (editingFrom) {
-      const cell=editingFrom;
-      editingFrom=null;
-      window.VitrineTripTransport?.open(cell);
-    }
+    resumeEditor = null;
+    editRequested = false;
+    if (resume) resume();
+    else if (edit) window.VitrineTripTransport?.open(cell);
+    else cell?.focus({preventScroll:true});
   });
 })();
