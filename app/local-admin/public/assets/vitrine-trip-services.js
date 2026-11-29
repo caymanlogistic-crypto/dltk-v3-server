@@ -17,6 +17,8 @@
   const content=dialog.querySelector('[data-services-items]');
   const tbody=content.querySelector('[data-service-lines]');
   const storageBody=content.querySelector('[data-storage-lines]');
+  const storageTable=storageBody.closest('table');
+  const serviceTable=tbody.closest('table');
   const total=dialog.querySelector('[data-services-total]');
   const subtotal=total.querySelector('[data-services-subtotal]');
   const totalAmount=subtotal.querySelector('strong');
@@ -94,7 +96,24 @@
     return (days ? amount : (rate??0n))<=limit ? amount : null;
   }
 
+  function showTripHeading() {
+    const lines=[...active.lines.values(),...Array.from(active.storageGroups.values()).flatMap(group=>group.lines)];
+    const dates=[...new Set(lines.map(line=>line.tariffEdition()).filter(Boolean))].sort();
+    const format=date=>date.split('-').reverse().join('.');
+    const editions=dates.map((date,index)=>(dates.length>1 ? '['+(index+1)+'] ' : '')+'с '+format(date)).join(', ');
+    const {terminal,container}=active.trip;
+    const heading=[[terminal,editions].filter(Boolean).join(' - '),container].filter(Boolean).join(' · ');
+    tripContext.hidden=!heading;
+    tripContext.textContent=heading ? ' · '+heading : '';
+    for (const line of lines) {
+      const index=dates.length>1 ? dates.indexOf(line.tariffEdition()) : -1;
+      line.tariffMarker.textContent=index===-1 ? '' : '['+(index+1)+']';
+      line.tariffMarker.hidden=index===-1;
+    }
+  }
+
   function preview() {
+    showTripHeading();
     let sum=0n, complete=true;
     for (const line of active.lines.values()) {
       const quantity=readQuantity(line.factor.value);
@@ -109,7 +128,7 @@
       let groupAmount=0n;
       for (const line of group.lines) {
         const amount=storageLineAmount(line);
-        line.amount.textContent=amount===null ? '—' : money(amount);
+        line.amount.textContent=amount===null ? '—' : money(amount)+' ₽';
         if (groupAmount!==null) groupAmount=amount===null ? null : groupAmount+amount;
       }
       const previous=storageAmounts[group.scope];
@@ -138,6 +157,7 @@
     const {pages}=active;
     active.page=index;
     pages.forEach((rows,i)=>rows.forEach(row=>row.hidden=i!==index));
+    showTables(pages[index]);
     pager.hidden=pages.length<2;
     pageStatus.textContent=(index+1)+' / '+pages.length;
     pageButtons[0].disabled=index===0;
@@ -145,6 +165,7 @@
   }
 
   function showPageWith(row) {
+    row=row?.closest('tr');
     const index=active.pages.findIndex(rows=>rows.includes(row));
     showPage(Math.max(0,index));
   }
@@ -152,30 +173,48 @@
   function fitPages(anchor) {
     active.fitAnchor=anchor;
     const rows=[...storageBody.rows,...tbody.rows];
-    if (!rows.length) return;
+    showTables(rows);
+    if (!rows.length) {
+      active.pages=[[]];
+      showPage(0);
+      return;
+    }
     rows.forEach(row=>row.hidden=false);
-    const table=tbody.closest('table');
-    const room=()=>parseFloat(getComputedStyle(dialog).maxHeight)-form.offsetHeight+table.offsetHeight-7;
+    const room=()=>parseFloat(getComputedStyle(dialog).maxHeight)-form.offsetHeight+content.offsetHeight-7;
+    const header=storageTable.tHead.getBoundingClientRect().height;
+    const gap=parseFloat(getComputedStyle(serviceTable).marginBlockStart)||0;
     pager.hidden=true;
-    if (table.offsetHeight<=room()) {
+    if (content.offsetHeight<=room()) {
       active.pages=[rows];
     } else {
       pager.hidden=false;
       const available=room();
       active.pages=[[]];
       let used=0;
+      let hasStorage=false;
       rows.forEach((row,index)=>{
         const height=row.getBoundingClientRect().height;
         const next=row.classList.contains('vitrine-service-section') ? (rows[index+1]?.getBoundingClientRect().height??0) : 0;
-        if (used && used+height+next>available) {
+        const isStorage=row.parentElement===storageBody;
+        const space=isStorage ? (hasStorage ? 0 : header) : (hasStorage && row===tbody.firstElementChild ? gap : 0);
+        if (used && used+space+height+next>available) {
           active.pages.push([]);
-          used=0;
+          used=isStorage ? header : 0;
+          hasStorage=false;
+        } else {
+          used+=space;
         }
         active.pages.at(-1).push(row);
         used+=height;
+        hasStorage||=isStorage;
       });
     }
     showPageWith(anchor);
+  }
+
+  function showTables(rows) {
+    storageTable.hidden=!rows.some(row=>row.parentElement===storageBody);
+    serviceTable.hidden=!rows.some(row=>row.parentElement===tbody);
   }
 
   for (const button of pageButtons) {
@@ -232,15 +271,30 @@
   function showStorageQuote(context,days,storage) {
     context.storage=storage;
     context.storageDays=days;
-    for (const [column,output] of context.dayFields) output.value=days[column]||'—';
     context.storageGroups.clear();
     storageBody.replaceChildren();
-    for (const [scope,caption] of [['terminal','Терминалу'],['client','Клиенту']]) {
-      const quote=storage[scope];
-      if (!quote) continue;
-      sectionRow(storageBody,'Хранение · '+caption);
-      const periods=storageByPeriod(quote);
-      for (const [column,stage,label] of storagePeriods) {
+    const sides=[
+      {scope:'terminal',caption:'Терминалу',visible:Object.hasOwn(storage,'terminal')},
+      {scope:'client',caption:'Клиенту',visible:storage.clientVisible},
+    ];
+    for (const {scope,visible} of sides) storageTable.querySelector('[data-storage-scope="'+scope+'"]').hidden=!visible;
+    const visibleSides=sides.filter(side=>side.visible)
+      .map(side=>({...side,periods:storage[side.scope] ? storageByPeriod(storage[side.scope]) : null}));
+    const hasQuote=visibleSides.some(side=>side.periods);
+    for (const [column,stage,label] of storagePeriods) {
+      if (!Object.hasOwn(context.initialDays,column) && !hasQuote) continue;
+      const row=node('tr');
+      const heading=node('th','',label);
+      heading.scope='row';
+      row.append(heading,node('td','',days[column]||'—'));
+      storageBody.append(row);
+      for (const {scope,caption,periods} of visibleSides) {
+        const cell=node('td');
+        row.append(cell);
+        if (!periods) {
+          cell.textContent='—';
+          continue;
+        }
         const key=scope+':'+column;
         const saved=storage.overrides?.[key]?.map(({days,rate,from})=>({
           base:rate===null ? '' : money(BigInt(rate)),factor:String(days),from,
@@ -248,7 +302,7 @@
         const draft=context.storageEdits.has(key) ? context.storageEdits.get(key) : saved;
         const auto=[...periods[stage].values()];
         const entries=draft??(auto.length ? auto : [{base:'',factor:'0',from:null}]);
-        const group={scope,key,lines:[],reset:null};
+        const group={scope,key,lines:[],reset:null,row,cell};
         context.storageGroups.set(key,group);
         for (const [index,entry] of entries.entries()) {
           const item={label,accessible:caption+' · '+label+(entries.length>1 ? ' · '+(index+1) : ''),
@@ -267,7 +321,7 @@
             showPageWith(line.row);
             line.factor.focus({preventScroll:true});
           });
-          group.lines[0].row.querySelector('th').append(reset);
+          cell.append(reset);
           group.reset=reset;
         }
       }
@@ -294,7 +348,6 @@
     for (const [id,line] of context.lines) {
       line.quote=rates[id.split(':')[0]]??null;
       if (line.useQuote) line.base.value=line.quote?.amount??'';
-      line.showDate();
     }
     preview();
     const anchor=document.activeElement?.closest('[data-service-line]')??context.pages?.[context.page]?.[0];
@@ -376,40 +429,22 @@
         } else requestStorage(context,draft.dates);
       });
     }
-    for (const [column,label] of [['BC','СВХ, факт (дни)'],['BE','Терминал, факт (дни)']]) {
-      if (!Object.hasOwn(context.initialDays,column)) continue;
-      const group=node('div','vitrine-services-storage-field');
-      const output=node('output','vitrine-services-days');
-      output.setAttribute('aria-label',label);
-      group.append(node('span','field-label',label),output);
-      storageFields.append(group);
-      context.dayFields.set(column,output);
-    }
     storageFields.hidden=!storageFields.childElementCount;
   }
 
   function renderLine(item,id,entry,group=null) {
-    const tr=node('tr');
-    tr.dataset.serviceLine=id;
-    const service=node('th','',item.label);
-    service.scope='row';
-    const rateCell=node('td');
+    const row=group?.row??node('tr');
+    const element=group ? node('div','vitrine-storage-entry') : row;
+    element.dataset.serviceLine=id;
     const base=node('input','field-input');base.type='text';base.inputMode='decimal';base.maxLength=22;
-    if (group) base.placeholder='Ставка за день';
+    if (group) base.placeholder='Ставка';
     base.value=entry?.base??item.rate?.amount??'';
     const label=item.accessible??item.label;
     base.setAttribute('aria-label','Ставка — '+label);
-    const rateDate=node('small','cell-muted vitrine-services-rate-date');
-    function showDate() {
-      const from=entry && base.value===entry.base ? entry.from
-        : (base.value===line.quote?.amount ? line.quote.from : null);
-      rateDate.textContent=from ? 'с '+from.split('-').reverse().join('.') : '';
-      rateDate.hidden=!from;
-    }
+    const tariffMarker=node('small','cell-muted vitrine-services-rate-date');
+    tariffMarker.hidden=true;
     const rateFields=node('div','vitrine-services-rate');
-    rateFields.append(base,rateDate);
-    rateCell.append(rateFields);
-    const multiplierCell=node('td');
+    rateFields.append(base,tariffMarker);
     const factor=node('input','field-input');factor.type='text';factor.inputMode=group ? 'numeric' : 'decimal';factor.maxLength=group ? 5 : 19;
     const unit=group ? 'дни' : 'количество';
     factor.value=entry?.factor??'0';factor.setAttribute('aria-label',(group ? 'Дни' : 'Количество')+' — '+label);
@@ -420,15 +455,25 @@
     increase.setAttribute('aria-label','Увеличить '+unit+' — '+label);
     const stepper=node('div','number-input');
     stepper.append(decrease,factor,increase);
-    multiplierCell.append(stepper);
-    const amount=node('td','vitrine-services-amount');
+    const amount=node(group ? 'span' : 'td','vitrine-services-amount');
     amount.setAttribute('aria-label','Сумма — '+label);
-    tr.append(service,rateCell,multiplierCell,amount);
-    (group ? storageBody : tbody).append(tr);
-    const line={item,base,factor,amount,decrease,increase,entry,quote:item.rate,useQuote:!entry,showDate,group,row:tr};
+    if (group) {
+      element.append(rateFields,stepper,amount);
+      group.cell.append(element);
+    } else {
+      const service=node('th','',item.label);
+      service.scope='row';
+      const rateCell=node('td'), multiplierCell=node('td');
+      rateCell.append(rateFields);
+      multiplierCell.append(stepper);
+      row.append(service,rateCell,multiplierCell,amount);
+      tbody.append(row);
+    }
+    const tariffEdition=()=>entry && base.value===entry.base ? entry.from
+      : (base.value===line.quote?.amount ? line.quote.from : null);
+    const line={item,base,factor,amount,decrease,increase,entry,quote:item.rate,useQuote:!entry,tariffEdition,tariffMarker,group,row};
     if (group) group.lines.push(line);
     else active.lines.set(id,line);
-    showDate();
     lineState(line);
     const updatePreview=()=>{
       if (group) {
@@ -437,12 +482,11 @@
         if (group.reset) group.reset.hidden=false;
       }
       preview();
-      fitAfterInput(tr);
+      fitAfterInput(row);
     };
     base.addEventListener('input',()=>{
       base.removeAttribute('aria-invalid');
       line.useQuote=false;
-      showDate();
       updatePreview();
     });
     function updateQuantity() {
@@ -475,8 +519,7 @@
     const {items,trip,version,editable}=data;
     active.version=version;
     errorText.hidden=true;
-    tripContext.textContent=[trip?.container,trip?.terminal].filter(Boolean).join(' · ');
-    tripContext.hidden=!tripContext.textContent;
+    active.trip=trip??{};
     renderStorage(active,data);
     let section;
     for (const item of items) {
@@ -499,7 +542,7 @@
   async function load(origin) {
     const controller=new AbortController();
     const row=Number(origin.dataset.row);
-    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),dayFields:new Map(),
+    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),
       storageGroups:new Map(),storageEdits:new Map(),saving:false,retry:null};
     active=context;
     content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageNotice.hidden=true;

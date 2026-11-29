@@ -1,20 +1,31 @@
-<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog" aria-labelledby="trip-services-title" aria-describedby="trip-services-context">
+<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog" aria-labelledby="trip-services-title">
   <form data-trip-services-form>
-    <header class="modal-head"><h2 class="modal-title" id="trip-services-title">Услуги терминала</h2></header>
+    <header class="modal-head">
+      <h2 class="modal-title" id="trip-services-title">Услуги терминала<span data-services-context hidden></span></h2>
+    </header>
     <div class="modal-body">
-      <p id="trip-services-context" data-services-context hidden></p>
       <p data-services-message role="status" hidden></p>
       <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Хранение" hidden></div>
       <p class="cell-muted" data-storage-notice role="status" hidden></p>
       <div data-services-items hidden>
-        <table class="vitrine-service-rates" aria-label="Услуги рейса">
+        <table class="vitrine-service-rates vitrine-storage-table" aria-label="Хранение" hidden>
+          <thead>
+            <tr>
+              <th scope="col">Период</th>
+              <th scope="col">Факт, дн.</th>
+              <th scope="col" data-storage-scope="terminal">Терминалу</th>
+              <th scope="col" data-storage-scope="client">Клиенту</th>
+            </tr>
+          </thead>
+          <tbody data-storage-lines></tbody>
+        </table>
+        <table class="vitrine-service-rates" aria-label="Услуги рейса" hidden>
           <colgroup>
             <col>
             <col class="vitrine-service-rate-column">
             <col class="vitrine-service-quantity-column">
             <col class="vitrine-service-amount-column">
           </colgroup>
-          <tbody data-storage-lines></tbody>
           <tbody data-service-lines></tbody>
         </table>
       </div>
