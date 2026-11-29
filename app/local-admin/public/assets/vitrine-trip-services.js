@@ -274,7 +274,6 @@
 
   function showStorageQuote(context,days,storage) {
     context.storage=storage;
-    context.storageDays=days;
     context.storageGroups.clear();
     storageBody.replaceChildren();
     const sides=[
@@ -303,30 +302,15 @@
         const saved=storage.overrides?.[key]?.map(({days,rate,from})=>({
           base:rate===null ? '' : money(BigInt(rate)),factor:String(days),from,
         }));
-        const draft=context.storageEdits.has(key) ? context.storageEdits.get(key) : saved;
+        const draft=context.storageEdits.get(key)??saved;
         const auto=[...periods[stage].values()];
         const entries=draft??(auto.length ? auto : [{base:'',factor:'0',from:null}]);
-        const group={scope,key,lines:[],reset:null,row,cell};
+        const group={scope,key,lines:[],row,cell};
         context.storageGroups.set(key,group);
         for (const [index,entry] of entries.entries()) {
           const item={label,accessible:caption+' · '+label+(entries.length>1 ? ' · '+(index+1) : ''),
             editable:storage.editable?.[scope]};
           renderLine(item,key+':'+index,entry,group);
-        }
-        if (group.lines[0].item.editable) {
-          const reset=node('button','btn btn-secondary','По прайсу');
-          reset.type='button';reset.dataset.storageReset='';
-          reset.setAttribute('aria-label','Вернуть расчёт по прайсу — '+caption+' · '+label);
-          reset.hidden=!draft;
-          reset.addEventListener('click',()=>{
-            context.storageEdits.set(key,null);
-            showStorageQuote(context,context.storageDays,context.storage);
-            const line=context.storageGroups.get(key).lines[0];
-            showPageWith(line.row);
-            line.factor.focus({preventScroll:true});
-          });
-          cell.append(reset);
-          group.reset=reset;
         }
       }
     }
@@ -483,7 +467,6 @@
       if (group) {
         active.storageEdits.set(group.key,group.lines.map(line=>({base:line.base.value,factor:line.factor.value,
           from:line.base.value===line.entry.base ? line.entry.from : null})));
-        if (group.reset) group.reset.hidden=false;
       }
       preview();
       fitAfterInput(row);
@@ -596,10 +579,6 @@
   function submittedStorage(context) {
     const edits={};
     for (const [key,change] of context.storageEdits) {
-      if (change===null) {
-        edits[key]=null;
-        continue;
-      }
       const group=context.storageGroups.get(key);
       if (!group) {
         window.PlanexNotifications.show({tone:'danger',message:'Проверьте даты и тариф хранения перед сохранением ручных правок.'});
@@ -630,7 +609,6 @@
   function setStorageEditing(context) {
     for (const group of context.storageGroups.values()) {
       group.lines.forEach(lineState);
-      if (group.reset) group.reset.disabled=context.saving;
     }
   }
 
