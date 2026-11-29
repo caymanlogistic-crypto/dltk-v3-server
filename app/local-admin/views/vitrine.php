@@ -133,11 +133,11 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta name="workspace-table" content="<?= $escape($currentTable['slug']) ?>">
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
   <title><?= $escape($currentTable['title']) ?> — ЛК ДЛТК</title>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=tariff-price-dialog'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=avtovyvoz-centered-toolbar'),ENT_QUOTES,'UTF-8') ?>">
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=trip-views-grouping-2')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=avtovyvoz-toolbar')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=account-password-1')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
@@ -173,7 +173,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=quick-catalog-2')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=avtovyvoz-toolbar')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog')) ?>"></script>
   <?php endif; ?>
@@ -312,7 +312,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
     <?php if ($directory): ?>
       <?php require __DIR__.'/vitrine-directory-toolbar.php'; ?>
     <?php else: ?>
-    <section class="vitrine-catalog-toolbar" aria-label="Управление таблицей">
+    <section class="vitrine-catalog-toolbar<?= $isAvtovyvoz ? ' vitrine-avtovyvoz-toolbar' : '' ?>" aria-label="Управление таблицей">
       <h1>Таблица: <strong><?= $escape($currentTable['title']) ?></strong></h1>
       <?php if ($isAvtovyvoz):
           $tripViewQuery=['table'=>'vyvoz']+($rowArchive ? ['archive'=>'1'] : []);
@@ -342,21 +342,8 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
         <input type="hidden" name="table" value="vyvoz">
         <?php if ($tripView!==''): ?><input type="hidden" name="tripView" value="<?= $escape($tripView) ?>"><?php endif; ?>
         <?php if ($rowArchive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
-        <?php require __DIR__.'/vitrine-archive-filter.php'; ?>
-        <?php
-        $tripFilters=[
-            'tripStatus'=>['A','Статус рейса','Все статусы',array_column($data['statuses'],'name')],
-            'tripClient'=>['B','Клиент','Все клиенты',$data['sharedOptions']['B']??[]],
-        ];
-        foreach ($tripFilters as $parameter=>[$column,$label,$all,$choices]):
-            if (!workspace_can('field',$column,'view',$currentTable['id'])) continue;
-            $options=[['value'=>'all','label'=>$all]];
-            foreach ($choices as $choice) {
-                $options[]=is_array($choice) ? $choice : ['value'=>$choice,'label'=>$choice];
-            }
-        ?>
-        <div class="vitrine-directory-visibility" data-vitrine-filter-param="<?= $escape($parameter) ?>"
-             data-filter-label="<?= $escape($label) ?>" data-filter-options="<?= $escape(wjson($options)) ?>"></div>
+        <?php foreach (['tripStatus','tripClient'] as $filter): ?>
+          <?php if (isset($tripViewQuery[$filter])): ?><input type="hidden" name="<?= $escape($filter) ?>" value="<?= $escape($tripViewQuery[$filter]) ?>"><?php endif; ?>
         <?php endforeach; ?>
         <div class="vitrine-search-field">
           <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape(workspace_vyvoz_filter('q')) ?>"

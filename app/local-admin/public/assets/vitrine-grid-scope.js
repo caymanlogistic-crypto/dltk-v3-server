@@ -3,7 +3,7 @@
   const catalog = document.body.dataset.vitrineCatalog;
   const tableSlug = document.body.dataset.workspaceTable || 'vyvoz';
   const pageFilters = new URLSearchParams(location.search);
-  const immediateFilters=[...document.querySelectorAll('[data-vitrine-filter-param]')].map(node=>node.dataset.vitrineFilterParam);
+  const tripFilters = ['tripStatus','tripClient'];
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripStorage = false} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     if (!catalog && tableSlug==='vyvoz' && pageFilters.get('tripView')==='terminal-expenses'
@@ -16,11 +16,10 @@
       if (catalog === 'entries' && pageFilters.has('partyRole')) params.set('partyRole',pageFilters.get('partyRole'));
       if (pageFilters.has('archive')) params.set('archive',pageFilters.get('archive'));
       if ((catalog || tableSlug==='vyvoz') && search) params.set('q',search);
-      if (immediateFilters.length) {
-        const current=new URLSearchParams(location.search);
-        for (const key of immediateFilters) {
-          const value=current.get(key);
-          if (value) params.set(key,value); else params.delete(key);
+      if (!catalog && tableSlug==='vyvoz') {
+        for (const key of tripFilters) {
+          const value=pageFilters.get(key);
+          if (value) params.set(key,value);
         }
       }
     }
@@ -37,7 +36,7 @@
   document.querySelectorAll('[data-trip-view-link], [data-trip-settings-link]').forEach(link=>link.addEventListener('click',()=>{
     const current=new URL(location.href);
     const target=new URL(link.href);
-    for (const key of ['archive','q','tripStatus','tripClient']) {
+    for (const key of ['archive','q',...tripFilters]) {
       const value=current.searchParams.get(key);
       if (value) target.searchParams.set(key,value);
       else target.searchParams.delete(key);
