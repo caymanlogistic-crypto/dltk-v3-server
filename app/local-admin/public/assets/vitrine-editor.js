@@ -57,6 +57,7 @@
   function hasDraft(editor) {
     return editor.field.value !== editor.initialValue
       || editor.tripChargeOption!==editor.initialTripChargeOption
+      || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
       || editor.fleetDriver?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
@@ -392,6 +393,15 @@
   async function save(reset = false, clear = false) {
     if (!active || active.saving) return;
     const editor = active;
+    const multiplier=editor.tariff?.multiplier;
+    if (!reset && !clear && editor.tariff?.checkbox.checked && !multiplier.validity.valid) {
+      editor.error.textContent=multiplier.validationMessage;
+      editor.error.hidden=false;
+      multiplier.setAttribute('aria-invalid','true');
+      multiplier.focus();
+      fitEditor();
+      return;
+    }
     if (editor.cell.dataset.kind === 'password' && editor.field.value === '') { close(); return; }
     if (!reset && !clear && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') && !hasDraft(editor)) {
       close();
@@ -423,9 +433,8 @@
     editor.buttons.forEach(button => { button.disabled = true; });
     editor.field.disabled = true;
     if (editor.tripChargeControl) editor.tripChargeControl.disabled=true;
-    const tariffCheckbox=editor.tariff?.checkbox;
-    const canToggleTariff=tariffCheckbox && !tariffCheckbox.disabled;
-    if (canToggleTariff) tariffCheckbox.disabled=true;
+    const tariffControls=[editor.tariff?.checkbox,multiplier].filter(control=>control && !control.disabled);
+    tariffControls.forEach(control=>control.disabled=true);
     if (editor.orderField) editor.orderField.disabled = true;
     if (editor.requestField) editor.requestField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
@@ -459,7 +468,7 @@
       editor.buttons.forEach(button => { button.disabled = false; });
       editor.field.disabled = false;
       if (editor.tripChargeControl) editor.tripChargeControl.disabled=false;
-      if (canToggleTariff) tariffCheckbox.disabled=false;
+      tariffControls.forEach(control=>control.disabled=false);
       if (editor.orderField) editor.orderField.disabled = false;
       if (editor.requestField) editor.requestField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
@@ -513,9 +522,23 @@
       dirty:() => fields.some((input,index) => input.value !== initial[index]),
       values:() => Object.fromEntries(peers.map((peer,index) => [peer.dataset.column,fields[index].value]))};
   }
+  const tripChargeWholeRubles=new Intl.NumberFormat('ru-RU');
+  function multiplyTripCharge(rate, coefficient) {
+    const match=coefficient.trim().match(/^([0-9]+)(?:[.,]([0-9]+))?$/);
+    if (!match) return null;
+    const [,whole,fraction='']=match;
+    const factor=BigInt(whole+fraction);
+    if (factor===0n) return null;
+    const scale=10n**BigInt(fraction.length);
+    const minor=(BigInt(rate.minor)*factor+scale/2n)/scale;
+    if (minor===0n || minor>=100000000000000n) return null;
+    const cents=minor%100n;
+    return tripChargeWholeRubles.format(minor/100n).replace(/\u00a0/g,' ')
+      +(cents ? ','+String(cents).padStart(2,'0') : '');
+  }
   async function fillTripCharge(editor, tariff, allowSuggestion) {
     const {cell,field} = editor;
-    const {label,checkbox,caption} = tariff;
+    const {multiplierGroup,checkbox,caption,multiplier} = tariff;
     const endpoint = window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(cell.dataset.row)],rowFilters:true});
     const params = new URL(endpoint,location.href);
     params.searchParams.set('tripCharge',cell.dataset.column);
@@ -531,20 +554,32 @@
         const available=prices.filter(price=>price.option===option);
         return available.length===1 ? available[0] : null;
       };
+      function clearMultiplierError() {
+        if (multiplier.hasAttribute('aria-invalid')) editor.error.hidden=true;
+        multiplier.removeAttribute('aria-invalid');
+        multiplier.setCustomValidity('');
+      }
+      function applyMultiplier() {
+        clearMultiplierError();
+        const amount=multiplyTripCharge(rate,multiplier.value);
+        if (amount===null) {
+          multiplier.setCustomValidity('Введите положительный коэффициент, при котором сумма от 0,01 ₽ до 999 999 999 999,99 ₽.');
+          return;
+        }
+        field.value=amount;
+      }
       function setTariff(next, useTariff, hint) {
-        if (rate && checkbox.checked && field.value===rate.amount) field.value=manualValue;
+        if (checkbox.checked) field.value=manualValue;
         rate=next;
-        checkbox.disabled=!rate;
-        checkbox.checked=false;
+        checkbox.disabled=multiplier.disabled=!rate;
+        checkbox.checked=Boolean(rate && useTariff);
+        clearMultiplierError();
         if (rate) {
           const [year,month,day]=rate.from.split('-');
           caption.replaceChildren('Тариф: ',element('strong','',
             `${rate.amount} ₽ (действует с ${day}.${month}.${year.slice(-2)})`));
           manualValue=field.value;
-          if (useTariff) {
-            field.value=rate.amount;
-            checkbox.checked=true;
-          }
+          if (checkbox.checked) applyMultiplier();
         } else caption.textContent=hint || message || 'Ставка в прайсе не найдена.';
         fitEditor();
       }
@@ -552,12 +587,23 @@
         if (!rate) return;
         if (checkbox.checked) {
           manualValue=field.value;
-          field.value=rate.amount;
-        } else if (field.value===rate.amount) field.value=manualValue;
+          applyMultiplier();
+        } else {
+          field.value=manualValue;
+          clearMultiplierError();
+        }
+        fitEditor();
+      });
+      multiplier.addEventListener('input',()=>{
+        if (!rate) return;
+        if (!checkbox.checked) manualValue=field.value;
+        checkbox.checked=true;
+        applyMultiplier();
         fitEditor();
       });
       field.addEventListener('input',()=>{
         checkbox.checked=false;
+        clearMultiplierError();
       });
 
       const variantNames=Object.entries(variants);
@@ -577,7 +623,7 @@
       control.field.setAttribute('aria-label',variantLabel);
       const group=element('div','vitrine-editor-field-group');
       group.append(element('div','field-label',variantLabel),control.element);
-      label.after(group);
+      multiplierGroup.after(group);
       editor.tripChargeControl=control.field;
       editor.initialTripChargeOption=editor.tripChargeOption=initial;
       setTariff(initial ? pickRate(initial) : null,canPrefill,initial ? '' : chooseHint);
@@ -801,8 +847,20 @@
       const caption=element('span','','Загружаю тариф…');
       caption.setAttribute('aria-live','polite');
       label.append(checkbox,mark,caption);
-      panel.append(label);
-      tariff={label,checkbox,caption};
+      const multiplierGroup=element('label','vitrine-tariff-multiplier');
+      const times=element('span','','×');
+      times.setAttribute('aria-hidden','true');
+      const multiplier=element('input','field-input vitrine-editor-field');
+      multiplier.type='text';
+      multiplier.inputMode='decimal';
+      multiplier.autocomplete='off';
+      multiplier.maxLength=24;
+      multiplier.value='1';
+      multiplier.disabled=true;
+      multiplier.setAttribute('aria-label','Коэффициент тарифа');
+      multiplierGroup.append(times,multiplier);
+      panel.append(label,multiplierGroup);
+      tariff={multiplierGroup,checkbox,caption,multiplier};
     }
     const fieldColor=fieldColorLists[cell.dataset.column];
     if (fieldColor || cell.hasAttribute('data-order-status')) {
@@ -902,13 +960,15 @@
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
       if (!directions[event.key] || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || active?.saving) return;
       if (field.dataset.customSelect && (field.getAttribute('aria-expanded') === 'true' || event.key === 'ArrowDown' || event.key === 'ArrowUp')) return;
-      if (dropoff || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
+      if (event.target!==field || dropoff || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
       event.preventDefault(); event.stopImmediatePropagation();
       close(); move(cell,...directions[event.key],false);
     }, true);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField || fleetDriver?.fields.includes(event.target)) && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
+      if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField
+          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target))
+          && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
         const focusable = [...panel.querySelectorAll('input,textarea,button,select')].filter(node=>
           node.tabIndex>=0 && !node.disabled && !node.closest('[hidden]') && node.getClientRects().length);

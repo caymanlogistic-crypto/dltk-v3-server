@@ -146,6 +146,7 @@ $charges=[
 foreach (['BG'=>'3 721','BH'=>'4 819','BI'=>'5 124'] as $field=>$amount) {
     $rates=workspace_trip_charge_options($charges,$field,40,'ВТТ')['prices'];
     storage_check(array_column($rates,'amount'),[$amount],'Select the correct service for '.$field);
+    storage_check($rates[0]['minor'],workspace_trip_amount_minor($amount),'Expose the exact cents for '.$field);
     storage_check($rates[0]['from'],$first,'Carry the effective date of the chosen tariff');
 }
 $inspection=workspace_trip_charge_options($charges,'BJ',40,'ВТТ')['prices'];

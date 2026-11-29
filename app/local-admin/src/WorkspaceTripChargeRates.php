@@ -51,7 +51,7 @@ function workspace_trip_charge_options(array $rows,string $field,int $size,strin
             $minor=(int)round((float)$rate*100);
             $prices[wjson([$label,$minor,$row['from']])]=[
                 'option'=>array_search($label,WORKSPACE_TRIP_CHARGE_VARIANTS[$field]??[],true) ?: '',
-                'label'=>$label,'amount'=>workspace_trip_amount_label($minor),'from'=>$row['from'],
+                'label'=>$label,'amount'=>workspace_trip_amount_label($minor),'minor'=>$minor,'from'=>$row['from'],
             ];
         }
     }
