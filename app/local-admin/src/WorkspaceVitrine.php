@@ -62,15 +62,21 @@ function vitrine_trip_driver_sections(array $table,array $row,?int $selectedDriv
                     WHERE o.record_id=? AND o.field_key='P' AND e.catalog_id=?",[$row['recordId'],$drivers])->fetchColumn();
             }
         }
-        if ($driver) {
-            $documents=workspace_fleet_document_state(0,$driver,false)['values'];
+        $documents=$driver ? workspace_fleet_document_state(0,$driver,false)['values'] : null;
+        $legacy=null;
+        $legacySource=$row['values']['R']??'';
+        if (!$driver && $selectedDriver===null && $legacySource!=='') {
+            $legacy=workspace_fleet_legacy_trip_documents($legacySource);
+            $documents=$legacy['values'];
+        }
+        if ($documents!==null) {
             $sections['Водитель']['Дата рождения']=$documents['P'];
             $labels=workspace_fleet_document_labels();
             foreach (['Паспорт'=>['J','N','O'],'Водительское удостоверение'=>['K','L','M']] as $section=>$fields) {
                 foreach ($fields as $key) $sections[$section][$labels[$key]]=$documents[$key];
             }
-        } elseif ($selectedDriver===null && !empty($row['values']['R'])) {
-            $sections['Документы из рейса']=['Данные'=>$row['values']['R']];
+            $sections['Паспорт']+=$legacy['additional']??[];
+            if (($legacy['remaining']??'')!=='') $sections['Документы из рейса']=['Данные'=>$legacy['remaining']];
         }
     }
     return $sections;
