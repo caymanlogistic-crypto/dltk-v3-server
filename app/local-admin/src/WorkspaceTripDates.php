@@ -49,7 +49,7 @@ function workspace_trip_day_draft_date(int $row): ?string {
 }
 
 function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?string {
-    if ($row>=-WORKSPACE_AVTOVYVOZ_DRAFT_ROWS) return null;
+    if ($row>=-WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS) return null;
     $date=workspace_trip_day_draft_date($row);
     if ($table['slug']!=='vyvoz' || $date===null || !is_int($anchor) || $anchor<1) {
         throw new ApiError('invalid_trip_day','Проверьте дату новой строки рейса.');
@@ -65,6 +65,7 @@ function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?s
 }
 
 function workspace_trip_date_group_label(string $key): string {
+    if ($key==='planned') return 'ПЛАНИРУЕМЫЕ РЕЙСЫ';
     if ($key==='ambiguous') return 'Дата загрузки не определена';
     if ($key==='undated') return 'Без даты загрузки';
     $date=new DateTimeImmutable($key,new DateTimeZone('Europe/Moscow'));
@@ -73,27 +74,56 @@ function workspace_trip_date_group_label(string $key): string {
     return $date->format('j').' '.$months[(int)$date->format('n')-1].' '.$date->format('Y').' года ('.$weekdays[(int)$date->format('N')-1].')';
 }
 
-function workspace_trip_manifest_order(array $table,array $ids): array {
+function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate): array {
     if (!$ids || !workspace_can('field','F','view',$table['id'])) return ['rowIds'=>$ids,'tripDateGroups'=>[]];
+    $today=(new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
     $placeholders=implode(',',array_fill(0,count($ids),'?'));
     $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS load_date FROM records
         WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$ids]);
     $dates=[];
     $keys=[];
+    $regularRows=[];
+    $plannedRows=[];
     while ($row=$rows->fetch()) {
         $raw=$row['load_date']??'null';
         $key=$keys[$raw]??=workspace_trip_date_group_key(json_decode($raw,true));
-        $dates[$key][]=(int)$row['row_num'];
+        $id=(int)$row['row_num'];
+        if ($groupTripsByDate) {
+            $dates[$key][]=$id;
+        } elseif ($key!=='ambiguous' && $key!=='undated' && $key>$today) {
+            $plannedRows[]=$id;
+        } else {
+            $regularRows[]=$id;
+        }
     }
+
+    if (!$groupTripsByDate) {
+        $markers=$plannedRows ? [['rowId'=>$plannedRows[0],'key'=>'planned','label'=>workspace_trip_date_group_label('planned')]] : [];
+        return ['rowIds'=>array_merge($regularRows,$plannedRows),'tripDateGroups'=>$markers,'tripDateToday'=>$today];
+    }
+
     $ambiguous=$dates['ambiguous']??[];
     $undated=$dates['undated']??[];
     unset($dates['ambiguous'],$dates['undated']);
     ksort($dates,SORT_STRING);
     $dates=workspace_trip_row_order_apply($dates,$table['id']);
-    $groups=['ambiguous'=>$ambiguous]+$dates+['undated'=>$undated];
-    $markers=[];
-    foreach ($groups as $key=>$group) {
-        if ($group) $markers[]=['rowId'=>$group[0],'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
+    $groups=['ambiguous'=>$ambiguous];
+    $plannedGroups=[];
+    foreach ($dates as $key=>$group) {
+        if ($key>$today) $plannedGroups[$key]=$group;
+        else $groups[$key]=$group;
     }
-    return ['rowIds'=>array_merge(...array_values($groups)),'tripDateGroups'=>$markers];
+    $groups['undated']=$undated;
+    $firstPlannedDate=array_key_first($plannedGroups);
+    $ordered=[];
+    $markers=[];
+    foreach ($groups+$plannedGroups as $key=>$group) {
+        if (!$group) continue;
+        if ($key===$firstPlannedDate) {
+            $markers[]=['rowId'=>$group[0],'key'=>'planned','label'=>workspace_trip_date_group_label('planned')];
+        }
+        $markers[]=['rowId'=>$group[0],'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
+        array_push($ordered,...$group);
+    }
+    return ['rowIds'=>$ordered,'tripDateGroups'=>$markers,'tripDateToday'=>$today];
 }

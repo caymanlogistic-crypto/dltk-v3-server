@@ -7,6 +7,13 @@
   document.addEventListener('click', event => {
     for (const instance of instances) if (!instance.element.contains(event.target)) instance.close();
   });
+  function positionFloatingSelects(event) {
+    for (const instance of instances) instance.position?.(event);
+  }
+  window.addEventListener('resize',positionFloatingSelects);
+  document.addEventListener('scroll',positionFloatingSelects,true);
+  window.visualViewport?.addEventListener('resize',positionFloatingSelects);
+  window.visualViewport?.addEventListener('scroll',positionFloatingSelects);
   const observer = new MutationObserver(() => {
     for (const instance of instances) {
       if (instance.element.isConnected) instance.attached = true;
@@ -22,13 +29,14 @@
       .replace(/^\s*([АВЕІКМНОРСТХABEIKMHOPCTX]{2})\s*\p{Pd}\s*([0-9])\s+([0-9]{4})\s*$/u,'$1 $3-$2')
       .replace(/[АВЕІКМНОРСТУХ]/g,
       letter => 'ABEIKMHOPCTYX'['АВЕІКМНОРСТУХ'.indexOf(letter)]).replace(/[\s\p{Pd}]+/gu,''),
-    create(sourceOptions, initialValue = '', {searchable = false, searchKey = value => value, showLabels = false, showColorSwatches = false} = {}) {
+    create(sourceOptions, initialValue = '', {searchable = false, searchKey = value => value, showLabels = false, showColorSwatches = false, floating = false} = {}) {
       const withSwatches = showColorSwatches || sourceOptions.some(option => Object.hasOwn(option, 'color'));
       const normalizeOptions = items => items.map(option => ({value:String(option.value ?? ''),label:String(option.label ?? option.value ?? ''),color:option.color,search:String(option.search ?? '')}));
       let options = normalizeOptions(sourceOptions);
       const id = 'vitrine-select-' + (++sequence);
       const element = document.createElement('div');
       element.className = 'custom-select vitrine-select';
+      if (floating) element.classList.add('vitrine-select-floating');
       const field = document.createElement('input');
       field.type = 'text'; field.readOnly = !searchable;
       field.className = 'cs-trigger vitrine-select-field';
@@ -85,8 +93,20 @@
           node.classList.toggle('is-selected',selected); node.setAttribute('aria-selected',String(selected));
           node.classList.toggle('is-active',i === index);
         });
-        if (nodes[index]) { field.setAttribute('aria-activedescendant',nodes[index].id); nodes[index].scrollIntoView({block:'nearest'}); }
-        else field.removeAttribute('aria-activedescendant');
+        const node=nodes[index];
+        if (!node) {
+          field.removeAttribute('aria-activedescendant');
+          return;
+        }
+        field.setAttribute('aria-activedescendant',node.id);
+        if (!floating) {
+          node.scrollIntoView({block:'nearest'});
+          return;
+        }
+        const item=node.getBoundingClientRect();
+        const scrollport=list.getBoundingClientRect();
+        if (item.top<scrollport.top) list.scrollTop+=item.top-scrollport.top;
+        else if (item.bottom>scrollport.bottom) list.scrollTop+=item.bottom-scrollport.bottom;
       }
       function close() {
         opened = false; element.classList.remove('is-open'); field.classList.remove('is-open'); dropdown.classList.remove('is-open');
@@ -111,10 +131,29 @@
         const rect = field.getBoundingClientRect();
         if (searchable) filter(filtering ? field.value : '');
         const expectedHeight = Math.min(220,Math.max(1,visible.length) * 30 + 2);
-        const up = window.innerHeight - rect.bottom < expectedHeight && rect.top > expectedHeight;
-        dropdown.classList.toggle('vitrine-select-up',up);
+        if (floating) position();
+        else {
+          const up = window.innerHeight - rect.bottom < expectedHeight && rect.top > expectedHeight;
+          dropdown.classList.toggle('vitrine-select-up',up);
+        }
         const selected = selectedIndex();
         activate(visible.includes(selected) ? selected : (visible[0] ?? -1));
+      }
+      function position(event) {
+        if (!opened || (event?.target instanceof Node && dropdown.contains(event.target))) return;
+        const rect=field.getBoundingClientRect();
+        const viewport=window.visualViewport;
+        const top=viewport?.offsetTop ?? 0;
+        const height=viewport?.height ?? window.innerHeight;
+        const above=rect.top-top-10;
+        const below=top+height-rect.bottom-10;
+        const expectedHeight=Math.min(222,Math.max(1,visible.length)*30+2);
+        const up=below<expectedHeight && above>below;
+        dropdown.classList.toggle('vitrine-select-up',up);
+        dropdown.style.setProperty('--vitrine-select-x',rect.left+'px');
+        dropdown.style.setProperty('--vitrine-select-y',(up ? rect.top-3 : rect.bottom+3)+'px');
+        dropdown.style.setProperty('--vitrine-select-width',rect.width+'px');
+        dropdown.style.setProperty('--vitrine-select-list-height',Math.max(0,Math.min(220,up ? above : below))+'px');
       }
       function choose(index) {
         if (!options[index]) return;
@@ -158,7 +197,7 @@
         }
       });
       element.addEventListener('focusout',event => { if (!element.contains(event.relatedTarget)) close(); });
-      const instance = {element,close,attached:false}; instances.add(instance);
+      const instance = {element,close,position:floating ? position : null,attached:false}; instances.add(instance);
       function resolveValue() {
         if (showLabels) {
           const selected = options[selectedIndex()];

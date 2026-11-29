@@ -1,7 +1,10 @@
 <?php
 declare(strict_types=1);
 
-const WORKSPACE_CLIENT_REQUISITE_LABELS = ['D'=>'ИНН','E'=>'Юридическое название'];
+const WORKSPACE_CLIENT_TERMINAL_FREE_DAYS = 'F';
+const WORKSPACE_CLIENT_REQUISITE_LABELS = [
+    'D'=>'ИНН','E'=>'Юридическое название',WORKSPACE_CLIENT_TERMINAL_FREE_DAYS=>'Бесплатные дни на терминале',
+];
 
 function workspace_client_validate_requisites(array $values): array {
     $requisites = [];
@@ -11,6 +14,13 @@ function workspace_client_validate_requisites(array $values): array {
         $value=trim($values[$column]);
         if ($column==='D' && $value!=='' && !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$value)) {
             throw new ApiError('invalid_inn','ИНН должен содержать 10 или 12 цифр.');
+        }
+        if ($column===WORKSPACE_CLIENT_TERMINAL_FREE_DAYS && $value!=='') {
+            $days=filter_var(ltrim($value,'0') ?: '0',FILTER_VALIDATE_INT);
+            if (!ctype_digit($value) || $days===false) {
+                throw new ApiError('invalid_free_days','Введите целое неотрицательное число бесплатных дней.');
+            }
+            $value=(string)$days;
         }
         $requisites[$column]=$column==='E' && $value!=='' ? workspace_catalog_validate_name($value) : $value;
     }

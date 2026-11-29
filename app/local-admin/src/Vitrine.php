@@ -37,10 +37,43 @@ function vitrine_apply_trip_view(array $data): array {
 function vitrine_rows_endpoint(): never {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Доступен только просмотр.',405);
     if (isset($_GET['quickOptions'])) vitrine_quick_catalog_options();
+    if (isset($_GET['tripTransportRow'])) {
+        $row=filter_var($_GET['tripTransportRow'],FILTER_VALIDATE_INT);
+        if ($row===false || ($_GET['archive']??'')==='1' || vitrine_directory_requested()!==null) {
+            throw new ApiError('invalid_rows','Выберите один активный рейс.');
+        }
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_transport_read($row));
+    }
     $value = $_GET['ids'] ?? '';
     if (!is_string($value) || !preg_match('/^\d+(?:,\d+){0,99}$/D',$value)) throw new ApiError('invalid_rows','Запрашивайте от 1 до 100 строк.');
     $ids = array_map('intval',explode(',',$value));
     $directory = vitrine_directory_requested();
+    if (($_GET['tripServices']??null)==='1' && $directory===null && count($ids)===1 && $ids[0]>0) {
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_services_read($ids[0],($_GET['archive']??null)==='1'));
+    }
+    if (isset($_GET['tripCharge'])) {
+        $field=$_GET['tripCharge'];
+        $table=workspace_table();
+        if ($directory!==null || count($ids)!==1 || !is_string($field)
+            || !in_array($field,WORKSPACE_TRIP_CHARGE_FIELDS,true) || !workspace_trip_storage_enabled($table)) {
+            throw new ApiError('not_found','Тариф доступен для терминальных расходов рейса.',404);
+        }
+        $catalogId=vitrine_catalog_links($table)['E']['id']??null;
+        foreach (['E','I','AZ','BB',$field] as $visible) workspace_require('field',$visible,'view',$table['id']);
+        workspace_require('field',$field,'edit',$table['id']);
+        if ($catalogId===null) throw new ApiError('not_found','Справочник терминалов не найден.',404);
+        workspace_require('catalog',(string)$catalogId,'view',$table['id']);
+        $row=vitrine_data($ids,($_GET['archive']??null)==='1')['rows'][0]??null;
+        if ($row===null || $row['rowIndex']!==$ids[0]) throw new ApiError('not_found','Рейс не найден.',404);
+        header('Cache-Control: no-store');
+        $meta=['variants'=>(object)(WORKSPACE_TRIP_CHARGE_VARIANTS[$field]??[]),
+            'selected'=>$row['tripChargeOptions'][$field]??null];
+        $date=workspace_trip_storage_date($row['values']['BB']??null);
+        if ($date===null) json_response(['prices'=>[],'message'=>'Укажите дату выпуска.']+$meta);
+        json_response(workspace_trip_charge_rates($row,$catalogId,$field,$date)+$meta);
+    }
     if (($_GET['tripDriver']??'')==='1') {
         if ($directory!==null || count($ids)!==1) throw new ApiError('invalid_rows','Выберите один рейс.');
         header('Cache-Control: no-store');
@@ -49,7 +82,7 @@ function vitrine_rows_endpoint(): never {
     if (($_GET['fleetDocuments']??'')==='1') {
         if ($directory!==null || count($ids)!==1) throw new ApiError('invalid_rows','Выберите один рейс.');
         $table=workspace_table();
-        if (!isset(vitrine_catalog_links($table)['O']['documentsTarget']) || !workspace_fleet_trip_documents_can_view($table['id'])) {
+        if (!isset(vitrine_catalog_links($table)['P']['documentsTarget']) || !workspace_fleet_trip_documents_can_view($table['id'])) {
             throw new ApiError('forbidden','Нет доступа к ПД рейса.',403);
         }
         header('Cache-Control: no-store');
@@ -64,10 +97,24 @@ function vitrine_rows_endpoint(): never {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
         }
         $amounts=$storage=[];
+        $datesManaged=workspace_trip_services_enabled($data['table']);
         foreach ($data['rows'] as $row) {
             $rowId=$row['rowIndex'];
             foreach ($row['derivedLabels']??[] as $field=>$label) {
                 $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'','label'=>$label];
+                if ($label===WORKSPACE_TRIP_SERVICE_RESULT_NOTE) {
+                    $amounts[$rowId][$field]+=['revision'=>$row['edits'][$field]['revision']??0,
+                        'edited'=>$row['edits'][$field]['active']??false];
+                }
+            }
+            if (isset($amounts[$rowId]['BL'])) {
+                $amounts[$rowId]['BL']['clientTotal']=$row['tripServicesClientTotal']??null;
+            }
+            if ($datesManaged) {
+                foreach (array_intersect_key(WORKSPACE_TRIP_STORAGE_DATES,$row['kinds']) as $field=>$_) {
+                    $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'',
+                        'revision'=>$row['edits'][$field]['revision']??0,'edited'=>$row['edits'][$field]['active']??false];
+                }
             }
             if (isset($amounts[$rowId]['BF'])) $storage[$rowId]=$amounts[$rowId]['BF'];
         }
@@ -75,9 +122,16 @@ function vitrine_rows_endpoint(): never {
     }
     $catalogGrid = $data['catalogGrid'] ?? null;
     $columns=$data['columns']; $rows=$data['rows'];
-    if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='1') {
-        // A tab opened before the requisites columns were added still has the old headers.
-        $columns=array_filter($columns,static fn(array $column): bool=>!isset(WORKSPACE_CLIENT_REQUISITE_LABELS[$column['letter']]));
+    if (isset($data['table']['tripView']) && ($_GET['tripExpensesAllColumns']??null)!=='1') {
+        // A tab opened before the expansion still has the old headers.
+        $columns=workspace_trip_expenses_columns($columns,false);
+    }
+    if ($directory===null && $data['table']['slug']==='vyvoz') $columns=workspace_project_trip_service_columns($columns);
+    if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='2') {
+        // Keep rows aligned with headers in tabs opened before the latest client column.
+        $unsupported=($_GET['clientRequisites']??'')==='1'
+            ? [WORKSPACE_CLIENT_TERMINAL_FREE_DAYS=>true] : WORKSPACE_CLIENT_REQUISITE_LABELS;
+        $columns=array_filter($columns,static fn(array $column): bool=>!isset($unsupported[$column['letter']]));
     }
     $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $columnClass=static fn(array $column): string => mb_strtolower(trim($column['label']))==='время'?' vitrine-time-column':'';
@@ -235,6 +289,9 @@ function vitrine_paste_check(): never {
     $data=vitrine_data(vitrine_edit_row_ids($body)); $target=null;
     foreach ($data['rows'] as $row) if ($row['rowIndex']===$body['row']) $target=$row;
     if (!$target || !isset($target['kinds'][$body['column']])) throw new ApiError('clipboard_target_missing','Ячейка не найдена.',404);
+    if ($body['column']==='Y' && $body['value']!=='' && ($target['expenseCarrierSelected']??true)===false) {
+        throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
+    }
     vitrine_validate_paste($body,$data,$target);
     json_response(['accepted'=>true]);
 }
@@ -262,6 +319,13 @@ function vitrine_save_cell(): never {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') throw new ApiError('method','Метод не поддерживается.',405);
     $raw = file_get_contents('php://input', false, null, 0, 100000);
     $body = json_decode((string)$raw, true);
+    if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
+    if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
+    if (($body['action']??null)==='previewTripTransport') {
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_transport_preview($body));
+    }
+    if (($body['action']??null)==='saveTripTransport') json_response(workspace_trip_transport_save($body));
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
     json_response(vitrine_table_cell($body));
@@ -368,6 +432,15 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $comparison = $pasteData + ($rangeEdit ? ['rangeEdit'=>true] : []);
     if ($dayDraft) $comparison['draftAnchor']=$body['draftAnchor']??null;
     if ($formulaField) $comparison['tripFormula']=$formula;
+    if (array_key_exists('tripChargeOption',$body)) {
+        $option=$body['tripChargeOption'];
+        $variants=WORKSPACE_TRIP_CHARGE_VARIANTS[$body['column']]??null;
+        if ($data['table']['slug']!=='vyvoz' || $body['reset'] || $clear
+            || $variants===null || !is_string($option) || ($option!=='' && !isset($variants[$option]))) {
+            throw new ApiError('invalid_trip_charge','Выберите вид услуги из списка.');
+        }
+        $comparison['tripChargeOption']=$option;
+    }
     if (!$clear && $body['column']==='M' && !empty($current['catalogBindings']['M']) && !array_key_exists('dropoffDetails',$body)) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
     }

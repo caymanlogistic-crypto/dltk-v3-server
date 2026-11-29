@@ -15,6 +15,7 @@ require_once __DIR__.'/WorkspaceCatalogDirectory.php';
 require_once __DIR__.'/WorkspaceClientOrderStatuses.php';
 require_once __DIR__.'/WorkspaceFlightStatusGrid.php';
 require_once __DIR__.'/WorkspaceGridPreferences.php';
+require_once __DIR__.'/WorkspaceTripStorage.php';
 
 function workspace_database_dsn(array $config): string {
     $endpoint=($config['DB_SOCKET']??'')!==''?'unix_socket='.$config['DB_SOCKET']:'host='.$config['DB_HOST'].';port='.$config['DB_PORT'];
@@ -97,22 +98,52 @@ function workspace_table_display_title(string $slug,string $title): string {
     return $slug==='vyvoz' ? 'Автовывоз' : $title;
 }
 
-function workspace_trip_expenses_columns(array $columns): array {
-    $order=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF','BG','BH','BI','BJ',
-        'BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
-    $byLetter=array_column($columns,null,'letter');
-    $selected=[];
-    foreach ($order as $letter) {
-        if (isset($byLetter[$letter])) $selected[]=$byLetter[$letter];
+const WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
+const WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER=['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,'BL'];
+const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF',
+    ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+
+function workspace_project_trip_service_columns(array $columns): array {
+    $services=($_GET['tripServiceColumns']??null)==='1';
+    $operations=($_GET['tripOperationColumns']??null)==='1';
+    $projected=[];
+    foreach ($columns as $column) {
+        if ((!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))
+            || (($_GET['tripServiceSubtotals']??null)!=='1' && !empty($column['tripServiceSubtotal']))) continue;
+        if (!$services) unset($column['tripServicesCard']);
+        $projected[]=$column;
     }
-    return $selected;
+    return $projected;
+}
+
+function workspace_vitrine_field_visible(array $column,int $tableId): bool {
+    return workspace_can('field',$column['letter'],'view',$tableId)
+        && (!isset($column['tripServiceParent']) || workspace_can('field',$column['tripServiceParent'],'view',$tableId));
+}
+
+function workspace_trip_expenses_columns(array $columns,bool $includeAdditional=true): array {
+    $byLetter=array_column($columns,null,'letter');
+    $expenses=[];
+    foreach (WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS as $letter) {
+        if (isset($byLetter[$letter])) $expenses[$letter]=$byLetter[$letter];
+    }
+    return array_values($includeAdditional ? $expenses+$byLetter : $expenses);
 }
 
 function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']==='vyvoz' && ($_GET['tripView']??null)==='terminal-expenses') {
+        unset($grid['columnVisibilityNewHidden']);
+        unset($grid['columnVisibilityAdditions']);
         $grid['tripView']='terminal-expenses';
         $grid['directoryKey']='vyvoz-terminal-expenses';
         $grid['columns']=workspace_trip_expenses_columns($grid['columns']);
+        $grid['defaultHiddenColumns']=array_values(array_diff(
+            array_column($grid['columns'],'letter'),WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS
+        ));
+        $grid['columnOrderVersion']=2;
+        $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;
+        $grid['columnOrderBefore']=['BL'=>['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]];
+        $grid['columnVisibilityVersion']=1;
     }
     return $grid;
 }
@@ -130,6 +161,22 @@ function workspace_table(?string $slug=null): array {
             $column['label']=$labels[$column['letter']]??$column['label'];
         }
         unset($column);
+        require_once __DIR__.'/WorkspaceTripServices.php';
+        $operations=workspace_trip_service_operation_columns($t);
+        if ($operations) {
+            array_push($t['columns'],...$operations);
+            $t['columnVisibilityVersion']=1;
+            $t['columnVisibilityNewHidden']=array_column($operations,'letter');
+            array_push($t['defaultHiddenColumns'],...$t['columnVisibilityNewHidden']);
+        }
+        if (workspace_trip_services_enabled($t) &&
+            !in_array(WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,array_column($t['columns'],'letter'),true)) {
+            $t['columns'][]=['letter'=>WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,'label'=>'Доп. услуги',
+                'tripService'=>true,'tripServiceSubtotal'=>true];
+            $t['columnVisibilityVersion']=2;
+            $t['columnVisibilityAdditions']=[2=>[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]];
+            $t['defaultHiddenColumns'][]=WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN;
+        }
     }
     return $t;
 }
@@ -145,6 +192,22 @@ function workspace_vyvoz_filter(string $key): string {
 }
 
 function workspace_manifest(array $t, bool $archive=false): array {
+    if (!$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' &&
+        workspace_vyvoz_filter('q')==='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')==='' &&
+        wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records'
+            AND INDEX_NAME='idx_vyvoz_manifest_scan' AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn()) {
+        try {
+            // The index covers the active list without fetching the trip JSON or the imported snapshot.
+            $ids=wquery("SELECT row_num FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)
+                WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible
+                    OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))
+                ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT,[$t['id']])->fetchAll(PDO::FETCH_COLUMN);
+            return array_reverse(array_map('intval',$ids));
+        } catch (PDOException $error) {
+            // The administrator may have made the index invisible after the check above.
+            if (($error->errorInfo[1]??null)!==1176) throw $error;
+        }
+    }
     $filter=$archive ? 'AND '.workspace_archive_row_visible()
         : "AND (metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,?)),''),'[^[:space:] ]')
             OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))";
@@ -191,9 +254,8 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     $ids=workspace_manifest($table,$archive);
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids];
     $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
-    if (!$groupTripsByDate) return ['rowIds'=>$ids,'tripDateGroups'=>[]];
     require_once __DIR__.'/WorkspaceTripDates.php';
-    return workspace_trip_manifest_order($table,$ids);
+    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate);
 }
 
 function workspace_create_record(array $table,?string $tripDate=null): int {
@@ -223,9 +285,9 @@ function workspace_transaction(callable $write): mixed {
     }
 }
 function workspace_event(string $type,array $payload): int {wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);return (int)workspace_db()->lastInsertId();}
-function workspace_publish_inserted_rows(array $table,array $rows,int $actorId): void {
+function workspace_publish_inserted_rows(array $table,array $rows,int $actorId,?string $requestId=null): void {
     workspace_event('row.changed',['tableSlug'=>$table['slug'],'row'=>$rows[0],
-        'insertedRows'=>$rows,'actorId'=>$actorId]);
+        'insertedRows'=>$rows,'actorId'=>$actorId,'requestId'=>$requestId]);
 }
 function workspace_audit(array $e): int {
     $u=workspace_current_user();
@@ -264,7 +326,20 @@ function workspace_api(string $path): never {
                 throw new ApiError('forbidden','Ширину столбцов тарифов настраивает суперадминистратор.',403);
             }
         }
-        json_response(workspace_preferences($model,$body));
+        $preferences=workspace_preferences($model,$body);
+        if ($body===null && !$directory && $model['slug']==='vyvoz') {
+            $preferences['columns']=[];
+            $columns=$model['columns'];
+            if (isset($model['tripView']) && ($_GET['tripExpensesAllColumns']??null)!=='1') {
+                $columns=workspace_trip_expenses_columns($columns,false);
+            }
+            foreach (workspace_project_trip_service_columns($columns) as $column) {
+                if (workspace_vitrine_field_visible($column,$model['id'])) {
+                    $preferences['columns'][]=['letter'=>$column['letter'],'label'=>$column['label']];
+                }
+            }
+        }
+        json_response($preferences);
     }
     if($path==='/api/workspace/ws-ticket'&&$method==='POST'){
         $ticket=bin2hex(random_bytes(32));
@@ -295,6 +370,28 @@ function workspace_api(string $path): never {
         $limit=max(1,min(100,(int)($_GET['limit']??50)));$rows=wquery('SELECT h.*,t.title AS table_title,t.slug AS table_slug FROM change_history h LEFT JOIN table_definitions t ON t.id=h.table_id WHERE '.implode(' AND ',$where).' ORDER BY h.id DESC LIMIT '.($limit+1),$args)->fetchAll();$more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$events=[];
         $fleetDocuments=workspace_fleet_catalog('fleet-vehicles')>0;
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
+            if ($r['table_slug']==='vyvoz') {
+                $serviceFields=match ($r['category']) {
+                    'terminal-services'=>['BL',...WORKSPACE_TRIP_SERVICE_FIELDS],
+                    'terminal-storage-terminal','terminal-storage-client'=>['BL',...WORKSPACE_TRIP_STORAGE_FIELDS,...WORKSPACE_TRIP_STORAGE_INPUTS],
+                    default=>array_intersect([$r['field_key']],[...WORKSPACE_TRIP_SERVICE_FIELDS,...array_keys(WORKSPACE_TRIP_STORAGE_DATES)]),
+                };
+                foreach ($serviceFields as $field) {
+                    if (!workspace_can('field',$field,'view',(int)$r['table_id'])) {
+                        $r['before_value']=$r['after_value']=null;
+                        break;
+                    }
+                }
+                if (in_array($r['category'],['terminal-storage-terminal','terminal-storage-client'],true) && $r['before_value']!==null) {
+                    require_once __DIR__.'/WorkspaceTripServices.php';
+                    $tableId=(int)$r['table_id'];
+                    $terminalCatalog=vitrine_catalog_links(['id'=>$tableId,'slug'=>'vyvoz'])['E']['id']??null;
+                    if ($terminalCatalog===null || !workspace_can('catalog',(string)$terminalCatalog,'view',$tableId)
+                        || ($r['category']==='terminal-storage-client' && workspace_trip_storage_client_catalog($tableId)===null)) {
+                        $r['before_value']=$r['after_value']=null;
+                    }
+                }
+            }
             if ($fleetDocuments && $r['table_slug']==='vyvoz' && $r['field_key']==='R'
                 && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
                 $r['before_value']=$r['after_value']=null;

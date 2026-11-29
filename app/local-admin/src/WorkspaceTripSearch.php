@@ -7,7 +7,7 @@ require_once __DIR__.'/WorkspaceTripDates.php';
 
 function workspace_trip_search_ids(array $table,PDOStatement $records,string $query): array {
     $columns=array_filter($table['columns'],static fn(array $column): bool=>
-        workspace_can('field',$column['letter'],'view',$table['id']) &&
+        workspace_vitrine_field_visible($column,$table['id']) &&
         ($column['letter']!=='R' || workspace_fleet_trip_documents_can_view($table['id'])));
     $visible=array_fill_keys(array_column($columns,'letter'),true);
     $compact=vitrine_trip_compact_inputs($columns);
@@ -17,8 +17,12 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $phoneColumn=$links['O']['phoneTarget']??null;
     $margin=workspace_trip_margin_enabled($table);
     $storageCatalog=workspace_trip_storage_catalog($table,$columns,$links);
+    $servicesEnabled=workspace_trip_services_enabled($table);
+    $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
     $calculated=workspace_trip_storage_enabled($table)
-        ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible)) : [];
+        ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible),$servicesEnabled,
+            in_array(true,array_column($columns,'tripServiceSubtotal'),true)) : [];
+    $fullStorageAccess=!empty($calculated['BF']['field']);
     $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         !in_array($link['kind'],['unload-points','fleet-vehicles'],true));
@@ -51,11 +55,16 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             $values=json_decode($record['values_json'],true);
             $references=json_decode($record['cell_references']??'{}',true);
             if ($numeric && $margin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
-            if ($numeric && $storageCatalog!==null && !empty($values['BD'])) {
-                $storage=workspace_trip_storage_result($values,$references,$storageCatalog);
+            if ($numeric && $storageCatalog!==null && !empty($values['BB'])) {
+                $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess,
+                    overrides:$servicesEnabled ? ($values['tripStorageOverrides']??[]) : []);
                 $values=array_replace($values,['BF'=>$storage['value']],$storage['days']??[]);
             }
-            if ($numeric) workspace_trip_apply_totals($values,$calculated);
+            if ($numeric) workspace_trip_apply_totals($values,$calculated,$servicesEnabled,isset($values['tripServices']));
+            if ($numeric && $operations) {
+                $services=$values['tripServices']??workspace_trip_services_legacy($values,$values['tripChargeOptions']??[]);
+                $values=array_replace($values,workspace_trip_service_operation_amounts($services,$operations));
+            }
             $status=$statuses[(int)$record['status_id']]??null;
             if ($status!==null) $values['A']=$status;
             $pointId=$references['K']['id']??0;

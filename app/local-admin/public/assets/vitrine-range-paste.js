@@ -85,6 +85,9 @@
       if (day && loaded.some(row=>row.dataset.tripDraftDate!==day)) {
         throw new Error('Вставьте данные в свободные строки этой даты частями.');
       }
+      if (anchor.closest('[data-trip-planned-draft]') && loaded.some(row=>!row.hasAttribute('data-trip-planned-draft'))) {
+        throw new Error('Вставьте данные в пустые строки перед планируемыми рейсами частями.');
+      }
       const changes=[];
       const addressSnapshots=new Map();
       const priorOrderStatus=new Map();
@@ -95,6 +98,10 @@
           const cell=cellAt(row,column);
           const {value,source:ref}=copiedRow[c%copiedRow.length];
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
+          if (ref?.column===column && cell?.matches('[data-trip-service-result],[data-trip-storage-date]')) {
+            const tripInputs=cell.hasAttribute('data-trip-storage-date') ? ['E','I'] : ['E','I','BB'];
+            if (copiedRow.some(other=>other.source?.row===ref.row && tripInputs.includes(other.source.column))) continue;
+          }
           if (ref?.column===column && cell?.dataset.derivedFrom?.split(' ').some(primary=>{
             const offset=columns.indexOf(primary);
             return offset>=0 && copiedRow[offset%copiedRow.length].source?.column===primary;
@@ -131,7 +138,9 @@
         const orderStatus=priorOrderStatus.get(key);
         history.push({...payload(cell,before),reset,beforeRevision:initial.revision,beforeHash:initial.baseHash,
           ...(orderStatus!==undefined && orderStatus!==cell.dataset.orderStatus && before!=='' ? {orderStatus} : {}),
-          ...(fieldColorStatus && result.fieldColorStatus==='' && before!=='' ? {fieldColorStatus} : {})});
+          ...(fieldColorStatus && result.fieldColorStatus==='' && before!=='' ? {fieldColorStatus} : {}),
+          ...(!reset && before!=='' && Object.hasOwn(result,'previousTripChargeOption')
+            ? {tripChargeOption:result.previousTripChargeOption} : {})});
         if (requiresForm(cell) && before!=='' && change.payload.value==='') blocked=true;
         const address=addressSnapshots.get(key);
         if (result.unloadChanged && !byTarget.has(initial.row+':K')) {

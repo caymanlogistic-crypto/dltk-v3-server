@@ -7,7 +7,7 @@
     timeZone:'Europe/Moscow', year:'numeric', month:'2-digit', day:'2-digit',
   });
   const todayKey = () => moscowDate.format(new Date());
-  window.VitrineCalendar = Object.freeze({todayKey});
+  window.VitrineCalendar = Object.freeze({todayKey,attach});
   const today = todayKey();
   const months = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
   const weekdays = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
@@ -272,6 +272,7 @@
         open();
       }
     });
+    return {close,toggle};
   }
 
   window.addEventListener('vitrine-editor-opened',event => {

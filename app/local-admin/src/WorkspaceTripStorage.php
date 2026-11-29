@@ -5,9 +5,22 @@ require_once __DIR__.'/WorkspaceTerminalStorage.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const WORKSPACE_TRIP_STORAGE_DATES = ['BA'=>'закрытие','BB'=>'выпуск','BD'=>'убытие'];
-const WORKSPACE_TRIP_STORAGE_REQUIRED = ['E','I','BA','BB','BD'];
-const WORKSPACE_TRIP_STORAGE_INPUTS = [...WORKSPACE_TRIP_STORAGE_REQUIRED,'AZ'];
+const WORKSPACE_TRIP_SVH_INPUTS = ['E','I','BA','BB','AZ'];
+const WORKSPACE_TRIP_STORAGE_INPUTS = [...WORKSPACE_TRIP_SVH_INPUTS,'BD'];
 const WORKSPACE_TRIP_STORAGE_FIELDS = ['BC','BE','BF'];
+const WORKSPACE_TRIP_STORAGE_PERIODS = ['BC'=>'before_clearance','BE'=>'after_clearance'];
+const WORKSPACE_TRIP_STORAGE_OVERRIDE_LIMIT = 99_999_999_999_999;
+const WORKSPACE_TRIP_STORAGE_MAX_DAYS = 36_600;
+const WORKSPACE_TRIP_CHARGE_FIELDS = ['BG','BH','BI','BJ','BK'];
+const WORKSPACE_TRIP_SERVICE_NEW_COLUMNS = ['CJ','CK','CL','CM','CN'];
+const WORKSPACE_TRIP_SERVICE_FIELDS = [...WORKSPACE_TRIP_CHARGE_FIELDS,...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS];
+const WORKSPACE_TRIP_SERVICE_OPERATION_COLUMNS = [
+    'CO'=>'train', 'CP'=>'wagon', 'CQ'=>'inspection-10-50', 'CR'=>'inspection-50-80', 'CS'=>'inspection-100',
+];
+const WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN = 'CT';
+const WORKSPACE_TRIP_SERVICE_EXTRAS_FIELDS = ['BG','CJ','CK','BH','CL','CM','BI','CN'];
+const WORKSPACE_TRIP_SERVICE_RESULT_NOTE = 'Откройте услуги терминала в столбце «Итог ТО».';
+
 const WORKSPACE_TRIP_TOTAL_FIELDS = [
     'BL'=>['BF','BG','BH','BI','BJ','BK'], 'BO'=>['BM','BN'], 'BR'=>['BP','BQ'],
     'BU'=>['BO','BR','BS','BT'], 'BV'=>['BL','BU'],
@@ -26,11 +39,6 @@ function workspace_trip_storage_enabled(array $table): bool {
     return in_array(mb_strtolower(trim($labels['BF']??'')),['хранен','хранение'],true);
 }
 
-function workspace_trip_storage_mode(mixed $value): string {
-    $mode=mb_strtoupper(trim(workspace_string($value)));
-    return in_array($mode,TERMINAL_STORAGE_MODES,true) ? $mode : '';
-}
-
 function workspace_trip_calc_input(string $value): string {
     if (trim($value)==='') return '';
     $minor=workspace_trip_amount_minor($value);
@@ -39,8 +47,10 @@ function workspace_trip_calc_input(string $value): string {
 }
 
 function workspace_trip_storage_catalog(array $table,array $columns,array $links): ?int {
+    $visible=array_column($columns,'letter');
     if (!workspace_trip_storage_enabled($table) || ($links['E']['kind']??null)!=='terminals-main'
-        || array_diff([...WORKSPACE_TRIP_STORAGE_INPUTS,'BF'],array_column($columns,'letter'))) return null;
+        || array_diff(WORKSPACE_TRIP_SVH_INPUTS,$visible)
+        || (!in_array('BC',$visible,true) && array_diff(['BD','BF'],$visible))) return null;
     $catalogId=$links['E']['id'];
     return workspace_can('catalog',(string)$catalogId,'view',$table['id']) ? $catalogId : null;
 }
@@ -56,17 +66,28 @@ function workspace_trip_storage_date(mixed $value): ?string {
     return "20$year-$month-$day";
 }
 
-function workspace_trip_storage_result(array $values,array $references,int $catalogId): array {
+function workspace_trip_storage_result(
+    array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null,
+    array $overrides=[]
+): array {
     $legacy=workspace_string($values['BF']??'');
-    $result=['value'=>$legacy,'label'=>'Укажите терминал, тип контейнера, закрытие, выпуск и убытие.'];
-    foreach (WORKSPACE_TRIP_STORAGE_REQUIRED as $key) {
+    $result=['value'=>$legacy,'label'=>'Укажите терминал, тип контейнера, закрытие и выпуск.'];
+    foreach (['E','I','BA','BB'] as $key) {
         if (trim(workspace_string($values[$key]??''))==='') return $result;
     }
 
-    $dates=array_map(static fn(string $key): ?string=>workspace_trip_storage_date($values[$key]),
-        array_keys(WORKSPACE_TRIP_STORAGE_DATES));
-    if (in_array(null,$dates,true) || $dates[0]>$dates[1] || $dates[1]>$dates[2]) {
-        return ['value'=>$legacy,'label'=>'Проверьте даты. Порядок: закрытие, выпуск, убытие.'];
+    $closed=workspace_trip_storage_date($values['BA']);
+    $released=workspace_trip_storage_date($values['BB']);
+    if ($closed===null || $released===null || $closed>$released) {
+        return ['value'=>$legacy,'label'=>'Проверьте даты закрытия и выпуска.'];
+    }
+    $departure=$fullAccess ? ($values['BD']??null) : null;
+    $departed=workspace_trip_storage_date($departure);
+    $departureLabel=$fullAccess ? 'Укажите дату убытия для полного расчёта хранения.' : 'Расчёт хранения недоступен.';
+    if (($departed!==null && $departed<$released)
+        || ($departed===null && trim(workspace_string($departure))!=='')) {
+        $departed=null;
+        $departureLabel='Проверьте дату убытия. Она должна быть не раньше выпуска.';
     }
     if (!preg_match('/^(20|40|45)(?:\s*(?:ф(?:ут(?:а|ов)?)?\.?|ft|\x27|DC|HC|DV|PW|OT|FR|RF))?$/iuD',
         trim(workspace_string($values['I'])),$size)) {
@@ -83,51 +104,107 @@ function workspace_trip_storage_result(array $values,array $references,int $cata
     }
     $terminal=$catalog['ids'][$id];
     $editions=workspace_terminal_tariff_edition_dates($source['offers'],$source['savedRevisions'],$catalog,(string)$terminal);
-    try {
-        $mode=workspace_trip_storage_mode($values['AZ']??'');
-        $calculation=workspace_terminal_storage_calculate($dates[0],$dates[1],$dates[2],(int)$size[1],$editions,
-            static function(string $date) use ($catalogId,$source,$terminal,$editions,&$tariffs): array {
-                foreach ($editions as $edition) {
-                    if ($edition>$date) continue;
-                    $data=$tariffs[$catalogId][$edition]??=workspace_terminal_tariff_data($catalogId,$edition,null,$source);
-                    return $data['terminals'][$terminal]['rows']??[];
-                }
-                return [];
-            },$mode);
-        $paidDays=['before_clearance'=>0,'after_clearance'=>0];
-        foreach ($calculation['segments'] as $segment) {
-            if ($segment['rate']>0) $paidDays[$segment['stage']]+=$segment['days'];
+    $mode=workspace_trip_tariff_mode(workspace_string($values['AZ']??''));
+    $rowsAt=static function(string $date) use ($catalogId,$source,$terminal,$editions,&$tariffs): array {
+        foreach ($editions as $edition) {
+            if ($edition>$date) continue;
+            $data=$tariffs[$catalogId][$edition]??=workspace_terminal_tariff_data($catalogId,$edition,null,$source);
+            return $data['terminals'][$terminal]['rows']??[];
         }
-        return ['value'=>workspace_trip_amount_label($calculation['total']),
-            'days'=>['BC'=>(string)$paidDays['before_clearance'],'BE'=>(string)$paidDays['after_clearance']],
-            'label'=>'Хранение рассчитывается автоматически по тарифам терминала.'];
+        return [];
+    };
+    try {
+        try {
+            $calculation=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],$editions,$rowsAt,$mode);
+        } catch (ApiError $error) {
+            if ($departed===null) throw $error;
+            $calculation=workspace_terminal_storage_calculate($closed,$released,null,(int)$size[1],$editions,$rowsAt,$mode);
+            $departed=null;
+            $departureLabel=$legacy==='' ? $error->publicMessage : 'Сумма из исходной таблицы. '.$error->publicMessage;
+        }
+        [$total,$days]=workspace_trip_storage_adjusted_total($calculation,$overrides);
+        if ($departed===null) unset($days['BE']);
+        if ($departed===null) return ['value'=>$legacy,'days'=>$days,'label'=>$departureLabel];
+        $result=['value'=>workspace_trip_amount_label($total),'days'=>$days,
+            'label'=>isset($overrides['terminal:BC']) || isset($overrides['terminal:BE'])
+                ? 'Хранение учитывает ручные правки в окне «Услуги терминала».'
+                : 'Хранение рассчитывается автоматически по тарифам терминала.'];
+        if ($includeBreakdown) {
+            $result['breakdown']=$calculation;
+        }
+        if ($clientFreeDays!==null) {
+            try {
+                $result['clientBreakdown']=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],
+                    $editions,$rowsAt,$mode,$clientFreeDays);
+            } catch (ApiError $error) {
+                $result['clientMessage']=$error->publicMessage;
+            }
+        }
+        return $result;
     } catch (ApiError $error) {
         return ['value'=>$legacy,'label'=>$legacy==='' ? $error->publicMessage : 'Сумма из исходной таблицы. '.$error->publicMessage];
     }
 }
 
-function workspace_trip_calculation_columns(?int $storageCatalog,array $visible): array {
+function workspace_trip_storage_adjusted_total(array $calculation,array $overrides,string $scope='terminal'): array {
+    $days=$amounts=array_fill_keys(array_keys(WORKSPACE_TRIP_STORAGE_PERIODS),0);
+    $columns=array_flip(WORKSPACE_TRIP_STORAGE_PERIODS);
+    foreach ($calculation['segments'] as $segment) {
+        if ($segment['rate']<=0) continue;
+        $column=$columns[$segment['stage']];
+        $days[$column]+=$segment['days'];
+        $amounts[$column]+=$segment['amount'];
+    }
+    foreach (WORKSPACE_TRIP_STORAGE_PERIODS as $column=>$_) {
+        $lines=$overrides[$scope.':'.$column]??null;
+        if ($lines===null) continue;
+        $days[$column]=array_sum(array_column($lines,'days'));
+        $amounts[$column]=array_sum(array_map(static fn(array $line): int=>$line['days']*($line['rate']??0),$lines));
+    }
+    return [array_sum($amounts),array_map(static fn(int $amount): string=>(string)$amount,$days)];
+}
+
+function workspace_trip_total_fields(bool $services,bool $serviceExtras=false): array {
+    $fields=WORKSPACE_TRIP_TOTAL_FIELDS;
+    if ($services) array_push($fields['BL'],...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS);
+    if ($serviceExtras) $fields[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]=WORKSPACE_TRIP_SERVICE_EXTRAS_FIELDS;
+    return $fields;
+}
+
+function workspace_trip_calculation_columns(?int $storageCatalog,array $visible,bool $services=false,bool $serviceExtras=false): array {
     $columns=[];
     foreach (WORKSPACE_TRIP_STORAGE_FIELDS as $key) {
-        $columns[$key]=['source'=>'Тарифы терминалов','empty'=>$storageCatalog===null
-            ? 'Расчёт хранения недоступен.' : 'Укажите терминал, тип контейнера, закрытие, выпуск и убытие.',
-            'field'=>$storageCatalog===null ? '' : implode(' ',WORKSPACE_TRIP_STORAGE_INPUTS)];
+        $inputs=$key==='BC' ? WORKSPACE_TRIP_SVH_INPUTS : WORKSPACE_TRIP_STORAGE_INPUTS;
+        $required=$key==='BC' ? $inputs : [...$inputs,'BF'];
+        $enabled=$storageCatalog!==null && !array_diff($required,$visible);
+        $columns[$key]=['source'=>'Тарифы терминалов','empty'=>!$enabled
+            ? 'Расчёт хранения недоступен.' : ($key==='BC' ? 'Укажите терминал, тип контейнера, закрытие и выпуск.'
+                : 'Укажите терминал, тип контейнера, закрытие, выпуск и убытие.'),
+            'field'=>$enabled ? implode(' ',$inputs) : ''];
     }
     $dependencies=[];
-    foreach (WORKSPACE_TRIP_TOTAL_FIELDS as $key=>$fields) {
+    foreach (workspace_trip_total_fields($services,$serviceExtras) as $key=>$fields) {
         $inputs=$fields;
         foreach ($fields as $field) {
             array_push($inputs,...($dependencies[$field]??($field==='BF' ? WORKSPACE_TRIP_STORAGE_INPUTS : [])));
         }
         $dependencies[$key]=array_unique($inputs);
+        $totalAccess=$services && $key==='BV' ? array_unique([...$fields,...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS]) : $fields;
         $columns[$key]=['source'=>'Расчёт рейса','empty'=>'Заполните данные для расчёта.',
-            'field'=>array_diff($fields,$visible) ? '' : implode(' ',$dependencies[$key])];
+            'field'=>array_diff($totalAccess,$visible) ? '' : implode(' ',$dependencies[$key])];
     }
     return array_intersect_key($columns,array_fill_keys($visible,true));
 }
 
-function workspace_trip_apply_totals(array &$values,array $columns): void {
-    foreach (WORKSPACE_TRIP_TOTAL_FIELDS as $key=>$fields) {
+function workspace_trip_apply_totals(array &$values,array $columns,bool $services=false,bool $savedServices=false): void {
+    $serviceExtras=isset($columns[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]);
+    if ($serviceExtras) $values[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]='';
+    if ($services && $savedServices) {
+        foreach (['BL','BV'] as $field) {
+            if (!empty($columns[$field]['field'])) $values[$field]='';
+        }
+    }
+    foreach (workspace_trip_total_fields($services,$serviceExtras) as $key=>$fields) {
         if (empty($columns[$key]['field'])) continue;
         $amounts=[];
         $filled=false;
