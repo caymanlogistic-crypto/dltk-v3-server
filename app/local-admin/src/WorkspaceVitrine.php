@@ -139,6 +139,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $column['tripVehicleDriver']=workspace_can('field','P','view',$t['id']);
         }
         if (isset($links['P']) && $column['letter']==='P') $column['readOnly']=VITRINE_TRIP_DRIVER_READ_ONLY;
+        if (isset($links['S']) && $column['letter']==='S') $column['readOnly']=VITRINE_TRIP_CARRIER_READ_ONLY;
         if ($column['letter']===$documentsColumn) {
             $column['export']=false;
             $column['fleetDocumentsVisible']=$canViewDocuments;
@@ -409,7 +410,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
         $catalog=workspace_status_catalog($t);workspace_catalog_save($body+['catalogId'=>$catalog['id']]);return workspace_status_catalog($t);
     }
     if($body['action']!=='save')throw new ApiError('invalid_action','Неизвестное действие.');
-    if (!$fromTripTransport || $body['column']!=='P') vitrine_require_manual_field($t,$body['column']);
+    if (!$fromTripTransport || !in_array($body['column'],['P','S'],true)) vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
     return workspace_transaction(static function() use ($body,$t,$u,$request) {

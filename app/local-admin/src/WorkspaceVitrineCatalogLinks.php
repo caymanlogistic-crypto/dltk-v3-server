@@ -6,6 +6,7 @@ require_once __DIR__.'/WorkspaceMarginRules.php';
 
 const VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED = 'Сначала выберите перевозчика.';
 const VITRINE_TRIP_DRIVER_READ_ONLY = 'Водитель выбирается в окне «Транспорт рейса».';
+const VITRINE_TRIP_CARRIER_READ_ONLY = 'Перевозчик выбирается в окне «Транспорт рейса».';
 
 function workspace_string(mixed $v): string {if(is_bool($v))return $v?'TRUE':'FALSE';return (string)(visible_value($v)??'');}
 
@@ -218,6 +219,9 @@ function vitrine_derived_catalog_columns(array $links): array {
 function vitrine_require_manual_field(array $table,string $column): void {
     if ($column==='P' && isset(vitrine_catalog_links($table)['P'])) {
         throw new ApiError('derived_field',VITRINE_TRIP_DRIVER_READ_ONLY,403);
+    }
+    if ($column==='S' && isset(vitrine_catalog_links($table)['S'])) {
+        throw new ApiError('readonly',VITRINE_TRIP_CARRIER_READ_ONLY,403);
     }
     if ($column==='Z' && workspace_trip_margin_enabled($table)) {
         throw new ApiError('derived_field','Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.',403);
