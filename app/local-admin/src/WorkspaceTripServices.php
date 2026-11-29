@@ -179,7 +179,13 @@ function workspace_trip_services_read(int $number,bool $archive): array {
         $items[]=['code'=>$code,'label'=>$label,'section'=>$section,'editable'=>$access[$column],
             'rate'=>$quotes['rates'][$code]??null,'saved'=>(object)$saved];
     }
-    return ['items'=>$items,'message'=>$quotes['message']??'',
+    $trip=[];
+    foreach (['container'=>'H','terminal'=>'E'] as $key=>$field) {
+        if (workspace_can('field',$field,'view',$table['id'])) {
+            $trip[$key]=trim(workspace_string($row['values'][$field]??''));
+        }
+    }
+    return ['items'=>$items,'trip'=>(object)$trip,
         'version'=>workspace_trip_services_version($row,$services),'editable'=>in_array(true,$access,true)];
 }
 

@@ -5,6 +5,10 @@
 
   const form=dialog.querySelector('form');
   const errorText=dialog.querySelector('[data-services-message]');
+  const tripContext=dialog.querySelector('[data-services-context]');
+  const pager=dialog.querySelector('[data-services-pages]');
+  const pageStatus=pager.querySelector('[role="status"]');
+  const pageButtons=[...pager.querySelectorAll('button')];
   const content=dialog.querySelector('[data-services-items]');
   const tbody=content.querySelector('tbody');
   const total=dialog.querySelector('[data-services-total]');
@@ -62,6 +66,76 @@
     base.disabled=factor.disabled=repeat.disabled=enabled.disabled || !enabled.checked;
   }
 
+  function showPage(index) {
+    const {pages}=active;
+    active.page=index;
+    pages.forEach((rows,i)=>rows.forEach(row=>row.hidden=i!==index));
+    pager.hidden=pages.length<2;
+    pageStatus.textContent=(index+1)+' / '+pages.length;
+    pageButtons[0].disabled=index===0;
+    pageButtons[1].disabled=index===pages.length-1;
+  }
+
+  function showPageWith(row) {
+    const index=active.pages.findIndex(rows=>rows.includes(row));
+    showPage(Math.max(0,index));
+  }
+
+  function fitPages(anchor) {
+    active.fitAnchor=anchor;
+    const rows=[...tbody.rows];
+    if (!rows.length) return;
+    rows.forEach(row=>row.hidden=false);
+    const table=tbody.closest('table');
+    const room=()=>parseFloat(getComputedStyle(dialog).maxHeight)-form.offsetHeight+table.offsetHeight-4;
+    pager.hidden=true;
+    if (table.offsetHeight<=room()) {
+      active.pages=[rows];
+    } else {
+      pager.hidden=false;
+      const available=room();
+      active.pages=[[]];
+      let used=0;
+      rows.forEach((row,index)=>{
+        const height=row.getBoundingClientRect().height;
+        const next=row.classList.contains('vitrine-service-section') ? (rows[index+1]?.getBoundingClientRect().height??0) : 0;
+        if (used && used+height+next>available) {
+          active.pages.push([]);
+          used=0;
+        }
+        active.pages.at(-1).push(row);
+        used+=height;
+      });
+    }
+    showPageWith(anchor);
+  }
+
+  for (const button of pageButtons) {
+    button.addEventListener('click',()=>{
+      showPage(active.page+Number(button.dataset.servicesStep));
+      active.fitAnchor=active.pages[active.page][0];
+      if (button.disabled) pageButtons.find(other=>!other.disabled)?.focus();
+    });
+  }
+
+  window.addEventListener('resize',()=>{
+    if (dialog.open && active?.pages) {
+      fitPages(document.activeElement?.closest('[data-service-line]')??active.pages[active.page][0]);
+    }
+  });
+
+  function fitAfterInput(row) {
+    const context=active;
+    context.fitAnchor=row;
+    if (context.fitPending) return;
+    context.fitPending=true;
+    requestAnimationFrame(()=>{
+      if (active!==context || !dialog.open) return;
+      context.fitPending=false;
+      fitPages(context.fitAnchor);
+    });
+  }
+
   function renderLine(item,id,entry,after=null) {
     const tr=node('tr');
     tr.dataset.serviceLine=id;
@@ -81,12 +155,16 @@
       rateDate.textContent=from ? 'с '+from.split('-').reverse().join('.') : '';
       rateDate.hidden=!from;
     }
-    showDate();rateCell.append(base,rateDate);
+    const rateFields=node('div','vitrine-services-rate');
+    showDate();
+    rateFields.append(base,rateDate);
+    rateCell.append(rateFields);
     const multiplierCell=node('td');
     const factor=node('input','field-input');factor.type='text';factor.inputMode='decimal';factor.maxLength=19;
     factor.value=entry?.factor??'1';factor.setAttribute('aria-label','Коэффициент — '+item.label);
     multiplierCell.append(factor);
     const amount=node('td','vitrine-services-amount');
+    amount.setAttribute('aria-label','Сумма — '+item.label);
     const action=node('td');
     const repeat=node('button','btn btn-secondary btn-icon','+');
     repeat.type='button';
@@ -97,28 +175,42 @@
     const line={item,enabled,base,factor,amount,repeat,entry};
     active.lines.set(id,line);
     lineState(line);
+    const updatePreview=()=>{
+      preview();
+      fitAfterInput(tr);
+    };
     enabled.addEventListener('change',()=>{
       lineState(line);
-      preview();
+      updatePreview();
     });
-    base.addEventListener('input',()=>{base.removeAttribute('aria-invalid');showDate();preview();});
-    factor.addEventListener('input',()=>{factor.removeAttribute('aria-invalid');preview();});
+    base.addEventListener('input',()=>{
+      base.removeAttribute('aria-invalid');
+      showDate();
+      updatePreview();
+    });
+    factor.addEventListener('input',()=>{
+      factor.removeAttribute('aria-invalid');
+      updatePreview();
+    });
     repeat.addEventListener('click',()=>{
       let next=1;
       while (active.lines.has(item.code+':'+next)) next++;
       if (active.lines.size>=100) return;
-      renderLine(item,item.code+':'+next,{base:base.value,factor:'1',from:
+      const added=renderLine(item,item.code+':'+next,{base:base.value,factor:'1',from:
         base.value===entry?.base ? entry.from : (base.value===item.rate?.amount ? item.rate.from : null)},tr);
       preview();
-      tr.nextElementSibling.querySelector('input[inputmode="decimal"]').focus();
+      fitPages(added);
+      added.querySelector('input[inputmode="decimal"]').focus();
     });
+    return tr;
   }
 
   function render(data) {
-    const {items,message,version,editable}=data;
+    const {items,trip,version,editable}=data;
     active.version=version;
-    errorText.textContent=message;
-    errorText.hidden=!message;
+    errorText.hidden=true;
+    tripContext.textContent=[trip?.container,trip?.terminal].filter(Boolean).join(' · ');
+    tripContext.hidden=!tripContext.textContent;
     let section;
     for (const item of items) {
       if (item.section!==section) {
@@ -138,6 +230,7 @@
     save.disabled=!editable;
     cancel.textContent=editable ? 'Отмена' : 'Закрыть';
     preview();
+    fitPages();
   }
 
   async function load(origin) {
@@ -145,7 +238,8 @@
     const row=Number(origin.dataset.row);
     const context={origin,row,controller,lines:new Map(),saving:false,retry:null};
     active=context;
-    content.hidden=total.hidden=true;
+    content.hidden=total.hidden=pager.hidden=tripContext.hidden=true;
+    tripContext.textContent='';
     errorText.hidden=false;
     errorText.textContent='Загрузка…';
     save.hidden=false;
@@ -188,6 +282,7 @@
     event.preventDefault();
     if (!active?.version || active.saving || save.disabled) return;
     const context=active;
+    context.fitAnchor=document.activeElement?.closest('[data-service-line]')??context.pages[context.page][0];
     const items={};
     for (const [id,line] of context.lines) {
       if (!line.item.editable || !line.enabled.checked) continue;
@@ -196,6 +291,8 @@
       if (!legacy && lineAmount(base,factor)===null) {
         const invalid=lineAmount(base,'1')===null ? line.base : line.factor;
         invalid.setAttribute('aria-invalid','true');
+        context.fitAnchor=invalid.closest('tr');
+        showPageWith(context.fitAnchor);
         invalid.focus();
         const field=invalid===line.base ? 'ставку' : 'коэффициент';
         window.PlanexNotifications.show({tone:'danger',message:'Проверьте '+field+' услуги «'+line.item.label+'».'});

@@ -1,17 +1,22 @@
-<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog" aria-labelledby="trip-services-title">
+<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog" aria-labelledby="trip-services-title" aria-describedby="trip-services-context">
   <form data-trip-services-form>
     <header class="modal-head"><h2 class="modal-title" id="trip-services-title">Услуги терминала</h2></header>
     <div class="modal-body">
-      <p data-services-message role="status"></p>
+      <p id="trip-services-context" data-services-context hidden></p>
+      <p data-services-message role="status" hidden></p>
       <div data-services-items hidden>
-        <table class="vitrine-service-rates">
-          <thead><tr><th scope="col">Услуга</th><th scope="col">Ставка, ₽</th><th scope="col">×</th><th scope="col">Сумма, ₽</th><th scope="col" aria-label="Действия"></th></tr></thead>
+        <table class="vitrine-service-rates" aria-label="Услуги рейса">
           <tbody></tbody>
         </table>
       </div>
     </div>
     <footer class="modal-foot">
       <div data-services-total hidden>Сумма услуг <strong></strong></div>
+      <div data-services-pages hidden>
+        <button type="button" class="btn btn-secondary btn-icon" data-services-step="-1" aria-label="Предыдущая страница услуг">‹</button>
+        <span role="status"></span>
+        <button type="button" class="btn btn-secondary btn-icon" data-services-step="1" aria-label="Следующая страница услуг">›</button>
+      </div>
       <button type="button" class="btn btn-secondary" data-services-cancel autofocus>Отмена</button>
       <button type="submit" class="btn btn-primary" data-services-save disabled>Сохранить</button>
     </footer>
