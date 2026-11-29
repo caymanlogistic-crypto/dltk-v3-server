@@ -86,6 +86,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $storageCatalog=workspace_trip_storage_catalog($t,$columns,$links);
     $storageEnabled=workspace_trip_storage_enabled($t);
     $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter')) : [];
+    $fullStorageAccess=!empty($calculated['BF']['field']);
     $numericInputs=$storageEnabled ? WORKSPACE_TRIP_CALC_INPUTS : [];
     $singleLine+=array_fill_keys(array_keys($numericInputs),true);
     $orderStatusEnabled=isset($links['B']) && workspace_client_order_status_can_view($t);
@@ -279,7 +280,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
         $storage=null;
         if ($storageCatalog!==null) {
-            $storage=workspace_trip_storage_result($values,$refs[(int)$r['id']]??[],$storageCatalog);
+            $storage=workspace_trip_storage_result($values,$refs[(int)$r['id']]??[],$storageCatalog,$fullStorageAccess);
             $values['BF']=$storage['value'];
             $values=array_replace($values,$storage['days']??[]);
         }

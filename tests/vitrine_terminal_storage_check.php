@@ -71,6 +71,11 @@ foreach ([''=>'storage_mode','ГТД'=>'storage_norm'] as $mode=>$expected) {
 $commonRows=storage_rows($before,2,[[3,null,55]]);
 $result=workspace_terminal_storage_calculate('2026-11-02','2026-11-04','2026-11-04',40,[$first],static fn()=>$commonRows);
 storage_check($result['total'],5500,'Departure on release day and common rate');
+$result=workspace_terminal_storage_calculate('2026-11-02','2026-11-04',null,40,[$first],static fn()=>$commonRows);
+storage_check($result['total'],5500,'Charge storage before release while departure is blank');
+storage_check(array_column($result['segments'],'stage'),[$before,$before],'No post-release charges without departure');
+$result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04',null,40,[$first],static fn()=>[]);
+storage_check($result['segments'],[],'No SVH days when closing and release share a date');
 
 foreach ([
     ['2026-09-31','2026-11-05','2026-11-07',40,'storage_date'],
@@ -99,6 +104,10 @@ storage_check(workspace_trip_storage_date(46328),'2026-11-02','Imported Excel da
 storage_check(workspace_trip_storage_date('02.11.26'),'2026-11-02','Grid date');
 storage_check(workspace_trip_storage_date('31.09.26'),null,'Invalid date');
 storage_check(workspace_trip_storage_date('02.11 — 04.11.26'),null,'Date ranges cannot be used for storage');
+$svhColumns=workspace_trip_calculation_columns(12,[...WORKSPACE_TRIP_SVH_INPUTS,'BC','BE','BF']);
+storage_check($svhColumns['BC']['field'],implode(' ',WORKSPACE_TRIP_SVH_INPUTS),'SVH is available without access to departure');
+storage_check($svhColumns['BE']['field'],'','Terminal days require access to departure');
+storage_check($svhColumns['BF']['field'],'','Total storage requires access to departure');
 $inputs=['BF'=>'6 200','BG'=>'4 400','BM'=>'2','BN'=>'1 500','BP'=>'3','BQ'=>'2 500','BS'=>'500','BT'=>'30 000'];
 $totals=['BL'=>'10 600','BO'=>'3 000','BR'=>'7 500','BU'=>'41 000','BV'=>'51 600'];
 $columns=workspace_trip_calculation_columns(12,array_keys($inputs+$totals+WORKSPACE_TRIP_CALC_INPUTS));

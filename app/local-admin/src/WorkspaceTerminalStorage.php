@@ -46,23 +46,26 @@ function workspace_terminal_storage_tiers(array $rows,string $stage,int $size,st
 }
 
 function workspace_terminal_storage_calculate(
-    string $closed,string $released,string $departed,int $size,array $editionDates,callable $rowsAt,string $mode=''
+    string $closed,string $released,?string $departed,int $size,array $editionDates,callable $rowsAt,string $mode=''
 ): array {
-    foreach ([$closed,$released,$departed] as $date) {
-        if (workspace_terminal_tariff_date($date)===null) throw new ApiError('storage_date','Укажите три календарные даты.');
+    if (workspace_terminal_tariff_date($closed)===null || workspace_terminal_tariff_date($released)===null
+        || ($departed!==null && workspace_terminal_tariff_date($departed)===null)) {
+        throw new ApiError('storage_date','Укажите корректные календарные даты.');
     }
-    if ($closed>$released || $released>$departed) {
+    if ($closed>$released || ($departed!==null && $released>$departed)) {
         throw new ApiError('storage_date_order','Даты должны идти по порядку: закрытие, выпуск, убытие.');
     }
     if (!in_array($size,TERMINAL_TARIFF_SIZES,true)) throw new ApiError('storage_size','Выберите размер контейнера.');
 
     $day=static fn(string $date): DateTimeImmutable=>new DateTimeImmutable($date,new DateTimeZone('UTC'));
     $release=$day($released);
-    $depart=$day($departed);
     $stages=[];
     if ($closed<$released) $stages['before_clearance']=[$day($closed),$release];
-    $terminalStart=$closed===$released ? $release : $release->modify('+1 day');
-    if ($terminalStart<=$depart) $stages['after_clearance']=[$terminalStart,$depart];
+    if ($departed!==null) {
+        $terminalStart=$closed===$released ? $release : $release->modify('+1 day');
+        $depart=$day($departed);
+        if ($terminalStart<=$depart) $stages['after_clearance']=[$terminalStart,$depart];
+    }
 
     sort($editionDates,SORT_STRING);
     $rowsByEdition=$segments=[];

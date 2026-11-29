@@ -19,6 +19,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $storageCatalog=workspace_trip_storage_catalog($table,$columns,$links);
     $calculated=workspace_trip_storage_enabled($table)
         ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible)) : [];
+    $fullStorageAccess=!empty($calculated['BF']['field']);
     $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         !in_array($link['kind'],['unload-points','fleet-vehicles'],true));
@@ -51,8 +52,8 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             $values=json_decode($record['values_json'],true);
             $references=json_decode($record['cell_references']??'{}',true);
             if ($numeric && $margin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
-            if ($numeric && $storageCatalog!==null && !empty($values['BD'])) {
-                $storage=workspace_trip_storage_result($values,$references,$storageCatalog);
+            if ($numeric && $storageCatalog!==null && !empty($values['BB'])) {
+                $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess);
                 $values=array_replace($values,['BF'=>$storage['value']],$storage['days']??[]);
             }
             if ($numeric) workspace_trip_apply_totals($values,$calculated);
