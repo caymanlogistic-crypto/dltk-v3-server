@@ -5,7 +5,7 @@
   const pageFilters = new URLSearchParams(location.search);
   const tripFilters = ['tripStatus','tripClient'];
   const currentTripView = pageFilters.get('tripView')==='terminal-expenses' ? 'terminal-expenses' : '';
-  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripStorage = false, tripView = currentTripView} = {}) {
+  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     if (!catalog && tableSlug==='vyvoz' && tripView==='terminal-expenses'
         && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) {
@@ -36,6 +36,7 @@
     }
     if (fleetDocuments) params.set('fleetDocuments','1');
     if (tripDriver) params.set('tripDriver','1');
+    if (Number.isInteger(tripTransportRow)) params.set('tripTransportRow',String(tripTransportRow));
     if (tripStorage) params.set('tripStorage','1');
     const endpoint = path + '?' + params;
     return window.DltkPaths?.path(endpoint) ?? endpoint;

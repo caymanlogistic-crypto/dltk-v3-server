@@ -208,13 +208,14 @@
     const integerDigits = integerMask?.read(result.value);
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
       : integerDigits ? integerMask.format(integerDigits) : result.value;
-    const vehicleValue = cell.querySelector('[data-trip-vehicle-value]');
+    const tripValue = cell.querySelector('[data-trip-vehicle-value],[data-trip-driver-value]');
     if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
-    } else (vehicleValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
-    if (vehicleValue) cell.querySelector('[data-trip-driver-button]').hidden = !displayValue.trim();
+    } else (tripValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
+    const driverCard=cell.querySelector('[data-trip-driver-button]');
+    if (driverCard) driverCard.hidden=!displayValue.trim();
     cell.dataset.original = result.original ?? '';
     cell.dataset.revision = String(result.revision);
     if (result.unloadChoices) {
@@ -286,12 +287,10 @@
     cell.classList.toggle('conflict', Boolean(result.conflict));
     window.VitrineDisplay?.paintCell(cell);
     if (['I','J'].includes(cell.dataset.column)) window.VitrineContainerRules?.paintRow(cell.parentElement);
-    if (cell.dataset.column==='P') window.VitrineRows?.updateVehicleDriver(cell.parentElement);
     if (cell.dataset.derivedSource) {
       updateDerivedLabel(cell,result.value);
       return;
     }
-    if (cell.dataset.column==='O') window.VitrineRows?.updateVehicleDriver(cell.parentElement);
   }
   function fleetBirthRevision(cell) {
     return Number(cell.parentElement.querySelector('td[data-column="J"]')?.dataset.revision || 0);
@@ -433,7 +432,8 @@
       report(isContainerTypeCell(editor.cell)
         ? 'Выберите тип контейнера из подсказок.'
         : isUnloadingCell(editor.cell) ? 'Выберите точку выгрузки из подсказок.'
-          : editor.cell.dataset.column === 'O' ? 'Выберите машину из подсказок.' : 'Выберите клиента из подсказок.','danger');
+          : editor.cell.dataset.sharedChoices==='P' ? 'Выберите водителя из подсказок.'
+            : editor.cell.dataset.column === 'O' ? 'Выберите машину из подсказок.' : 'Выберите клиента из подсказок.','danger');
       editor.field.focus();
       return;
     }
@@ -661,9 +661,9 @@
     }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
       'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
-    const services=cell.querySelector('[data-trip-services-button]');
-    if (services && firstCharacter===null) {
-      services.click();
+    const tripAction=cell.querySelector('[data-trip-transport-button],[data-trip-services-button]');
+    if (tripAction) {
+      tripAction.click();
       return;
     }
     if (cell.hasAttribute('data-readonly-cell') && !card) {
@@ -705,7 +705,8 @@
     const fleetEditor = !catalog && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
     const documentStatusEditor = !catalog && ['T','U','U2'].includes(cell.dataset.column) &&
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
-    const catalogEditor = documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
+    const driverEditor = cell.dataset.sharedChoices==='P';
+    const catalogEditor = documentStatusEditor || fleetEditor || driverEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
     const incomeEditor = !catalog && cell.dataset.column==='X' && document.body.dataset.workspaceTable==='vyvoz';
     const tripCharge = isTripGrid && ['BG','BH','BI','BJ','BK'].includes(cell.dataset.column) && Number(cell.dataset.row)>0;
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
@@ -739,23 +740,23 @@
     const typeEditor = isContainerTypeCell(cell);
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
     const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
-    const searchableCatalog = isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
+    const searchableCatalog = isEdoPartyCell(cell) || fleetEditor || driverEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
+    const currentText=cell.textContent.trim();
+    const currentDriver=driverEditor ? choices.find(option=>String(option.id)===cell.dataset.referenceId) : null;
     const catalogOptions = () => {
       const required = cell.hasAttribute('data-required-choice');
       const options = required ? [] : [{value:'',label:'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
         if (!option || typeof option !== 'object') return {value:String(option),label:String(option)};
-        if (!fleetEditor) return option;
-        const driver = option.driver ?? '';
-        const shortName = window.VitrineRows.shortDriverName(driver);
-        return {value:option.value, label:shortName ? option.value+' '+shortName : option.value,
-          search:option.search+' '+fleetSearchKey(driver)};
+        return option;
       });
-      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && cell.textContent && !items.some(item => item.value === cell.textContent)) options.push({value:cell.textContent,label:cell.textContent + (fleetEditor ? cell.dataset.fleetDriverSuffix ?? '' : ' · вне справочника')});
+      const current=driverEditor || fleetEditor ? currentDriver?.value ?? currentText : cell.textContent;
+      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
-    const initialChoice = tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
+    const initialChoice = driverEditor ? currentDriver?.value ?? currentText
+      : tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
@@ -770,7 +771,7 @@
     field.setAttribute('aria-label', 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
-    if (tripModeEditor) initialValue=initialChoice;
+    if (tripModeEditor || driverEditor) initialValue=initialChoice;
     if (fleetEditor && control) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     if (mask) {
@@ -1176,7 +1177,10 @@
     if (!clearDialog || clearDialog.open || pendingCells.has(cell)) return;
     if (cell.closest('[data-draft-slot]') && !cell.textContent) return;
     clearTarget=cell;
-    clearDialog.querySelector('[data-clear-cell-label]').textContent=cell.dataset.label;
+    const label=element('strong','',cell.dataset.label);
+    const transport=isTripGrid && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
+    clearDialog.querySelector('[data-clear-cell-message]').replaceChildren('Поле ',label,
+      transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
     clearDialog.showModal();
   }
 
@@ -1247,9 +1251,9 @@
       open(cell);
       return;
     }
-    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell]')) {
+    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]')) {
       event.preventDefault();
-      cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]')?.click();
+      cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button],[data-trip-transport-button]')?.click();
       return;
     }
     if (event.key==='Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey

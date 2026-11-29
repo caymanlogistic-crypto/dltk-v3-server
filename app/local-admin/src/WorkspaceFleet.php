@@ -214,15 +214,13 @@ function workspace_fleet_driver_id(int $vehicle): int {
     return (int)wquery('SELECT driver_id FROM fleet_vehicle_profiles WHERE entry_id=?',[$vehicle])->fetchColumn();
 }
 
-function workspace_fleet_assigned_driver(int $vehicle): ?array {
-    if (!$vehicle) return null;
-    $driver=wquery('SELECT d.id,d.name,p.phone,p.additional_phone FROM fleet_vehicle_profiles v
-        JOIN catalog_entries d ON d.id=v.driver_id JOIN fleet_driver_profiles p ON p.entry_id=d.id
-        WHERE v.entry_id=? AND d.active=TRUE',[$vehicle])->fetch();
-    if (!$driver) return null;
-    $phones=workspace_fleet_phone_pair($driver['phone'],$driver['additional_phone']);
+function workspace_fleet_driver_phones(int $driver): string {
+    if (!$driver) return '';
+    $profile=wquery('SELECT phone,additional_phone FROM fleet_driver_profiles WHERE entry_id=?',[$driver])->fetch();
+    if (!$profile) return '';
+    $phones=workspace_fleet_phone_pair($profile['phone'],$profile['additional_phone']);
     $phones=array_map('workspace_phone_display',$phones);
-    return ['id'=>$driver['id'],'name'=>$driver['name'],'phones'=>implode(', ',array_unique(array_filter($phones,'strlen')))];
+    return implode(', ',array_unique(array_filter($phones,'strlen')));
 }
 
 function workspace_fleet_assert_unused(string $kind,array $entry): void {
