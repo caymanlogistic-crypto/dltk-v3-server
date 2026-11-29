@@ -155,9 +155,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($isAvtovyvoz): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js?v=trip-card-expense'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js?v=trip-vehicle-icon'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-dialog-switch')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-vehicle-icon')) ?>"></script>
   <?php endif; ?>
   <?php if (in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-dialog-switch')) ?>"></script>

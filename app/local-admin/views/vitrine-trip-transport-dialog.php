@@ -15,11 +15,11 @@
         <div class="vitrine-editor-field-group" data-transport-driver hidden></div>
       </div>
     </div>
-    <footer class="modal-foot">
+    <footer class="modal-foot is-spaced">
+      <button class="btn btn-secondary" type="button" data-transport-copy-data disabled>Данные для копирования</button>
       <div class="vitrine-transport-actions">
         <button class="btn btn-secondary" type="button" data-transport-cancel autofocus>Отмена</button>
         <button class="btn btn-primary" type="submit" disabled>Сохранить</button>
-        <button class="btn btn-secondary" type="button" data-transport-copy-data disabled>Данные для копирования</button>
       </div>
     </footer>
   </form>

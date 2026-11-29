@@ -136,10 +136,6 @@
     }
   }
 
-  document.addEventListener('click',event=>{
-    const button=event.target.closest('[data-trip-transport-button]');
-    if (button) open(button.closest('td'));
-  });
   window.VitrineTripTransport=Object.freeze({open});
 
   copyData.addEventListener('click',()=>{

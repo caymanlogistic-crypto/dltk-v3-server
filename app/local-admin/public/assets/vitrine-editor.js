@@ -215,7 +215,7 @@
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
     } else (tripValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
     const driverCard=cell.querySelector('[data-trip-driver-button]');
-    if (driverCard && !driverCard.hasAttribute('data-trip-details-always')) driverCard.hidden=!displayValue.trim();
+    if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
     if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
     if (cell.dataset.column==='S' && typeof result.expenseCarrierSelected==='boolean') {
       const expense=cell.parentElement.querySelector('[data-expense-carrier-message]');
@@ -677,7 +677,7 @@
     }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
       'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
-    const tripAction=cell.querySelector('[data-trip-transport-button],[data-trip-services-button]');
+    const tripAction=cell.querySelector('[data-trip-services-button]');
     if (tripAction) {
       tripAction.click();
       return;
@@ -1265,7 +1265,7 @@
     }
     if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]')) {
       event.preventDefault();
-      cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button],[data-trip-transport-button]')?.click();
+      cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]')?.click();
       return;
     }
     if (event.key==='Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
