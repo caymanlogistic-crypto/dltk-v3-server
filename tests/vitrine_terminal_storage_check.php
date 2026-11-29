@@ -212,4 +212,30 @@ storage_check($masked['BL']['field'],'','A hidden service field is not revealed 
 storage_check($masked['BV']['field'],'','A hidden service field is not revealed through the final total');
 
 $_GET=$previousQuery;
+$storageAccess=['BA'=>true,'BB'=>true,'BD'=>true];
+$existingDates=['BA'=>'06.11.26','BB'=>'09.11.26','BD'=>'10.11.26'];
+storage_check(workspace_trip_services_date_changes(['BA'=>'041126','BB'=>'','BD'=>'10.11.26'],$existingDates,$storageAccess),
+    ['BA'=>'04.11.26','BB'=>''],'Normalize edits and preserve optional dates');
+foreach ([
+    [['BD'=>'081126'],$storageAccess,'invalid_storage_dates'],
+    [['BD'=>'081126'],['BA'=>false,'BB'=>false,'BD'=>true],'invalid_storage_dates'],
+    [['BD'=>'081126'],['BD'=>true],'forbidden'],
+    [['BB'=>'311126'],$storageAccess,'invalid_storage_dates'],
+    [['BB'=>'101126'],['BA'=>true,'BB'=>false,'BD'=>true],'forbidden'],
+] as [$dates,$access,$error]) {
+    try {
+        workspace_trip_services_date_changes($dates,$existingDates,$access);
+        throw new RuntimeException('Expected storage date validation to fail.');
+    } catch (ApiError $caught) {
+        storage_check($caught->publicCode,$error,'Reject invalid dates and writes without permission');
+    }
+}
+$storageRow=['baseHash'=>'test','values'=>$existingDates,'edits'=>[]];
+$version=workspace_trip_services_version($storageRow,[]);
+foreach (['BA','BD'] as $field) {
+    $changed=$storageRow;
+    $changed['edits'][$field]=['revision'=>1];
+    storage_check(workspace_trip_services_version($changed,[])!==$version,true,
+        'The service snapshot detects concurrent edits to '.$field);
+}
 echo "Terminal storage checks passed.\n";

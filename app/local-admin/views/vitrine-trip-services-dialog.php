@@ -4,6 +4,7 @@
     <div class="modal-body">
       <p id="trip-services-context" data-services-context hidden></p>
       <p data-services-message role="status" hidden></p>
+      <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Хранение" hidden></div>
       <div data-services-items hidden>
         <table class="vitrine-service-rates" aria-label="Услуги рейса">
           <colgroup>

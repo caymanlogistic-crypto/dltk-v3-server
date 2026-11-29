@@ -764,9 +764,10 @@
     if (row<=0 || !element) return;
     const wantServices=column==='BL';
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
-    calculated.push(...element.querySelectorAll('td[data-trip-service-result]'));
+    const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
+    calculated.push(...element.querySelectorAll(serviceFields));
     if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column)
-      || (wantServices && (cell.dataset.column==='BL' || cell.hasAttribute('data-trip-service-result'))))) return;
+      || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields))))) return;
     storageRequests.set(row,{element,calculated});
     if (storageFrame) return;
     storageFrame=requestAnimationFrame(async()=>{
@@ -791,9 +792,11 @@
               }
               const output=cell.querySelector('[data-trip-services-value]')||cell;
               output.textContent=result.value;
-              cell.dataset.emptyLabel=result.label;
-              if (result.value) cell.removeAttribute('aria-label');
-              else cell.setAttribute('aria-label',result.label);
+              if (typeof result.label==='string') {
+                cell.dataset.emptyLabel=result.label;
+                if (result.value) cell.removeAttribute('aria-label');
+                else cell.setAttribute('aria-label',result.label);
+              }
             }
           }
         } catch (error) {

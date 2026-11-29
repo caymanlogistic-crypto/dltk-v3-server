@@ -3512,6 +3512,18 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-services-dialog .modal-foot { padding-block:7px; flex-wrap:wrap; }
 .vitrine-trip-services-dialog [data-services-context] { font-weight:600; overflow-wrap:anywhere; }
 .vitrine-trip-services-dialog [hidden] { display:none; }
+.vitrine-services-storage {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) repeat(2,minmax(0,.75fr));
+  align-items:end; gap:6px 10px; padding-block-end:4px;
+}
+.vitrine-services-storage-field { display:grid; gap:3px; min-inline-size:0; }
+.vitrine-services-storage-field .field-input { box-sizing:border-box; min-block-size:27px; line-height:1.3; }
+.vitrine-services-storage-field .field-input[aria-invalid="true"] { border-color:var(--danger-border); background:var(--danger-field); }
+.vitrine-services-days { display:block; padding:5px 8px; background:var(--surface-muted); font-variant-numeric:tabular-nums; }
+@media(max-width:620px) {
+  .vitrine-services-storage { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .vitrine-services-storage-field .ui-date-field > .field-input { padding-inline-start:5px; }
+}
 .vitrine-service-rates { inline-size:100%; table-layout:fixed; border-collapse:collapse; font-size:12px; line-height:1.25; }
 .vitrine-service-rate-column { width:184px; }
 .vitrine-service-quantity-column { width:120px; }

@@ -89,6 +89,7 @@ function vitrine_rows_endpoint(): never {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
         }
         $amounts=$storage=[];
+        $datesManaged=workspace_trip_services_enabled($data['table']);
         foreach ($data['rows'] as $row) {
             $rowId=$row['rowIndex'];
             foreach ($row['derivedLabels']??[] as $field=>$label) {
@@ -96,6 +97,12 @@ function vitrine_rows_endpoint(): never {
                 if ($label===WORKSPACE_TRIP_SERVICE_RESULT_NOTE) {
                     $amounts[$rowId][$field]+=['revision'=>$row['edits'][$field]['revision']??0,
                         'edited'=>$row['edits'][$field]['active']??false];
+                }
+            }
+            if ($datesManaged) {
+                foreach (array_intersect_key(WORKSPACE_TRIP_STORAGE_DATES,$row['kinds']) as $field=>$_) {
+                    $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'',
+                        'revision'=>$row['edits'][$field]['revision']??0,'edited'=>$row['edits'][$field]['active']??false];
                 }
             }
             if (isset($amounts[$rowId]['BF'])) $storage[$rowId]=$amounts[$rowId]['BF'];
@@ -296,6 +303,7 @@ function vitrine_save_cell(): never {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') throw new ApiError('method','Метод не поддерживается.',405);
     $raw = file_get_contents('php://input', false, null, 0, 100000);
     $body = json_decode((string)$raw, true);
+    if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));

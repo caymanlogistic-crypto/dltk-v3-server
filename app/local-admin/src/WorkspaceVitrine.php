@@ -115,6 +115,10 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $column['derivedSource']='Услуги терминала';
             $column['derivedEmptyLabel']=WORKSPACE_TRIP_SERVICE_RESULT_NOTE;
         }
+        if ($servicesEnabled && isset(WORKSPACE_TRIP_STORAGE_DATES[$column['letter']])) {
+            $column['tripStorageDate']=true;
+            $column['readOnly']=WORKSPACE_TRIP_SERVICE_RESULT_NOTE;
+        }
         if ($servicesAccess && $column['letter']==='BL') $column['tripServicesCard']=true;
         if ($isAvtovyvoz && $column['letter']==='O' && ($links['O']['kind']??null)==='fleet-vehicles') {
             $column['tripDriverCard']=true;

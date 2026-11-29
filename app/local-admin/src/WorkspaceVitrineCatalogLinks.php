@@ -190,7 +190,8 @@ function vitrine_require_manual_field(array $table,string $column): void {
         (in_array($column,WORKSPACE_TRIP_STORAGE_FIELDS,true) || isset(WORKSPACE_TRIP_TOTAL_FIELDS[$column]))) {
         throw new ApiError('derived_field','Ячейка рассчитывается автоматически.',403);
     }
-    if (workspace_trip_services_enabled($table) && in_array($column,WORKSPACE_TRIP_SERVICE_FIELDS,true)) {
+    if (workspace_trip_services_enabled($table)
+        && (in_array($column,WORKSPACE_TRIP_SERVICE_FIELDS,true) || isset(WORKSPACE_TRIP_STORAGE_DATES[$column]))) {
         throw new ApiError('derived_field',WORKSPACE_TRIP_SERVICE_RESULT_NOTE,403);
     }
     if (isset(vitrine_derived_catalog_columns(vitrine_catalog_links($table))[$column])) {

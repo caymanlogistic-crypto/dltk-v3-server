@@ -6,6 +6,10 @@
   const form=dialog.querySelector('form');
   const errorText=dialog.querySelector('[data-services-message]');
   const tripContext=dialog.querySelector('[data-services-context]');
+  const storageFields=dialog.querySelector('[data-services-storage]');
+  const dateMask=window.VitrineCompactInput.date;
+  const dateLabels={BA:'Закрытие',BB:'Выпуск',BD:'Убытие'};
+  const dayLabels={BC:'СВХ, дни',BE:'Терминал, дни'};
   const pager=dialog.querySelector('[data-services-pages]');
   const pageStatus=pager.querySelector('[role="status"]');
   const pageButtons=[...pager.querySelectorAll('button')];
@@ -162,6 +166,114 @@
     });
   }
 
+  function storageDraft(context) {
+    const dates={};
+    for (const [column,field] of context.dateFields) {
+      if (!field.editable || field.input.value===field.initial) continue;
+      const value=field.input.value.trim();
+      const digits=dateMask.read(value);
+      if (value && !dateMask.valid(digits)) return {invalid:field.input};
+      dates[column]=value ? dateMask.format(digits) : '';
+    }
+    return {dates};
+  }
+
+  function showStorageDays(context,days) {
+    for (const [column,output] of context.dayFields) output.value=days[column]||'—';
+  }
+
+  function applyServiceRates(context,rates) {
+    for (const [id,line] of context.lines) {
+      line.quote=rates[id.split(':')[0]]??null;
+      if (line.useQuote) line.base.value=line.quote?.amount??'';
+      line.showDate();
+    }
+    preview();
+    const anchor=document.activeElement?.closest('[data-service-line]')??context.pages?.[context.page]?.[0];
+    fitAfterInput(anchor);
+  }
+
+  async function postServices(body,signal) {
+    const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
+      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+      body:JSON.stringify(body),signal
+    });
+    const result=await response.json();
+    if (!response.ok || result.error) throw new Error(result.error?.message||'Не удалось выполнить действие.');
+    return result;
+  }
+
+  function requestStorage(context,dates) {
+    const key=JSON.stringify(dates);
+    if (context.storagePreview?.key===key) return context.storagePreview.promise;
+    context.storagePreview?.controller.abort();
+    context.storagePreview=null;
+    if (key==='{}') {
+      showStorageDays(context,context.initialDays);
+      applyServiceRates(context,context.initialRates);
+      return Promise.resolve('');
+    }
+
+    const controller=new AbortController();
+    const request={key,controller};
+    context.storagePreview=request;
+    showStorageDays(context,{});
+    request.promise=postServices({action:'previewTripStorage',row:context.row,dates},controller.signal).then(result=>{
+      if (active===context && context.storagePreview===request && !controller.signal.aborted) {
+        showStorageDays(context,result.days);
+        applyServiceRates(context,result.rates);
+      }
+      return '';
+    }).catch(error=>{
+      if (controller.signal.aborted) return '';
+      if (active===context && context.storagePreview===request) context.storagePreview=null;
+      return error.message;
+    });
+    return request.promise;
+  }
+
+  function renderStorage(context,data) {
+    context.initialDays=data.days??{};
+    context.initialRates=Object.fromEntries(data.items.map(item=>[item.code,item.rate]));
+    for (const [column,label] of Object.entries(dateLabels)) {
+      const state=data.dates?.[column];
+      if (!state) continue;
+      const group=node('div','vitrine-services-storage-field');
+      const caption=node('label','field-label',label);
+      const input=node('input','field-input');
+      input.type='text';input.id='trip-services-date-'+column;
+      caption.htmlFor=input.id;
+      input.value=state.value;input.readOnly=!state.editable;
+      group.append(caption,input);
+      storageFields.append(group);
+      const field={input,editable:state.editable,initial:state.value};
+      context.dateFields.set(column,field);
+      if (!state.editable) continue;
+      dateMask.bind(input,{digitsOnlyPaste:true});
+      field.calendar=window.VitrineCalendar.attach(dialog,input,{kind:'date',min:'2000-01-01',max:'2099-12-31'});
+      input.addEventListener('input',()=>{
+        input.removeAttribute('aria-invalid');
+        const draft=storageDraft(context);
+        if (draft.invalid) {
+          context.storagePreview?.controller.abort();
+          context.storagePreview=null;
+          showStorageDays(context,{});
+        } else requestStorage(context,draft.dates);
+      });
+    }
+    for (const [column,label] of Object.entries(dayLabels)) {
+      if (!Object.hasOwn(context.initialDays,column)) continue;
+      const group=node('div','vitrine-services-storage-field');
+      const output=node('output','vitrine-services-days');
+      output.setAttribute('aria-label',label);
+      group.append(node('span','field-label',label),output);
+      storageFields.append(group);
+      context.dayFields.set(column,output);
+    }
+    storageFields.hidden=!storageFields.childElementCount;
+    showStorageDays(context,context.initialDays);
+  }
+
   function renderLine(item,id,entry) {
     const tr=node('tr');
     tr.dataset.serviceLine=id;
@@ -174,12 +286,11 @@
     const rateDate=node('small','cell-muted vitrine-services-rate-date');
     function showDate() {
       const from=entry && base.value===entry.base ? entry.from
-        : (base.value===item.rate?.amount ? item.rate.from : null);
+        : (base.value===line.quote?.amount ? line.quote.from : null);
       rateDate.textContent=from ? 'с '+from.split('-').reverse().join('.') : '';
       rateDate.hidden=!from;
     }
     const rateFields=node('div','vitrine-services-rate');
-    showDate();
     rateFields.append(base,rateDate);
     rateCell.append(rateFields);
     const multiplierCell=node('td');
@@ -197,8 +308,9 @@
     amount.setAttribute('aria-label','Сумма — '+item.label);
     tr.append(service,rateCell,multiplierCell,amount);
     tbody.append(tr);
-    const line={item,base,factor,amount,decrease,increase,entry};
+    const line={item,base,factor,amount,decrease,increase,entry,quote:item.rate,useQuote:!entry,showDate};
     active.lines.set(id,line);
+    showDate();
     lineState(line);
     const updatePreview=()=>{
       preview();
@@ -206,6 +318,7 @@
     };
     base.addEventListener('input',()=>{
       base.removeAttribute('aria-invalid');
+      line.useQuote=false;
       showDate();
       updatePreview();
     });
@@ -239,6 +352,7 @@
     errorText.hidden=true;
     tripContext.textContent=[trip?.container,trip?.terminal].filter(Boolean).join(' · ');
     tripContext.hidden=!tripContext.textContent;
+    renderStorage(active,data);
     let section;
     for (const item of items) {
       if (item.section!==section) {
@@ -264,9 +378,9 @@
   async function load(origin) {
     const controller=new AbortController();
     const row=Number(origin.dataset.row);
-    const context={origin,row,controller,lines:new Map(),saving:false,retry:null};
+    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),dayFields:new Map(),saving:false,retry:null};
     active=context;
-    content.hidden=total.hidden=pager.hidden=tripContext.hidden=true;
+    content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=true;
     tripContext.textContent='';
     errorText.hidden=false;
     errorText.textContent='Загрузка…';
@@ -300,6 +414,9 @@
   dialog.addEventListener('cancel',event=>{if (active?.saving) event.preventDefault();});
   dialog.addEventListener('close',()=>{
     active?.controller.abort();
+    active?.storagePreview?.controller.abort();
+    for (const field of active?.dateFields.values()??[]) field.calendar?.close();
+    storageFields.replaceChildren();
     active?.origin.querySelector('[data-trip-services-button]')?.setAttribute('aria-expanded','false');
     active?.origin.focus({preventScroll:true});
     active=null;
@@ -310,7 +427,22 @@
     event.preventDefault();
     if (!active?.version || active.saving || save.disabled) return;
     const context=active;
-    context.fitAnchor=document.activeElement?.closest('[data-service-line]')??context.pages[context.page][0];
+    const {dates,invalid:invalidDate}=storageDraft(context);
+    if (invalidDate) {
+      invalidDate.setAttribute('aria-invalid','true');
+      invalidDate.focus();
+      window.PlanexNotifications.show({tone:'danger',message:dateMask.invalidMessage});
+      return;
+    }
+    if (Object.keys(dates).length) {
+      const error=await requestStorage(context,dates);
+      if (active!==context || context.saving || JSON.stringify(storageDraft(context).dates)!==JSON.stringify(dates)) return;
+      if (error) {
+        window.PlanexNotifications.show({tone:'danger',message:error});
+        return;
+      }
+    }
+    context.fitAnchor=document.activeElement?.closest('[data-service-line]')??context.pages?.[context.page]?.[0];
     const items={};
     for (const [id,line] of context.lines) {
       if (!line.item.editable) continue;
@@ -334,17 +466,19 @@
     }
     const focused=document.activeElement;
     context.saving=true;
-    const signature=JSON.stringify(items);
+    const signature=JSON.stringify({items,dates});
     if (context.retry?.signature!==signature) context.retry={signature,id:crypto.randomUUID()};
     save.disabled=cancel.disabled=true;
     for (const line of context.lines.values()) lineState(line);
+    for (const field of context.dateFields.values()) {
+      if (!field.editable) continue;
+      field.calendar.close();
+      field.input.disabled=field.calendar.toggle.disabled=true;
+    }
     try {
-      const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
-        method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-        body:JSON.stringify({action:'saveTripServices',row:context.row,version:context.version,requestId:context.retry.id,items})
-      });
-      const data=await response.json();
-      if (!response.ok || !Array.isArray(data.cells)) throw new Error(data.error?.message||'Не удалось сохранить услуги терминала.');
+      const data=await postServices({action:'saveTripServices',row:context.row,version:context.version,
+        requestId:context.retry.id,items,dates});
+      if (!Array.isArray(data.cells)) throw new Error('Не удалось сохранить услуги терминала.');
       for (const patch of data.cells) window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(context.row,'BL');
       dialog.close();
@@ -354,6 +488,9 @@
       context.saving=false;
       save.disabled=cancel.disabled=false;
       for (const line of context.lines.values()) lineState(line);
+      for (const field of context.dateFields.values()) {
+        if (field.editable) field.input.disabled=field.calendar.toggle.disabled=false;
+      }
       if (dialog.open && focused instanceof HTMLElement) focused.focus({preventScroll:true});
     }
   });

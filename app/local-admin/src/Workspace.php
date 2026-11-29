@@ -326,7 +326,7 @@ function workspace_api(string $path): never {
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
             if ($r['table_slug']==='vyvoz') {
                 $serviceFields=$r['category']==='terminal-services' ? ['BL',...WORKSPACE_TRIP_SERVICE_FIELDS]
-                    : array_intersect([$r['field_key']],WORKSPACE_TRIP_SERVICE_FIELDS);
+                    : array_intersect([$r['field_key']],[...WORKSPACE_TRIP_SERVICE_FIELDS,...array_keys(WORKSPACE_TRIP_STORAGE_DATES)]);
                 foreach ($serviceFields as $field) {
                     if (!workspace_can('field',$field,'view',(int)$r['table_id'])) {
                         $r['before_value']=$r['after_value']=null;
