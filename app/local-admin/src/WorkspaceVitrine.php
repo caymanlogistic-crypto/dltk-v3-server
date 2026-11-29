@@ -239,7 +239,8 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         $tripFormulas=$isAvtovyvoz ? array_intersect_key($values['tripFormulas']??[],$compactInputs) : [];
         $tripChargeOptions=$isAvtovyvoz ? ($values['tripChargeOptions']??[]) : [];
         $tripServices=$servicesEnabled ? ($values['tripServices']??null) : null;
-        unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices']);
+        $storageOverrides=$servicesEnabled ? ($values['tripStorageOverrides']??[]) : [];
+        unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices'],$values['tripStorageOverrides']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
         $tripAmounts=$showMargin ? array_intersect_key($values,['X'=>true,'Y'=>true]) : [];
         $tripOriginals=$showMargin ? array_intersect_key($baseline,['X'=>true,'Y'=>true]) : [];
@@ -299,7 +300,8 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
         $storage=null;
         if ($storageCatalog!==null) {
-            $storage=workspace_trip_storage_result($values,$refs[(int)$r['id']]??[],$storageCatalog,$fullStorageAccess);
+            $storage=workspace_trip_storage_result($values,$refs[(int)$r['id']]??[],$storageCatalog,$fullStorageAccess,
+                overrides:$storageOverrides);
             $values['BF']=$storage['value'];
             $values=array_replace($values,$storage['days']??[]);
         }
@@ -345,6 +347,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         if ($tripFormulas) $rows[array_key_last($rows)]['tripFormulas']=$tripFormulas;
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
         if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
+        if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         $derivedLabels=[];
         foreach ($calculated as $field=>$column) {
             if ($column['field']!=='') {

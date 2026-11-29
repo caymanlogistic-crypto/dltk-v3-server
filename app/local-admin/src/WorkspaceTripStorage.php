@@ -8,6 +8,9 @@ const WORKSPACE_TRIP_STORAGE_DATES = ['BA'=>'закрытие','BB'=>'выпус
 const WORKSPACE_TRIP_SVH_INPUTS = ['E','I','BA','BB','AZ'];
 const WORKSPACE_TRIP_STORAGE_INPUTS = [...WORKSPACE_TRIP_SVH_INPUTS,'BD'];
 const WORKSPACE_TRIP_STORAGE_FIELDS = ['BC','BE','BF'];
+const WORKSPACE_TRIP_STORAGE_PERIODS = ['BC'=>'before_clearance','BE'=>'after_clearance'];
+const WORKSPACE_TRIP_STORAGE_OVERRIDE_LIMIT = 99_999_999_999_999;
+const WORKSPACE_TRIP_STORAGE_MAX_DAYS = 36_600;
 const WORKSPACE_TRIP_CHARGE_FIELDS = ['BG','BH','BI','BJ','BK'];
 const WORKSPACE_TRIP_SERVICE_NEW_COLUMNS = ['CJ','CK','CL','CM','CN'];
 const WORKSPACE_TRIP_SERVICE_FIELDS = [...WORKSPACE_TRIP_CHARGE_FIELDS,...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS];
@@ -59,7 +62,8 @@ function workspace_trip_storage_date(mixed $value): ?string {
 }
 
 function workspace_trip_storage_result(
-    array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null
+    array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null,
+    array $overrides=[]
 ): array {
     $legacy=workspace_string($values['BF']??'');
     $result=['value'=>$legacy,'label'=>'Укажите терминал, тип контейнера, закрытие и выпуск.'];
@@ -113,15 +117,13 @@ function workspace_trip_storage_result(
             $departed=null;
             $departureLabel=$legacy==='' ? $error->publicMessage : 'Сумма из исходной таблицы. '.$error->publicMessage;
         }
-        $paidDays=['before_clearance'=>0,'after_clearance'=>0];
-        foreach ($calculation['segments'] as $segment) {
-            if ($segment['rate']>0) $paidDays[$segment['stage']]+=$segment['days'];
-        }
-        $days=['BC'=>(string)$paidDays['before_clearance']];
+        [$total,$days]=workspace_trip_storage_adjusted_total($calculation,$overrides);
+        if ($departed===null) unset($days['BE']);
         if ($departed===null) return ['value'=>$legacy,'days'=>$days,'label'=>$departureLabel];
-        $days['BE']=(string)$paidDays['after_clearance'];
-        $result=['value'=>workspace_trip_amount_label($calculation['total']),'days'=>$days,
-            'label'=>'Хранение рассчитывается автоматически по тарифам терминала.'];
+        $result=['value'=>workspace_trip_amount_label($total),'days'=>$days,
+            'label'=>isset($overrides['terminal:BC']) || isset($overrides['terminal:BE'])
+                ? 'Хранение учитывает ручные правки в окне «Услуги терминала».'
+                : 'Хранение рассчитывается автоматически по тарифам терминала.'];
         if ($includeBreakdown) {
             $result['breakdown']=$calculation;
             if ($clientFreeDays!==null) {
@@ -137,6 +139,24 @@ function workspace_trip_storage_result(
     } catch (ApiError $error) {
         return ['value'=>$legacy,'label'=>$legacy==='' ? $error->publicMessage : 'Сумма из исходной таблицы. '.$error->publicMessage];
     }
+}
+
+function workspace_trip_storage_adjusted_total(array $calculation,array $overrides): array {
+    $days=$amounts=array_fill_keys(array_keys(WORKSPACE_TRIP_STORAGE_PERIODS),0);
+    $columns=array_flip(WORKSPACE_TRIP_STORAGE_PERIODS);
+    foreach ($calculation['segments'] as $segment) {
+        if ($segment['rate']<=0) continue;
+        $column=$columns[$segment['stage']];
+        $days[$column]+=$segment['days'];
+        $amounts[$column]+=$segment['amount'];
+    }
+    foreach (WORKSPACE_TRIP_STORAGE_PERIODS as $column=>$_) {
+        $lines=$overrides['terminal:'.$column]??null;
+        if ($lines===null) continue;
+        $days[$column]=array_sum(array_column($lines,'days'));
+        $amounts[$column]=array_sum(array_map(static fn(array $line): int=>$line['days']*($line['rate']??0),$lines));
+    }
+    return [array_sum($amounts),array_map(static fn(int $amount): string=>(string)$amount,$days)];
 }
 
 function workspace_trip_total_fields(bool $services): array {

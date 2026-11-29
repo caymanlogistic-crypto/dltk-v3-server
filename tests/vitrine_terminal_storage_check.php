@@ -62,6 +62,40 @@ $terminal=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-1
 $customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first],$sameEdition,clientFreeDays:0);
 storage_check([$terminal['total'],$customer['total'],array_sum(array_column($customer['segments'],'days'))],
     [30000,90000,3],'Three actual days, one day payable, three days billable');
+$storageQuote=['terminal'=>$terminal,'client'=>$customer,'editable'=>['terminal'=>true,'client'=>true]];
+$amended=workspace_trip_storage_override_changes([
+    'terminal:BE'=>[['days'=>2,'base'=>'500','from'=>$first]],
+    'client:BE'=>[['days'=>4,'base'=>'300','from'=>$first]],
+],[],$storageQuote);
+storage_check($amended,[
+    'client:BE'=>[['days'=>4,'rate'=>30000,'from'=>$first]],
+    'terminal:BE'=>[['days'=>2,'rate'=>50000,'from'=>null]],
+],'Preserve confirmed tariff dates and omit provenance on a manually changed rate');
+storage_check(workspace_trip_storage_adjusted_total($terminal,$amended),[100000,['BC'=>'0','BE'=>'2']],
+    'Grid costs use terminal amendments and never include client charges');
+$reset=workspace_trip_storage_override_changes(['terminal:BE'=>null],$amended,$storageQuote);
+storage_check(array_keys($reset),['client:BE'],'Restoring the terminal rate preserves the client entry');
+storage_check(workspace_trip_storage_adjusted_total($terminal,$reset),[30000,['BC'=>'0','BE'=>'1']],
+    'Restored terminal storage takes the current tariff');
+foreach ([
+    ['terminal:BE'=>[['days'=>1.5,'base'=>'1']]],
+    ['terminal:BE'=>[['days'=>1,'base'=>'0']]],
+    ['terminal:BE'=>[['days'=>36600,'base'=>'999999999999']]],
+    ['terminal:BF'=>null],
+] as $invalid) {
+    try {
+        workspace_trip_storage_override_changes($invalid,[],$storageQuote);
+        throw new RuntimeException('Expected invalid storage charge.');
+    } catch (ApiError $error) {
+        storage_check($error->publicCode,'invalid_storage_charge','Reject invalid storage adjustments');
+    }
+}
+try {
+    workspace_trip_storage_override_changes(['client:BE'=>null],$amended,['editable'=>['terminal'=>true]]);
+    throw new RuntimeException('Expected client storage to be protected.');
+} catch (ApiError $error) {
+    storage_check($error->publicCode,'forbidden','Terminal access does not allow a client amendment');
+}
 $customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-07',40,[$first],$sameEdition,clientFreeDays:3);
 storage_check($customer['total'],45000,'A longer client allowance keeps the ordinal of the fourth day');
 $customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ВТТ',0);

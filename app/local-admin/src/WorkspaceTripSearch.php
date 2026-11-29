@@ -54,7 +54,8 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             $references=json_decode($record['cell_references']??'{}',true);
             if ($numeric && $margin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
             if ($numeric && $storageCatalog!==null && !empty($values['BB'])) {
-                $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess);
+                $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess,
+                    overrides:$servicesEnabled ? ($values['tripStorageOverrides']??[]) : []);
                 $values=array_replace($values,['BF'=>$storage['value']],$storage['days']??[]);
             }
             if ($numeric) workspace_trip_apply_totals($values,$calculated,$servicesEnabled,isset($values['tripServices']));

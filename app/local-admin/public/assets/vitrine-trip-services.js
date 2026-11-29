@@ -10,16 +10,13 @@
   const dateMask=window.VitrineCompactInput.date;
   const dateLabels={BA:'Закрытие',BB:'Выпуск',BD:'Убытие'};
   const storagePeriods=[['BC','before_clearance','СВХ'],['BE','after_clearance','После выпуска']];
-  const storageQuotes=dialog.querySelector('[data-services-storage-quotes]');
-  const storageNotice=storageQuotes.querySelector('[data-storage-notice]');
-  const storageCompare=storageQuotes.querySelector('[data-storage-comparison]');
-  const storageRateDetails=storageQuotes.querySelector('[data-storage-rate-details]');
-  const storageRateRows=storageRateDetails.querySelector('tbody');
+  const storageNotice=dialog.querySelector('[data-storage-notice]');
   const pager=dialog.querySelector('[data-services-pages]');
   const pageStatus=pager.querySelector('[role="status"]');
   const pageButtons=[...pager.querySelectorAll('button')];
   const content=dialog.querySelector('[data-services-items]');
-  const tbody=content.querySelector('tbody');
+  const tbody=content.querySelector('[data-service-lines]');
+  const storageBody=content.querySelector('[data-storage-lines]');
   const total=dialog.querySelector('[data-services-total]');
   const subtotal=total.querySelector('[data-services-subtotal]');
   const totalAmount=subtotal.querySelector('strong');
@@ -31,6 +28,7 @@
   const currency=new Intl.NumberFormat('ru-RU');
   const limit=99999999999999n;
   const quantityLimit=1000000000000n;
+  const storageDayLimit=36600;
   let active=null;
 
   function node(tag,className,text) {
@@ -83,6 +81,19 @@
     return result>limit ? null : (rate<0n ? -result : result);
   }
 
+  function storageDays(value) {
+    return /^\d{1,5}$/.test(value) && Number(value)<=storageDayLimit ? Number(value) : null;
+  }
+
+  function storageLineAmount(line) {
+    const days=storageDays(line.factor.value);
+    const input=line.base.value.trim();
+    const rate=readRate(input);
+    if (days===null || (rate!==null && rate<0n) || (input && rate===null) || (days && !rate)) return null;
+    const amount=BigInt(days)*(rate??0n);
+    return (days ? amount : (rate??0n))<=limit ? amount : null;
+  }
+
   function preview() {
     let sum=0n, complete=true;
     for (const line of active.lines.values()) {
@@ -93,12 +104,23 @@
       else if (quantity?.units!==0n) complete=false;
     }
     const storage=active.storage??{};
+    const storageAmounts={terminal:storage.terminal ? 0n : null,client:storage.client ? 0n : null};
+    for (const group of active.storageGroups.values()) {
+      let groupAmount=0n;
+      for (const line of group.lines) {
+        const amount=storageLineAmount(line);
+        line.amount.textContent=amount===null ? '—' : money(amount);
+        if (groupAmount!==null) groupAmount=amount===null ? null : groupAmount+amount;
+      }
+      const previous=storageAmounts[group.scope];
+      storageAmounts[group.scope]=previous===null || groupAmount===null || groupAmount>limit ? null : previous+groupAmount;
+    }
     subtotal.hidden=storage.showTotals && Boolean(storage.terminal || storage.client);
     totalAmount.textContent=complete ? money(sum)+' ₽' : '—';
     for (const [scope,line] of Object.entries(storageTotals)) {
-      const quote=storage[scope];
+      const amount=storageAmounts[scope];
       line.hidden=!storage.showTotals || (scope==='client' && !storage.clientVisible);
-      line.querySelector('strong').textContent=complete && quote ? money(sum+BigInt(quote.total))+' ₽' : '—';
+      line.querySelector('strong').textContent=complete && amount!==null ? money(sum+amount)+' ₽' : '—';
     }
   }
 
@@ -106,9 +128,10 @@
     const {item,base,factor,decrease,increase}=line;
     const disabled=!item.editable || active.saving;
     factor.disabled=disabled;
-    base.disabled=disabled || !readQuantity(factor.value)?.units;
-    decrease.disabled=disabled || shiftQuantity(factor.value,-1)===null;
-    increase.disabled=disabled || shiftQuantity(factor.value,1)===null;
+    base.disabled=disabled || (!line.group && !readQuantity(factor.value)?.units);
+    const days=line.group ? storageDays(factor.value) : null;
+    decrease.disabled=disabled || (line.group ? days===null || days===0 : shiftQuantity(factor.value,-1)===null);
+    increase.disabled=disabled || (line.group ? days===storageDayLimit : shiftQuantity(factor.value,1)===null);
   }
 
   function showPage(index) {
@@ -128,7 +151,7 @@
 
   function fitPages(anchor) {
     active.fitAnchor=anchor;
-    const rows=[...tbody.rows];
+    const rows=[...storageBody.rows,...tbody.rows];
     if (!rows.length) return;
     rows.forEach(row=>row.hidden=false);
     const table=tbody.closest('table');
@@ -194,92 +217,78 @@
   }
 
   function storageByPeriod(quote) {
-    if (!quote) return null;
-    const periods=Object.fromEntries(storagePeriods.map(([,stage])=>[stage,{free:0,paid:0,total:0n,rates:new Map()}]));
+    const periods=Object.fromEntries(storagePeriods.map(([,stage])=>[stage,new Map()]));
     for (const segment of quote.segments) {
+      if (!Number(segment.rate)) continue;
       const period=periods[segment.stage];
-      const rate=BigInt(segment.rate);
-      if (rate===0n) {
-        period.free+=segment.days;
-        continue;
-      }
-      const amount=BigInt(segment.amount);
-      period.paid+=segment.days;
-      period.total+=amount;
-      const key=segment.edition+' '+rate;
-      const tier=period.rates.get(key)??{edition:segment.edition,rate,days:0,amount:0n};
-      tier.days+=segment.days;
-      tier.amount+=amount;
-      period.rates.set(key,tier);
+      const key=segment.edition+' '+segment.rate;
+      const tier=period.get(key)??{base:money(BigInt(segment.rate)),factor:0,from:segment.edition};
+      tier.factor+=segment.days;
+      period.set(key,tier);
     }
     return periods;
   }
 
-  function storageComparisonCell(period) {
-    if (!period) return node('td','','—');
-    const cell=node('td');
-    cell.append(node('span','',period.paid+' платн. дн. · '),node('strong','',money(period.total)+' ₽'));
-    if (period.free) cell.append(node('div','cell-muted',period.free+' беспл. дн.'));
-    return cell;
-  }
-
-  function renderStorageRates(scopes,periods) {
-    const rows=[];
-    for (const {label,amounts} of scopes) {
-      const rateRows=[];
-      for (const [,stage,periodLabel] of periods) {
-        for (const tier of amounts?.[stage].rates.values()??[]) {
-          const row=node('tr');
-          const heading=node('th','',periodLabel);
-          heading.scope='row';
-          row.append(heading,...[tier.days,money(tier.rate),tier.edition.split('-').reverse().join('.'),money(tier.amount)]
-            .map(value=>node('td','',value)));
-          rateRows.push(row);
-        }
-      }
-      if (!rateRows.length) continue;
-      const group=node('tr','vitrine-service-section');
-      const title=node('th','',label);
-      title.colSpan=5;
-      group.append(title);
-      rows.push(group,...rateRows);
-    }
-    storageRateRows.replaceChildren(...rows);
-    storageRateDetails.hidden=!rows.length;
-  }
-
   function showStorageQuote(context,days,storage) {
     context.storage=storage;
-    const terminalVisible=Object.hasOwn(storage,'terminal');
-    const scopes=[
-      {key:'terminal',label:'Терминалу',visible:terminalVisible,amounts:storageByPeriod(storage.terminal)},
-      {key:'client',label:'Клиенту',visible:storage.clientVisible,amounts:storageByPeriod(storage.client)},
-    ];
-    for (const {key,visible} of scopes) storageCompare.querySelector('[data-storage-column="'+key+'"]').hidden=!visible;
-    const available=scopes.filter(scope=>scope.visible);
-    const periods=storagePeriods.filter(([column])=>Object.hasOwn(context.initialDays,column));
-    const body=storageCompare.querySelector('tbody');
-    body.replaceChildren(...periods.map(([column,stage,label])=>{
-      const row=node('tr');
-      const heading=node('th','',label);
-      heading.scope='row';
-      row.append(heading,node('td','',days[column]||'—'),
-        ...available.map(scope=>storageComparisonCell(scope.amounts?.[stage])));
-      return row;
-    }));
-    storageCompare.hidden=!periods.length;
-    renderStorageRates(available,periods);
+    context.storageDays=days;
+    for (const [column,output] of context.dayFields) output.value=days[column]||'—';
+    context.storageGroups.clear();
+    storageBody.replaceChildren();
+    for (const [scope,caption] of [['terminal','Терминалу'],['client','Клиенту']]) {
+      const quote=storage[scope];
+      if (!quote) continue;
+      sectionRow(storageBody,'Хранение · '+caption);
+      const periods=storageByPeriod(quote);
+      for (const [column,stage,label] of storagePeriods) {
+        const key=scope+':'+column;
+        const saved=storage.overrides?.[key]?.map(({days,rate,from})=>({
+          base:rate===null ? '' : money(BigInt(rate)),factor:String(days),from,
+        }));
+        const draft=context.storageEdits.has(key) ? context.storageEdits.get(key) : saved;
+        const auto=[...periods[stage].values()];
+        const entries=draft??(auto.length ? auto : [{base:'',factor:'0',from:null}]);
+        const group={scope,key,lines:[],reset:null};
+        context.storageGroups.set(key,group);
+        for (const [index,entry] of entries.entries()) {
+          const item={label,accessible:caption+' · '+label+(entries.length>1 ? ' · '+(index+1) : ''),
+            editable:storage.editable?.[scope]};
+          renderLine(item,key+':'+index,entry,group);
+        }
+        if (group.lines[0].item.editable) {
+          const reset=node('button','btn btn-secondary','По прайсу');
+          reset.type='button';reset.dataset.storageReset='';
+          reset.setAttribute('aria-label','Вернуть расчёт по прайсу — '+caption+' · '+label);
+          reset.hidden=!draft;
+          reset.addEventListener('click',()=>{
+            context.storageEdits.set(key,null);
+            showStorageQuote(context,context.storageDays,context.storage);
+            const line=context.storageGroups.get(key).lines[0];
+            showPageWith(line.row);
+            line.factor.focus({preventScroll:true});
+          });
+          group.lines[0].row.querySelector('th').append(reset);
+          group.reset=reset;
+        }
+      }
+    }
     const messages=[storage.message,storage.clientMessage].filter(Boolean);
     storageNotice.hidden=!messages.length;
     storageNotice.textContent=messages.join(' ');
-    storageQuotes.hidden=storageCompare.hidden && !messages.length;
     preview();
-    if (context.pages) fitAfterInput(context.fitAnchor);
+    if (context.pages) {
+      const anchor=context.fitAnchor?.isConnected ? context.fitAnchor : undefined;
+      fitPages(anchor);
+    }
   }
 
-  storageQuotes.addEventListener('toggle',()=>{
-    if (active?.pages) fitAfterInput(active.fitAnchor);
-  },true);
+  function sectionRow(body,label) {
+    const row=node('tr','vitrine-service-section');
+    const title=node('th','',label);
+    title.colSpan=4;
+    row.append(title);
+    body.append(row);
+  }
 
   function applyServiceRates(context,rates) {
     for (const [id,line] of context.lines) {
@@ -367,18 +376,29 @@
         } else requestStorage(context,draft.dates);
       });
     }
+    for (const [column,label] of [['BC','СВХ, факт (дни)'],['BE','Терминал, факт (дни)']]) {
+      if (!Object.hasOwn(context.initialDays,column)) continue;
+      const group=node('div','vitrine-services-storage-field');
+      const output=node('output','vitrine-services-days');
+      output.setAttribute('aria-label',label);
+      group.append(node('span','field-label',label),output);
+      storageFields.append(group);
+      context.dayFields.set(column,output);
+    }
     storageFields.hidden=!storageFields.childElementCount;
   }
 
-  function renderLine(item,id,entry) {
+  function renderLine(item,id,entry,group=null) {
     const tr=node('tr');
     tr.dataset.serviceLine=id;
     const service=node('th','',item.label);
     service.scope='row';
     const rateCell=node('td');
     const base=node('input','field-input');base.type='text';base.inputMode='decimal';base.maxLength=22;
+    if (group) base.placeholder='Ставка за день';
     base.value=entry?.base??item.rate?.amount??'';
-    base.setAttribute('aria-label','Ставка — '+item.label);
+    const label=item.accessible??item.label;
+    base.setAttribute('aria-label','Ставка — '+label);
     const rateDate=node('small','cell-muted vitrine-services-rate-date');
     function showDate() {
       const from=entry && base.value===entry.base ? entry.from
@@ -390,25 +410,32 @@
     rateFields.append(base,rateDate);
     rateCell.append(rateFields);
     const multiplierCell=node('td');
-    const factor=node('input','field-input');factor.type='text';factor.inputMode='decimal';factor.maxLength=19;
-    factor.value=entry?.factor??'0';factor.setAttribute('aria-label','Количество — '+item.label);
+    const factor=node('input','field-input');factor.type='text';factor.inputMode=group ? 'numeric' : 'decimal';factor.maxLength=group ? 5 : 19;
+    const unit=group ? 'дни' : 'количество';
+    factor.value=entry?.factor??'0';factor.setAttribute('aria-label',(group ? 'Дни' : 'Количество')+' — '+label);
     const decrease=node('button','number-btn','−');
     const increase=node('button','number-btn','+');
     decrease.type=increase.type='button';
-    decrease.setAttribute('aria-label','Уменьшить количество — '+item.label);
-    increase.setAttribute('aria-label','Увеличить количество — '+item.label);
+    decrease.setAttribute('aria-label','Уменьшить '+unit+' — '+label);
+    increase.setAttribute('aria-label','Увеличить '+unit+' — '+label);
     const stepper=node('div','number-input');
     stepper.append(decrease,factor,increase);
     multiplierCell.append(stepper);
     const amount=node('td','vitrine-services-amount');
-    amount.setAttribute('aria-label','Сумма — '+item.label);
+    amount.setAttribute('aria-label','Сумма — '+label);
     tr.append(service,rateCell,multiplierCell,amount);
-    tbody.append(tr);
-    const line={item,base,factor,amount,decrease,increase,entry,quote:item.rate,useQuote:!entry,showDate};
-    active.lines.set(id,line);
+    (group ? storageBody : tbody).append(tr);
+    const line={item,base,factor,amount,decrease,increase,entry,quote:item.rate,useQuote:!entry,showDate,group,row:tr};
+    if (group) group.lines.push(line);
+    else active.lines.set(id,line);
     showDate();
     lineState(line);
     const updatePreview=()=>{
+      if (group) {
+        active.storageEdits.set(group.key,group.lines.map(line=>({base:line.base.value,factor:line.factor.value,
+          from:line.base.value===line.entry.base ? line.entry.from : null})));
+        if (group.reset) group.reset.hidden=false;
+      }
       preview();
       fitAfterInput(tr);
     };
@@ -424,7 +451,9 @@
       updatePreview();
     }
     function stepQuantity(step,button) {
-      const next=shiftQuantity(factor.value,step);
+      const days=group ? storageDays(factor.value) : null;
+      if (group && ((days===0 && step<0) || (days===storageDayLimit && step>0))) return;
+      const next=group ? (days===null ? (step>0 ? '1' : null) : String(days+step)) : shiftQuantity(factor.value,step);
       if (next===null) return;
       factor.value=next;
       updateQuantity();
@@ -453,11 +482,7 @@
     for (const item of items) {
       if (item.section!==section) {
         section=item.section;
-        const heading=node('tr','vitrine-service-section');
-        const title=node('th','',section);
-        title.colSpan=4;
-        heading.append(title);
-        tbody.append(heading);
+        sectionRow(tbody,section);
       }
       const entries=Object.entries(item.saved);
       if (entries.length) entries.forEach(([id,entry])=>renderLine(item,id,entry));
@@ -474,10 +499,10 @@
   async function load(origin) {
     const controller=new AbortController();
     const row=Number(origin.dataset.row);
-    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),saving:false,retry:null};
+    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),dayFields:new Map(),
+      storageGroups:new Map(),storageEdits:new Map(),saving:false,retry:null};
     active=context;
-    content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageQuotes.hidden=true;
-    storageRateDetails.open=false;
+    content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageNotice.hidden=true;
     tripContext.textContent='';
     errorText.hidden=false;
     errorText.textContent='Загрузка…';
@@ -517,8 +542,50 @@
     active?.origin.querySelector('[data-trip-services-button]')?.setAttribute('aria-expanded','false');
     active?.origin.focus({preventScroll:true});
     active=null;
+    storageBody.replaceChildren();
     tbody.replaceChildren();
   });
+
+  function submittedStorage(context) {
+    const edits={};
+    for (const [key,change] of context.storageEdits) {
+      if (change===null) {
+        edits[key]=null;
+        continue;
+      }
+      const group=context.storageGroups.get(key);
+      if (!group) {
+        window.PlanexNotifications.show({tone:'danger',message:'Проверьте даты и тариф хранения перед сохранением ручных правок.'});
+        return null;
+      }
+      let total=0n;
+      const entries=[];
+      for (const [index,line] of group.lines.entries()) {
+        const days=storageDays(line.factor.value);
+        const amount=storageLineAmount(line);
+        if (amount===null || total+amount>limit) {
+          const field=days===null ? line.factor : line.base;
+          showPageWith(line.row);
+          field.setAttribute('aria-invalid','true');
+          field.focus();
+          window.PlanexNotifications.show({tone:'danger',
+            message:'Проверьте целое количество дней и ставку — '+line.item.accessible+'.'});
+          return null;
+        }
+        total+=amount;
+        entries.push({days,base:line.base.value,from:change[index].from??null});
+      }
+      edits[key]=entries;
+    }
+    return edits;
+  }
+
+  function setStorageEditing(context) {
+    for (const group of context.storageGroups.values()) {
+      group.lines.forEach(lineState);
+      if (group.reset) group.reset.disabled=context.saving;
+    }
+  }
 
   form.addEventListener('submit',async event=>{
     event.preventDefault();
@@ -561,12 +628,15 @@
       }
       items[id]={base,factor};
     }
+    const storageEdits=submittedStorage(context);
+    if (storageEdits===null) return;
     const focused=document.activeElement;
     context.saving=true;
-    const signature=JSON.stringify({items,dates});
+    const signature=JSON.stringify({items,dates,storageEdits});
     if (context.retry?.signature!==signature) context.retry={signature,id:crypto.randomUUID()};
     save.disabled=cancel.disabled=true;
     for (const line of context.lines.values()) lineState(line);
+    setStorageEditing(context);
     for (const field of context.dateFields.values()) {
       if (!field.editable) continue;
       field.calendar.close();
@@ -574,7 +644,7 @@
     }
     try {
       const data=await postServices({action:'saveTripServices',row:context.row,version:context.version,
-        requestId:context.retry.id,items,dates});
+        requestId:context.retry.id,items,dates,storageEdits});
       if (!Array.isArray(data.cells)) throw new Error('Не удалось сохранить услуги терминала.');
       for (const patch of data.cells) window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(context.row,'BL');
@@ -585,6 +655,7 @@
       context.saving=false;
       save.disabled=cancel.disabled=false;
       for (const line of context.lines.values()) lineState(line);
+      setStorageEditing(context);
       for (const field of context.dateFields.values()) {
         if (field.editable) field.input.disabled=field.calendar.toggle.disabled=false;
       }

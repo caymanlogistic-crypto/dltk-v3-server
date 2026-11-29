@@ -5,23 +5,7 @@
       <p id="trip-services-context" data-services-context hidden></p>
       <p data-services-message role="status" hidden></p>
       <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Хранение" hidden></div>
-      <div class="vitrine-services-storage-quotes" data-services-storage-quotes role="group" aria-label="Расчёт хранения" hidden>
-        <table class="vitrine-service-rates vitrine-storage-comparison" data-storage-comparison aria-label="Сравнение хранения" hidden>
-          <thead><tr><th scope="col">Период</th><th scope="col">Факт, дн.</th>
-            <th scope="col" data-storage-column="terminal">Терминалу</th>
-            <th scope="col" data-storage-column="client">Клиенту</th></tr></thead>
-          <tbody></tbody>
-        </table>
-        <details data-storage-rate-details hidden>
-          <summary>Ставки хранения</summary>
-          <table class="vitrine-service-rates vitrine-storage-rate-details" aria-label="Ставки хранения">
-            <thead><tr><th scope="col">Период</th><th scope="col">Платно, дн.</th><th scope="col">Ставка, ₽/день</th>
-              <th scope="col">Прайс с</th><th scope="col">Сумма, ₽</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </details>
-        <p class="cell-muted" data-storage-notice role="status" hidden></p>
-      </div>
+      <p class="cell-muted" data-storage-notice role="status" hidden></p>
       <div data-services-items hidden>
         <table class="vitrine-service-rates" aria-label="Услуги рейса">
           <colgroup>
@@ -30,7 +14,8 @@
             <col class="vitrine-service-quantity-column">
             <col class="vitrine-service-amount-column">
           </colgroup>
-          <tbody></tbody>
+          <tbody data-storage-lines></tbody>
+          <tbody data-service-lines></tbody>
         </table>
       </div>
     </div>
