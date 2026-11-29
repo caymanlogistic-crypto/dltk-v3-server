@@ -29,14 +29,14 @@
     lastLocalSnapshot=copy(settings);mergeChanges(pendingChanges,changes);
     clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushPreferences(),250);
   }
-  async function postPreferences(endpoint,changes,columnOrderVersion,keepalive=false){
-    const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',keepalive,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({changes,columnOrderVersion})});
+  async function postPreferences(endpoint,changes,columnOrderVersion,columnVisibilityVersion,keepalive=false){
+    const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',keepalive,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({changes,columnOrderVersion,columnVisibilityVersion})});
     const result=await response.json();
     if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось сохранить личные настройки.');
     return result;
   }
   async function writePreferences(changes,keepalive=false){
-    const result=await postPreferences(url('/api/workspace/preferences'),changes,serverPreferences.columnOrderVersion,keepalive);
+    const result=await postPreferences(url('/api/workspace/preferences'),changes,serverPreferences.columnOrderVersion,serverPreferences.columnVisibilityVersion,keepalive);
     queueRemote(result);
     receiveColorPreset(result.colorPreset,result.defaultColorPreset);
   }
@@ -691,7 +691,7 @@
     }
   }
   async function saveTripColumns(saveButton) {
-    const {initial,endpoint,columnOrderVersion}=columnContext;
+    const {initial,endpoint,columnOrderVersion,columnVisibilityVersion}=columnContext;
     const comparable=value=>({...value,hidden:[...value.hidden].sort()});
     const changes=preferenceChanges(comparable(initial),comparable(draft));
     if(!Object.keys(changes).length){close();return;}
@@ -704,7 +704,7 @@
     dialog.setAttribute('aria-busy','true');
     let saved=false;
     try {
-      if(endpoint)await postPreferences(endpoint,changes,columnOrderVersion);
+      if(endpoint)await postPreferences(endpoint,changes,columnOrderVersion,columnVisibilityVersion);
       else await writePreferences(changes);
       saved=true;
     } catch(error) {
@@ -775,6 +775,7 @@
       context.columns=result.columns;
       context.originalOrder=result.columns.map(column=>column.letter);
       context.columnOrderVersion=result.columnOrderVersion;
+      context.columnVisibilityVersion=result.columnVisibilityVersion;
       const {order,hidden,widths}=result.settings;
       context.initial={
         order:validOrder(order,context.originalOrder),

@@ -158,4 +158,30 @@ foreach (['ВТТ'=>'43 554','ГТД'=>'18 300'] as $mode=>$amount) {
 }
 storage_check(workspace_trip_charge_options($charges,'BG',45,'ВТТ')['prices'],[],
     'A missing size does not fall back to another price');
+$previousQuery=$_GET;
+$_GET=['tripView'=>'terminal-expenses'];
+$tripColumns=array_map(static fn(string $letter): array=>['letter'=>$letter],['A','B','E','F','J','BB','BG']);
+$expenses=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$tripColumns,'defaultHiddenColumns'=>['AN']]);
+storage_check(array_column($expenses['columns'],'letter'),['B','E','F','BB','BG','A','J'],
+    'The expense view keeps its priority and includes other columns');
+storage_check($expenses['defaultHiddenColumns'],['A','J'],'Other columns start hidden in the expense view');
+$legacyLayout=['settings'=>['order'=>['F','B','E','BB','BG'],'hidden'=>['E'],'widths'=>['F'=>78]],'version'=>5];
+$expanded=workspace_upgrade_grid_preferences($expenses,$legacyLayout);
+storage_check($expanded['settings'],['order'=>['F','B','E','BB','BG'],'hidden'=>['E','A','J'],'widths'=>['F'=>78]],
+    'Expand an existing hidden list without losing custom order or width');
+$currentLayout=['settings'=>['hidden'=>[]],'columnVisibilityVersion'=>1];
+storage_check(workspace_upgrade_grid_preferences($expenses,$currentLayout),$currentLayout,
+    'An explicitly visible set of all columns survives another read');
+storage_check(workspace_upgrade_grid_preferences($expenses,['settings'=>['widths'=>['F'=>78]]]),
+    ['settings'=>['widths'=>['F'=>78]]],'An omitted visibility override continues to inherit defaults');
+$legacyPersonal=['settings'=>['order'=>['B','E','F','BB','BG'],'hidden'=>[],'widths'=>['F'=>78]]];
+storage_check(workspace_upgrade_grid_preferences($expenses,$legacyPersonal,true),
+    ['settings'=>['widths'=>['F'=>78]]],'An old personal baseline continues to inherit the system view');
+storage_check(workspace_upgrade_grid_preferences($expenses,['settings'=>['hidden'=>[],'_layoutOverrides'=>true]],true),
+    ['settings'=>['hidden'=>['A','J'],'_layoutOverrides'=>true]],'Preserve explicitly shown expense columns');
+storage_check(workspace_merge_legacy_column_list(['E','F','B'],['B','J','E','F','A'],['A','J']),
+    ['E','J','F','B','A'],'An old reorder keeps newly available columns in place');
+storage_check(workspace_merge_legacy_column_list([],['B','J'],['A','J']),['J'],
+    'An old unpin action keeps newly available columns pinned');
+$_GET=$previousQuery;
 echo "Terminal storage checks passed.\n";

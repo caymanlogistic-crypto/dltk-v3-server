@@ -96,6 +96,10 @@ function vitrine_rows_endpoint(): never {
     }
     $catalogGrid = $data['catalogGrid'] ?? null;
     $columns=$data['columns']; $rows=$data['rows'];
+    if (isset($data['table']['tripView']) && ($_GET['tripExpensesAllColumns']??null)!=='1') {
+        // A tab opened before the expansion still has the old headers.
+        $columns=workspace_trip_expenses_columns($columns,false);
+    }
     if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='1') {
         // A tab opened before the requisites columns were added still has the old headers.
         $columns=array_filter($columns,static fn(array $column): bool=>!isset(WORKSPACE_CLIENT_REQUISITE_LABELS[$column['letter']]));

@@ -19,6 +19,35 @@ function workspace_merge_preferences(array $current, array $changes): array {
     return $current;
 }
 
+function workspace_upgrade_grid_preferences(array $grid,array $saved,bool $personal=false): array {
+    $version=$grid['columnVisibilityVersion']??null;
+    if ($version===null || ($saved['columnVisibilityVersion']??null)===$version
+        || !is_array($saved['settings']??null)) return $saved;
+
+    $optional=$grid['defaultHiddenColumns'];
+    if ($personal && empty($saved['settings']['_layoutOverrides'])) {
+        // Legacy full snapshots used the old visible column set as the inherited baseline.
+        $oldOrder=array_values(array_diff(array_column($grid['columns'],'letter'),$optional));
+        if (($saved['settings']['order']??null)===$oldOrder) unset($saved['settings']['order']);
+        if (($saved['settings']['hidden']??null)===[]) unset($saved['settings']['hidden']);
+    }
+    if (is_array($saved['settings']['hidden']??null)) {
+        $saved['settings']['hidden']=array_values(array_unique([...$saved['settings']['hidden'],...$optional]));
+    }
+    return $saved;
+}
+
+function workspace_merge_legacy_column_list(array $legacy,array $current,array $optional): array {
+    $legacy=array_values(array_filter($legacy,static fn($column): bool=>!in_array($column,$optional,true)));
+    $order=[];
+    $index=0;
+    foreach ($current as $column) {
+        if (in_array($column,$optional,true)) $order[]=$column;
+        elseif (array_key_exists($index,$legacy)) $order[]=$legacy[$index++];
+    }
+    return array_merge($order,array_slice($legacy,$index));
+}
+
 function workspace_read_preferences(array $grid, int $userId): array {
     if (isset($grid['catalogId']) || isset($grid['directoryKey'])) {
         $key = workspace_catalog_preferences_key($grid, $userId);
@@ -31,7 +60,7 @@ function workspace_read_preferences(array $grid, int $userId): array {
             }
             $preferences['columnOrderVersion']=$orderVersion;
         }
-        return $preferences;
+        return workspace_upgrade_grid_preferences($grid,$preferences,true);
     }
     $row = wquery('SELECT settings,version FROM user_view_preferences WHERE user_id=? AND table_id=?', [$userId, $grid['id']])->fetch();
     return $row ? ['settings'=>json_decode($row['settings'], true), 'version'=>(int)$row['version']] : ['settings'=>null, 'version'=>0];
@@ -84,7 +113,7 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         ? ['hidden'=>array_values(array_intersect($grid['defaultHiddenColumns'],$columns))]
         : [];
     if ($saved!==false) {
-        $defaults=json_decode($saved,true);
+        $defaults=workspace_upgrade_grid_preferences($grid,json_decode($saved,true));
         if (($defaults['columnOrderVersion']??null)!==$orderVersion) unset($defaults['settings']['order']);
         $defaults['settings']=workspace_prune_preference_columns($defaults['settings'],$columns)+$baseline;
         return $defaults;
@@ -100,7 +129,7 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
     $widths=workspace_read_width_defaults($grid);
     if ($widths['version'] || $widths['widths']) $settings['widths']=$widths['widths'];
     return ['settings'=>workspace_prune_preference_columns($settings,$columns)+$baseline,
-        'version'=>0,'columnOrderVersion'=>$orderVersion];
+        'version'=>0,'columnOrderVersion'=>$orderVersion,'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null];
 }
 
 function workspace_effective_preferences(array $grid, array $personal, array $defaults, bool $editsDefaults): array {
@@ -109,7 +138,7 @@ function workspace_effective_preferences(array $grid, array $personal, array $de
     $settings['widths']=$overrides['widths']??[];
     return ['settings'=>$settings,'layoutOverrides'=>$overrides,'layoutDefaults'=>$defaults,
         'version'=>$personal['version'],'columnOrderVersion'=>$grid['columnOrderVersion']??null,
-        'editsLayoutDefaults'=>$editsDefaults];
+        'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null,'editsLayoutDefaults'=>$editsDefaults];
 }
 
 function workspace_read_color_preset(int $userId): ?array {
@@ -194,6 +223,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
     $columns = array_column($grid['columns'], 'letter');
     $orderVersion=$grid['columnOrderVersion']??null;
     $staleOrder=$orderVersion!==null && ($body['columnOrderVersion']??null)!==$orderVersion;
+    $visibilityVersion=$grid['columnVisibilityVersion']??null;
     workspace_begin();
     try {
         $previous=workspace_read_preferences($grid,$userId);
@@ -210,6 +240,20 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             throw new ApiError('invalid_preferences','Некорректное значение группировки рейсов.');
         }
         if ($staleOrder) unset($submitted['order']);
+        if ($visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion) {
+            // A page loaded before the additional columns became available can only change the old set.
+            $optional=$grid['defaultHiddenColumns'];
+            foreach (['order'=>$columns,'pinned'=>[]] as $key=>$baseline) {
+                if (!is_array($submitted[$key]??null)) continue;
+                $current=$prior[$key]??$defaults['settings'][$key]??$baseline;
+                $submitted[$key]=workspace_merge_legacy_column_list($submitted[$key],$current,$optional);
+            }
+            if (is_array($submitted['hidden']??null)) {
+                $hidden=$prior['hidden']??$defaults['settings']['hidden']??$optional;
+                $submitted['hidden']=array_values(array_merge(array_filter($submitted['hidden'],
+                    static fn($column): bool=>!in_array($column,$optional,true)),array_intersect($hidden,$optional)));
+            }
+        }
         $settings=workspace_merge_preferences($patch!==null ? $prior : [],$submitted);
         if ($patch===null) {
             foreach (['order','pinned','groupTripsByDate',...($editsDefaults && isset($grid['defaultHiddenColumns']) ? ['hidden'] : [])] as $key) {
@@ -219,7 +263,8 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         workspace_validate_preferences($settings,$columns);
         $layout=array_intersect_key($settings,workspace_layout_baseline($grid));
         if ($editsDefaults && $layout!==$defaults['settings']) {
-            $defaults=['settings'=>$layout,'version'=>$defaults['version']+1,'columnOrderVersion'=>$orderVersion];
+            $defaults=['settings'=>$layout,'version'=>$defaults['version']+1,'columnOrderVersion'=>$orderVersion,
+                'columnVisibilityVersion'=>$visibilityVersion];
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',[$layoutKey,wjson($defaults)]);
             workspace_event('grid.layout.changed',['layoutDefaultsKey'=>$layoutKey,'layoutDefaults'=>$defaults]);
         }
@@ -247,6 +292,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         }
         $result = ['settings'=>$settings, 'version'=>$version+1];
         if ($orderVersion!==null) $result['columnOrderVersion']=$orderVersion;
+        if ($visibilityVersion!==null) $result['columnVisibilityVersion']=$visibilityVersion;
         if (isset($grid['catalogId']) || isset($grid['directoryKey'])) {
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)', [workspace_catalog_preferences_key($grid, $userId), wjson($result)]);
         } else {

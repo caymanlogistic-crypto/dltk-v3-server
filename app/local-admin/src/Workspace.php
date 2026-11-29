@@ -97,15 +97,16 @@ function workspace_table_display_title(string $slug,string $title): string {
     return $slug==='vyvoz' ? 'Автовывоз' : $title;
 }
 
-function workspace_trip_expenses_columns(array $columns): array {
-    $order=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF','BG','BH','BI','BJ',
-        'BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF','BG','BH','BI','BJ',
+    'BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+
+function workspace_trip_expenses_columns(array $columns,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
-    $selected=[];
-    foreach ($order as $letter) {
-        if (isset($byLetter[$letter])) $selected[]=$byLetter[$letter];
+    $expenses=[];
+    foreach (WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS as $letter) {
+        if (isset($byLetter[$letter])) $expenses[$letter]=$byLetter[$letter];
     }
-    return $selected;
+    return array_values($includeAdditional ? $expenses+$byLetter : $expenses);
 }
 
 function workspace_trip_view_grid(array $grid): array {
@@ -113,6 +114,10 @@ function workspace_trip_view_grid(array $grid): array {
         $grid['tripView']='terminal-expenses';
         $grid['directoryKey']='vyvoz-terminal-expenses';
         $grid['columns']=workspace_trip_expenses_columns($grid['columns']);
+        $grid['defaultHiddenColumns']=array_values(array_diff(
+            array_column($grid['columns'],'letter'),WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS
+        ));
+        $grid['columnVisibilityVersion']=1;
     }
     return $grid;
 }
@@ -267,7 +272,11 @@ function workspace_api(string $path): never {
         $preferences=workspace_preferences($model,$body);
         if ($body===null && !$directory && $model['slug']==='vyvoz') {
             $preferences['columns']=[];
-            foreach ($model['columns'] as $column) {
+            $columns=$model['columns'];
+            if (isset($model['tripView']) && ($_GET['tripExpensesAllColumns']??null)!=='1') {
+                $columns=workspace_trip_expenses_columns($columns,false);
+            }
+            foreach ($columns as $column) {
                 if (workspace_can('field',$column['letter'],'view',$model['id'])) {
                     $preferences['columns'][]=['letter'=>$column['letter'],'label'=>$column['label']];
                 }

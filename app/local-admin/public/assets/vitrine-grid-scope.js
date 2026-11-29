@@ -8,7 +8,10 @@
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripStorage = false, tripView = currentTripView} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     if (!catalog && tableSlug==='vyvoz' && tripView==='terminal-expenses'
-        && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) params.set('tripView','terminal-expenses');
+        && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) {
+      params.set('tripView','terminal-expenses');
+      if (path!=='/api/workspace/manifest') params.set('tripExpensesAllColumns','1');
+    }
     if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
     if ((catalog === 'entries' || catalog === 'clients') && pageFilters.has('client')) params.set('client',pageFilters.get('client'));
