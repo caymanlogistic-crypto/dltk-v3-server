@@ -72,7 +72,6 @@ function workspace_trip_transport_read(int $number): array {
         $fleet=workspace_trip_transport_options($carrier['value']);
         $fleets[$id]=array_map('array_values',$fleet);
     }
-    $container=workspace_can('field','H','view',$table['id']) ? ($row['values']['H']??'') : '';
     $driver=[];
     if (workspace_trip_transport_can_choose_driver($table,$links)) {
         $catalog=$links['P']['id'];
@@ -88,7 +87,7 @@ function workspace_trip_transport_read(int $number): array {
     }
     return ['carriers'=>$carriers,'fleets'=>(object)$fleets,'carrierId'=>isset($fleets[$carrierId]) ? (string)$carrierId : '',
         'carrierLabel'=>$carrierLabel,'tractor'=>workspace_fleet_plate_key($tractor),'trailer'=>workspace_fleet_plate_key($trailer),
-        'vehicle'=>$vehicle,'container'=>$container,'baseHash'=>$row['baseHash'],
+        'vehicle'=>$vehicle,'baseHash'=>$row['baseHash'],
         'vehicleRevision'=>(int)($row['edits']['O']['revision']??0),'carrierRevision'=>(int)($row['edits']['S']['revision']??0)]+$driver;
 }
 
@@ -142,7 +141,7 @@ function workspace_trip_transport_save(array $body): array {
             $original=$row['originalValues'][$field]??'';
             $saved=vitrine_store($write+['row'=>$target,'column'=>$field,'revision'=>$revisions[$field],'value'=>$value,
                 'original'=>$original,'currentValue'=>$row['values'][$field]??'','requestId'=>$request.'.'.strtolower($field),
-                'editAction'=>$value==='' ? 'clear' : 'edit','transportSelection'=>$field==='O']);
+                'editAction'=>$value==='' ? 'clear' : 'edit','transportSelection'=>$field==='O'],fromTripTransport:true);
             $result['patches'][]=array_diff_key($saved,array_flip(['dependentCell','dependentCells']))+
                 ['column'=>$field,'row'=>$saved['createdRow']??$target,'tableSlug'=>$table['slug'],'original'=>$original,'baseHash'=>$base];
             if (isset($saved['dependentCell'])) $result['patches'][]=$saved['dependentCell'];

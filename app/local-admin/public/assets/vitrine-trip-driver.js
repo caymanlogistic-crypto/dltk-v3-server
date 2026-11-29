@@ -4,9 +4,16 @@
   if (!dialog) return;
   const content = dialog.querySelector('[data-trip-driver-content]');
   const copyButton = dialog.querySelector('[data-trip-driver-copy]');
+  const editButton = dialog.querySelector('[data-trip-driver-edit]');
   let clipboardText = '';
   let request;
   let origin;
+  let editingFrom;
+
+  editButton.addEventListener('click',()=>{
+    editingFrom=origin;
+    dialog.close();
+  });
 
   copyButton.addEventListener('click', async () => {
     if (!clipboardText) return;
@@ -26,6 +33,8 @@
     if (!button || dialog.open || window.VitrineGrid?.editing()) return;
     origin = button.closest('td');
     if (!origin) return;
+    editButton.hidden=!origin.hasAttribute('data-trip-transport-editor');
+    window.VitrineGrid?.select(origin);
     request = new AbortController();
     const {signal} = request;
     content.textContent = 'Загрузка…';
@@ -38,7 +47,7 @@
       }
       const response = await fetch(url,{signal,cache:'no-store'});
       const result = await response.json();
-      if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось открыть карточку водителя.');
+      if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось открыть данные рейса.');
       if (signal.aborted) return;
       content.replaceChildren();
       const clipboardSections = [];
@@ -75,5 +84,10 @@
     content.replaceChildren();
     origin?.focus({preventScroll:true});
     origin = null;
+    if (editingFrom) {
+      const cell=editingFrom;
+      editingFrom=null;
+      window.VitrineTripTransport?.open(cell);
+    }
   });
 })();

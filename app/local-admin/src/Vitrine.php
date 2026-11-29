@@ -199,7 +199,7 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         workspace_trip_calc_input($value);
         return [];
     }
-    if ($value!=='' && $data['table']['slug']==='vyvoz' && isset($target['catalogBindings'][$column]) && in_array($column,['E','K','P'],true)) {
+    if ($value!=='' && $data['table']['slug']==='vyvoz' && isset($target['catalogBindings'][$column]) && in_array($column,['E','K'],true)) {
         $verified=$sourceRow!==null && $source['column']===$column && $source['value']===$value &&
             ($sourceRow['values'][$column]??null)===$value && ($sourceRow['edits'][$column]['revision']??0)===$source['revision'] &&
             hash_equals($sourceRow['baseHash'],$source['baseHash']);
@@ -211,15 +211,6 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             if (in_array($value,$target['choices']['E']??[],true)) return [];
             if ($verified) return ['legacyTerminalPaste'=>true];
             throw new ApiError('invalid_reference','Выберите терминал постановки из справочника.');
-        }
-        if ($column==='P') {
-            $catalog=(int)$target['catalogBindings']['P'];
-            $reference=$verified ? ($sourceRow['references']['P']??null) : null;
-            if (($reference['catalogId']??null)===$catalog && isset(vitrine_trip_driver_options($catalog)[$reference['id']])) {
-                return ['copiedTripDriver'=>$reference['id']];
-            }
-            if (vitrine_find_trip_driver($catalog,$value)) return [];
-            throw new ApiError('invalid_reference','Выберите водителя из справочника.');
         }
     }
     if ($compact && workspace_trip_supports_formula($data['table']['slug'],$column) && str_starts_with(ltrim($value),'=')) {
@@ -295,6 +286,9 @@ function vitrine_paste_check(): never {
     $data=vitrine_data(vitrine_edit_row_ids($body)); $target=null;
     foreach ($data['rows'] as $row) if ($row['rowIndex']===$body['row']) $target=$row;
     if (!$target || !isset($target['kinds'][$body['column']])) throw new ApiError('clipboard_target_missing','Ячейка не найдена.',404);
+    if ($body['column']==='Y' && $body['value']!=='' && ($target['expenseCarrierSelected']??true)===false) {
+        throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
+    }
     vitrine_validate_paste($body,$data,$target);
     json_response(['accepted'=>true]);
 }

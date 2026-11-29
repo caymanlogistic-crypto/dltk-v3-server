@@ -62,8 +62,23 @@
   const cachedPages=compactWindow ? 5 : 3;
   let windowStartPage=0,windowEndPage=-1;
   let statusCatalogVersion=0;
+  function updateVehicleDriver(row) {
+    const vehicle=row.querySelector('[data-trip-vehicle-driver]');
+    if (!vehicle) return;
+    const text=vehicle.textContent;
+    const driver=window.VitrinePersonNames.driverShortName(row.querySelector('td[data-column="P"]')?.textContent ?? '');
+    const cell=vehicle.closest('td');
+    if (text && driver) {
+      vehicle.dataset.tripDriverSuffix=' '+driver;
+      cell.setAttribute('aria-label',text+' '+driver);
+    } else {
+      delete vehicle.dataset.tripDriverSuffix;
+      cell.removeAttribute('aria-label');
+    }
+  }
   const initial=Array.from(body.querySelectorAll('[data-vitrine-row]'));
   for (const row of initial) {
+    updateVehicleDriver(row);
     cache.set(Number(row.dataset.rowNumber),row);
   }
   const initialStart=positions.get(initial[0]?.dataset.rowNumber) ?? 0;
@@ -212,6 +227,7 @@
     const template=document.createElement('template');
     template.innerHTML='<table><tbody>'+result.html+'</tbody></table>';
     const rows=template.content.querySelectorAll('[data-vitrine-row]');
+    for (const row of rows) updateVehicleDriver(row);
     return {rowIds:result.rowIds, rows};
   }
   async function exportRows(columns){
@@ -219,7 +235,7 @@
     function capture(row){
       const cells=new Map(Array.from(row.querySelectorAll('td[data-column]'),cell=>[
         cell.dataset.column,cell.dataset.tripPersonName ??
-          cell.querySelector('[data-trip-vehicle-value],[data-trip-driver-value]')?.textContent ?? cell.textContent,
+          cell.querySelector('[data-trip-vehicle-value]')?.textContent ?? cell.textContent,
       ]));
       values.set(Number(row.dataset.rowNumber),[row.querySelector('th')?.firstChild?.textContent ?? '',...columns.map(column=>cells.get(column) ?? '')]);
     }
@@ -824,6 +840,7 @@
     refreshTripStorageTariffs,
     refreshFleetDocuments,
     applyFleetDocuments,
+    updateVehicleDriver,
     exportRows,
     rangeRows,
     cachedRangeRows,

@@ -4,6 +4,9 @@ require_once __DIR__.'/Workspace.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 require_once __DIR__.'/WorkspaceMarginRules.php';
 
+const VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED = 'Сначала выберите перевозчика.';
+const VITRINE_TRIP_DRIVER_READ_ONLY = 'Водитель выбирается в окне «Транспорт рейса».';
+
 function workspace_string(mixed $v): string {if(is_bool($v))return $v?'TRUE':'FALSE';return (string)(visible_value($v)??'');}
 
 function vitrine_catalog_links(array $table): array {
@@ -213,6 +216,9 @@ function vitrine_derived_catalog_columns(array $links): array {
 }
 
 function vitrine_require_manual_field(array $table,string $column): void {
+    if ($column==='P' && isset(vitrine_catalog_links($table)['P'])) {
+        throw new ApiError('derived_field',VITRINE_TRIP_DRIVER_READ_ONLY,403);
+    }
     if ($column==='Z' && workspace_trip_margin_enabled($table)) {
         throw new ApiError('derived_field','Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.',403);
     }
@@ -272,10 +278,6 @@ function vitrine_catalog_options(array $t,array $links): array {
     foreach (['B','S'] as $key) {
         if (isset($links[$key])) $entriesByName[$key]=vitrine_trip_people_catalog_names($links[$key]['id']);
     }
-    if (isset($links['P']) && workspace_can('catalog',(string)$links['P']['id'],'view',$t['id'])) {
-        $boundCatalogs['P']=$links['P']['id'];
-        $boundChoices['P']=vitrine_trip_driver_options($boundCatalogs['P']);
-    }
     if (isset($links['E'])) $entriesByName['E']=($entriesByName['E']??[])+workspace_client_catalog_aliases($links['E']['id']);
     foreach ($boundChoices as $key=>$options) {
         $entries=[];
@@ -285,20 +287,21 @@ function vitrine_catalog_options(array $t,array $links): array {
     return [$boundChoices,$boundCatalogs,$entriesByName];
 }
 
-function vitrine_update_catalog_value(array $table,array $record,array &$values,string $column,string $value,string $previous,array $user,string $action,string $request,string $operation,bool $requireEdit=true,?string $shown=null,bool $publish=true): ?array {
+function vitrine_update_catalog_value(array $table,array $record,array &$values,string $column,string $value,string $previous,array $user,string $action,string $request,string $operation,bool $requireEdit=true,?string $shown=null,bool $publish=true,bool $forceRevision=false): ?array {
     $old=wquery('SELECT value,revision,active FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$record['id'],$column])->fetch();
     $baseline=json_decode($record['baseline_json'],true);
     $metadata=$record['metadata_zlib']?blob_json($record['metadata_zlib']):[];
     $display=display_cell(vitrine_cell_metadata($metadata,$column));
     $original=workspace_string($display??($baseline[$column]??''));
     $before=$old?($old['active']?$old['value']:$original):workspace_string($display??($values[$column]??''));
-    if($before===$value&&$previous===$value)return null;
+    $changed=$before!==$value || $previous!==$value;
+    if (!$changed && !$forceRevision) return null;
     if ($requireEdit) workspace_require('field',$column,'edit',$table['id']);
     $revision=(int)($old['revision']??0)+1;
     $edited=$value!==$original;
     $values[$column]=$value;
     wquery("INSERT INTO cell_versions(record_id,field_key,value,revision,active) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE value=VALUES(value),revision=VALUES(revision),active=VALUES(active)",[$record['id'],$column,$value,$revision,(int)$edited]);
-    workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],'column'=>$column,'label'=>next_label($table['columns'],$column),'before'=>$previous!==$value?$previous:$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
+    if ($changed) workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],'column'=>$column,'label'=>next_label($table['columns'],$column),'before'=>$previous!==$value?$previous:$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
     $patch=['tableSlug'=>$table['slug'],'row'=>(int)$record['row_num'],'column'=>$column,'value'=>$shown??$value,'revision'=>$revision,'edited'=>$edited,'original'=>$original,'baseHash'=>hash('sha256',$record['baseline_json']),'actorId'=>$user['id'],'actorName'=>$user['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation];
     if ($column==='K') $patch['referenceId']=0;
     if ($publish) workspace_event('cell.changed',$patch);

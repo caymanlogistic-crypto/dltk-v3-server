@@ -8,10 +8,7 @@
   const status=dialog.querySelector('[data-transport-status]');
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
   const fields=dialog.querySelector('[data-transport-fields]');
-  const summary=dialog.querySelector('[data-transport-summary]');
-  const selection=dialog.querySelector('[data-transport-selection]');
   const driverGroup=dialog.querySelector('[data-transport-driver]');
-  const container=dialog.querySelector('[data-transport-container]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const text=(label,value='')=>({value,label});
   const emptyFleet={tractors:[],trailers:[]};
@@ -46,9 +43,6 @@
     const transport=[carrierKey,tractorKey,trailerKey];
     state.transportChanged=Boolean(state.initial && transport.some((value,index)=>value!==state.initial.transport[index]));
     state.driverChanged=Boolean(state.initial && driverKey!==state.initial.driver);
-    selection.textContent=state.transportChanged
-      ? (tractor ? [tractor.plate,trailer?.plate].filter(Boolean).join(' / ') : '—')
-      : state.data.vehicle || '—';
     const validTransport=carrierKey!==null && carrierKey===state.carrierId && (tractorKey==='' || Boolean(tractor))
       && (trailerKey==='' || Boolean(tractor && trailer)) && (!state.transportChanged || carrierKey!=='legacy');
     const validDriver=driverKey!==null && (!state.driverChanged || driverKey!=='legacy');
@@ -83,7 +77,7 @@
     const number=Number(origin.dataset.row);
     active=state;
     window.VitrineGrid.select(origin);
-    fields.hidden=summary.hidden=container.hidden=true;
+    fields.hidden=true;
     status.hidden=false;
     status.textContent='Загрузка…';
     save.disabled=true;
@@ -120,15 +114,13 @@
         control.field.addEventListener('input',()=>update(state));
         control.field.addEventListener('change',()=>update(state));
       }
-      container.textContent=data.container;
-      container.hidden=!data.container;
-      fields.hidden=summary.hidden=false;
+      fields.hidden=false;
       status.hidden=true;
       showFleet(state,data.tractor,data.trailer,true);
       state.initial={transport:[initial,state.tractor.resolveValue(),state.trailer.resolveValue()],
         driver:state.driver?.resolveValue() ?? ''};
       update(state);
-      const first=(origin.dataset.column==='P' ? state.driver : null) ?? state.carrier;
+      const first=state.carrier;
       first.field.focus();
       if (firstCharacter!==null) {
         first.field.value=firstCharacter;

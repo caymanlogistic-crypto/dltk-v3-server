@@ -3501,6 +3501,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-cell-with-action > span {
   display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
 }
+.vitrine [data-trip-vehicle-driver][data-trip-driver-suffix]::after { content:attr(data-trip-driver-suffix); }
 .vitrine-trip-driver-dialog h3 { margin:0; font:inherit; font-weight:700; }
 .vitrine-trip-driver-dialog dl {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); gap:6px 14px;
@@ -3518,7 +3519,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-transport-pair .vitrine-editor-field-group + .vitrine-editor-field-group { margin-top:0; }
 .vitrine-trip-transport-dialog [data-transport-driver]:not([hidden]) { padding-block-start:10px; border-top:1px solid var(--line-hair); }
 .vitrine-trip-transport-dialog .modal-foot { flex-wrap:wrap; }
-.vitrine-transport-summary:not([hidden]) { margin-inline-end:auto; display:grid; gap:2px; overflow-wrap:anywhere; }
 .vitrine-transport-actions { display:flex; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
 @media (max-width:440px) { .vitrine-transport-pair { grid-template-columns:minmax(0,1fr); } }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog { width:min(860px,calc(100vw - 24px)); }

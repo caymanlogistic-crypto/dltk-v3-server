@@ -63,7 +63,7 @@ function vitrine_save_range(?string $directory, array $body): array {
         if ($directory === null) {
             $rowOrder = array_flip(array_keys($targets));
             // Validate dependent values against the inputs from the same paste, regardless of column positions.
-            $priority = ['B'=>-1,'F'=>-1,'X'=>-1,'K'=>1,'Y'=>1];
+            $priority = ['B'=>-1,'F'=>-1,'S'=>-1,'X'=>-1,'K'=>1,'Y'=>1];
             usort($order,static fn(int $a,int $b): int=>
                 [$rowOrder[$cells[$a]['row']],$priority[$cells[$a]['column']]??0,$a] <=>
                 [$rowOrder[$cells[$b]['row']],$priority[$cells[$b]['column']]??0,$b]);
@@ -96,12 +96,20 @@ function vitrine_save_range(?string $directory, array $body): array {
                     $cell['row'] = $newRows[$row] ?? $row;
                     if (isset($updated[$row][$column])) $cell['revision'] = $updated[$row][$column];
                     $state = $column==='K' && isset($refreshUnload[$row]) ? vitrine_data(array_values($ids)) : $data;
+                    if ($column==='Y' && isset($updated[$row]['Y'])) $state=vitrine_data([$cell['row']]);
                     $result = vitrine_table_cell($cell,$state,$data['rows']);
                     if ($column==='B' && isset($targets[$row]['K'])) $refreshUnload[$row] = true;
                     foreach ($result['unloadCells']??[] as $patch) {
                         $next = $targets[$row][$patch['column']]??null;
                         if ($next && $next['revision']+1===$patch['revision']) {
                             $updated[$row][$patch['column']] = $patch['revision'];
+                        }
+                    }
+                    if ($column==='S' && isset($targets[$row]['Y'])) {
+                        foreach ($result['dependentCells']??[] as $patch) {
+                            if ($patch['column']==='Y' && $targets[$row]['Y']['revision']+1===$patch['revision']) {
+                                $updated[$row]['Y']=$patch['revision'];
+                            }
                         }
                     }
                 } else {

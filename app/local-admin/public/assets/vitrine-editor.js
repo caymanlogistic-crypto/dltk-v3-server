@@ -208,14 +208,27 @@
     const integerDigits = integerMask?.read(result.value);
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
       : integerDigits ? integerMask.format(integerDigits) : result.value;
-    const tripValue = cell.querySelector('[data-trip-vehicle-value],[data-trip-driver-value]');
+    const tripValue = cell.querySelector('[data-trip-vehicle-value]');
     if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
     } else (tripValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
     const driverCard=cell.querySelector('[data-trip-driver-button]');
-    if (driverCard) driverCard.hidden=!displayValue.trim();
+    if (driverCard && !driverCard.hasAttribute('data-trip-details-always')) driverCard.hidden=!displayValue.trim();
+    if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
+    if (cell.dataset.column==='S' && typeof result.expenseCarrierSelected==='boolean') {
+      const expense=cell.parentElement.querySelector('[data-expense-carrier-message]');
+      if (expense) {
+        if (result.expenseCarrierSelected) {
+          expense.removeAttribute('aria-readonly');
+          delete expense.dataset.readonlyCell;
+        } else {
+          expense.setAttribute('aria-readonly','true');
+          expense.dataset.readonlyCell=expense.dataset.expenseCarrierMessage;
+        }
+      }
+    }
     cell.dataset.original = result.original ?? '';
     cell.dataset.revision = String(result.revision);
     if (result.unloadChoices) {
@@ -432,8 +445,7 @@
       report(isContainerTypeCell(editor.cell)
         ? 'Выберите тип контейнера из подсказок.'
         : isUnloadingCell(editor.cell) ? 'Выберите точку выгрузки из подсказок.'
-          : editor.cell.dataset.sharedChoices==='P' ? 'Выберите водителя из подсказок.'
-            : editor.cell.dataset.column === 'O' ? 'Выберите машину из подсказок.' : 'Выберите клиента из подсказок.','danger');
+          : editor.cell.dataset.column === 'O' ? 'Выберите машину из подсказок.' : 'Выберите клиента из подсказок.','danger');
       editor.field.focus();
       return;
     }
@@ -709,8 +721,7 @@
     const fleetEditor = !catalog && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
     const documentStatusEditor = !catalog && ['T','U','U2'].includes(cell.dataset.column) &&
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
-    const driverEditor = cell.dataset.sharedChoices==='P';
-    const catalogEditor = documentStatusEditor || fleetEditor || driverEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
+    const catalogEditor = documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
     const incomeEditor = !catalog && cell.dataset.column==='X' && document.body.dataset.workspaceTable==='vyvoz';
     const tripCharge = isTripGrid && ['BG','BH','BI','BJ','BK'].includes(cell.dataset.column) && Number(cell.dataset.row)>0;
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
@@ -744,9 +755,7 @@
     const typeEditor = isContainerTypeCell(cell);
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
     const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
-    const searchableCatalog = isEdoPartyCell(cell) || fleetEditor || driverEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
-    const currentText=cell.textContent.trim();
-    const currentDriver=driverEditor ? choices.find(option=>String(option.id)===cell.dataset.referenceId) : null;
+    const searchableCatalog = isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
     const catalogOptions = () => {
       const required = cell.hasAttribute('data-required-choice');
       const options = required ? [] : [{value:'',label:'Не выбран'}];
@@ -754,13 +763,12 @@
         if (!option || typeof option !== 'object') return {value:String(option),label:String(option)};
         return option;
       });
-      const current=driverEditor || fleetEditor ? currentDriver?.value ?? currentText : cell.textContent;
+      const current=cell.textContent;
       if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
-    const initialChoice = driverEditor ? currentDriver?.value ?? currentText
-      : tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
+    const initialChoice = tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
@@ -775,7 +783,7 @@
     field.setAttribute('aria-label', 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
-    if (tripModeEditor || driverEditor) initialValue=initialChoice;
+    if (tripModeEditor) initialValue=initialChoice;
     if (fleetEditor && control) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     if (mask) {
