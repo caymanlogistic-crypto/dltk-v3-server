@@ -249,6 +249,29 @@ storage_check(workspace_trip_service_minor(-1,'0,5'),-1,'Round half a kopek away
 storage_check(workspace_trip_service_minor(100,'0'),null,'Reject a zero multiplier');
 storage_check(workspace_trip_service_minor(WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT,'2'),null,'Reject overflow');
 $unit=static fn(string $base,string $factor='1'): array=>['base'=>$base,'factor'=>$factor,'from'=>null];
+$operationColumns=[];
+foreach (WORKSPACE_TRIP_SERVICE_OPERATION_COLUMNS as $column=>$code) {
+    $operationColumns[]=['letter'=>$column,'tripServiceOperation'=>$code,'tripService'=>true];
+}
+storage_check(workspace_trip_service_operation_amounts([
+    'train'=>$unit('500'),'train:1'=>$unit('100','2'),'wagon'=>$unit('250','2'),
+    'inspection-10-50'=>$unit('110'),'inspection-50-80'=>$unit('220','2'),
+    'inspection-100'=>$unit('','1'),'manual-BJ'=>$unit('50'),
+],$operationColumns),['CO'=>'700','CP'=>'500','CQ'=>'110','CR'=>'440'],
+    'Categories remain separate, repeated entries combine, and totals with unknown treatment are not allocated');
+$_GET=['tripServiceColumns'=>'1'];
+storage_check(workspace_project_trip_service_columns($operationColumns),[],
+    'Previously opened tabs receive only the columns they know');
+$_GET=['tripServiceColumns'=>'1','tripOperationColumns'=>'1'];
+storage_check(workspace_project_trip_service_columns($operationColumns),$operationColumns,
+    'Current tabs receive all operation columns');
+$mainGrid=['columns'=>[...$tripColumns,...$operationColumns],'defaultHiddenColumns'=>['AN','CO','CP','CQ','CR','CS'],
+    'columnVisibilityVersion'=>1,'columnVisibilityNewHidden'=>array_column($operationColumns,'letter')];
+storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden'=>['E']]])['settings']['hidden'],
+    ['E','CO','CP','CQ','CR','CS'],'An old main layout gains the new columns hidden without changing its other columns');
+storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden'=>[]],'columnVisibilityVersion'=>1])['settings']['hidden'],
+    [],'The current main layout can explicitly show the operation columns');
+$_GET=$previousQuery;
 $values=workspace_trip_services_amounts([
     'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),
     'crane:2'=>$unit('','1'),'crane:3'=>$unit('500','0'),'parties'=>$unit('','2'),

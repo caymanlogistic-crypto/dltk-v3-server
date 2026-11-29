@@ -38,6 +38,31 @@ function workspace_trip_service_code(string $id): string {
     return explode(':',$id,2)[0];
 }
 
+function workspace_trip_service_operation_columns(array $table): array {
+    if (!workspace_trip_services_enabled($table)) return [];
+    $existing=array_column($table['columns'],null,'letter');
+    $columns=[];
+    foreach (array_diff_key(WORKSPACE_TRIP_SERVICE_OPERATION_COLUMNS,$existing) as $letter=>$code) {
+        [$parent,$label]=WORKSPACE_TRIP_SERVICES[$code];
+        $columns[]=['letter'=>$letter,'label'=>$label,'tripService'=>true,
+            'tripServiceParent'=>$parent,'tripServiceOperation'=>$code];
+    }
+    return $columns;
+}
+
+function workspace_trip_service_operation_amounts(array $services,array $columns): array {
+    $byCode=array_column($columns,'letter','tripServiceOperation');
+    $totals=[];
+    foreach ($services as $id=>$entry) {
+        $column=$byCode[workspace_trip_service_code($id)]??null;
+        if ($column===null) continue;
+        $base=workspace_trip_amount_minor($entry['base']);
+        $amount=$base===null ? null : workspace_trip_service_minor($base,$entry['factor']);
+        if ($amount!==null) $totals[$column]=($totals[$column]??0)+$amount;
+    }
+    return array_map('workspace_trip_amount_label',$totals);
+}
+
 function workspace_trip_services_access(array $table,bool $archive=false): array {
     if (!workspace_trip_services_enabled($table) || !workspace_can('field','BL','view',$table['id'])) return [];
     $canEdit=!$archive && workspace_can('table',(string)$table['id'],'edit',$table['id']);

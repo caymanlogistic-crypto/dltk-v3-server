@@ -24,7 +24,7 @@ function workspace_upgrade_grid_preferences(array $grid,array $saved,bool $perso
     if ($version===null || ($saved['columnVisibilityVersion']??null)===$version
         || !is_array($saved['settings']??null)) return $saved;
 
-    $optional=$grid['defaultHiddenColumns'];
+    $optional=$grid['columnVisibilityNewHidden']??$grid['defaultHiddenColumns'];
     if ($personal && empty($saved['settings']['_layoutOverrides'])) {
         // Legacy full snapshots used the old visible column set as the inherited baseline.
         $oldOrder=array_values(array_diff(array_column($grid['columns'],'letter'),$optional));
@@ -63,7 +63,12 @@ function workspace_read_preferences(array $grid, int $userId): array {
         return workspace_upgrade_grid_preferences($grid,$preferences,true);
     }
     $row = wquery('SELECT settings,version FROM user_view_preferences WHERE user_id=? AND table_id=?', [$userId, $grid['id']])->fetch();
-    return $row ? ['settings'=>json_decode($row['settings'], true), 'version'=>(int)$row['version']] : ['settings'=>null, 'version'=>0];
+    if (!$row) return ['settings'=>null,'version'=>0];
+    $settings=json_decode($row['settings'],true);
+    $preferences=['settings'=>$settings,'version'=>(int)$row['version']];
+    if (!isset($grid['columnVisibilityVersion'])) return $preferences;
+    return workspace_upgrade_grid_preferences($grid,$preferences+[
+        'columnVisibilityVersion'=>$settings['_columnVisibilityVersion']??null],true);
 }
 
 function workspace_catalog_preferences_key(array $grid, int $userId): string {
@@ -241,9 +246,13 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         }
         if ($staleOrder) unset($submitted['order']);
         $optional=$visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion
-            ? $grid['defaultHiddenColumns'] : [];
+            ? ($grid['columnVisibilityNewHidden']??$grid['defaultHiddenColumns']) : [];
         if ($grid['slug']==='vyvoz' && ($_GET['tripServiceColumns']??null)!=='1') {
             $optional=array_unique([...$optional,...array_intersect($columns,WORKSPACE_TRIP_SERVICE_NEW_COLUMNS)]);
+        }
+        if ($grid['slug']==='vyvoz' && ($_GET['tripOperationColumns']??null)!=='1') {
+            $operations=array_filter($grid['columns'],static fn(array $column): bool=>isset($column['tripServiceOperation']));
+            $optional=array_unique([...$optional,...array_column($operations,'letter')]);
         }
         if ($optional) {
             // Pages with an old column list can only change that list.
@@ -300,7 +309,8 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if (isset($grid['catalogId']) || isset($grid['directoryKey'])) {
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)', [workspace_catalog_preferences_key($grid, $userId), wjson($result)]);
         } else {
-            wquery('INSERT INTO user_view_preferences(user_id,table_id,settings,version) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE settings=VALUES(settings),version=VALUES(version)', [$userId, $grid['id'], wjson($settings), $result['version']]);
+            $stored=$visibilityVersion===null ? $settings : $settings+['_columnVisibilityVersion'=>$visibilityVersion];
+            wquery('INSERT INTO user_view_preferences(user_id,table_id,settings,version) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE settings=VALUES(settings),version=VALUES(version)', [$userId, $grid['id'], wjson($stored), $result['version']]);
         }
         $result=workspace_effective_preferences($grid,$result,$defaults,$editsDefaults)+
             ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];

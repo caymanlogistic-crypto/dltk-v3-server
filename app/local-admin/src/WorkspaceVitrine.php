@@ -80,7 +80,7 @@ function vitrine_trip_compact_inputs(array $columns): array {
 }
 
 function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
-    $t=workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_can('field',$f['letter'],'view',$t['id'])));
+    $t=workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
     $isAvtovyvoz=$t['slug']==='vyvoz';
     $compactInputs=$isAvtovyvoz ? vitrine_trip_compact_inputs($columns) : [];
     $slots=array_column(array_filter($columns,static fn(array $column): bool=>mb_strtolower(trim($column['label']))==='слот'),null,'letter');
@@ -91,6 +91,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $storageEnabled=workspace_trip_storage_enabled($t);
     $servicesEnabled=workspace_trip_services_enabled($t);
     $servicesAccess=$servicesEnabled ? workspace_trip_services_access($t,$archive) : [];
+    $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
     $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter'),$servicesEnabled) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $numericInputs=$storageEnabled ? WORKSPACE_TRIP_CALC_INPUTS : [];
@@ -112,7 +113,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $documentsColumn=$links['O']['documentsTarget']??null;
     $canViewDocuments=$documentsColumn!==null && workspace_fleet_trip_documents_can_view($t['id']);
     foreach($columns as &$column){
-        if ($servicesEnabled && in_array($column['letter'],WORKSPACE_TRIP_SERVICE_FIELDS,true)) {
+        if ($servicesEnabled && (in_array($column['letter'],WORKSPACE_TRIP_SERVICE_FIELDS,true) || isset($column['tripServiceOperation']))) {
             $column['tripServiceResult']=true;
             $column['derivedSource']='Услуги терминала';
             $column['derivedEmptyLabel']=WORKSPACE_TRIP_SERVICE_RESULT_NOTE;
@@ -308,6 +309,10 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $values=array_replace($values,$storage['days']??[]);
         }
         workspace_trip_apply_totals($values,$calculated,$servicesEnabled,$tripServices!==null);
+        if ($operations) {
+            $services=$tripServices??workspace_trip_services_legacy($values,$tripChargeOptions);
+            $values=array_replace($values,workspace_trip_service_operation_amounts($services,$operations));
+        }
         $phoneColumn=$links['O']['phoneTarget']??null;
         if ($phoneColumn!==null && isset($values[$phoneColumn])) {
             $values[$phoneColumn]=workspace_fleet_trip_phone_display($values[$phoneColumn]);
@@ -360,7 +365,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             }
         }
         if ($servicesEnabled) {
-            foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $field) {
+            foreach ([...WORKSPACE_TRIP_SERVICE_FIELDS,...array_column($operations,'letter')] as $field) {
                 if (isset($kinds[$field])) $derivedLabels[$field]=WORKSPACE_TRIP_SERVICE_RESULT_NOTE;
             }
         }

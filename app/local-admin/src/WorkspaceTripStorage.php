@@ -14,6 +14,9 @@ const WORKSPACE_TRIP_STORAGE_MAX_DAYS = 36_600;
 const WORKSPACE_TRIP_CHARGE_FIELDS = ['BG','BH','BI','BJ','BK'];
 const WORKSPACE_TRIP_SERVICE_NEW_COLUMNS = ['CJ','CK','CL','CM','CN'];
 const WORKSPACE_TRIP_SERVICE_FIELDS = [...WORKSPACE_TRIP_CHARGE_FIELDS,...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS];
+const WORKSPACE_TRIP_SERVICE_OPERATION_COLUMNS = [
+    'CO'=>'train', 'CP'=>'wagon', 'CQ'=>'inspection-10-50', 'CR'=>'inspection-50-80', 'CS'=>'inspection-100',
+];
 const WORKSPACE_TRIP_SERVICE_RESULT_NOTE = 'Откройте услуги терминала в столбце «Итог ТО».';
 
 const WORKSPACE_TRIP_TOTAL_FIELDS = [
