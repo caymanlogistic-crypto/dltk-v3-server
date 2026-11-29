@@ -6,13 +6,19 @@
       <p data-services-message role="status" hidden></p>
       <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Хранение" hidden></div>
       <div class="vitrine-services-storage-quotes" data-services-storage-quotes role="group" aria-label="Расчёт хранения" hidden>
-        <details data-storage-quote="terminal" hidden>
-          <summary>Хранение по прайсу терминала <span data-storage-summary></span></summary>
-          <p data-storage-rates></p>
-        </details>
-        <details data-storage-quote="client" hidden>
-          <summary>Хранение для клиента <span data-storage-summary></span></summary>
-          <p data-storage-rates></p>
+        <table class="vitrine-service-rates vitrine-storage-comparison" data-storage-comparison aria-label="Сравнение хранения" hidden>
+          <thead><tr><th scope="col">Период</th><th scope="col">Факт, дн.</th>
+            <th scope="col" data-storage-column="terminal">Терминалу</th>
+            <th scope="col" data-storage-column="client">Клиенту</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <details data-storage-rate-details hidden>
+          <summary>Ставки хранения</summary>
+          <table class="vitrine-service-rates vitrine-storage-rate-details" aria-label="Ставки хранения">
+            <thead><tr><th scope="col">Период</th><th scope="col">Платно, дн.</th><th scope="col">Ставка, ₽/день</th>
+              <th scope="col">Прайс с</th><th scope="col">Сумма, ₽</th></tr></thead>
+            <tbody></tbody>
+          </table>
         </details>
         <p class="cell-muted" data-storage-notice role="status" hidden></p>
       </div>

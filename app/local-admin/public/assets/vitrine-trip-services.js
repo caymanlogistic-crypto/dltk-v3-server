@@ -9,11 +9,12 @@
   const storageFields=dialog.querySelector('[data-services-storage]');
   const dateMask=window.VitrineCompactInput.date;
   const dateLabels={BA:'Закрытие',BB:'Выпуск',BD:'Убытие'};
-  const dayLabels={BC:'СВХ, факт (дни)',BE:'Терминал, факт (дни)'};
+  const storagePeriods=[['BC','before_clearance','СВХ'],['BE','after_clearance','После выпуска']];
   const storageQuotes=dialog.querySelector('[data-services-storage-quotes]');
   const storageNotice=storageQuotes.querySelector('[data-storage-notice]');
-  const quoteDetails=Object.fromEntries([...storageQuotes.querySelectorAll('[data-storage-quote]')]
-    .map(details=>[details.dataset.storageQuote,details]));
+  const storageCompare=storageQuotes.querySelector('[data-storage-comparison]');
+  const storageRateDetails=storageQuotes.querySelector('[data-storage-rate-details]');
+  const storageRateRows=storageRateDetails.querySelector('tbody');
   const pager=dialog.querySelector('[data-services-pages]');
   const pageStatus=pager.querySelector('[role="status"]');
   const pageButtons=[...pager.querySelectorAll('button')];
@@ -131,7 +132,7 @@
     if (!rows.length) return;
     rows.forEach(row=>row.hidden=false);
     const table=tbody.closest('table');
-    const room=()=>parseFloat(getComputedStyle(dialog).maxHeight)-form.offsetHeight+table.offsetHeight-4;
+    const room=()=>parseFloat(getComputedStyle(dialog).maxHeight)-form.offsetHeight+table.offsetHeight-7;
     pager.hidden=true;
     if (table.offsetHeight<=room()) {
       active.pages=[rows];
@@ -192,44 +193,88 @@
     return {dates};
   }
 
-  function showStorageDays(context,days) {
-    for (const [column,output] of context.dayFields) output.value=days[column]||'—';
+  function storageByPeriod(quote) {
+    if (!quote) return null;
+    const periods=Object.fromEntries(storagePeriods.map(([,stage])=>[stage,{free:0,paid:0,total:0n,rates:new Map()}]));
+    for (const segment of quote.segments) {
+      const period=periods[segment.stage];
+      const rate=BigInt(segment.rate);
+      if (rate===0n) {
+        period.free+=segment.days;
+        continue;
+      }
+      const amount=BigInt(segment.amount);
+      period.paid+=segment.days;
+      period.total+=amount;
+      const key=segment.edition+' '+rate;
+      const tier=period.rates.get(key)??{edition:segment.edition,rate,days:0,amount:0n};
+      tier.days+=segment.days;
+      tier.amount+=amount;
+      period.rates.set(key,tier);
+    }
+    return periods;
   }
 
-  function showStorageQuote(context,storage) {
-    context.storage=storage;
-    for (const [scope,details] of Object.entries(quoteDetails)) {
-      const quote=storage[scope];
-      details.hidden=!quote;
-      if (!quote) continue;
-      const groups={before_clearance:{label:'СВХ',free:0,paid:0},after_clearance:{label:'После выпуска',free:0,paid:0}};
-      const rates=[];
-      for (const segment of quote.segments) {
-        const group=groups[segment.stage];
-        group[Number(segment.rate)===0 ? 'free' : 'paid']+=segment.days;
-        if (Number(segment.rate)===0) continue;
-        const last=rates.at(-1);
-        if (last?.stage===segment.stage && last.rate===segment.rate && last.edition===segment.edition) {
-          last.days+=segment.days;
-        } else {
-          rates.push({...segment,label:group.label});
+  function storageComparisonCell(period) {
+    if (!period) return node('td','','—');
+    const cell=node('td');
+    cell.append(node('span','',period.paid+' платн. дн. · '),node('strong','',money(period.total)+' ₽'));
+    if (period.free) cell.append(node('div','cell-muted',period.free+' беспл. дн.'));
+    return cell;
+  }
+
+  function renderStorageRates(scopes,periods) {
+    const rows=[];
+    for (const {label,amounts} of scopes) {
+      const rateRows=[];
+      for (const [,stage,periodLabel] of periods) {
+        for (const tier of amounts?.[stage].rates.values()??[]) {
+          const row=node('tr');
+          const heading=node('th','',periodLabel);
+          heading.scope='row';
+          row.append(heading,...[tier.days,money(tier.rate),tier.edition.split('-').reverse().join('.'),money(tier.amount)]
+            .map(value=>node('td','',value)));
+          rateRows.push(row);
         }
       }
-      const parts=Object.values(groups).filter(group=>group.free+group.paid>0)
-        .map(({label,free,paid})=>label+': '+free+' беспл. · '+paid+' платн.');
-      const price=money(BigInt(quote.total))+' ₽';
-      const rate=rates.length===1 ? ' ('+money(BigInt(rates[0].rate))+' ₽/день)' : '';
-      details.querySelector('[data-storage-summary]').textContent=[...parts,price+rate].join(' · ');
-      const rule=scope==='client' ? ['По условиям клиента бесплатно '+storage.clientFreeDays+' дн.'] : [];
-      const rateLines=rates.map(({label,rate,days,edition})=>
-        label+': '+days+' дн. × '+money(BigInt(rate))+' ₽, прайс с '+edition.split('-').reverse().join('.'));
-      details.querySelector('[data-storage-rates]').textContent=[...rule,...rateLines].join(' · ') || 'Платных дней нет.';
+      if (!rateRows.length) continue;
+      const group=node('tr','vitrine-service-section');
+      const title=node('th','',label);
+      title.colSpan=5;
+      group.append(title);
+      rows.push(group,...rateRows);
     }
+    storageRateRows.replaceChildren(...rows);
+    storageRateDetails.hidden=!rows.length;
+  }
+
+  function showStorageQuote(context,days,storage) {
+    context.storage=storage;
+    const terminalVisible=Object.hasOwn(storage,'terminal');
+    const scopes=[
+      {key:'terminal',label:'Терминалу',visible:terminalVisible,amounts:storageByPeriod(storage.terminal)},
+      {key:'client',label:'Клиенту',visible:storage.clientVisible,amounts:storageByPeriod(storage.client)},
+    ];
+    for (const {key,visible} of scopes) storageCompare.querySelector('[data-storage-column="'+key+'"]').hidden=!visible;
+    const available=scopes.filter(scope=>scope.visible);
+    const periods=storagePeriods.filter(([column])=>Object.hasOwn(context.initialDays,column));
+    const body=storageCompare.querySelector('tbody');
+    body.replaceChildren(...periods.map(([column,stage,label])=>{
+      const row=node('tr');
+      const heading=node('th','',label);
+      heading.scope='row';
+      row.append(heading,node('td','',days[column]||'—'),
+        ...available.map(scope=>storageComparisonCell(scope.amounts?.[stage])));
+      return row;
+    }));
+    storageCompare.hidden=!periods.length;
+    renderStorageRates(available,periods);
     const messages=[storage.message,storage.clientMessage].filter(Boolean);
     storageNotice.hidden=!messages.length;
     storageNotice.textContent=messages.join(' ');
-    storageQuotes.hidden=!messages.length && !storage.terminal && !storage.client;
+    storageQuotes.hidden=storageCompare.hidden && !messages.length;
     preview();
+    if (context.pages) fitAfterInput(context.fitAnchor);
   }
 
   storageQuotes.addEventListener('toggle',()=>{
@@ -263,8 +308,7 @@
     context.storagePreview?.controller.abort();
     context.storagePreview=null;
     if (key==='{}') {
-      showStorageDays(context,context.initialDays);
-      showStorageQuote(context,context.initialStorage);
+      showStorageQuote(context,context.initialDays,context.initialStorage);
       applyServiceRates(context,context.initialRates);
       return Promise.resolve('');
     }
@@ -272,12 +316,10 @@
     const controller=new AbortController();
     const request={key,controller};
     context.storagePreview=request;
-    showStorageDays(context,{});
-    showStorageQuote(context,context.pendingStorage);
+    showStorageQuote(context,{},context.pendingStorage);
     request.promise=postServices({action:'previewTripStorage',row:context.row,dates},controller.signal).then(result=>{
       if (active===context && context.storagePreview===request && !controller.signal.aborted) {
-        showStorageDays(context,result.days);
-        showStorageQuote(context,result.storage??{});
+        showStorageQuote(context,result.days,result.storage??{});
         applyServiceRates(context,result.rates);
       }
       return '';
@@ -285,7 +327,7 @@
       if (controller.signal.aborted) return '';
       if (active===context && context.storagePreview===request) {
         context.storagePreview=null;
-        showStorageQuote(context,{...context.pendingStorage,message:error.message});
+        showStorageQuote(context,{},{...context.pendingStorage,message:error.message});
         fitAfterInput(context.fitAnchor);
       }
       return error.message;
@@ -297,6 +339,7 @@
     context.initialDays=data.days??{};
     context.initialStorage=data.storage??{};
     context.pendingStorage={showTotals:context.initialStorage.showTotals,clientVisible:context.initialStorage.clientVisible};
+    if (Object.hasOwn(context.initialStorage,'terminal')) context.pendingStorage.terminal=null;
     context.initialRates=Object.fromEntries(data.items.map(item=>[item.code,item.rate]));
     for (const [column,label] of Object.entries(dateLabels)) {
       const state=data.dates?.[column];
@@ -320,22 +363,11 @@
         if (draft.invalid) {
           context.storagePreview?.controller.abort();
           context.storagePreview=null;
-          showStorageDays(context,{});
-          showStorageQuote(context,context.pendingStorage);
+          showStorageQuote(context,{},context.pendingStorage);
         } else requestStorage(context,draft.dates);
       });
     }
-    for (const [column,label] of Object.entries(dayLabels)) {
-      if (!Object.hasOwn(context.initialDays,column)) continue;
-      const group=node('div','vitrine-services-storage-field');
-      const output=node('output','vitrine-services-days');
-      output.setAttribute('aria-label',label);
-      group.append(node('span','field-label',label),output);
-      storageFields.append(group);
-      context.dayFields.set(column,output);
-    }
     storageFields.hidden=!storageFields.childElementCount;
-    showStorageDays(context,context.initialDays);
   }
 
   function renderLine(item,id,entry) {
@@ -435,17 +467,17 @@
     save.hidden=!editable;
     save.disabled=!editable;
     cancel.textContent=editable ? 'Отмена' : 'Закрыть';
-    showStorageQuote(active,active.initialStorage);
+    showStorageQuote(active,active.initialDays,active.initialStorage);
     fitPages();
   }
 
   async function load(origin) {
     const controller=new AbortController();
     const row=Number(origin.dataset.row);
-    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),dayFields:new Map(),saving:false,retry:null};
+    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),saving:false,retry:null};
     active=context;
     content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageQuotes.hidden=true;
-    for (const details of Object.values(quoteDetails)) details.open=false;
+    storageRateDetails.open=false;
     tripContext.textContent='';
     errorText.hidden=false;
     errorText.textContent='Загрузка…';
