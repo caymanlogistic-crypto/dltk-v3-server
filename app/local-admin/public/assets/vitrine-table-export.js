@@ -2,7 +2,6 @@
 (() => {
   const button = document.querySelector('[data-vitrine-export]');
   const table = document.querySelector('.vitrine-table');
-  if (!button || !table) return;
 
   const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const spreadsheet = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -16,13 +15,16 @@
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r/g,'&#13;');
   }
 
-  function worksheet(rows) {
+  function worksheet(rows, widths) {
     const content = rows.map((row,index) =>
       '<row r="' + (index + 1) + '">' + row.map(value =>
-        '<c t="inlineStr"><is><t xml:space="preserve">' + xmlText(value) + '</t></is></c>'
+        typeof value === 'number' ? '<c><v>' + value + '</v></c>' :
+          '<c t="inlineStr"><is><t xml:space="preserve">' + xmlText(String(value)) + '</t></is></c>'
       ).join('') + '</row>'
     );
-    return '<worksheet xmlns="' + spreadsheet + '"><sheetData>' + content.join('') + '</sheetData></worksheet>';
+    const sizing = widths.length ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'
+      + widths.map((width,index) => '<col min="' + (index + 1) + '" max="' + (index + 1) + '" width="' + width + '" customWidth="1"/>').join('') + '</cols>' : '';
+    return '<worksheet xmlns="' + spreadsheet + '">' + sizing + '<sheetData>' + content.join('') + '</sheetData></worksheet>';
   }
 
   const crcTable = Array.from({length:256}, (_,index) => {
@@ -36,13 +38,13 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function workbook(rows) {
+  function workbook(rows, widths) {
     const files = {
       '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
       '_rels/.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
       'xl/workbook.xml': '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + relationships + '"><sheets><sheet name="Таблица" sheetId="1" r:id="rId1"/></sheets></workbook>',
       'xl/_rels/workbook.xml.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-      'xl/worksheets/sheet1.xml': worksheet(rows),
+      'xl/worksheets/sheet1.xml': worksheet(rows, widths),
     };
     // XLSX is an Open Packaging Convention ZIP. Store the XML parts without compression.
     const encoder = new TextEncoder(), parts = [], directory = [];
@@ -75,10 +77,10 @@
     return new Blob([...parts,...directory,end.buffer],{type:mime});
   }
 
-  function download(rows, name) {
+  function downloadBlob(blob, name) {
     const link = document.createElement('a');
     const filename = name.replace(/[\\/:*?"<>|]/g,'-');
-    const url = URL.createObjectURL(workbook(rows));
+    const url = URL.createObjectURL(blob);
     link.href = url;
     link.download = filename + '.xlsx';
     document.body.append(link);
@@ -86,6 +88,19 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
+  function download(rows,name,widths=[]) {
+    downloadBlob(workbook(rows,widths),name);
+  }
+  async function downloadFile(url,name) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      const result = await response.json().catch(() => null);
+      throw new Error(result?.error?.message || 'Не удалось скачать Excel.');
+    }
+    downloadBlob(await response.blob(),name);
+  }
+  window.VitrineTableExport = Object.freeze({download,downloadFile});
+  if (!button || !table) return;
   button.addEventListener('click', async () => {
     const columns = Array.from(table.querySelectorAll('thead th[data-column]:not([hidden]):not([data-no-export])'));
     const heading = ['Строка', ...columns.map(column => column.querySelector('.vitrine-column-label').textContent)];

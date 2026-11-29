@@ -78,6 +78,12 @@
     defaultsChanged=false;
     lastLocalSnapshot=copy(state);
   }
+  const matrix = document.querySelector('.vitrine-tariff-matrix, [data-tariff-empty-grid]');
+  const table = document.querySelector('.vitrine-table') ?? matrix;
+  if (!table) {
+    window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},paintCell:()=>{}});
+    return;
+  }
   window.addEventListener('workspace:event',event=>{
     const item=event.detail,data=item?.data;
     if(item?.event==='grid.layout.changed' && data?.layoutDefaultsKey===serverPreferences.layoutDefaultsKey){
@@ -94,11 +100,6 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flushPreferences(true);else applyBuffered();});
   window.addEventListener('vitrine-editor-closed',applyBuffered);
   setInterval(applyBuffered,500);
-  const table = document.querySelector('.vitrine-table');
-  if (!table) {
-    window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},paintCell:()=>{}});
-    return;
-  }
   const region = table.closest('.vitrine-grid-region');
   const defaultWidth = region.dataset.gridDefaultWidth;
   const columns = Array.from(table.querySelectorAll('thead th[data-column]')).map(node => ({letter:node.dataset.column,label:node.querySelector('.vitrine-column-label').textContent}));
@@ -245,6 +246,7 @@
     return [...state.pinned,...state.order.filter(letter=>!state.pinned.includes(letter))];
   }
   function applyColumns() {
+    if (matrix) return;
     applyOrder(displayOrder());
     const hiddenColumns = new Set(state.hidden);
     table.querySelectorAll('[data-column]').forEach(node=>{node.hidden=hiddenColumns.has(node.dataset.column);});
@@ -268,6 +270,7 @@
     else node.style.removeProperty('--vitrine-cell-width');
   }
   function applyWidths(widths) {
+    if (matrix) return;
     const defaults=editsDefaults ? {} : validWidths(layoutDefaults?.settings?.widths);
     columnWidths={...defaults,...widths};
     table.querySelectorAll('[data-column]').forEach(applyCellWidth);
@@ -607,7 +610,7 @@
     body.replaceChildren(list);
   }
   function save() {
-    if(draft.hidden.length>=originalOrder.length){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
+    if(!matrix && draft.hidden.length>=originalOrder.length){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
     state=draft;
     applyWidths(state.widths);
     applyLines();applyLayoutWidth();
