@@ -6,6 +6,12 @@
       <p data-services-message role="status" hidden></p>
       <div data-services-items hidden>
         <table class="vitrine-service-rates" aria-label="Услуги рейса">
+          <colgroup>
+            <col>
+            <col class="vitrine-service-rate-column">
+            <col class="vitrine-service-quantity-column">
+            <col class="vitrine-service-amount-column">
+          </colgroup>
           <tbody></tbody>
         </table>
       </div>
