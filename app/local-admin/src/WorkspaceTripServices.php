@@ -357,6 +357,16 @@ function workspace_trip_services_preview(array $body): array {
         'rates'=>(object)(workspace_trip_services_rates($row,$table,$access)['rates']??[])];
 }
 
+function workspace_trip_services_date_fields(array $row,array $access): array {
+    $dates=[];
+    foreach (array_intersect_key($access,WORKSPACE_TRIP_STORAGE_DATES) as $field=>$editable) {
+        $revision=$row['tripServiceDateEdits'][$field]??null;
+        $dates[$field]=['value'=>workspace_string($row['values'][$field]??''),'editable'=>$editable,
+            'modified'=>$revision!==null && $revision===($row['edits'][$field]['revision']??null)];
+    }
+    return $dates;
+}
+
 function workspace_trip_services_read(int $number,bool $archive): array {
     [$table,$row,$access,$columns]=workspace_trip_services_row($number,$archive);
     $services=workspace_trip_services_state($row);
@@ -375,13 +385,7 @@ function workspace_trip_services_read(int $number,bool $archive): array {
             $trip[$key]=trim(workspace_string($row['values'][$field]??''));
         }
     }
-    $dates=[];
-    foreach (WORKSPACE_TRIP_STORAGE_DATES as $field=>$_) {
-        if (array_key_exists($field,$access)) {
-            $dates[$field]=['value'=>workspace_string($row['values'][$field]??''),'editable'=>$access[$field],
-                'modified'=>!empty($row['edits'][$field]['active'])];
-        }
-    }
+    $dates=workspace_trip_services_date_fields($row,$access);
     $storage=workspace_trip_services_storage_quote($row,$table,$columns,$archive);
     return ['items'=>$items,'trip'=>(object)$trip,'dates'=>(object)$dates,
         'days'=>(object)workspace_trip_services_days($row,$access,array_column($columns,null,'letter')),
@@ -500,7 +504,9 @@ function workspace_trip_services_save(array $body): array {
             foreach ($writes as $column=>$value) {
                 $patch=vitrine_update_catalog_value($table,$record,$values,$column,$value,
                     $row['values'][$column]??'',$user,'edit',$request,$operation,false,null,false);
-                if ($patch!==null) $result['cells'][]=$patch;
+                if ($patch===null) continue;
+                if (isset($dates[$column])) $values['tripServiceDateEdits'][$column]=$patch['revision'];
+                $result['cells'][]=$patch;
             }
             wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
             workspace_event('trip.services.changed',['tableSlug'=>$table['slug'],'row'=>$number]);

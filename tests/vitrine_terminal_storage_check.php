@@ -271,6 +271,18 @@ storage_check($masked['BV']['field'],'','A hidden service field is not revealed 
 $_GET=$previousQuery;
 $storageAccess=['BA'=>true,'BB'=>true,'BD'=>true];
 $existingDates=['BA'=>'06.11.26','BB'=>'09.11.26','BD'=>'10.11.26'];
+$dateRow=['values'=>$existingDates,'edits'=>[
+    'BA'=>['active'=>true,'revision'=>3],
+    'BB'=>['active'=>true,'revision'=>2],
+    'BD'=>['active'=>true,'revision'=>6],
+]];
+storage_check(array_column(workspace_trip_services_date_fields($dateRow,$storageAccess),'modified'),
+    [false,false,false],'Existing date versions alone do not mark the popup fields');
+$dateRow['tripServiceDateEdits']=['BB'=>2,'BD'=>5];
+storage_check(array_column(workspace_trip_services_date_fields($dateRow,$storageAccess),'modified'),
+    [false,true,false],'Only the current revision saved from the popup is marked');
+storage_check(array_keys(workspace_trip_services_date_fields($dateRow,['BA'=>false,'BD'=>false])),
+    ['BA','BD'],'Date marks respect field visibility for read-only users');
 storage_check(workspace_trip_services_days(['values'=>$existingDates],$storageAccess,['BC'=>[],'BE'=>[]]),
     ['BC'=>'4','BE'=>'1'],'The form displays actual calendar time including free days');
 storage_check(workspace_trip_services_days(['values'=>$existingDates],['BA'=>true,'BB'=>true],['BC'=>[],'BE'=>[]]),
