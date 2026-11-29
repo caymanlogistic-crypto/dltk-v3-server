@@ -59,6 +59,12 @@ storage_check($result['total'],140000,'Same-day release starts terminal storage'
 storage_check(array_column($result['segments'],'firstDay'),[1,2],'Edition change after release keeps the day number');
 $result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ГТД');
 storage_check($result['total'],199800,'Apply the chosen mode instead of the other tariff block');
+$defaultMode=workspace_trip_tariff_mode('');
+$result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,$defaultMode);
+storage_check($result['total'],140000,'Blank trip mode applies VTT');
+storage_check(workspace_trip_tariff_mode('гтд'),'ГТД','Explicit mode overrides trip default');
+storage_check(workspace_trip_tariff_mode('ПНС'),'','An unknown value is not a blank trip mode');
+storage_check(workspace_trip_storage_mode(''),'','Mode validation still permits a blank cell');
 foreach ([''=>'storage_mode','ГТД'=>'storage_norm'] as $mode=>$expected) {
     try {
         workspace_terminal_storage_calculate('2026-11-02','2026-11-06','2026-11-09',40,[$first,$next],$rowsAt,$mode);

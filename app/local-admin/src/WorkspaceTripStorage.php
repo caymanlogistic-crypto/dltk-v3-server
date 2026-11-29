@@ -88,7 +88,7 @@ function workspace_trip_storage_result(array $values,array $references,int $cata
     }
     $terminal=$catalog['ids'][$id];
     $editions=workspace_terminal_tariff_edition_dates($source['offers'],$source['savedRevisions'],$catalog,(string)$terminal);
-    $mode=workspace_trip_storage_mode(workspace_string($values['AZ']??''));
+    $mode=workspace_trip_tariff_mode(workspace_string($values['AZ']??''));
     $rowsAt=static function(string $date) use ($catalogId,$source,$terminal,$editions,&$tariffs): array {
         foreach ($editions as $edition) {
             if ($edition>$date) continue;

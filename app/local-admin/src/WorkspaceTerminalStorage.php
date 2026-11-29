@@ -10,6 +10,10 @@ function workspace_trip_storage_mode(string $value): string {
     return in_array($mode,TERMINAL_STORAGE_MODES,true) ? $mode : '';
 }
 
+function workspace_trip_tariff_mode(string $value): string {
+    return trim($value)==='' ? 'ВТТ' : workspace_trip_storage_mode($value);
+}
+
 function workspace_terminal_storage_tiers(array $rows,string $stage,int $size,string $date,string $mode): array {
     $stageRows=array_filter($rows,static fn(array $row): bool=>
         $row['section']==='Терминалы' && ($row['storage']['stage']??null)===$stage);
