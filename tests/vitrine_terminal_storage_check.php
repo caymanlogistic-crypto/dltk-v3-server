@@ -264,6 +264,23 @@ storage_check(workspace_trip_service_minor(-1,'0,5'),-1,'Round half a kopek away
 storage_check(workspace_trip_service_minor(100,'0'),null,'Reject a zero multiplier');
 storage_check(workspace_trip_service_minor(WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT,'2'),null,'Reject overflow');
 $unit=static fn(string $base,string $factor='1'): array=>['base'=>$base,'factor'=>$factor,'from'=>null];
+$toReprice=[
+    'train'=>['base'=>'300','factor'=>'2','from'=>$first,'modified'=>['factor'=>true]],
+    'wagon'=>['base'=>'400','factor'=>'1','from'=>$first,'modified'=>['base'=>true]],
+    'inspection-10-50'=>['base'=>'600','factor'=>'1','from'=>$first],
+    'inspection-50-80'=>$unit('','3'),
+    'manual-BJ'=>$unit('17'),
+    'crane'=>$unit('15','0'),
+];
+$repriced=workspace_trip_services_repriced($toReprice,[
+    'train'=>['amount'=>'100','from'=>$first],'wagon'=>['amount'=>'99','from'=>$first],
+    'inspection-50-80'=>['amount'=>'980','from'=>$first],'crane'=>['amount'=>'50','from'=>$first],
+]);
+storage_check($repriced,array_replace($toReprice,[
+    'train'=>['base'=>'100','factor'=>'2','from'=>$first,'modified'=>['factor'=>true]],
+    'inspection-10-50'=>$unit(''),
+    'inspection-50-80'=>['base'=>'980','factor'=>'3','from'=>$first],
+]),'A mode change reprices automatic selections, preserves manual amounts and quantities, and handles missing rates');
 $operationColumns=[];
 foreach (WORKSPACE_TRIP_SERVICE_OPERATION_COLUMNS as $column=>$code) {
     $operationColumns[]=['letter'=>$column,'tripServiceOperation'=>$code,'tripService'=>true];

@@ -782,7 +782,7 @@
     const row=Number(rowNumber);
     const element=cache.get(row);
     if (row<=0 || !element) return;
-    const wantServices=column==='BL';
+    const wantServices=column==='BL' || column==='AZ';
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
     const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
     calculated.push(...element.querySelectorAll(serviceFields));

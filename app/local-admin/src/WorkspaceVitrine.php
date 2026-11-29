@@ -651,6 +651,7 @@ function vitrine_store(array $body): array {
         $updateMargin=$before!==$value && in_array($key,['X','Y'],true) && workspace_trip_margin_enabled($t);
         $previousMargin=$updateMargin ? workspace_trip_margin($values) : '';
         $revision++;if($writeValue)$values[$key]=$value;$statusId=$key==='A'?($body['statusId']??null):null;
+        if ($key==='AZ' && $writeValue) workspace_trip_services_change_mode($t,$r,$values,$u,$before,$action,$request,$operation);
         if ($updateMargin && ($margin=workspace_trip_margin($values))!==$previousMargin) {
             $marginPatch=vitrine_update_catalog_value($t,$r,$values,'Z',$margin,$previousMargin,$u,$action,$request,$operation,false);
             if ($marginPatch && workspace_can('field','Z','view',$t['id'])) $derived['dependentCells'][]=$marginPatch;

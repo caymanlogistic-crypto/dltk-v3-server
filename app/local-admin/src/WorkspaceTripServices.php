@@ -157,9 +157,13 @@ function workspace_trip_services_rates(array $row,array $table,array $access): a
     foreach (WORKSPACE_TRIP_SERVICE_INPUTS as $field) {
         if (!workspace_can('field',$field,'view',$table['id'])) return [];
     }
+    return workspace_trip_services_tariff_rates($row,$link['id'],$access);
+}
+
+function workspace_trip_services_tariff_rates(array $row,int $catalogId,array $access): array {
     $date=workspace_trip_storage_date($row['values']['BB']??null);
     if ($date===null) return ['message'=>'Укажите дату выпуска для подстановки ставок.'];
-    $context=workspace_trip_charge_context($row,$link['id'],$date);
+    $context=workspace_trip_charge_context($row,$catalogId,$date);
     if (isset($context['message'])) return $context;
     ['rows'=>$rows,'size'=>$size,'mode'=>$mode]=$context;
     $candidates=[];
@@ -194,6 +198,53 @@ function workspace_trip_services_rates(array $row,array $table,array $access): a
         if (count($matches)===1) $rates[$code]=reset($matches);
     }
     return ['rates'=>$rates,'message'=>$rates ? '' : 'В прайсе нет ставок на дату выпуска для этих услуг.'];
+}
+
+function workspace_trip_services_repriced(array $services,array $rates): array {
+    foreach ($services as $id=>&$entry) {
+        $code=workspace_trip_service_code($id);
+        if (str_starts_with($code,'manual-') || !empty($entry['modified']['base'])
+            || (empty($entry['from']) && $entry['base']!=='')
+            || workspace_trip_service_factor($entry['factor'])==='0') continue;
+        $entry['base']=$rates[$code]['amount']??'';
+        $entry['from']=$rates[$code]['from']??null;
+    }
+    unset($entry);
+    return $services;
+}
+
+function workspace_trip_services_change_mode(
+    array $table,array $record,array &$values,array $user,string $before,string $action,string $request,string $operation
+): void {
+    $current=workspace_trip_tariff_mode(workspace_string($values['AZ']??''));
+    $services=$values['tripServices']??[];
+    if (!$services || $current==='' || $current===workspace_trip_tariff_mode($before)
+        || !workspace_trip_services_enabled($table)) return;
+
+    $link=vitrine_catalog_links($table)['E']??null;
+    if (($link['kind']??null)!=='terminals-main') return;
+    $entry=wquery("SELECT e.id,e.catalog_id FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+        WHERE rr.record_id=? AND rr.field_key='E'",[$record['id']])->fetch();
+    $references=$entry ? ['E'=>['id'=>(int)$entry['id'],'catalogId'=>(int)$entry['catalog_id']]] : [];
+    $quote=workspace_trip_services_tariff_rates(['values'=>$values,'references'=>$references],$link['id'],
+        array_fill_keys(WORKSPACE_TRIP_SERVICE_FIELDS,true));
+    if (!isset($quote['rates'])) return;
+    $updated=workspace_trip_services_repriced($services,$quote['rates']);
+    if ($updated===$services) return;
+
+    $beforeAmounts=workspace_trip_services_amounts($services);
+    $afterAmounts=workspace_trip_services_amounts($updated);
+    foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
+        $previous=$beforeAmounts[$column]??'';
+        $amount=$afterAmounts[$column]??'';
+        if ($amount!==$previous) {
+            vitrine_update_catalog_value($table,$record,$values,$column,$amount,$previous,$user,$action,$request,$operation,false,null,false);
+        }
+    }
+    $values['tripServices']=$updated;
+    workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],
+        'column'=>'BL','label'=>'Ставки услуг при смене ГТД/ВТТ','category'=>'terminal-services','before'=>$services,'after'=>$updated,
+        'requestId'=>$request,'operationId'=>$operation]);
 }
 
 function workspace_trip_services_state(array $row): array {
