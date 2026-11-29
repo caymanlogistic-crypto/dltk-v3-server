@@ -24,6 +24,91 @@ function workspace_fleet_trip_documents_summary(int $driver): string {
     return implode(' · ',$parts);
 }
 
+function workspace_fleet_legacy_trip_documents(string $source): array {
+    $values=array_fill_keys(array_keys(workspace_fleet_document_fields()),'');
+    $additional=[];
+    $dateToken='[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}';
+    $dateEnd='(?![\p{L}0-9/]|[.,-][0-9])';
+    $date=$dateToken.$dateEnd;
+    $yearSuffix='(?:\h+(?:года|г\.?)(?!\p{L}))?';
+    $otherDate='(?:дата|до|срок|действ\p{L}*|истека\p{L}*)';
+    $license='(?:в\h*[./]?\h*у|водительско(?:е|го)\h+удостоверени(?:е|я))';
+    $clean=static fn(string $text): string=>preg_replace('~^[\s,;:·]+|[\s,;:·]+$~u','',$text)??trim($text);
+    $text=$clean($source);
+    $formatDate=static function(string $value): string {
+        [$day,$month,$year]=array_map('intval',explode('.',$value));
+        return $year>=1900 && checkdate($month,$day,$year) ? sprintf('%02d.%02d.%04d',$day,$month,$year) : '';
+    };
+    $take=static function(string &$text,string $pattern,?callable $format=null) use ($clean): string {
+        if (!preg_match($pattern,$text,$matches,PREG_OFFSET_CAPTURE)) return '';
+        [$match,$offset]=$matches[0];
+        $value=$format ? $format($matches['value'][0]) : $clean($matches['value'][0]);
+        if ($value!==null && $value!=='') $text=$clean(substr_replace($text,' ',$offset,strlen($match)));
+        return $value??'';
+    };
+    $values['P']=$take($text,'~\bдата\s+рожденияя?\s*[:–—-]?\s*(?<value>'.$date.')'.$yearSuffix.'~iu',$formatDate);
+
+    [$passportText,$licenseText]=array_pad(preg_split('~(?=\b(?:дата\h+выдачи\h+|(?:серия\h+и\h+)?номер\h+)?'.$license.'\b)~iu',$text,2) ?: [],2,'');
+    $numberLabel='[,\h]*(?:номер\h*[:№]?\h*|№\h*)?';
+    $passport='(?:\p{L}{2}'.$numberLabel.'[0-9]{7}|[0-9]{2}\h*[0-9]{2}'.$numberLabel.'[0-9]{6}|[0-9]{9})';
+    $issue='(?:выдан(?:а|о)?|выдача|дата\h+выдачи(?:\h+паспорта)?)';
+    $formatPassport=static fn(string $value): ?string=>workspace_fleet_passport_format(preg_replace('~номер|[:,№]~iu','',$value));
+    $series='(?:серия\h*[:№]?\h*)?';
+    $values['J']=$take($passportText,'~(?:^|(?<=\n))\h*паспорт(?:ные\h+данные)?\h*[:№]?\s*'.$series
+        .'(?<value>'.$passport.')(?=\s|[,;·]|$)~iu',$formatPassport);
+    if ($values['J']==='') {
+        $values['J']=$take($passportText,'~^\h*'.$series.'(?<value>'.$passport.')(?=[\s,;·]+'.$issue.'\b)~iu',$formatPassport);
+    }
+    if ($values['J']!=='') {
+        foreach (['Код органа'=>'код\h+органа','Код подразделения'=>'код\h+подразделения',
+            'Идентификационный номер'=>'идентификационный\h+номер'] as $label=>$prefix) {
+            $pattern=$label==='Идентификационный номер' ? '[0-9][\p{L}0-9-]{8,24}' : '[0-9]{3}(?:\h*-\h*[0-9]{3})?';
+            $value=$take($passportText,'~\b'.$prefix.'\h*[:№]?\h*(?<value>'.$pattern.')'
+                .'(?![\p{L}0-9/]|[.,][0-9]|\h*-)~iu');
+            if ($value!=='') $additional[$label]=$value;
+        }
+        $issueLabel='дата\h+выдачи(?:\h+паспорта)?';
+        if (preg_match('~^'.$issue.'\b[\h:–—-]*'
+            .'(?<issuer>[^;\r\n·]{0,400}?)(?:[\h,;]*\R\s*(?:'.$issueLabel.'\b[\s:–—-]*)?)?'
+            .'(?<date>(?<![0-9.])'.$date.')'.$yearSuffix.'~iu',$passportText,$match)) {
+            $issuer=preg_replace('~(?:[,;]\h*)?\b'.$issueLabel.'\b[\h:–—-]*$~iu','',$match['issuer']);
+            $rest=$clean(substr($passportText,strlen($match[0])));
+            if (!preg_match('~\b'.$otherDate.'\b~iu',$issuer)
+                && !preg_match('~^[\s–—-]*'.$otherDate.'\b~iu',$rest)) {
+                $values['O']=$formatDate($match['date']);
+                if ($values['O']!=='') {
+                    $values['N']=$clean($issuer);
+                    $passportText=$rest;
+                }
+            }
+        }
+    }
+
+    $licenseNumber='(?:[0-9]{0,2}\h*\p{L}{2}\h*[0-9]{6,7}|[0-9]{2}\h*[0-9]{2}\h*(?:№\h*)?[0-9]{6})';
+    $values['K']=$take($licenseText,'~^\s*(?:(?:серия\h+и\h+)?номер\h+)?'.$license
+        .'\b[.\s:№–—-]*(?<value>'.$licenseNumber.')(?=\s|[,;·]|$)~iu');
+    $licenseIssue='дата\h+выдачи(?:\h+'.$license.')?';
+    if (preg_match('~^(?<label>(?:'.$licenseIssue.'|выдан(?:о)?|от)\b[.\s:–—-]*)?'
+        .'(?<from>'.$dateToken.')(?:\h*[-–—]\h*(?<until>'.$dateToken.'))?'.$dateEnd.$yearSuffix.'~iu',$licenseText,$match)
+        && ($match['label']!=='' || ($values['K']!=='' && isset($match['until'])))) {
+        $from=$formatDate($match['from']);
+        $until=isset($match['until']) ? $formatDate($match['until']) : '';
+        $rest=$clean(substr($licenseText,strlen($match[0])));
+        if ($from!=='' && !preg_match('~^(?:[-–—]\h*[0-9]|[\s–—-]*'.$otherDate.'\b)~iu',$rest)
+            && (!isset($match['until']) || ($until!=='' && workspace_fleet_document_date($until,true)>=workspace_fleet_document_date($from,true)))) {
+            $values['L']=$from;
+            $values['M']=$until;
+            $licenseText=$rest;
+        }
+    }
+    if ($values['M']==='') {
+        $values['M']=$take($licenseText,'~^(?:'.$license.'\b\.?\h+)?действует\h+до[\s:–—-]*(?<value>'.$date.')~iu',$formatDate);
+    }
+    $remaining=implode("\n",array_filter([$passportText,$licenseText],'strlen'));
+    return ['values'=>$values,'additional'=>$additional,
+        'remaining'=>preg_match('~^[\s.,;:·-]*$~u',$remaining) ? '' : $remaining];
+}
+
 function workspace_fleet_trip_documents_values(array $recordIds): array {
     if (!$recordIds) return [];
     $slots=implode(',',array_fill(0,count($recordIds),'?'));
