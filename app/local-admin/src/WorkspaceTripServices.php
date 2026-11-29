@@ -321,6 +321,24 @@ function workspace_trip_storage_client_catalog(int $tableId): ?int {
     return $id!==null && workspace_can('field','B','view',$tableId) && workspace_can('catalog',(string)$id,'view',$tableId) ? $id : null;
 }
 
+function workspace_trip_storage_client_free_days(array $profile): ?int {
+    $value=filter_var($profile[WORKSPACE_CLIENT_TERMINAL_FREE_DAYS]??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    return $value===false ? null : $value;
+}
+
+function workspace_trip_services_client_amount(array $values,?array $storage,array $overrides): string {
+    if ($storage===null) return '—';
+    [$total]=workspace_trip_storage_adjusted_total($storage,$overrides,'client');
+    foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
+        $value=trim($values[$column]??'');
+        if ($value==='') continue;
+        $amount=workspace_trip_amount_minor($value);
+        if ($amount===null) return '—';
+        $total+=$amount;
+    }
+    return workspace_trip_amount_label($total);
+}
+
 function workspace_trip_services_storage_quote(array $row,array $table,array $columns,bool $archive=false): array {
     $links=vitrine_catalog_links($table);
     $catalog=workspace_trip_storage_catalog($table,$columns,$links);
@@ -340,9 +358,8 @@ function workspace_trip_services_storage_quote(array $row,array $table,array $co
             : (int)(vitrine_find_catalog_entry($clientCatalog,workspace_string($row['values']['B']??''),true)['id']??0);
         if ($client) {
             $profile=workspace_client_catalog_metadata('client_requisites_'.$client);
-            $value=filter_var($profile[WORKSPACE_CLIENT_TERMINAL_FREE_DAYS]??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
-            if ($value!==false) $clientFreeDays=$value;
-            else $clientMessage='Укажите бесплатные дни на терминале в справочнике клиентов.';
+            $clientFreeDays=workspace_trip_storage_client_free_days($profile);
+            if ($clientFreeDays===null) $clientMessage='Укажите бесплатные дни на терминале в справочнике клиентов.';
         } else {
             $clientMessage='Выберите клиента из справочника.';
         }

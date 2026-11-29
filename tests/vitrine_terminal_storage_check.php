@@ -76,6 +76,10 @@ storage_check(workspace_trip_storage_override_changes([
 ],[],$storageQuote),[],'Returning the draft to the tariff leaves storage automatic');
 storage_check(workspace_trip_storage_adjusted_total($terminal,$amended),[100000,['BC'=>'0','BE'=>'2']],
     'Grid costs use terminal amendments and never include client charges');
+storage_check(workspace_trip_services_client_amount(['BG'=>'125','CJ'=>'20,50'],$customer,$amended),
+    '1 345,50','Client total uses customer storage and the same service amounts');
+storage_check(workspace_trip_services_client_amount([],null,$amended),'—','Unavailable client amounts are shown as a dash');
+storage_check(workspace_trip_storage_client_free_days(['F'=>'0']),0,'A zero-day client allowance remains valid');
 $reset=workspace_trip_storage_override_changes(['terminal:BE'=>null],$amended,$storageQuote);
 storage_check(array_keys($reset),['client:BE'],'Restoring the terminal rate preserves the client entry');
 storage_check(workspace_trip_storage_adjusted_total($terminal,$reset),[30000,['BC'=>'0','BE'=>'1']],

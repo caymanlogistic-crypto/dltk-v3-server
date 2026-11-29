@@ -782,7 +782,7 @@
     const row=Number(rowNumber);
     const element=cache.get(row);
     if (row<=0 || !element) return;
-    const wantServices=column==='BL' || column==='AZ';
+    const wantServices=['B','BL','AZ'].includes(column);
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
     const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
     calculated.push(...element.querySelectorAll(serviceFields));
@@ -812,6 +812,11 @@
               }
               const output=cell.querySelector('[data-trip-services-value]')||cell;
               output.textContent=result.value;
+              const clientTotal=cell.querySelector('[data-trip-services-client-total]');
+              if (clientTotal) {
+                clientTotal.hidden=result.clientTotal==null;
+                clientTotal.textContent=clientTotal.hidden ? '' : ' / '+result.clientTotal;
+              }
               if (typeof result.label==='string') {
                 cell.dataset.emptyLabel=result.label;
                 if (result.value) cell.removeAttribute('aria-label');

@@ -99,6 +99,9 @@ function vitrine_rows_endpoint(): never {
                         'edited'=>$row['edits'][$field]['active']??false];
                 }
             }
+            if (isset($amounts[$rowId]['BL'])) {
+                $amounts[$rowId]['BL']['clientTotal']=$row['tripServicesClientTotal']??null;
+            }
             if ($datesManaged) {
                 foreach (array_intersect_key(WORKSPACE_TRIP_STORAGE_DATES,$row['kinds']) as $field=>$_) {
                     $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'',

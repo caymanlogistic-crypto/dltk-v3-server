@@ -171,6 +171,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     }
     $catalog=workspace_status_catalog($t);$byId=[];$byName=[];foreach($catalog['statuses'] as &$status){$status['id']=(int)$status['id'];$status['revision']=(int)$status['revision'];$byId[$status['id']]=$status;$byName[vitrine_status_key($status['name'])]=$status;}unset($status);
     [$boundChoices,$boundCatalogs,$entriesByName]=vitrine_catalog_options($t,$links);
+    $clientCatalog=$servicesAccess && $fullStorageAccess && !empty($calculated['BL']['field'])
+        && !array_diff(['BC','BE'],array_column($columns,'letter')) ? workspace_trip_storage_client_catalog($t['id']) : null;
+    $clientProfiles=$clientCatalog===null ? [] : workspace_client_requisites($clientCatalog);
     $partyColumns=array_keys(workspace_edo_party_links());
     $sharedCatalogs=$isAvtovyvoz ? array_intersect_key($boundCatalogs,
         array_fill_keys(['B','E','I','M','S','T','U','U2','AZ'],true), array_fill_keys(array_column($columns,'letter'),true)) : [];
@@ -303,7 +306,11 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
         $storage=null;
         if ($storageCatalog!==null) {
-            $storage=workspace_trip_storage_result($values,$refs[(int)$r['id']]??[],$storageCatalog,$fullStorageAccess,
+            $rowReferences=$refs[(int)$r['id']]??[];
+            $clientId=$clientCatalog===null ? 0 : vitrine_trip_people_source_id($links['B'],$rowReferences['B']??null,
+                $entriesByName['B']??[],$values['B']??'');
+            $storage=workspace_trip_storage_result($values,$rowReferences,$storageCatalog,$fullStorageAccess,
+                clientFreeDays:workspace_trip_storage_client_free_days($clientProfiles[$clientId]??[]),
                 overrides:$storageOverrides);
             $values['BF']=$storage['value'];
             $values=array_replace($values,$storage['days']??[]);
@@ -354,6 +361,10 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         if ($tripFormulas) $rows[array_key_last($rows)]['tripFormulas']=$tripFormulas;
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
         if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
+        if ($clientCatalog!==null && ($values['BL']??'')!=='') {
+            $rows[array_key_last($rows)]['tripServicesClientTotal']=workspace_trip_services_client_amount(
+                $values,$storage['clientBreakdown']??null,$storageOverrides);
+        }
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;
         $derivedLabels=[];

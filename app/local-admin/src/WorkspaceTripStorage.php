@@ -129,13 +129,13 @@ function workspace_trip_storage_result(
                 : 'Хранение рассчитывается автоматически по тарифам терминала.'];
         if ($includeBreakdown) {
             $result['breakdown']=$calculation;
-            if ($clientFreeDays!==null) {
-                try {
-                    $result['clientBreakdown']=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],
-                        $editions,$rowsAt,$mode,$clientFreeDays);
-                } catch (ApiError $error) {
-                    $result['clientMessage']=$error->publicMessage;
-                }
+        }
+        if ($clientFreeDays!==null) {
+            try {
+                $result['clientBreakdown']=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],
+                    $editions,$rowsAt,$mode,$clientFreeDays);
+            } catch (ApiError $error) {
+                $result['clientMessage']=$error->publicMessage;
             }
         }
         return $result;
@@ -144,7 +144,7 @@ function workspace_trip_storage_result(
     }
 }
 
-function workspace_trip_storage_adjusted_total(array $calculation,array $overrides): array {
+function workspace_trip_storage_adjusted_total(array $calculation,array $overrides,string $scope='terminal'): array {
     $days=$amounts=array_fill_keys(array_keys(WORKSPACE_TRIP_STORAGE_PERIODS),0);
     $columns=array_flip(WORKSPACE_TRIP_STORAGE_PERIODS);
     foreach ($calculation['segments'] as $segment) {
@@ -154,7 +154,7 @@ function workspace_trip_storage_adjusted_total(array $calculation,array $overrid
         $amounts[$column]+=$segment['amount'];
     }
     foreach (WORKSPACE_TRIP_STORAGE_PERIODS as $column=>$_) {
-        $lines=$overrides['terminal:'.$column]??null;
+        $lines=$overrides[$scope.':'.$column]??null;
         if ($lines===null) continue;
         $days[$column]=array_sum(array_column($lines,'days'));
         $amounts[$column]=array_sum(array_map(static fn(array $line): int=>$line['days']*($line['rate']??0),$lines));
