@@ -208,13 +208,27 @@
     const integerDigits = integerMask?.read(result.value);
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
       : integerDigits ? integerMask.format(integerDigits) : result.value;
-    const vehicleValue = cell.querySelector('[data-trip-vehicle-value]');
+    const tripValue = cell.querySelector('[data-trip-vehicle-value]');
     if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
-    } else (vehicleValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
-    if (vehicleValue) cell.querySelector('[data-trip-driver-button]').hidden = !displayValue.trim();
+    } else (tripValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
+    const driverCard=cell.querySelector('[data-trip-driver-button]');
+    if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
+    if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
+    if (cell.dataset.column==='S' && typeof result.expenseCarrierSelected==='boolean') {
+      const expense=cell.parentElement.querySelector('[data-expense-carrier-message]');
+      if (expense) {
+        if (result.expenseCarrierSelected) {
+          expense.removeAttribute('aria-readonly');
+          delete expense.dataset.readonlyCell;
+        } else {
+          expense.setAttribute('aria-readonly','true');
+          expense.dataset.readonlyCell=expense.dataset.expenseCarrierMessage;
+        }
+      }
+    }
     cell.dataset.original = result.original ?? '';
     cell.dataset.revision = String(result.revision);
     if (result.unloadChoices) {
@@ -286,12 +300,10 @@
     cell.classList.toggle('conflict', Boolean(result.conflict));
     window.VitrineDisplay?.paintCell(cell);
     if (['I','J'].includes(cell.dataset.column)) window.VitrineContainerRules?.paintRow(cell.parentElement);
-    if (cell.dataset.column==='P') window.VitrineRows?.updateVehicleDriver(cell.parentElement);
     if (cell.dataset.derivedSource) {
       updateDerivedLabel(cell,result.value);
       return;
     }
-    if (cell.dataset.column==='O') window.VitrineRows?.updateVehicleDriver(cell.parentElement);
   }
   function fleetBirthRevision(cell) {
     return Number(cell.parentElement.querySelector('td[data-column="J"]')?.dataset.revision || 0);
@@ -654,6 +666,10 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    if (cell.hasAttribute('data-trip-transport-editor') && window.VitrineTripTransport) {
+      window.VitrineTripTransport.open(cell,firstCharacter);
+      return;
+    }
     const terminalPriceLink=cell.querySelector('[data-terminal-price-link]');
     if (terminalPriceLink) {
       terminalPriceLink.click();
@@ -661,9 +677,9 @@
     }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
       'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
-    const services=cell.querySelector('[data-trip-services-button]');
-    if (services && firstCharacter===null) {
-      services.click();
+    const tripAction=cell.querySelector('[data-trip-services-button]');
+    if (tripAction) {
+      tripAction.click();
       return;
     }
     if (cell.hasAttribute('data-readonly-cell') && !card) {
@@ -745,13 +761,10 @@
       const options = required ? [] : [{value:'',label:'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
         if (!option || typeof option !== 'object') return {value:String(option),label:String(option)};
-        if (!fleetEditor) return option;
-        const driver = option.driver ?? '';
-        const shortName = window.VitrineRows.shortDriverName(driver);
-        return {value:option.value, label:shortName ? option.value+' '+shortName : option.value,
-          search:option.search+' '+fleetSearchKey(driver)};
+        return option;
       });
-      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && cell.textContent && !items.some(item => item.value === cell.textContent)) options.push({value:cell.textContent,label:cell.textContent + (fleetEditor ? cell.dataset.fleetDriverSuffix ?? '' : ' · вне справочника')});
+      const current=cell.textContent;
+      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
@@ -1176,7 +1189,10 @@
     if (!clearDialog || clearDialog.open || pendingCells.has(cell)) return;
     if (cell.closest('[data-draft-slot]') && !cell.textContent) return;
     clearTarget=cell;
-    clearDialog.querySelector('[data-clear-cell-label]').textContent=cell.dataset.label;
+    const label=element('strong','',cell.dataset.label);
+    const transport=isTripGrid && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
+    clearDialog.querySelector('[data-clear-cell-message]').replaceChildren('Поле ',label,
+      transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
     clearDialog.showModal();
   }
 
@@ -1247,7 +1263,7 @@
       open(cell);
       return;
     }
-    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell]')) {
+    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]')) {
       event.preventDefault();
       cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]')?.click();
       return;

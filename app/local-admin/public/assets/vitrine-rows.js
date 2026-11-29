@@ -62,31 +62,19 @@
   const cachedPages=compactWindow ? 5 : 3;
   let windowStartPage=0,windowEndPage=-1;
   let statusCatalogVersion=0;
-  const showVehicleDriver=document.body.dataset.workspaceTable==='vyvoz' && !document.body.hasAttribute('data-vitrine-catalog');
-  function shortDriverName(driver) {
-    const parts=driver.replaceAll('.',' ').trim().split(/\s+/u);
-    if (parts.length>3 || !parts.every(part=>/^\p{L}+(?:[-’']\p{L}+)*$/u.test(part))) return '';
-    const [surname,...names]=parts;
-    const initials=names.map(name=>Array.from(name)[0].toUpperCase()).join('.');
-    return initials ? surname+' '+initials : surname;
-  }
   function updateVehicleDriver(row) {
-    if (!showVehicleDriver) return;
-    const vehicle=row.querySelector('td[data-column="O"]:not([data-catalog-id="0"])');
+    const vehicle=row.querySelector('[data-trip-vehicle-driver]');
     if (!vehicle) return;
-    const value=vehicle.querySelector('[data-trip-vehicle-value]');
-    const driver=row.querySelector('td[data-column="P"]')?.textContent.trim() ?? '';
-    const shortName=shortDriverName(driver);
-    if (!vehicle.textContent.trim() || !shortName) {
-      delete vehicle.dataset.fleetDriverSuffix;
-      if (value) delete value.dataset.fleetDriverSuffix;
-      vehicle.removeAttribute('aria-label');
-      return;
+    const text=vehicle.textContent;
+    const driver=window.VitrinePersonNames.driverShortName(row.querySelector('td[data-column="P"]')?.textContent ?? '');
+    const cell=vehicle.closest('td');
+    if (text && driver) {
+      vehicle.dataset.tripDriverSuffix=' '+driver;
+      cell.setAttribute('aria-label',text+' '+driver);
+    } else {
+      delete vehicle.dataset.tripDriverSuffix;
+      cell.removeAttribute('aria-label');
     }
-    const suffix=' '+shortName;
-    vehicle.dataset.fleetDriverSuffix=suffix;
-    if (value) value.dataset.fleetDriverSuffix=suffix;
-    vehicle.setAttribute('aria-label',vehicle.textContent+suffix);
   }
   const initial=Array.from(body.querySelectorAll('[data-vitrine-row]'));
   for (const row of initial) {
@@ -246,7 +234,8 @@
     const selectedIds=[...ids], search=appliedSearch, values=new Map(), missing=[];
     function capture(row){
       const cells=new Map(Array.from(row.querySelectorAll('td[data-column]'),cell=>[
-        cell.dataset.column,(cell.dataset.tripPersonName ?? cell.textContent)+(cell.dataset.fleetDriverSuffix ?? ''),
+        cell.dataset.column,cell.dataset.tripPersonName ??
+          cell.querySelector('[data-trip-vehicle-value]')?.textContent ?? cell.textContent,
       ]));
       values.set(Number(row.dataset.rowNumber),[row.querySelector('th')?.firstChild?.textContent ?? '',...columns.map(column=>cells.get(column) ?? '')]);
     }
@@ -856,6 +845,7 @@
     refreshTripStorageTariffs,
     refreshFleetDocuments,
     applyFleetDocuments,
+    updateVehicleDriver,
     exportRows,
     rangeRows,
     cachedRangeRows,
@@ -896,8 +886,6 @@
       for(const item of catalogPatches.values())applyCatalogPatch(row,item);
     },
     activate:(cell,action)=>activate(cell,action).catch(report),
-    updateVehicleDriver,
-    shortDriverName,
     resolveCell:cell=>cache.get(Number(cell.dataset.row))?.querySelector('td[data-column="'+cell.dataset.column+'"]')||cell,
     move(cell,dr,dc,wrap){const columns=visibleColumns();let r=(navigation?.r??rowIndex(cell))+dr,c=(navigation?.c??columns.indexOf(cell.dataset.column))+dc;if(wrap&&c<0){r--;c=columns.length-1;}if(wrap&&c>=columns.length){r++;c=0;}return go(cell,r,c);},
     edge(cell,end,full){const columns=visibleColumns();return go(cell,full?(end?dataRowCount()+drafts.length-1:0):rowIndex(cell),end?columns.length-1:0);},

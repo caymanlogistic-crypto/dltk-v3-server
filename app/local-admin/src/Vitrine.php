@@ -37,6 +37,14 @@ function vitrine_apply_trip_view(array $data): array {
 function vitrine_rows_endpoint(): never {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Доступен только просмотр.',405);
     if (isset($_GET['quickOptions'])) vitrine_quick_catalog_options();
+    if (isset($_GET['tripTransportRow'])) {
+        $row=filter_var($_GET['tripTransportRow'],FILTER_VALIDATE_INT);
+        if ($row===false || ($_GET['archive']??'')==='1' || vitrine_directory_requested()!==null) {
+            throw new ApiError('invalid_rows','Выберите один активный рейс.');
+        }
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_transport_read($row));
+    }
     $value = $_GET['ids'] ?? '';
     if (!is_string($value) || !preg_match('/^\d+(?:,\d+){0,99}$/D',$value)) throw new ApiError('invalid_rows','Запрашивайте от 1 до 100 строк.');
     $ids = array_map('intval',explode(',',$value));
@@ -74,7 +82,7 @@ function vitrine_rows_endpoint(): never {
     if (($_GET['fleetDocuments']??'')==='1') {
         if ($directory!==null || count($ids)!==1) throw new ApiError('invalid_rows','Выберите один рейс.');
         $table=workspace_table();
-        if (!isset(vitrine_catalog_links($table)['O']['documentsTarget']) || !workspace_fleet_trip_documents_can_view($table['id'])) {
+        if (!isset(vitrine_catalog_links($table)['P']['documentsTarget']) || !workspace_fleet_trip_documents_can_view($table['id'])) {
             throw new ApiError('forbidden','Нет доступа к ПД рейса.',403);
         }
         header('Cache-Control: no-store');
@@ -281,6 +289,9 @@ function vitrine_paste_check(): never {
     $data=vitrine_data(vitrine_edit_row_ids($body)); $target=null;
     foreach ($data['rows'] as $row) if ($row['rowIndex']===$body['row']) $target=$row;
     if (!$target || !isset($target['kinds'][$body['column']])) throw new ApiError('clipboard_target_missing','Ячейка не найдена.',404);
+    if ($body['column']==='Y' && $body['value']!=='' && ($target['expenseCarrierSelected']??true)===false) {
+        throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
+    }
     vitrine_validate_paste($body,$data,$target);
     json_response(['accepted'=>true]);
 }
@@ -310,6 +321,11 @@ function vitrine_save_cell(): never {
     $body = json_decode((string)$raw, true);
     if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
+    if (($body['action']??null)==='previewTripTransport') {
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_transport_preview($body));
+    }
+    if (($body['action']??null)==='saveTripTransport') json_response(workspace_trip_transport_save($body));
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
     json_response(vitrine_table_cell($body));
