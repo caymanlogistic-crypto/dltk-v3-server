@@ -7,7 +7,8 @@
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
   const dayDraftTemplate=tripDraftBody?.hasAttribute('data-trip-day-drafts') ? drafts[0].cloneNode(true) : null;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,Boolean(dayDraftTemplate));
-  let manifestToday=document.getElementById('vitrine-trip-date-groups')?.dataset.today;
+  const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
+  let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
       const today=dateLayout.refreshToday(body);
@@ -58,6 +59,7 @@
   const refillMargin=compactWindow ? 3 : 5;
   const cachedPages=compactWindow ? 5 : 3;
   let windowStartPage=0,windowEndPage=-1;
+  let statusCatalogVersion=0;
   const showVehicleDriver=document.body.dataset.workspaceTable==='vyvoz' && !document.body.hasAttribute('data-vitrine-catalog');
   function shortDriverName(driver) {
     const parts=driver.replaceAll('.',' ').trim().split(/\s+/u);
@@ -107,7 +109,11 @@
       if (loaded.size<=limit) break;
       if (number<windowStartPage || number>windowEndPage) loaded.delete(number);
     }
-    for(const [id,row] of cache)if(!row.isConnected&&!loaded.has(Math.floor(positions.get(String(id))/pageSize)))cache.delete(id);
+    for(const [id,row] of cache) {
+      const number=Math.floor(positions.get(String(id))/pageSize);
+      const needed=tripDateMeta && (pending.has(number) || (number>=windowStartPage && number<=windowEndPage));
+      if(!row.isConnected && !loaded.has(number) && !needed)cache.delete(id);
+    }
     for(const [key,row] of dayDraftRows) if(!row.isConnected) dayDraftRows.delete(key);
   }
   function buildDayDraft(key,slot) {
@@ -253,14 +259,20 @@
   async function page(number){
     if(loaded.has(number)){loaded.delete(number);loaded.set(number,true);return;}
     if(pending.has(number))return pending.get(number);
+    const wanted=ids.slice(number*pageSize,(number+1)*pageSize);
+    const requested=tripDateMeta ? wanted.filter(id=>!cache.has(id)) : wanted;
+    if(!requested.length){
+      if(wanted.length)loaded.set(number,true);
+      return;
+    }
     const task=(async()=>{
       const version=manifestVersion;
-      const wanted=ids.slice(number*pageSize,(number+1)*pageSize);
-      if(!wanted.length)return;
-      const result=await fetchRows(wanted,appliedSearch);
+      const statusVersion=statusCatalogVersion;
+      const result=await fetchRows(requested,appliedSearch);
       if(version!==manifestVersion){queue();return;}
+      if(statusVersion!==statusCatalogVersion)return page(number);
       const received=new Set(result.rowIds);
-      const missing=new Set(wanted.filter(id=>!received.has(id)));
+      const missing=new Set(requested.filter(id=>!received.has(id)));
       if(missing.size){
         const remaining=ids.filter(id=>!missing.has(id));
         dateLayout?.remove(ids,remaining);
@@ -364,16 +376,18 @@
     windowStartPage=Math.floor(start/pageSize);
     windowEndPage=Math.floor((end-1)/pageSize);
     table.setAttribute('aria-busy','true');
+    const statusVersion=statusCatalogVersion;
     try{
       const needed=[];for(let p=windowStartPage;p<=windowEndPage;p++)needed.push(page(p));
       await Promise.all(needed);if(ticket!==generation||window.VitrineGrid?.editing())return;
-      const rows=ids.slice(start,end).map(id=>cache.get(id));
-      if(rows.some(row=>!row))throw new Error('Не удалось загрузить все строки окна. Повторите прокрутку.');
       if (removedRows.size) {
         await animateRemovedRows();
         if (ticket!==generation || window.VitrineGrid?.editing()) return;
         clearRemovedRows();
       }
+      if(statusVersion!==statusCatalogVersion)return render();
+      const rows=ids.slice(start,end).map(id=>cache.get(id));
+      if(rows.some(row=>!row))throw new Error('Не удалось загрузить все строки окна. Повторите прокрутку.');
       const mountStarted=performance.now();
       rows.forEach((row,index)=>row.setAttribute('aria-rowindex',String((dateLayout?.rowIndex(row.dataset.rowNumber)??start+index)+2)));
       stamp(top,startPadding+windowOffset(start));stampEnd(end);
@@ -427,7 +441,14 @@
   };
   new ResizeObserver(resize).observe(scroll);
   window.addEventListener('vitrine-editor-closed',queue);
-  window.addEventListener('vitrine-statuses-updated',()=>loaded.clear());
+  window.addEventListener('vitrine-statuses-updated',()=>{
+    loaded.clear();
+    if(!tripDateMeta)return;
+    // The editor updates mounted cells. Discard detached rows and prefetches with old statuses.
+    for(const [id,row] of cache)if(!row.isConnected)cache.delete(id);
+    pending.clear();
+    statusCatalogVersion++;
+  });
   window.addEventListener('vitrine-cell-selected',()=>{navigation=null;});
   window.addEventListener('vitrine-columns-updated',()=>{for(const spacer of [top,bottom,tail])spacer.firstElementChild.colSpan=visibleColumns().length+1;first=-1;queue();});
   const rangeRows=()=>[...(dateLayout?.rowKeys??ids.map(String)),...drafts.map(row=>row.dataset.rowNumber)];
@@ -653,7 +674,7 @@
         const target=candidate && (!candidate.dateChange || dateMoves?.has(candidate.row)) ? candidate : null;
         manifestVersion++;generation++;navigationGeneration++;navigation=null;pending.clear();loaded.clear();first=last=-1;
         const allowed=new Set(ids);
-        for(const id of cache.keys())if(searchChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
+        for(const id of cache.keys())if(searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
         if(searchChanged){
           appliedSearch=query;
           const url=new URL(location.href);
