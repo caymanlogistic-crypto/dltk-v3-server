@@ -13,6 +13,7 @@
           <div class="vitrine-editor-field-group" data-transport-trailer></div>
         </div>
         <p data-transport-fleet-status role="status" hidden></p>
+        <div class="vitrine-editor-field-group" data-transport-driver hidden></div>
       </div>
     </div>
     <footer class="modal-foot">

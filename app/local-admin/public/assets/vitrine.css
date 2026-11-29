@@ -3510,11 +3510,13 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-catalog-dialog.vitrine-trip-transport-dialog { width:min(620px,calc(100vw - 24px)); }
 .vitrine .vitrine-trip-transport-dialog .modal-head { flex-wrap:wrap; justify-content:flex-start; }
 .vitrine .vitrine-trip-transport-dialog .modal-body { overflow:visible; }
+.vitrine-trip-transport-dialog [hidden] { display:none; }
 .vitrine-trip-transport-dialog [data-transport-fields]:not([hidden]) { display:grid; gap:12px; }
 .vitrine-transport-pair {
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding-block-start:10px; border-top:1px solid var(--line-hair);
 }
 .vitrine .vitrine-transport-pair .vitrine-editor-field-group + .vitrine-editor-field-group { margin-top:0; }
+.vitrine-trip-transport-dialog [data-transport-driver]:not([hidden]) { padding-block-start:10px; border-top:1px solid var(--line-hair); }
 .vitrine-trip-transport-dialog .modal-foot { flex-wrap:wrap; }
 .vitrine-transport-summary:not([hidden]) { margin-inline-end:auto; display:grid; gap:2px; overflow-wrap:anywhere; }
 .vitrine-transport-actions { display:flex; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
@@ -3594,6 +3596,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-select .cs-option.is-selected { background:var(--accent-bg); }
 .vitrine .vitrine-select-chip { flex:0 0 16px; width:16px; height:16px; background:var(--surface-strong); border:1px solid var(--line); border-radius:2px; }
 .vitrine .vitrine-select .vitrine-select-up { top:auto; bottom:calc(100% + 3px); }
+.vitrine .vitrine-select-floating .cs-dropdown {
+  position:fixed; inset:auto; top:var(--vitrine-select-y); left:var(--vitrine-select-x); width:var(--vitrine-select-width);
+}
+.vitrine .vitrine-select-floating .vitrine-select-up { transform:translateY(-100%); }
+.vitrine .vitrine-select-floating .cs-options { max-height:var(--vitrine-select-list-height); }
 
 .vitrine .vitrine-select-field[aria-autocomplete="list"] { cursor:text; }
 .vitrine .vitrine-select-empty { padding:8px 10px; color:var(--text-muted); font-size:12px; }

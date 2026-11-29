@@ -654,6 +654,10 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    if (cell.hasAttribute('data-trip-transport-editor') && window.VitrineTripTransport) {
+      window.VitrineTripTransport.open(cell,firstCharacter);
+      return;
+    }
     const terminalPriceLink=cell.querySelector('[data-terminal-price-link]');
     if (terminalPriceLink) {
       terminalPriceLink.click();

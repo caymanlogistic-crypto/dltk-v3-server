@@ -114,6 +114,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $documentsColumn=$links['P']['documentsTarget']??null;
     $canViewDocuments=$documentsColumn!==null && workspace_fleet_trip_documents_can_view($t['id']);
     $canEditTransport=!$archive && workspace_trip_transport_can_edit($t,$links);
+    $canChooseDriver=$canEditTransport && workspace_trip_transport_can_choose_driver($t,$links);
     foreach($columns as &$column){
         if ($servicesEnabled && in_array($column['letter'],WORKSPACE_TRIP_SERVICE_FIELDS,true)) {
             $column['tripServiceResult']=true;
@@ -126,6 +127,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
         if ($servicesAccess && $column['letter']==='BL') $column['tripServicesCard']=true;
         if ($canEditTransport && $column['letter']==='O') $column['tripTransportCard']=true;
+        if (($canEditTransport && in_array($column['letter'],['O','S'],true)) || ($canChooseDriver && $column['letter']==='P')) {
+            $column['tripTransportEditor']=true;
+        }
         if (isset($links['P']) && $column['letter']==='P') $column['tripDriverCard']=true;
         if ($column['letter']===$documentsColumn) {
             $column['export']=false;

@@ -10,6 +10,7 @@
   const fields=dialog.querySelector('[data-transport-fields]');
   const summary=dialog.querySelector('[data-transport-summary]');
   const selection=dialog.querySelector('[data-transport-selection]');
+  const driverGroup=dialog.querySelector('[data-transport-driver]');
   const container=dialog.querySelector('[data-transport-container]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const text=(label,value='')=>({value,label});
@@ -27,7 +28,7 @@
   function picker(key,label,options,initial,vehicle=false) {
     const wrap=dialog.querySelector('[data-transport-'+key+']');
     const title=document.createElement('label');
-    const control=window.VitrineSelect.create(options,initial,{searchable:true,showLabels:true,
+    const control=window.VitrineSelect.create(options,initial,{searchable:true,showLabels:true,floating:true,
       ...(vehicle ? {searchKey:window.VitrineSelect.vehicleSearchKey} : {})});
     title.className='field-label';
     title.textContent=label;
@@ -36,15 +37,26 @@
     return control;
   }
   function update(state) {
-    const current=state.carrier.resolveValue();
-    const tractor=state.fleet.tractors.find(option=>option.value===state.tractor.resolveValue());
+    const carrierKey=state.carrier.resolveValue();
+    const tractorKey=state.tractor.resolveValue();
     const trailerKey=state.trailer.resolveValue();
+    const driverKey=state.driver ? state.driver.resolveValue() : '';
+    const tractor=state.fleet.tractors.find(option=>option.value===tractorKey);
     const trailer=state.fleet.trailers.find(option=>option.value===trailerKey);
-    selection.textContent=tractor ? [tractor.plate,trailer?.plate].filter(Boolean).join(' / ') : '—';
-    state.ready=Boolean(current && current===state.carrierId && tractor && (trailerKey==='' || trailer));
+    const transport=[carrierKey,tractorKey,trailerKey];
+    state.transportChanged=Boolean(state.initial && transport.some((value,index)=>value!==state.initial.transport[index]));
+    state.driverChanged=Boolean(state.initial && driverKey!==state.initial.driver);
+    selection.textContent=state.transportChanged
+      ? (tractor ? [tractor.plate,trailer?.plate].filter(Boolean).join(' / ') : '—')
+      : state.data.vehicle || '—';
+    const validTransport=carrierKey!==null && carrierKey===state.carrierId && (tractorKey==='' || Boolean(tractor))
+      && (trailerKey==='' || Boolean(tractor && trailer)) && (!state.transportChanged || carrierKey!=='legacy');
+    const validDriver=driverKey!==null && (!state.driverChanged || driverKey!=='legacy');
+    state.ready=(state.transportChanged || state.driverChanged) && validTransport && validDriver;
     save.disabled=state.saving || !state.ready;
     state.tractor.field.disabled=state.saving || !state.fleet.tractors.length;
     state.trailer.field.disabled=state.saving || !state.fleet.trailers.length;
+    if (state.driver) state.driver.field.disabled=state.saving;
   }
   function showFleet(state,tractor='',trailer='',initial=false) {
     const carrier=state.carrier.resolveValue();
@@ -53,7 +65,7 @@
     state.fleet=fleet;
     state.tractor.field.value=state.trailer.field.value='';
     state.tractor.replaceOptions([text('Выберите тягач'),...fleet.tractors],tractor);
-    state.trailer.replaceOptions([text('Без полуприцепа'),...fleet.trailers],trailer);
+    state.trailer.replaceOptions([text('Без полуприцепа'),...fleet.trailers],state.tractor.resolveValue() ? trailer : '');
     const legacy=initial && state.data.vehicle
       && (state.tractor.resolveValue()!==tractor || state.trailer.resolveValue()!==trailer);
     const warnings=[];
@@ -64,10 +76,8 @@
     update(state);
   }
 
-  document.addEventListener('click',async event=>{
-    const button=event.target.closest('[data-trip-transport-button]');
-    if (!button || dialog.open || window.VitrineGrid.editing()) return;
-    const origin=button.closest('td');
+  async function open(origin,firstCharacter=null) {
+    if (!origin || dialog.open || window.VitrineGrid.editing()) return;
     const state={origin,request:new AbortController(),saving:false};
     const signal=state.request.signal;
     const number=Number(origin.dataset.row);
@@ -82,18 +92,31 @@
       const url=window.VitrineGridScope.url('/api/vitrine/rows',{tripTransportRow:number});
       const data=await readResult(await fetch(url,{signal,cache:'no-store'}));
       if (signal.aborted) return;
-      const carriers=[text('Выберите перевозчика'),...data.carriers];
+      const carriers=[text('Без перевозчика'),...data.carriers];
       const initial=data.carrierId || (data.carrierLabel ? 'legacy' : '');
       if (initial==='legacy') carriers.splice(1,0,text(data.carrierLabel,'legacy'));
       state.data=data;
       state.carrier=picker('carrier','Перевозчик',carriers,initial);
       state.tractor=picker('tractor','Тягач',[], '',true);
       state.trailer=picker('trailer','Полуприцеп',[], '',true);
+      driverGroup.hidden=!data.drivers;
+      if (data.drivers) {
+        const drivers=[text('Без водителя'),...data.drivers];
+        const driverId=data.driverId || (data.driverLabel ? 'legacy' : '');
+        if (driverId==='legacy') drivers.splice(1,0,text(data.driverLabel,'legacy'));
+        state.driver=picker('driver','Водитель',drivers,driverId);
+      }
       state.carrier.field.addEventListener('change',()=>{
-        if (state.carrier.resolveValue()!==state.carrierId) showFleet(state);
-        else update(state);
+        const next=state.carrier.resolveValue();
+        if (next===null || next===state.carrierId) return;
+        const sameAsOriginal=next===initial;
+        showFleet(state,sameAsOriginal ? data.tractor : state.tractor.resolveValue(),
+          sameAsOriginal ? data.trailer : state.trailer.resolveValue(),sameAsOriginal);
       });
-      for (const control of [state.carrier,state.tractor,state.trailer]) {
+      state.tractor.field.addEventListener('change',()=>{
+        if (state.tractor.resolveValue()==='') state.trailer.field.value='';
+      });
+      for (const control of [state.carrier,state.tractor,state.trailer,state.driver].filter(Boolean)) {
         control.field.addEventListener('input',()=>update(state));
         control.field.addEventListener('change',()=>update(state));
       }
@@ -102,13 +125,27 @@
       fields.hidden=summary.hidden=false;
       status.hidden=true;
       showFleet(state,data.tractor,data.trailer,true);
-      state.carrier.field.focus();
+      state.initial={transport:[initial,state.tractor.resolveValue(),state.trailer.resolveValue()],
+        driver:state.driver?.resolveValue() ?? ''};
+      update(state);
+      const first=(origin.dataset.column==='P' ? state.driver : null) ?? state.carrier;
+      first.field.focus();
+      if (firstCharacter!==null) {
+        first.field.value=firstCharacter;
+        first.field.dispatchEvent(new Event('input',{bubbles:true}));
+      }
     } catch (error) {
       if (signal.aborted) return;
       status.textContent='Не удалось загрузить транспорт рейса.';
       notify(error.message);
     }
+  }
+
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-trip-transport-button]');
+    if (button) open(button.closest('td'));
   });
+  window.VitrineTripTransport=Object.freeze({open});
 
   form.addEventListener('submit',async event=>{
     event.preventDefault();
@@ -116,9 +153,11 @@
     if (!state?.ready || state.saving) return;
     const origin=state.origin;
     const draft=origin.closest('[data-trip-draft]');
-    const {baseHash,vehicleRevision,carrierRevision}=state.data;
-    const payload={action:'saveTripTransport',row:Number(origin.dataset.row),baseHash,vehicleRevision,carrierRevision,
-      carrierId:Number(state.carrier.resolveValue()),tractor:state.tractor.resolveValue(),trailer:state.trailer.resolveValue(),
+    const {baseHash,vehicleRevision,carrierRevision,driverRevision}=state.data;
+    const payload={action:'saveTripTransport',row:Number(origin.dataset.row),baseHash,transportChanged:state.transportChanged,
+      ...(state.transportChanged ? {vehicleRevision,carrierRevision,carrierId:Number(state.carrier.resolveValue()),
+        tractor:state.tractor.resolveValue(),trailer:state.trailer.resolveValue()} : {}),
+      ...(state.driverChanged ? {driverRevision,driverId:Number(state.driver.resolveValue())} : {}),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {})};
     const signature=JSON.stringify(payload);
     if (state.signature!==signature) {
@@ -134,13 +173,18 @@
       const write=fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
         body:JSON.stringify({...payload,requestId:state.requestId})}).then(readResult);
-      window.VitrineRows.trackRowWrite(state.requestId+'.o',write.then(value=>Boolean(value.createdRow),()=>false));
-      window.VitrineRows.trackRowWrite(state.requestId+'.s',write.then(value=>Boolean(value.carrierChanged),()=>false));
+      const rowChange=write.then(value=>Boolean(value.createdRow || value.carrierChanged),()=>false);
+      for (const field of ['o','s','p']) window.VitrineRows.trackRowWrite(state.requestId+'.'+field,rowChange);
       result=await write;
-      if (!result.createdRow) window.VitrineGrid.applyRangeSave(window.VitrineRows.resolveCell(origin) || origin,result);
+      if (!result.createdRow) {
+        for (const patch of result.patches) window.VitrineRows.patch(patch);
+        if (typeof result.fleetDocumentValue==='string') {
+          window.VitrineRows.applyFleetDocuments(origin.dataset.row,result.fleetDocumentValue,payload.driverId===0);
+        }
+      }
       dialog.close();
       if (result.createdRow) {
-        await window.VitrineRows.refreshManifest({focus:{row:result.createdRow,column:'O',origin},filledDrafts:[origin.dataset.row]});
+        await window.VitrineRows.refreshManifest({focus:{row:result.createdRow,column:origin.dataset.column,origin},filledDrafts:[origin.dataset.row]});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       notify(result ? 'Рейс сохранён. Обновите таблицу.' : error.message);
