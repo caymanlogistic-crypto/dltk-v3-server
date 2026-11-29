@@ -7,10 +7,15 @@
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
   const dayDraftTemplate=tripDraftBody?.hasAttribute('data-trip-day-drafts') ? drafts[0].cloneNode(true) : null;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,Boolean(dayDraftTemplate));
+  let manifestToday=document.getElementById('vitrine-trip-date-groups')?.dataset.today;
   if (dateLayout) {
-    setInterval(()=>dateLayout.refreshToday(body),60000);
+    const checkTripDay=()=>{
+      const today=dateLayout.refreshToday(body);
+      if (manifestToday && today!==manifestToday) refreshManifest().catch(report);
+    };
+    setInterval(checkTripDay,60000);
     document.addEventListener('visibilitychange',()=>{
-      if (!document.hidden) dateLayout.refreshToday(body);
+      if (!document.hidden) checkTripDay();
     });
   }
   const dayDraftRows=new Map();
@@ -615,6 +620,7 @@
         if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
         const next=[...new Set(result.rowIds)];
         const nextDateGroups=result.tripDateGroups??[];
+        manifestToday=result.tripDateToday;
         const searchChanged=query!==appliedSearch;
         const tripFilter=tripFilterKey(new URL(urlRequested,location.href).searchParams);
         const filterChanged=tripFilter!==appliedTripFilter;

@@ -208,9 +208,8 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     $ids=workspace_manifest($table,$archive);
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids];
     $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
-    if (!$groupTripsByDate) return ['rowIds'=>$ids,'tripDateGroups'=>[]];
     require_once __DIR__.'/WorkspaceTripDates.php';
-    return workspace_trip_manifest_order($table,$ids);
+    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate);
 }
 
 function workspace_create_record(array $table,?string $tripDate=null): int {
