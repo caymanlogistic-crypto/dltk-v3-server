@@ -22,6 +22,10 @@ function workspace_catalog_kind_retired(string $kind): bool {
     return workspace_fleet_retired_kind($kind) || ($kind==='managers' && workspace_manager_directory_retired());
 }
 
+function workspace_catalog_kind_hidden_in_vitrine(string $kind): bool {
+    return in_array($kind,['terminals-detailed','application-contacts','application-checks','etrn-carriers'],true);
+}
+
 function workspace_catalogs(): array {
     $out=[];foreach(wquery('SELECT * FROM catalogs ORDER BY id')->fetchAll() as $c){if(workspace_catalog_kind_retired($c['kind'])||!workspace_can('catalog',(string)$c['id'],'view'))continue;$c['id']=(int)$c['id'];$c['tableIds']=array_map('intval',wquery('SELECT DISTINCT table_id FROM catalog_bindings WHERE catalog_id=?',[$c['id']])->fetchAll(PDO::FETCH_COLUMN));$out[]=$c;}return $out;
 }

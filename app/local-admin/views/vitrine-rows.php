@@ -41,7 +41,7 @@
               $catalogReadOnly = !empty($row['archived']) || (isset($catalogGrid) && ($catalogGrid['archive'] || !$catalogGrid['canEdit']));
               $value = $row['values'][$letter] ?? '';
               $derivedSource = $row['derivedSources'][$letter] ?? $column['derivedSource'] ?? null;
-              $emptyLabel = $column['derivedEmptyLabel'] ?? '';
+              $emptyLabel = $row['derivedLabels'][$letter] ?? $column['derivedEmptyLabel'] ?? '';
               if (is_bool($value)) $value = $value ? 'TRUE' : 'FALSE';
               $tripPersonName = $compactTripRows && in_array($letter,['AL','AM'],true);
               $displayValue = $tripPersonName ? workspace_account_short_names((string)$value) : $value;

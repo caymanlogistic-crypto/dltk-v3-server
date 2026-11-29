@@ -97,6 +97,26 @@ function workspace_table_display_title(string $slug,string $title): string {
     return $slug==='vyvoz' ? 'Автовывоз' : $title;
 }
 
+function workspace_trip_expenses_columns(array $columns): array {
+    $order=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF','BG','BH','BI','BJ',
+        'BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+    $byLetter=array_column($columns,null,'letter');
+    $selected=[];
+    foreach ($order as $letter) {
+        if (isset($byLetter[$letter])) $selected[]=$byLetter[$letter];
+    }
+    return $selected;
+}
+
+function workspace_trip_view_grid(array $grid): array {
+    if ($grid['slug']==='vyvoz' && ($_GET['tripView']??null)==='terminal-expenses') {
+        $grid['tripView']='terminal-expenses';
+        $grid['directoryKey']='vyvoz-terminal-expenses';
+        $grid['columns']=workspace_trip_expenses_columns($grid['columns']);
+    }
+    return $grid;
+}
+
 function workspace_table(?string $slug=null): array {
     $slug=$slug??(is_string($_GET['table']??null)?$_GET['table']:'vyvoz');
     $t=wquery('SELECT * FROM table_definitions WHERE slug=?',[$slug])->fetch();if(!$t)throw new ApiError('table_not_found','Таблица не найдена.',404);
@@ -104,9 +124,10 @@ function workspace_table(?string $slug=null): array {
     $t['title']=workspace_table_display_title($t['slug'],$t['title']);
     if ($t['slug']==='vyvoz') {
         $t['defaultHiddenColumns']=['AN'];
-        $cargoLabels=['J'=>'Вес (брутто)','AI'=>'Вес груза (нетто)','AK'=>'Характеристики'];
+        $labels=['J'=>'Вес (брутто)','AI'=>'Вес груза (нетто)','AK'=>'Характеристики',
+            'BF'=>'Хранен','BM'=>'В','BP'=>'Т','BV'=>'Итого'];
         foreach ($t['columns'] as &$column) {
-            $column['label']=$cargoLabels[$column['letter']]??$column['label'];
+            $column['label']=$labels[$column['letter']]??$column['label'];
         }
         unset($column);
     }
@@ -166,9 +187,11 @@ function workspace_manifest(array $t, bool $archive=false): array {
     $ids=array_map('intval',wquery($sql,$args)->fetchAll(PDO::FETCH_COLUMN));
     return !$archive && $t['slug']==='vyvoz' ? array_reverse($ids) : $ids;
 }
-function workspace_manifest_payload(array $table,bool $archive): array {
+function workspace_manifest_payload(array $table,bool $archive,?bool $groupTripsByDate=null): array {
     $ids=workspace_manifest($table,$archive);
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids];
+    $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
+    if (!$groupTripsByDate) return ['rowIds'=>$ids,'tripDateGroups'=>[]];
     require_once __DIR__.'/WorkspaceTripDates.php';
     return workspace_trip_manifest_order($table,$ids);
 }
@@ -231,7 +254,7 @@ function workspace_api(string $path): never {
     }
     if($path==='/api/workspace/preferences'){
         $directory=vitrine_directory_requested();
-        $model=$directory ? workspace_directory_grid_model($directory) : workspace_table();
+        $model=$directory ? workspace_directory_grid_model($directory) : workspace_trip_view_grid(workspace_table());
         $body=$method==='POST'?wbody():null;
         if (($model['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             require_once __DIR__.'/WorkspaceTerminalTariffs.php';

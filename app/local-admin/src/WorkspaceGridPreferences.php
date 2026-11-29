@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function workspace_merge_preferences(array $current, array $changes): array {
-    $keys = ['order', 'hidden', 'pinned', 'widths', 'preset', 'lines', 'layoutWidth'];
+    $keys = ['order', 'hidden', 'pinned', 'widths', 'preset', 'lines', 'layoutWidth', 'groupTripsByDate'];
     if (array_diff(array_keys($changes), $keys)) throw new ApiError('invalid_preferences', 'Неизвестный параметр отображения.');
     foreach ($changes as $key => $value) {
         if ($key !== 'widths') {
@@ -58,7 +58,8 @@ function workspace_read_width_defaults(array $grid): array {
 
 function workspace_layout_baseline(array $grid): array {
     return ['order'=>array_column($grid['columns'],'letter'), 'hidden'=>[], 'pinned'=>[],
-        'widths'=>[], 'lines'=>'base', 'layoutWidth'=>$grid['defaultGridWidth']??'full'];
+        'widths'=>[], 'lines'=>'base', 'layoutWidth'=>$grid['defaultGridWidth']??'full']
+        + ($grid['slug']==='vyvoz' ? ['groupTripsByDate'=>true] : []);
 }
 
 function workspace_layout_overrides(array $grid, array $preferences): array {
@@ -204,10 +205,14 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         $prior=$editsDefaults ? $defaults['settings'] : workspace_layout_overrides($grid,$previous);
         $submitted=$patch ?? ($body['settings']??null);
         if (!is_array($submitted)) throw new ApiError('invalid_preferences','Некорректные настройки отображения.');
+        if (array_key_exists('groupTripsByDate',$submitted) &&
+            ($grid['slug']!=='vyvoz' || !is_bool($submitted['groupTripsByDate']))) {
+            throw new ApiError('invalid_preferences','Некорректное значение группировки рейсов.');
+        }
         if ($staleOrder) unset($submitted['order']);
         $settings=workspace_merge_preferences($patch!==null ? $prior : [],$submitted);
         if ($patch===null) {
-            foreach (['order','pinned',...($editsDefaults && isset($grid['defaultHiddenColumns']) ? ['hidden'] : [])] as $key) {
+            foreach (['order','pinned','groupTripsByDate',...($editsDefaults && isset($grid['defaultHiddenColumns']) ? ['hidden'] : [])] as $key) {
                 if (!array_key_exists($key,$settings) && array_key_exists($key,$prior)) $settings[$key]=$prior[$key];
             }
         }

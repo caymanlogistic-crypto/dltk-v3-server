@@ -140,6 +140,20 @@ function workspace_terminal_tariff_previous_rows(array $group, array $rows): arr
         $unit=!$fromMatrix && $row['unit']==='сутки' && $row['kind']==='rate' ? '₽/сутки' : $row['unit'];
         $fields=['section'=>$group['sheet'],'service'=>$row['service'],'condition'=>$condition,'unit'=>$unit,'mode'=>$mode];
         if ($fromMatrix) $fields['sourceSection']=$row['sourceSection'];
+        if (is_array($row['storage']??null)) $fields['storage']=$row['storage'];
+        if (!$fromMatrix && $group['sheet']==='Терминалы') {
+            $stage=match ($row['stage']) {
+                'До окончания ТО'=>'before_clearance',
+                'После окончания ТО'=>'after_clearance',
+                default=>null,
+            };
+            if ($stage!==null && $row['kind']==='norm') {
+                $fields['storage']=['stage'=>$stage,'kind'=>'free_days'];
+            }
+            if ($stage!==null && $row['kind']==='rate' && isset($row['dayFrom'])) {
+                $fields['storage']=['stage'=>$stage,'kind'=>'daily_rate','dayFrom'=>$row['dayFrom'],'dayTo'=>$row['dayTo']??null];
+            }
+        }
         $key=wjson($fields);
         $indexed[$key]??=$fields+['rates'=>array_fill_keys($sizes,null),'rawRates'=>[],'notes'=>[],
             'matrixSection'=>workspace_terminal_tariff_legacy_section($row),'matrixCondition'=>$condition];
@@ -235,12 +249,17 @@ function workspace_terminal_tariff_edition_dates(array $offers,array $revisions,
     return array_keys($dates);
 }
 
-function workspace_terminal_tariff_data(int $catalogId,string $date,?string $editionScope=null): array {
+function workspace_terminal_tariff_source(int $catalogId): array {
     $catalog=workspace_terminal_tariff_catalog($catalogId);
-    $legacy=$sourceOrder=[];
     $offers=array_filter(workspace_terminal_tariff_meta('terminal_tariff_offer_'),
         static fn(array $offer): bool => ($offer['version']??null)===1 && (int)$offer['catalogId']===$catalogId);
     $savedRevisions=workspace_terminal_tariff_meta('terminal_tariff_revision_'.$catalogId.'_');
+    return compact('catalog','offers','savedRevisions');
+}
+
+function workspace_terminal_tariff_data(int $catalogId,string $date,?string $editionScope=null,?array $source=null): array {
+    ['catalog'=>$catalog,'offers'=>$offers,'savedRevisions'=>$savedRevisions]=$source??workspace_terminal_tariff_source($catalogId);
+    $legacy=$sourceOrder=[];
     $editionDates=$editionScope===null ? [] : workspace_terminal_tariff_edition_dates($offers,$savedRevisions,$catalog,$editionScope);
     $complete=workspace_terminal_tariff_complete_at($offers,$date);
     $options=$complete ? [] : $catalog['options'];
