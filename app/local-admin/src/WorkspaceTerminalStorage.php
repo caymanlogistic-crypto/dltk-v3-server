@@ -85,6 +85,13 @@ function workspace_terminal_storage_calculate(
                 if ($available>$boundary) break;
                 $edition=$available;
             }
+            if ($edition===null) {
+                $message='Нет действующего прайса на '.$day($boundary)->format('d.m.Y').'.';
+                if ($editionDates) {
+                    $message.=' Первая редакция прайса действует с '.$day($editionDates[0])->format('d.m.Y').'.';
+                }
+                throw new ApiError('storage_tariff_date',$message);
+            }
             $rowsByEdition[$boundary]??=$rowsAt($boundary);
             $tiers=workspace_terminal_storage_tiers($rowsByEdition[$boundary],$stage,$size,$boundary,$mode);
             $end=isset($boundaries[$index+1]) ? $day($boundaries[$index+1])->modify('-1 day') : $last;

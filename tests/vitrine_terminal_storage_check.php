@@ -75,6 +75,16 @@ foreach ([''=>'storage_mode','ГТД'=>'storage_norm'] as $mode=>$expected) {
 }
 
 $commonRows=storage_rows($before,2,[[3,null,55]]);
+try {
+    workspace_terminal_storage_calculate('2026-10-30','2026-11-02','2026-11-03',40,[$first],
+        static fn()=>throw new RuntimeException('Do not look up storage rates before the first edition'));
+    throw new RuntimeException('Expected error for storage before the first edition');
+} catch (ApiError $error) {
+    storage_check($error->publicCode,'storage_tariff_date','Distinguish a missing edition from a missing free period');
+    storage_check($error->publicMessage,
+        'Нет действующего прайса на 30.10.2026. Первая редакция прайса действует с 01.11.2026.',
+        'Show the uncovered date and when the first edition starts');
+}
 $result=workspace_terminal_storage_calculate('2026-11-02','2026-11-04','2026-11-04',40,[$first],static fn()=>$commonRows);
 storage_check($result['total'],5500,'Departure on release day and common rate');
 $result=workspace_terminal_storage_calculate('2026-11-02','2026-11-04',null,40,[$first],static fn()=>$commonRows);

@@ -75,6 +75,14 @@
   }
 
   function present(entry) {
+    const host = container();
+    const duplicate = Array.from(host.children).some(toast =>
+      toast.classList.contains(`is-${entry.tone}`) &&
+      toast.querySelector('.toast-title')?.textContent === entry.title &&
+      toast.querySelector('.toast-desc')?.textContent === entry.message
+    );
+    if (duplicate) return;
+
     const toast = document.createElement('div');
     toast.className = `toast toast--system is-${entry.tone}`;
     toast.setAttribute('role', entry.tone === 'danger' ? 'alert' : 'status');
@@ -103,7 +111,7 @@
     close.setAttribute('aria-label', 'Закрыть уведомление');
     close.textContent = '×';
     toast.append(icon, content, close);
-    container().prepend(toast);
+    host.prepend(toast);
 
     const opener = document.activeElement;
     const clock = () => window.performance?.now() ?? Date.now();
