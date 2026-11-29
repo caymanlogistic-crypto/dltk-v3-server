@@ -58,7 +58,9 @@ function workspace_trip_storage_date(mixed $value): ?string {
     return "20$year-$month-$day";
 }
 
-function workspace_trip_storage_result(array $values,array $references,int $catalogId,bool $fullAccess): array {
+function workspace_trip_storage_result(
+    array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null
+): array {
     $legacy=workspace_string($values['BF']??'');
     $result=['value'=>$legacy,'label'=>'Укажите терминал, тип контейнера, закрытие и выпуск.'];
     foreach (['E','I','BA','BB'] as $key) {
@@ -118,8 +120,20 @@ function workspace_trip_storage_result(array $values,array $references,int $cata
         $days=['BC'=>(string)$paidDays['before_clearance']];
         if ($departed===null) return ['value'=>$legacy,'days'=>$days,'label'=>$departureLabel];
         $days['BE']=(string)$paidDays['after_clearance'];
-        return ['value'=>workspace_trip_amount_label($calculation['total']),'days'=>$days,
+        $result=['value'=>workspace_trip_amount_label($calculation['total']),'days'=>$days,
             'label'=>'Хранение рассчитывается автоматически по тарифам терминала.'];
+        if ($includeBreakdown) {
+            $result['breakdown']=$calculation;
+            if ($clientFreeDays!==null) {
+                try {
+                    $result['clientBreakdown']=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],
+                        $editions,$rowsAt,$mode,$clientFreeDays);
+                } catch (ApiError $error) {
+                    $result['clientMessage']=$error->publicMessage;
+                }
+            }
+        }
+        return $result;
     } catch (ApiError $error) {
         return ['value'=>$legacy,'label'=>$legacy==='' ? $error->publicMessage : 'Сумма из исходной таблицы. '.$error->publicMessage];
     }

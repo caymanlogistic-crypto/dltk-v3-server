@@ -57,6 +57,25 @@ storage_check(array_map(static fn(array $part): array=>[
 $result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ВТТ');
 storage_check($result['total'],140000,'Same-day release starts terminal storage');
 storage_check(array_column($result['segments'],'firstDay'),[1,2],'Edition change after release keeps the day number');
+$sameEdition=static fn()=>storage_rows('after_clearance',2,[[3,3,300],[4,null,450]]);
+$terminal=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first],$sameEdition);
+$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first],$sameEdition,clientFreeDays:0);
+storage_check([$terminal['total'],$customer['total'],array_sum(array_column($customer['segments'],'days'))],
+    [30000,90000,3],'Three actual days, one day payable, three days billable');
+$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-07',40,[$first],$sameEdition,clientFreeDays:3);
+storage_check($customer['total'],45000,'A longer client allowance keeps the ordinal of the fourth day');
+$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ВТТ',0);
+storage_check($customer['total'],170000,'During an edition change use the first paid rate of each day’s edition');
+storage_check(workspace_client_validate_requisites(['F'=>'00']),['F'=>'0'],'An explicit free-day count of zero is retained');
+storage_check(workspace_client_validate_requisites(['F'=>'']),['F'=>''],'Unset customer terms stay unset');
+foreach (['-1','1.5','два'] as $input) {
+    try {
+        workspace_client_validate_requisites(['F'=>$input]);
+        throw new RuntimeException('Expected a whole nonnegative free-day count.');
+    } catch (ApiError $error) {
+        storage_check($error->publicCode,'invalid_free_days','Reject invalid customer storage allowance');
+    }
+}
 $result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ГТД');
 storage_check($result['total'],199800,'Apply the chosen mode instead of the other tariff block');
 $defaultMode=workspace_trip_tariff_mode('');
@@ -214,6 +233,10 @@ storage_check($masked['BV']['field'],'','A hidden service field is not revealed 
 $_GET=$previousQuery;
 $storageAccess=['BA'=>true,'BB'=>true,'BD'=>true];
 $existingDates=['BA'=>'06.11.26','BB'=>'09.11.26','BD'=>'10.11.26'];
+storage_check(workspace_trip_services_days(['values'=>$existingDates],$storageAccess,['BC'=>[],'BE'=>[]]),
+    ['BC'=>'4','BE'=>'1'],'The form displays actual calendar time including free days');
+storage_check(workspace_trip_services_days(['values'=>$existingDates],['BA'=>true,'BB'=>true],['BC'=>[],'BE'=>[]]),
+    ['BC'=>'4'],'The form only discloses days that can be read from visible dates');
 storage_check(workspace_trip_services_date_changes(['BA'=>'041126','BB'=>'','BD'=>'10.11.26'],$existingDates,$storageAccess),
     ['BA'=>'04.11.26','BB'=>''],'Normalize edits and preserve optional dates');
 foreach ([

@@ -5,6 +5,17 @@
       <p id="trip-services-context" data-services-context hidden></p>
       <p data-services-message role="status" hidden></p>
       <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Хранение" hidden></div>
+      <div class="vitrine-services-storage-quotes" data-services-storage-quotes role="group" aria-label="Расчёт хранения" hidden>
+        <details data-storage-quote="terminal" hidden>
+          <summary>Хранение по прайсу терминала <span data-storage-summary></span></summary>
+          <p data-storage-rates></p>
+        </details>
+        <details data-storage-quote="client" hidden>
+          <summary>Хранение для клиента <span data-storage-summary></span></summary>
+          <p data-storage-rates></p>
+        </details>
+        <p class="cell-muted" data-storage-notice role="status" hidden></p>
+      </div>
       <div data-services-items hidden>
         <table class="vitrine-service-rates" aria-label="Услуги рейса">
           <colgroup>
@@ -18,7 +29,11 @@
       </div>
     </div>
     <footer class="modal-foot">
-      <div data-services-total hidden>Сумма услуг <strong></strong></div>
+      <div data-services-total hidden>
+        <div data-services-subtotal>Сумма услуг <strong></strong></div>
+        <div data-storage-total="terminal" hidden>К оплате терминалу <strong></strong></div>
+        <div data-storage-total="client" hidden>К выставлению клиенту <strong></strong></div>
+      </div>
       <div data-services-pages hidden>
         <button type="button" class="btn btn-secondary btn-icon" data-services-step="-1" aria-label="Предыдущая страница услуг">‹</button>
         <span role="status"></span>

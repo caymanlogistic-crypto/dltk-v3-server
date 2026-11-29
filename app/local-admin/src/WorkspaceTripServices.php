@@ -200,12 +200,59 @@ function workspace_trip_services_date_changes(mixed $input,array $values,array $
     return $changes;
 }
 
-function workspace_trip_services_days(array $row,array $table): array {
+function workspace_trip_services_days(array $row,array $access,array $visible): array {
     $days=[];
-    foreach (['BC','BE'] as $field) {
-        if (workspace_can('field',$field,'view',$table['id'])) $days[$field]=workspace_string($row['values'][$field]??'');
+    $canSeeBefore=isset($visible['BC']) && isset($access['BA'],$access['BB']);
+    $canSeeAfter=isset($visible['BE']) && isset($access['BA'],$access['BB'],$access['BD']);
+    if ($canSeeBefore) $days['BC']='';
+    if ($canSeeAfter) $days['BE']='';
+    if (!$days) return [];
+    $closed=workspace_trip_storage_date($row['values']['BA']??null);
+    $released=workspace_trip_storage_date($row['values']['BB']??null);
+    if ($closed===null || $released===null || $closed>$released) return $days;
+    $departed=$canSeeAfter ? workspace_trip_storage_date($row['values']['BD']??null) : null;
+    if ($departed!==null && $departed<$released) $departed=null;
+    $periods=workspace_terminal_storage_periods($closed,$released,$departed);
+    foreach (['BC'=>'before_clearance','BE'=>'after_clearance'] as $field=>$stage) {
+        if (!isset($days[$field]) || ($field==='BE' && $departed===null)) continue;
+        $days[$field]=isset($periods[$stage]) ? (string)($periods[$stage][0]->diff($periods[$stage][1])->days+1) : '0';
     }
     return $days;
+}
+
+function workspace_trip_services_storage_quote(array $row,array $table,array $columns): array {
+    $links=vitrine_catalog_links($table);
+    $catalog=workspace_trip_storage_catalog($table,$columns,$links);
+    $visible=array_column($columns,null,'letter');
+    if ($catalog===null || array_diff([...WORKSPACE_TRIP_STORAGE_INPUTS,...WORKSPACE_TRIP_STORAGE_FIELDS],array_keys($visible))) return [];
+    $clientCatalog=$links['B']['id']??null;
+    $clientVisible=$clientCatalog!==null && isset($visible['B'])
+        && workspace_can('catalog',(string)$clientCatalog,'view',$table['id']);
+    $clientFreeDays=null;
+    $clientMessage='';
+    if ($clientVisible) {
+        $reference=$row['references']['B']??[];
+        $client=($reference['catalogId']??null)===$clientCatalog ? (int)$reference['id']
+            : (int)(vitrine_find_catalog_entry($clientCatalog,workspace_string($row['values']['B']??''),true)['id']??0);
+        if ($client) {
+            $profile=workspace_client_catalog_metadata('client_requisites_'.$client);
+            $value=filter_var($profile[WORKSPACE_CLIENT_TERMINAL_FREE_DAYS]??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            if ($value!==false) $clientFreeDays=$value;
+            else $clientMessage='Укажите бесплатные дни на терминале в справочнике клиентов.';
+        } else {
+            $clientMessage='Выберите клиента из справочника.';
+        }
+    }
+    $storage=workspace_trip_storage_result($row['values'],$row['references'],$catalog,true,true,$clientFreeDays);
+    return [
+        'terminal'=>$storage['breakdown']??null,
+        'clientVisible'=>$clientVisible,
+        'client'=>$storage['clientBreakdown']??null,
+        'clientFreeDays'=>$clientFreeDays,
+        'showTotals'=>!array_diff(WORKSPACE_TRIP_SERVICE_FIELDS,array_keys($visible)),
+        'message'=>isset($storage['breakdown']) ? '' : $storage['label'],
+        'clientMessage'=>$storage['clientMessage']??$clientMessage,
+    ];
 }
 
 function workspace_trip_services_preview(array $body): array {
@@ -213,20 +260,14 @@ function workspace_trip_services_preview(array $body): array {
     if (!is_int($number) || $number<1) throw new ApiError('not_found','Рейс не найден.',404);
     [$table,$row,$access,$columns]=workspace_trip_services_row($number,false);
     $changes=workspace_trip_services_date_changes($body['dates']??[], $row['values'],$access);
-    $days=workspace_trip_services_days($row,$table);
     $row['values']=array_replace($row['values'],$changes);
-    if ($changes && $days) {
-        $catalog=workspace_trip_storage_catalog($table,$columns,vitrine_catalog_links($table));
-        $visible=array_column($columns,'letter');
-        $full=!array_diff([...WORKSPACE_TRIP_STORAGE_INPUTS,'BF'],$visible);
-        $storage=$catalog===null ? [] : workspace_trip_storage_result($row['values'],$row['references'],$catalog,$full);
-        $days=array_intersect_key(($storage['days']??[]),$days)+array_fill_keys(array_keys($days),'');
-    }
-    return ['days'=>(object)$days,'rates'=>(object)(workspace_trip_services_rates($row,$table,$access)['rates']??[])];
+    $days=workspace_trip_services_days($row,$access,array_column($columns,null,'letter'));
+    return ['days'=>(object)$days,'storage'=>(object)workspace_trip_services_storage_quote($row,$table,$columns),
+        'rates'=>(object)(workspace_trip_services_rates($row,$table,$access)['rates']??[])];
 }
 
 function workspace_trip_services_read(int $number,bool $archive): array {
-    [$table,$row,$access]=workspace_trip_services_row($number,$archive);
+    [$table,$row,$access,$columns]=workspace_trip_services_row($number,$archive);
     $services=workspace_trip_services_state($row);
     $quotes=workspace_trip_services_rates($row,$table,$access);
     $items=[];
@@ -249,7 +290,9 @@ function workspace_trip_services_read(int $number,bool $archive): array {
             $dates[$field]=['value'=>workspace_string($row['values'][$field]??''),'editable'=>$access[$field]];
         }
     }
-    return ['items'=>$items,'trip'=>(object)$trip,'dates'=>(object)$dates,'days'=>(object)workspace_trip_services_days($row,$table),
+    return ['items'=>$items,'trip'=>(object)$trip,'dates'=>(object)$dates,
+        'days'=>(object)workspace_trip_services_days($row,$access,array_column($columns,null,'letter')),
+        'storage'=>(object)workspace_trip_services_storage_quote($row,$table,$columns),
         'version'=>workspace_trip_services_version($row,$services),'editable'=>in_array(true,$access,true)];
 }
 

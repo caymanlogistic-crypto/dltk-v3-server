@@ -429,6 +429,11 @@
       editor.field.focus();
       return;
     }
+    if (!reset && editor.clientFreeDays && value.trim()!=='' && !/^[0-9]+$/.test(value.trim())) {
+      report('Введите целое неотрицательное число бесплатных дней.','danger');
+      editor.field.focus();
+      return;
+    }
     editor.saving = true;
     editor.error.hidden = true;
     editor.buttons.forEach(button => { button.disabled = true; });
@@ -749,6 +754,8 @@
         ...(fleetEditor ? {searchKey:fleetSearchKey,showLabels:true} : {})})
       : null;
     const field = control?.field || element(mask || isSingleLine ? 'input' : 'textarea', 'field-input');
+    const clientFreeDays=cell.dataset.column==='F' && Boolean(cell.closest('[data-client-requisites]'));
+    if (clientFreeDays) field.inputMode='numeric';
     field.classList.add('vitrine-editor-field');
     if (['money','cargo-value'].includes(cell.dataset.compactInput)) field.classList.add('vitrine-money-input');
     field.id = 'vitrine-editor-field';
@@ -959,7 +966,7 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
