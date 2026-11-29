@@ -49,7 +49,12 @@
     const validDriver=driverKey!==null && (!state.driverChanged || driverKey!=='legacy');
     state.ready=(state.transportChanged || state.driverChanged) && validTransport && validDriver;
     save.disabled=state.saving || !state.ready;
-    copyData.disabled=state.saving || Boolean(state.origin.closest('[data-trip-draft]')) || !window.VitrineTripDetails;
+    const useSavedTransport=!state.transportChanged && (carrierKey==='legacy' || state.legacyVehicle);
+    state.preview=validTransport && validDriver && (carrierKey || driverKey || useSavedTransport) ? {
+      ...(!useSavedTransport ? {transport:{carrierId:Number(carrierKey),tractor:tractorKey,trailer:trailerKey}} : {}),
+      ...(state.driver && driverKey!=='legacy' ? {driverId:Number(driverKey)} : {}),
+    } : null;
+    copyData.disabled=state.saving || !state.preview || !window.VitrineTripDetails;
     state.tractor.field.disabled=state.saving || !state.fleet.tractors.length;
     state.trailer.field.disabled=state.saving || !state.fleet.trailers.length;
     if (state.driver) state.driver.field.disabled=state.saving;
@@ -62,10 +67,10 @@
     state.tractor.field.value=state.trailer.field.value='';
     state.tractor.replaceOptions([text('Выберите тягач'),...fleet.tractors],tractor);
     state.trailer.replaceOptions([text('Без полуприцепа'),...fleet.trailers],state.tractor.resolveValue() ? trailer : '');
-    const legacy=initial && state.data.vehicle
+    state.legacyVehicle=initial && state.data.vehicle
       && (state.tractor.resolveValue()!==tractor || state.trailer.resolveValue()!==trailer);
     const warnings=[];
-    if (legacy) warnings.push('Сейчас в рейсе: '+state.data.vehicle+'.');
+    if (state.legacyVehicle) warnings.push('Сейчас в рейсе: '+state.data.vehicle+'.');
     if (carrier && carrier!=='legacy' && !fleet.tractors.length) warnings.push('У перевозчика нет тягачей в справочнике.');
     fleetStatus.textContent=warnings.join(' ');
     fleetStatus.hidden=!warnings.length;
@@ -203,7 +208,7 @@
     if (state.showDetails) {
       state.showDetails=false;
       window.VitrineTripDetails.open(state.origin,{
-        savedNotice:state.transportChanged || state.driverChanged,
+        preview:state.preview,
         onClose:()=>{
           active=state;
           dialog.showModal();

@@ -29,7 +29,7 @@
     window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
   });
 
-  async function open(cell, {onClose=null, savedNotice=false}={}) {
+  async function open(cell, {onClose=null, preview=null}={}) {
     if (!cell || origin || window.VitrineGrid?.editing()) return;
     origin = cell;
     resumeEditor = onClose;
@@ -41,20 +41,27 @@
     content.setAttribute('aria-busy','true');
     dialog.showModal();
     try {
-      let url = window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(cell.dataset.row)],rowFilters:true,tripDriver:true});
-      if (document.body.dataset.workspaceUser==='preview') {
-        url += '&vehicle='+encodeURIComponent(cell.closest('tr')?.querySelector('[data-trip-vehicle-value]')?.textContent ?? '');
+      const row = Number(cell.dataset.row);
+      const options = {signal,cache:'no-store'};
+      let url;
+      if (preview) {
+        url = window.VitrineGridScope.url('/api/vitrine/cell');
+        Object.assign(options,{
+          method:'POST',
+          headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},
+          body:JSON.stringify({action:'previewTripTransport',row,...preview}),
+        });
+      } else {
+        url = window.VitrineGridScope.url('/api/vitrine/rows',{ids:[row],rowFilters:true,tripDriver:true});
+        if (document.body.dataset.workspaceUser==='preview') {
+          url += '&vehicle='+encodeURIComponent(cell.closest('tr')?.querySelector('[data-trip-vehicle-value]')?.textContent ?? '');
+        }
       }
-      const response = await fetch(url,{signal,cache:'no-store'});
+      const response = await fetch(url,options);
       const result = await response.json();
       if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось открыть данные рейса.');
       if (signal.aborted) return;
       content.replaceChildren();
-      if (savedNotice) {
-        const notice = document.createElement('p');
-        notice.textContent = 'Показаны сохранённые данные рейса.';
-        content.append(notice);
-      }
       const clipboardSections = [];
       for (const [heading,fields] of Object.entries(result.sections)) {
         const title = document.createElement('h3');

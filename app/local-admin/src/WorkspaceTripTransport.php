@@ -91,6 +91,39 @@ function workspace_trip_transport_read(int $number): array {
         'vehicleRevision'=>(int)($row['edits']['O']['revision']??0),'carrierRevision'=>(int)($row['edits']['S']['revision']??0)]+$driver;
 }
 
+function workspace_trip_transport_preview(array $body): array {
+    $table=workspace_table();
+    $links=workspace_trip_transport_links($table);
+    $number=$body['row']??null;
+    $transport=$body['transport']??null;
+    $driverId=$body['driverId']??null;
+    if (!is_int($number) || ($transport!==null && !is_array($transport))
+        || ($driverId!==null && (!is_int($driverId) || $driverId<0))) {
+        throw new ApiError('invalid_edit','Проверьте данные транспорта и водителя рейса.');
+    }
+    $row=workspace_trip_transport_row($number);
+    if ($transport!==null) {
+        $row['values']=workspace_trip_transport_selection($transport,$links['S']['id'])+$row['values'];
+    }
+    if (!workspace_trip_transport_can_choose_driver($table,$links)) {
+        if ($driverId!==null) throw new ApiError('forbidden','Нет доступа к выбору водителя рейса.',403);
+        $driverId=0;
+    }
+    if ($driverId!==null) {
+        $driver=workspace_trip_transport_driver($driverId,$links['P']['id']??0);
+        $row['values']['P']=$driver['value']??'';
+        $row['values']['Q']=workspace_can('field','Q','view',$table['id']) ? workspace_fleet_driver_phones($driverId) : '';
+    }
+    return ['sections'=>vitrine_trip_driver_sections($table,$row,$driverId)];
+}
+
+function workspace_trip_transport_driver(mixed $id,int $catalog): ?array {
+    if ($id===0) return null;
+    $driver=is_int($id) && $id>0 ? (vitrine_trip_driver_options($catalog)[$id]??null) : null;
+    if (!$driver) throw new ApiError('invalid_reference','Выберите водителя из справочника.');
+    return $driver;
+}
+
 function workspace_trip_transport_save(array $body): array {
     $table=workspace_table();
     $links=workspace_trip_transport_links($table);
@@ -127,9 +160,7 @@ function workspace_trip_transport_save(array $body): array {
         }
         $values=$transportChanged ? workspace_trip_transport_selection($body,$links['S']['id']) : [];
         if ($driverChanged) {
-            $id=$body['driverId'];
-            $driver=is_int($id) && $id>0 ? (vitrine_trip_driver_options($links['P']['id'])[$id]??null) : null;
-            if ($id!==0 && !$driver) throw new ApiError('invalid_reference','Выберите водителя из справочника.');
+            $driver=workspace_trip_transport_driver($body['driverId'],$links['P']['id']);
             $values['P']=$driver['value']??'';
         }
 

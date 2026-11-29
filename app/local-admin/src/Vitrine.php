@@ -318,6 +318,10 @@ function vitrine_save_cell(): never {
     $body = json_decode((string)$raw, true);
     if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
+    if (($body['action']??null)==='previewTripTransport') {
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_transport_preview($body));
+    }
     if (($body['action']??null)==='saveTripTransport') json_response(workspace_trip_transport_save($body));
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));

@@ -38,6 +38,10 @@ function vitrine_trip_driver_card(int $number,bool $archive): array {
     workspace_require('field','O','view',$table['id']);
     $row=vitrine_data([$number],$archive)['rows'][0]??null;
     if (!$row || $row['rowIndex']!==$number) throw new ApiError('not_found','Рейс не найден.',404);
+    return ['sections'=>vitrine_trip_driver_sections($table,$row)];
+}
+
+function vitrine_trip_driver_sections(array $table,array $row,?int $selectedDriver=null): array {
     $canSeeDriver=workspace_can('field','P','view',$table['id']);
     $name=$canSeeDriver ? ($row['values']['P']??'') : '';
     $phones=workspace_can('field','Q','view',$table['id']) ? ($row['values']['Q']??'') : '';
@@ -48,12 +52,15 @@ function vitrine_trip_driver_card(int $number,bool $archive): array {
     if ($canSeeDriver) $sections['Водитель']=['ФИО'=>$name];
     if (workspace_can('field','Q','view',$table['id'])) $sections['Водитель']['Телефоны']=$phones;
     if ($canSeeDriver && workspace_fleet_trip_documents_can_view($table['id'])) {
-        $reference=$row['references']['P']??null;
-        $drivers=workspace_fleet_catalog('fleet-drivers');
-        $driver=($reference['catalogId']??null)===$drivers ? $reference['id'] : 0;
-        if (!$driver && empty($row['edits']['P']['active'])) {
-            $driver=(int)wquery("SELECT o.entry_id FROM fleet_trip_origins o JOIN catalog_entries e ON e.id=o.entry_id
-                WHERE o.record_id=? AND o.field_key='P' AND e.catalog_id=?",[$row['recordId'],$drivers])->fetchColumn();
+        $driver=$selectedDriver;
+        if ($driver===null) {
+            $reference=$row['references']['P']??null;
+            $drivers=workspace_fleet_catalog('fleet-drivers');
+            $driver=($reference['catalogId']??null)===$drivers ? $reference['id'] : 0;
+            if (!$driver && !empty($row['recordId']) && empty($row['edits']['P']['active'])) {
+                $driver=(int)wquery("SELECT o.entry_id FROM fleet_trip_origins o JOIN catalog_entries e ON e.id=o.entry_id
+                    WHERE o.record_id=? AND o.field_key='P' AND e.catalog_id=?",[$row['recordId'],$drivers])->fetchColumn();
+            }
         }
         if ($driver) {
             $documents=workspace_fleet_document_state(0,$driver,false)['values'];
@@ -62,11 +69,11 @@ function vitrine_trip_driver_card(int $number,bool $archive): array {
             foreach (['Паспорт'=>['J','N','O'],'Водительское удостоверение'=>['K','L','M']] as $section=>$fields) {
                 foreach ($fields as $key) $sections[$section][$labels[$key]]=$documents[$key];
             }
-        } elseif (!empty($row['values']['R'])) {
+        } elseif ($selectedDriver===null && !empty($row['values']['R'])) {
             $sections['Документы из рейса']=['Данные'=>$row['values']['R']];
         }
     }
-    return ['sections'=>$sections];
+    return $sections;
 }
 
 function vitrine_trip_compact_inputs(array $columns): array {
