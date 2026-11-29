@@ -12,7 +12,7 @@ function vitrine_save_range(?string $directory, array $body): array {
     $ids = $targets = [];
     foreach ($cells as $cell) {
         if (!is_array($cell) || !is_int($cell['row']??null) || $cell['row']===0 ||
-            ($cell['row']<0 && (!$paste || $directory!==null || ($cell['row'] < -WORKSPACE_AVTOVYVOZ_DRAFT_ROWS
+            ($cell['row']<0 && (!$paste || $directory!==null || ($cell['row'] < -WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS
                 && workspace_trip_day_draft_date($cell['row'])===null))) ||
             !is_string($cell['column']??null) || !preg_match('/^(?:[A-Z]{1,3}|U2)$/D',$cell['column']) ||
             !is_string($cell['value']??null) || mb_strlen($cell['value'])>20000 ||

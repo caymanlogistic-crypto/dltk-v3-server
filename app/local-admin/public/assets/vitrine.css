@@ -3392,6 +3392,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   background:var(--p-cell-action-fill);
   color:white;
 }
+.vitrine .vitrine-table tbody tr[data-trip-date-key="planned"] > td {
+  background:color-mix(in srgb, var(--vitrine-preset-gray, var(--p-border)) 15%, #373737);
+  color:white;
+}
 .vitrine .vitrine-table tr[data-trip-date-divider] span {
   display:inline-block;
   position:sticky;

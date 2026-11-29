@@ -10,6 +10,8 @@ require_once __DIR__.'/WorkspaceTripServices.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
 const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
+const WORKSPACE_AVTOVYVOZ_PLANNED_DRAFT_ROWS = 3;
+const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = WORKSPACE_AVTOVYVOZ_DRAFT_ROWS + WORKSPACE_AVTOVYVOZ_PLANNED_DRAFT_ROWS;
 
 function vitrine_requested_records(array $table, array $wanted, bool $archive, bool $checkArchiveWindow): array {
     if (!$wanted) return [];
@@ -361,7 +363,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $tripDraft=array_pop($rows)+['readOnly'=>$readOnly,'sharedChoices'=>$sharedChoices];
             if ($requestedRows!==null) {
                 foreach (array_unique($requestedRows) as $id) {
-                    if ($id<0 && ($id>=-WORKSPACE_AVTOVYVOZ_DRAFT_ROWS || workspace_trip_day_draft_date($id)!==null)) {
+                    if ($id<0 && ($id>=-WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS || workspace_trip_day_draft_date($id)!==null)) {
                         $rows[]=array_replace($tripDraft,['rowIndex'=>$id]);
                     }
                 }

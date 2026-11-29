@@ -2,13 +2,16 @@
 (() => {
   const dateKey=/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 
-  function create(ids,withDrafts=false) {
+  function create(ids,withDayDrafts=false,plannedDrafts=[]) {
     let markers=[];
+    let plannedStart=-1;
     let starts=new Map(), before=[], keys=[];
     let dayEnds=new Map(), slots=new Map(), rowKeys=[], rowPositions=new Map();
 
     function replace(rowIds,nextMarkers) {
       markers=nextMarkers;
+      const firstPlanned=markers.find(marker=>marker.key==='planned');
+      plannedStart=plannedDrafts.length && firstPlanned ? rowIds.indexOf(firstPlanned.rowId) : -1;
       const byId=new Map();
       for (const marker of markers) {
         if (!byId.has(marker.rowId)) byId.set(marker.rowId,[]);
@@ -27,17 +30,24 @@
           starts.set(index,dividers);
           group=dividers.at(-1);
         }
+        const leadCount=index===plannedStart ? plannedDrafts.length : 0;
+        const top=index+before[index];
+        if (leadCount) {
+          plannedDrafts.forEach((key,slot)=>slots.set(key,{index,units:top+slot}));
+          rowKeys.push(...plannedDrafts);
+        }
         keys.push(group?.key ?? '');
         rowKeys.push(String(id));
         const end=index===rowIds.length-1 || byId.has(rowIds[index+1]);
-        if (withDrafts && end && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(group?.key ?? '')) {
+        if (withDayDrafts && end && index+1!==plannedStart && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(group?.key ?? '')) {
           const base=Number(group.key.replaceAll('-',''))*10;
           const draftKeys=[String(-base-1),String(-base-2)];
           dayEnds.set(index,draftKeys);
-          draftKeys.forEach((key,slot)=>slots.set(key,{key:group.key,anchor:group.rowId,index,slot}));
+          const firstDraft=top+leadCount+(dividers?.length ?? 0)+1;
+          draftKeys.forEach((key,slot)=>slots.set(key,{key:group.key,anchor:group.rowId,index,slot,units:firstDraft+slot}));
           rowKeys.push(...draftKeys);
         }
-        before.push(before[index]+(dividers?.length ?? 0)+(dayEnds.get(index)?.length ?? 0));
+        before.push(before[index]+leadCount+(dividers?.length ?? 0)+(dayEnds.get(index)?.length ?? 0));
       });
       rowPositions=new Map(rowKeys.map((key,index)=>[key,index]));
     }
@@ -79,6 +89,7 @@
       const result=[];
       rows.forEach((row,offset)=>{
         const index=start+offset;
+        if (index===plannedStart) for (const key of plannedDrafts) result.push(draftRow(key));
         const key=keys[index];
         if (dateKey.test(key)) row.dataset.tripDate=key;
         else delete row.dataset.tripDate;
@@ -114,11 +125,9 @@
       keyAt:index=>keys[index],
       draft:key=>slots.get(key),
       agrees: next=>JSON.stringify(next)===JSON.stringify(markers),
-      units: (index,includeDivider=false)=>index+(before[index]??0)+(includeDivider ? starts.get(index)?.length ?? 0 : 0),
-      draftUnits(key) {
-        const draft=slots.get(key);
-        return draft.index+before[draft.index]+(starts.get(draft.index)?.length ?? 0)+1+draft.slot;
-      },
+      units: (index,includeDivider=false)=>index+(before[index]??0)+(includeDivider
+        ? (starts.get(index)?.length ?? 0)+(index===plannedStart ? plannedDrafts.length : 0) : 0),
+      draftUnits:key=>slots.get(key).units,
       indexAt(offset,height,length) {
         let lo=0,hi=length-1;
         while (lo<hi) {

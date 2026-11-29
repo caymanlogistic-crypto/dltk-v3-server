@@ -5,8 +5,10 @@
   let ids=[];try{ids=JSON.parse(document.getElementById('vitrine-row-manifest').content);}catch{}
   const drafts=Array.from(document.querySelectorAll('[data-draft-slot]'));
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
-  const dayDraftTemplate=tripDraftBody?.hasAttribute('data-trip-day-drafts') ? drafts[0].cloneNode(true) : null;
-  const dateLayout=window.VitrineTripDateGroups?.create(ids,Boolean(dayDraftTemplate));
+  const inlineDraftTemplate=tripDraftBody ? drafts[0].cloneNode(true) : null;
+  const plannedDraftKeys=Array.from({length:Number(tripDraftBody?.dataset.tripPlannedDrafts ?? 0)},
+    (_,index)=>String(-drafts.length-index-1));
+  const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'),plannedDraftKeys);
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
@@ -19,7 +21,7 @@
       if (!document.hidden) checkTripDay();
     });
   }
-  const dayDraftRows=new Map();
+  const inlineDraftRows=new Map();
   const dayRefills=new Map();
   const localDateEdits=new Set();
   const rowMotions=new WeakMap();
@@ -114,31 +116,36 @@
       const needed=tripDateMeta && (pending.has(number) || (number>=windowStartPage && number<=windowEndPage));
       if(!row.isConnected && !loaded.has(number) && !needed)cache.delete(id);
     }
-    for(const [key,row] of dayDraftRows) if(!row.isConnected) dayDraftRows.delete(key);
+    for(const [key,row] of inlineDraftRows) if(!row.isConnected) inlineDraftRows.delete(key);
   }
-  function buildDayDraft(key,slot) {
-    const row=dayDraftTemplate.cloneNode(true);
+  function buildInlineDraft(key,slot) {
+    const row=inlineDraftTemplate.cloneNode(true);
     row.dataset.rowNumber=key;
-    row.dataset.tripDraftDate=slot.key;
-    row.setAttribute('aria-label','Новая строка на '+slot.key);
+    if (slot.key) {
+      row.dataset.tripDraftDate=slot.key;
+      row.setAttribute('aria-label','Новая строка на '+slot.key);
+    } else {
+      row.dataset.tripPlannedDraft='';
+      row.setAttribute('aria-label','Новая строка перед планируемыми рейсами');
+    }
     for (const cell of row.querySelectorAll('td[data-edit-cell]')) {
       cell.dataset.row=key;
       cell.tabIndex=-1;
     }
     return row;
   }
-  function mountedDayDraft(key) {
+  function mountedInlineDraft(key) {
     const slot=dateLayout.draft(key);
-    const row=dayDraftRows.get(key) ?? buildDayDraft(key,slot);
-    row.dataset.tripDraftAnchor=String(slot.anchor);
+    const row=inlineDraftRows.get(key) ?? buildInlineDraft(key,slot);
+    if (slot.anchor!==undefined) row.dataset.tripDraftAnchor=String(slot.anchor);
     row.setAttribute('aria-rowindex',String(dateLayout.rowIndex(key)+2));
-    dayDraftRows.set(key,row);
+    inlineDraftRows.set(key,row);
     return row;
   }
   function animateDayRefills() {
     if (!dayRefills.size) return;
     const painted=new Set();
-    for (const [key,row] of dayDraftRows) {
+    for (const [key,row] of inlineDraftRows) {
       const slot=dateLayout.draft(key);
       const count=slot ? dayRefills.get(slot.key) : null;
       if (!row.isConnected || !count || slot.slot<2-count) continue;
@@ -393,7 +400,7 @@
       stamp(top,startPadding+windowOffset(start));stampEnd(end);
       if(top.parentElement!==body)body.prepend(top);
       if(bottom.parentElement!==body)body.append(bottom);
-      const mounted=dateLayout?.rowsWithDividers(rows,start,body,visibleColumns().length+1,mountedDayDraft)??rows;
+      const mounted=dateLayout?.rowsWithDividers(rows,start,body,visibleColumns().length+1,mountedInlineDraft)??rows;
       window.VitrineDisplay?.prepareRows(mounted.filter(row=>row.hasAttribute('data-vitrine-row')&&!row.isConnected));
       const keep=new Set(mounted);
       for(const row of body.querySelectorAll('[data-vitrine-row],[data-trip-date-divider]'))if(!keep.has(row))row.remove();
@@ -454,15 +461,15 @@
   const rangeRows=()=>[...(dateLayout?.rowKeys??ids.map(String)),...drafts.map(row=>row.dataset.rowNumber)];
   function cachedRangeRows(keys){
     return keys.map(key=>Number(key)>0 ? cache.get(Number(key))
-      : dayDraftRows.get(key) ?? drafts.find(row=>row.dataset.rowNumber===key));
+      : inlineDraftRows.get(key) ?? drafts.find(row=>row.dataset.rowNumber===key));
   }
   async function readRangeRows(keys){
     const version=manifestVersion;
     const rows=cachedRangeRows(keys).map((row,index)=>{
       const slot=dateLayout?.draft(keys[index]);
       if (row || !slot) return row;
-      const draft=buildDayDraft(keys[index],slot);
-      draft.dataset.tripDraftAnchor=String(slot.anchor);
+      const draft=buildInlineDraft(keys[index],slot);
+      if (slot.anchor!==undefined) draft.dataset.tripDraftAnchor=String(slot.anchor);
       return draft;
     });
     const missing=keys.filter((_,index)=>!rows[index]).map(Number);
@@ -515,7 +522,7 @@
     const ticket=++navigationGeneration;
     await page(Math.floor(index/pageSize));if(ticket!==navigationGeneration)return null;
     ensureVisible(index,key);await render();if(ticket!==navigationGeneration)return null;
-    const target=(dayDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+cell.dataset.column+'"]:not([hidden])');
+    const target=(inlineDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+cell.dataset.column+'"]:not([hidden])');
     if(target){window.VitrineGrid.select(target);target.focus({preventScroll:true});window.VitrineGrid.reveal(target);action?.(target);}
     return target;
   }
@@ -532,7 +539,7 @@
     const index=positions.get(key) ?? dateLayout?.draft(key)?.index;
     if(index===undefined)return false;
     navigation={r,c};const ticket=++navigationGeneration;
-    const ready=(dayDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+columns[c]+'"]');
+    const ready=(inlineDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+columns[c]+'"]');
     if(ready?.isConnected){
       window.VitrineGrid.select(ready);ready.focus({preventScroll:true});ensureVisible(index,key);
       if(ready.dataset.column!==cell.dataset.column)window.VitrineGrid.reveal(ready);
@@ -544,7 +551,7 @@
     (async()=>{
       await page(Math.floor(index/pageSize));if(ticket!==navigationGeneration)return;
       ensureVisible(index,key);await render();if(ticket!==navigationGeneration)return;
-      const target=(dayDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+columns[c]+'"]');
+      const target=(inlineDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+columns[c]+'"]');
       if(target){window.VitrineGrid.select(target);target.focus({preventScroll:true});window.VitrineGrid.reveal(target);}
     })().catch(report);return true;
   }
@@ -616,7 +623,7 @@
     if (filledDrafts.length) manifestWriteEpoch++;
     for (const key of filledDrafts) {
       const slot=dateLayout?.draft(String(key));
-      if (!slot) continue;
+      if (!slot?.key) continue;
       dayRefills.set(slot.key,Math.min(2,(dayRefills.get(slot.key)??0)+1));
     }
     if (removedRow!==null && positions.has(String(removedRow))) removedRows.add(Number(removedRow));
@@ -877,7 +884,7 @@
     get total(){return ids.length;}
   });
   if(tripDraftBody)tripDraftBody.append(tail);
-  if(dateLayout && initial.length) body.replaceChildren(...dateLayout.rowsWithDividers(initial,initialStart,body,visibleColumns().length+1,mountedDayDraft));
+  if(dateLayout && initial.length) body.replaceChildren(...dateLayout.rowsWithDividers(initial,initialStart,body,visibleColumns().length+1,mountedInlineDraft));
   if(openUnfiltered && initial.length){
     stamp(top,startPadding+windowOffset(initialStart));
     stampEnd(ids.length);

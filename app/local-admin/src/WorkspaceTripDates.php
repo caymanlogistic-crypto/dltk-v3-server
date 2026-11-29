@@ -49,7 +49,7 @@ function workspace_trip_day_draft_date(int $row): ?string {
 }
 
 function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?string {
-    if ($row>=-WORKSPACE_AVTOVYVOZ_DRAFT_ROWS) return null;
+    if ($row>=-WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS) return null;
     $date=workspace_trip_day_draft_date($row);
     if ($table['slug']!=='vyvoz' || $date===null || !is_int($anchor) || $anchor<1) {
         throw new ApiError('invalid_trip_day','Проверьте дату новой строки рейса.');
