@@ -102,9 +102,13 @@
     const format=date=>date.split('-').reverse().join('.');
     const editions=dates.map((date,index)=>(dates.length>1 ? '['+(index+1)+'] ' : '')+'с '+format(date)).join(', ');
     const {terminal,container}=active.trip;
-    const heading=[[terminal,editions].filter(Boolean).join(' - '),container].filter(Boolean).join(' · ');
-    tripContext.hidden=!heading;
-    tripContext.textContent=heading ? ' · '+heading : '';
+    tripContext.hidden=!(terminal || editions || container);
+    tripContext.replaceChildren(
+      terminal ? ' · '+terminal : '',
+      editions ? (terminal ? ' - ' : ' · ') : '',
+      editions ? node('span','vitrine-services-tariff-edition',editions) : '',
+      container ? ' · '+container : '',
+    );
     for (const line of lines) {
       const index=dates.length>1 ? dates.indexOf(line.tariffEdition()) : -1;
       line.tariffMarker.textContent=index===-1 ? '' : '['+(index+1)+']';

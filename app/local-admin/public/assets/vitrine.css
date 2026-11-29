@@ -3515,6 +3515,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-services-dialog .modal-title { margin:0; }
 .vitrine-trip-services-dialog .modal-foot { padding-block:7px; flex-wrap:wrap; }
 .vitrine-trip-services-dialog [data-services-context] { overflow-wrap:anywhere; }
+.vitrine-services-tariff-edition { color:var(--accent); }
 .vitrine-trip-services-dialog [hidden] { display:none; }
 .vitrine-services-storage {
   display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
@@ -3539,6 +3540,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-storage-table th:first-child { width:14%; }
 .vitrine-storage-table th:nth-child(2) { width:9%; }
 .vitrine-storage-table th, .vitrine-storage-table td { vertical-align:top; overflow-wrap:anywhere; }
+.vitrine-storage-table tbody tr > :nth-child(-n+2) { vertical-align:middle; }
 .vitrine-storage-entry { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,106px) minmax(0,1fr); align-items:center; gap:4px; }
 .vitrine-storage-entry + .vitrine-storage-entry { margin-block-start:3px; }
 .vitrine-storage-table .vitrine-services-rate { gap:3px; flex-direction:row; }
