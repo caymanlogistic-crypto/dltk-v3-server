@@ -41,6 +41,27 @@ function vitrine_rows_endpoint(): never {
     if (!is_string($value) || !preg_match('/^\d+(?:,\d+){0,99}$/D',$value)) throw new ApiError('invalid_rows','Запрашивайте от 1 до 100 строк.');
     $ids = array_map('intval',explode(',',$value));
     $directory = vitrine_directory_requested();
+    if (isset($_GET['tripCharge'])) {
+        $field=$_GET['tripCharge'];
+        $table=workspace_table();
+        if ($directory!==null || count($ids)!==1 || !is_string($field)
+            || !in_array($field,WORKSPACE_TRIP_CHARGE_FIELDS,true) || !workspace_trip_storage_enabled($table)) {
+            throw new ApiError('not_found','Тариф доступен для терминальных расходов рейса.',404);
+        }
+        $catalogId=vitrine_catalog_links($table)['E']['id']??null;
+        foreach (['E','I','AZ','BB',$field] as $visible) workspace_require('field',$visible,'view',$table['id']);
+        workspace_require('field',$field,'edit',$table['id']);
+        if ($catalogId===null) throw new ApiError('not_found','Справочник терминалов не найден.',404);
+        workspace_require('catalog',(string)$catalogId,'view',$table['id']);
+        $row=vitrine_data($ids,($_GET['archive']??null)==='1')['rows'][0]??null;
+        if ($row===null || $row['rowIndex']!==$ids[0]) throw new ApiError('not_found','Рейс не найден.',404);
+        header('Cache-Control: no-store');
+        $meta=['variants'=>(object)(WORKSPACE_TRIP_CHARGE_VARIANTS[$field]??[]),
+            'selected'=>$row['tripChargeOptions'][$field]??null];
+        $date=workspace_trip_storage_date($row['values']['BB']??null);
+        if ($date===null) json_response(['prices'=>[],'message'=>'Укажите дату выпуска.']+$meta);
+        json_response(workspace_trip_charge_rates($row,$catalogId,$field,$date)+$meta);
+    }
     if (($_GET['tripDriver']??'')==='1') {
         if ($directory!==null || count($ids)!==1) throw new ApiError('invalid_rows','Выберите один рейс.');
         header('Cache-Control: no-store');
@@ -368,6 +389,15 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $comparison = $pasteData + ($rangeEdit ? ['rangeEdit'=>true] : []);
     if ($dayDraft) $comparison['draftAnchor']=$body['draftAnchor']??null;
     if ($formulaField) $comparison['tripFormula']=$formula;
+    if (array_key_exists('tripChargeOption',$body)) {
+        $option=$body['tripChargeOption'];
+        $variants=WORKSPACE_TRIP_CHARGE_VARIANTS[$body['column']]??null;
+        if ($data['table']['slug']!=='vyvoz' || $body['reset'] || $clear
+            || $variants===null || !is_string($option) || ($option!=='' && !isset($variants[$option]))) {
+            throw new ApiError('invalid_trip_charge','Выберите вид услуги из списка.');
+        }
+        $comparison['tripChargeOption']=$option;
+    }
     if (!$clear && $body['column']==='M' && !empty($current['catalogBindings']['M']) && !array_key_exists('dropoffDetails',$body)) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
     }

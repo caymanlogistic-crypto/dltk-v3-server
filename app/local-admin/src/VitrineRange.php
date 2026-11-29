@@ -85,6 +85,9 @@ function vitrine_save_range(?string $directory, array $body): array {
             if (!$paste && !$clear && $directory===null && $column==='B' && isset($cells[$index]['orderStatus'])) {
                 $cell['orderStatus'] = $cells[$index]['orderStatus'];
             }
+            if (!$paste && !$clear && $directory===null && isset($cells[$index]['tripChargeOption'])) {
+                $cell['tripChargeOption']=$cells[$index]['tripChargeOption'];
+            }
             if (!$paste && !$clear && $directory===null && isset($cells[$index]['fieldColorStatus'])) {
                 $cell['fieldColorStatus']=$cells[$index]['fieldColorStatus'];
             }

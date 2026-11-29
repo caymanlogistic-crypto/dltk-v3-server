@@ -131,7 +131,9 @@
         const orderStatus=priorOrderStatus.get(key);
         history.push({...payload(cell,before),reset,beforeRevision:initial.revision,beforeHash:initial.baseHash,
           ...(orderStatus!==undefined && orderStatus!==cell.dataset.orderStatus && before!=='' ? {orderStatus} : {}),
-          ...(fieldColorStatus && result.fieldColorStatus==='' && before!=='' ? {fieldColorStatus} : {})});
+          ...(fieldColorStatus && result.fieldColorStatus==='' && before!=='' ? {fieldColorStatus} : {}),
+          ...(!reset && before!=='' && Object.hasOwn(result,'previousTripChargeOption')
+            ? {tripChargeOption:result.previousTripChargeOption} : {})});
         if (requiresForm(cell) && before!=='' && change.payload.value==='') blocked=true;
         const address=addressSnapshots.get(key);
         if (result.unloadChanged && !byTarget.has(initial.row+':K')) {

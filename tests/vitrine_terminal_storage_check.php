@@ -130,4 +130,32 @@ $columns=workspace_trip_calculation_columns(12,array_keys($inputs+$totals+WORKSP
 workspace_trip_apply_totals($inputs,$columns);
 storage_check(array_intersect_key($inputs,$totals),$totals,'Avtovyvoz subtotals and total');
 storage_check(workspace_trip_calc_input('1000.5'),'1 000,50','Trip amount formatting');
+$charge=static fn(string $service,float $amount,string $mode='Общий',string $condition=''): array=>[
+    'section'=>'Терминалы','service'=>$service,'mode'=>$mode,'condition'=>$condition,'rates'=>[40=>$amount],'from'=>$first,
+];
+$charges=[
+    $charge('Крановые операции на терминале, крановые КФК',3721),
+    $charge('Крановая операция при перемещении контейнера в другой сток',2989),
+    $charge('Стоимость услуг документального сопровождения, за 1 ДТ.',4819),
+    $charge('Прибытие нескольких товарных партий в 1 транспортном средстве',5124),
+    $charge('Организация досмотра, крановые операции и ПРР',28792,'Общий','осмотр и вытарка от 10% до 50%'),
+    $charge('Организация досмотра, крановые операции и ПРР',65270,'Общий','осмотр и вытарка 100%'),
+    $charge('Терминальная обработка по приему груженого контейнера в составе контейнерного поезда (в режиме ВТТ)',43554),
+    $charge('Терминальная обработка на станции по приему груженого контейнера в составе контейнерного поезда (в режиме ГТД)',18300),
+];
+foreach (['BG'=>'3 721','BH'=>'4 819','BI'=>'5 124'] as $field=>$amount) {
+    $rates=workspace_trip_charge_options($charges,$field,40,'ВТТ')['prices'];
+    storage_check(array_column($rates,'amount'),[$amount],'Select the correct service for '.$field);
+    storage_check($rates[0]['from'],$first,'Carry the effective date of the chosen tariff');
+}
+$inspection=workspace_trip_charge_options($charges,'BJ',40,'ВТТ')['prices'];
+storage_check(array_column($inspection,'amount','option'),[
+    'inspection-10-50'=>'28 792','inspection-100'=>'65 270',
+],'Keep distinct inspection variants');
+foreach (['ВТТ'=>'43 554','ГТД'=>'18 300'] as $mode=>$amount) {
+    $rates=workspace_trip_charge_options($charges,'BK',40,$mode)['prices'];
+    storage_check(array_column($rates,'amount','option'),['train'=>$amount],'Match TO to the selected customs mode');
+}
+storage_check(workspace_trip_charge_options($charges,'BG',45,'ВТТ')['prices'],[],
+    'A missing size does not fall back to another price');
 echo "Terminal storage checks passed.\n";

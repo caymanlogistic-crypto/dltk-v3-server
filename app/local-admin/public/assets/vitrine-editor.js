@@ -56,6 +56,7 @@
   const isDropoffCell = cell => Boolean(window.VitrineDropoff?.supports(cell));
   function hasDraft(editor) {
     return editor.field.value !== editor.initialValue
+      || editor.tripChargeOption!==editor.initialTripChargeOption
       || editor.dropoff?.dirty()
       || editor.fleetDriver?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
@@ -141,7 +142,8 @@
     return {cell, value:cell.dataset.formula??cell.textContent, edited:cell.classList.contains('local-edited'), beforeRevision:Number(cell.dataset.revision), beforeHash:cell.dataset.base};
   }
   function rememberPaste(before, result) {
-    pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash});
+    pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash,
+      tripChargeOption:result.previousTripChargeOption});
   }
   function updatePreviousUndo(state) {
     for (let index=pasteUndo.length-1;index>=0;index--) {
@@ -176,7 +178,8 @@
     }
     undoing = true; pendingCells.add(cell); cell.setAttribute('aria-busy','true');
     try {
-      const result = await writeCell(cell,entry.value,!entry.edited,null,'undo');
+      const result = await writeCell(cell,entry.value,!entry.edited,null,'undo',undefined,undefined,undefined,undefined,
+        {tripChargeOption:entry.edited && entry.value!=='' ? entry.tripChargeOption : undefined});
       applyResult(cell,result); pasteUndo.pop();
       updatePreviousUndo({row:Number(cell.dataset.row),column:cell.dataset.column,
         beforeRevision:entry.beforeRevision,beforeHash:entry.beforeHash,revision:result.revision,baseHash:result.baseHash});
@@ -292,7 +295,7 @@
     return Number(cell.parentElement.querySelector('td[data-column="J"]')?.dataset.revision || 0);
   }
   const tripDraftRequests=new WeakMap();
-  async function writeCell(cell, value, reset = false, paste = null, editAction = null, orderStatus = undefined, dropoffDetails = undefined, fleetGroup = undefined, birthRevision = undefined, fieldColorEdit = undefined) {
+  async function writeCell(cell, value, reset = false, paste = null, editAction = null, orderStatus = undefined, dropoffDetails = undefined, fleetGroup = undefined, birthRevision = undefined, editFields = undefined) {
     const draft=cell.closest('[data-trip-draft]');
     if (!draft && cell.closest('[data-draft-slot]')) return window.VitrineDirectoryDrafts.write(cell,value,fleetGroup);
     if (!fleetGroup && fleetGroups.length && cell.dataset.column==='P') {
@@ -302,7 +305,7 @@
     const payload={row:Number(cell.dataset.row),column:cell.dataset.column,value,
       revision:Number(cell.dataset.revision || 0),baseHash:cell.dataset.base,reset,editAction:editAction||(reset?'reset':paste?'paste':'edit'),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
-      ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...fieldColorEdit};
+      ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...editFields};
     const signature=draft ? JSON.stringify(payload) : null;
     const previous=tripDraftRequests.get(cell);
     const requestId=previous?.signature===signature ? previous.requestId : crypto.randomUUID();
@@ -386,11 +389,11 @@
     });
     position(); field.focus(); field.setSelectionRange(field.value.length,field.value.length);
   }
-  async function save(reset = false) {
+  async function save(reset = false, clear = false) {
     if (!active || active.saving) return;
     const editor = active;
     if (editor.cell.dataset.kind === 'password' && editor.field.value === '') { close(); return; }
-    if (!reset && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') && !hasDraft(editor)) {
+    if (!reset && !clear && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') && !hasDraft(editor)) {
       close();
       return;
     }
@@ -400,7 +403,7 @@
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
       editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.paste;
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
-    const value = colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
+    const value = clear ? '' : colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.dropoff && !colorOnly && !value) {
       report('Выберите точку сдачи из списка.','info');
@@ -419,6 +422,10 @@
     editor.error.hidden = true;
     editor.buttons.forEach(button => { button.disabled = true; });
     editor.field.disabled = true;
+    if (editor.tripChargeControl) editor.tripChargeControl.disabled=true;
+    const tariffCheckbox=editor.tariff?.checkbox;
+    const canToggleTariff=tariffCheckbox && !tariffCheckbox.disabled;
+    if (canToggleTariff) tariffCheckbox.disabled=true;
     if (editor.orderField) editor.orderField.disabled = true;
     if (editor.requestField) editor.requestField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
@@ -428,9 +435,10 @@
     const cell = editor.cell;
     const before = snapshot(cell);
     try {
-      const result = await writeCell(cell, value, reset, reset ? null : editor.paste,null,
+      const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
-        colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,fieldColorEdit);
+        colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
+        {...fieldColorEdit,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
       if(result.createdRow){
         editor.saving=false;
         close(false);
@@ -438,18 +446,20 @@
         return;
       }
       applyResult(cell,result);
-      if (!reset && editor.paste && !result.draft) rememberPaste(before,result);
+      if (!reset && !clear && editor.paste && !result.draft) rememberPaste(before,result);
       editor.saving = false;
       close();
       if (result.draftSaved) {
         await window.VitrineDirectoryDrafts.finish(cell);
         return;
       }
-      if (!result.draft) flash(cell);
+      if (!result.draft) flash(cell,false,clear);
     } catch (error) {
       editor.saving = false;
       editor.buttons.forEach(button => { button.disabled = false; });
       editor.field.disabled = false;
+      if (editor.tripChargeControl) editor.tripChargeControl.disabled=false;
+      if (canToggleTariff) tariffCheckbox.disabled=false;
       if (editor.orderField) editor.orderField.disabled = false;
       if (editor.requestField) editor.requestField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
@@ -503,6 +513,86 @@
       dirty:() => fields.some((input,index) => input.value !== initial[index]),
       values:() => Object.fromEntries(peers.map((peer,index) => [peer.dataset.column,fields[index].value]))};
   }
+  async function fillTripCharge(editor, tariff, allowSuggestion) {
+    const {cell,field} = editor;
+    const {label,checkbox,caption} = tariff;
+    const endpoint = window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(cell.dataset.row)],rowFilters:true});
+    const params = new URL(endpoint,location.href);
+    params.searchParams.set('tripCharge',cell.dataset.column);
+    try {
+      const response = await fetch(params,{credentials:'same-origin'});
+      if (!response.ok) throw new Error();
+      const {prices,message,selected,variants} = await response.json();
+      if (active!==editor || editor.saving) return;
+
+      let rate=null, manualValue=field.value;
+      const canPrefill=allowSuggestion && !editor.initialValue && !hasDraft(editor);
+      const pickRate = option => {
+        const available=prices.filter(price=>price.option===option);
+        return available.length===1 ? available[0] : null;
+      };
+      function setTariff(next, useTariff, hint) {
+        if (rate && checkbox.checked && field.value===rate.amount) field.value=manualValue;
+        rate=next;
+        checkbox.disabled=!rate;
+        checkbox.checked=false;
+        if (rate) {
+          const [year,month,day]=rate.from.split('-');
+          caption.replaceChildren('Тариф: ',element('strong','',
+            `${rate.amount} ₽ (действует с ${day}.${month}.${year.slice(-2)})`));
+          manualValue=field.value;
+          if (useTariff) {
+            field.value=rate.amount;
+            checkbox.checked=true;
+          }
+        } else caption.textContent=hint || message || 'Ставка в прайсе не найдена.';
+        fitEditor();
+      }
+      checkbox.addEventListener('change',()=>{
+        if (!rate) return;
+        if (checkbox.checked) {
+          manualValue=field.value;
+          field.value=rate.amount;
+        } else if (field.value===rate.amount) field.value=manualValue;
+        fitEditor();
+      });
+      field.addEventListener('input',()=>{
+        checkbox.checked=false;
+      });
+
+      const variantNames=Object.entries(variants);
+      if (!variantNames.length) {
+        setTariff(pickRate(''),canPrefill);
+        return;
+      }
+
+      const variantLabel=cell.dataset.column==='BJ' ? 'Вид досмотра' : 'Вид отправки';
+      const chooseHint='Выберите '+variantLabel.toLocaleLowerCase('ru')+'.';
+      const options=[{value:'',label:'Не выбран'},...variantNames.map(([code,name])=>{
+        const found=pickRate(code);
+        return {value:code,label:found ? name+' · '+found.amount+' ₽' : name};
+      })];
+      const initial=options.some(option=>option.value===selected) ? selected : '';
+      const control=window.VitrineSelect.create(options,initial,{showLabels:true});
+      control.field.setAttribute('aria-label',variantLabel);
+      const group=element('div','vitrine-editor-field-group');
+      group.append(element('div','field-label',variantLabel),control.element);
+      label.after(group);
+      editor.tripChargeControl=control.field;
+      editor.initialTripChargeOption=editor.tripChargeOption=initial;
+      setTariff(initial ? pickRate(initial) : null,canPrefill,initial ? '' : chooseHint);
+      control.field.addEventListener('change',()=>{
+        const choice=control.resolveValue() || '';
+        editor.tripChargeOption=choice;
+        setTariff(choice ? pickRate(choice) : null,true,choice ? '' : chooseHint);
+      });
+    } catch {
+      if (active===editor) {
+        caption.textContent = 'Не удалось загрузить тариф.';
+        fitEditor();
+      }
+    }
+  }
   function open(cell, firstCharacter = null) {
     const terminalPriceLink=cell.querySelector('[data-terminal-price-link]');
     if (terminalPriceLink) {
@@ -552,6 +642,7 @@
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
     const catalogEditor = documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
     const incomeEditor = !catalog && cell.dataset.column==='X' && document.body.dataset.workspaceTable==='vyvoz';
+    const tripCharge = isTripGrid && ['BG','BH','BI','BJ','BK'].includes(cell.dataset.column) && Number(cell.dataset.row)>0;
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
     const slotApplicationEditor = !catalog && cell.dataset.column==='N' && document.body.dataset.workspaceTable==='vyvoz';
     const commentEditor = !catalog && ['V','AK'].includes(cell.dataset.column) && document.body.dataset.workspaceTable==='vyvoz';
@@ -699,6 +790,20 @@
         if (field.value && event.inputType?.startsWith('insert')) requestField.checked = false;
       });
     } else panel.append(control?.element || field);
+    let tariff=null;
+    if (tripCharge) {
+      const label=element('label','checkbox-item vitrine-editor-help');
+      const checkbox=element('input');
+      checkbox.type='checkbox';
+      checkbox.disabled=true;
+      const mark=element('span','checkbox-mark');
+      mark.setAttribute('aria-hidden','true');
+      const caption=element('span','','Загружаю тариф…');
+      caption.setAttribute('aria-live','polite');
+      label.append(checkbox,mark,caption);
+      panel.append(label);
+      tariff={label,checkbox,caption};
+    }
     const fieldColor=fieldColorLists[cell.dataset.column];
     if (fieldColor || cell.hasAttribute('data-order-status')) {
       const statuses=fieldColor ? fieldColor.statuses : orderStatuses;
@@ -758,7 +863,13 @@
     saveButton.addEventListener('click', () => save());
     cancelButton.addEventListener('click', close);
     actions.append(saveButton, cancelButton);
-    if (!password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
+    if (tripCharge) {
+      const clearButton = element('button','btn btn-secondary','Очистить');
+      clearButton.type = 'button';
+      clearButton.addEventListener('click',() => save(false,true));
+      buttons.push(clearButton);
+      actions.append(clearButton);
+    } else if (!password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
       const resetButton = element('button', 'btn btn-secondary vitrine-editor-reset', 'Исходное');
       resetButton.type = 'button'; resetButton.addEventListener('click', () => save(true));
       buttons.push(resetButton); actions.append(resetButton);
@@ -784,7 +895,7 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
@@ -809,6 +920,7 @@
     field.addEventListener('input',fitEditor);
     fitEditor();
     field.focus();
+    if (tariff) fillTripCharge(active,tariff,firstCharacter===null);
     const caret=firstCharacter===null && searchableCatalog ? 0 : field.value.length;
     field.setSelectionRange(caret,caret);
     if ((fleetEditor || dropoffEditor || typeEditor || unloadEditor) && firstCharacter !== null) {
@@ -1171,6 +1283,7 @@
         else if (active.field.dataset.customSelect) active.field.value = value;
         else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
         active.paste = paste;
+        if (editor.tariff) editor.field.dispatchEvent(new Event('input',{bubbles:true}));
         window.VitrineRange?.pasted();
         fitEditor();
       } catch(error) { report(error.message || 'Не удалось проверить вставку.','danger'); }
