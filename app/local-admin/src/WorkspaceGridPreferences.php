@@ -48,18 +48,32 @@ function workspace_merge_legacy_column_list(array $legacy,array $current,array $
     return array_merge($order,array_slice($legacy,$index));
 }
 
+function workspace_upgrade_grid_order(array $grid,array $saved): array {
+    $version=$grid['columnOrderVersion']??null;
+    if (($saved['columnOrderVersion']??null)===$version) return $saved;
+
+    $order=$saved['settings']['order']??null;
+    if (isset($grid['columnOrderBlock']) && is_array($order)) {
+        $block=array_values(array_intersect($grid['columnOrderBlock'],array_column($grid['columns'],'letter')));
+        foreach ($order as $index=>$column) {
+            if (!in_array($column,$block,true)) continue;
+            $saved['settings']['order']=[...array_slice($order,0,$index),...$block,
+                ...array_values(array_diff(array_slice($order,$index),$block))];
+            break;
+        }
+    } else {
+        unset($saved['settings']['order']);
+    }
+    $saved['columnOrderVersion']=$version;
+    return $saved;
+}
+
 function workspace_read_preferences(array $grid, int $userId): array {
     if (isset($grid['catalogId']) || isset($grid['directoryKey'])) {
         $key = workspace_catalog_preferences_key($grid, $userId);
         $value = wquery('SELECT value FROM workspace_meta WHERE `key`=?', [$key])->fetchColumn();
         $preferences=$value === false ? ['settings'=>null, 'version'=>0] : json_decode($value, true);
-        $orderVersion=$grid['columnOrderVersion']??null;
-        if ($orderVersion!==null && ($preferences['columnOrderVersion']??null)!==$orderVersion) {
-            if (is_array($preferences['settings'])) {
-                unset($preferences['settings']['order']);
-            }
-            $preferences['columnOrderVersion']=$orderVersion;
-        }
+        if (isset($grid['columnOrderVersion'])) $preferences=workspace_upgrade_grid_order($grid,$preferences);
         return workspace_upgrade_grid_preferences($grid,$preferences,true);
     }
     $row = wquery('SELECT settings,version FROM user_view_preferences WHERE user_id=? AND table_id=?', [$userId, $grid['id']])->fetch();
@@ -119,7 +133,7 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         : [];
     if ($saved!==false) {
         $defaults=workspace_upgrade_grid_preferences($grid,json_decode($saved,true));
-        if (($defaults['columnOrderVersion']??null)!==$orderVersion) unset($defaults['settings']['order']);
+        $defaults=workspace_upgrade_grid_order($grid,$defaults);
         $defaults['settings']=workspace_prune_preference_columns($defaults['settings'],$columns)+$baseline;
         return $defaults;
     }

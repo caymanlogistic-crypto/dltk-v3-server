@@ -222,6 +222,21 @@ $expenses=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$tripColumns,'def
 storage_check(array_column($expenses['columns'],'letter'),['B','E','F','BB','BG','A','J'],
     'The expense view keeps its priority and includes other columns');
 storage_check($expenses['defaultHiddenColumns'],['A','J'],'Other columns start hidden in the expense view');
+$operationFields=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
+$operationGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>array_map(
+    static fn(string $letter): array=>['letter'=>$letter],
+    ['B','BF','BG','BH','BI','BJ','BK','BL','CJ','CK','CL','CM','CN','CO','CP','CQ','CR','CS',
+])]);
+storage_check(array_column($operationGrid['columns'],'letter'),
+    ['B','BF',...$operationFields,'BJ','BK','BL'],'The default operation order matches the services dialog');
+$savedOrder=['settings'=>['order'=>['B','BL','BF','BG','BJ','CP','BK','BH'],'hidden'=>['CP'],'widths'=>['BG'=>86]]];
+$ordered=workspace_upgrade_grid_order($operationGrid,$savedOrder);
+storage_check($ordered,['settings'=>['order'=>['B','BL','BF',...$operationFields,'BJ','BK'],
+    'hidden'=>['CP'],'widths'=>['BG'=>86]],'columnOrderVersion'=>1],
+    'Upgrade old operation columns as a block while keeping unrelated layout choices');
+$ordered['settings']['order']=['B','CP','CO','BL'];
+storage_check(workspace_upgrade_grid_order($operationGrid,$ordered),$ordered,
+    'An order saved after the upgrade remains editable');
 $legacyLayout=['settings'=>['order'=>['F','B','E','BB','BG'],'hidden'=>['E'],'widths'=>['F'=>78]],'version'=>5];
 $expanded=workspace_upgrade_grid_preferences($expenses,$legacyLayout);
 storage_check($expanded['settings'],['order'=>['F','B','E','BB','BG'],'hidden'=>['E','A','J'],'widths'=>['F'=>78]],

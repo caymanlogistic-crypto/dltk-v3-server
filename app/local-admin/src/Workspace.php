@@ -98,8 +98,9 @@ function workspace_table_display_title(string $slug,string $title): string {
     return $slug==='vyvoz' ? 'Автовывоз' : $title;
 }
 
-const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF','BG','BH','BI','BJ',
-    'BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV',...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS];
+const WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
+const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF',
+    ...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BJ','BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 
 function workspace_project_trip_service_columns(array $columns): array {
     $services=($_GET['tripServiceColumns']??null)==='1';
@@ -118,15 +119,10 @@ function workspace_vitrine_field_visible(array $column,int $tableId): bool {
         && (!isset($column['tripServiceParent']) || workspace_can('field',$column['tripServiceParent'],'view',$tableId));
 }
 
-function workspace_trip_expenses_default_columns(array $columns): array {
-    return [...WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,...array_column(
-        array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation'])),'letter')];
-}
-
 function workspace_trip_expenses_columns(array $columns,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
     $expenses=[];
-    foreach (workspace_trip_expenses_default_columns($columns) as $letter) {
+    foreach (WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS as $letter) {
         if (isset($byLetter[$letter])) $expenses[$letter]=$byLetter[$letter];
     }
     return array_values($includeAdditional ? $expenses+$byLetter : $expenses);
@@ -139,8 +135,10 @@ function workspace_trip_view_grid(array $grid): array {
         $grid['directoryKey']='vyvoz-terminal-expenses';
         $grid['columns']=workspace_trip_expenses_columns($grid['columns']);
         $grid['defaultHiddenColumns']=array_values(array_diff(
-            array_column($grid['columns'],'letter'),workspace_trip_expenses_default_columns($grid['columns'])
+            array_column($grid['columns'],'letter'),WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS
         ));
+        $grid['columnOrderVersion']=1;
+        $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;
         $grid['columnVisibilityVersion']=1;
     }
     return $grid;
