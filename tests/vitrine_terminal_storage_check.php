@@ -229,15 +229,20 @@ storage_check($expenses['defaultHiddenColumns'],['A','J'],'Other columns start h
 $operationFields=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
 $operationGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>array_map(
     static fn(string $letter): array=>['letter'=>$letter],
-    ['B','BF','BG','BH','BI','BJ','BK','BL','CJ','CK','CL','CM','CN','CO','CP','CQ','CR','CS',
+    ['B','BF','BG','BH','BI','BJ','BK','BL','CJ','CK','CL','CM','CN','CO','CP','CQ','CR','CS','CT',
 ])]);
 storage_check(array_column($operationGrid['columns'],'letter'),
-    ['B','BF',...$operationFields,'BJ','BK','BL'],'The default operation order matches the services dialog');
+    ['B','BF','BJ','CT','BL',...$operationFields,'BK'],'The expense subtotals precede the terminal total and operation details');
 $savedOrder=['settings'=>['order'=>['B','BL','BF','BG','BJ','CP','BK','BH'],'hidden'=>['CP'],'widths'=>['BG'=>86]]];
 $ordered=workspace_upgrade_grid_order($operationGrid,$savedOrder);
-storage_check($ordered,['settings'=>['order'=>['B','BL','BF',...$operationFields,'BJ','BK'],
-    'hidden'=>['CP'],'widths'=>['BG'=>86]],'columnOrderVersion'=>1],
+storage_check($ordered,['settings'=>['order'=>['B','BJ','CT','BL','BF',...$operationFields,'BK'],
+    'hidden'=>['CP'],'widths'=>['BG'=>86]],'columnOrderVersion'=>2],
     'Upgrade old operation columns as a block while keeping unrelated layout choices');
+$v1Order=['settings'=>['order'=>['B','BL','BK','CP','CO','BJ','CT'],'hidden'=>['BJ','CO']],
+    'columnOrderVersion'=>1];
+$v2Order=workspace_upgrade_grid_order($operationGrid,$v1Order);
+storage_check($v2Order['settings'],['order'=>['B','BJ','CT','BL','BK','CP','CO'],'hidden'=>['CO']],
+    'Add the subtotals without moving operation details in a current saved layout');
 $ordered['settings']['order']=['B','CP','CO','BL'];
 storage_check(workspace_upgrade_grid_order($operationGrid,$ordered),$ordered,
     'An order saved after the upgrade remains editable');
@@ -307,6 +312,14 @@ storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden
     ['E','CO','CP','CQ','CR','CS'],'An old main layout gains the new columns hidden without changing its other columns');
 storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden'=>[]],'columnVisibilityVersion'=>1])['settings']['hidden'],
     [],'The current main layout can explicitly show the operation columns');
+$mainGrid['columnVisibilityVersion']=2;
+$mainGrid['columnVisibilityAdditions']=[2=>['CT']];
+storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden'=>['CP']],'columnVisibilityVersion'=>1])['settings']['hidden'],
+    ['CP','CT'],'An existing main layout hides only the newly introduced subtotal');
+$subtotal=[['letter'=>'CT','tripService'=>true,'tripServiceSubtotal'=>true]];
+storage_check(workspace_project_trip_service_columns($subtotal),[],'Previously opened tabs omit the new subtotal column');
+$_GET['tripServiceSubtotals']='1';
+storage_check(workspace_project_trip_service_columns($subtotal),$subtotal,'Current tabs receive the subtotal column');
 $_GET=$previousQuery;
 $values=workspace_trip_services_amounts([
     'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),
@@ -317,13 +330,15 @@ $values=workspace_trip_services_amounts([
 storage_check($values,['BG'=>'5 781,50','CJ'=>'50','CK'=>'25','CL'=>'100','CM'=>'200','CN'=>'500'],
     'Unpriced and unselected lines leave all priced amounts intact');
 $values['BF']='400';
-$fields=array_unique(array_merge(['BL','BU','BV','BO','BR','BS','BT','BM','BN','BP','BQ','BF'],
+$fields=array_unique(array_merge(['BL','BU','BV','BO','BR','BS','BT','BM','BN','BP','BQ','BF','CT'],
     WORKSPACE_TRIP_SERVICE_FIELDS));
-$calculated=workspace_trip_calculation_columns(null,$fields,true);
+$calculated=workspace_trip_calculation_columns(null,$fields,true,true);
 workspace_trip_apply_totals($values,$calculated,true);
+storage_check($values['CT'],'6 656,50','The extra services subtotal includes only the eight additional services');
 storage_check($values['BL'],'7 056,50','The terminal total includes storage and all service columns');
 storage_check($values['BV'],'7 056,50','Final total includes added terminal charges exactly once');
-$masked=workspace_trip_calculation_columns(null,array_values(array_diff($fields,['CJ'])),true);
+$masked=workspace_trip_calculation_columns(null,array_values(array_diff($fields,['CJ'])),true,true);
+storage_check($masked['CT']['field'],'','Extra services totals do not disclose a hidden source value');
 storage_check($masked['BL']['field'],'','A hidden service field is not revealed through the total');
 storage_check($masked['BV']['field'],'','A hidden service field is not revealed through the final total');
 

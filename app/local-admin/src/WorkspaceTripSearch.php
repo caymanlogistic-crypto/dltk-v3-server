@@ -20,7 +20,8 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $servicesEnabled=workspace_trip_services_enabled($table);
     $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
     $calculated=workspace_trip_storage_enabled($table)
-        ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible),$servicesEnabled) : [];
+        ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible),$servicesEnabled,
+            in_array(true,array_column($columns,'tripServiceSubtotal'),true)) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&

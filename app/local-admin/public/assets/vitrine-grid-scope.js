@@ -15,6 +15,7 @@
     if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {
       params.set('tripServiceColumns','1');
       params.set('tripOperationColumns','1');
+      params.set('tripServiceSubtotals','1');
     }
     if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');

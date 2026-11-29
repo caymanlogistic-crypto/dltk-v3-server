@@ -17,6 +17,8 @@ const WORKSPACE_TRIP_SERVICE_FIELDS = [...WORKSPACE_TRIP_CHARGE_FIELDS,...WORKSP
 const WORKSPACE_TRIP_SERVICE_OPERATION_COLUMNS = [
     'CO'=>'train', 'CP'=>'wagon', 'CQ'=>'inspection-10-50', 'CR'=>'inspection-50-80', 'CS'=>'inspection-100',
 ];
+const WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN = 'CT';
+const WORKSPACE_TRIP_SERVICE_EXTRAS_FIELDS = ['BG','CJ','CK','BH','CL','CM','BI','CN'];
 const WORKSPACE_TRIP_SERVICE_RESULT_NOTE = 'Откройте услуги терминала в столбце «Итог ТО».';
 
 const WORKSPACE_TRIP_TOTAL_FIELDS = [
@@ -162,13 +164,14 @@ function workspace_trip_storage_adjusted_total(array $calculation,array $overrid
     return [array_sum($amounts),array_map(static fn(int $amount): string=>(string)$amount,$days)];
 }
 
-function workspace_trip_total_fields(bool $services): array {
+function workspace_trip_total_fields(bool $services,bool $serviceExtras=false): array {
     $fields=WORKSPACE_TRIP_TOTAL_FIELDS;
     if ($services) array_push($fields['BL'],...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS);
+    if ($serviceExtras) $fields[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]=WORKSPACE_TRIP_SERVICE_EXTRAS_FIELDS;
     return $fields;
 }
 
-function workspace_trip_calculation_columns(?int $storageCatalog,array $visible,bool $services=false): array {
+function workspace_trip_calculation_columns(?int $storageCatalog,array $visible,bool $services=false,bool $serviceExtras=false): array {
     $columns=[];
     foreach (WORKSPACE_TRIP_STORAGE_FIELDS as $key) {
         $inputs=$key==='BC' ? WORKSPACE_TRIP_SVH_INPUTS : WORKSPACE_TRIP_STORAGE_INPUTS;
@@ -180,7 +183,7 @@ function workspace_trip_calculation_columns(?int $storageCatalog,array $visible,
             'field'=>$enabled ? implode(' ',$inputs) : ''];
     }
     $dependencies=[];
-    foreach (workspace_trip_total_fields($services) as $key=>$fields) {
+    foreach (workspace_trip_total_fields($services,$serviceExtras) as $key=>$fields) {
         $inputs=$fields;
         foreach ($fields as $field) {
             array_push($inputs,...($dependencies[$field]??($field==='BF' ? WORKSPACE_TRIP_STORAGE_INPUTS : [])));
@@ -194,12 +197,14 @@ function workspace_trip_calculation_columns(?int $storageCatalog,array $visible,
 }
 
 function workspace_trip_apply_totals(array &$values,array $columns,bool $services=false,bool $savedServices=false): void {
+    $serviceExtras=isset($columns[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]);
+    if ($serviceExtras) $values[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]='';
     if ($services && $savedServices) {
         foreach (['BL','BV'] as $field) {
             if (!empty($columns[$field]['field'])) $values[$field]='';
         }
     }
-    foreach (workspace_trip_total_fields($services) as $key=>$fields) {
+    foreach (workspace_trip_total_fields($services,$serviceExtras) as $key=>$fields) {
         if (empty($columns[$key]['field'])) continue;
         $amounts=[];
         $filled=false;

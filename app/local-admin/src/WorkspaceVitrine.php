@@ -92,7 +92,8 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $servicesEnabled=workspace_trip_services_enabled($t);
     $servicesAccess=$servicesEnabled ? workspace_trip_services_access($t,$archive) : [];
     $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
-    $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter'),$servicesEnabled) : [];
+    $serviceExtras=in_array(true,array_column($columns,'tripServiceSubtotal'),true);
+    $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter'),$servicesEnabled,$serviceExtras) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $numericInputs=$storageEnabled ? WORKSPACE_TRIP_CALC_INPUTS : [];
     $singleLine+=array_fill_keys(array_keys($numericInputs),true);
