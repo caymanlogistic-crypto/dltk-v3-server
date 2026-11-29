@@ -63,6 +63,22 @@
     return {units:BigInt(factor[1]+fraction),places:fraction.length,scale:10n**BigInt(fraction.length)};
   }
 
+  function sameQuantity(value,initial) {
+    if (value===initial) return true;
+    const current=readQuantity(value), before=readQuantity(String(initial));
+    return Boolean(current && before && current.units*before.scale===before.units*current.scale);
+  }
+
+  function markLine(line) {
+    const {base,factor,initial,group,quote}=line;
+    const originalRate=initial?.base??quote?.amount??'';
+    const rate=readRate(base.value);
+    const rateChanged=base.value.trim()!==originalRate.trim() && (rate===null || rate!==readRate(originalRate));
+    base.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'rate' : 'base'] || rateChanged));
+    factor.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'days' : 'factor'] ||
+      !sameQuantity(factor.value,initial?.factor??'0')));
+  }
+
   function shiftQuantity(value,step) {
     const current=readQuantity(value);
     if (!current) return step>0 ? '1' : null;
@@ -120,17 +136,19 @@
     showTripHeading();
     let sum=0n, complete=true;
     for (const line of active.lines.values()) {
+      markLine(line);
       const quantity=readQuantity(line.factor.value);
       const amount=quantity?.units ? lineAmount(readRate(line.base.value),quantity) : null;
       line.amount.textContent=amount===null ? '—' : money(amount);
       if (amount!==null) sum+=amount;
-      else if (quantity?.units!==0n) complete=false;
+      else if (!quantity || (quantity.units!==0n && line.base.value.trim()!=='')) complete=false;
     }
     const storage=active.storage??{};
     const storageAmounts={terminal:storage.terminal ? 0n : null,client:storage.client ? 0n : null};
     for (const group of active.storageGroups.values()) {
       let groupAmount=0n;
       for (const line of group.lines) {
+        markLine(line);
         const amount=storageLineAmount(line);
         line.amount.textContent=amount===null ? '—' : money(amount)+' ₽';
         if (groupAmount!==null) groupAmount=amount===null ? null : groupAmount+amount;
@@ -299,8 +317,8 @@
           continue;
         }
         const key=scope+':'+column;
-        const saved=storage.overrides?.[key]?.map(({days,rate,from})=>({
-          base:rate===null ? '' : money(BigInt(rate)),factor:String(days),from,
+        const saved=storage.overrides?.[key]?.map(({days,rate,from,modified})=>({
+          base:rate===null ? '' : money(BigInt(rate)),factor:String(days),from,modified,
         }));
         const draft=context.storageEdits.get(key)??saved;
         const auto=[...periods[stage].values()];
@@ -400,6 +418,7 @@
       input.type='text';input.id='trip-services-date-'+column;
       caption.htmlFor=input.id;
       input.value=state.value;input.readOnly=!state.editable;
+      input.toggleAttribute('data-trip-manual',state.modified);
       group.append(caption,input);
       storageFields.append(group);
       const field={input,editable:state.editable,initial:state.value};
@@ -409,6 +428,7 @@
       field.calendar=window.VitrineCalendar.attach(dialog,input,{kind:'date',min:'2000-01-01',max:'2099-12-31'});
       input.addEventListener('input',()=>{
         input.removeAttribute('aria-invalid');
+        input.toggleAttribute('data-trip-manual',state.modified || input.value!==state.value);
         const draft=storageDraft(context);
         if (draft.invalid) {
           context.storagePreview?.controller.abort();
@@ -459,13 +479,14 @@
     }
     const tariffEdition=()=>entry && base.value===entry.base ? entry.from
       : (base.value===line.quote?.amount ? line.quote.from : null);
-    const line={item,base,factor,amount,decrease,increase,entry,quote:item.rate,useQuote:!entry,tariffEdition,tariffMarker,group,row};
+    const line={item,base,factor,amount,decrease,increase,entry,initial:entry?.initial??entry,
+      quote:item.rate,useQuote:!entry,tariffEdition,tariffMarker,group,row};
     if (group) group.lines.push(line);
     else active.lines.set(id,line);
     lineState(line);
     const updatePreview=()=>{
       if (group) {
-        active.storageEdits.set(group.key,group.lines.map(line=>({base:line.base.value,factor:line.factor.value,
+        active.storageEdits.set(group.key,group.lines.map(line=>({base:line.base.value,factor:line.factor.value,initial:line.initial,
           from:line.base.value===line.entry.base ? line.entry.from : null})));
       }
       preview();
@@ -635,13 +656,14 @@
     const items={};
     for (const [id,line] of context.lines) {
       if (!line.item.editable) continue;
-      const base=line.base.value,factor=line.factor.value;
+      const base=line.base.value.trim(),factor=line.factor.value.trim()||'0';
       const quantity=readQuantity(factor);
-      if (quantity?.units===0n) continue;
+      if (quantity?.units===0n && !line.entry && !line.base.hasAttribute('data-trip-manual')) continue;
       const rate=readRate(base);
-      const legacy=rate===null && line.entry?.base===base && line.entry.factor==='1' && factor==='1';
-      const invalid=!quantity ? line.factor : legacy || lineAmount(rate,quantity)!==null ? null
-        : rate===null ? line.base : line.factor;
+      const legacy=rate===null && line.entry?.base.trim()===base && quantity &&
+        (quantity.units===0n || quantity.units===quantity.scale);
+      const validAmount=base==='' || legacy || lineAmount(rate,quantity)!==null;
+      const invalid=!quantity ? line.factor : validAmount ? null : rate===null ? line.base : line.factor;
       if (invalid) {
         invalid.setAttribute('aria-invalid','true');
         context.fitAnchor=invalid.closest('tr');
@@ -651,7 +673,7 @@
         window.PlanexNotifications.show({tone:'danger',message:'Проверьте '+field+' услуги «'+line.item.label+'».'});
         return;
       }
-      items[id]={base,factor};
+      items[id]={base:legacy ? line.entry.base : base,factor};
     }
     const storageEdits=submittedStorage(context);
     if (storageEdits===null) return;

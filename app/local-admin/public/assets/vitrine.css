@@ -3557,6 +3557,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-service-rates th[scope="row"] { overflow-wrap:anywhere; }
 .vitrine-service-rates .number-input { vertical-align:middle; }
 .vitrine-service-rates .number-input:focus-within { border-color:var(--accent); }
+.vitrine-trip-services-dialog .field-input[data-trip-manual]:not([aria-invalid="true"]) { background:var(--p-warning-fill); }
 .vitrine-service-rates :is(.number-input:has(input[aria-invalid="true"]), .vitrine-services-rate .field-input[aria-invalid="true"]) {
   border-color:var(--danger-border); background:var(--danger-field);
 }

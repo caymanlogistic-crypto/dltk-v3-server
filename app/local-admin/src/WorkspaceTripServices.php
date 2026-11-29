@@ -79,9 +79,27 @@ function workspace_trip_service_minor(int $base,string $factor): ?int {
     return $sum>WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT ? null : ($base<0 ? -$sum : $sum);
 }
 
+function workspace_trip_service_factor(string $factor): ?string {
+    if (!preg_match('/^([0-9]{1,12})(?:[.,]([0-9]{1,6}))?$/D',$factor,$parts)) return null;
+    $whole=(string)(int)$parts[1];
+    $fraction=rtrim($parts[2]??'','0');
+    return $whole.($fraction==='' ? '' : ','.$fraction);
+}
+
+/** Keep field-level marks next to the saved values that they describe. */
+function workspace_trip_service_record(array $current,array $previous,array $baseline): array {
+    $modified=[];
+    foreach ($baseline as $field=>$original) {
+        if (!empty($previous['modified'][$field]) || $current[$field]!==$original) $modified[$field]=true;
+    }
+    if ($modified) $current['modified']=$modified;
+    return $current;
+}
+
 function workspace_trip_services_amounts(array $services): array {
     $buckets=[];
     foreach ($services as $id=>$entry) {
+        if ($entry['base']==='' || workspace_trip_service_factor($entry['factor'])==='0') continue;
         $column=WORKSPACE_TRIP_SERVICES[workspace_trip_service_code($id)][0];
         $base=workspace_trip_amount_minor($entry['base']);
         $buckets[$column][]=$base===null ? $entry['base'] : workspace_trip_service_minor($base,$entry['factor']);
@@ -288,15 +306,21 @@ function workspace_trip_storage_override_changes(mixed $input,array $before,arra
         $lines=[];
         $total=0;
         $verifiedRates=[];
+        $automatic=[];
         foreach ($before[$key]??[] as $entry) {
             if (!empty($entry['from'])) $verifiedRates[$entry['from']][$entry['rate']]=true;
         }
         foreach ($quote[$scope]['segments'] as $segment) {
             if ($segment['stage']===WORKSPACE_TRIP_STORAGE_PERIODS[$parts[1]] && $segment['rate']>0) {
-                $verifiedRates[$segment['edition']][$segment['rate']]=true;
+                $edition=$segment['edition'];
+                $rate=(int)$segment['rate'];
+                $verifiedRates[$edition][$rate]=true;
+                $group=$edition.' '.$rate;
+                $automatic[$group]=['days'=>($automatic[$group]['days']??0)+$segment['days'],'rate'=>$rate];
             }
         }
-        foreach ($entries as $entry) {
+        $automatic=array_values($automatic);
+        foreach ($entries as $index=>$entry) {
             if (!is_array($entry)) throw new ApiError('invalid_storage_charge',$message);
             $days=$entry['days']??null;
             $base=$entry['base']??null;
@@ -309,9 +333,13 @@ function workspace_trip_storage_override_changes(mixed $input,array $before,arra
             }
             $from=$entry['from']??null;
             $from=is_string($from) && isset($verifiedRates[$from][$rate]) ? $from : null;
-            $lines[]=['days'=>$days,'rate'=>$rate,'from'=>$from];
+            $prior=$before[$key][$index]??[];
+            $baseline=$prior ?: ($automatic[$index]??['days'=>0,'rate'=>null]);
+            $lines[]=workspace_trip_service_record(['days'=>$days,'rate'=>$rate,'from'=>$from],$prior,
+                ['days'=>$baseline['days'],'rate'=>$baseline['rate']]);
             $total+=$days*($rate??0);
         }
+        if (!isset($before[$key]) && !array_column($lines,'modified')) continue;
         $after[$key]=$lines;
     }
     ksort($after);
@@ -350,7 +378,8 @@ function workspace_trip_services_read(int $number,bool $archive): array {
     $dates=[];
     foreach (WORKSPACE_TRIP_STORAGE_DATES as $field=>$_) {
         if (array_key_exists($field,$access)) {
-            $dates[$field]=['value'=>workspace_string($row['values'][$field]??''),'editable'=>$access[$field]];
+            $dates[$field]=['value'=>workspace_string($row['values'][$field]??''),'editable'=>$access[$field],
+                'modified'=>!empty($row['edits'][$field]['active'])];
         }
     }
     $storage=workspace_trip_services_storage_quote($row,$table,$columns,$archive);
@@ -410,22 +439,32 @@ function workspace_trip_services_save(array $body): array {
                 || (str_starts_with($code,'manual-') && !isset($before[$id]))) {
                 throw new ApiError('invalid_terminal_service','Проверьте список терминальных услуг.');
             }
+            $prior=$before[$id]??[];
+            $base=trim($base);
+            $priorBase=isset($prior['base']) ? trim($prior['base']) : null;
+            $factor=workspace_trip_service_factor($factor);
             $baseMinor=workspace_trip_amount_minor($base);
-            if ($baseMinor===null) {
-                if ($factor==='1' && $base===($before[$id]['base']??null)) {
-                    $services[$id]=$before[$id];
-                    continue;
-                }
+            if ($baseMinor===null && $base!=='' &&
+                !($base===$priorBase && in_array($factor,['0','1'],true))) {
                 throw new ApiError('invalid_terminal_service','Укажите ставку для услуги «'.$definition[1].'».');
             }
-            if (workspace_trip_service_minor($baseMinor,$factor)===null) {
+            if ($factor===null || ($baseMinor!==null && $factor!=='0' && workspace_trip_service_minor($baseMinor,$factor)===null)) {
                 throw new ApiError('invalid_terminal_service','Проверьте коэффициент и сумму услуги «'.$definition[1].'».');
             }
-            $normalized=workspace_trip_amount_label($baseMinor);
-            $prior=$before[$id]??null;
-            $from=$normalized===($prior['base']??null) ? $prior['from']
-                : (($rates[$code]['minor']??null)===$baseMinor ? $rates[$code]['from'] : null);
-            $services[$id]=['base'=>$normalized,'factor'=>$factor,'from'=>$from];
+            $normalized=$baseMinor===null ? $base : workspace_trip_amount_label($baseMinor);
+            $baselineBase=$priorBase??($rates[$code]['amount']??'');
+            $baselineMinor=workspace_trip_amount_minor($baselineBase);
+            if ($baselineMinor!==null) $baselineBase=workspace_trip_amount_label($baselineMinor);
+            $baselineFactor=workspace_trip_service_factor($prior['factor']??'0');
+            if (!$prior && $factor==='0' && $normalized===$baselineBase) continue;
+            if ($prior && $normalized===$baselineBase && $factor===$baselineFactor) {
+                $services[$id]=$prior;
+                continue;
+            }
+            $from=$prior && $normalized===$baselineBase ? $prior['from']
+                : (($rates[$code]['minor']??null)===$baseMinor ? ($rates[$code]['from']??null) : null);
+            $services[$id]=workspace_trip_service_record(['base'=>$normalized,'factor'=>$factor,'from'=>$from],$prior,
+                ['base'=>$baselineBase,'factor'=>$baselineFactor]);
         }
         ksort($services);
         ksort($before);

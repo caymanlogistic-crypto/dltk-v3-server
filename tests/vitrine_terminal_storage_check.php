@@ -68,9 +68,12 @@ $amended=workspace_trip_storage_override_changes([
     'client:BE'=>[['days'=>4,'base'=>'300','from'=>$first]],
 ],[],$storageQuote);
 storage_check($amended,[
-    'client:BE'=>[['days'=>4,'rate'=>30000,'from'=>$first]],
-    'terminal:BE'=>[['days'=>2,'rate'=>50000,'from'=>null]],
+    'client:BE'=>[['days'=>4,'rate'=>30000,'from'=>$first,'modified'=>['days'=>true]]],
+    'terminal:BE'=>[['days'=>2,'rate'=>50000,'from'=>null,'modified'=>['days'=>true,'rate'=>true]]],
 ],'Preserve confirmed tariff dates and omit provenance on a manually changed rate');
+storage_check(workspace_trip_storage_override_changes([
+    'terminal:BE'=>[['days'=>1,'base'=>'300','from'=>$first]],
+],[],$storageQuote),[],'Returning the draft to the tariff leaves storage automatic');
 storage_check(workspace_trip_storage_adjusted_total($terminal,$amended),[100000,['BC'=>'0','BE'=>'2']],
     'Grid costs use terminal amendments and never include client charges');
 $reset=workspace_trip_storage_override_changes(['terminal:BE'=>null],$amended,$storageQuote);
@@ -248,11 +251,12 @@ storage_check(workspace_trip_service_minor(WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT,'
 $unit=static fn(string $base,string $factor='1'): array=>['base'=>$base,'factor'=>$factor,'from'=>null];
 $values=workspace_trip_services_amounts([
     'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),
+    'crane:2'=>$unit('','1'),'crane:3'=>$unit('500','0'),'parties'=>$unit('','2'),
     'representative'=>$unit('50'),'kfk'=>$unit('25'),'telegram'=>$unit('100'),
     'move-crane'=>$unit('200'),'slot'=>$unit('250','2'),
 ]);
 storage_check($values,['BG'=>'5 781,50','CJ'=>'50','CK'=>'25','CL'=>'100','CM'=>'200','CN'=>'500'],
-    'Repeated services and each additional service reach the correct column');
+    'Unpriced and unselected lines leave all priced amounts intact');
 $values['BF']='400';
 $fields=array_unique(array_merge(['BL','BU','BV','BO','BR','BS','BT','BM','BN','BP','BQ','BF'],
     WORKSPACE_TRIP_SERVICE_FIELDS));
