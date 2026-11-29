@@ -8,6 +8,11 @@ const WORKSPACE_TRIP_STORAGE_DATES = ['BA'=>'закрытие','BB'=>'выпус
 const WORKSPACE_TRIP_SVH_INPUTS = ['E','I','BA','BB','AZ'];
 const WORKSPACE_TRIP_STORAGE_INPUTS = [...WORKSPACE_TRIP_SVH_INPUTS,'BD'];
 const WORKSPACE_TRIP_STORAGE_FIELDS = ['BC','BE','BF'];
+const WORKSPACE_TRIP_CHARGE_FIELDS = ['BG','BH','BI','BJ','BK'];
+const WORKSPACE_TRIP_SERVICE_NEW_COLUMNS = ['CJ','CK','CL','CM','CN'];
+const WORKSPACE_TRIP_SERVICE_FIELDS = [...WORKSPACE_TRIP_CHARGE_FIELDS,...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS];
+const WORKSPACE_TRIP_SERVICE_RESULT_NOTE = 'Откройте услуги терминала в столбце «Итог ТО».';
+
 const WORKSPACE_TRIP_TOTAL_FIELDS = [
     'BL'=>['BF','BG','BH','BI','BJ','BK'], 'BO'=>['BM','BN'], 'BR'=>['BP','BQ'],
     'BU'=>['BO','BR','BS','BT'], 'BV'=>['BL','BU'],
@@ -120,7 +125,13 @@ function workspace_trip_storage_result(array $values,array $references,int $cata
     }
 }
 
-function workspace_trip_calculation_columns(?int $storageCatalog,array $visible): array {
+function workspace_trip_total_fields(bool $services): array {
+    $fields=WORKSPACE_TRIP_TOTAL_FIELDS;
+    if ($services) array_push($fields['BL'],...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS);
+    return $fields;
+}
+
+function workspace_trip_calculation_columns(?int $storageCatalog,array $visible,bool $services=false): array {
     $columns=[];
     foreach (WORKSPACE_TRIP_STORAGE_FIELDS as $key) {
         $inputs=$key==='BC' ? WORKSPACE_TRIP_SVH_INPUTS : WORKSPACE_TRIP_STORAGE_INPUTS;
@@ -132,20 +143,26 @@ function workspace_trip_calculation_columns(?int $storageCatalog,array $visible)
             'field'=>$enabled ? implode(' ',$inputs) : ''];
     }
     $dependencies=[];
-    foreach (WORKSPACE_TRIP_TOTAL_FIELDS as $key=>$fields) {
+    foreach (workspace_trip_total_fields($services) as $key=>$fields) {
         $inputs=$fields;
         foreach ($fields as $field) {
             array_push($inputs,...($dependencies[$field]??($field==='BF' ? WORKSPACE_TRIP_STORAGE_INPUTS : [])));
         }
         $dependencies[$key]=array_unique($inputs);
+        $totalAccess=$services && $key==='BV' ? array_unique([...$fields,...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS]) : $fields;
         $columns[$key]=['source'=>'Расчёт рейса','empty'=>'Заполните данные для расчёта.',
-            'field'=>array_diff($fields,$visible) ? '' : implode(' ',$dependencies[$key])];
+            'field'=>array_diff($totalAccess,$visible) ? '' : implode(' ',$dependencies[$key])];
     }
     return array_intersect_key($columns,array_fill_keys($visible,true));
 }
 
-function workspace_trip_apply_totals(array &$values,array $columns): void {
-    foreach (WORKSPACE_TRIP_TOTAL_FIELDS as $key=>$fields) {
+function workspace_trip_apply_totals(array &$values,array $columns,bool $services=false,bool $savedServices=false): void {
+    if ($services && $savedServices) {
+        foreach (['BL','BV'] as $field) {
+            if (!empty($columns[$field]['field'])) $values[$field]='';
+        }
+    }
+    foreach (workspace_trip_total_fields($services) as $key=>$fields) {
         if (empty($columns[$key]['field'])) continue;
         $amounts=[];
         $filled=false;

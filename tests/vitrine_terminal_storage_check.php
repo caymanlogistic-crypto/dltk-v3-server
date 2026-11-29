@@ -184,5 +184,32 @@ storage_check(workspace_merge_legacy_column_list(['E','F','B'],['B','J','E','F',
     ['E','J','F','B','A'],'An old reorder keeps newly available columns in place');
 storage_check(workspace_merge_legacy_column_list([],['B','J'],['A','J']),['J'],
     'An old unpin action keeps newly available columns pinned');
+$legacyServices=workspace_trip_services_legacy(['BG'=>'3 721','BJ'=>'50 000','BK'=>'41 000'],
+    ['BJ'=>'inspection-100']);
+storage_check(array_keys($legacyServices),['crane','inspection-100','manual-BK'],
+    'Previous amounts are preserved as separate manual entries');
+storage_check(workspace_trip_service_minor(372100,'1,5'),558150,'Support fractional quantities');
+storage_check(workspace_trip_service_minor(-1,'0,5'),-1,'Round half a kopek away from zero');
+storage_check(workspace_trip_service_minor(100,'0'),null,'Reject a zero multiplier');
+storage_check(workspace_trip_service_minor(WORKSPACE_TRIP_SERVICE_AMOUNT_LIMIT,'2'),null,'Reject overflow');
+$unit=static fn(string $base,string $factor='1'): array=>['base'=>$base,'factor'=>$factor,'from'=>null];
+$values=workspace_trip_services_amounts([
+    'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),
+    'representative'=>$unit('50'),'kfk'=>$unit('25'),'telegram'=>$unit('100'),
+    'move-crane'=>$unit('200'),'slot'=>$unit('250','2'),
+]);
+storage_check($values,['BG'=>'5 781,50','CJ'=>'50','CK'=>'25','CL'=>'100','CM'=>'200','CN'=>'500'],
+    'Repeated services and each additional service reach the correct column');
+$values['BF']='400';
+$fields=array_unique(array_merge(['BL','BU','BV','BO','BR','BS','BT','BM','BN','BP','BQ','BF'],
+    WORKSPACE_TRIP_SERVICE_FIELDS));
+$calculated=workspace_trip_calculation_columns(null,$fields,true);
+workspace_trip_apply_totals($values,$calculated,true);
+storage_check($values['BL'],'7 056,50','The terminal total includes storage and all service columns');
+storage_check($values['BV'],'7 056,50','Final total includes added terminal charges exactly once');
+$masked=workspace_trip_calculation_columns(null,array_values(array_diff($fields,['CJ'])),true);
+storage_check($masked['BL']['field'],'','A hidden service field is not revealed through the total');
+storage_check($masked['BV']['field'],'','A hidden service field is not revealed through the final total');
+
 $_GET=$previousQuery;
 echo "Terminal storage checks passed.\n";

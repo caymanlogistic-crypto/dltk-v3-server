@@ -95,6 +95,8 @@
           const cell=cellAt(row,column);
           const {value,source:ref}=copiedRow[c%copiedRow.length];
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
+          if (cell?.hasAttribute('data-trip-service-result') && ref?.column===column
+              && copiedRow.some(other=>other.source?.row===ref.row && ['E','I','BB'].includes(other.source.column))) continue;
           if (ref?.column===column && cell?.dataset.derivedFrom?.split(' ').some(primary=>{
             const offset=columns.indexOf(primary);
             return offset>=0 && copiedRow[offset%copiedRow.length].source?.column===primary;

@@ -12,6 +12,9 @@
       params.set('tripView','terminal-expenses');
       if (path!=='/api/workspace/manifest') params.set('tripExpensesAllColumns','1');
     }
+    if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {
+      params.set('tripServiceColumns','1');
+    }
     if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
     if ((catalog === 'entries' || catalog === 'clients') && pageFilters.has('client')) params.set('client',pageFilters.get('client'));

@@ -190,6 +190,9 @@ function vitrine_require_manual_field(array $table,string $column): void {
         (in_array($column,WORKSPACE_TRIP_STORAGE_FIELDS,true) || isset(WORKSPACE_TRIP_TOTAL_FIELDS[$column]))) {
         throw new ApiError('derived_field','Ячейка рассчитывается автоматически.',403);
     }
+    if (workspace_trip_services_enabled($table) && in_array($column,WORKSPACE_TRIP_SERVICE_FIELDS,true)) {
+        throw new ApiError('derived_field',WORKSPACE_TRIP_SERVICE_RESULT_NOTE,403);
+    }
     if (isset(vitrine_derived_catalog_columns(vitrine_catalog_links($table))[$column])) {
         throw new ApiError('derived_field','Данные берутся из справочника. Эту ячейку нельзя редактировать.',403);
     }
@@ -250,7 +253,7 @@ function vitrine_catalog_options(array $t,array $links): array {
     return [$boundChoices,$boundCatalogs,$entriesByName];
 }
 
-function vitrine_update_catalog_value(array $table,array $record,array &$values,string $column,string $value,string $previous,array $user,string $action,string $request,string $operation,bool $requireEdit=true,?string $shown=null): ?array {
+function vitrine_update_catalog_value(array $table,array $record,array &$values,string $column,string $value,string $previous,array $user,string $action,string $request,string $operation,bool $requireEdit=true,?string $shown=null,bool $publish=true): ?array {
     $old=wquery('SELECT value,revision,active FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$record['id'],$column])->fetch();
     $baseline=json_decode($record['baseline_json'],true);
     $metadata=$record['metadata_zlib']?blob_json($record['metadata_zlib']):[];
@@ -266,7 +269,7 @@ function vitrine_update_catalog_value(array $table,array $record,array &$values,
     workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],'column'=>$column,'label'=>next_label($table['columns'],$column),'before'=>$previous!==$value?$previous:$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
     $patch=['tableSlug'=>$table['slug'],'row'=>(int)$record['row_num'],'column'=>$column,'value'=>$shown??$value,'revision'=>$revision,'edited'=>$edited,'original'=>$original,'baseHash'=>hash('sha256',$record['baseline_json']),'actorId'=>$user['id'],'actorName'=>$user['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation];
     if ($column==='K') $patch['referenceId']=0;
-    workspace_event('cell.changed',$patch);
+    if ($publish) workspace_event('cell.changed',$patch);
     return $patch;
 }
 function next_label(array $columns,string $key): string {foreach($columns as $f)if($f['letter']===$key)return $f['label'];return $key;}

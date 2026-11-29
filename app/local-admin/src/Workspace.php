@@ -15,6 +15,7 @@ require_once __DIR__.'/WorkspaceCatalogDirectory.php';
 require_once __DIR__.'/WorkspaceClientOrderStatuses.php';
 require_once __DIR__.'/WorkspaceFlightStatusGrid.php';
 require_once __DIR__.'/WorkspaceGridPreferences.php';
+require_once __DIR__.'/WorkspaceTripStorage.php';
 
 function workspace_database_dsn(array $config): string {
     $endpoint=($config['DB_SOCKET']??'')!==''?'unix_socket='.$config['DB_SOCKET']:'host='.$config['DB_HOST'].';port='.$config['DB_PORT'];
@@ -98,7 +99,18 @@ function workspace_table_display_title(string $slug,string $title): string {
 }
 
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF','BG','BH','BI','BJ',
-    'BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+    'BK','BL','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV',...WORKSPACE_TRIP_SERVICE_NEW_COLUMNS];
+
+function workspace_project_trip_service_columns(array $columns): array {
+    if (($_GET['tripServiceColumns']??null)==='1') return $columns;
+    $projected=[];
+    foreach ($columns as $column) {
+        if (!empty($column['tripService'])) continue;
+        unset($column['tripServicesCard']);
+        $projected[]=$column;
+    }
+    return $projected;
+}
 
 function workspace_trip_expenses_columns(array $columns,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
@@ -276,7 +288,7 @@ function workspace_api(string $path): never {
             if (isset($model['tripView']) && ($_GET['tripExpensesAllColumns']??null)!=='1') {
                 $columns=workspace_trip_expenses_columns($columns,false);
             }
-            foreach ($columns as $column) {
+            foreach (workspace_project_trip_service_columns($columns) as $column) {
                 if (workspace_can('field',$column['letter'],'view',$model['id'])) {
                     $preferences['columns'][]=['letter'=>$column['letter'],'label'=>$column['label']];
                 }
@@ -313,6 +325,16 @@ function workspace_api(string $path): never {
         $limit=max(1,min(100,(int)($_GET['limit']??50)));$rows=wquery('SELECT h.*,t.title AS table_title,t.slug AS table_slug FROM change_history h LEFT JOIN table_definitions t ON t.id=h.table_id WHERE '.implode(' AND ',$where).' ORDER BY h.id DESC LIMIT '.($limit+1),$args)->fetchAll();$more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$events=[];
         $fleetDocuments=workspace_fleet_catalog('fleet-vehicles')>0;
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
+            if ($r['table_slug']==='vyvoz') {
+                $serviceFields=$r['category']==='terminal-services' ? ['BL',...WORKSPACE_TRIP_SERVICE_FIELDS]
+                    : array_intersect([$r['field_key']],WORKSPACE_TRIP_SERVICE_FIELDS);
+                foreach ($serviceFields as $field) {
+                    if (!workspace_can('field',$field,'view',(int)$r['table_id'])) {
+                        $r['before_value']=$r['after_value']=null;
+                        break;
+                    }
+                }
+            }
             if ($fleetDocuments && $r['table_slug']==='vyvoz' && $r['field_key']==='R'
                 && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
                 $r['before_value']=$r['after_value']=null;

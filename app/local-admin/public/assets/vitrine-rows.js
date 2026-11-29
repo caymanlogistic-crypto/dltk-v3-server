@@ -735,8 +735,11 @@
     const row=Number(rowNumber);
     const element=cache.get(row);
     if (row<=0 || !element) return;
+    const wantServices=column==='BL';
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
-    if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column))) return;
+    calculated.push(...element.querySelectorAll('td[data-trip-service-result]'));
+    if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column)
+      || (wantServices && (cell.dataset.column==='BL' || cell.hasAttribute('data-trip-service-result'))))) return;
     storageRequests.set(row,{element,calculated});
     if (storageFrame) return;
     storageFrame=requestAnimationFrame(async()=>{
@@ -754,8 +757,13 @@
             if (storageRequests.get(id)!==request || cache.get(id)!==request.element) continue;
             for (const cell of request.calculated) {
               const result=data.calculations?.[id]?.[cell.dataset.column];
-              if (!result) continue;
-              cell.textContent=result.value;
+              if (!result || (result.revision!==undefined && Number(cell.dataset.revision)>result.revision)) continue;
+              if (result.revision!==undefined) {
+                cell.dataset.revision=String(result.revision);
+                cell.classList.toggle('local-edited',result.edited);
+              }
+              const output=cell.querySelector('[data-trip-services-value]')||cell;
+              output.textContent=result.value;
               cell.dataset.emptyLabel=result.label;
               if (result.value) cell.removeAttribute('aria-label');
               else cell.setAttribute('aria-label',result.label);

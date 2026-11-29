@@ -17,8 +17,9 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $phoneColumn=$links['O']['phoneTarget']??null;
     $margin=workspace_trip_margin_enabled($table);
     $storageCatalog=workspace_trip_storage_catalog($table,$columns,$links);
+    $servicesEnabled=workspace_trip_services_enabled($table);
     $calculated=workspace_trip_storage_enabled($table)
-        ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible)) : [];
+        ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible),$servicesEnabled) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
@@ -56,7 +57,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                 $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess);
                 $values=array_replace($values,['BF'=>$storage['value']],$storage['days']??[]);
             }
-            if ($numeric) workspace_trip_apply_totals($values,$calculated);
+            if ($numeric) workspace_trip_apply_totals($values,$calculated,$servicesEnabled,isset($values['tripServices']));
             $status=$statuses[(int)$record['status_id']]??null;
             if ($status!==null) $values['A']=$status;
             $pointId=$references['K']['id']??0;

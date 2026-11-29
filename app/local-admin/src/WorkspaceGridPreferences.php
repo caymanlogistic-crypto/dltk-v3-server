@@ -240,16 +240,20 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             throw new ApiError('invalid_preferences','Некорректное значение группировки рейсов.');
         }
         if ($staleOrder) unset($submitted['order']);
-        if ($visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion) {
-            // A page loaded before the additional columns became available can only change the old set.
-            $optional=$grid['defaultHiddenColumns'];
+        $optional=$visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion
+            ? $grid['defaultHiddenColumns'] : [];
+        if ($grid['slug']==='vyvoz' && ($_GET['tripServiceColumns']??null)!=='1') {
+            $optional=array_unique([...$optional,...array_intersect($columns,WORKSPACE_TRIP_SERVICE_NEW_COLUMNS)]);
+        }
+        if ($optional) {
+            // Pages with an old column list can only change that list.
             foreach (['order'=>$columns,'pinned'=>[]] as $key=>$baseline) {
                 if (!is_array($submitted[$key]??null)) continue;
                 $current=$prior[$key]??$defaults['settings'][$key]??$baseline;
                 $submitted[$key]=workspace_merge_legacy_column_list($submitted[$key],$current,$optional);
             }
             if (is_array($submitted['hidden']??null)) {
-                $hidden=$prior['hidden']??$defaults['settings']['hidden']??$optional;
+                $hidden=$prior['hidden']??$defaults['settings']['hidden']??$grid['defaultHiddenColumns']??[];
                 $submitted['hidden']=array_values(array_merge(array_filter($submitted['hidden'],
                     static fn($column): bool=>!in_array($column,$optional,true)),array_intersect($hidden,$optional)));
             }

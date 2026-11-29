@@ -41,6 +41,10 @@ function vitrine_rows_endpoint(): never {
     if (!is_string($value) || !preg_match('/^\d+(?:,\d+){0,99}$/D',$value)) throw new ApiError('invalid_rows','Запрашивайте от 1 до 100 строк.');
     $ids = array_map('intval',explode(',',$value));
     $directory = vitrine_directory_requested();
+    if (($_GET['tripServices']??null)==='1' && $directory===null && count($ids)===1 && $ids[0]>0) {
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_services_read($ids[0],($_GET['archive']??null)==='1'));
+    }
     if (isset($_GET['tripCharge'])) {
         $field=$_GET['tripCharge'];
         $table=workspace_table();
@@ -89,6 +93,10 @@ function vitrine_rows_endpoint(): never {
             $rowId=$row['rowIndex'];
             foreach ($row['derivedLabels']??[] as $field=>$label) {
                 $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'','label'=>$label];
+                if ($label===WORKSPACE_TRIP_SERVICE_RESULT_NOTE) {
+                    $amounts[$rowId][$field]+=['revision'=>$row['edits'][$field]['revision']??0,
+                        'edited'=>$row['edits'][$field]['active']??false];
+                }
             }
             if (isset($amounts[$rowId]['BF'])) $storage[$rowId]=$amounts[$rowId]['BF'];
         }
@@ -100,6 +108,7 @@ function vitrine_rows_endpoint(): never {
         // A tab opened before the expansion still has the old headers.
         $columns=workspace_trip_expenses_columns($columns,false);
     }
+    if ($directory===null && $data['table']['slug']==='vyvoz') $columns=workspace_project_trip_service_columns($columns);
     if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='1') {
         // A tab opened before the requisites columns were added still has the old headers.
         $columns=array_filter($columns,static fn(array $column): bool=>!isset(WORKSPACE_CLIENT_REQUISITE_LABELS[$column['letter']]));
@@ -287,6 +296,7 @@ function vitrine_save_cell(): never {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') throw new ApiError('method','Метод не поддерживается.',405);
     $raw = file_get_contents('php://input', false, null, 0, 100000);
     $body = json_decode((string)$raw, true);
+    if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
     json_response(vitrine_table_cell($body));

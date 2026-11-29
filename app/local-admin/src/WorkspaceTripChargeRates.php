@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTripStorage.php';
 
-const WORKSPACE_TRIP_CHARGE_FIELDS = ['BG','BH','BI','BJ','BK'];
 const WORKSPACE_TRIP_CHARGE_VARIANTS = [
     'BJ'=>['inspection-10-50'=>'10–50%', 'inspection-50-80'=>'50–80%', 'inspection-100'=>'100%'],
     'BK'=>['train'=>'Контейнерный поезд', 'wagon'=>'Повагонная отправка'],
@@ -58,7 +57,7 @@ function workspace_trip_charge_options(array $rows,string $field,int $size,strin
     return ['prices'=>array_values($prices)];
 }
 
-function workspace_trip_charge_rates(array $row,int $catalogId,string $field,string $date): array {
+function workspace_trip_charge_context(array $row,int $catalogId,string $date): array {
     $values=$row['values'];
     if (!preg_match('/^(20|40|45)(?:\s*(?:ф(?:ут(?:а|ов)?)?\.?|ft|\x27|DC|HC|DV|PW|OT|FR|RF))?$/iuD',
         trim(workspace_string($values['I']??'')),$size)) {
@@ -73,5 +72,11 @@ function workspace_trip_charge_rates(array $row,int $catalogId,string $field,str
     if ($terminal===null) return ['prices'=>[],'message'=>'Укажите терминал постановки.'];
     $data=workspace_terminal_tariff_data($catalogId,$date,(string)$terminal,$source);
     $mode=workspace_trip_tariff_mode(workspace_string($values['AZ']??''));
-    return workspace_trip_charge_options($data['terminals'][$terminal]['rows']??[],$field,(int)$size[1],$mode);
+    return ['rows'=>$data['terminals'][$terminal]['rows']??[],'size'=>(int)$size[1],'mode'=>$mode];
+}
+
+function workspace_trip_charge_rates(array $row,int $catalogId,string $field,string $date): array {
+    $context=workspace_trip_charge_context($row,$catalogId,$date);
+    return isset($context['message']) ? $context
+        : workspace_trip_charge_options($context['rows'],$field,$context['size'],$context['mode']);
 }

@@ -67,7 +67,7 @@
     window.PlanexNotifications.show({ tone, message:text });
   }
   function notifyDerivedCell(cell) {
-    if (!catalog && ['Тарифы терминалов','Расчёт рейса'].includes(cell.dataset.derivedSource)) {
+    if (!catalog && ['Тарифы терминалов','Расчёт рейса','Услуги терминала'].includes(cell.dataset.derivedSource)) {
       report(cell.dataset.emptyLabel,'info');
       return;
     }
@@ -224,8 +224,9 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const changed=sibling.textContent!==value;
-      sibling.textContent=value;
+      const output=sibling.querySelector('[data-trip-services-value]')||sibling;
+      const changed=output.textContent!==value;
+      output.textContent=value;
       if (sibling.dataset.derivedSource) {
         updateDerivedLabel(sibling,value);
         if (changed) flash(sibling);
@@ -647,6 +648,11 @@
     }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
       'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
+    const services=cell.querySelector('[data-trip-services-button]');
+    if (services && firstCharacter===null) {
+      services.click();
+      return;
+    }
     if (cell.hasAttribute('data-readonly-cell') && !card) {
       report(cell.dataset.readonlyCell, 'info');
       return;
@@ -1226,9 +1232,9 @@
       open(cell);
       return;
     }
-    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell]')) {
+    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell]')) {
       event.preventDefault();
-      cell.querySelector('[data-trip-driver-button]:not([hidden])')?.click();
+      cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]')?.click();
       return;
     }
     if (event.key==='Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey

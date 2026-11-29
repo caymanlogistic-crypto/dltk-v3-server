@@ -6,6 +6,7 @@ require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
 require_once __DIR__.'/WorkspaceTripChargeRates.php';
+require_once __DIR__.'/WorkspaceTripServices.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
 const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
@@ -86,7 +87,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $links=vitrine_catalog_links($t);
     $storageCatalog=workspace_trip_storage_catalog($t,$columns,$links);
     $storageEnabled=workspace_trip_storage_enabled($t);
-    $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter')) : [];
+    $servicesEnabled=workspace_trip_services_enabled($t);
+    $servicesAccess=$servicesEnabled ? workspace_trip_services_access($t,$archive) : [];
+    $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter'),$servicesEnabled) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $numericInputs=$storageEnabled ? WORKSPACE_TRIP_CALC_INPUTS : [];
     $singleLine+=array_fill_keys(array_keys($numericInputs),true);
@@ -107,6 +110,12 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $documentsColumn=$links['O']['documentsTarget']??null;
     $canViewDocuments=$documentsColumn!==null && workspace_fleet_trip_documents_can_view($t['id']);
     foreach($columns as &$column){
+        if ($servicesEnabled && in_array($column['letter'],WORKSPACE_TRIP_SERVICE_FIELDS,true)) {
+            $column['tripServiceResult']=true;
+            $column['derivedSource']='Услуги терминала';
+            $column['derivedEmptyLabel']=WORKSPACE_TRIP_SERVICE_RESULT_NOTE;
+        }
+        if ($servicesAccess && $column['letter']==='BL') $column['tripServicesCard']=true;
         if ($isAvtovyvoz && $column['letter']==='O' && ($links['O']['kind']??null)==='fleet-vehicles') {
             $column['tripDriverCard']=true;
         }
@@ -223,7 +232,8 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         $storageDates=array_intersect_key($values,WORKSPACE_TRIP_STORAGE_DATES);
         $tripFormulas=$isAvtovyvoz ? array_intersect_key($values['tripFormulas']??[],$compactInputs) : [];
         $tripChargeOptions=$isAvtovyvoz ? ($values['tripChargeOptions']??[]) : [];
-        unset($values['tripFormulas'],$values['tripChargeOptions']);
+        $tripServices=$servicesEnabled ? ($values['tripServices']??null) : null;
+        unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
         $tripAmounts=$showMargin ? array_intersect_key($values,['X'=>true,'Y'=>true]) : [];
         $tripOriginals=$showMargin ? array_intersect_key($baseline,['X'=>true,'Y'=>true]) : [];
@@ -240,6 +250,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             if (isset($compactInputs[$key])) $kinds[$key]=$compactInputs[$key];
             if (isset($calculated[$key])) $kinds[$key]=in_array($key,['BC','BE'],true) ? 'number' : 'money';
             if (isset($numericInputs[$key])) $kinds[$key]=$numericInputs[$key];
+            if (!empty($f['tripServiceResult'])) $kinds[$key]='money';
             if ($storageEnabled && $key==='AZ') $kinds[$key]='text';
             if (in_array($key,['E','I','K','M','O','T','U','U2',...$partyColumns],true) && isset($links[$key])) $kinds[$key]='text';
             if (isset($slots[$key])) $kinds[$key]='slot';
@@ -286,7 +297,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $values['BF']=$storage['value'];
             $values=array_replace($values,$storage['days']??[]);
         }
-        workspace_trip_apply_totals($values,$calculated);
+        workspace_trip_apply_totals($values,$calculated,$servicesEnabled,$tripServices!==null);
         $phoneColumn=$links['O']['phoneTarget']??null;
         if ($phoneColumn!==null && isset($values[$phoneColumn])) {
             $values[$phoneColumn]=workspace_fleet_trip_phone_display($values[$phoneColumn]);
@@ -327,12 +338,18 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills];
         if ($tripFormulas) $rows[array_key_last($rows)]['tripFormulas']=$tripFormulas;
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
+        if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
         $derivedLabels=[];
         foreach ($calculated as $field=>$column) {
             if ($column['field']!=='') {
                 $derivedLabels[$field]=in_array($field,WORKSPACE_TRIP_STORAGE_FIELDS,true)
                     ? ($storage['label']??$column['empty'])
                     : (($values[$field]??'')==='' ? $column['empty'] : 'Сумма рассчитывается автоматически.');
+            }
+        }
+        if ($servicesEnabled) {
+            foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $field) {
+                if (isset($kinds[$field])) $derivedLabels[$field]=WORKSPACE_TRIP_SERVICE_RESULT_NOTE;
             }
         }
         if ($derivedLabels) $rows[array_key_last($rows)]['derivedLabels']=$derivedLabels;
