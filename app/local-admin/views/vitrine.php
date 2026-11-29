@@ -107,7 +107,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta name="workspace-table" content="<?= $escape($currentTable['slug']) ?>">
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
   <title><?= $escape($currentTable['title']) ?> — ЛК ДЛТК</title>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=employee-access-2'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=tariff-price-dialog'),ENT_QUOTES,'UTF-8') ?>">
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
@@ -115,7 +115,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=account-password-1')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=layout-defaults-1'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=tariff-matrix-6'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!empty($data['containerTypeRules'])): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js')) ?>"></script>
   <?php endif; ?>
@@ -129,7 +129,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($isAvtovyvoz): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js?v=employee-access-1'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js?v=terminal-price-action'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js')) ?>"></script>
   <?php endif; ?>
@@ -149,11 +149,11 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=quick-catalog-2')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js')) ?>"></script>
-  <?php if ($canManageDirectory && workspace_directory_excel_supported($directory)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=tariff-price-dialog')) ?>"></script>
+  <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=tariff-price-dialog')) ?>"></script>
   <?php endif; ?>
   <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=employee-access-2')) ?>"></script>
@@ -212,7 +212,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">
+          <?php if ($terminalTariffs===null): ?>
           <a class="nav-sub-item" href="#column-order" data-display-open="columns">Порядок столбцов</a>
+          <?php endif; ?>
           <a class="nav-sub-item" href="#color-presets" data-display-open="colors">Цветовые пресеты</a>
           <a class="nav-sub-item" href="#table-lines" data-display-open="lines">Линии таблицы</a>
           <a class="nav-sub-item" href="#grid-width" data-display-open="width">Ширина блока</a>
@@ -248,9 +250,12 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
           <a class="nav-sub-item<?= $managerCurrent ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$managerCatalog)) ?>"<?= $managerCurrent ? ' aria-current="page"' : '' ?>>Сотрудники</a>
           <?php endif; ?>
           <?php foreach ($boundCatalogMenu as $item):
-            $current=$currentCatalogId===(int)$item['id'];
+            $current=$currentCatalogId===(int)$item['id'] && $terminalTariffs===null;
           ?>
           <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'])) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
+          <?php if (($item['kind']??'')==='terminals-main'): ?>
+          <a class="nav-sub-item<?= $terminalTariffs!==null ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'].'&tariffs=1')) ?>"<?= $terminalTariffs!==null ? ' aria-current="page"' : '' ?>>Тарифы терминалов</a>
+          <?php endif; ?>
           <?php endforeach; ?>
         </div>
       </details>

@@ -22,9 +22,6 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
   <?php else: ?>
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
   <?php endif; ?>
-  <?php if (!$embeddedCatalog && ($currentTable['catalogKind']??null)==='terminals-main'): ?>
-  <a class="btn btn-secondary" href="<?= $escape($viewUrl($directoryUrl.'&tariffs=1')) ?>">Тарифы</a>
-  <?php endif; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
   <?php if ($unloadClientName===null): ?><span>Клиент: <strong><?= $escape($catalogGrid['clientFilter']['name']) ?></strong></span><?php endif; ?>
   <?php if (!$embeddedCatalog): ?><a href="<?= $escape($viewUrl($directoryUrl.($archive ? '&archive=1' : (!empty($catalogGrid['showAll']) ? '&archive=all' : '')))) ?>"><?= $directory==='clients' ? 'Сбросить выбор клиента' : 'Все точки выгрузки' ?></a><?php endif; ?>
@@ -67,6 +64,9 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
   <?php endif; ?>
 </section>
 <?php if ($canUploadExcel) require __DIR__.'/vitrine-directory-import.php'; ?>
+<?php if (($currentTable['catalogKind']??'')==='terminals-main' && $catalogGrid['canEdit'] && !$archive): ?>
+<?php $terminalPriceDialog=true; require __DIR__.'/vitrine-directory-import.php'; unset($terminalPriceDialog); ?>
+<?php endif; ?>
 <?php if ($employeePage && !empty($catalogGrid['passwordEdit'])): ?>
 <?php if (!empty($catalogGrid['passwordEye'])): ?>
 <template id="vitrine-password-inline-eye">

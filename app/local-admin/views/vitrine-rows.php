@@ -15,6 +15,20 @@
             <?php
               $letter = $column['letter'];
               $kind = $row['kinds'][$letter] ?? $column['kind'] ?? 'text';
+              if ($kind==='terminal-price-action'):
+            ?>
+            <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"
+                data-kind="terminal-price-action" data-label="Прайс" aria-readonly="true"
+                data-readonly-cell="Прайс доступен из карточки терминала." class="<?= trim($columnClass($column)) ?>" tabindex="-1">
+              <?php if (isset($row['terminalPriceAction'])): ?>
+              <a data-terminal-price-link href="<?= $escape(app_url_path($row['relatedUrl'])) ?>"
+                <?php if (isset($row['terminalPriceExcelUrl'])): ?>
+                 data-terminal-price-open data-price-excel="<?= $escape(app_url_path($row['terminalPriceExcelUrl'])) ?>"
+                 data-terminal-name="<?= $escape($row['values']['A']) ?>" aria-haspopup="dialog" aria-controls="terminal-price-import"
+                <?php endif; ?>><?= $escape($row['terminalPriceAction']) ?></a>
+              <?php elseif (empty($row['draftSlot'])): ?>—<?php endif; ?>
+            </td>
+            <?php continue; endif;
               $compactInput = $row['compactInputs'][$letter] ?? $column['compactInput'] ?? null;
               $opensCard = in_array($kind,['unload-contacts','client-unload-points','client-managers'],true);
               $tripDriverCard = !empty($column['tripDriverCard']) || !empty($row['tripDriverCards'][$letter]);
