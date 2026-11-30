@@ -19,14 +19,17 @@
             ?>
             <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"
                 data-kind="terminal-price-action" data-label="Тарифы" aria-readonly="true"
-                data-readonly-cell="Тарифы доступны из карточки терминала." class="<?= trim($columnClass($column)) ?>" tabindex="-1">
-              <?php if (isset($row['terminalPriceAction'])): ?>
+                data-readonly-cell="<?= isset($row['terminalPriceLabel']) ? '' : 'Тарифы доступны из карточки терминала.' ?>"
+                class="<?= trim($columnClass($column)) ?>" tabindex="-1">
+              <?php if (isset($row['terminalPriceLabel'])): ?>
+              <?= $escape($row['terminalPriceLabel']) ?>
+              <?php elseif (isset($row['terminalPriceAction'])): ?>
               <a data-terminal-price-link href="<?= $escape(app_url_path($row['relatedUrl'])) ?>"
                 <?php if (isset($row['terminalPriceExcelUrl'])): ?>
                  data-terminal-price-open data-price-excel="<?= $escape(app_url_path($row['terminalPriceExcelUrl'])) ?>"
                  data-terminal-name="<?= $escape($row['values']['A']) ?>" aria-haspopup="dialog" aria-controls="terminal-price-import"
                 <?php else: ?>
-                 class="btn btn-secondary" title="<?= $escape($row['terminalPriceAction']) ?>"
+                 class="btn btn-secondary"
                 <?php endif; ?>><span><?= $escape($row['terminalPriceAction']) ?></span></a>
               <?php elseif (empty($row['draftSlot'])): ?>—<?php endif; ?>
             </td>
