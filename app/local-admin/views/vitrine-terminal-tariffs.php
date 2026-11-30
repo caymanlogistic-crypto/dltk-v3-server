@@ -33,7 +33,7 @@ $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
            aria-label="Услуга или условие" placeholder="Услуга или условие">
     <?php if ($tariffs['needsPrice']): $tariffExcelUrl=$excelUrl; $terminalPriceDialog=true; ?>
     <button class="btn btn-primary" type="button" data-terminal-price-open data-terminal-name="<?= $escape($selectedTerminal) ?>"
-            aria-haspopup="dialog" aria-controls="terminal-price-import">Добавить прайс</button>
+            aria-haspopup="dialog" aria-controls="terminal-price-import">Добавить тарифы</button>
     <?php endif; ?>
     <?php if ($canDownload && !$tariffs['needsPrice']): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-tariff-export="<?= $escape($excelUrl) ?>" aria-label="Скачать Excel">

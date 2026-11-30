@@ -67,7 +67,7 @@ function workspace_terminal_tariff_directory_dates(int $catalogId): array {
             if (!isset($dates[$id]) && workspace_terminal_tariff_has_rates($terminal)) $dates[$id]=$date;
         }
     }
-    return ['ids'=>$data['catalog']['ids'],'dates'=>$dates,'today'=>$today];
+    return ['ids'=>$data['catalog']['ids'],'labels'=>$data['catalog']['labels'],'dates'=>$dates,'today'=>$today];
 }
 
 function workspace_terminal_tariff_meta(string $prefix): array {

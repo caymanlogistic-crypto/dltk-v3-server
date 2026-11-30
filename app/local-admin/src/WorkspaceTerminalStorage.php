@@ -106,9 +106,9 @@ function workspace_terminal_storage_calculate(
                 $edition=$available;
             }
             if ($edition===null) {
-                $message='Нет действующего прайса на '.$day($boundary)->format('d.m.Y').'.';
+                $message='Нет действующих тарифов на '.$day($boundary)->format('d.m.Y').'.';
                 if ($editionDates) {
-                    $message.=' Первая редакция прайса действует с '.$day($editionDates[0])->format('d.m.Y').'.';
+                    $message.=' Первая редакция тарифов действует с '.$day($editionDates[0])->format('d.m.Y').'.';
                 }
                 throw new ApiError('storage_tariff_date',$message);
             }
@@ -122,12 +122,12 @@ function workspace_terminal_storage_calculate(
                 if ($ordinal>$lastOrdinal) break;
                 if ($tier['last']<$ordinal) continue;
                 if ($tier['first']>$ordinal || ($position>0 && $tiers[$position-1]['last']>=$ordinal)) {
-                    throw new ApiError('storage_rate','Проверьте ставку на '.$ordinal.'-е сутки хранения по прайсу на '.$boundary.'.');
+                    throw new ApiError('storage_rate','Проверьте ставку на '.$ordinal.'-е сутки хранения по тарифам на '.$boundary.'.');
                 }
                 $through=min($lastOrdinal,$tier['last']);
                 $nextStart=$tiers[$position+1]['first']??PHP_INT_MAX;
                 if ($nextStart<=$through) {
-                    throw new ApiError('storage_rate','В прайсе на '.$boundary.' пересекаются ставки на '.$nextStart.'-е сутки хранения.');
+                    throw new ApiError('storage_rate','В тарифах на '.$boundary.' пересекаются ставки на '.$nextStart.'-е сутки хранения.');
                 }
                 $days=$through-$ordinal+1;
                 $rate=$tier['cents'];
@@ -140,7 +140,7 @@ function workspace_terminal_storage_calculate(
                 $ordinal=$through+1;
             }
             if ($ordinal<=$lastOrdinal) {
-                throw new ApiError('storage_rate','Нет ставки на '.$ordinal.'-е сутки хранения по прайсу на '.$boundary.'.');
+                throw new ApiError('storage_rate','Нет ставки на '.$ordinal.'-е сутки хранения по тарифам на '.$boundary.'.');
             }
         }
     }

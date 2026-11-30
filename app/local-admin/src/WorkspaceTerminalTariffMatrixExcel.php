@@ -68,7 +68,7 @@ function workspace_terminal_tariff_excel_layout(array $data,int|string $selected
         $offer['matrix']['addedMerges'][]=column_letter($start).'1:'.column_letter($firstFree-1).'1';
     }
     if ($firstFree-1>TERMINAL_TARIFF_EXCEL_MAX_COLUMNS) {
-        throw new ApiError('xlsx_columns','Скачайте прайс отдельно из карточки терминала.');
+        throw new ApiError('xlsx_columns','Скачайте тарифы отдельно из карточки терминала.');
     }
     return [$offer,$columns];
 }
