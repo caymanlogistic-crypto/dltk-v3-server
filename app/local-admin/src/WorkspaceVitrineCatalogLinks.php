@@ -58,7 +58,8 @@ function vitrine_bound_catalog_menu(array $tables): array {
         foreach(['E','I','K','M','O','S','T','U','U2','AZ'] as $field){
             if ($field==='AZ' && !workspace_can('field',$field,'view',$table['id'])) continue;
             $link=$links[$field]??null;
-            if(!$link||!workspace_can('catalog',(string)$link['id'],'view',$table['id']))continue;
+            if (!$link || !workspace_catalog_directory_available($link['kind'])
+                || !workspace_can('catalog',(string)$link['id'],'view',$table['id'])) continue;
             $title=wquery('SELECT title FROM catalogs WHERE id=?',[$link['id']])->fetchColumn();
             $items[]=['id'=>$link['id'],'title'=>$title,'kind'=>$link['kind']];
         }
@@ -68,7 +69,8 @@ function vitrine_bound_catalog_menu(array $tables): array {
             [$table['id']])->fetchAll();
         $fleetEnabled=isset($links['O']);
         foreach($additional as $catalog){
-            if (workspace_catalog_kind_hidden_in_vitrine($catalog['kind'])) continue;
+            if (workspace_catalog_kind_hidden_in_vitrine($catalog['kind'])
+                || !workspace_catalog_directory_available($catalog['kind'])) continue;
             if ($fleetEnabled && in_array($catalog['kind'],['transport','drivers-detailed','drivers-legacy'],true)) continue;
             if(workspace_can('catalog',(string)$catalog['id'],'view',$table['id'])) $items[]=$catalog;
         }

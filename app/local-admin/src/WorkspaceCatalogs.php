@@ -15,6 +15,18 @@ require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceContainerTypeRules.php';
 require_once __DIR__.'/WorkspaceTerminalStorage.php';
 
+const WORKSPACE_TECHNICAL_CATALOG_KINDS = ['edo-operators','container-types','trip-customs-modes'];
+
+function workspace_catalog_directory_available(string $kind): bool {
+    return !in_array($kind,WORKSPACE_TECHNICAL_CATALOG_KINDS,true) || !workspace_has_restricted_directory_role();
+}
+
+function workspace_require_catalog_directory(string $kind): void {
+    if (!workspace_catalog_directory_available($kind)) {
+        throw new ApiError('forbidden','Справочник недоступен для вашей роли.',403);
+    }
+}
+
 function vitrine_catalog_key(string $name): string {
     return mb_strtolower(trim(preg_replace('/\s+/u',' ',$name)));
 }
@@ -28,7 +40,16 @@ function workspace_catalog_kind_hidden_in_vitrine(string $kind): bool {
 }
 
 function workspace_catalogs(): array {
-    $out=[];foreach(wquery('SELECT * FROM catalogs ORDER BY id')->fetchAll() as $c){if(workspace_catalog_kind_retired($c['kind'])||!workspace_can('catalog',(string)$c['id'],'view'))continue;$c['id']=(int)$c['id'];$c['tableIds']=array_map('intval',wquery('SELECT DISTINCT table_id FROM catalog_bindings WHERE catalog_id=?',[$c['id']])->fetchAll(PDO::FETCH_COLUMN));$out[]=$c;}return $out;
+    $out=[];
+    foreach (wquery('SELECT * FROM catalogs ORDER BY id')->fetchAll() as $catalog) {
+        if (workspace_catalog_kind_retired($catalog['kind']) || !workspace_catalog_directory_available($catalog['kind'])
+            || !workspace_can('catalog',(string)$catalog['id'],'view')) continue;
+        $catalog['id']=(int)$catalog['id'];
+        $catalog['tableIds']=array_map('intval',wquery('SELECT DISTINCT table_id FROM catalog_bindings WHERE catalog_id=?',
+            [$catalog['id']])->fetchAll(PDO::FETCH_COLUMN));
+        $out[]=$catalog;
+    }
+    return $out;
 }
 function workspace_palette(): array {return [['name'=>'Красный','fill'=>'#F4D9DA'],['name'=>'Оранжевый','fill'=>'#F7E1CB'],['name'=>'Жёлтый','fill'=>'#F7F2D2'],['name'=>'Зелёный','fill'=>'#DCEAD4'],['name'=>'Бирюзовый','fill'=>'#CFE9E4'],['name'=>'Синий','fill'=>'#D8E6F4'],['name'=>'Фиолетовый','fill'=>'#DFDBF1'],['name'=>'Розовый','fill'=>'#EFD9E8'],['name'=>'Серый','fill'=>'#E7E7E7']];}
 function workspace_is_document_status_catalog(string $kind): bool {
@@ -54,6 +75,7 @@ function workspace_catalog_save(array $b, ?string $deleteReason=null): array {
 
 function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
     $cid=(int)($b['catalogId']??0);$catalog=wquery('SELECT * FROM catalogs WHERE id=?',[$cid])->fetch();if(!$catalog||workspace_catalog_kind_retired($catalog['kind']))throw new ApiError('not_found','Справочник не найден.',404);
+    workspace_require_catalog_directory($catalog['kind']);
     workspace_require('catalog',(string)$cid,'edit');$name=workspace_catalog_validate_name((string)($b['name']??''));$color=$b['color']??null;
     if ($catalog['kind']==='trip-customs-modes') {
         $name=workspace_trip_storage_mode($name);

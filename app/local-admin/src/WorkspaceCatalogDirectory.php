@@ -7,6 +7,7 @@ function workspace_catalog_directory_model(): array {
     if (!$catalog || workspace_catalog_kind_retired($catalog['kind']) || workspace_catalog_kind_hidden_in_vitrine($catalog['kind'])) {
         throw new ApiError('not_found','Справочник не найден.',404);
     }
+    workspace_require_catalog_directory($catalog['kind']);
     workspace_require('catalog',(string)$id,'view');
     $labels = match ($catalog['kind']) {
         'clients'=>['A'=>'Клиент','B'=>'Менеджер']+WORKSPACE_CLIENT_REQUISITE_LABELS,
