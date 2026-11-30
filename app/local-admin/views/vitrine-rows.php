@@ -26,7 +26,7 @@
                  data-terminal-price-open data-price-excel="<?= $escape(app_url_path($row['terminalPriceExcelUrl'])) ?>"
                  data-terminal-name="<?= $escape($row['values']['A']) ?>" aria-haspopup="dialog" aria-controls="terminal-price-import"
                 <?php else: ?>
-                 class="btn btn-secondary"
+                 class="btn btn-secondary" title="<?= $escape($row['terminalPriceAction']) ?>"
                 <?php endif; ?>><span><?= $escape($row['terminalPriceAction']) ?></span></a>
               <?php elseif (empty($row['draftSlot'])): ?>—<?php endif; ?>
             </td>
