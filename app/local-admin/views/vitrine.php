@@ -33,7 +33,7 @@ $catalogFolders = [
         'fleet-vehicles' => null,
         'edo-counterparties' => null,
     ],
-    'Технические справочники' => ['edo-operators'=>null,'container-types'=>null,'trip-customs-modes'=>null],
+    'Технические справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
 ];
 $boundCatalogMenu = $documentColorMenu = [];
 $isGroupedCatalog = $clientCatalog;
