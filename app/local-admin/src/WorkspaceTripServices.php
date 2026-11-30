@@ -197,7 +197,7 @@ function workspace_trip_services_tariff_rates(array $row,int $catalogId,array $a
     foreach ($candidates as $code=>$matches) {
         if (count($matches)===1) $rates[$code]=reset($matches);
     }
-    return ['rates'=>$rates,'message'=>$rates ? '' : 'В прайсе нет ставок на дату выпуска для этих услуг.'];
+    return ['rates'=>$rates,'message'=>$rates ? '' : 'В тарифах нет ставок на дату выпуска для этих услуг.'];
 }
 
 function workspace_trip_services_repriced(array $services,array $rates): array {

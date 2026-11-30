@@ -36,7 +36,7 @@
         const published = sessionStorage.getItem('vitrine-tariff-published');
         if (published) {
           sessionStorage.removeItem('vitrine-tariff-published');
-          window.PlanexNotifications.show({tone:'success',message:'Прайс сохранён. ' + published});
+          window.PlanexNotifications.show({tone:'success',message:'Тарифы сохранены. ' + published});
         }
       } catch {}
     }

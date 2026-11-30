@@ -611,7 +611,7 @@
             `${rate.amount} ₽ (действует с ${day}.${month}.${year.slice(-2)})`));
           manualValue=field.value;
           if (checkbox.checked) applyMultiplier();
-        } else caption.textContent=hint || message || 'Ставка в прайсе не найдена.';
+        } else caption.textContent=hint || message || 'Ставка в тарифах не найдена.';
         fitEditor();
       }
       checkbox.addEventListener('change',()=>{

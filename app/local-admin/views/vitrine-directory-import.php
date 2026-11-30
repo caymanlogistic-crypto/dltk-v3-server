@@ -10,7 +10,7 @@ $importId=$priceImport ? 'terminal-price-import' : 'directory-import';
         aria-labelledby="<?= $importId ?>-title"<?= $priceImport ? '' : ' aria-describedby="'.$importId.'-warning"' ?>>
   <form class="vitrine-directory-import-form">
     <header class="modal-head">
-      <h2 class="modal-title" id="<?= $importId ?>-title"><?php if ($priceImport): ?>Добавить прайс<span data-price-title></span><?php else: ?>Загрузка Excel<?php endif; ?></h2>
+      <h2 class="modal-title" id="<?= $importId ?>-title"><?php if ($priceImport): ?>Добавить тарифы<span data-price-title></span><?php else: ?>Загрузка Excel<?php endif; ?></h2>
     </header>
     <div class="modal-body">
       <?php if ($priceImport): ?>

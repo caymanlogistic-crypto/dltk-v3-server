@@ -18,8 +18,8 @@
               if ($kind==='terminal-price-action'):
             ?>
             <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"
-                data-kind="terminal-price-action" data-label="Прайс" aria-readonly="true"
-                data-readonly-cell="Прайс доступен из карточки терминала." class="<?= trim($columnClass($column)) ?>" tabindex="-1">
+                data-kind="terminal-price-action" data-label="Тарифы" aria-readonly="true"
+                data-readonly-cell="Тарифы доступны из карточки терминала." class="<?= trim($columnClass($column)) ?>" tabindex="-1">
               <?php if (isset($row['terminalPriceAction'])): ?>
               <a data-terminal-price-link href="<?= $escape(app_url_path($row['relatedUrl'])) ?>"
                 <?php if (isset($row['terminalPriceExcelUrl'])): ?>

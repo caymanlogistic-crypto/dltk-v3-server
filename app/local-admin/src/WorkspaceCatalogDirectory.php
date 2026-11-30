@@ -17,7 +17,7 @@ function workspace_catalog_directory_model(): array {
         'margin-rules'=>['A'=>'Дата начала','B'=>'Минимум, %','C'=>'Минимум, ₽'],
         'status'=>['A'=>'Статус','B'=>'Цвет'],
         'assignment-statuses','etrn-statuses','etrn-signing-statuses'=>['A'=>'Статус','B'=>'Цвет'],
-        'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Прайс'],
+        'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Тарифы'],
         'container-types'=>['A'=>'Тип контейнера','B'=>'Цвет типа','C'=>'Порог веса, кг','D'=>'Цвет превышения'],
         'trip-customs-modes'=>['A'=>'Режим'],
         'unload-points'=>['A'=>'Клиент','B'=>'Адрес','C'=>'Контакты'],
@@ -207,9 +207,13 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
             $canonical=$terminalPrices['ids'][$entryId]??$entryId;
             $priceDate=$terminalPrices['dates'][$canonical]??null;
             if ($priceDate!==null || ($canEdit && !$archive)) {
-                $row['relatedUrl']='/vitrine?catalog=entries&id='.$id.'&tariffs=1&tariffScope='.$entryId;
+                $scope=$priceDate===null ? $entryId : $canonical;
+                $row['relatedUrl']='/vitrine?catalog=entries&id='.$id.'&tariffs=1&tariffScope='.$scope;
                 if ($priceDate!==null && $priceDate!==$terminalPrices['today']) $row['relatedUrl'].='&tariffDate='.$priceDate;
-                $row['terminalPriceAction']=$priceDate!==null ? 'Посмотреть прайс' : 'Добавить прайс';
+                $row['terminalPriceAction']=$priceDate!==null ? 'Посмотреть тарифы' : 'Добавить тарифы';
+                if ($priceDate!==null && $canonical!==$entryId && isset($terminalPrices['labels'][$canonical])) {
+                    $row['terminalPriceAction']='Тарифы «'.$terminalPrices['labels'][$canonical].'»';
+                }
                 if ($priceDate===null) {
                     $row['terminalPriceExcelUrl']='/api/vitrine/terminal-tariff-excel?'.http_build_query([
                         'id'=>$id,'tariffDate'=>$terminalPrices['today'],'tariffTerminal'=>$entryId]);
@@ -278,7 +282,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $entry = wquery('SELECT * FROM catalog_entries WHERE catalog_id=? AND id=? AND active=TRUE',[$id,$body['row']])->fetch();
     if (!$entry) throw new ApiError('not_found','Запись не найдена.',404);
     $kind = $model['catalogKind'];
-    if ($kind==='terminals-main' && $column==='C') throw new ApiError('forbidden','Откройте прайс из ячейки.',403);
+    if ($kind==='terminals-main' && $column==='C') throw new ApiError('forbidden','Откройте тарифы из ячейки.',403);
     if ($kind==='clients' && $column==='B' && workspace_client_account_managers_enabled() &&
         (int)(workspace_client_grid_catalog()['id']??0)===$id) workspace_client_guard_manager_cell($body,$pasteCheck);
     if ($kind==='fleet-drivers' && isset(workspace_driver_directory_fields()[$column])) {
