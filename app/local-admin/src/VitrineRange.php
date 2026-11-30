@@ -30,10 +30,27 @@ function vitrine_save_range(?string $directory, array $body): array {
     }
 
     $user = workspace_current_user()['id'];
-    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user) {
+    $pasteRequest=$body['pasteRequestId']??null;
+    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user,$pasteRequest) {
         $cached = wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
-        if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
-        $newRows = [];
+        if ($cached) {
+            $result=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
+            $result['createdRows']=(object)($result['createdRows']??[]);
+            return $result;
+        }
+        $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
+        if (!$paste && $directory===null && is_string($pasteRequest) && preg_match('/^[a-z0-9-]{8,48}$/Di',$pasteRequest)) {
+            $saved=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$pasteRequest])->fetchColumn();
+            $prior=$saved ? json_decode($saved,true,512,JSON_THROW_ON_ERROR) : [];
+            $table=workspace_table();
+            if ($table['slug']==='vyvoz') foreach ($prior['removedRows']??[] as $row) {
+                $changes=$targets[$row]??[];
+                if (!array_filter($changes,static fn(array $cell): bool=>workspace_trip_has_content($cell['value']))) continue;
+                workspace_require('table',(string)$table['id'],'edit',$table['id']);
+                workspace_restore_empty_trip_after_paste($table,$row,$pasteRequest,$user,$request);
+                $restoredRows[]=$row;
+            }
+        }
         $draftSlots = array_filter(array_keys($targets),static fn(int $row): bool=>$row<0);
         if ($draftSlots) {
             $draftData = vitrine_data([min($draftSlots)]);
@@ -97,6 +114,8 @@ function vitrine_save_range(?string $directory, array $body): array {
                     if (isset($updated[$row][$column])) $cell['revision'] = $updated[$row][$column];
                     $state = $column==='K' && isset($refreshUnload[$row]) ? vitrine_data(array_values($ids)) : $data;
                     $result = vitrine_table_cell($cell,$state,$data['rows']);
+                    if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
+                    unset($result['emptyTripCandidate']);
                     if ($column==='B' && isset($targets[$row]['K'])) $refreshUnload[$row] = true;
                     foreach ($result['unloadCells']??[] as $patch) {
                         $next = $targets[$row][$patch['column']]??null;
@@ -139,9 +158,24 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
             $results[$index] = ['row'=>$row,'column'=>$column,'result'=>$result];
         }
+        foreach ($emptyCandidates as $row=>$_) {
+            $table=$data['table'];
+            $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',
+                [$table['id'],$row])->fetch();
+            if ($record && workspace_remove_empty_trip($table,$record,
+                json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR),$request,$user)) $removedRows[]=$row;
+        }
+        foreach ($restoredRows as $row) {
+            $values=wquery('SELECT values_json FROM records WHERE table_id=? AND row_num=?',[$data['table']['id'],$row])->fetchColumn();
+            if (!workspace_trip_values_have_content(json_decode($values,true,512,JSON_THROW_ON_ERROR))) {
+                throw new ApiError('revision_conflict','После вставки строка изменилась. Отмена не выполнена.',409);
+            }
+        }
         if ($newRows) workspace_publish_inserted_rows($data['table'],array_values($newRows),$user);
         ksort($results);
         $result = ['cells'=>array_values($results),'createdRows'=>(object)$newRows];
+        if ($removedRows) $result['removedRows']=$removedRows;
+        if ($restoredRows) $result['restoredRows']=$restoredRows;
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user,$request,wjson($result)]);
         return $result;
     });

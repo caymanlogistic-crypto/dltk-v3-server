@@ -338,7 +338,17 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     if (!in_array($body['column'], array_column($data['columns'],'letter'),true)) throw new ApiError('invalid_column','Столбец не найден.',404);
     $current = null;
     foreach ($data['rows'] as $row) if ($row['rowIndex'] === $body['row']) $current = $row;
-    if ($current === null) throw new ApiError('row_not_visible','Строка больше не входит в текущую выборку. Обновите страницу.',409);
+    if ($current === null) {
+        $request=$body['requestId']??null;
+        if (!$rangeEdit && $data['table']['slug']==='vyvoz' && is_string($request)
+            && preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request)) {
+            $saved=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',
+                [workspace_current_user()['id'],$request])->fetchColumn();
+            $result=$saved ? json_decode($saved,true) : null;
+            if (($result['removedRow']??null)===$body['row']) return $result;
+        }
+        throw new ApiError('row_not_visible','Строка больше не входит в текущую выборку. Обновите страницу.',409);
+    }
     $dayDraft=workspace_trip_day_draft_date($body['row'])!==null;
     $clear=($body['editAction']??null)==='clear';
     if ($clear && ($body['value']!=='' || $body['reset'] || isset($body['paste']) ||

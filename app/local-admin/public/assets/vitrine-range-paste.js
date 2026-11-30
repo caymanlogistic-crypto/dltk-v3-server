@@ -45,35 +45,39 @@
       fieldColorStatus:grid.fieldColorStatus(cell),initial:payload(cell,'')};
   }
 
-  async function send(action,changes) {
+  async function send(action,changes,pasteRequestId) {
     const cells=changes.map(item=>item.payload);
-    const signature=JSON.stringify({action,cells});
+    const signature=JSON.stringify({action,cells,pasteRequestId});
     const requestId=retry?.signature===signature ? retry.id : crypto.randomUUID();
-    const body=JSON.stringify({action,cells,requestId});
+    const body=JSON.stringify({action,cells,requestId,pasteRequestId});
     if (new TextEncoder().encode(body).length>99000) throw new Error('Диапазон слишком большой. Вставьте его частями.');
     retry={signature,id:requestId};
-    const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
+    const write=fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body
+    }).then(async response=>{
+      const data=await response.json();
+      if (!response.ok || data.error) throw new Error(data.error?.message || 'Не удалось сохранить диапазон.');
+      if (!Array.isArray(data.cells) || data.cells.length!==changes.length) throw new Error('Не удалось подтвердить сохранение диапазона. Обновите таблицу.');
+      return data;
     });
-    const data=await response.json();
-    if (!response.ok || data.error) throw new Error(data.error?.message || 'Не удалось сохранить диапазон.');
-    if (!Array.isArray(data.cells) || data.cells.length!==changes.length) throw new Error('Не удалось подтвердить сохранение диапазона. Обновите таблицу.');
+    rows.trackRowWrite(requestId,write.then(data=>Boolean(data.removedRows?.length || data.restoredRows?.length),()=>false));
+    const data=await write;
     const keys=new Set();
     for (const [i,item] of data.cells.entries()) {
       const {cell,payload:target}=changes[i];
       if (item.row!==target.row || item.column!==target.column) throw new Error('Изменился состав диапазона. Обновите таблицу.');
-      if (target.row<0) continue;
+      if (target.row<0 || !cell) continue;
       grid.applyRangeSave(window.VitrineRows.resolveCell(cell),item.result);
       keys.add(String(item.row));
     }
     retry=null;
     rows.invalidateRangeRows(keys);
     const saved=new Map(data.cells.map((item,index)=>[
-      item.row+':'+item.column,{cell:rows.resolveCell(changes[index].cell),result:item.result}
+      item.row+':'+item.column,{cell:changes[index].cell && rows.resolveCell(changes[index].cell),result:item.result}
     ]));
-    return {saved,createdRows:data.createdRows??{}};
+    return {saved,requestId,createdRows:data.createdRows??{},removedRows:data.removedRows??[],restoredRows:data.restoredRows??[]};
   }
 
   async function paste(anchor,source) {
@@ -122,7 +126,7 @@
         }
       }
       if (!changes.length) throw new Error('В буфере нет данных для новых строк.');
-      const {saved,createdRows}=await send('pasteRange',changes);
+      const {saved,requestId,createdRows,removedRows}=await send('pasteRange',changes);
       const history=[];
       let blocked=false;
       for (const change of changes) {
@@ -150,17 +154,16 @@
             value:address.before,reset:address.reset,beforeRevision:address.initial.revision,beforeHash:address.initial.baseHash});
         }
       }
-      grid.rememberRange({cells:history,blocked});
+      grid.rememberRange({cells:history,blocked,requestId,removedRows});
       range.pasted();
       const createdKeys=Object.keys(createdRows);
-      if (createdKeys.length) {
+      if (createdKeys.length || removedRows.length) {
         try {
           const focusKey=createdRows[anchor.dataset.row] ? anchor.dataset.row : createdKeys[0];
-          const focusColumn=changes.find(change=>change.initial.row===Number(focusKey)).initial.column;
-          const focus=Number(anchor.dataset.row)<0
-            ? {row:Number(createdRows[focusKey]),column:focusColumn,origin:anchor}
+          const focus=focusKey && Number(anchor.dataset.row)<0
+            ? {row:Number(createdRows[focusKey]),column:changes.find(change=>change.initial.row===Number(focusKey)).initial.column,origin:anchor}
             : null;
-          await rows.refreshManifest({focus,filledDrafts:createdKeys});
+          await rows.refreshManifest({focus,filledDrafts:createdKeys,deletedRows:removedRows,keepViewport:removedRows.length>0});
         } catch (error) {
           window.PlanexNotifications.show({tone:'danger',message:'Рейсы сохранены. Обновите таблицу, чтобы их увидеть.'});
         }
@@ -172,10 +175,12 @@
     if (history.blocked) throw new Error('Связанные поля требуют проверки. Отмена вставки не выполнена.');
     const snapshot=history.cells;
     return transaction(async ()=>{
-      const keys=[...new Set(snapshot.map(cell=>String(cell.row)))];
-      const loaded=await rows.readRangeRows(keys);
+      const removed=new Set(history.removedRows??[]);
+      const keys=[...new Set(snapshot.filter(cell=>!removed.has(cell.row)).map(cell=>String(cell.row)))];
+      const loaded=keys.length ? await rows.readRangeRows(keys) : [];
       const byId=new Map(loaded.map(row=>[row.dataset.rowNumber,row]));
       const changes=snapshot.map(item=>{
+        if (removed.has(item.row)) return {cell:null,payload:item};
         const cell=cellAt(byId.get(String(item.row)),item.column);
         check(cell);
         if (Number(cell.dataset.revision)!==item.revision || cell.dataset.base!==item.baseHash) {
@@ -183,9 +188,15 @@
         }
         return {cell,payload:item};
       });
-      const {saved:restored}=await send('undoRange',changes);
-      return snapshot.map(item=>({row:item.row,column:item.column,beforeRevision:item.beforeRevision,beforeHash:item.beforeHash,
-        ...payload(restored.get(item.row+':'+item.column).cell,item.value)}));
+      const {saved:restored,restoredRows}=await send('undoRange',changes,removed.size ? history.requestId : undefined);
+      if (restoredRows.length) {
+        try { await rows.refreshManifest({keepViewport:true}); }
+        catch(error) { window.PlanexNotifications.show({tone:'danger',message:'Рейсы восстановлены. Обновите таблицу, чтобы их увидеть.'}); }
+      }
+      return snapshot.map(item=>{
+        const {revision,baseHash}=restored.get(item.row+':'+item.column).result;
+        return {row:item.row,column:item.column,beforeRevision:item.beforeRevision,beforeHash:item.beforeHash,revision,baseHash};
+      });
     });
   }
   window.VitrineRangePaste=Object.freeze({busy:()=>busy,paste,undo,requiresForm});
