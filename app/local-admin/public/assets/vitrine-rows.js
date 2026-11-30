@@ -620,7 +620,7 @@
       ?? dateLayout?.keyAt(positions.get(String(focus.row)));
     createdFocus={...focus,offset:screenTop-headBottom,originalDate,screenTop,startScroll:scroll.scrollTop};
   }
-  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,filledDrafts=[]}={}){
+  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[]}={}){
     keepAbsoluteTop ||= keepViewport;
     if (filledDrafts.length) manifestWriteEpoch++;
     for (const key of filledDrafts) {
@@ -629,6 +629,7 @@
       dayRefills.set(slot.key,Math.min(2,(dayRefills.get(slot.key)??0)+1));
     }
     if (removedRow!==null && positions.has(String(removedRow))) removedRows.add(Number(removedRow));
+    for (const row of deletedRows) if (positions.has(String(row))) removedRows.add(Number(row));
     if(focus) rememberTripFocus(focus);
     if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
     if(refreshTask){refreshAgain=true;return refreshTask;}

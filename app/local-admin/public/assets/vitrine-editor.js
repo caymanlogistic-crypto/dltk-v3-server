@@ -335,9 +335,9 @@
       if (typeof result.value !== 'string' || !Number.isInteger(result.revision) || typeof result.baseHash !== 'string') throw new Error('Неполный ответ сервера. Обновите страницу.');
       return result;
     });
-    if (isTripGrid && (draft || cell.dataset.column==='F')) {
+    if (isTripGrid) {
       window.VitrineRows?.trackRowWrite(requestId,save.then(
-        result=>Boolean(result.createdRow || (cell.dataset.column==='F' && !result.fieldColorOnly)),()=>false
+        result=>Boolean(result.createdRow || result.removedRow || (cell.dataset.column==='F' && !result.fieldColorOnly)),()=>false
       ));
     }
     const result = await save;
@@ -346,6 +346,11 @@
     return result;
   }
   function applySavedEffects(cell,result,editAction,followDate=false) {
+    if (result.removedRow) {
+      window.VitrineRows?.refreshManifest({keepViewport:true,removedRow:result.removedRow})
+        .catch(error=>report(error.message || 'Не удалось обновить список строк.','danger'));
+      return;
+    }
     if (!result.createdRow) window.VitrineRows?.refreshTripStorage(cell.dataset.row,cell.dataset.column);
     if (cell.dataset.column==='F' && !result.createdRow && !result.fieldColorOnly) window.VitrineRows?.refreshTripDates(cell,followDate);
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
