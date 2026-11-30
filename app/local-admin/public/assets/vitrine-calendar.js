@@ -38,10 +38,11 @@
     return [day,month,longYear ? year : year.slice(-2)].join('.');
   }
 
-  function read(field) {
+  function read(field, requireFullYear=false) {
     const parts = /([0-9]{2})\.([0-9]{2})\.([0-9]{2,4})$/.exec(field.value);
     if (!parts) return '';
     const [,day,month,year] = parts;
+    if (requireFullYear && year.length!==4) return '';
     const value = (year.length===2 ? '20'+year : year)+'-'+month+'-'+day;
     return parse(value) ? value : '';
   }
@@ -120,7 +121,7 @@
           update(window.VitrineSlot.format(hours+suffix),value ? 'insertReplacementText' : 'deleteContent');
         }
       } else {
-        update(value ? format(value,fullYear.has(config.kind)) : '');
+        update(value ? format(value,config.fullYear || fullYear.has(config.kind)) : '');
       }
       close(true);
     }
@@ -221,7 +222,7 @@
         const boundary=peer && read(peer);
         if (boundary) bounds={...config,[expires ? 'min' : 'max']:boundary};
       }
-      view = bounded(parse(pendingDay || read(field)) || parse(today));
+      view = bounded(parse(pendingDay || read(field,config.fullYear)) || parse(today));
       popup = document.createElement('div');
       popup.id = 'vitrine-date-menu';
       popup.className = 'ui-calendar';
@@ -272,7 +273,7 @@
         open();
       }
     });
-    return {close,toggle};
+    return {close,toggle,value:()=>read(field,config.fullYear)};
   }
 
   window.addEventListener('vitrine-editor-opened',event => {

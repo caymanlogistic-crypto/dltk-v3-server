@@ -123,7 +123,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
             if ($selected && array_diff_key($columns,$sourceColumns)
                 && !workspace_terminal_tariff_has_rates($data['terminals'][$selected]??[])
                 && !workspace_terminal_tariff_has_rates($plan[$selected])) {
-                directory_xlsx_error('Заполните хотя бы одну ставку для нового прайса.');
+                directory_xlsx_error('Заполните хотя бы одну ставку для добавления тарифов.');
             }
         } else {
             if (isset($offer['matrix']) || isset($target['matrix'])) {

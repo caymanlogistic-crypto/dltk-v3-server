@@ -16,7 +16,18 @@
     const csrf = document.querySelector('meta[name="csrf-token"]').content;
     const tariffUrl = dialog.dataset.tariffExcel;
     const effectiveFrom = form.elements.effectiveFrom;
-    const templates = [...dialog.querySelectorAll('[data-price-template]')];
+    const template = dialog.querySelector('[data-price-template]');
+    let calendar;
+    if (priceSetup) {
+      window.VitrineCompactInput.documentDate.bind(effectiveFrom);
+      calendar = window.VitrineCalendar.attach(dialog,effectiveFrom,{kind:'date',fullYear:true,required:true});
+      effectiveFrom.addEventListener('input',()=>{
+        effectiveFrom.removeAttribute('aria-invalid');
+        resetReview();
+      });
+    }
+    const reviewControls = [pick,close,fileField,template,effectiveFrom,calendar?.toggle].filter(Boolean);
+    const effectiveDate = () => calendar ? calendar.value() : effectiveFrom?.value;
     let url;
     let token = '', busy = false, saved = false;
 
@@ -25,14 +36,14 @@
         const published = sessionStorage.getItem('vitrine-tariff-published');
         if (published) {
           sessionStorage.removeItem('vitrine-tariff-published');
-          window.PlanexNotifications.show({tone:'success',message:'Прайс сохранён. ' + published});
+          window.PlanexNotifications.show({tone:'success',message:'Тарифы сохранены. ' + published});
         }
       } catch {}
     }
     function setBusy(value) {
       busy = value;
-      for (const control of [pick,close,fileField,...templates]) control.disabled = value;
-      if (effectiveFrom) effectiveFrom.disabled = value;
+      for (const control of reviewControls) control.disabled = value;
+      if (value) calendar?.close();
       submit.disabled = value || !fileField.files.length;
       dialog.setAttribute('aria-busy',String(value));
     }
@@ -72,24 +83,23 @@
         return;
       }
       form.reset();
+      effectiveFrom?.removeAttribute('aria-invalid');
       updateFilename();
       resetReview();
       dialog.showModal();
     });
-    for (const template of templates) {
-      template.addEventListener('click',async ()=>{
-        template.disabled = true;
-        try {
-          const address = new URL(url,location.href);
-          if (template.dataset.priceTemplate==='split') address.searchParams.set('tariffScheme','split');
-          await window.VitrineTableExport.downloadFile(address,'Тарифы терминалов');
-        } catch (error) {
-          report(error);
-        } finally {
-          template.disabled = busy;
-        }
-      });
-    }
+    template?.addEventListener('click',async ()=>{
+      template.disabled = true;
+      try {
+        const address = new URL(url,location.href);
+        address.searchParams.set('tariffScheme','split');
+        await window.VitrineTableExport.downloadFile(address,'Тарифы терминалов');
+      } catch (error) {
+        report(error);
+      } finally {
+        template.disabled = busy;
+      }
+    });
     close.addEventListener('click',()=>dialog.close());
     dialog.addEventListener('cancel',event=>{ if (busy) event.preventDefault(); });
     function openPublishedDate() {
@@ -99,14 +109,17 @@
       }
       const page = new URL(location.href);
       if (effectiveFrom) {
-        page.searchParams.set('tariffDate',effectiveFrom.value);
+        page.searchParams.set('tariffDate',effectiveDate());
         for (const filter of ['tariffPage','tariffQuery','tariffSheet']) page.searchParams.delete(filter);
       } else {
         for (const filter of ['q','client','archive']) page.searchParams.delete(filter);
       }
       location.replace(page);
     }
-    dialog.addEventListener('close',()=>{ if (saved) openPublishedDate(); });
+    dialog.addEventListener('close',()=>{
+      calendar?.close();
+      if (saved) openPublishedDate();
+    });
     pick.addEventListener('click',()=>fileField.click());
     fileField.addEventListener('change',updateFilename);
     form.addEventListener('change',resetReview);
@@ -118,7 +131,14 @@
         report(new Error('Выберите файл .xlsx размером до 1,9 МБ.'));
         return;
       }
+      if (calendar && !effectiveDate()) {
+        effectiveFrom.setAttribute('aria-invalid','true');
+        effectiveFrom.focus();
+        report(new Error('Введите действительную дату начала действия.'));
+        return;
+      }
       const data = new FormData(form);
+      if (calendar) data.set('effectiveFrom',effectiveDate());
       if (token) data.set('token',token);
       setBusy(true);
       try {

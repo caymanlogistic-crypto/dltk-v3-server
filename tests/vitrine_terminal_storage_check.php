@@ -142,7 +142,7 @@ try {
 } catch (ApiError $error) {
     storage_check($error->publicCode,'storage_tariff_date','Distinguish a missing edition from a missing free period');
     storage_check($error->publicMessage,
-        'Нет действующего прайса на 30.10.2026. Первая редакция прайса действует с 01.11.2026.',
+        'Нет действующих тарифов на 30.10.2026. Первая редакция тарифов действует с 01.11.2026.',
         'Show the uncovered date and when the first edition starts');
 }
 $result=workspace_terminal_storage_calculate('2026-11-02','2026-11-04','2026-11-04',40,[$first],static fn()=>$commonRows);
