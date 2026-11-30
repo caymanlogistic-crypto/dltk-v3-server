@@ -47,6 +47,16 @@ function workspace_current_user(): array {
     if(!$u||!$u['active']||$u['access_paused']||(int)$u['auth_version']!==(int)($_SESSION['auth_version']??0))throw new ApiError('unauthenticated','Войдите в систему.',401);
     return $user=$u;
 }
+function workspace_current_role_codes(): array {
+    static $codes;
+    return $codes ??= wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
+        [workspace_current_user()['id']])->fetchAll(PDO::FETCH_COLUMN);
+}
+function workspace_has_restricted_directory_role(): bool {
+    static $restricted;
+    return $restricted ??= (bool)array_intersect(workspace_current_role_codes(),
+        ['manager','logist','directory_senior_manager','directory_senior_logist']);
+}
 function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
     return password_verify($password,$hash);
@@ -77,9 +87,9 @@ function workspace_auth_route(string $path): void {
     }
     try{workspace_current_user();}catch(ApiError $e){if($e->httpStatus!==401||str_starts_with($path,'/api/'))throw $e;header('Location: '.app_url_path('/login'),true,302);exit;}
 }
-/** Open business policy now; centralized rules permit future restrictions without UI bypasses. */
 function workspace_can(string $type,string $resource,string $action,?int $tableId=null): bool {
     $u=workspace_current_user();
+    if ($type==='system' && $resource==='roles' && workspace_has_restricted_directory_role()) return false;
     static $readRules=[];
     $readOnly=in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true);
     $rules=$readOnly ? ($readRules[$u['id']]??=workspace_access_rules($u['id'])) : workspace_access_rules($u['id']);
@@ -308,7 +318,7 @@ function workspace_tables(): array {
 }
 function workspace_api(string $path): never {
     $method=$_SERVER['REQUEST_METHOD'];if(!in_array($method,['GET','POST'],true))throw new ApiError('method','Метод не поддерживается.',405);
-    if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll(),'policyMode'=>'open','googleSyncEnabled'=>false]);
+    if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>workspace_can('system','roles','view') ? wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll() : [],'policyMode'=>'open','googleSyncEnabled'=>false]);
     if($path==='/api/workspace/manifest'&&$method==='GET'){
         $directory=vitrine_directory_requested();
         json_response($directory ? ['rowIds'=>workspace_directory_grid_data($directory,[])['rowIds']]

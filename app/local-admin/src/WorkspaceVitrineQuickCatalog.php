@@ -4,9 +4,7 @@ declare(strict_types=1);
 function vitrine_quick_catalog_role(): bool {
     static $allowed = null;
     if ($allowed !== null) return $allowed;
-    $codes = wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
-        [workspace_current_user()['id']])->fetchAll(PDO::FETCH_COLUMN);
-    $eligible = array_intersect($codes,['directory_senior_manager','directory_senior_logist','admin','superadmin']);
+    $eligible = array_intersect(workspace_current_role_codes(),['directory_senior_manager','directory_senior_logist','admin','superadmin']);
     return $allowed = $eligible && (bool)array_intersect($eligible,array_column(workspace_employee_roles(),'code'));
 }
 
@@ -19,7 +17,8 @@ function vitrine_quick_catalogs(array $table): array {
     $result = [];
     foreach ($links as $field=>$link) {
         $id = (string)$link['id'];
-        if (!workspace_can('field',$field,'view',$table['id']) || !workspace_can('field',$field,'edit',$table['id'])
+        if (!workspace_catalog_directory_available($link['kind'])
+            || !workspace_can('field',$field,'view',$table['id']) || !workspace_can('field',$field,'edit',$table['id'])
             || !workspace_can('catalog',$id,'view',$table['id']) || !workspace_can('catalog',$id,'edit',$table['id'])) continue;
         $directory = match ($link['kind']) {'status'=>'flight-statuses','clients'=>'clients',default=>'entries'};
         $result[$field] = ['directory'=>$directory,'id'=>$link['id']];
