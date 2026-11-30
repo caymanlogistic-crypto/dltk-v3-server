@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 function workspace_trip_field_status_directories(): array {
     return [
+        'C'=>['directory'=>'slot-color-statuses','title'=>'Статусы слота','label'=>'Статус слота'],
         'K'=>['directory'=>'unload-color-statuses','title'=>'Статусы выгрузки','label'=>'Статус выгрузки'],
         'M'=>['directory'=>'dropoff-color-statuses','title'=>'Статусы сдачи','label'=>'Статус сдачи'],
         'F'=>['directory'=>'load-date-color-statuses','title'=>'Статусы даты загрузки','label'=>'Статус даты загрузки'],
