@@ -226,6 +226,7 @@
     const style = cell.style;
     const namedFill = style.getPropertyValue('--catalog-fill').trim() || style.getPropertyValue('--order-status-fill').trim();
     const shown = color(namedFill);
+    if (cell.dataset.kind==='slot') cell.toggleAttribute('data-slot-request',!shown && cell.textContent==='Слот?');
     if (shown) {
       style.setProperty('--preset-cell-fill',shown);
       style.setProperty('--preset-cell-text',ink(shown));
