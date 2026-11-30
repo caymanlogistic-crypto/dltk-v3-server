@@ -202,7 +202,6 @@
     }
     window.VitrineDropoff?.update(cell,result);
     const slotRequested = cell.dataset.kind === 'slot' && window.VitrineSlot.isRequest(result.value);
-    cell.toggleAttribute('data-slot-request',slotRequested);
     const integerMask = ['weight','distance','money','cargo-value','cargo-places'].includes(cell.dataset.kind)
       ? window.VitrineCompactInput[cell.dataset.kind] : null;
     const integerDigits = integerMask?.read(result.value);
@@ -432,7 +431,8 @@
     const selectedStatus = !reset && editor.orderControl ? editor.orderControl.resolveValue() : undefined;
     const colorChanged = colorList && selectedStatus!==undefined && selectedStatus!==editor.initialOrder;
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
-      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.paste;
+      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.paste &&
+      (!editor.requestField || editor.requestField.checked===editor.initialRequest);
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
     const value = clear ? '' : colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
