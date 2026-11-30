@@ -446,7 +446,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
     if (!$fromTripTransport || !in_array($body['column'],['P','S'],true)) vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
-    return workspace_transaction(static function() use ($body,$t,$u,$request) {
+    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
         $created=[];
         if ($body['row']<0) {
@@ -755,8 +755,17 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
         $status=$statusId?wquery('SELECT color FROM catalog_entries WHERE id=?',[$statusId])->fetch():null;$result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
         workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult);
+        if ($t['slug']==='vyvoz' && !$created && !$fromTripTransport && $action!=='undo'
+            && !workspace_trip_values_have_content($values)
+            && workspace_trip_values_have_content(json_decode($r['values_json'],true,512,JSON_THROW_ON_ERROR))) {
+            if (!empty($body['rangeEdit'])) $result['emptyTripCandidate']=true;
+            elseif (workspace_remove_empty_trip($t,$r,$values,$request)) {
+                $result+=['removedRow'=>$body['row'],'original'=>$body['original'],
+                    'baseHash'=>hash('sha256',$r['baseline_json']),'conflict'=>false,'statusColor'=>null,'statusId'=>null];
+            }
+        }
         if ($created) workspace_publish_inserted_rows($t,[$body['row']],$u['id'],$request);
-        elseif ($key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F')) {
+        elseif (!isset($result['removedRow']) && ($key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F'))) {
             workspace_event('row.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'requestId'=>$request]);
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;
