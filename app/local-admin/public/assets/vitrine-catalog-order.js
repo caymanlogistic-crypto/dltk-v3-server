@@ -19,7 +19,8 @@
   const ownMoves=new Map();
   const pendingMoves=new Map();
   const canChangeDay=scroll.hasAttribute('data-trip-row-change-day');
-  let markerSide, pointer=null, pointerFrame=0, tripPreview=null;
+  let markerSide, pointer=null, pointerFrame=0, tripPreview=null, departure=0;
+  const active=()=>!scope?.inactive && (!window.VitrineTabGate || window.VitrineTabGate.active());
 
   function orderPath() {
     const params=new URLSearchParams(scope?.url?.search ?? location.search);
@@ -274,7 +275,6 @@
       else clearTripPreview();
     },{passive:true});
     on(window,'blur',()=>{if (pointer) stopPointer();});
-    on(window,'pagehide',()=>stopPointer());
     on(window,'vitrine-columns-updated',()=>{if (pointer) stopPointer();});
     on(window,'resize',()=>stopPointer());
     on(window,'keydown',event=>{
@@ -287,6 +287,13 @@
     scope?.cleanup(stopPointer);
     scope?.beforeLeave(()=>stopPointer());
   }
+
+  on(window,'pagehide',()=>{
+    departure++;
+    busy=false;
+    body.removeAttribute('data-quick-order-saving');
+    if (tripOrder) stopPointer();
+  });
 
   body.addEventListener('dragstart',event=>{
     const handle=event.target.closest(dragButton);
@@ -339,7 +346,10 @@
   });
 
   async function saveMove(moved,destination,button,preview) {
+    if (!active()) return;
     const move={source:Number(moved),...destination};
+    const epoch=departure;
+    const current=()=>epoch===departure && active();
     let confirm,applied=false;
     if (tripOrder) {
       move.requestId=crypto.randomUUID();
@@ -350,7 +360,9 @@
     try {
       const response=await fetch(orderPath(),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
         body:JSON.stringify(move)});
+      if (!current()) return;
       const result=await response.json();
+      if (!current()) return;
       if (!response.ok) throw new Error(result.error?.message || 'Не удалось изменить порядок строк.');
       if (!result.changed) {applied=true;return;}
       const history=tripOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
@@ -359,18 +371,21 @@
       else rememberMove(moved);
       await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
         groups:result.groups,searchGroups:result.searchGroups})]);
+      if (!current()) return;
       if (!tripOrder && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
         findRow(moved)?.querySelector(dragButton)?.focus({preventScroll:true});
       }
       applied=true;
     } catch (error) {
-      window.PlanexNotifications.show({tone:'danger',message:error.message});
+      if (current()) window.PlanexNotifications.show({tone:'danger',message:error.message});
     } finally {
-      if (preview && tripPreview===preview) clearTripPreview();
       confirm?.(applied);
-      if (move.requestId) setTimeout(()=>ownMoves.delete(move.requestId),30000);
-      busy=false;
-      body.removeAttribute('data-quick-order-saving');
+      if (current()) {
+        if (preview && tripPreview===preview) clearTripPreview();
+        if (move.requestId) setTimeout(()=>ownMoves.delete(move.requestId),30000);
+        busy=false;
+        body.removeAttribute('data-quick-order-saving');
+      } else if (move.requestId) ownMoves.delete(move.requestId);
     }
   }
   function rememberMove(id,direction=0) {
@@ -396,11 +411,13 @@
   if (tripOrder) {
     on(window,'workspace:event',event=>{
       const move=event.detail?.data;
-      if (event.detail?.event!=='trip.row.reordered' || move?.tableSlug!=='vyvoz' || !Number.isSafeInteger(move.row)) return;
+      if (!active() || event.detail?.event!=='trip.row.reordered' || move?.tableSlug!=='vyvoz' || !Number.isSafeInteger(move.row)) return;
+      const epoch=departure;
       function applyRemoteMove() {
+        if (epoch!==departure || !active()) return;
         rememberMove(move.row,move.direction);
         window.VitrineRows.refreshManifest({keepViewport:true,reordered:true}).catch(error=>{
-          window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
+          if (epoch===departure && active()) window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
         });
       }
       const local=ownMoves.get(move.requestId);

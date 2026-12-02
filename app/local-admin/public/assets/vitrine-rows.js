@@ -1189,7 +1189,7 @@
       return tripDateDivider ? dateLayout?.dayUnits(tripDateDivider) : dateLayout?.rowUnit(rowNumber);
     },
     tripDragLayout:(source,target)=>dateLayout?.dragLayout(source,target,
-      Boolean(appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}')),
+      Boolean(appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}'),manifestToday),
     tripDropUnit(row,after) {
       if (row.dataset.tripDateDivider) return dateLayout?.dropUnit(row.dataset.tripDateDivider);
       const unit=dateLayout?.rowUnit(row.dataset.rowNumber);

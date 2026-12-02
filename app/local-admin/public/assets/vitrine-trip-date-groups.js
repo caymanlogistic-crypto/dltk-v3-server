@@ -7,6 +7,7 @@
   function create(ids,withDayDrafts) {
     let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
     let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map(), dayGeometry=new Map();
+    let datedRequired=[];
     const slotKey=(day,number)=>'-'+day.replaceAll('-','')+String(number).padStart(number<=10 ? 2 : 4,'0');
 
     function replace(rowIds,nextMarkers) {
@@ -22,6 +23,7 @@
       dayRows=new Map();
       tailStarts=new Map();
       dayGeometry=new Map();
+      datedRequired=[];
       let index=0;
       function addRow(key) {
         rowPositions.set(key,rowKeys.length);
@@ -57,6 +59,7 @@
         for (let i=0;i<tail && next<firstVacatedSlot;i++) addSlot(next++);
         geometry.end=entries.length;
         dayGeometry.set(marker.key,geometry);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(marker.key) && (geometry.count || geometry.gaps)) datedRequired.push(marker.key);
         dayRows.set(marker.key,entries.slice(start));
         tailStarts.set(marker.key,next);
       }
@@ -114,7 +117,7 @@
       return {rowIds:nextIds,tripDateGroups:nextMarkers,tripDateToday:today};
     }
 
-    function dragLayout(source, target, filtered) {
+    function dragLayout(source, target, filtered, today) {
       const record=recordPositions.get(source), from=dates[record], sourceUnit=units[record];
       if (sourceUnit===undefined) return null;
       if (!target) return {destination:sourceUnit,offset:()=>0};
@@ -122,7 +125,7 @@
       const slot=slots.get(slotKey);
       const changes=[];
       for (const key of new Set([from,day])) {
-        const geometry=dayGeometry.get(key);
+        let geometry=dayGeometry.get(key);
         if (!geometry) return null;
         const removes=key===from, receives=key===day;
         const next={...geometry,count:geometry.count-Number(removes)+Number(receives)};
@@ -140,7 +143,19 @@
             ranks+=leading;
           }
         }
-        const disappears=!next.count && filtered && !receives;
+        let disappears=!next.count && filtered && !receives;
+        if (!filtered && today && !next.count && !next.gaps && !receives) {
+          disappears=key>horizon(today);
+          if (key===datedRequired[0] && key<today) {
+            // Continuous windows begin at the first day with saved data or at Today.
+            const first=[day,today,datedRequired[1]].filter(Boolean).sort()[0];
+            const firstUnit=dayGeometry.get(first)?.start;
+            if (firstUnit!==undefined && firstUnit>geometry.start) {
+              disappears=true;
+              geometry={...geometry,end:firstUnit};
+            }
+          }
+        }
         const newTail=Math.min(tailSize(next),Math.max(0,firstVacatedSlot-next.next));
         const end=disappears ? geometry.start : geometry.tailStart+ranks+newTail;
         changes.push({key,geometry,removes,receives,end,disappears});
