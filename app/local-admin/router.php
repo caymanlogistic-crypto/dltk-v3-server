@@ -29,6 +29,11 @@ try {
         $diagnostics->authComplete($authStart);
         $diagnostics->startHandler();
     }
+    if (in_array($path,['/system/integrations','/api/system/integrations'],true)) {
+        require_once __DIR__.'/src/Integrations.php';
+        integrations_route($path);
+        return;
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
     if ($path === '/api/vitrine/tab-session') {
         if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
