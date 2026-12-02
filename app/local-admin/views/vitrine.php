@@ -162,7 +162,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($isAvtovyvoz): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=redo-restored-cells')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-flash-both')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=row-clipboard')) ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-copy-preview')) ?>"></script>

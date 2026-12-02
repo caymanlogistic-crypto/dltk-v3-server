@@ -84,9 +84,9 @@
         return;
       }
       statusGeneration++;
-      const table = direction==='redo' && !document.body.hasAttribute('data-vitrine-catalog')
+      const table = !document.body.hasAttribute('data-vitrine-catalog')
         ? document.body.dataset.workspaceTable : undefined;
-      const values = direction==='redo' ? window.VitrineRows?.captureRestoration?.() : null;
+      const values = window.VitrineRows?.captureRestoration?.();
       const response = await fetch(url,{
         method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
