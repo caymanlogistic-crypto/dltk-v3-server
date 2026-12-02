@@ -201,10 +201,10 @@ function integrations_route(string $path, ?callable $transport=null, ?callable $
             $tabRetryUrl=app_url_path($path).($query ? '?'.http_build_query($query) : '');
             $tabMessageEmbedded=false;
         } else {
-            $integrationSettings=[];
-            foreach (integrations_read() as $provider=>$settings) {
-                $integrationSettings[$provider]=integrations_status($provider,$settings);
-            }
+            $_GET['catalog']='integrations';
+            require_once __DIR__.'/Vitrine.php';
+            render_vitrine();
+            return;
         }
         require __DIR__.'/../views/vitrine.php';
         return;

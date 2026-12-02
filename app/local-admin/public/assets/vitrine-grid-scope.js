@@ -20,6 +20,9 @@
     }
     if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
+    if (path === '/api/workspace/preferences' && catalog === 'integrations' && pageFilters.get('layoutScope') === 'system') {
+      params.set('layoutScope','system');
+    }
     if ((catalog === 'entries' || catalog === 'clients') && pageFilters.has('client')) params.set('client',pageFilters.get('client'));
     if (catalog === 'flight-statuses') params.set('table',pageFilters.get('table') || 'vyvoz');
     if (rowFilters) {

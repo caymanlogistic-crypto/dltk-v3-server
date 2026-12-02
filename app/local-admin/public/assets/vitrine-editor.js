@@ -1102,12 +1102,12 @@
     const cell = event.target.closest('td[data-edit-cell]');
     if (!cell) return;
     if (event.button === 2) { event.preventDefault(); return; }
-    if (event.button !== 0 || event.target.closest('.vitrine-password-inline')) return;
+    if (event.button !== 0 || event.target.closest('.vitrine-password-inline, [data-vitrine-embedded-field]')) return;
     event.preventDefault();
     if (!active) cell.focus({ preventScroll:true });
   });
   table?.addEventListener('selectstart', event => {
-    if (!event.target.closest('.vitrine-password-inline')) event.preventDefault();
+    if (!event.target.closest('.vitrine-password-inline, [data-vitrine-embedded-field]')) event.preventDefault();
   });
   table?.addEventListener('dragstart', event => {
     if (!event.target.closest('[data-quick-row-drag]')) event.preventDefault();

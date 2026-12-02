@@ -172,8 +172,10 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         return $defaults;
     }
 
-    $admins=wquery("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id
-        JOIN roles r ON r.id=ur.role_id WHERE u.active=TRUE AND r.code='superadmin' ORDER BY u.id")->fetchAll(PDO::FETCH_COLUMN);
+    $admins=empty($grid['personalLayoutForAdmin'])
+        ? wquery("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id
+            JOIN roles r ON r.id=ur.role_id WHERE u.active=TRUE AND r.code='superadmin' ORDER BY u.id")->fetchAll(PDO::FETCH_COLUMN)
+        : [];
     $settings=[];
     foreach ($admins as $adminId) {
         $settings=workspace_layout_overrides($grid,workspace_read_preferences($grid,(int)$adminId));
@@ -294,12 +296,14 @@ function workspace_edits_layout_defaults(int $userId): bool {
 
 function workspace_preferences(array $grid, ?array $body = null): array {
     $userId = (int)workspace_current_user()['id'];
-    $editsDefaults=workspace_edits_layout_defaults($userId);
+    $editsColorDefaults=workspace_edits_layout_defaults($userId);
+    $personalLayoutForAdmin=!empty($grid['personalLayoutForAdmin']);
+    $editsDefaults=$editsColorDefaults && (!$personalLayoutForAdmin || ($_GET['layoutScope']??null)==='system');
     $layoutKey=str_replace('_width_defaults_', '_layout_defaults_',workspace_width_defaults_key($grid));
     if ($body === null) {
         return workspace_effective_preferences($grid,workspace_read_preferences($grid,$userId),
             workspace_read_layout_defaults($grid,$layoutKey),$editsDefaults)+
-            ['colorPreset'=>$editsDefaults ? null : workspace_read_color_preset($userId),
+            ['colorPreset'=>$editsColorDefaults ? null : workspace_read_color_preset($userId),
                 'defaultColorPreset'=>workspace_read_default_color_preset(),'layoutDefaultsKey'=>$layoutKey];
     }
     $patch = $body['changes'] ?? null;
@@ -369,14 +373,14 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             workspace_event('grid.layout.changed',['layoutDefaultsKey'=>$layoutKey,'layoutDefaults'=>$defaults]);
         }
         $settings=($editsDefaults ? [] : $layout)+['_layoutOverrides'=>true];
-        $colorPreset=$editsDefaults ? null : workspace_read_color_preset($userId);
+        $colorPreset=$editsColorDefaults ? null : workspace_read_color_preset($userId);
         $defaultColorPreset=workspace_read_default_color_preset();
         if (array_key_exists('preset',$submitted)) {
             $chosen=$submitted['preset'];
             if (!in_array($chosen,['base','saturated','acid','night'],true)) {
                 throw new ApiError('invalid_preferences','Неизвестный цветовой пресет.');
             }
-            if ($editsDefaults) {
+            if ($editsColorDefaults) {
                 $defaultColorPreset=['value'=>$chosen,'version'=>($defaultColorPreset['version']??0)+1];
                 wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
                     ['grid_color_preset_default',wjson($defaultColorPreset)]);
@@ -389,6 +393,12 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         }
         if (($colorPreset['version']??null)===0 && isset($previous['settings']['preset'])) {
             $settings['preset']=$previous['settings']['preset'];
+        }
+        if ($personalLayoutForAdmin && $editsDefaults) {
+            $result=workspace_effective_preferences($grid,$previous,$defaults,true)+
+                ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];
+            workspace_commit();
+            return $result;
         }
         $result = ['settings'=>$settings, 'version'=>$version+1];
         if ($orderVersion!==null) $result['columnOrderVersion']=$orderVersion;

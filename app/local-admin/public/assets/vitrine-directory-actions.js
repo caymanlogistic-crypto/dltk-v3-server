@@ -10,6 +10,10 @@
   const remove = actions?.querySelector('[data-directory-delete]');
   const archiveToggle = actions?.querySelector('[data-directory-archive-toggle]');
   const related = actions?.querySelector('[data-directory-related]');
+  const commands = Array.from(actions?.querySelectorAll('[data-directory-command]') ?? []);
+  const commandControl = (row,command) => Array.from(row.querySelectorAll('[data-directory-command-target]'))
+    .find(control => control.dataset.directoryCommandTarget===command && !control.disabled &&
+      (!control.matches('input') || !control.closest('[hidden]')));
   const archive = actions?.hasAttribute('data-archive');
   const archiveActionFor = row => archive || row.hasAttribute('data-directory-archived') ? 'restore' : 'archive';
   const deleteDialog = document.querySelector('[data-directory-delete-dialog]');
@@ -50,6 +54,11 @@
       if (href) related.setAttribute('href',href);
       else related.removeAttribute('href');
     }
+    for (const command of commands) {
+      const control=commandControl(cell.parentElement,command.dataset.directoryCommand);
+      command.disabled=!control;
+      if (command.dataset.directoryCommand==='toggle' && control) command.textContent=control.getAttribute('aria-label');
+    }
     button.setAttribute('aria-expanded','true');
     actions.hidden = false;
     const bounds = button.getBoundingClientRect();
@@ -57,11 +66,11 @@
     const y = bounds.bottom+actions.offsetHeight+8 <= innerHeight ? bounds.bottom : bounds.top-actions.offsetHeight;
     actions.style.setProperty('--vitrine-menu-left',Math.max(8,x)+'px');
     actions.style.setProperty('--vitrine-menu-top',Math.max(8,y)+'px');
-    actions.querySelector('[role="menuitem"]:not([hidden])')?.focus({preventScroll:true});
+    (actions.querySelector('[role="menuitem"]:not([hidden],:disabled)') ?? actions).focus({preventScroll:true});
   }
 
   table.addEventListener('click', event => {
-    const access = event.target.closest('button[data-employee-access-indicator]');
+    const access = event.target.closest('button[data-employee-access-indicator]:not([data-integration-toggle])');
     if (access) {
       changeEmployeeAccess(access);
       return;
@@ -81,10 +90,19 @@
     event.preventDefault();
     openMenu(button,cell);
   });
+  for (const command of commands) command.addEventListener('click',()=>{
+    const row=trigger?.closest('tr');
+    if (!row) return;
+    const control=commandControl(row,command.dataset.directoryCommand);
+    closeMenu(true);
+    if (!control) return;
+    if (control.matches('input')) control.focus({preventScroll:true});
+    else control.click();
+  });
   actions?.addEventListener('keydown',event=>{
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();
-      const items = [...actions.querySelectorAll('[role="menuitem"]:not([hidden])')];
+      const items = [...actions.querySelectorAll('[role="menuitem"]:not([hidden],:disabled)')];
       const offset = event.key === 'ArrowDown' ? 1 : -1;
       items[(items.indexOf(document.activeElement)+offset+items.length)%items.length]?.focus();
       return;

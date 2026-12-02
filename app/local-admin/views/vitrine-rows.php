@@ -15,6 +15,8 @@ $canViewTripStatus = $compactTripRows && !$exportTripValues && workspace_can('fi
                 <?php if ($canViewTripStatus): ?>data-trip-status-revision="<?= (int)($row['edits']['A']['revision']??0) ?>"<?php endif; ?>
                 <?= $canViewTripStatus && !empty($row['tripDelivered']) ? 'data-trip-delivered' : '' ?>
                 <?= !empty($row['archived']) ? 'data-directory-archived' : '' ?>
+                <?php if (isset($row['integration'])): ?>data-integration-provider="<?= $escape($row['integration']['provider']) ?>"
+                data-integration-title="<?= $escape($row['integration']['title']) ?>" data-integration-version="<?= (int)$row['integration']['version'] ?>"<?php endif; ?>
                 <?php if (isset($row['actionLabel'])): ?>data-directory-action-label="<?= $escape($row['actionLabel']) ?>"<?php endif; ?>
                 <?php if (isset($row['rowToken'])): ?>data-row-token="<?= $escape($row['rowToken']) ?>"<?php endif; ?>
                 <?php if (isset($row['dropoffDetails'])): ?>data-dropoff-details="<?= $escape(wjson($row['dropoffDetails'])) ?>"<?php endif; ?>
@@ -32,6 +34,10 @@ $canViewTripStatus = $compactTripRows && !$exportTripValues && workspace_can('fi
             <?php
               $letter = $column['letter'];
               $kind = $row['kinds'][$letter] ?? $column['kind'] ?? 'text';
+              if (isset($row['integration'])) {
+                  require __DIR__.'/vitrine-integration-cell.php';
+                  continue;
+              }
               if ($kind==='terminal-price-action'):
             ?>
             <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"

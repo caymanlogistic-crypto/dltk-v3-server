@@ -7,7 +7,8 @@ function workspace_column_filter_columns(array $grid): array {
         $field=$column['letter'];
         if ($grid['id'] && (!workspace_vitrine_field_visible($column,$grid['id']) ||
             ($grid['slug']==='vyvoz' && $field==='R' && !workspace_fleet_trip_documents_can_view($grid['id'])))) continue;
-        if (($column['kind']??null)==='terminal-price-action' || ($grid['slug']==='catalog-employees' && $field==='C')) continue;
+        if (($column['filter']??true)===false || ($column['kind']??null)==='terminal-price-action' ||
+            ($grid['slug']==='catalog-employees' && $field==='C')) continue;
         $columns[$field]=$column['label'];
     }
     return $columns;
