@@ -240,8 +240,17 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     if ($projecting) {
         $valueFields+=$dependentLinks;
         if ($showMargin) $valueFields+=['X'=>true,'Y'=>true];
+        if ($calculateProjection) {
+            // A narrow filter needs the originals of its inputs, not the unrelated imported cells.
+            $valueFields+=['B'=>true]+array_fill_keys(WORKSPACE_TRIP_STORAGE_INPUTS,true);
+            foreach ($calculated as $field=>$calculation) {
+                $valueFields[$field]=true;
+                if ($calculation['field']!=='') $valueFields+=array_fill_keys(explode(' ',$calculation['field']),true);
+            }
+        }
+        if ($operations) $valueFields+=array_fill_keys(WORKSPACE_TRIP_SERVICE_FIELDS,true);
     }
-    $valueColumns=$projecting && !$calculateProjection && !$operations
+    $valueColumns=$projecting
         ? array_filter($columns,static fn(array $column): bool=>isset($valueFields[$column['letter']])) : $columns;
     $metadataIndexes=$projecting
         ? array_fill_keys(array_map('column_number',array_diff(array_column($valueColumns,'letter'),['U2'])),true) : [];

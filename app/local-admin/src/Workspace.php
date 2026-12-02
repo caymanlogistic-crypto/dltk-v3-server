@@ -268,11 +268,15 @@ function workspace_vyvoz_filter(string $key): string {
     return is_string($value) ? mb_substr(trim($value),0,160) : '';
 }
 
+function workspace_vyvoz_manifest_index_visible(): bool {
+    return (bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records'
+        AND INDEX_NAME='idx_vyvoz_manifest_scan' AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn();
+}
+
 function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,bool $ignoreToolbar=false): array {
     if (!$fullPeriod && !$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' &&
         workspace_vyvoz_filter('q')==='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')==='' &&
-        wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records'
-            AND INDEX_NAME='idx_vyvoz_manifest_scan' AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn()) {
+        workspace_vyvoz_manifest_index_visible()) {
         try {
             // The index covers the active list without fetching the trip JSON or the imported snapshot.
             $ids=wquery("SELECT row_num FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)
@@ -311,13 +315,26 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
             $canViewDocuments=workspace_fleet_trip_documents_can_view($t['id']);
             $documents=$canViewDocuments ? 'd.document_text' : 'NULL';
             $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id' : '';
-            $records=wquery("SELECT r.row_num,r.values_json,$documents AS documents,
+            $selectRecords=static fn(string $from,string $filter,array $parameters): PDOStatement=>wquery(
+                "SELECT r.row_num,r.values_json,$documents AS documents,
                 (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
                  FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
                  WHERE rr.record_id=r.id) AS cell_references, cv.status_id
-                $scope
+                $from
                 LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
-                $joinDocuments $where $extra ORDER BY r.row_num DESC",$args);
+                $joinDocuments $filter $extra ORDER BY r.row_num DESC",$parameters);
+            $records=null;
+            if (!$archive && $t['carrier_column']==='S' && workspace_vyvoz_manifest_index_visible()) {
+                try {
+                    $indexed="WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible OR EXISTS
+                        (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
+                    $records=$selectRecords('FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)',
+                        $indexed,[$t['id'],...array_slice($args,4)]);
+                } catch (PDOException $error) {
+                    if (($error->errorInfo[1]??null)!==1176) throw $error;
+                }
+            }
+            $records??=$selectRecords($scope,$where,$args);
             $ids=workspace_trip_search_ids($t,$records,$query,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
             return $archive ? $ids : array_reverse($ids);
         }
