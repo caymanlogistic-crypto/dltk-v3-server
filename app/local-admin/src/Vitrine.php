@@ -138,6 +138,17 @@ function vitrine_rows_endpoint(): never {
         };
         $columns=array_filter($columns,static fn(array $column): bool=>!isset($unsupported[$column['letter']]));
     }
+    $exportTripValues = $directory===null && $data['table']['slug']==='vyvoz' && array_key_exists('excelColumns',$_GET);
+    if ($exportTripValues) {
+        $requestedColumns = $_GET['excelColumns'];
+        if (!is_string($requestedColumns) || ($requestedColumns!=='' &&
+            !preg_match('/^(?:[A-Z]{1,3}|U2)(?:,(?:[A-Z]{1,3}|U2)){0,255}$/D',$requestedColumns))) {
+            throw new ApiError('invalid_columns','Проверьте столбцы для выгрузки.');
+        }
+        $selectedColumns = array_fill_keys(explode(',',$requestedColumns),true);
+        $columns = array_filter($columns,static fn(array $column): bool=>
+            ($column['export']??true) && isset($selectedColumns[$column['letter']]));
+    }
     $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $columnClass=static fn(array $column): string => mb_strtolower(trim($column['label']))==='время'?' vitrine-time-column':'';
     ob_start(); require __DIR__.'/../views/vitrine-rows.php'; $html=ob_get_clean();
