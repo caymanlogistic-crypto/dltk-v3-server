@@ -1173,6 +1173,17 @@
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>dateLayout?.pasteRows(anchor,count,insertBefore),
     neighboringTripTarget:(row,down,canChangeDay)=>dateLayout?.neighboringTarget(row,down,canChangeDay),
+    tripDragUnit(row) {
+      const {tripDateDivider,rowNumber}=row.dataset;
+      return tripDateDivider ? dateLayout?.dayUnits(tripDateDivider) : dateLayout?.rowUnit(rowNumber);
+    },
+    tripDragLayout:(source,target)=>dateLayout?.dragLayout(source,target,
+      Boolean(appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}'),manifestToday),
+    tripDropUnit(row,after) {
+      if (row.dataset.tripDateDivider) return dateLayout?.dropUnit(row.dataset.tripDateDivider);
+      const unit=dateLayout?.rowUnit(row.dataset.rowNumber);
+      if (unit!==undefined) return unit+Number(after && !row.hasAttribute('data-trip-day-slot'));
+    },
     refreshTripStorage,
     refreshTripStorageTariffs,
     refreshFleetDocuments,

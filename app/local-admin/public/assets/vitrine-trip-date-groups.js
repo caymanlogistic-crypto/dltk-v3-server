@@ -1,9 +1,13 @@
 'use strict';
 (() => {
   const firstVacatedSlot=10000;
+  function tailSize({canDraft,count,gaps,previousGaps}) {
+    return canDraft ? Math.max(0,3-previousGaps,10-count-gaps) : 0;
+  }
   function create(ids,withDayDrafts) {
     let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
-    let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map();
+    let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map(), dayGeometry=new Map();
+    let datedRequired=[];
     const slotKey=(day,number)=>'-'+day.replaceAll('-','')+String(number).padStart(number<=10 ? 2 : 4,'0');
 
     function replace(rowIds,nextMarkers) {
@@ -18,6 +22,8 @@
       recordPositions=new Map();
       dayRows=new Map();
       tailStarts=new Map();
+      dayGeometry=new Map();
+      datedRequired=[];
       let index=0;
       function addRow(key) {
         rowPositions.set(key,rowKeys.length);
@@ -30,13 +36,14 @@
         const first=index, start=entries.length;
         const canDraft=withDayDrafts && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(marker.key);
         const gaps=canDraft ? marker.slots?.before??[] : [];
-        const previousGaps=gaps.filter(([,slot])=>slot<firstVacatedSlot).length;
-        const tail=canDraft ? Math.max(0,3-previousGaps,10-marker.count-gaps.length) : 0;
+        const geometry={start:start-1,count:marker.count,canDraft,gaps:gaps.length,
+          previousGaps:gaps.filter(([,slot])=>slot<firstVacatedSlot).length,next:marker.slots?.next??1};
+        const tail=tailSize(geometry);
         const free=gaps.length+tail;
         let gap=0, empty=0, next=marker.slots?.next??1;
         function addSlot(number) {
           const key=slotKey(marker.key,number);
-          slots.set(key,{key:marker.key,anchor:marker.rowId,index:first,units:entries.length,slot:++empty,free});
+          slots.set(key,{key:marker.key,anchor:marker.rowId,index:first,units:entries.length,slot:++empty,free,number});
           addRow(key);
         }
         for (let before=0;before<=marker.count;before++) {
@@ -48,7 +55,11 @@
           recordPositions.set(key,index++);
           addRow(key);
         }
+        geometry.tailStart=entries.length;
         for (let i=0;i<tail && next<firstVacatedSlot;i++) addSlot(next++);
+        geometry.end=entries.length;
+        dayGeometry.set(marker.key,geometry);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(marker.key) && (geometry.count || geometry.gaps)) datedRequired.push(marker.key);
         dayRows.set(marker.key,entries.slice(start));
         tailStarts.set(marker.key,next);
       }
@@ -104,6 +115,71 @@
       }
       if (matched!==Object.keys(before).length || recalculatesStart) return null;
       return {rowIds:nextIds,tripDateGroups:nextMarkers,tripDateToday:today};
+    }
+
+    function dragLayout(source, target, filtered, today) {
+      const record=recordPositions.get(source), from=dates[record], sourceUnit=units[record];
+      if (sourceUnit===undefined) return null;
+      if (!target) return {destination:sourceUnit,offset:()=>0};
+      const {day, boundary, slotKey}=target;
+      const slot=slots.get(slotKey);
+      const changes=[];
+      for (const key of new Set([from,day])) {
+        let geometry=dayGeometry.get(key);
+        if (!geometry) return null;
+        const removes=key===from, receives=key===day;
+        const next={...geometry,count:geometry.count-Number(removes)+Number(receives)};
+        let ranks=next.count-geometry.count;
+        if (receives && slot) {
+          if (slot.units<geometry.tailStart) {
+            next.gaps--;
+            if (slot.number<firstVacatedSlot) next.previousGaps--;
+            ranks--;
+          } else {
+            const leading=slot.units-geometry.tailStart;
+            next.gaps+=leading;
+            next.previousGaps+=leading;
+            next.next+=leading+1;
+            ranks+=leading;
+          }
+        }
+        let disappears=!next.count && filtered && !receives;
+        if (!filtered && today && !next.count && !next.gaps && !receives) {
+          disappears=key>horizon(today);
+          if (key===datedRequired[0] && key<today) {
+            // Continuous windows begin at the first day with saved data or at Today.
+            const first=[day,today,datedRequired[1]].filter(Boolean).sort()[0];
+            const firstUnit=dayGeometry.get(first)?.start;
+            if (firstUnit!==undefined && firstUnit>geometry.start) {
+              disappears=true;
+              geometry={...geometry,end:firstUnit};
+            }
+          }
+        }
+        const newTail=Math.min(tailSize(next),Math.max(0,firstVacatedSlot-next.next));
+        const end=disappears ? geometry.start : geometry.tailStart+ranks+newTail;
+        changes.push({key,geometry,removes,receives,end,disappears});
+      }
+      let destination=boundary-Number(from===day && sourceUnit<boundary);
+      for (const change of changes) {
+        if (change.key!==day && change.geometry.start<boundary) destination+=change.end-change.geometry.end;
+      }
+      function offset(unit) {
+        let shift=0;
+        for (const {geometry,removes,receives,end,disappears} of changes) {
+          if (unit<geometry.start) continue;
+          if (unit>=geometry.end) {
+            shift+=end-geometry.end;
+            continue;
+          }
+          if (disappears || (receives && slot?.units===unit)) return null;
+          const local=Number(receives && !slot && unit>=boundary)-Number(removes && unit>sourceUnit);
+          if (unit>=geometry.tailStart && unit+local>=end) return null;
+          shift+=local;
+        }
+        return shift;
+      }
+      return {destination,offset};
     }
 
     function neighboringTarget(id,down,canChangeDay) {
@@ -202,6 +278,9 @@
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),
       dayUnits:key=>days.get(key),
+      dropUnit:key=>dayGeometry.get(key)?.tailStart,
+      dragLayout,
+      rowUnit:key=>slots.get(key)?.units ?? units[recordPositions.get(key)],
       dayEndUnits(key) {
         const index=markers.findIndex(marker=>marker.key===key);
         return days.get(markers[index+1]?.key) ?? entries.length;

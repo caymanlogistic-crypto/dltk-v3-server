@@ -16,11 +16,13 @@ $moscow=new DateTimeZone('Europe/Moscow');
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="app-base-path" content="<?= $escape(runtime_config()['APP_BASE_PATH']) ?>">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
+  <meta name="vitrine-navigation-account" content="<?= $actor ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
   <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($actor)) ?>">
   <title>Интеграции — ЛК ДЛТК</title>
+  <script src="<?= $url('/assets/vitrine-page-navigation.js?v=1') ?>" data-await-tab></script>
   <script src="<?= $url('/assets/vitrine-theme.js') ?>"></script>
   <?php $vitrineStylesheet(); ?>
-  <script defer src="<?= $url('/assets/vitrine-tab-gate.js?v=session-recheck') ?>"></script>
+  <script defer blocking="render" data-vitrine-gate-script src="<?= $url('/assets/vitrine-tab-gate.js?v=document-ready-frame') ?>"></script>
   <template id="vitrine-startup-scripts">
     <script data-src="<?= $url('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
     <script data-src="<?= $url('/assets/vitrine-integrations.js?v=key-entry-focus') ?>"></script>
