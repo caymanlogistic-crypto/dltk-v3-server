@@ -22,7 +22,7 @@
       if (!scope?.inactive) notify('Не удалось перейти к выбранной дате. Повторите попытку.','danger');
     }
   }
-  calendar.attachTrigger(trigger,{
+  const picker=calendar.attachTrigger(trigger,{
     label:'Перейти к дате',
     min:'0001-01-01',
     max:'9999-12-31',

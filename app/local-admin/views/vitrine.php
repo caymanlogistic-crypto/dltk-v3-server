@@ -211,7 +211,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar&view-mount=4&tab-recovery=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot&view-mount=1')) ?>"></script>

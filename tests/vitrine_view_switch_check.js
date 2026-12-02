@@ -11,6 +11,29 @@ const address = (view, search = 'QAZU73510') =>
   origin+'/vitrine?table=vyvoz&tripView='+(view || 'main')+'&q='+search;
 const read = name => fs.readFileSync(path.join(assets,name),'utf8');
 
+function checkDayJumpLifecycle() {
+  const trigger = {};
+  const callbacks = {};
+  let closed = 0;
+  vm.runInNewContext(read('vitrine-day-jump.js'), {
+    document: {querySelector: () => trigger},
+    window: {
+      VitrineRows: {},
+      VitrineCalendar: {attachTrigger(button) {
+        assert.equal(button,trigger);
+        return {close() {closed++;}};
+      }},
+      VitrineViewLifecycle: {register(start) {
+        start({beforeLeave: fn => {callbacks.beforeLeave=fn;}, cleanup: fn => {callbacks.cleanup=fn;}});
+      }},
+    },
+  });
+  callbacks.beforeLeave();
+  assert.equal(closed,1);
+  callbacks.cleanup();
+  assert.equal(closed,2);
+}
+
 function manifestForScope(window, location, history, document, scope, fieldValue, initialQuery) {
   // Run the production response handler while the next view's server fragment is held.
   const rowsSource=read('vitrine-rows.js');
@@ -496,5 +519,6 @@ async function rollbackRefreshAfterCancelledRequest() {
     assert.deepEqual(ui.entries(),['main']);
   }
   await rollbackRefreshAfterCancelledRequest();
+  checkDayJumpLifecycle();
   console.log('OK: latest view, native links, history defaults, rollback tasks and account/session changes.');
 })().catch(error => {console.error(error);process.exitCode=1;});
