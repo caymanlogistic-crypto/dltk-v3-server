@@ -209,6 +209,11 @@
   function tripDragPlane(x,y) {
     return window.VitrineRows.tripDragPlane(x,y,tripPreview?.dirty ? tripPreview.target : null);
   }
+  function tripPointerY({y,top,bottom}) {
+    if (y<top) return top;
+    if (y<bottom) return y;
+    return bottom-Math.max(1,Math.abs(bottom))*Number.EPSILON;
+  }
   function paintPointer(time) {
     pointerFrame=0;
     if (!pointer?.started) return;
@@ -223,7 +228,7 @@
     pointer.time=time;
     const before=scroll.scrollTop;
     if (depth) scroll.scrollTop+=depth*elapsed/22;
-    const hitY=Math.max(top+1,Math.min(bottom-1,y));
+    const hitY=tripPointerY(pointer);
     const plane=tripDragPlane(x,hitY);
     setTripPreview(pointer,pointerTarget(pointer,plane,hitY),plane);
     if (depth && scroll.scrollTop!==before) queuePointer();
@@ -261,12 +266,13 @@
     });
     scroll.addEventListener('pointerup',event=>{
       if (pointer?.id!==event.pointerId) return;
-      const {source,date,started,top,bottom,left,right}=pointer;
+      const {source,date,started,left,right}=pointer;
       pointer.x=event.clientX;
       pointer.y=event.clientY;
-      const inside=started && pointer.x>=left && pointer.x<right && pointer.y>=top && pointer.y<bottom;
-      const plane=inside ? tripDragPlane(pointer.x,pointer.y) : null;
-      const target=plane ? pointerTarget(pointer,plane,pointer.y) : null;
+      const hitY=tripPointerY(pointer);
+      const inside=started && pointer.x>=left && pointer.x<right && pointer.y===hitY;
+      const plane=inside ? tripDragPlane(pointer.x,hitY) : null;
+      const target=plane ? pointerTarget(pointer,plane,hitY) : null;
       if (target && tripPreview) {
         setTripPreview(pointer,target,plane);
         previewGeometry(tripPreview.copy,'y',tripPreview.displayedGap);
