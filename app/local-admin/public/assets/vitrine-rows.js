@@ -651,7 +651,7 @@
     statusCatalogVersion++;
   });
   window.addEventListener('vitrine-cell-selected',()=>{navigation=null;});
-  window.addEventListener('vitrine-columns-updated',()=>{for(const spacer of [top,bottom,tail])spacer.firstElementChild.colSpan=visibleColumns().length+1;first=-1;queue();});
+  window.addEventListener('vitrine-columns-updated',()=>{for(const spacer of [top,bottom])spacer.firstElementChild.colSpan=visibleColumns().length+1;first=-1;queue();});
   const rangeRows=()=>[...(dateLayout?.rowKeys??ids.map(String)),...drafts.map(row=>row.dataset.rowNumber)];
   function cachedRangeRows(keys){
     return keys.map(key=>Number(key)>0 ? cache.get(Number(key))
