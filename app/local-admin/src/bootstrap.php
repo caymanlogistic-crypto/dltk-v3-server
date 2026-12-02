@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 const APP_MARKER = 'dltk-v3-server-v1';
+const WORKSPACE_ENFORCE_DATE_RESTRICTIONS = false;
 function project_root(): string { return dirname(__DIR__,3); }
 final class ApiError extends RuntimeException {
     public function __construct(public string $publicCode,public string $publicMessage,public int $httpStatus=400) { parent::__construct($publicCode); }
