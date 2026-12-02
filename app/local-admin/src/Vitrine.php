@@ -361,6 +361,7 @@ function vitrine_save_cell(): never {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') throw new ApiError('method','Метод не поддерживается.',405);
     $raw = file_get_contents('php://input', false, null, 0, 100000);
     $body = json_decode((string)$raw, true);
+    if (is_array($body) && class_exists(DiagnosticsRequest::class, false)) DiagnosticsRequest::$active?->classify($body);
     if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
     if (($body['action']??null)==='previewTripTransport') {

@@ -2,17 +2,30 @@
 declare(strict_types=1);
 require_once __DIR__.'/src/bootstrap.php';
 try {
+    $diagnosticsStart = (runtime_config()['DIAGNOSTICS_ENABLED'] ?? '') === '1' ? hrtime(true) : null;
     secure_request();
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
+    $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client'], true);
+    if ($diagnosticsRoute || $diagnosticsStart !== null) {
+        require_once __DIR__.'/src/Diagnostics.php';
+        if ($diagnosticsStart !== null && diagnostics_enabled()) DiagnosticsRequest::begin($path, $diagnosticsStart);
+    }
     require_once __DIR__.'/src/Workspace.php';
+    if ($diagnosticsRoute) diagnostics_route($path);
     if($path==='/api/health'){
         if(!in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true))throw new ApiError('method','Метод не поддерживается.',405);
         workspace_db()->query('SELECT 1');
         json_response(['marker'=>APP_MARKER,'status'=>'ok','database'=>'ready','googleSyncEnabled'=>false]);
     }
+    $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    $authStart = $diagnostics ? hrtime(true) : null;
     workspace_auth_route($path);
+    if ($diagnostics) {
+        $diagnostics->authComplete($authStart);
+        $diagnostics->startHandler();
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
     if ($path === '/workspace' && ($_GET['section'] ?? null) === 'users') {
         workspace_employee_require_view_scope();

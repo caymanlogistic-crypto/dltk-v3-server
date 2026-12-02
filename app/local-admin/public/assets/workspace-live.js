@@ -19,9 +19,12 @@
     if (item.type !== 'event' || !Number.isSafeInteger(Number(item.id))) return;
     if (cursor !== null && Number(item.id) <= cursor) return;
     cursor = Number(item.id);
+    const measure = window.DltkPerformance;
+    const started = measure ? performance.now() : null;
     const detail = {id: cursor, event: item.event, data: item.data};
     for (const fn of listeners) fn(detail);
     window.dispatchEvent(new CustomEvent('workspace:event', {detail}));
+    measure?.visible('live_apply', started, item.performanceId);
   }
   async function fallback() {
     if (polling || stopped || cursor === null || socket?.readyState === WebSocket.OPEN) return;
