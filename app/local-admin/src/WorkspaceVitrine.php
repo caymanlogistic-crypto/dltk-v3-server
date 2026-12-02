@@ -273,8 +273,10 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         $tripChargeOptions=$isAvtovyvoz ? ($values['tripChargeOptions']??[]) : [];
         $tripServices=$servicesEnabled ? ($values['tripServices']??null) : null;
         $storageOverrides=$servicesEnabled ? ($values['tripStorageOverrides']??[]) : [];
+        $commissionOverrides=$servicesEnabled ? ($values['tripServiceCommissionOverrides']??[]) : [];
         $serviceDateEdits=array_intersect_key($values['tripServiceDateEdits']??[],$servicesAccess,WORKSPACE_TRIP_STORAGE_DATES);
         unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices'],$values['tripStorageOverrides'],
+            $values['tripServiceCommissionOverrides'],
             $values['tripServiceDateEdits']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
         $tripAmounts=$showMargin ? array_intersect_key($values,['X'=>true,'Y'=>true]) : [];
@@ -335,13 +337,15 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             if ($date!==null) $values[$key]=vitrine_compact_display($date,'date');
         }
         $storage=null;
+        $clientProfile=[];
         if ($storageCatalog!==null) {
             $rowReferences=$refs[(int)$r['id']]??[];
             $clientId=$clientCatalog===null ? 0 : vitrine_trip_people_source_id($links['B'],$rowReferences['B']??null,
                 $entriesByName['B']??[],$values['B']??'');
+            $clientProfile=$clientProfiles[$clientId]??[];
             $storage=workspace_trip_storage_result($values,$rowReferences,$storageCatalog,$fullStorageAccess,
-                clientFreeDays:workspace_trip_storage_client_free_days($clientProfiles[$clientId]??[]),
-                overrides:$storageOverrides);
+                clientFreeDays:workspace_trip_storage_client_free_days($clientProfile),overrides:$storageOverrides,
+                clientSvhFreeDays:workspace_trip_storage_client_free_days($clientProfile,WORKSPACE_CLIENT_SVH_FREE_DAYS));
             $values['BF']=$storage['value'];
             $values=array_replace($values,$storage['days']??[]);
         }
@@ -395,9 +399,12 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         if ($tripFormulas) $rows[array_key_last($rows)]['tripFormulas']=$tripFormulas;
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
         if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
+        if ($commissionOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripServiceCommissionOverrides']=$commissionOverrides;
         if ($clientCatalog!==null && ($values['BL']??'')!=='') {
             $rows[array_key_last($rows)]['tripServicesClientTotal']=workspace_trip_services_client_amount(
-                $values,$storage['clientBreakdown']??null,$storageOverrides);
+                $values,$storage['clientBreakdown']??null,$storageOverrides,
+                $tripServices??workspace_trip_services_legacy($values,$tripChargeOptions),
+                workspace_trip_service_commission_rate($clientProfile),$commissionOverrides);
         }
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;

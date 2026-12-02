@@ -68,7 +68,7 @@ function workspace_trip_storage_date(mixed $value): ?string {
 
 function workspace_trip_storage_result(
     array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null,
-    array $overrides=[]
+    array $overrides=[],?int $clientSvhFreeDays=null
 ): array {
     $legacy=workspace_string($values['BF']??'');
     $result=['value'=>$legacy,'label'=>'Укажите терминал, тип контейнера, закрытие и выпуск.'];
@@ -135,7 +135,7 @@ function workspace_trip_storage_result(
         if ($clientFreeDays!==null) {
             try {
                 $result['clientBreakdown']=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],
-                    $editions,$rowsAt,$mode,$clientFreeDays);
+                    $editions,$rowsAt,$mode,$clientFreeDays,$clientSvhFreeDays);
             } catch (ApiError $error) {
                 $result['clientMessage']=$error->publicMessage;
             }

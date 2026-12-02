@@ -77,7 +77,7 @@ function workspace_terminal_storage_tiers(
 
 function workspace_terminal_storage_calculate(
     string $closed,string $released,?string $departed,int $size,array $editionDates,callable $rowsAt,
-    string $mode='',?int $clientFreeDays=null
+    string $mode='',?int $clientFreeDays=null,?int $clientSvhFreeDays=null
 ): array {
     if (workspace_terminal_tariff_date($closed)===null || workspace_terminal_tariff_date($released)===null
         || ($departed!==null && workspace_terminal_tariff_date($departed)===null)) {
@@ -114,7 +114,7 @@ function workspace_terminal_storage_calculate(
             }
             $rowsByEdition[$boundary]??=$rowsAt($boundary);
             $tiers=workspace_terminal_storage_tiers($rowsByEdition[$boundary],$stage,$size,$boundary,$mode,
-                $stage==='after_clearance' ? $clientFreeDays : null);
+                $stage==='after_clearance' ? $clientFreeDays : $clientSvhFreeDays);
             $end=isset($boundaries[$index+1]) ? $day($boundaries[$index+1])->modify('-1 day') : $last;
             $ordinal=(int)$first->diff($day($boundary))->days+1;
             $lastOrdinal=(int)$first->diff($end)->days+1;
