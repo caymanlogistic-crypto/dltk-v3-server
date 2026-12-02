@@ -153,3 +153,107 @@
   }
   window.VitrineGridLayout = Object.freeze({forTable,finishInitial,setWidth});
 })();
+
+(() => {
+  const meta = document.getElementById('vitrine-trip-startup');
+  if (!meta) return;
+  const account = meta.dataset.account;
+  const view = meta.dataset.view;
+  const base = document.querySelector('meta[name="app-base-path"]')?.content ?? '';
+  const key = name => JSON.stringify([name,base,account,view,false]);
+  const views = ['', 'terminal-expenses', 'counterparty-settlements'];
+  function local(name) {
+    try { return JSON.parse(localStorage.getItem(name)); } catch { return null; }
+  }
+  function viewportCookie() {
+    try {
+      const entry = document.cookie.split('; ').find(item=>item.startsWith(meta.content+'='));
+      const saved = JSON.parse(decodeURIComponent(entry?.slice(meta.content.length+1) ?? 'null'));
+      if (saved?.account===Number(account) && saved.views) return saved;
+    } catch {}
+    return {account:Number(account),views:{}};
+  }
+  function remember(position, units) {
+    if (!Number.isFinite(position?.top)) return false;
+    const saved = viewportCookie();
+    const entries = {};
+    for (const id of views) if (saved.views[id]) entries[id]=saved.views[id];
+    const next = {top:position.top,left:position.left,offset:position.offset,dayOffset:position.dayOffset,units};
+    if (Number.isSafeInteger(Number(position.row)) && Number(position.row)>0) next.row=String(position.row);
+    if (typeof position.day==='string' && /^(?:20\d\d-\d\d-\d\d|undated|ambiguous)$/.test(position.day)) next.day=position.day;
+    if (JSON.stringify(entries[view])===JSON.stringify(next)) return true;
+    const value = encodeURIComponent(JSON.stringify({account:Number(account),views:{...entries,[view]:next}}));
+    document.cookie = meta.content+'='+value+'; Path='+base+'/; SameSite=Strict; Max-Age=15552000'+
+      (location.protocol==='https:' ? '; Secure' : '');
+    return viewportCookie().views[view]?.top===position.top;
+  }
+
+  const url = new URL(location.href);
+  const previousView = local(JSON.stringify(['vitrine.last-trip-view',base,account]));
+  if ([...url.searchParams.keys()].every(name=>['table','from','viewport'].includes(name))
+      && views.includes(previousView) && previousView!==view) {
+    url.searchParams.set('tripView',previousView || 'main');
+    location.replace(url.href);
+    return;
+  }
+  const previousPosition = local(key('vitrine.position'));
+  if (Number.isFinite(previousPosition?.top) && !viewportCookie().views[view]
+      && remember(previousPosition,Math.max(1,Math.ceil(window.innerHeight/32)))) {
+    // Persist an existing browser-only position before the first document using it is rendered.
+    location.replace(url.href);
+    return;
+  }
+  const address = local(key('vitrine.selection'));
+  const windows = new WeakMap();
+  const attached = new WeakSet();
+  const rowHeight = 32;
+  const parser = new MutationObserver(()=> {
+    const table = document.querySelector('table[data-initial-window]');
+    if (!table || !document.querySelector('[data-initial-bottom-spacer]')) return;
+    parser.disconnect();
+    if (!attached.has(table)) prepare(table);
+  });
+  parser.observe(document.documentElement,{childList:true,subtree:true});
+  document.addEventListener('DOMContentLoaded',()=>parser.disconnect(),{once:true});
+
+  function prepare(table) {
+    const initial = JSON.parse(table.dataset.initialWindow);
+    const top = table.querySelector('[data-initial-top-spacer]');
+    const bottom = table.querySelector('[data-initial-bottom-spacer]');
+    const scroll = table.parentElement;
+    function stamp(row,units) {
+      row.firstElementChild.style.setProperty('--spacer-height',units*rowHeight+'px');
+      row.hidden = units===0;
+    }
+    stamp(top,initial.start);
+    stamp(bottom,initial.length-initial.end);
+    const position = ()=> {
+      if (scroll.scrollTop!==initial.top) scroll.scrollTop=initial.top;
+      if (scroll.scrollLeft!==initial.left) scroll.scrollLeft=initial.left;
+    };
+    const size = new ResizeObserver(position);
+    size.observe(scroll);
+    size.observe(table);
+    position();
+    if (typeof address?.row==='string' && typeof address.column==='string') {
+      const cell = [...table.querySelectorAll('td[data-edit-cell]:not([hidden])')].find(cell=>
+        cell.dataset.row===address.row && cell.dataset.column===address.column);
+      if (cell) {
+        cell.classList.add('is-current-cell');
+        cell.setAttribute('aria-selected','true');
+        cell.parentElement.classList.add('is-current-row');
+      }
+    }
+    windows.set(table,()=>{ size.disconnect(); position(); return initial; });
+  }
+
+  function attach(table) {
+    if (!table.dataset.initialWindow) return null;
+    if (!windows.has(table)) prepare(table);
+    attached.add(table);
+    const consume = windows.get(table);
+    windows.delete(table);
+    return consume();
+  }
+  window.VitrineTripStartup = Object.freeze({remember,attach});
+})();

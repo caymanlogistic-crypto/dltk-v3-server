@@ -2,6 +2,10 @@
 declare(strict_types=1);
 $columns = $initialLayout['columns'];
 $initialColumnHidden = $initialLayout['hidden'];
+$filtered = $columnFilters || ($catalogGrid ? $catalogGrid['search']!==''
+    : ($initialTripWindow!==null ? workspace_vyvoz_filter('q')!=='' : count($rows)>0));
+$hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tripDraft && !$filtered))
+    : (count($rows) || (!$columnFilters && ($tripDraft || ($showDraftRows && $catalogGrid['search']===''))));
 $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 16"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>';
 ?>
     <?php if ($filterColumns): ?>
@@ -31,6 +35,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
           <?php if ($initialLayout['widths']): ?>data-initial-widths="<?= $escape(wjson($initialLayout['widths'])) ?>"<?php endif; ?>
           <?php if ($initialLayout['visiblePinned']): ?>data-initial-pinned="<?= $escape(implode(',',$initialLayout['visiblePinned'])) ?>"<?php endif; ?>
+          <?php if ($initialTripWindow!==null): ?>data-initial-window="<?= $escape(wjson(array_diff_key($initialTripWindow,['entries'=>true]))) ?>"<?php endif; ?>
           <?= ($currentTable['catalogKind']??null)==='clients' ? ' data-client-requisites' : '' ?><?= $isAvtovyvoz ? ' data-row-page-size="'.WORKSPACE_AVTOVYVOZ_PAGE_SIZE.'"' : '' ?><?= $loginArrival ? ' data-vitrine-login-arrival' : '' ?>>
           <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif ($tripView!==''): ?>Автовывоз. <?= $escape(WORKSPACE_TRIP_VIEW_LABELS[$tripView]) ?>.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
           <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>
@@ -57,7 +62,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
             <?php endforeach; ?>
           </tr></thead>
           <tbody id="vitrine-rows">
-          <?php require __DIR__.'/vitrine-rows.php'; ?>
+          <?php require __DIR__.($initialTripWindow!==null ? '/vitrine-initial-trip-rows.php' : '/vitrine-rows.php'); ?>
           </tbody>
           <?php if ($showDraftRows || $tripDraft) require __DIR__.'/vitrine-drafts.php'; ?>
         </table>
@@ -66,7 +71,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           <button type="button" class="vitrine-cell-icon" draggable="<?= empty($canReorderTripRows) ? 'true' : 'false' ?>" data-quick-row-drag aria-keyshortcuts="ArrowUp ArrowDown"><?= $dragGrip ?></button>
         </template>
         <?php endif; ?>
-        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= count($rows) || (!$columnFilters && ($tripDraft || ($showDraftRows && $catalogGrid['search'] === ''))) ? 'hidden' : '' ?> role="status"><?= ($columnFilters || ($catalogGrid ? $catalogGrid['search'] !== '' : count($rows) > 0)) ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
+        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= $hideEmpty ? 'hidden' : '' ?> role="status"><?= $filtered ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
       </div>
     </section>
     </div>
