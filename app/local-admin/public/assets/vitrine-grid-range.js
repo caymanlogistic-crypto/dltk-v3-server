@@ -53,7 +53,6 @@
     range=singleSelection=null;
     const cell=header.closest('tr').querySelector(cellSelector);
     if (cell) grid.select(cell);
-    header.focus({preventScroll:true});
     draw();
   }
 
@@ -220,6 +219,7 @@
   }
 
   document.addEventListener('keydown',event=>{
+    if (window.VitrineClipboardMenu?.opened()) return;
     const header=event.target.closest(rowHeaders);
     if (header && ['Enter',' ','Escape'].includes(event.key) && !grid.editing() && !grid.rangeBusy()) {
       event.preventDefault();
@@ -230,7 +230,7 @@
     }
     const cell=event.target.closest(cellSelector);
     const focusLeftViewport=range && (event.target===document.body || event.target===scroll);
-    if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy() || window.VitrineClipboardMenu?.opened()) return;
+    if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy()) return;
     if (event.key==='Escape' && range) {
       event.preventDefault();
       clearSelection();
@@ -254,7 +254,7 @@
     if (area?.rowKeys.includes(location.row) && area.columns.includes(location.column)) return table.querySelector('.is-current-cell')??cell;
     clearSelection();
     grid.select(cell);
-    cell.focus({preventScroll:true});
+    if (document.body.dataset.workspaceTable!=='vyvoz' || document.body.dataset.vitrineCatalog) cell.focus({preventScroll:true});
     return cell;
   }
 
@@ -364,14 +364,17 @@
     return result;
   }
 
-  function destination(cell,source) {
+  function destination(cell,source,allowedRows=null) {
     const selected=addresses(cell);
     const height=source.length, width=source[0].length;
     if (selected.rowKeys.length*selected.columns.length>1) {
+      if (allowedRows && selected.rowKeys.some(key=>!allowedRows.includes(key))) {
+        throw new Error('Для вставки выберите ячейки одного дня.');
+      }
       if (selected.rowKeys.length%height===0 && selected.columns.length%width===0) return selected;
       throw new Error('Размер вставляемого диапазона не совпадает с выделением.');
     }
-    const rowKeys=rows.rangeRows(), columns=rows.visibleColumns();
+    const rowKeys=allowedRows??rows.rangeRows(), columns=rows.visibleColumns();
     const r=rowKeys.indexOf(rowKey(cell)), c=columns.indexOf(cell.dataset.column);
     if (r<0 || c<0 || r+height>rowKeys.length || c+width>columns.length) throw new Error('Диапазон выходит за границы таблицы.');
     return {rowKeys:rowKeys.slice(r,r+height),columns:columns.slice(c,c+width)};

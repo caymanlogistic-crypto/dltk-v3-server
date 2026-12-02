@@ -153,11 +153,30 @@
       return lo;
     }
 
+    function pasteRows(anchor,count,insertBefore) {
+      const day=slots.get(anchor)?.key ?? dates[recordPositions.get(anchor)];
+      const divider=days.get(day);
+      if (divider===undefined || !/^20\d{2}-\d{2}-\d{2}$/.test(day)) return null;
+      const marker=entries[divider];
+      const firstDraft=divider+1+marker.count;
+      const free=withDayDrafts ? Math.max(3,10-marker.count) : 0;
+      const first=insertBefore ? firstDraft : divider+1;
+      const keys=entries.slice(first,firstDraft+free);
+      const extra=new Map();
+      const start=insertBefore ? 0 : keys.indexOf(anchor);
+      for (let slot=free+1;withDayDrafts && keys.length<start+count;slot++) {
+        const key='-'+day.replaceAll('-','')+String(slot).padStart(slot<=10 ? 2 : 4,'0');
+        keys.push(key);
+        extra.set(key,{key:day,anchor:marker.rowId});
+      }
+      return {day,keys,extra};
+    }
+
     let initial=[];
     try { initial=JSON.parse(document.getElementById('vitrine-trip-date-groups').content); } catch {}
     replace(ids,initial);
     return {
-      replace,remove,reorderedManifest,rowsWithDividers,refreshToday,firstRecord,neighboringTarget,
+      replace,remove,reorderedManifest,rowsWithDividers,refreshToday,firstRecord,neighboringTarget,pasteRows,
       get rowKeys(){return rowKeys;},
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),

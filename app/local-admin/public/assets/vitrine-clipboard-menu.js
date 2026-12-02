@@ -3,8 +3,10 @@
   const textField = 'textarea, input:not([type]), input:is([type="text"],[type="search"],[type="tel"],[type="email"],[type="url"],[type="password"],[type="number"])';
   const gridCell = 'td[data-edit-cell]';
   const visibleCell = 'td:not([data-virtual-spacer] > td)';
+  const tripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   let menu = null;
   let source = null;
+  let menuKeydown = null;
 
   const report = message => window.PlanexNotifications.show({tone:'danger',message});
 
@@ -13,7 +15,13 @@
     const target = source;
     menu.remove();
     menu = source = null;
-    if (restoreFocus && target.isConnected) target.focus({preventScroll:true});
+    if (menuKeydown) document.removeEventListener('keydown',menuKeydown,true);
+    menuKeydown = null;
+    if (restoreFocus && !passiveTripTarget(target) && target.isConnected) target.focus({preventScroll:true});
+  }
+
+  function passiveTripTarget(target) {
+    return tripGrid && target.matches(gridCell+', [data-trip-row-selector], [data-trip-paste]');
   }
 
   function clipboardEvent(target,type,data) {
@@ -153,24 +161,43 @@
     menu.style.setProperty('--vitrine-menu-left',Math.max(8,Math.min(x,innerWidth-dropdown.offsetWidth-8))+'px');
     menu.style.setProperty('--vitrine-menu-top',Math.max(8,Math.min(y,innerHeight-dropdown.offsetHeight-8))+'px');
     const enabled = Array.from(options.querySelectorAll('button:not(:disabled)'));
-    const highlight = button=>enabled.forEach(item=>item.classList.toggle('is-active',item===button));
+    const passive=passiveTripTarget(target);
+    let activeItem=enabled[0];
+    const highlight = button=>{
+      activeItem=button;
+      enabled.forEach(item=>item.classList.toggle('is-active',item===button));
+    };
     enabled.forEach(button=>{
       button.addEventListener('pointermove',()=>highlight(button));
       button.addEventListener('focus',()=>highlight(button));
     });
-    enabled[0]?.focus({preventScroll:true});
-    menu.addEventListener('keydown',key=>{
-      key.stopPropagation();
+    if (passive) {
+      highlight(activeItem);
+      menu.addEventListener('mousedown',event=>event.preventDefault());
+    } else enabled[0]?.focus({preventScroll:true});
+    const onKeydown=key=>{
+      if (!passive) key.stopPropagation();
+      if (!['Escape','Tab','ArrowDown','ArrowUp','Enter',' '].includes(key.key)) return;
+      if (passive && key.key==='Tab') { close(); return; }
+      if (passive) key.stopImmediatePropagation();
       if (key.key==='Escape' || key.key==='Tab') {
         key.preventDefault();
         close(true);
       } else if (key.key==='ArrowDown' || key.key==='ArrowUp') {
         key.preventDefault();
-        const index=enabled.indexOf(document.activeElement);
+        const index=enabled.indexOf(passive ? activeItem : document.activeElement);
         const next=(index+(key.key==='ArrowDown' ? 1 : -1)+enabled.length)%enabled.length;
-        enabled[next]?.focus({preventScroll:true});
+        if (passive) highlight(enabled[next]);
+        else enabled[next]?.focus({preventScroll:true});
+      } else if (passive) {
+        key.preventDefault();
+        activeItem?.click();
       }
-    });
+    };
+    if (passive) {
+      menuKeydown=onKeydown;
+      document.addEventListener('keydown',menuKeydown,true);
+    } else menu.addEventListener('keydown',onKeydown);
   }
   document.addEventListener('contextmenu',event=>{
     const target=targetFor(event.target);

@@ -143,7 +143,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=counterparty-terminal-totals')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=draft-paste')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=day-paste')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=slot-color-statuses'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!empty($data['containerTypeRules'])): ?>
@@ -163,9 +163,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-flash-both')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=draft-paste')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=day-paste')) ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-copy-preview')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=day-paste')) ?>"></script>
   <?php endif; ?>
   <?php if (in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview')) ?>"></script>
@@ -174,18 +174,18 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=14')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=trip-day-grid')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=day-paste')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=draft-paste')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=day-paste')) ?>"></script>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=trip-day-grid')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=day-paste')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=row-clipboard')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=draft-paste')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=day-paste')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=day-paste')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=draft-paste')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=day-paste')) ?>"></script>
   <?php endif; ?>
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1'),ENT_QUOTES,'UTF-8') ?>"></script>

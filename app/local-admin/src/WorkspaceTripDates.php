@@ -48,8 +48,7 @@ function workspace_trip_display_group(mixed $raw,mixed $placement): string {
 }
 
 function workspace_trip_day_draft_date(int $row): ?string {
-    if (!preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})(?:0[1-9]|10)$/D',(string)$row,$parts)
-        && !preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})[12]$/D',(string)$row,$parts)) return null;
+    if (!preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})(?:[12]|0[1-9]|10|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})$/D',(string)$row,$parts)) return null;
     [, $year, $month, $day]=$parts;
     return checkdate((int)$month,(int)$day,(int)$year) ? "$year-$month-$day" : null;
 }

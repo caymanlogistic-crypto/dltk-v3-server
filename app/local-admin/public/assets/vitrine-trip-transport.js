@@ -185,7 +185,7 @@
       }
       dialog.close();
       if (result.createdRow) {
-        await window.VitrineRows.refreshManifest({focus:{row:result.createdRow,column:origin.dataset.column,origin},filledDrafts:[origin.dataset.row]});
+        await window.VitrineRows.refreshManifest({keepViewport:true,filledDrafts:[origin.dataset.row]});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       notify(result ? 'Рейс сохранён. Обновите таблицу.' : error.message);
@@ -193,10 +193,7 @@
       state.saving=false;
       state.carrier.field.disabled=cancel.disabled=false;
       form.removeAttribute('aria-busy');
-      if (dialog.open) {
-        update(state);
-        save.focus();
-      }
+      if (dialog.open) update(state);
     }
   });
   cancel.addEventListener('click',()=>dialog.close());
@@ -212,12 +209,10 @@
         onClose:()=>{
           active=state;
           dialog.showModal();
-          copyData.focus();
         },
       });
     } else {
       state.request.abort();
-      state.origin.focus({preventScroll:true});
     }
   });
 })();

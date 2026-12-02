@@ -99,7 +99,6 @@
       const row=handle.closest('tr');
       if (!row.dataset.tripDate) return;
       event.preventDefault();
-      handle.focus({preventScroll:true});
       pointer={...window.VitrineRows.rowViewport(),id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
       scroll.setPointerCapture(event.pointerId);
@@ -200,9 +199,8 @@
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
       rememberMove(moved);
       await window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,groups:result.groups});
-      if (button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
-        const row=tripOrder ? await window.VitrineRows.revealOrderedRow(moved) : findRow(moved);
-        row?.querySelector(dragButton)?.focus({preventScroll:true});
+      if (!tripOrder && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
+        findRow(moved)?.querySelector(dragButton)?.focus({preventScroll:true});
       }
       applied=true;
     } catch (error) {

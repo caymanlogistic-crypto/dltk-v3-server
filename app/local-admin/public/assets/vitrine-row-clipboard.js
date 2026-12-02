@@ -39,18 +39,8 @@
       if (text===undefined) throw new Error('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.');
     }
     if (text==='') throw new Error('В буфере обмена нет текста.');
-    let current=rows.resolveCell(anchor);
-    if (!current.isConnected) current=await rows.activate(current);
-    if (!current) throw new Error('Строка вставки больше недоступна.');
-    const data=range.parse(text);
-    const options=pasteOptions(text,shift);
-    if (shift || options.columns || options.selected.length) {
-      await window.VitrineRangePaste.paste(current,data,options);
-    } else {
-      const transfer=new DataTransfer();
-      transfer.setData('text/plain',text);
-      current.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
-    }
+    if (!ready()) return;
+    await grid.pasteText(rows.resolveCell(anchor),text,{shift});
   }
 
   toolbar?.addEventListener('click',()=>{

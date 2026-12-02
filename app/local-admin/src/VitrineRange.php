@@ -6,6 +6,7 @@ function vitrine_save_range(?string $directory, array $body): array {
     $request = $body['requestId'] ?? null;
     $paste = $body['action'] === 'pasteRange';
     $insertBefore=$body['insertBefore']??null;
+    $pasteDay=$body['pasteDay']??null;
     if (!is_array($cells) || !array_is_list($cells) || !$cells ||
         !is_string($request) || !preg_match('/^[a-z0-9-]{8,48}$/Di',$request)) {
         throw new ApiError('invalid_range','Проверьте данные диапазона.');
@@ -13,6 +14,10 @@ function vitrine_save_range(?string $directory, array $body): array {
     if ($insertBefore!==null && (!$paste || $directory!==null || !is_int($insertBefore) || $insertBefore<2
         || ($_GET['archive']??null)==='1' || workspace_table()['slug']!=='vyvoz')) {
         throw new ApiError('invalid_range','Выберите строку в активном «Автовывозе».');
+    }
+    if ($pasteDay!==null && (!$paste || $directory!==null || !workspace_trip_move_date_valid($pasteDay)
+        || ($_GET['archive']??null)==='1' || workspace_table()['slug']!=='vyvoz')) {
+        throw new ApiError('invalid_range','Выберите день в активном «Автовывозе».');
     }
     $ids = $targets = [];
     foreach ($cells as $cell) {
@@ -37,7 +42,7 @@ function vitrine_save_range(?string $directory, array $body): array {
 
     $user = workspace_current_user()['id'];
     $pasteRequest=$body['pasteRequestId']??null;
-    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user,$pasteRequest,$insertBefore) {
+    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user,$pasteRequest,$insertBefore,$pasteDay) {
         $cached = wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached) {
             $result=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
@@ -46,6 +51,22 @@ function vitrine_save_range(?string $directory, array $body): array {
         }
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
         $draftDays=[];
+        if ($pasteDay!==null) {
+            $table=workspace_table();
+            workspace_require('field','F','view',$table['id']);
+            $savedTargets=$insertBefore===null ? array_filter(array_keys($targets),static fn(int $row): bool=>$row>0) : [$insertBefore];
+            if ($savedTargets) {
+                $placeholders=implode(',',array_fill(0,count($savedTargets),'?'));
+                $records=wquery("SELECT JSON_EXTRACT(values_json,'$.F') AS trip_date,
+                    JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement
+                    FROM records WHERE table_id=? AND row_num IN ($placeholders) AND archived=FALSE FOR UPDATE",
+                    [$table['id'],...$savedTargets])->fetchAll();
+                if (count($records)!==count($savedTargets) ||
+                    array_filter($records,static fn(array $record): bool=>workspace_trip_record_group($record)!==$pasteDay)) {
+                    throw new ApiError('trip_day_changed','Группа даты изменилась. Выберите строку заново.',409);
+                }
+            }
+        }
         if (!$paste && $directory===null && is_string($pasteRequest) && preg_match('/^[a-z0-9-]{8,48}$/Di',$pasteRequest)) {
             $saved=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$pasteRequest])->fetchColumn();
             $prior=$saved ? json_decode($saved,true,512,JSON_THROW_ON_ERROR) : [];
@@ -67,6 +88,9 @@ function vitrine_save_range(?string $directory, array $body): array {
                 $firstCell=reset($targets[$slot]);
                 $date=workspace_trip_day_draft_value($draftData['table'],$slot,$firstCell['draftAnchor']??null);
                 $displayDay=workspace_trip_date_key($date);
+                if ($pasteDay!==null && $displayDay!==$pasteDay && !($insertBefore!==null && $displayDay===null)) {
+                    throw new ApiError('trip_day_changed','Для вставки выберите строки одного дня.',409);
+                }
                 foreach ($targets[$slot] as $cell) {
                     if ($cell['revision']!==0 || !hash_equals($draft['baseHash'],$cell['baseHash'])) {
                         throw new ApiError('revision_conflict','Шаблон новой строки изменился. Обновите таблицу.',409);
@@ -185,6 +209,11 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
         }
         foreach ($draftDays as $row=>$day) workspace_trip_set_display_day($data['table']['id'],$row,$day);
+        if ($pasteDay!==null && $insertBefore===null) foreach ($targets as $row=>$columns) {
+            if ($row>0 && isset($columns['F']) && !in_array($row,$removedRows,true)) {
+                workspace_trip_set_display_day($data['table']['id'],$row,$pasteDay);
+            }
+        }
         if ($insertBefore!==null && $newRows) workspace_trip_insert_order($data['table'],$insertBefore,array_values($newRows));
         if ($newRows) workspace_publish_inserted_rows($data['table'],array_values($newRows),$user,$request);
         ksort($results);
