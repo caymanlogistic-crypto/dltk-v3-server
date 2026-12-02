@@ -3527,9 +3527,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine tr[data-quick-drop="after"] > :is(th,td) { box-shadow:inset 0 -2px var(--accent); }
 .vitrine [data-trip-row-order] [data-quick-row-drag] { touch-action:none; }
 .vitrine tbody[data-trip-dragging] > tr { transition:translate 120ms ease-out; }
-.vitrine tbody[data-trip-dragging] > tr[data-trip-drag-origin] { opacity:0; pointer-events:none; }
-.vitrine tbody[data-trip-dragging] > tr[data-trip-drag-shift="up"] { translate:0 calc(-1 * var(--vitrine-trip-drag-size)); }
-.vitrine tbody[data-trip-dragging] > tr[data-trip-drag-shift="down"] { translate:0 var(--vitrine-trip-drag-size); }
+.vitrine tbody[data-trip-dragging] > tr:is([data-trip-drag-origin],[data-trip-drag-hidden]) { opacity:0; pointer-events:none; }
+.vitrine tbody[data-trip-dragging] > tr[data-trip-drag-shift] { translate:0 var(--vitrine-trip-drag-offset); }
 .vitrine .vitrine-trip-drag-preview {
   position:fixed;
   inset:var(--vitrine-trip-drag-top) auto auto var(--vitrine-trip-drag-left);

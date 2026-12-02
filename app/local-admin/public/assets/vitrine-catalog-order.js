@@ -79,27 +79,49 @@
   function previewGeometry(element, name, value) {
     element.style.setProperty('--vitrine-trip-drag-'+name,value+'px');
   }
-  function copyVisibleCells(preview, row) {
+  function snapshotTripCells(row, left) {
     const cells=[];
     for (const cell of row.cells) {
       const rect=cell.getBoundingClientRect();
-      if (!rect.width || rect.right<=preview.left || rect.left>=preview.right) continue;
+      if (!rect.width) continue;
       const style=getComputedStyle(cell);
+      cells.push({x:rect.left-left,width:rect.width,text:cell.innerText.trim(),
+        frozen:cell.matches('[data-frozen-column],.vitrine-row-number'),
+        fill:style.backgroundColor,ink:style.color,font:style.font,align:style.textAlign,
+        padding:style.paddingInline,border:style.borderRight});
+    }
+    return cells;
+  }
+  function copyVisibleCells(preview) {
+    const cells=[];
+    const shift=scroll.scrollLeft-preview.initialLeftScroll;
+    const width=preview.right-preview.left;
+    for (const cell of preview.cells) {
+      const x=cell.x-(cell.frozen ? 0 : shift);
+      if (x>=width || x+cell.width<=0) continue;
       const sample=document.createElement('span');
-      sample.textContent=cell.innerText.trim();
-      previewGeometry(sample,'x',rect.left-preview.left);
-      previewGeometry(sample,'width',rect.width);
-      sample.style.setProperty('--vitrine-trip-drag-fill',style.backgroundColor);
-      sample.style.setProperty('--vitrine-trip-drag-ink',style.color);
-      sample.style.setProperty('--vitrine-trip-drag-font',style.font);
-      sample.style.setProperty('--vitrine-trip-drag-align',style.textAlign);
-      sample.style.setProperty('--vitrine-trip-drag-padding',style.paddingInline);
-      sample.style.setProperty('--vitrine-trip-drag-border',style.borderRight);
-      if (cell.matches('[data-frozen-column],.vitrine-row-number')) sample.dataset.tripDragFrozen='';
+      sample.textContent=cell.text;
+      previewGeometry(sample,'x',x);
+      previewGeometry(sample,'width',cell.width);
+      for (const key of ['fill','ink','font','align','padding','border']) {
+        sample.style.setProperty('--vitrine-trip-drag-'+key,cell[key]);
+      }
+      if (cell.frozen) sample.dataset.tripDragFrozen='';
       cells.push(sample);
     }
     preview.copy.replaceChildren(...cells);
     preview.leftScroll=scroll.scrollLeft;
+  }
+  function shiftTripRow(row, offset, size) {
+    if (offset===null) row.dataset.tripDragHidden='';
+    else delete row.dataset.tripDragHidden;
+    if (offset) {
+      row.dataset.tripDragShift='';
+      previewGeometry(row,'offset',size*offset);
+    } else {
+      delete row.dataset.tripDragShift;
+      row.style.removeProperty('--vitrine-trip-drag-offset');
+    }
   }
   function beginTripPreview(gesture) {
     const row=findRow(gesture.source);
@@ -121,10 +143,10 @@
     previewGeometry(layer,'size',rect.height);
     layer.append(gap,copy);
     const preview={layer,gap,copy,left,right,top:gesture.top,unit,size:rect.height,grab:gesture.startY-rect.top,
-      origin:row,shifts:new Map(),boundary:null,gapPosition:null,dirty:true};
-    copyVisibleCells(preview,row);
+      origin:row,shifts:new Map(),boundary:null,gapPosition:null,dirty:true,
+      cells:snapshotTripCells(row,left),initialLeftScroll:scroll.scrollLeft};
+    copyVisibleCells(preview);
     row.dataset.tripDragOrigin='';
-    previewGeometry(body,'size',rect.height);
     body.dataset.tripDragging='';
     document.body.append(layer);
     return preview;
@@ -134,9 +156,8 @@
     const {layer,origin,shifts}=tripPreview;
     tripPreview=null;
     delete body.dataset.tripDragging;
-    body.style.removeProperty('--vitrine-trip-drag-size');
     delete origin.dataset.tripDragOrigin;
-    for (const row of shifts.keys()) delete row.dataset.tripDragShift;
+    for (const row of shifts.keys()) shiftTripRow(row,0);
     layer.remove();
   }
   function setTripPreview(gesture, target, hitY=gesture.y) {
@@ -149,25 +170,26 @@
       preview.origin=nextOrigin;
       nextOrigin.dataset.tripDragOrigin='';
     }
-    if (nextOrigin && preview.leftScroll!==scroll.scrollLeft) copyVisibleCells(preview,nextOrigin);
-    const slot=Boolean(target?.row.hasAttribute('data-trip-day-slot'));
+    if (preview.leftScroll!==scroll.scrollLeft) copyVisibleCells(preview);
+    const slot=target?.row.hasAttribute('data-trip-day-slot') ? target.row.dataset.rowNumber : null;
     const boundary=(target && grid.tripDropUnit(target.row,target.after)) ?? preview.unit;
-    const direction=boundary>preview.unit ? 'up' : 'down';
+    const day=targetDate(target?.row);
     const topScroll=scroll.scrollTop;
-    if (preview.dirty || boundary!==preview.boundary || slot!==preview.slot) {
-      const destination=boundary-Number(direction==='up');
-      preview.gapPosition=body.getBoundingClientRect().top-preview.top+destination*preview.size;
+    if (preview.dirty || boundary!==preview.boundary || slot!==preview.slot || day!==preview.day) {
+      const layout=grid.tripDragLayout(gesture.source,target ? {day,boundary,slotKey:slot} : null);
+      if (!layout) return;
+      preview.gapPosition=body.getBoundingClientRect().top-preview.top+layout.destination*preview.size;
       preview.topScroll=topScroll;
       const shifts=new Map();
       for (const row of body.rows) {
         const unit=grid.tripDragUnit(row);
         if (unit===undefined || unit===preview.unit) continue;
-        const between=direction==='up' ? unit>preview.unit && unit<boundary : unit>=boundary && unit<preview.unit;
-        if (slot ? unit>preview.unit : between) shifts.set(row,slot ? 'up' : direction);
+        const offset=layout.offset(unit);
+        if (offset!==0) shifts.set(row,offset);
       }
-      for (const row of preview.shifts.keys()) if (!shifts.has(row)) delete row.dataset.tripDragShift;
-      for (const [row,shift] of shifts) if (preview.shifts.get(row)!==shift) row.dataset.tripDragShift=shift;
-      Object.assign(preview,{shifts,boundary,slot,dirty:false});
+      for (const row of preview.shifts.keys()) if (!shifts.has(row)) shiftTripRow(row,0);
+      for (const [row,offset] of shifts) if (preview.shifts.get(row)!==offset) shiftTripRow(row,offset,preview.size);
+      Object.assign(preview,{shifts,boundary,slot,day,dirty:false});
     }
     preview.displayedGap=preview.gapPosition+preview.topScroll-topScroll;
     previewGeometry(preview.gap,'y',preview.displayedGap);
@@ -252,6 +274,8 @@
       else clearTripPreview();
     },{passive:true});
     on(window,'blur',()=>{if (pointer) stopPointer();});
+    on(window,'pagehide',()=>stopPointer());
+    on(window,'vitrine-columns-updated',()=>{if (pointer) stopPointer();});
     on(window,'resize',()=>stopPointer());
     on(window,'keydown',event=>{
       if (pointer && event.key==='Escape') {
