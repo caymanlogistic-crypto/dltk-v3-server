@@ -3214,7 +3214,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   inset-inline-start:var(--vitrine-filter-left); inline-size:var(--vitrine-filter-width);
 }
 .vitrine .vitrine-active-column-filter-group[inert] { visibility:hidden; }
-.vitrine .vitrine-hidden-column-filters { inset-inline-start:0; gap:8px; }
+.vitrine .vitrine-hidden-column-filters {
+  inset-inline-start:0; inline-size:var(--vitrine-hidden-filters-width); gap:8px;
+}
 .vitrine .vitrine-active-column-filter-group.is-hidden-column {
   position:static; flex:none; inline-size:auto; align-items:center;
   padding:0; overflow:visible;
