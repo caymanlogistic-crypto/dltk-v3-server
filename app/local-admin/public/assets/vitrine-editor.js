@@ -372,7 +372,7 @@
     }
   }
   function flash(cell, remote = false, cleared = false) {
-    cell.classList.remove('just-saved','just-remote','just-cleared'); void cell.offsetWidth;
+    cell.classList.remove('just-saved','just-remote','just-cleared','just-restored'); void cell.offsetWidth;
     cell.classList.add(cleared ? 'just-cleared' : remote ? 'just-remote' : 'just-saved');
   }
   function applyRemote(cell, result) {

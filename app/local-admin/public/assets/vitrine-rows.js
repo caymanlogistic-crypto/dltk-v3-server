@@ -347,6 +347,19 @@
     stamp(bottom,(windowLength()-end)*height+(tripDraftBody ? 0 : endPadding));
     if(tripDraftBody)stamp(tail,Math.max(0,endPadding-drafts.length*height));
   }
+  const restorationCells=()=>body.querySelectorAll('tr[data-vitrine-row]:not([data-draft-slot]) td[data-edit-cell]:not([hidden])');
+  const restorationKey=cell=>cell.dataset.row+':'+cell.dataset.column;
+  const restorationValue=cell=>JSON.stringify([cell.textContent,cell.style.getPropertyValue('--order-status-fill'),
+    cell.style.getPropertyValue('--catalog-fill'),cell.style.getPropertyValue('--status-fill')]);
+  function flashRestoredCells(values) {
+    for (const cell of restorationCells()) {
+      const key=restorationKey(cell);
+      if (values.has(key) && values.get(key)!==restorationValue(cell)) cell.classList.add('just-restored');
+    }
+  }
+  body.addEventListener('animationend',event=>{
+    if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored');
+  });
   async function render(){
     if(window.VitrineGrid?.editing())return;
     const plan=viewportPlan;
@@ -411,6 +424,7 @@
         viewportPlan=null;
         scroll.scrollTop=plan.top;
       }
+      if (plan?.restoration) flashRestoredCells(plan.restoration);
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
       paintInsertedTrips();
       animateDayRefills();
@@ -627,6 +641,7 @@
     filterRefresh=setTimeout(()=>refreshManifest({keepViewport:true,filtersChanged:true}).catch(report),120);
   }
   let rowsReloadGeneration=0,loadedReloadGeneration=0;
+  let restoration=null;
   const localRowWrites=new Map();
   function trackRowWrite(requestId,result) {
     localRowWrites.set(requestId,result);
@@ -648,9 +663,13 @@
       ?? dateLayout?.keyAt(positions.get(String(focus.row)));
     createdFocus={...focus,offset:screenTop-headBottom,originalDate,screenTop,startScroll:scroll.scrollTop};
   }
-  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false,reordered=false,groups=null,filtersChanged=false}={}){
+  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false,reordered=false,groups=null,filtersChanged=false,flashRestored=false}={}){
     keepAbsoluteTop ||= keepViewport;
     if (reloadRows) rowsReloadGeneration++;
+    if (flashRestored) {
+      restoration={generation:rowsReloadGeneration,
+        values:new Map(Array.from(restorationCells(),cell=>[restorationKey(cell),restorationValue(cell)]))};
+    }
     if (filledDrafts.length || filtersChanged) manifestWriteEpoch++;
     const filledByDay=new Map();
     for (const key of filledDrafts) {
@@ -749,7 +768,10 @@
           ? rowOffset(positions.get(String(target.row)))-Math.max(0,Math.min(target.offset,availableHeight()-height))
           : returnToEnd ? (todayOffset()??rowOffset(ids.length-1)+height-availableHeight())
             : resetScroll ? 0 : preserveViewport || anchor===undefined || anchorMoved || onBlankDay ? scroll.scrollTop : rowOffset(newAnchor)+offset;
-        viewportPlan={top:Math.max(0,top),focus:target ?? (returnToEnd ? {row:ids.at(-1),onClear:true} : null),dateMoves};
+        const restored=restoration && restoration.generation<=reloadGeneration ? restoration : null;
+        if (restored) restoration=null;
+        viewportPlan={top:Math.max(0,top),focus:target ?? (returnToEnd ? {row:ids.at(-1),onClear:true} : null),dateMoves,
+          restoration:searchChanged || filterChanged ? null : restored?.values};
         await render();
         if(!target&&!returnToEnd&&chosenRow&&!chosen?.closest('[data-draft-slot]')&&!positions.has(chosenRow)){
           const candidate=body.querySelector('td[data-column="'+chosenColumn+'"]:not([hidden])')||table.querySelector('tbody td[data-edit-cell]:not([hidden])');
@@ -792,7 +814,7 @@
     cell.textContent=value;
     if (value) cell.removeAttribute('aria-label');
     else cell.setAttribute('aria-label',cell.dataset.emptyLabel);
-    cell.classList.remove('just-saved','just-remote','just-cleared');
+    cell.classList.remove('just-saved','just-remote','just-cleared','just-restored');
     void cell.offsetWidth;
     cell.classList.add(cleared ? 'just-cleared' : 'just-saved');
   }

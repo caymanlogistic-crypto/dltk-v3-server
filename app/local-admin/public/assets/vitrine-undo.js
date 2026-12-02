@@ -57,7 +57,7 @@
       || window.VitrineGrid?.rangeBusy());
   }
 
-  async function updateView(reload, direction) {
+  async function updateView(reload, direction, flashRestored=direction==='redo') {
     if (reload || !window.VitrineRows) {
       if (direction) sessionStorage.setItem('vitrine-undo-success',direction);
       location.reload();
@@ -65,7 +65,7 @@
     }
     if (direction) notice(messages[direction].success,'success');
     try {
-      await window.VitrineRows.refreshManifest({keepViewport:true,reloadRows:true});
+      await window.VitrineRows.refreshManifest({keepViewport:true,reloadRows:true,flashRestored});
     } catch (error) {
       notice(error.message,'warning');
     }
@@ -94,7 +94,7 @@
       setActions(result);
       if (editorBusy()) {
         notice(messages[direction].success,'success');
-        remoteRefresh = {reload:remoteRefresh?.reload || result.reload};
+        remoteRefresh = {reload:remoteRefresh?.reload || result.reload,flashRestored:direction==='redo'};
         scheduleRemoteRefresh();
       } else {
         await updateView(result.reload,direction);
@@ -120,7 +120,7 @@
       }
       const change = remoteRefresh;
       remoteRefresh = null;
-      void updateView(change.reload);
+      void updateView(change.reload,undefined,change.flashRestored);
     },120);
   }
 
@@ -149,7 +149,7 @@
     if (type!=='workspace.undo') return;
     void readStatus();
     if (saving && String(data.actorId)===document.querySelector('meta[name="workspace-user"]')?.content) return;
-    remoteRefresh = {reload:remoteRefresh?.reload || data.reload};
+    remoteRefresh = {...remoteRefresh,reload:remoteRefresh?.reload || data.reload};
     scheduleRemoteRefresh();
   });
   document.addEventListener('visibilitychange',() => {
