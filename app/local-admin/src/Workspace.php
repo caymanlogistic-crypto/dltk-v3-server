@@ -28,7 +28,14 @@ function workspace_db(): PDO {
     if ($db instanceof PDO) return $db;
     $config=runtime_config();
     $dsn=workspace_database_dsn($config);
-    $db=new PDO($dsn,$config['DB_USER'],$config['DB_PASSWORD'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5]);
+    $options = [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_TIMEOUT=>5];
+    if (class_exists(DiagnosticsRequest::class, false) && DiagnosticsRequest::$active !== null) {
+        require_once __DIR__.'/DiagnosticsPdo.php';
+        $db = new DiagnosticsPdo($dsn, $config['DB_USER'], $config['DB_PASSWORD'], $options);
+    } else {
+        $db = new PDO($dsn, $config['DB_USER'], $config['DB_PASSWORD'], $options);
+    }
     $db->exec("SET time_zone='+00:00'");
     if (json_decode((string)$db->query("SELECT value FROM workspace_meta WHERE `key`='marker'")->fetchColumn(),true)!=='dltk-workspace-v1') throw new ApiError('workspace_unavailable','Неожиданная рабочая БД.',503);
     return $db;

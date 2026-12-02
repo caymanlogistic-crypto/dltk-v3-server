@@ -2,6 +2,8 @@
 
 PHP-FPM public root: app/local-admin/public. Requests route through public/index.php; Nginx serves assets directly. Only the working DB is used. Runtime config is in a private [workspace] INI file selected by DLTK_CONFIG_FILE. Keep config/runtime.ini, data exports, passwords and backups out of Git. UI components/styles and current keyboard/editing/live-presence behavior are preserved from the local project.
 
+Диагностика производительности открывается в меню «Система» только у `superadmin` при включённом сборе. Раздел использует общий CSS Витрины. [Контракт метрик, права и проверка](../../docs/PERFORMANCE_DIAGNOSTICS.md).
+
 Runtime contract: [workspace] INI, APP_URL/WS_URL/DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD/PRIVATE_DIR. DLTK_CONFIG_FILE selects the private file. APP_URL is a root origin (a separate virtual host/port), not a subdirectory. Preserve the incoming Host header at Nginx. Cookie name is dltk_v3_server and Secure is enabled for HTTPS APP_URL. /api/health returns dltk-v3-server-v1 and checks only the working DB. Unknown legacy source/admin routes return404.
 
 Use a distinct `APP_SESSION_COOKIE` in the private INI for each parallel instance that shares the same browser hostname. Cookie names are independent of the HTTP port.

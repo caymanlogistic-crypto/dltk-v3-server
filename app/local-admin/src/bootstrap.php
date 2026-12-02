@@ -51,7 +51,11 @@ function app_route_path(string $path): string {
 }
 function json_response(array $body,int $status=200): never {
     http_response_code($status);header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($body,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);exit;
+    $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    $encodingStart = $diagnostics ? hrtime(true) : null;
+    $output = json_encode($body,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+    $diagnostics?->add('encode', $encodingStart);
+    echo $output;exit;
 }
 function app_frame_headers(bool $embeddedCatalog=false): void {
     $ancestors=$embeddedCatalog ? "'self'" : "'none'";

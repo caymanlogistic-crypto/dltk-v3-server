@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 import pymysql
 from websockets.asyncio.server import serve
+from performance_wire import RealtimeDiagnostics
 
 def runtime_config():
     path = Path(os.environ.get('DLTK_CONFIG_FILE', Path(__file__).resolve().parents[1] / 'config/runtime.ini'))
@@ -105,6 +106,7 @@ class Hub:
         self.clients = {}
         self.db = None
         self.next_auth_check = 0
+        self.diagnostics = None
 
     def snapshot(self, after, check_auth):
         if self.db is None:
@@ -119,7 +121,10 @@ class Hub:
                     restricted = bool(cur.fetchone()['restricted'])
                     cur.execute('SELECT u.id,u.name,(' + ACTIVE_ACCOUNT + ') AS active,u.auth_version FROM users u')
                     users = {int(u['id']): u for u in cur.fetchall()}
-                cur.execute('SELECT id,event_type,payload FROM outbox_events WHERE id>%s ORDER BY id LIMIT 500', (after,))
+                columns = 'id,event_type,payload'
+                if self.diagnostics:
+                    columns += ',TIMESTAMPDIFF(MICROSECOND,created_at,UTC_TIMESTAMP(6)) AS diagnostics_age_us'
+                cur.execute(f'SELECT {columns} FROM outbox_events WHERE id>%s ORDER BY id LIMIT 500', (after,))
                 return cur.fetchall(), users, restricted
         except Exception:
             with contextlib.suppress(Exception): self.db.close()
@@ -132,13 +137,33 @@ class Hub:
                 if int(row['id']) <= client['cursor']: continue
                 event = envelope(row)
                 if allowed(event, client['user']['user_id']):
-                    await asyncio.wait_for(ws.send(json.dumps(event, ensure_ascii=False)), 2)
+                    await self.send_event(ws, event, row)
                 client['cursor'] = event['id']
             if rows:
                 await asyncio.wait_for(ws.send(json.dumps({'type':'cursor','cursor':client['cursor']})), 2)
         except Exception:
             self.clients.pop(ws, None)
             with contextlib.suppress(Exception): await ws.close(1011, 'Connection unavailable')
+
+    async def send_event(self, ws, event, row):
+        if not self.diagnostics or event['event'] in {'preferences.changed', 'undo.available'}:
+            await asyncio.wait_for(ws.send(json.dumps(event, ensure_ascii=False)), 2)
+            return
+        trace = self.diagnostics.new_id()
+        event['performanceId'] = trace
+        started = time.monotonic()
+        outcome = 'error'
+        try:
+            await asyncio.wait_for(ws.send(json.dumps(event, ensure_ascii=False)), 2)
+            outcome = 'ok'
+        finally:
+            elapsed = (time.monotonic() - started) * 1000
+            stages = {'dispatch': elapsed}
+            age = row.get('diagnostics_age_us')
+            if isinstance(age, int) and 0 <= age <= 180_000_000:
+                stages['delivery'] = age / 1000
+            self.diagnostics.record('live_push', elapsed + stages.get('delivery', 0), outcome,
+                                    trace=trace, stages=stages)
 
     def presence(self, now=None):
         now = time.monotonic() if now is None else now
@@ -189,7 +214,17 @@ class Hub:
                 check_auth = now >= self.next_auth_check
                 batch = list(self.clients.items())
                 after = min(c['cursor'] for _, c in batch)
-                rows, users, restricted = await asyncio.to_thread(self.snapshot, after, check_auth)
+                snapshot_started = time.monotonic() if self.diagnostics else None
+                try:
+                    rows, users, restricted = await asyncio.to_thread(self.snapshot, after, check_auth)
+                except Exception:
+                    if self.diagnostics:
+                        self.diagnostics.record('live_snapshot', (time.monotonic() - snapshot_started) * 1000, 'error')
+                    raise
+                if self.diagnostics:
+                    elapsed = (time.monotonic() - snapshot_started) * 1000
+                    if rows or elapsed >= 150:
+                        self.diagnostics.record('live_snapshot', elapsed)
                 if check_auth:
                     self.next_auth_check = now + 1
                     for ws, client in list(self.clients.items()):
@@ -242,6 +277,7 @@ async def handler(ws):
 
 
 async def main():
+    hub.diagnostics = RealtimeDiagnostics.from_config(runtime_config())
     poller = asyncio.create_task(hub.poll())
     try:
         async with serve(handler, os.environ.get('DLTK_WS_BIND','0.0.0.0'), int(os.environ.get('DLTK_WS_PORT','33386')), origins=configured_origins(runtime_config()), max_size=4096, ping_interval=20, ping_timeout=20, compression=None):

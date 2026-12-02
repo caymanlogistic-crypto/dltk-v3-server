@@ -1,0 +1,154 @@
+from io import BytesIO
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from performance_collector import Store, clean, packet_from_wire, percentile
+from performance_sources import ApacheSampler, fpm_status
+from performance_wire import RealtimeDiagnostics
+
+NOW = 1_800_000_000
+
+
+def event(source='server', request_id='f'*24, operation='load_rows', elapsed=800, **fields):
+    return dict(source=source, op=operation, id=request_id, ms=elapsed, **fields)
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.temp.name) / 'metrics.sqlite3')
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.store.db.close)
+
+    def test_wire_requires_key_and_valid_json(self):
+        self.assertIsNone(packet_from_wire(b'wrong\n{}', b'key'))
+        self.assertIsNone(packet_from_wire(b'key\n[' + b'-'*9000, b'key'))
+        self.assertIsNone(packet_from_wire(b'key\nnot json', b'key'))
+        self.assertEqual({'ms':1}, packet_from_wire(b'key\n{"ms":1}', b'key'))
+
+    def test_payload_is_allowlisted_even_for_trusted_channels(self):
+        clean_event = clean(event(status=200, stages={'db_statement':27, 'SELECT arbitrary payload':20},
+                                  query='private string', url='/private', user='person', value='secret'))
+        self.assertEqual({'db_statement':27}, clean_event['stages'])
+        self.assertEqual({'source','id','op','ms','outcome','stages','status'}, set(clean_event))
+        self.assertIsNone(clean(event(operation='customer-name')))
+        self.assertIsNone(clean(event(elapsed=float('inf'))))
+        self.assertIsNone(clean(event(elapsed=True)))
+        self.assertIsNone(clean(event(source={})))
+
+    def test_histogram_counts_fast_and_slow_with_details_separate(self):
+        for i in range(60):
+            self.store.record(event(request_id=f"{i+65536:024x}", elapsed=450), NOW, 'abc')
+        self.store.record(event(elapsed=900, outcome='error'), NOW, 'abc')
+        self.store.flush(NOW, None, cleanup=True)
+        summary, = self.store.summary(NOW - 900, 'abc')
+        self.assertEqual((61,500,500,1,1,400),
+                         tuple(summary[key] for key in ('count','p50','p95','slow','errors','excess')))
+        n, = self.store.db.execute('SELECT COUNT(*) FROM detail').fetchone()
+        self.assertLess(n, 61)
+        self.assertEqual(25, percentile({10:1,25:10,50:1}, .9))
+
+    def test_correlated_resource_arrives_before_server_and_is_deduplicated(self):
+        resource = event(source='resource', operation=None, elapsed=400, stages={'ttfb':300,'paint':950,'paint_after':550})
+        self.store.accept({'source':'client_batch','session':'a'*24,'events':[resource, resource]}, NOW, 'abc')
+        self.store.record(event(elapsed=300, outcome='error', status=503, stages={'db_prepare':20}), NOW+1, 'abc')
+        self.store.flush(NOW+1, None)
+        report = self.store.report(NOW+1, 'abc', True, {})
+        sections = {row['source']: row['count'] for row in report['summary']}
+        self.assertEqual({'server':1,'resource':1,'visible':1}, sections)
+        self.assertEqual(1, report['counts']['duplicates'])
+        detail, = report['details']
+        self.assertEqual(503, detail['server']['status'])
+        self.assertEqual(400, detail['resource']['ms'])
+        self.assertEqual(950, detail['visible']['ms'])
+
+    def test_unmatched_and_rate_limited_are_visible_as_collection_health(self):
+        client = lambda items: {'source':'client_batch','session':'a'*24,'events':items}
+        for batch in range(5):
+            self.store.accept(client([event(source='resource', request_id=f'{batch*100+i:024x}')
+                                       for i in range(24)]), NOW, 'abc')
+        self.store.flush(NOW+21, None)
+        self.assertEqual(24, self.store.counters['limited'])
+        self.assertEqual(96, self.store.counters['unlinked'])
+
+    def test_reports_use_current_release_and_keep_previous_for_comparison(self):
+        self.store.record(event(), NOW, 'old')
+        self.store.flush(NOW, None)
+        self.store.record(event(request_id='a'*24, operation='save_date'), NOW+900, 'new')
+        self.store.flush(NOW+900, None)
+        result = self.store.report(NOW+901, 'new', True, {})
+        self.assertEqual('save_date', result['summary'][0]['op'])
+        self.assertEqual('old', result['comparison']['release'])
+        self.assertEqual('load_rows', result['comparison']['day'][0]['op'])
+
+    def test_delayed_browser_flush_keeps_server_timestamp_for_host_correlation(self):
+        self.store.record(event(elapsed=100), NOW, 'abc')
+        self.store.record(event(source='resource', operation=None, elapsed=800), NOW+28, 'abc')
+        self.store.flush(NOW+29, None)
+        trace, = self.store.report(NOW+29, 'abc', True, {})['details']
+        self.assertEqual(NOW, trace['recorded'])
+        self.assertEqual('server', trace['recorded_source'])
+
+    def test_quota_does_not_prevent_expiry(self):
+        page_count = self.store.db.execute('PRAGMA page_count').fetchone()[0]
+        self.store.db.execute(f'PRAGMA max_page_count={page_count+3}')
+        self.store.db.execute('INSERT INTO host VALUES(?,?)', (NOW-90000, 'x'*8500))
+        self.store.db.commit()
+        self.assertTrue(self.store.flush(NOW, {'blob':'a'*9400}, cleanup=True))
+        self.assertEqual([(NOW,)], self.store.db.execute('SELECT recorded FROM host').fetchall())
+
+    def test_db_failure_preserves_fail_open_contract(self):
+        self.store.record(event(), NOW, 'abc')
+        self.store.db.execute('DROP TABLE histogram')
+        self.assertFalse(self.store.flush(NOW, None))
+        self.assertEqual(1, self.store.counters['storage_dropped'])
+        self.assertEqual(0, len(self.store.hist))
+
+    def test_apache_status_and_matched_id_without_request_arguments(self):
+        path = Path(self.temp.name) / 'apache.log'
+        path.write_text('')
+        sampler = ApacheSampler(path, {'load_rows'})
+        self.assertEqual([], sampler.read())
+        now = int(time.time())
+        identifier = 'a'*24
+        with path.open('a') as log:
+            log.write(f'{now}\t902733\t200\t40311\tdltk;desc="{identifier}.load_rows"\n')
+            log.write(f'{now}\t3800\t504\t0\t-\n')
+            log.write('full request with private arguments\n')
+        rows = sampler.read()
+        self.assertEqual(2, len(rows))
+        self.assertEqual((identifier,'load_rows',902.7), tuple(rows[0][0][key] for key in ('id','op','ms')))
+        self.assertEqual('edge_error', rows[1][0]['op'])
+        self.assertEqual('timeout', rows[1][0]['outcome'])
+        self.assertEqual(1, sampler.discarded)
+
+    @patch('performance_sources.socket.socket')
+    def test_fpm_keeps_only_small_numeric_status(self, make_socket):
+        socket = make_socket.return_value.__enter__.return_value
+        payload = (b'Content-Type: application/json\r\n\r\n{"listen queue":3,"active processes":8,'
+                   b'"idle processes":0,"max children reached":12,"slow requests":1,"start time":60,'
+                   b'"ignored request URI":"/query?private"}')
+        header = struct.pack('!BBHHBB', 1, 6, 1, len(payload), 0, 0)
+        end = struct.pack('!BBHHBB', 1, 3, 1, 0, 0, 0)
+        socket.makefile.return_value.__enter__.return_value = BytesIO(header + payload + end)
+        with patch('performance_sources.socket.AF_UNIX', 1, create=True):
+            result = fpm_status(Path('private.sock'))
+        self.assertEqual(3, result['listen queue'])
+        self.assertEqual(6, len(result))
+        request = socket.sendall.call_args.args[0]
+        self.assertIn(b'/dltk-status', request)
+        self.assertNotIn(b'full', request)
+
+    def test_websocket_emitter_can_be_disabled(self):
+        self.assertIsNone(RealtimeDiagnostics.from_config({'diagnostics_enabled':'0'}))
+        self.assertIsNone(RealtimeDiagnostics.from_config({'diagnostics_enabled':'1','diagnostics_port':'invalid'}))
+
+
+if __name__ == '__main__':
+    unittest.main()
