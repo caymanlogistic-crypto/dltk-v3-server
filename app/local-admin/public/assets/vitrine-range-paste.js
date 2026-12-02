@@ -199,6 +199,7 @@
             : null;
           await rows.refreshManifest({focus,filledDrafts:createdKeys,deletedRows:removedRows,
             keepViewport:removedRows.length>0 || Boolean(insertBefore)});
+          if (createdKeys.length) rows.reportHiddenPastedRows(Object.values(createdRows));
         } catch (error) {
           window.PlanexNotifications.show({tone:'danger',message:'Рейсы сохранены. Обновите таблицу, чтобы их увидеть.'});
         }

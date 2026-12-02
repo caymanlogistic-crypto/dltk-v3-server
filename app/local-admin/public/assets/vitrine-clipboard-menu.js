@@ -90,7 +90,11 @@
     if (field) return field;
     const header=element.closest('[data-trip-row-selector]');
     const cell=element.closest(visibleCell);
-    return header || cell?.closest('[data-vitrine-row-selected]')?.querySelector('[data-trip-row-selector]') || cell;
+    const blankHeader=element.closest('tr[data-trip-draft] > th[scope="row"]');
+    const draftRow=blankHeader?.parentElement;
+    return header || cell?.closest('[data-vitrine-row-selected]')?.querySelector('[data-trip-row-selector]') || cell
+      || draftRow?.querySelector('td.is-current-cell:not([aria-readonly="true"])')
+      || draftRow?.querySelector('td[data-edit-cell]:not([hidden],[aria-readonly="true"])');
   }
 
   function open(target,x,y,choices=null,label='Буфер обмена') {
@@ -128,7 +132,10 @@
         close(true);
         let value;
         try { value = await navigator.clipboard.readText(); }
-        catch { report('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.'); return; }
+        catch {
+          value=target.closest('[data-trip-draft]') ? window.VitrineRange?.clipboardText() : undefined;
+          if (value===undefined) { report('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.'); return; }
+        }
         if (!target.isConnected || !actionsFor(target).paste) return;
         if (value === '') { report('В буфере обмена нет текста.'); return; }
         try {

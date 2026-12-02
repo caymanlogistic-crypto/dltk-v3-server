@@ -573,7 +573,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
             $date=workspace_trip_day_draft_value($t,$body['row'],$body['draftAnchor']??null);
             $pasted=($body['editAction']??null)==='paste';
             $body['row']=workspace_create_record($t,$pasted ? null : $date,
-                $pasted && $date!==null && $body['column']!=='F' ? workspace_trip_date_key($date) : null);
+                $pasted && $date!==null ? workspace_trip_date_key($date) : null);
             $created=['createdRow'=>$body['row']];
         }
         $r=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$t['id'],$body['row']])->fetch();if(!$r)throw new ApiError('not_found','Строка не найдена.',404);
@@ -847,7 +847,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
         $revision++;
         if ($writeValue) {
             $values[$key]=$value;
-            if ($key==='F') unset($values['tripClipboardDay']);
+            if ($key==='F' && !$created) unset($values['tripClipboardDay']);
         }
         $statusId=$key==='A'?($body['statusId']??null):null;
         if ($key==='AZ' && $writeValue) workspace_trip_services_change_mode($t,$r,$values,$u,$before,$action,$request,$operation);

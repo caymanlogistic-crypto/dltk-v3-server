@@ -18,6 +18,11 @@ function workspace_trip_record_group(array $record): string {
     return workspace_trip_display_group(json_decode($record['trip_date']??'null',true),$record['placement']);
 }
 
+function workspace_trip_set_display_day(int $tableId,int $row,string $day): void {
+    wquery("UPDATE records SET values_json=JSON_SET(values_json,'$.tripClipboardDay',?) WHERE table_id=? AND row_num=?",
+        [$day,$tableId,$row]);
+}
+
 function workspace_trip_insert_order(array $table,int $before,array $inserted): void {
     $grid=workspace_trip_view_grid($table);
     $grouped=workspace_can('field','F','view',$table['id']) && workspace_preferences($grid)['settings']['groupTripsByDate'];
@@ -30,10 +35,7 @@ function workspace_trip_insert_order(array $table,int $before,array $inserted): 
     foreach ($records as $row=>$record) {
         if (!isset($new[$row]) && (!$grouped || workspace_trip_record_group($record)===$group)) $members[]=$row;
     }
-    if ($grouped) foreach ($inserted as $row) {
-        wquery("UPDATE records SET values_json=JSON_SET(values_json,'$.tripClipboardDay',?) WHERE table_id=? AND row_num=?",
-            [$group,$table['id'],$row]);
-    }
+    if ($grouped) foreach ($inserted as $row) workspace_trip_set_display_day($table['id'],$row,$group);
     $ordered=workspace_trip_row_order_apply([$group=>$members],$table['id'])[$group];
     array_splice($ordered,array_search($before,$ordered,true),0,$inserted);
     wquery('INSERT INTO workspace_meta(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',

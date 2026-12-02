@@ -362,11 +362,12 @@
     if (!result.createdRow && !result.fieldColorOnly && cell.dataset.column!=='F') window.VitrineRows?.refreshActiveColumnFilters();
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
-  async function showCreatedTrip(cell,row) {
+  async function showCreatedTrip(cell,row,pasted=false) {
     try {
       await window.VitrineRows.refreshManifest({
         focus:{row:Number(row),column:cell.dataset.column,origin:cell,action:flash},filledDrafts:[cell.dataset.row]
       });
+      if (pasted) window.VitrineRows.reportHiddenPastedRows([row]);
     } catch(error) {
       report(error.message || 'Рейс сохранён. Обновите таблицу.','danger');
     }
@@ -1413,7 +1414,7 @@
       window.VitrineRange?.pasted();
       if(result.createdRow){
         created=true;
-        await showCreatedTrip(target,result.createdRow);
+        await showCreatedTrip(target,result.createdRow,true);
         return;
       }
       applyResult(target,result);

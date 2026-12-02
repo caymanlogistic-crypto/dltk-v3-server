@@ -45,6 +45,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             return $result;
         }
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
+        $draftDays=[];
         if (!$paste && $directory===null && is_string($pasteRequest) && preg_match('/^[a-z0-9-]{8,48}$/Di',$pasteRequest)) {
             $saved=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$pasteRequest])->fetchColumn();
             $prior=$saved ? json_decode($saved,true,512,JSON_THROW_ON_ERROR) : [];
@@ -65,8 +66,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             foreach ($draftSlots as $slot) {
                 $firstCell=reset($targets[$slot]);
                 $date=workspace_trip_day_draft_value($draftData['table'],$slot,$firstCell['draftAnchor']??null);
-                $displayDay=$date!==null && trim($targets[$slot]['F']['value']??'')===''
-                    ? workspace_trip_date_key($date) : null;
+                $displayDay=workspace_trip_date_key($date);
                 foreach ($targets[$slot] as $cell) {
                     if ($cell['revision']!==0 || !hash_equals($draft['baseHash'],$cell['baseHash'])) {
                         throw new ApiError('revision_conflict','Шаблон новой строки изменился. Обновите таблицу.',409);
@@ -76,7 +76,12 @@ function vitrine_save_range(?string $directory, array $body): array {
                     }
                 }
                 unset($ids[$slot]);
-                if (isset($newRows[$slot])) $ids[$newRows[$slot]] = $newRows[$slot];
+                if (isset($newRows[$slot])) {
+                    $ids[$newRows[$slot]]=$newRows[$slot];
+                    if ($displayDay!==null && trim($targets[$slot]['F']['value']??'')!=='') {
+                        $draftDays[$newRows[$slot]]=$displayDay;
+                    }
+                }
             }
         }
         $data = $directory === null ? vitrine_data(array_values($ids)) : null;
@@ -179,6 +184,7 @@ function vitrine_save_range(?string $directory, array $body): array {
                 throw new ApiError('revision_conflict','После вставки строка изменилась. Отмена не выполнена.',409);
             }
         }
+        foreach ($draftDays as $row=>$day) workspace_trip_set_display_day($data['table']['id'],$row,$day);
         if ($insertBefore!==null && $newRows) workspace_trip_insert_order($data['table'],$insertBefore,array_values($newRows));
         if ($newRows) workspace_publish_inserted_rows($data['table'],array_values($newRows),$user,$request);
         ksort($results);

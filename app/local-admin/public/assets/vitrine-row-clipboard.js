@@ -57,6 +57,10 @@
     if (!ready()) return;
     const anchor=table.querySelector('td.is-current-cell');
     if (!anchor) { report(new Error('Выберите ячейку или номер строки.'));return; }
+    if (anchor.closest('[data-trip-draft]')) {
+      pasteFromToolbar(anchor,false).catch(report);
+      return;
+    }
     window.VitrineClipboardMenu.openChoices(toolbar,[
       {label:'С замещением',enabled:true,run:()=>pasteFromToolbar(anchor,false)},
       {label:'Со сдвигом строк',enabled:true,run:()=>pasteFromToolbar(anchor,true)},

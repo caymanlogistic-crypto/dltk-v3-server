@@ -1046,6 +1046,15 @@
     rangeRows,
     cachedRangeRows,
     readRangeRows,
+    reportHiddenPastedRows(rowIds){
+      if (!appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}') return;
+      const hidden=rowIds.filter(row=>!positions.has(String(row)));
+      if (!hidden.length) return;
+      const message=rowIds.length===1
+        ? 'Рейс №'+hidden[0]+' сохранён. Его скрывает текущий поиск или фильтр.'
+        : 'Скрытых поиском или фильтрами рейсов после вставки — '+hidden.length+'.';
+      window.PlanexNotifications.show({tone:'info',message});
+    },
     tripDraftKeys:()=>tripDraftBody ? drafts.map(row=>row.dataset.rowNumber) : [],
     freshRangeRows:async keys=>Array.from((await fetchRows(keys.map(Number),appliedSearch)).rows),
     revealRangeEnd,
