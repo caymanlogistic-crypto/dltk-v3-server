@@ -21,7 +21,7 @@
   }
 
   function passiveTripTarget(target) {
-    return tripGrid && target.matches(gridCell+', [data-trip-row-selector], [data-trip-paste]');
+    return tripGrid && target.matches(gridCell+', [data-trip-row-selector]');
   }
 
   function clipboardEvent(target,type,data) {
@@ -105,12 +105,22 @@
       || draftRow?.querySelector('td[data-edit-cell]:not([hidden],[aria-readonly="true"])');
   }
 
-  function open(target,x,y,choices=null,label='Буфер обмена') {
+  function pasteModes(anchor) {
+    if (!anchor) return [];
+    return [
+      {label:'С замещением',enabled:true,run:()=>window.VitrineRowClipboard.paste(anchor,false)},
+      {label:'Со сдвигом строк',enabled:true,run:()=>window.VitrineRowClipboard.paste(anchor,true)},
+    ];
+  }
+
+  function open(target,x,y) {
     close();
-    if (!choices && target.matches('[data-trip-row-selector]')) {
-      choices=window.VitrineRowClipboard?.rowActions(target);
+    let choices=null;
+    if (target.matches('[data-trip-row-selector]')) {
+      const anchor=[...target.parentElement.querySelectorAll(gridCell+':not([hidden])')].find(cell=>actionsFor(cell).paste);
+      choices=window.VitrineRowClipboard?.rowActions(target,pasteModes(anchor));
       if (!choices) return;
-    } else if (!choices && target.matches(gridCell)) {
+    } else if (target.matches(gridCell)) {
       target=window.VitrineRange?.selectContext(target)??target;
     }
     source = target;
@@ -121,13 +131,15 @@
     const options = document.createElement('div');
     options.className = 'cs-options';
     options.setAttribute('role','menu');
-    options.setAttribute('aria-label',label);
-    if (choices) {
-      for (const choice of choices) options.append(item(choice.label,choice.enabled,()=>{
+    options.setAttribute('aria-label','Буфер обмена');
+    const appendChoices=items=>{
+      for (const choice of items) options.append(item(choice.label,choice.enabled,()=>{
         close(true);
         Promise.resolve().then(choice.run).catch(error=>report(error.message));
       }));
-    } else {
+    };
+    if (choices) appendChoices(choices);
+    else {
       const actions=actionsFor(target);
       options.append(item('Копировать',actions.copy,async ()=>{
         close(true);
@@ -153,6 +165,9 @@
         }
         catch (error) { report(error.message); }
       }));
+      if (tripGrid && window.VitrineRowClipboard && actions.paste && target.matches(gridCell) && Number(target.dataset.row)>0) {
+        appendChoices(pasteModes(target));
+      }
     }
     dropdown.append(options);
     menu.append(dropdown);
@@ -217,10 +232,7 @@
   document.addEventListener('pointerdown',event=>{
     if (menu && !menu.contains(event.target)) close(true);
   },true);
-  window.VitrineClipboardMenu=Object.freeze({opened:()=>Boolean(menu?.isConnected),openChoices(target,choices,label){
-    const rect=target.getBoundingClientRect();
-    open(target,rect.left,rect.bottom,choices,label);
-  }});
+  window.VitrineClipboardMenu=Object.freeze({opened:()=>Boolean(menu?.isConnected)});
   document.addEventListener('scroll',()=>close(),{capture:true,passive:true});
   window.addEventListener('resize',()=>close());
 })();

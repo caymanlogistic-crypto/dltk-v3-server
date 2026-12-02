@@ -143,7 +143,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=counterparty-terminal-totals')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=day-paste')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=context-row-paste')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-display.js?v=slot-color-statuses'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!empty($data['containerTypeRules'])): ?>
@@ -185,7 +185,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=clipboard-history')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=day-paste')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=context-row-paste')) ?>"></script>
   <?php endif; ?>
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1'),ENT_QUOTES,'UTF-8') ?>"></script>
@@ -370,9 +370,6 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
           </span>
         </div>
         <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
-        <?php if (!$rowArchive && $canManageRows): ?>
-        <button class="btn btn-secondary" type="button" data-trip-paste aria-haspopup="menu">Вставить</button>
-        <?php endif; ?>
         <?php require __DIR__.'/vitrine-export-button.php'; ?>
       </form>
       <?php else: ?>

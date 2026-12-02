@@ -1,16 +1,14 @@
 'use strict';
 (() => {
-  const toolbar=document.querySelector('[data-trip-paste]');
-  const table=document.querySelector('.vitrine-table');
   const range=window.VitrineRange, rows=window.VitrineRows, grid=window.VitrineGrid;
-  if (!table || !range || !rows || !grid) return;
-  const report=error=>window.PlanexNotifications.show({tone:'danger',message:error.message});
+  if (!range || !rows || !grid) return;
   const ready=()=>!grid.editing() && !grid.rangeBusy();
 
-  function rowActions(header) {
+  function rowActions(header,modes) {
     range.selectHeader(header,false,true);
     return [
       {label:'Копировать',enabled:true,run:()=>range.copy(null,null,true)},
+      ...modes,
       {label:'Удалить',enabled:Boolean(window.VitrineDirectoryActions && header.parentElement.dataset.rowToken),async run(){
         const keys=range.rowSelection();
         if (!keys.length || keys.length>100) throw new Error('Выберите до 100 сохранённых строк.');
@@ -31,7 +29,7 @@
     return {shift,columns,selected,wholeRows:Boolean(columns)};
   }
 
-  async function pasteFromToolbar(anchor,shift) {
+  async function paste(anchor,shift) {
     let text;
     try { text=await navigator.clipboard.readText(); }
     catch {
@@ -43,18 +41,5 @@
     await grid.pasteText(rows.resolveCell(anchor),text,{shift});
   }
 
-  toolbar?.addEventListener('click',()=>{
-    if (!ready()) return;
-    const anchor=table.querySelector('td.is-current-cell');
-    if (!anchor) { report(new Error('Выберите ячейку или номер строки.'));return; }
-    if (anchor.closest('[data-trip-draft]')) {
-      pasteFromToolbar(anchor,false).catch(report);
-      return;
-    }
-    window.VitrineClipboardMenu.openChoices(toolbar,[
-      {label:'С замещением',enabled:true,run:()=>pasteFromToolbar(anchor,false)},
-      {label:'Со сдвигом строк',enabled:true,run:()=>pasteFromToolbar(anchor,true)},
-    ],'Вставить');
-  });
-  window.VitrineRowClipboard=Object.freeze({rowActions,pasteOptions});
+  window.VitrineRowClipboard=Object.freeze({rowActions,pasteOptions,paste});
 })();
