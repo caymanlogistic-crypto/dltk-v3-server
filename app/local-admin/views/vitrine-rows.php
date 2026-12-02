@@ -2,7 +2,11 @@
 $compactTripRows = ($data['table']['slug'] ?? null)==='vyvoz' && empty($catalogGrid);
 $exportTripValues = $compactTripRows && !empty($exportTripValues);
 ?>
-          <?php foreach ($rows as $row): ?>
+          <?php foreach ($initialTripRows ?? $rows as $row): ?>
+            <?php if (isset($row['divider'])): $divider=$row['divider']; $today=$divider['key']===($data['tripDateToday']??null); ?>
+            <tr data-trip-date-divider="<?= $escape($divider['key']) ?>" data-trip-date-key="<?= $escape($divider['key']) ?>"
+                data-trip-date-label="<?= $escape($divider['label']) ?>"<?= $today ? ' data-trip-today' : '' ?> aria-hidden="true"><td colspan="<?= $visibleColspan ?>"><span><?= $escape($divider['label'].($today ? ' — СЕГОДНЯ' : '')) ?></span></td></tr>
+            <?php continue; endif; ?>
             <?php if ($exportTripValues): ?>
             <tr data-vitrine-row data-row-number="<?= (int)$row['rowIndex'] ?>">
             <?php else: ?>
@@ -16,6 +20,9 @@ $exportTripValues = $compactTripRows && !empty($exportTripValues);
                 <?= !empty($row['draftSlot']) ? 'data-draft-slot' : '' ?>
                 <?= !empty($row['tripDraft']) ? 'data-trip-draft' : '' ?>
                 <?php if (!empty($row['tripDate'])): ?>data-trip-date="<?= $escape($row['tripDate']) ?>"<?php endif; ?>
+                <?php if (isset($row['ariaRow'])): ?>aria-rowindex="<?= (int)$row['ariaRow'] ?>"<?php endif; ?>
+                <?php if (isset($row['tripDraftDate'])): ?>data-trip-day-slot data-trip-draft-date="<?= $escape($row['tripDraftDate']) ?>"
+                    aria-label="<?= $escape('Новая строка на '.$row['tripDraftDate']) ?>"<?php if (isset($row['tripDraftAnchor'])): ?> data-trip-draft-anchor="<?= (int)$row['tripDraftAnchor'] ?>"<?php endif; ?><?php endif; ?>
                 data-row-number="<?= (int)$row['rowIndex'] ?>">
             <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && $compactTripRows && $row['rowIndex']>0 && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($row['rowLabel'] ?? $row['rowIndex']) ?><?php if (!$exportTripValues && !empty($row['rowActions'])): ?><button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu aria-label="Действия со строкой <?= $escape($row['rowLabel']) ?>" aria-haspopup="menu" aria-expanded="false" aria-controls="directory-row-menu" tabindex="-1">⋯</button><?php endif; ?></th>
             <?php foreach ($columns as $column): ?>
