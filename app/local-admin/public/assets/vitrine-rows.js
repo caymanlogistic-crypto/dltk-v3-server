@@ -211,16 +211,20 @@
       moveRow(row,Math.abs(delta)>1 ? delta : fallback,origin.remote);
     }
   }
-  async function fetchRows(wanted, search){
-    const url=window.VitrineGridScope.url('/api/vitrine/rows',{rowFilters:true,ids:wanted,search});
+  async function fetchRows(wanted, search, excelColumns=null){
+    const url=window.VitrineGridScope.url('/api/vitrine/rows',{rowFilters:true,ids:wanted,search})+
+      (excelColumns===null ? '' : '&excelColumns='+encodeURIComponent(excelColumns.join(',')));
     const response=await fetch(url,{credentials:'same-origin'});
-    const result=await response.json();
-    if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось загрузить строки.');
-    if(!Array.isArray(result.rowIds)||typeof result.html!=='string')throw new Error('Не удалось прочитать строки таблицы.');
+    const result=await response.json().catch(() => null);
+    const hasRows=Array.isArray(result?.rowIds) && typeof result.html==='string';
+    if (excelColumns!==null && ((response.ok && !result?.error && !hasRows) ||
+      (response.status===400 && result?.error?.code==='invalid_columns'))) return fetchRows(wanted,search);
+    if(!response.ok||result?.error)throw new Error(result?.error?.message||'Не удалось загрузить строки.');
+    if(!hasRows)throw new Error('Не удалось прочитать строки таблицы.');
     const template=document.createElement('template');
     template.innerHTML='<table><tbody>'+result.html+'</tbody></table>';
     const rows=template.content.querySelectorAll('[data-vitrine-row]');
-    for (const row of rows) updateVehicleDriver(row);
+    if (excelColumns===null) for (const row of rows) updateVehicleDriver(row);
     return {rowIds:result.rowIds, rows};
   }
   async function exportRows(columns){
@@ -242,8 +246,9 @@
       else missing.push(id);
     }
     const exportBatchSize=100;
+    const excelColumns=window.VitrineGridScope.tableSlug==='vyvoz' && !document.body.dataset.vitrineCatalog ? columns : null;
     for(let start=0;start<missing.length;start+=exportBatchSize){
-      const result=await fetchRows(missing.slice(start,start+exportBatchSize),search);
+      const result=await fetchRows(missing.slice(start,start+exportBatchSize),search,excelColumns);
       for(const row of result.rows)capture(row);
     }
     if(values.size!==selectedIds.length)throw new Error('Состав таблицы изменился. Скачайте Excel ещё раз.');
