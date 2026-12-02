@@ -2,8 +2,8 @@
 (() => {
   const table=document.querySelector('.vitrine-table');
   const reset=document.querySelector('[data-vitrine-column-filter-reset]');
-  const bar=document.querySelector('[data-column-filter-bar]');
-  if (!table || !reset || !bar) return;
+  const layer=document.querySelector('[data-column-filter-layer]');
+  if (!table || !reset || !layer) return;
   const viewport=table.closest('.vitrine-table-scroll');
   const rowHeading=table.querySelector('thead .vitrine-row-number');
   const hiddenGroups=document.createElement('div');
@@ -11,7 +11,7 @@
   hiddenGroups.setAttribute('role','group');
   hiddenGroups.setAttribute('aria-label','Фильтры скрытых столбцов');
   hiddenGroups.hidden=true;
-  bar.append(hiddenGroups);
+  layer.append(hiddenGroups);
   const triggers=[...table.querySelectorAll('[data-column-filter-trigger]')];
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const endpoint=column=>window.VitrineGridScope.url('/api/workspace/column-filters',{rowFilters:true,column});
@@ -34,24 +34,28 @@
     const title=document.createElement('span');
     title.className='filter-chips-label';
     title.textContent=column;
-    title.title=label;
-    bar.append(group);
+    layer.append(group);
     return {trigger,header,group,title,column};
   });
   let filters=JSON.parse(document.getElementById('vitrine-column-filters').content);
   let editor=null,saving=false,layoutFrame=0;
-  let scrollLeft=viewport.scrollLeft;
   let groupOrder='';
   let frozen=[];
 
   function positionGroups() {
     layoutFrame=0;
-    if (bar.hidden) return;
-    const origin=bar.getBoundingClientRect().left+bar.clientLeft;
-    const viewportLeft=viewport.getBoundingClientRect().left+viewport.clientLeft;
-    const left=Math.max(origin,viewportLeft);
-    const right=Math.min(origin+bar.clientWidth,viewportLeft+viewport.clientWidth);
-    const rowEnd=Math.max(left,rowHeading?.getBoundingClientRect().right??left);
+    if (layer.hidden) return;
+    const bounds=layer.getBoundingClientRect();
+    const frame=viewport.getBoundingClientRect();
+    const view=window.visualViewport;
+    const viewportLeft=frame.left+viewport.clientLeft;
+    const viewportTop=frame.top+viewport.clientTop;
+    const left=Math.max(bounds.left,viewportLeft,view?.offsetLeft??0);
+    const right=Math.min(bounds.right,viewportLeft+viewport.clientWidth,(view?.offsetLeft??0)+(view?.width??innerWidth));
+    const top=Math.max(bounds.top,viewportTop,view?.offsetTop??0);
+    const bottom=Math.min(bounds.bottom,viewportTop+viewport.clientHeight,(view?.offsetTop??0)+(view?.height??innerHeight));
+    const rowBounds=rowHeading?.getBoundingClientRect();
+    const rowEnd=Math.max(left,rowBounds?.right??left);
     let frozenEnd=rowEnd;
     for (const header of frozen) {
       if (!header.hidden) frozenEnd=Math.max(frozenEnd,header.getBoundingClientRect().right);
@@ -61,29 +65,39 @@
       if (item.header.hidden) return {item,hidden:true};
       const pinned=item.header.hasAttribute('data-frozen-column');
       const rect=item.header.getBoundingClientRect();
-      const start=Math.max(pinned ? rowEnd : frozenEnd,rect.left);
-      return {item,start,width:Math.max(0,Math.min(right,rect.right)-start)};
+      const label=item.trigger.getBoundingClientRect();
+      const end=Math.min(right,rect.right);
+      const start=Math.max(pinned ? rowEnd : frozenEnd,rect.left,Math.min(label.left,end-30));
+      const y=Math.max(top,label.bottom+2);
+      const height=label.bottom>=top ? Math.max(0,bottom-y) : 0;
+      return {item,start,y,width:Math.max(0,end-start),height};
     });
     layout.sort((a,b)=>a.item.header.cellIndex-b.item.header.cellIndex);
     const order=layout.map(({item,hidden})=>item.column+(hidden?'h':'v')).join(',');
     const focused=order===groupOrder ? null : document.activeElement;
     hiddenGroups.hidden=!layout.some(entry=>entry.hidden);
-    hiddenGroups.style.setProperty('--vitrine-hidden-filters-width',Math.max(0,Math.min(right,rowEnd)-origin)+'px');
+    const hiddenTop=Math.max(top,(rowBounds?.bottom??top)+2);
+    hiddenGroups.style.setProperty('--vitrine-filter-left',(left-bounds.left)+'px');
+    hiddenGroups.style.setProperty('--vitrine-filter-top',(hiddenTop-bounds.top)+'px');
+    hiddenGroups.style.setProperty('--vitrine-filter-width',Math.max(0,Math.min(right,rowEnd)-left)+'px');
+    hiddenGroups.style.setProperty('--vitrine-filter-height',Math.max(0,bottom-hiddenTop)+'px');
     if (order!==groupOrder) {
       for (const {item,hidden} of layout) {
-        (hidden ? hiddenGroups : bar).append(item.group);
+        (hidden ? hiddenGroups : layer).append(item.group);
       }
       groupOrder=order;
     }
-    for (const {item,hidden,start,width} of layout) {
-      item.group.inert=!hidden && width<30;
+    for (const {item,hidden,start,y,width,height} of layout) {
+      item.group.inert=!hidden && (width<30 || height<22);
       item.group.classList.toggle('is-hidden-column',Boolean(hidden));
       if (!hidden) {
-        item.group.style.setProperty('--vitrine-filter-left',(start-origin)+'px');
+        item.group.style.setProperty('--vitrine-filter-left',(start-bounds.left)+'px');
+        item.group.style.setProperty('--vitrine-filter-top',(y-bounds.top)+'px');
         item.group.style.setProperty('--vitrine-filter-width',width+'px');
+        item.group.style.setProperty('--vitrine-filter-height',height+'px');
       }
     }
-    if (focused instanceof HTMLElement && focused!==document.activeElement && bar.contains(focused) && !focused.closest('[inert]')) {
+    if (focused instanceof HTMLElement && focused!==document.activeElement && layer.contains(focused) && !focused.closest('[inert]')) {
       focused.focus({preventScroll:true});
     }
     const headings=layout.filter(entry=>!entry.hidden).map(({item})=>item.header);
@@ -102,7 +116,7 @@
   }
 
   function scheduleGroups() {
-    if (!bar.hidden && !layoutFrame) layoutFrame=requestAnimationFrame(positionGroups);
+    if (!layer.hidden && !layoutFrame) layoutFrame=requestAnimationFrame(positionGroups);
   }
 
   function updateColumns() {
@@ -133,7 +147,6 @@
     remove.addEventListener('click',removeCondition);
     if (compact) chip.append(remove,text);
     else chip.append(text,remove);
-    if (compact) chip.title=label;
     return chip;
   }
 
@@ -143,10 +156,10 @@
     if (button && !group.inert) {
       button.focus({preventScroll:true});
       const lane=group.classList.contains('is-hidden-column') ? hiddenGroups : group;
-      const {left,right}=lane.getBoundingClientRect();
+      const {top,bottom}=lane.getBoundingClientRect();
       const rect=button.getBoundingClientRect();
-      if (rect.left<left) lane.scrollLeft+=rect.left-left;
-      else if (rect.right>right) lane.scrollLeft+=rect.right-right;
+      if (rect.top<top) lane.scrollTop+=rect.top-top;
+      else if (rect.bottom>bottom) lane.scrollTop+=rect.bottom-bottom;
       return;
     }
     const target=visibleTrigger(trigger) ? trigger : (reset.hidden ? viewport : reset);
@@ -179,7 +192,7 @@
       },true)));
       if (focusIndex!==-1 && !saving) focus={group,trigger,index:focusIndex};
     }
-    bar.hidden=!active;
+    layer.hidden=!active;
     scheduleGroups();
     if (focus) focusCondition(focus.group,focus.trigger,focus.index);
   }
@@ -203,7 +216,7 @@
     const controls=current?.panel.querySelectorAll('input,button')??[];
     reset.disabled=true;
     controls.forEach(control=>{control.disabled=true;});
-    bar.querySelectorAll('button').forEach(button=>{button.disabled=true;});
+    layer.querySelectorAll('button').forEach(button=>{button.disabled=true;});
     try {
       const response=await fetch(endpoint(),{
         method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
@@ -225,23 +238,29 @@
     } finally {
       reset.disabled=false;
       saving=false;
-      bar.querySelectorAll('button').forEach(button=>{button.disabled=false;});
+      layer.querySelectorAll('button').forEach(button=>{button.disabled=false;});
       if (chipFocus) focusCondition(chipFocus.group,chipFocus.trigger,chipFocus.index);
     }
   }
 
   function position() {
     if (!editor) return;
-    const {panel,trigger,select}=editor;
+    const {panel,trigger,select,field}=editor;
     const header=trigger.closest('th');
     const rect=header.getBoundingClientRect();
     const viewport=table.closest('.vitrine-table-scroll').getBoundingClientRect();
     if (header.hidden || rect.right<=viewport.left || rect.left>=viewport.right) return close();
+    const view=window.visualViewport;
+    const leftEdge=view?.offsetLeft??0, topEdge=view?.offsetTop??0;
+    const viewWidth=view?.width??innerWidth;
+    const rightEdge=leftEdge+viewWidth, bottomEdge=topEdge+(view?.height??innerHeight);
+    panel.style.setProperty('--vitrine-editor-width',Math.max(0,Math.min(380,viewWidth-20))+'px');
     const width=panel.offsetWidth,height=panel.offsetHeight;
-    const left=Math.max(viewport.left,Math.min(rect.left,innerWidth-width-10));
-    const top=rect.bottom+3;
-    panel.style.setProperty('--vitrine-editor-left',Math.max(10,left)+'px');
-    panel.style.setProperty('--vitrine-editor-top',Math.max(10,Math.min(top,innerHeight-height-10))+'px');
+    const left=Math.max(leftEdge+10,Math.min(Math.max(viewport.left,rect.left),rightEdge-width-10));
+    const fieldBottom=field.getBoundingClientRect().bottom-panel.getBoundingClientRect().top;
+    const availableTop=bottomEdge-Math.max(height+10,fieldBottom+82);
+    panel.style.setProperty('--vitrine-editor-left',left+'px');
+    panel.style.setProperty('--vitrine-editor-top',Math.max(topEdge+10,Math.min(rect.bottom+3,availableTop))+'px');
     select.position?.();
   }
 
@@ -258,7 +277,7 @@
     const request=new AbortController();
     let entries=null,pending=false,showSuggestions=false;
     const select=window.VitrineSelect.create([],'',{
-      searchable:true,floating:true,floatingBoundary:panel,highlightOnOpen:false,
+      searchable:true,floating:true,floatingGap:0,preferBelow:true,highlightOnOpen:false,
       onSelect:value=>{
         const condition=JSON.parse(value);
         if (!conditions.some(item=>conditionKey(item)===conditionKey(condition))) conditions.push(condition);
@@ -273,6 +292,7 @@
     field.placeholder='Введите текст';
     field.setAttribute('aria-label','Значение фильтра');
     const loading=panel.querySelector('[data-column-filter-loading]');
+    select.element.querySelector('.cs-dropdown').append(loading);
     const conditionList=panel.querySelector('[data-column-filter-conditions]');
     const clear=panel.querySelector('[data-column-filter-clear]');
     clear.hidden=!initial;
@@ -376,15 +396,19 @@
     if (editor && !editor.panel.contains(event.target) && !editor.trigger.contains(event.target)) close();
   },true);
   document.addEventListener('scroll',position,true);
-  viewport.addEventListener('scroll',()=>{
-    if (scrollLeft===viewport.scrollLeft) return;
-    scrollLeft=viewport.scrollLeft;
-    scheduleGroups();
-  },{passive:true});
+  viewport.addEventListener('scroll',scheduleGroups,{passive:true});
   table.addEventListener('pointermove',()=>{
     if (draggingColumns()) scheduleGroups();
   },{passive:true});
   window.addEventListener('resize',position);
+  window.visualViewport?.addEventListener('resize',()=>{
+    scheduleGroups();
+    position();
+  });
+  window.visualViewport?.addEventListener('scroll',()=>{
+    scheduleGroups();
+    position();
+  });
   window.addEventListener('vitrine-columns-updated',position);
   window.addEventListener('vitrine-columns-updated',updateColumns);
   const resizeObserver=new ResizeObserver(scheduleGroups);

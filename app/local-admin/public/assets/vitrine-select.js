@@ -29,7 +29,7 @@
       .replace(/^\s*([АВЕІКМНОРСТХABEIKMHOPCTX]{2})\s*\p{Pd}\s*([0-9])\s+([0-9]{4})\s*$/u,'$1 $3-$2')
       .replace(/[АВЕІКМНОРСТУХ]/g,
       letter => 'ABEIKMHOPCTYX'['АВЕІКМНОРСТУХ'.indexOf(letter)]).replace(/[\s\p{Pd}]+/gu,''),
-    create(sourceOptions, initialValue = '', {searchable = false, searchKey = value => value, showLabels = false, showColorSwatches = false, floating = false, floatingBoundary, showEmpty = false, highlightOnOpen = true, onSelect} = {}) {
+    create(sourceOptions, initialValue = '', {searchable = false, searchKey = value => value, showLabels = false, showColorSwatches = false, floating = false, floatingBoundary, floatingGap = 3, preferBelow = false, showEmpty = false, highlightOnOpen = true, onSelect} = {}) {
       const withSwatches = showColorSwatches || sourceOptions.some(option => Object.hasOwn(option, 'color'));
       const normalizeOptions = items => items.map(option => ({value:String(option.value ?? ''),label:String(option.label ?? option.value ?? ''),color:option.color,search:String(option.search ?? '')}));
       let options = normalizeOptions(sourceOptions);
@@ -149,10 +149,10 @@
         const above=boundary.top-top-10;
         const below=top+height-boundary.bottom-10;
         const expectedHeight=Math.min(222,Math.max(1,visible.length)*30+2);
-        const up=below<expectedHeight && above>below;
+        const up=(!preferBelow || below<30) && below<expectedHeight && above>below;
         dropdown.classList.toggle('vitrine-select-up',up);
         dropdown.style.setProperty('--vitrine-select-x',rect.left+'px');
-        dropdown.style.setProperty('--vitrine-select-y',(up ? boundary.top-3 : boundary.bottom+3)+'px');
+        dropdown.style.setProperty('--vitrine-select-y',(up ? boundary.top-floatingGap : boundary.bottom+floatingGap)+'px');
         dropdown.style.setProperty('--vitrine-select-width',rect.width+'px');
         dropdown.style.setProperty('--vitrine-select-list-height',Math.max(0,Math.min(220,up ? above : below))+'px');
       }

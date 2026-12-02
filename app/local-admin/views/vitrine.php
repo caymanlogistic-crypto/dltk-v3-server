@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-layer-opacity'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (!empty($diagnosticsReportView)) {
@@ -169,9 +169,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-statuses.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=column-filters')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=filter-field-anchor')) ?>"></script>
   <?php if ($filterColumns): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=column-alignment-lane')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=filter-layer-field')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
