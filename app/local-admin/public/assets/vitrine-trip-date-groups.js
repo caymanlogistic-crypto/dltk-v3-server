@@ -3,7 +3,7 @@
   const firstVacatedSlot=10000;
   function create(ids,withDayDrafts) {
     let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
-    let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map();
+    let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map(), dayEnds=new Map();
     const slotKey=(day,number)=>'-'+day.replaceAll('-','')+String(number).padStart(number<=10 ? 2 : 4,'0');
 
     function replace(rowIds,nextMarkers) {
@@ -18,6 +18,7 @@
       recordPositions=new Map();
       dayRows=new Map();
       tailStarts=new Map();
+      dayEnds=new Map();
       let index=0;
       function addRow(key) {
         rowPositions.set(key,rowKeys.length);
@@ -48,6 +49,7 @@
           recordPositions.set(key,index++);
           addRow(key);
         }
+        dayEnds.set(marker.key,entries.length);
         for (let i=0;i<tail && next<firstVacatedSlot;i++) addSlot(next++);
         dayRows.set(marker.key,entries.slice(start));
         tailStarts.set(marker.key,next);
@@ -202,6 +204,8 @@
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),
       dayUnits:key=>days.get(key),
+      dropUnit:key=>dayEnds.get(key),
+      rowUnit:key=>slots.get(key)?.units ?? units[recordPositions.get(key)],
       dayEndUnits(key) {
         const index=markers.findIndex(marker=>marker.key===key);
         return days.get(markers[index+1]?.key) ?? entries.length;

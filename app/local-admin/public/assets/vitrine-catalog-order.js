@@ -19,7 +19,7 @@
   const ownMoves=new Map();
   const pendingMoves=new Map();
   const canChangeDay=scroll.hasAttribute('data-trip-row-change-day');
-  let markerSide, pointer=null, pointerFrame=0;
+  let markerSide, pointer=null, pointerFrame=0, tripPreview=null;
 
   function orderPath() {
     const params=new URLSearchParams(scope?.url?.search ?? location.search);
@@ -76,26 +76,139 @@
   function queuePointer() {
     if (pointer?.started && !pointerFrame) pointerFrame=requestAnimationFrame(paintPointer);
   }
+  function previewGeometry(element, name, value) {
+    element.style.setProperty('--vitrine-trip-drag-'+name,value+'px');
+  }
+  function copyVisibleCells(preview, row) {
+    const cells=[];
+    for (const cell of row.cells) {
+      const rect=cell.getBoundingClientRect();
+      if (!rect.width || rect.right<=preview.left || rect.left>=preview.right) continue;
+      const style=getComputedStyle(cell);
+      const sample=document.createElement('span');
+      sample.textContent=cell.innerText.trim();
+      previewGeometry(sample,'x',rect.left-preview.left);
+      previewGeometry(sample,'width',rect.width);
+      sample.style.setProperty('--vitrine-trip-drag-fill',style.backgroundColor);
+      sample.style.setProperty('--vitrine-trip-drag-ink',style.color);
+      sample.style.setProperty('--vitrine-trip-drag-font',style.font);
+      sample.style.setProperty('--vitrine-trip-drag-align',style.textAlign);
+      sample.style.setProperty('--vitrine-trip-drag-padding',style.paddingInline);
+      sample.style.setProperty('--vitrine-trip-drag-border',style.borderRight);
+      if (cell.matches('[data-frozen-column],.vitrine-row-number')) sample.dataset.tripDragFrozen='';
+      cells.push(sample);
+    }
+    preview.copy.replaceChildren(...cells);
+    preview.leftScroll=scroll.scrollLeft;
+  }
+  function beginTripPreview(gesture) {
+    const row=findRow(gesture.source);
+    if (!row) return null;
+    const rect=row.getBoundingClientRect();
+    const unit=window.VitrineRows.tripDragUnit(row);
+    if (unit===undefined || !rect.height) return null;
+    const layer=document.createElement('div'), gap=document.createElement('div'), copy=document.createElement('div');
+    layer.className='vitrine-trip-drag-preview';
+    gap.className='vitrine-trip-drag-gap';
+    copy.className='vitrine-trip-drag-copy';
+    layer.setAttribute('aria-hidden','true');
+    layer.inert=true;
+    const left=gesture.left+scroll.clientLeft, right=left+scroll.clientWidth;
+    previewGeometry(layer,'top',gesture.top);
+    previewGeometry(layer,'left',left);
+    previewGeometry(layer,'width',right-left);
+    previewGeometry(layer,'height',gesture.bottom-gesture.top);
+    previewGeometry(layer,'size',rect.height);
+    layer.append(gap,copy);
+    const preview={layer,gap,copy,left,right,top:gesture.top,unit,size:rect.height,grab:gesture.startY-rect.top,
+      origin:row,shifts:new Map(),boundary:null,gapPosition:null,dirty:true};
+    copyVisibleCells(preview,row);
+    row.dataset.tripDragOrigin='';
+    previewGeometry(body,'size',rect.height);
+    body.dataset.tripDragging='';
+    document.body.append(layer);
+    return preview;
+  }
+  function clearTripPreview() {
+    if (!tripPreview) return;
+    const {layer,origin,shifts}=tripPreview;
+    tripPreview=null;
+    delete body.dataset.tripDragging;
+    body.style.removeProperty('--vitrine-trip-drag-size');
+    delete origin.dataset.tripDragOrigin;
+    for (const row of shifts.keys()) delete row.dataset.tripDragShift;
+    layer.remove();
+  }
+  function setTripPreview(gesture, target, hitY=gesture.y) {
+    const preview=tripPreview;
+    if (!preview) return;
+    const grid=window.VitrineRows;
+    const nextOrigin=findRow(gesture.source);
+    if (nextOrigin && preview.origin!==nextOrigin) {
+      delete preview.origin.dataset.tripDragOrigin;
+      preview.origin=nextOrigin;
+      nextOrigin.dataset.tripDragOrigin='';
+    }
+    if (nextOrigin && preview.leftScroll!==scroll.scrollLeft) copyVisibleCells(preview,nextOrigin);
+    const slot=Boolean(target?.row.hasAttribute('data-trip-day-slot'));
+    const boundary=(target && grid.tripDropUnit(target.row,target.after)) ?? preview.unit;
+    const direction=boundary>preview.unit ? 'up' : 'down';
+    const topScroll=scroll.scrollTop;
+    if (preview.dirty || boundary!==preview.boundary || slot!==preview.slot) {
+      const destination=boundary-Number(direction==='up');
+      preview.gapPosition=body.getBoundingClientRect().top-preview.top+destination*preview.size;
+      preview.topScroll=topScroll;
+      const shifts=new Map();
+      for (const row of body.rows) {
+        const unit=grid.tripDragUnit(row);
+        if (unit===undefined || unit===preview.unit) continue;
+        const between=direction==='up' ? unit>preview.unit && unit<boundary : unit>=boundary && unit<preview.unit;
+        if (slot ? unit>preview.unit : between) shifts.set(row,slot ? 'up' : direction);
+      }
+      for (const row of preview.shifts.keys()) if (!shifts.has(row)) delete row.dataset.tripDragShift;
+      for (const [row,shift] of shifts) if (preview.shifts.get(row)!==shift) row.dataset.tripDragShift=shift;
+      Object.assign(preview,{shifts,boundary,slot,dirty:false});
+    }
+    preview.displayedGap=preview.gapPosition+preview.topScroll-topScroll;
+    previewGeometry(preview.gap,'y',preview.displayedGap);
+    previewGeometry(preview.copy,'y',gesture.y-preview.top-preview.grab);
+    preview.copy.hidden=gesture.x<preview.left || gesture.x>=preview.right;
+    preview.target=target;
+    preview.hitY=hitY;
+    preview.hitScroll=topScroll;
+  }
+  function pointerTarget(gesture,x,y) {
+    const preview=tripPreview;
+    if (preview?.target && preview.target.row.parentElement===body && !preview.dirty) {
+      const topScroll=scroll.scrollTop;
+      if (preview.hitY===y && preview.hitScroll===topScroll) return preview.target;
+      const gapTop=preview.gapPosition+preview.top+preview.topScroll-topScroll;
+      if (y>=gapTop && y<gapTop+preview.size) return preview.target;
+    }
+    return targetFor(document.elementFromPoint(x,y),y,gesture.source,gesture.date);
+  }
   function paintPointer(time) {
     pointerFrame=0;
     if (!pointer?.started) return;
     const {x,y,top,bottom,left,right}=pointer;
-    if (x<left || x>=right) {clearMarker();return;}
+    tripPreview??=beginTripPreview(pointer);
+    if (x<left || x>=right) {setTripPreview(pointer,null);return;}
     const depth=y<top+32 ? Math.max(-32,y-top-32) : Math.max(0,Math.min(32,y-bottom+32));
     const elapsed=Math.min(32,time-(pointer.time??time-16));
     pointer.time=time;
     const before=scroll.scrollTop;
     if (depth) scroll.scrollTop+=depth*elapsed/22;
     const hitY=Math.max(top+1,Math.min(bottom-1,y));
-    const hit=document.elementFromPoint(x,hitY);
-    showMarker(targetFor(hit,hitY,pointer.source,pointer.date));
+    setTripPreview(pointer,pointerTarget(pointer,x,hitY),hitY);
     if (depth && scroll.scrollTop!==before) queuePointer();
   }
-  function stopPointer() {
+  function stopPointer(keepPreview=false) {
+    const gesture=pointer;
     pointer=null;
     cancelAnimationFrame(pointerFrame);
     pointerFrame=0;
-    clearMarker();
+    if (gesture && scroll.hasPointerCapture(gesture.id)) scroll.releasePointerCapture(gesture.id);
+    if (!keepPreview) clearTripPreview();
   }
   if (tripOrder) {
     body.addEventListener('pointerdown',event=>{
@@ -117,24 +230,38 @@
     });
     scroll.addEventListener('pointerup',event=>{
       if (pointer?.id!==event.pointerId) return;
-      const {source,date,started,top,bottom}=pointer;
-      const y=event.clientY;
-      const target=started && y>=top && y<bottom
-        ? targetFor(document.elementFromPoint(event.clientX,y),y,source,date) : null;
-      stopPointer();
+      const {source,date,started,top,bottom,left,right}=pointer;
+      pointer.x=event.clientX;
+      pointer.y=event.clientY;
+      const target=started && pointer.x>=left && pointer.x<right && pointer.y>=top && pointer.y<bottom
+        ? pointerTarget(pointer,pointer.x,pointer.y) : null;
+      if (target && tripPreview) {
+        setTripPreview(pointer,target);
+        previewGeometry(tripPreview.copy,'y',tripPreview.displayedGap);
+      }
+      stopPointer(Boolean(target));
       if (target) saveMove(source,{target:target.row.dataset.tripDate ? Number(target.row.dataset.rowNumber) : null,
         ...(target.row.hasAttribute('data-trip-day-slot') ? {draftSlot:Number(target.row.dataset.rowNumber)} : {}),
-        date:targetDate(target.row),after:target.after,sourceDate:date});
+        date:targetDate(target.row),after:target.after,sourceDate:date},null,tripPreview);
     });
-    scroll.addEventListener('lostpointercapture',stopPointer);
-    scroll.addEventListener('scroll',queuePointer,{passive:true});
+    const cancelPointer=event=>{if (pointer?.id===event.pointerId) stopPointer();};
+    scroll.addEventListener('pointercancel',cancelPointer);
+    scroll.addEventListener('lostpointercapture',cancelPointer);
+    scroll.addEventListener('scroll',()=>{
+      if (pointer) queuePointer();
+      else clearTripPreview();
+    },{passive:true});
+    on(window,'blur',()=>{if (pointer) stopPointer();});
+    on(window,'resize',()=>stopPointer());
     on(window,'keydown',event=>{
       if (pointer && event.key==='Escape') {
         event.preventDefault();
-        scroll.releasePointerCapture(pointer.id);
+        event.stopImmediatePropagation();
         stopPointer();
       }
-    });
+    },true);
+    scope?.cleanup(stopPointer);
+    scope?.beforeLeave(()=>stopPointer());
   }
 
   body.addEventListener('dragstart',event=>{
@@ -187,7 +314,7 @@
     if (target?.matches(activeRows)) saveMove(row.dataset.rowNumber,{target:Number(target.dataset.rowNumber),after},button);
   });
 
-  async function saveMove(moved,destination,button) {
+  async function saveMove(moved,destination,button,preview) {
     const move={source:Number(moved),...destination};
     let confirm,applied=false;
     if (tripOrder) {
@@ -204,7 +331,8 @@
       if (!result.changed) {applied=true;return;}
       const history=tripOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
-      rememberMove(moved);
+      if (preview && tripPreview===preview) preview.confirmed=true;
+      else rememberMove(moved);
       await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
         groups:result.groups,searchGroups:result.searchGroups})]);
       if (!tripOrder && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
@@ -214,6 +342,7 @@
     } catch (error) {
       window.PlanexNotifications.show({tone:'danger',message:error.message});
     } finally {
+      if (preview && tripPreview===preview) clearTripPreview();
       confirm?.(applied);
       if (move.requestId) setTimeout(()=>ownMoves.delete(move.requestId),30000);
       busy=false;
@@ -257,6 +386,19 @@
   }
   on(window,'vitrine-rows-updated',animateMoves);
   on(window,'vitrine-rows-updated',decorate);
-  if (tripOrder) on(window,'vitrine-rows-updated',queuePointer);
+  if (tripOrder) on(window,'vitrine-rows-updated',()=>{
+    if (tripPreview?.confirmed) {clearTripPreview();return;}
+    if (!pointer) return;
+    if (tripPreview) {
+      const current=findRow(pointer.source);
+      if ((current && current.dataset.tripDate!==pointer.date) ||
+          window.VitrineRows.tripDragUnit(current??tripPreview.origin)!==tripPreview.unit) {
+        stopPointer();
+        return;
+      }
+      tripPreview.dirty=true;
+    }
+    queuePointer();
+  });
   decorate();
 }, []);
