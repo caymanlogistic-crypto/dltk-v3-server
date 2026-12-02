@@ -11,6 +11,8 @@
   const key = document.querySelector('meta[name="vitrine-tab-key"]').content;
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const channelName = 'dltk-vitrine-session:' + base;
+  const handoffKey = 'dltk-vitrine-handoff:' + base;
+  const handoffTimeout = 1500;
   const framed = window.parent !== window;
   message.hidden = true;
   let phase = 'waiting';
@@ -19,6 +21,8 @@
   let sessionCheck = null;
   let sessionGeneration = 0;
   let retirementUrl = null;
+  let handoffMarked = false;
+  let acquiring = null;
 
   function closeDiscardedDialogs() {
     // Discard the old dialogs without invoking their application close handlers.
@@ -56,6 +60,27 @@
 
   function active() {
     return (phase === 'starting' || phase === 'ready') && (!framed || ownerValid());
+  }
+
+  function rememberHandoff() {
+    if (framed || handoffMarked || !release || !active()) return;
+    try {
+      window.sessionStorage.setItem(handoffKey, key + ':' + Date.now());
+      handoffMarked = true;
+    } catch { /* The lock still governs access when session storage is disabled. */ }
+  }
+
+  function comesFromHandoff() {
+    try {
+      const saved = window.sessionStorage.getItem(handoffKey);
+      if (saved) {
+        window.sessionStorage.removeItem(handoffKey);
+        const [account, time] = saved.split(':');
+        const age = Date.now() - Number(time);
+        if (account === key && age >= 0 && age < handoffTimeout) return true;
+      }
+    } catch { /* Successful sign-in can still use the same lock handoff. */ }
+    return new URL(location.href).searchParams.get('from') === 'login';
   }
 
   function checkSession() {
@@ -152,9 +177,13 @@
       if (phase !== 'ready') event.stopImmediatePropagation();
     }, true);
   }
+  window.addEventListener('pageswap', rememberHandoff);
   window.addEventListener('pagehide', () => {
-    reloadOnReturn = active() || phase === 'waiting';
+    rememberHandoff();
+    reloadOnReturn = active() || phase === 'waiting' || phase === 'blocked';
+    if (phase === 'blocked') message.hidden = true;
     phase = 'left';
+    acquiring?.abort();
     workspace.inert = true;
     if (skip) skip.hidden = true;
     window.WorkspaceLive?.stop();
@@ -184,9 +213,11 @@
     });
     window.addEventListener('pagehide', () => channel.close(), {once: true});
   } catch { /* The next focus still verifies the active session. */ }
-  try {
-    if (!window.isSecureContext || typeof navigator.locks?.request !== 'function') { unavailable(); return; }
-    navigator.locks.request('dltk-vitrine:' + key, {mode: 'exclusive', ifAvailable: true}, held => {
+
+  async function acquire() {
+    if (!window.isSecureContext || typeof navigator.locks?.request !== 'function') return unavailable();
+    const name = 'dltk-vitrine:' + key;
+    const lockGranted = held => {
       if (phase !== 'waiting') return;
       if (!held) {
         phase = 'blocked';
@@ -196,8 +227,26 @@
       const lifetime = new Promise(resolve => { release = resolve; });
       void start().catch(startupFailed);
       return lifetime;
-    }).catch(() => { if (phase !== 'left') unavailable(); });
-  } catch {
-    unavailable();
+    };
+    if (comesFromHandoff()) {
+      const controller = new AbortController();
+      acquiring = controller;
+      const timeout = window.setTimeout(() => controller.abort(), handoffTimeout);
+      try {
+        return await navigator.locks.request(name, {mode:'exclusive', signal:controller.signal}, held => {
+          window.clearTimeout(timeout);
+          acquiring = null;
+          return lockGranted(held);
+        });
+      } catch (error) {
+        if (error.name !== 'AbortError' || !controller.signal.aborted) throw error;
+      } finally {
+        window.clearTimeout(timeout);
+        acquiring = null;
+      }
+    }
+    if (phase === 'waiting') await navigator.locks.request(name, {mode:'exclusive', ifAvailable:true}, lockGranted);
   }
+
+  void acquire().catch(unavailable);
 })();

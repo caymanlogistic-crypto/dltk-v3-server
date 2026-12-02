@@ -164,7 +164,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=session-recheck')) ?>"></script>
+  <script defer blocking="render" src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=same-tab-handoff')) ?>"></script>
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>

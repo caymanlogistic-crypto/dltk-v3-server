@@ -7,18 +7,50 @@ const assets = name => fs.readFileSync(path.join(__dirname, '../app/local-admin/
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const key = 'a'.repeat(64);
 
-function lockManager() {
+function lockManager(beforeRelease = () => {}) {
   const held = new Set();
+  const pending = new Map();
   return {
     held,
     async request(name, options, callback) {
-      assert.equal(options.ifAvailable, true);
       assert.equal(options.mode, 'exclusive');
-      if (held.has(name)) return callback(null);
+      if (options.signal?.aborted) throw options.signal.reason;
+      if (held.has(name)) {
+        if (options.ifAvailable) return callback(null);
+        assert.ok(options.signal);
+        await new Promise((resolve, reject) => {
+          const waiting = pending.get(name) || [];
+          pending.set(name, waiting);
+          const ready = () => {
+            options.signal.removeEventListener('abort',cancel);
+            resolve();
+          };
+          const cancel = () => {
+            waiting.splice(waiting.indexOf(ready),1);
+            reject(options.signal.reason);
+          };
+          waiting.push(ready);
+          options.signal.addEventListener('abort',cancel,{once:true});
+        });
+        return this.request(name, options, callback);
+      }
       held.add(name);
       try { return await callback({name}); }
-      finally { held.delete(name); }
+      finally {
+        await beforeRelease(name);
+        held.delete(name);
+        pending.get(name)?.shift()?.();
+      }
     }
+  };
+}
+
+function tabStorage() {
+  const items = new Map();
+  return {
+    setItem:(name,value) => items.set(name,value),
+    getItem:name => items.get(name) ?? null,
+    removeItem:name => items.delete(name),
   };
 }
 
@@ -40,11 +72,11 @@ function events(target = {}) {
 
 function page(locks, settings = {}) {
   const shell = {hidden:true, inert:true, hasAttribute: () => Boolean(settings.embedded)};
-  const heading = {};
+  const heading = {textContent:'Подключение к Витрине'};
   const retry = events();
   const skip = {hidden:true};
   const description = {};
-  const message = {hidden:true, querySelector: name => name.includes('retry') ? retry : description};
+  const message = {hidden:false, querySelector: name => name.includes('retry') ? retry : description};
   const startup = {content:{querySelectorAll:() => [
     {dataset:{src:'/assets/editor.js'}}, {dataset:{src:'/assets/workspace-live.js'}}
   ]}};
@@ -79,14 +111,18 @@ function page(locks, settings = {}) {
     }}
   });
   let sessionListener;
+  const timers = new Map();
   const window = events({isSecureContext:!settings.insecure,
-    frameElement:settings.frame ? {closest:() => settings.realFrame ? {} : null} : null});
+    frameElement:settings.frame ? {closest:() => settings.realFrame ? {} : null} : null,
+    sessionStorage:settings.storage ?? tabStorage(),
+    setTimeout(callback) { const id = Symbol(); timers.set(id,callback); return id; },
+    clearTimeout(id) { timers.delete(id); }});
   window.parent = settings.frame || window;
   if (settings.initialLive) window.WorkspaceLive = {stop:() => state.stopped++};
   const context = {
-    window, document, navigator:{locks}, URL,
+    window, document, navigator:{locks}, URL, AbortController,
     location:{href:settings.legacy ? 'https://example.test/dltk-v3/workspace?section=catalogs'
-      : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH',
+      : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH' + (settings.login ? '&from=login' : ''),
     reload:() => state.reloads++, replace:url => { state.replacement = url.toString(); }},
     performance:{mark(name) {
       if (settings.failedStart) throw new Error('startup failed');
@@ -105,7 +141,64 @@ function page(locks, settings = {}) {
   };
   vm.runInNewContext(assets('vitrine-tab-gate.js'), context);
   return {state, window, shell, heading, retry, message, skip, panel,
+    expireWait:() => { for (const callback of timers.values()) callback(); },
     receiveSessionChange:() => sessionListener()};
+}
+
+async function checkHandoff() {
+  for (const [legacy, login, early] of [[false,false,true],[true,false,true],[true,true,true],[true,false,false]]) {
+    let release;
+    const delay = new Promise(resolve => { release = resolve; });
+    const manager = lockManager(() => delay);
+    const storage = tabStorage();
+    const source = page(manager,{legacy,storage});
+    await flush();
+    source.window.emit(early ? 'pageswap' : 'pagehide');
+    const target = page(manager,{legacy:early ? !legacy : legacy,login,storage:login ? tabStorage() : storage});
+    await flush();
+    assert.equal(target.message.hidden,true);
+    assert.equal(target.shell.hidden,true);
+    assert.equal(target.state.requests,0);
+    const duplicate = page(manager,{legacy:!legacy});
+    await flush();
+    assert.match(duplicate.heading.textContent,/другой вкладке/);
+    assert.equal(duplicate.state.requests,0);
+    if (early) source.window.emit('pagehide');
+    await flush(); // The old document's promise resolved; the manager has not released its lock.
+    assert.equal(target.message.hidden,true);
+    assert.equal(target.state.requests,0);
+    release();
+    await flush();
+    assert.equal(target.shell.inert,false);
+    assert.equal(target.state.requests,1);
+    assert.equal(target.message.hidden,true);
+    duplicate.window.emit('pagehide');
+    assert.equal(duplicate.message.hidden,true);
+    duplicate.window.emit('pageshow',{persisted:true});
+    assert.equal(duplicate.state.reloads,1);
+    assert.equal(duplicate.state.requests,0);
+    target.window.emit('pagehide');
+    await flush();
+    const retried = page(manager,{legacy:!legacy});
+    await flush();
+    assert.equal(retried.shell.inert,false);
+  }
+
+  const occupied = lockManager();
+  const owner = page(occupied);
+  await flush();
+  const signingIn = page(occupied,{login:true});
+  await flush();
+  assert.equal(signingIn.message.hidden,true);
+  signingIn.expireWait();
+  await flush();
+  assert.match(signingIn.heading.textContent,/другой вкладке/);
+  assert.equal(signingIn.state.requests,0);
+  const abandoned = page(occupied,{login:true});
+  abandoned.window.emit('pagehide');
+  owner.window.emit('pagehide');
+  await flush();
+  assert.equal(abandoned.state.requests,0);
 }
 
 function live(settings = {}) {
@@ -221,6 +314,7 @@ async function checkPendingGrid(retire, pause = false) {
 }
 
 async function check() {
+  await checkHandoff();
   const locks = lockManager();
   const primary = page(locks);
   const duplicate = page(locks);
