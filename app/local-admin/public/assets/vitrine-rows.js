@@ -367,12 +367,23 @@
   const availableHeight=()=>scroll.clientHeight-headHeight;
   const windowLength=()=>dateLayout?.length??ids.length;
   const rowOffset=index=>(dateLayout?.units(index)??index)*height;
+  const savedViewport=readPosition(positionKey);
+  let lastLiveViewport=Number.isFinite(savedViewport?.top) ? savedViewport : null;
+  let appliedViewport=null;
   function captureViewport() {
     const top=scroll.scrollTop, left=scroll.scrollLeft;
     const unit=Math.floor(top/height);
     const entry=dateLayout ? dateLayout.viewportEntry(unit) : {row:ids[unit]};
     const dayUnit=dateLayout?.dayUnits(entry?.day);
     return {top,left,row:entry?.row,day:entry?.day,offset:top-unit*height,dayOffset:dayUnit===undefined ? 0 : top-dayUnit*height};
+  }
+  function rememberLiveViewport(current) {
+    // An empty or automatically clamped result must keep the preceding position.
+    if (ids.length && (!lastLiveViewport || current.top!==appliedViewport?.top || current.left!==appliedViewport?.left)) {
+      lastLiveViewport=current;
+      appliedViewport=null;
+    }
+    return lastLiveViewport;
   }
   function viewportTop(saved) {
     const index=positions.get(String(saved.row));
@@ -390,6 +401,7 @@
     if (!plan) return;
     scroll.scrollTop=plan.top;
     if (Number.isFinite(plan.left)) scroll.scrollLeft=plan.left;
+    appliedViewport={top:scroll.scrollTop,left:scroll.scrollLeft};
   }
   function stampEnd(end) {
     stamp(bottom,(windowLength()-end)*height);
@@ -616,9 +628,10 @@
   function queue(){if(!frame&&!viewportPlan)frame=requestAnimationFrame(()=>{frame=0;if(!viewportPlan)render();});}
   let positionTimer;
   function rememberPosition() {
-    if (!positionKey || viewportPlan) return;
+    if (!positionKey) return;
     rememberView();
-    savePosition(positionKey,captureViewport());
+    const viewport=viewportPlan ? lastLiveViewport : rememberLiveViewport(captureViewport());
+    if (viewport) savePosition(positionKey,viewport);
   }
   scroll.addEventListener('scroll',()=>{
     paintInsertedTrips();
@@ -907,7 +920,9 @@
           animateDayRefills();
           continue;
         }
-        const viewport=captureViewport();
+        const hadRows=ids.length>0;
+        const physicalViewport=captureViewport();
+        const viewport=rememberLiveViewport(physicalViewport) ?? physicalViewport;
         const oldPositions=document.body.hasAttribute('data-vitrine-catalog') ? new Map(positions) : null;
         const dateMoves=dateLayout && !searchChanged && !filterChanged && structureChanged && !reordered
           ? tripDateOrigins() : null;
@@ -934,8 +949,9 @@
         appliedTripFilter=tripFilter;
         appliedColumnFilters=columnFilters;
         setCounts();
-        const top=preserveViewport && !searchChanged && !filterChanged ? viewport.top : viewportTop(viewport);
-        viewportPlan={top,dateMoves};
+        const top=hadRows && preserveViewport && !searchChanged && !filterChanged
+          ? physicalViewport.top : viewportTop(viewport);
+        viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves};
         await render();
       }while(refreshAgain);
     })().finally(()=>{
@@ -1132,9 +1148,8 @@
     edge(cell,end,full){const columns=visibleColumns();return go(cell,full?(end?dataRowCount()+drafts.length-1:0):rowIndex(cell),end?columns.length-1:0);},
     get total(){return ids.length;}
   });
-  const saved=readPosition(positionKey);
-  if (saved && Number.isFinite(saved.top)) {
-    viewportPlan={top:viewportTop(saved),left:saved.left};
+  if (lastLiveViewport) {
+    viewportPlan={top:viewportTop(lastLiveViewport),left:lastLiveViewport.left};
   } else if (activeTrips) {
     const today=dateLayout?.dayUnits(manifestToday);
     if (today!==undefined) viewportPlan={top:today*height};
