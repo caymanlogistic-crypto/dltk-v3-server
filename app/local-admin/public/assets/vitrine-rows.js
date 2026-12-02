@@ -1,8 +1,19 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
+  const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
+  const setInterval = scope?.repeat ?? window.setInterval.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
+  let preparingView=Boolean(scope?.url), viewError, prepared, failed;
+  const initialView = preparingView ? new Promise((resolve,reject) => {
+    prepared=resolve;
+    failed=reject;
+  }) : Promise.resolve();
   const table=document.querySelector('.vitrine-table'),body=document.getElementById('vitrine-rows'),scroll=document.querySelector('.vitrine-table-scroll');
   if(!table||!body||!scroll)return;
-  const pageParams=new URLSearchParams(location.search);
+  const pageParams=new URLSearchParams(scope?.url?.search ?? location.search);
   const tripGrid=document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const archive=pageParams.get('archive')==='1';
   const activeTrips=tripGrid && !archive;
@@ -21,7 +32,7 @@
   }
   const lastView=readPosition(lastViewKey);
   const defaultOpening=activeTrips && [...pageParams.keys()].every(key=>['table','from','viewport'].includes(key));
-  if (defaultOpening && typeof lastView==='string' && lastView!==tripView) {
+  if (!preparingView && defaultOpening && typeof lastView==='string' && lastView!==tripView) {
     const link=[...document.querySelectorAll('[data-trip-view-link]')].find(item=>item.dataset.tripViewLink===lastView);
     if (link) {
       const target=new URL(link.href,location.href);
@@ -32,9 +43,9 @@
       }
     }
   }
-  function rememberView() { savePosition(lastViewKey,tripView); }
+  function rememberView() { if (!preparingView) savePosition(lastViewKey,tripView); }
   rememberView();
-  window.addEventListener('pageshow',event=>{if(event.persisted)rememberView();});
+  on(window,'pageshow',event=>{if(event.persisted)rememberView();});
   let ids=[];try{ids=JSON.parse(document.getElementById('vitrine-row-manifest').content);}catch{}
   const drafts=Array.from(document.querySelectorAll('[data-draft-slot]'));
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
@@ -48,7 +59,7 @@
       if (manifestToday && today!==manifestToday) refreshManifest({keepViewport:true}).catch(report);
     };
     setInterval(checkTripDay,60000);
-    document.addEventListener('visibilitychange',()=>{
+    on(document,'visibilitychange',()=>{
       if (!document.hidden) checkTripDay();
     });
   }
@@ -121,7 +132,15 @@
   for(const spacer of [top,bottom]){spacer.dataset.virtualSpacer='';spacer.setAttribute('aria-hidden','true');const cell=document.createElement('td');cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;spacer.append(cell);}
   setCounts();
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
-  function report(error){window.PlanexNotifications.show({tone:'danger',message:error.message||'Не удалось загрузить строки. Повторите прокрутку.'});}
+  function report(error){
+    if (scope?.inactive || error.name==='AbortError') return;
+    if (preparingView) {
+      viewError=error;
+      failed(error);
+      return;
+    }
+    window.PlanexNotifications.show({tone:'danger',message:error.message||'Не удалось загрузить строки. Повторите прокрутку.'});
+  }
   function prune(){
     // A zoomed-out viewport can need more pages than the usual cache limit.
     const limit=Math.max(cachedPages,windowEndPage-windowStartPage+2);
@@ -533,14 +552,14 @@
     if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored');
   });
   async function render(){
-    if(window.VitrineGrid?.editing())return;
+    if(scope?.inactive || window.VitrineGrid?.editing())return;
     const plan=viewportPlan;
     const reloadGeneration=loadedReloadGeneration;
     if(!windowLength()){
       if (removedRows.size) {
         const ticket=generation;
         await animateRemovedRows();
-        if (generation!==ticket || window.VitrineGrid?.editing()) return;
+        if (scope?.inactive || generation!==ticket || window.VitrineGrid?.editing()) return;
       }
       clearRemovedRows();
       viewportPlan=null;body.replaceChildren(top,bottom);stamp(top,0);stamp(bottom,0);first=last=0;windowStartPage=0;windowEndPage=-1;prune();table.removeAttribute('aria-busy');
@@ -548,6 +567,7 @@
       mountedReloadGeneration=reloadGeneration;
       flashRestoredCells();
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
+      prepared?.();
       return;
     }
     const displayTop=plan?.top??scroll.scrollTop;
@@ -567,10 +587,10 @@
     const statusVersion=statusCatalogVersion;
     try{
       const needed=[];for(let p=windowStartPage;p<=windowEndPage;p++)needed.push(page(p));
-      await Promise.all(needed);if(ticket!==generation||window.VitrineGrid?.editing())return;
+      await Promise.all(needed);if(scope?.inactive || ticket!==generation||window.VitrineGrid?.editing())return;
       if (removedRows.size) {
         await animateRemovedRows();
-        if (ticket!==generation || window.VitrineGrid?.editing()) return;
+        if (scope?.inactive || ticket!==generation || window.VitrineGrid?.editing()) return;
         clearRemovedRows();
       }
       if(statusVersion!==statusCatalogVersion)return render();
@@ -610,6 +630,7 @@
       mountedReloadGeneration=reloadGeneration;
       flashRestoredCells();
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
+      prepared?.();
       paintInsertedTrips();
       animateDayRefills();
       animateTripDateMoves(plan?.dateMoves);
@@ -629,7 +650,7 @@
   function queue(){if(!frame&&!viewportPlan)frame=requestAnimationFrame(()=>{frame=0;if(!viewportPlan)render();});}
   let positionTimer;
   function rememberPosition() {
-    if (!positionKey) return;
+    if (!positionKey || preparingView) return;
     rememberView();
     const viewport=viewportPlan ? lastLiveViewport : rememberLiveViewport(captureViewport());
     if (viewport) savePosition(positionKey,viewport);
@@ -643,7 +664,8 @@
       positionTimer=setTimeout(rememberPosition,150);
     }
   },{passive:true});
-  window.addEventListener('pagehide',()=>{
+  scope?.beforeLeave(rememberPosition);
+  on(window,'pagehide',()=>{
     clearTimeout(positionTimer);
     rememberPosition();
   });
@@ -652,11 +674,12 @@
     first=-1;
     queue();
   };
-  const gridResize=new ResizeObserver(resize);
+  const gridResize=new ResizeObserver(() => { if (!scope?.inactive) resize(); });
+  scope?.observe(gridResize);
   gridResize.observe(scroll);
   gridResize.observe(table.tHead);
-  window.addEventListener('vitrine-editor-closed',queue);
-  window.addEventListener('vitrine-statuses-updated',()=>{
+  on(window,'vitrine-editor-closed',queue);
+  on(window,'vitrine-statuses-updated',()=>{
     loaded.clear();
     if(!tripDateMeta)return;
     // The editor updates mounted cells. Discard detached rows and prefetches with old statuses.
@@ -664,8 +687,8 @@
     pending.clear();
     statusCatalogVersion++;
   });
-  window.addEventListener('vitrine-cell-selected',()=>{navigation=null;});
-  window.addEventListener('vitrine-columns-updated',()=>{for(const spacer of [top,bottom])spacer.firstElementChild.colSpan=visibleColumns().length+1;first=-1;queue();});
+  on(window,'vitrine-cell-selected',()=>{navigation=null;});
+  on(window,'vitrine-columns-updated',()=>{for(const spacer of [top,bottom])spacer.firstElementChild.colSpan=visibleColumns().length+1;first=-1;queue();});
   const rangeRows=()=>[...(dateLayout?.rowKeys??ids.map(String)),...drafts.map(row=>row.dataset.rowNumber)];
   function cachedRangeRows(keys){
     return keys.map(key=>Number(key)>0 ? cache.get(Number(key))
@@ -826,7 +849,7 @@
       }
     }
   }
-  window.addEventListener('vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
+  on(window,'vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
   let refreshTask=null,refreshAgain=false,manifestDeferred=false,keepAbsoluteTop=false,manifestWriteEpoch=0;
   let filterRefresh=0;
   function refreshActiveColumnFilters() {
@@ -945,7 +968,7 @@
           appliedSearch=query;
           const url=new URL(location.href);
           if(query)url.searchParams.set('q',query);else url.searchParams.delete('q');
-          history.replaceState(history.state,'',url);
+          if (!preparingView) history.replaceState(history.state,'',url);
         }
         appliedTripFilter=tripFilter;
         appliedColumnFilters=columnFilters;
@@ -973,7 +996,7 @@
       refreshManifest({keepViewport:true}).catch(report);
     });
   }
-  window.addEventListener('vitrine-editor-closed',()=>{if(manifestDeferred){manifestDeferred=false;refreshManifest().catch(report);}});
+  on(window,'vitrine-editor-closed',()=>{if(manifestDeferred){manifestDeferred=false;refreshManifest().catch(report);}});
   const fleetDocumentRequests=new WeakMap();
   function fleetDocumentCell(rowNumber) {
     return cache.get(Number(rowNumber))?.querySelector('td[data-fleet-documents-visible]');
@@ -1147,6 +1170,14 @@
     resolveCell:cell=>cache.get(Number(cell.dataset.row))?.querySelector('td[data-column="'+cell.dataset.column+'"]')||cell,
     move(cell,dr,dc,wrap){const columns=visibleColumns();let r=(navigation?.r??rowIndex(cell))+dr,c=(navigation?.c??columns.indexOf(cell.dataset.column))+dc;if(wrap&&c<0){r--;c=columns.length-1;}if(wrap&&c>=columns.length){r++;c=0;}return go(cell,r,c);},
     edge(cell,end,full){const columns=visibleColumns();return go(cell,full?(end?dataRowCount()+drafts.length-1:0):rowIndex(cell),end?columns.length-1:0);},
+    async ready() {
+      await initialView;
+      if (viewError) throw viewError;
+    },
+    finishViewMount() {
+      preparingView=false;
+      rememberPosition();
+    },
     get total(){return ids.length;}
   });
   if (lastLiveViewport) {
@@ -1155,11 +1186,11 @@
     const today=dateLayout?.dayUnits(manifestToday);
     if (today!==undefined) viewportPlan={top:today*height};
   }
-  if (table.hasAttribute('data-vitrine-login-arrival')) {
+  if (!preparingView && table.hasAttribute('data-vitrine-login-arrival')) {
     const url=new URL(location.href);
     url.searchParams.delete('from');
     url.searchParams.delete('viewport');
     history.replaceState(history.state,'',url);
   }
   render();
-})();
+}, ['VitrineRows']);
