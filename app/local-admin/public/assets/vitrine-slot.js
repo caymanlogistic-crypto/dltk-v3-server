@@ -242,6 +242,7 @@
     money:{...mask(15000,'25 000',formatInteger,readInteger),
       valid:value=>Number(value)>=1000 && Number(value)<=9999999,
       invalidMessage:'Введите сумму от 1 000 до 9 999 999.'},
+    decimalMoney:{bind:bindDecimalMoney},
     percent:{read:readPercent,format:value=>value,bind:bindPercent,
       valid:value=>Number(value.replace(',','.'))>=0 && Number(value.replace(',','.'))<=100,
       invalidMessage:'Введите процент от 0 до 100, до двух знаков после запятой.'}

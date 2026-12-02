@@ -81,6 +81,11 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
         if (is_array($order)) {
             $order=array_values(array_diff($order,$before));
             $position=array_search($anchor,$order,true);
+            if ($position===false && ($grid['tripView']??null)==='counterparty-settlements') {
+                // A saved order may predate the invoice columns as well as the new totals.
+                $order=[...$order,...array_diff($letters,$before,$order)];
+                $position=array_search($anchor,$order,true);
+            }
             if ($position===false) $order=[...$order,...$before,$anchor];
             else array_splice($order,$position,0,$before);
         }
@@ -270,7 +275,10 @@ function workspace_preferences(array $grid, ?array $body = null): array {
     if ($patch !== null && !is_array($patch)) throw new ApiError('invalid_preferences', 'Некорректные изменения настроек.');
     $columns = array_column($grid['columns'], 'letter');
     $orderVersion=$grid['columnOrderVersion']??null;
-    $staleOrder=$orderVersion!==null && ($body['columnOrderVersion']??null)!==$orderVersion;
+    $legacySettlementColumns=($grid['tripView']??null)==='counterparty-settlements'
+        ? workspace_trip_settlement_columns_unavailable_to_tab() : [];
+    $staleOrder=$orderVersion!==null && ($body['columnOrderVersion']??null)!==$orderVersion
+        && !($orderVersion===1 && $legacySettlementColumns);
     $visibilityVersion=$grid['columnVisibilityVersion']??null;
     workspace_begin();
     try {
@@ -301,9 +309,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             $subtotals=array_filter($grid['columns'],static fn(array $column): bool=>!empty($column['tripServiceSubtotal']));
             $optional=array_unique([...$optional,...array_column($subtotals,'letter')]);
         }
-        if (($grid['tripView']??null)==='counterparty-settlements') {
-            $optional=array_unique([...$optional,...array_intersect($columns,workspace_trip_invoice_columns_unavailable_to_tab())]);
-        }
+        $optional=array_unique([...$optional,...array_intersect($columns,$legacySettlementColumns)]);
         if ($optional) {
             // Pages with an old column list can only change that list.
             foreach (['order'=>$columns,'pinned'=>[]] as $key=>$baseline) {

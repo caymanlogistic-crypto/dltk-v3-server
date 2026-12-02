@@ -110,6 +110,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $storageCatalog=workspace_trip_storage_catalog($t,$columns,$links);
     $storageEnabled=workspace_trip_storage_enabled($t);
     $servicesEnabled=workspace_trip_services_enabled($t);
+    $terminalTotalColumns=$isAvtovyvoz
+        ? array_intersect_key(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS,array_fill_keys(array_column($columns,'letter'),true)) : [];
+    $terminalTotalsRequested=$terminalTotalColumns && ($_GET['tripView']??null)==='counterparty-settlements';
     $servicesAccess=$servicesEnabled ? workspace_trip_services_access($t,$archive) : [];
     $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
     $serviceExtras=in_array(true,array_column($columns,'tripServiceSubtotal'),true);
@@ -135,6 +138,21 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         $derivedByColumn['Z']=['source'=>'Доход минус расход','empty'=>'Укажите доход и расход','field'=>'X Y'];
     }
     $derivedByColumn+=$calculated;
+    $terminalTotalsDerived=[];
+    if ($terminalTotalsRequested) {
+        $terminalTotalInputs=trim('B BL '.($calculated['BL']['field']??''));
+        $terminalTotalEmptyLabels=[
+            'DC'=>'Появится после расчёта суммы клиенту в «Итоге ТО».',
+            'DD'=>'Появится после расчёта оплаты терминалу в «Итоге ТО».',
+            'DE'=>'Появится после расчёта дохода и расхода ТО.',
+        ];
+        foreach (array_keys($terminalTotalColumns) as $letter) {
+            $terminalTotalsDerived[$letter]=['source'=>'Расчёт рейса','empty'=>$terminalTotalEmptyLabels[$letter],
+                'field'=>$terminalTotalInputs];
+        }
+        $derivedByColumn+=$terminalTotalsDerived;
+        $numericInputs+=array_fill_keys(array_keys($terminalTotalColumns),'money');
+    }
     $documentsColumn=$links['P']['documentsTarget']??null;
     $canViewDocuments=$documentsColumn!==null && workspace_fleet_trip_documents_can_view($t['id']);
     $canEditTransport=!$archive && workspace_trip_transport_can_edit($t,$links);
@@ -385,6 +403,15 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
         $statusId=$edits[(int)$r['id']]['A']['status_id']??null;$status=$byId[$statusId]??($byName[vitrine_status_key($values['A']??'')]??null);
         if($status)$values['A']=$status['name'];$choices['A']=array_column($catalog['statuses'],'name');
+        $clientTotal=$clientCatalog!==null && ($values['BL']??'')!==''
+            ? workspace_trip_services_client_amount($values,$storage['clientBreakdown']??null,$storageOverrides) : null;
+        if ($terminalTotalsRequested) {
+            $income=isset($terminalTotalColumns['DC']) ? $clientTotal : null;
+            $expense=isset($terminalTotalColumns['DD']) && !empty($calculated['BL']['field']) ? ($values['BL']??null) : null;
+            $values=array_replace($values,array_intersect_key(
+                workspace_trip_terminal_total_values($income,$expense),$terminalTotalColumns
+            ));
+        }
         $catalogFills=[];
         foreach ($colorLinks as $column=>$link) {
             $entryId=$refs[(int)$r['id']][$column]['id']??($entriesByName[$column][vitrine_catalog_key($values[$column]??'')]??0);
@@ -399,10 +426,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         if ($tripFormulas) $rows[array_key_last($rows)]['tripFormulas']=$tripFormulas;
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
         if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
-        if ($clientCatalog!==null && ($values['BL']??'')!=='') {
-            $rows[array_key_last($rows)]['tripServicesClientTotal']=workspace_trip_services_client_amount(
-                $values,$storage['clientBreakdown']??null,$storageOverrides);
-        }
+        if ($clientTotal!==null) $rows[array_key_last($rows)]['tripServicesClientTotal']=$clientTotal;
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;
         $derivedLabels=[];
@@ -412,6 +436,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
                     ? ($storage['label']??$column['empty'])
                     : (($values[$field]??'')==='' ? $column['empty'] : 'Сумма рассчитывается автоматически.');
             }
+        }
+        foreach ($terminalTotalsDerived as $field=>$column) {
+            $derivedLabels[$field]=($values[$field]??'')==='' ? $column['empty'] : 'Сумма рассчитывается автоматически.';
         }
         if ($servicesEnabled) {
             foreach ([...WORKSPACE_TRIP_SERVICE_FIELDS,...array_column($operations,'letter')] as $field) {
