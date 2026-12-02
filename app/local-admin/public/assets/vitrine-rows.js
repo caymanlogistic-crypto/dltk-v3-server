@@ -34,6 +34,7 @@
   const tripFilterKey=params=>JSON.stringify(['tripStatus','tripClient'].map(key=>params.get(key) || ''));
   const noTripFilter=tripFilterKey(new URLSearchParams());
   let appliedTripFilter=tripFilterKey(new URLSearchParams(location.search));
+  let appliedColumnFilters=document.getElementById('vitrine-column-filters')?.content ?? '{}';
   const draftIndex=cell=>drafts.indexOf(cell.closest?.('[data-draft-slot]'));
   const dataRowCount=()=>dateLayout?.rowKeys.length ?? ids.length;
   const rowIndex=cell=>dateLayout?.rowIndex(cell.dataset.row) ?? positions.get(cell.dataset.row) ?? dataRowCount()+draftIndex(cell);
@@ -44,9 +45,10 @@
     }
     table.setAttribute('aria-rowcount',String(dataRowCount()+drafts.length+1));
     drafts.forEach((row,index)=>row.setAttribute('aria-rowindex',String(dataRowCount()+index+2)));
-    if (empty && search) {
-      empty.hidden = ids.length>0 || (drafts.length>0 && !appliedSearch);
-      empty.textContent = appliedSearch ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.';
+    if (empty) {
+      const filtered=appliedSearch || appliedColumnFilters!=='{}';
+      empty.hidden = ids.length>0 || (drafts.length>0 && !filtered);
+      empty.textContent = filtered ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.';
     }
   }
   const positions=new Map(ids.map((id,index)=>[String(id),index]));
@@ -54,7 +56,7 @@
   const pageSize=Number(table.dataset.rowPageSize)||100,cache=new Map(),loaded=new Map(),pending=new Map();
   const compactWindow=table.hasAttribute('data-row-page-size');
   const openAtLastRow=table.hasAttribute('data-open-at-last-row');
-  const openUnfiltered=openAtLastRow && !appliedSearch && appliedTripFilter===noTripFilter;
+  const openUnfiltered=openAtLastRow && !appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}';
   const centerOnLogin=openUnfiltered && table.hasAttribute('data-center-on-login');
   const bufferBefore=compactWindow ? 6 : 20;
   const bufferAfter=compactWindow ? 12 : 20;
@@ -435,7 +437,9 @@
     first=-1;
     queue();
   };
-  new ResizeObserver(resize).observe(scroll);
+  const gridResize=new ResizeObserver(resize);
+  gridResize.observe(scroll);
+  gridResize.observe(table.tHead);
   window.addEventListener('vitrine-editor-closed',queue);
   window.addEventListener('vitrine-statuses-updated',()=>{
     loaded.clear();
@@ -599,6 +603,12 @@
   }
   window.addEventListener('vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
   let refreshTask=null,refreshAgain=false,manifestDeferred=false,createdFocus=null,keepAbsoluteTop=false,manifestWriteEpoch=0;
+  let filterRefresh=0;
+  function refreshActiveColumnFilters() {
+    if (appliedColumnFilters==='{}') return;
+    clearTimeout(filterRefresh);
+    filterRefresh=setTimeout(()=>refreshManifest({keepViewport:true,filtersChanged:true}).catch(report),120);
+  }
   const localRowWrites=new Map();
   function trackRowWrite(requestId,result) {
     localRowWrites.set(requestId,result);
@@ -620,9 +630,9 @@
       ?? dateLayout?.keyAt(positions.get(String(focus.row)));
     createdFocus={...focus,offset:screenTop-headBottom,originalDate,screenTop,startScroll:scroll.scrollTop};
   }
-  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[]}={}){
+  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],filtersChanged=false}={}){
     keepAbsoluteTop ||= keepViewport;
-    if (filledDrafts.length) manifestWriteEpoch++;
+    if (filledDrafts.length || filtersChanged) manifestWriteEpoch++;
     for (const key of filledDrafts) {
       const slot=dateLayout?.draft(String(key));
       if (!slot?.key) continue;
@@ -654,7 +664,9 @@
         manifestToday=result.tripDateToday;
         const searchChanged=query!==appliedSearch;
         const tripFilter=tripFilterKey(new URL(urlRequested,location.href).searchParams);
-        const filterChanged=tripFilter!==appliedTripFilter;
+        const columnFilters=JSON.stringify(result.columnFilters??{});
+        const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters;
+        window.VitrineColumnFilters?.sync(result.columnFilters??{});
         const candidate=createdFocus && next.includes(createdFocus.row) ? createdFocus : null;
         if(candidate)createdFocus=null;
         const preserveViewport=keepAbsoluteTop;
@@ -692,10 +704,11 @@
           history.replaceState(history.state,'',url);
         }
         appliedTripFilter=tripFilter;
+        appliedColumnFilters=columnFilters;
         setCounts();
         const resetScroll=searchChanged || filterChanged;
         if (resetScroll) startPadding=endPadding=0;
-        const returnToEnd=openAtLastRow && resetScroll && !query && ids.length>0
+        const returnToEnd=openAtLastRow && resetScroll && !query && columnFilters==='{}' && ids.length>0
           && (searchChanged || tripFilter===noTripFilter);
         const anchorPosition=positions.get(String(anchor));
         const anchorMoved=anchorDate && anchorPosition!==undefined && dateLayout.keyAt(anchorPosition)!==anchorDate;
@@ -835,6 +848,7 @@
 
   window.VitrineRows=Object.freeze({
     refreshManifest,
+    refreshActiveColumnFilters,
     trackRowWrite,
     refreshAfterRowChange,
     animateRowRemoval,

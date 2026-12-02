@@ -359,6 +359,7 @@
     if (typeof result.fleetDocumentValue==='string') {
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
+    if (!result.createdRow && !result.fieldColorOnly && cell.dataset.column!=='F') window.VitrineRows?.refreshActiveColumnFilters();
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
   async function showCreatedTrip(cell,row) {

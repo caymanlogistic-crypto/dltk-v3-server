@@ -7,6 +7,8 @@ require dirname(__DIR__).'/app/local-admin/src/bootstrap.php';
 require dirname(__DIR__).'/app/local-admin/src/WorkspaceTripFormula.php';
 require dirname(__DIR__).'/app/local-admin/src/WorkspaceCatalogs.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceTripDates.php';
+require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceVitrine.php';
+require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceColumnFilters.php';
 $checks = 0;
 function verify(bool $condition, string $name): void {
     global $checks;
@@ -173,4 +175,32 @@ foreach ([
     preg_match_all('/<td data-edit-cell data-formula-input[^>]*data-column="([^"]+)"/',$html,$matches);
     verify($matches[1]===['J','X'],'A new trip exposes formula input for gross weight and income only');
 })();
-echo 'PASS '.$checks." clipboard format and arithmetic checks\n";
+$snapshot=[
+    1=>['text'=>'\"22\": {escaped}', 'nested'=>[22=>['formattedValue'=>'wrong']]],
+    22=>['formattedValue'=>'чек №2 {вложение}', 'nested'=>[['example'=>'}']]],
+    26=>['formattedValue'=>''],
+];
+$blob=gzcompress(json_encode($snapshot,JSON_THROW_ON_ERROR));
+verify(vitrine_filter_cell_metadata($blob,[22=>true,26=>true])===array_intersect_key(blob_json($blob),[22=>true,26=>true]),
+    'Column filter projection preserves selected cells with nested braces and numeric keys');
+verify(vitrine_filter_cell_metadata($blob,[27=>true])===[],'An absent projected column stays empty');
+$demoGrid=['slug'=>'table-demo'];
+verify(workspace_column_filter_matches($demoGrid,['A'=>"  Ёлка\u{00A0}№ 2 ",'B'=>false],
+    ['A'=>['mode'=>'contains','value'=>'елка №'],'B'=>['mode'=>'equals','value'=>'FALSE']]),
+    'Column filters combine normalized text and exact displayed values');
+verify(!workspace_column_filter_matches($demoGrid,['A'=>'40','B'=>'filled'],
+    ['A'=>['mode'=>'equals','value'=>'40'],'B'=>['mode'=>'equals','value'=>'']]),'Exact empty filters distinguish filled cells');
+$alternatives=[
+    'A'=>[['mode'=>'equals','value'=>'Казань'],['mode'=>'contains','value'=>'тул'],['mode'=>'equals','value'=>'']],
+    'B'=>['mode'=>'equals','value'=>'40'],
+];
+verify(workspace_column_filter_matches($demoGrid,['A'=>'Казань','B'=>'40'],$alternatives),
+    'The first exact condition can satisfy a column filter');
+verify(workspace_column_filter_matches($demoGrid,['A'=>'Тула','B'=>'40'],$alternatives),
+    'A text alternative matches while another column uses the legacy single condition');
+verify(workspace_column_filter_matches($demoGrid,['B'=>'40'],$alternatives),
+    'An empty value can be one of several alternatives');
+verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$alternatives)
+    && !workspace_column_filter_matches($demoGrid,['A'=>'Казань','B'=>'20'],$alternatives),
+    'Every filtered column must have a matching condition');
+echo 'PASS '.$checks." clipboard format, arithmetic and column filter checks\n";

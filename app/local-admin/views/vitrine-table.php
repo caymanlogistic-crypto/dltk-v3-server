@@ -2,6 +2,23 @@
 declare(strict_types=1);
 $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 16"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>';
 ?>
+    <?php if ($filterColumns): ?>
+    <template id="vitrine-column-filter-form">
+      <form class="vitrine-editor" role="dialog" id="vitrine-column-filter-editor" aria-labelledby="vitrine-column-filter-title">
+        <h2 class="vitrine-editor-title" id="vitrine-column-filter-title"></h2>
+        <div>
+          <div class="filter-chips cs-options" data-column-filter-conditions role="group" aria-label="Условия фильтра" hidden></div>
+          <div data-column-filter-select></div>
+          <p class="vitrine-editor-help" role="status" data-column-filter-loading hidden>Загрузка значений…</p>
+          <div class="vitrine-editor-actions">
+            <button type="submit" class="btn btn-primary">Сохранить</button>
+            <button type="button" class="btn btn-secondary" data-column-filter-cancel>Отмена</button>
+            <button type="button" class="btn btn-secondary vitrine-editor-reset" data-column-filter-clear>Сбросить</button>
+          </div>
+        </div>
+      </form>
+    </template>
+    <?php endif; ?>
     <div class="vitrine-grid-region" data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
       <div class="table-scroll vitrine-table-scroll"<?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
@@ -26,7 +43,10 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5m-7-5v-1a2 2 0 0 1 1.1-1.8l1.8-.9A2 2 0 0 0 9 11.5V6H8a2 2 0 0 1 0-4h8a2 2 0 0 1 0 4h-1v5.5a2 2 0 0 0 1.1 1.8l1.8.9A2 2 0 0 1 19 16v1z"/></svg>
                   </button>
                   </div>
-                <span class="vitrine-column-label"><?= $escape($column['label']) ?></span>
+                <span class="vitrine-column-label"<?php if (array_key_exists($column['letter'],$filterColumns)): ?> data-column-filter-trigger role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-pressed="<?= isset($columnFilters[$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Фильтр столбца '.$column['letter'].' '.$column['label']) ?>"<?php endif; ?>><?= $escape($column['label']!=='' ? $column['label'] : "\u{00A0}") ?></span>
+                <?php if (array_key_exists($column['letter'],$filterColumns)): ?>
+                  <div class="vitrine-editor-field-group cs-options" data-column-filter-chips role="group" aria-label="<?= $escape('Условия фильтра столбца '.$column['letter'].' '.$column['label']) ?>" hidden></div>
+                <?php endif; ?>
               </th>
             <?php endforeach; ?>
           </tr></thead>
@@ -40,7 +60,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           <button type="button" class="vitrine-cell-icon" draggable="true" data-quick-row-drag aria-keyshortcuts="ArrowUp ArrowDown"><?= $dragGrip ?></button>
         </template>
         <?php endif; ?>
-        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= count($rows) || $tripDraft || ($showDraftRows && $catalogGrid['search'] === '') ? 'hidden' : '' ?> role="status"><?= ($catalogGrid ? $catalogGrid['search'] !== '' : count($rows) > 0) ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
+        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= count($rows) || (!$columnFilters && ($tripDraft || ($showDraftRows && $catalogGrid['search'] === ''))) ? 'hidden' : '' ?> role="status"><?= ($columnFilters || ($catalogGrid ? $catalogGrid['search'] !== '' : count($rows) > 0)) ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
       </div>
     </section>
     </div>

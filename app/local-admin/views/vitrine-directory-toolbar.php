@@ -41,6 +41,7 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
     <?php endif; ?>
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
+    <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
     <?php if (!$embeddedCatalog) require __DIR__.'/vitrine-export-button.php'; ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import

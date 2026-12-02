@@ -74,7 +74,7 @@ function workspace_directory_client_filter(int $catalogId): ?array {
     return $client;
 }
 
-function workspace_client_grid_data(?array $requestedRows = null): array {
+function workspace_client_grid_data(?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
     $table = workspace_client_grid_model();
     $catalogId = $table['catalogId'];
     $canEdit = workspace_can('catalog', (string)$catalogId, 'edit');
@@ -84,7 +84,7 @@ function workspace_client_grid_data(?array $requestedRows = null): array {
     $unloadCatalog=$table['unloadCatalogId'];
     $canViewUnload=$unloadCatalog!==null;
     $pointCounts=$canViewUnload ? workspace_client_unload_counts($unloadCatalog) : [];
-    $search = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 160) : '';
+    $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 160) : '';
     $managers = workspace_client_manager_values($catalogId);
     $requisites = workspace_client_requisites($catalogId);
     $emptyRequisites = array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
@@ -107,7 +107,7 @@ function workspace_client_grid_data(?array $requestedRows = null): array {
         $values = ['A'=>$name, 'B'=>$manager] + $clientRequisites;
         if ($search !== '' && mb_stripos(implode(' ', $values), $search) === false) continue;
         $rowIds[] = $entryId;
-        if ($requested === null ? count($rows) >= 100 : !isset($requested[$entryId])) continue;
+        if (!$complete && ($requested === null ? count($rows) >= 100 : !isset($requested[$entryId]))) continue;
         if ($canViewUnload) $values['C']=workspace_client_unload_count_label($pointCounts[$entryId]??0);
         $kinds = ['A'=>'text','B'=>$table['hasManagerCard']?'client-managers':'text'];
         $version = ['revision'=>(int)$entry['revision']];
