@@ -770,7 +770,7 @@
       window.PlanexNotifications.show({tone:'danger',message:error.message});
     }
   }
-  document.querySelectorAll('[data-display-open]').forEach(trigger=>trigger.addEventListener('click',event=>{
+  document.querySelectorAll('[data-display-open]').forEach(trigger=>on(trigger,'click',event=>{
     event.preventDefault();
     openDisplay(trigger);
   }));

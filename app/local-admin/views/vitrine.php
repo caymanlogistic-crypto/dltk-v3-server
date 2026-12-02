@@ -117,6 +117,9 @@ if ($tripViewFragment) ob_start();
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
+  <?php if ($isAvtovyvoz): ?>
+  <meta id="workspace-view-session" content="<?= hash('sha256','vitrine-view:'.csrf_token()) ?>">
+  <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js')) ?>"></script>
   <meta id="vitrine-status-data" name="vitrine-status-data" content="<?= $escape(json_encode(['statuses'=>$data['statuses'] ?? [], 'palette'=>$data['palette'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>">
   <meta id="vitrine-order-statuses" content="<?= $escape(wjson(workspace_active_client_order_statuses())) ?>">
@@ -431,6 +434,7 @@ if ($tripViewFragment) ob_start();
   </main>
   <?php if ($tripViewFragment) {
       json_response(['version'=>1,'view'=>$tripView,'cursor'=>$eventCursor,
+          'userId'=>(int)$currentUser['id'],'session'=>hash('sha256','vitrine-view:'.csrf_token()),
           'head'=>$tripViewHead,'workspace'=>ob_get_clean()]);
   } ?>
 </div>

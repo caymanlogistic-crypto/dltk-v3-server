@@ -25,12 +25,23 @@ async function waitFor(test) {
   assert.fail('Navigation did not settle');
 }
 
-function fixture() {
+function fixture(initial = address('')) {
   const calls = new Map(), pendingWindows = new Map(), pendingFragments = new Map(), notices = [], focus = [];
   const pathName = selector => selector.startsWith('[data-trip-view-link]');
   const documentEvents = new Map(), windowEvents = new Map(), meta = [];
-  let activeMain, focused, pointer = 0;
-  let entries = [{url:address(''),state:null}];
+  const documentLoads = [], tasks = new Map(), requests = [], bindings = new Map();
+  const initialSession='fixture-session';
+  let identity={userId:1,session:initialSession};
+  let activeMain, focused, pointer = 0, sequence = 0;
+  let entries = [{url:initial,state:null}];
+  function schedule(callback) { tasks.set(++sequence,callback);return sequence; }
+  function clear(id) {tasks.delete(id);}
+  function tick() {
+    for (const [id,callback] of [...tasks]) {
+      clear(id);
+      callback(123);
+    }
+  }
 
   function listen(events,type,fn) {
     const list=events.get(type) ?? [];
@@ -41,6 +52,8 @@ function fixture() {
   const location = {
     origin, pathname:'/vitrine',
     get href() {return entries[pointer].url;},
+    assign(url) {documentLoads.push(String(url));},
+    reload() {documentLoads.push(location.href);},
   };
   function link(view, selected = false) {
     return {
@@ -57,11 +70,11 @@ function fixture() {
       querySelector:selector => pathName(selector) ? link(view,true) : selector==='.vitrine-table' ? {} : null,
     };
   }
-  activeMain=page('');
+  activeMain=page(new URL(initial).searchParams.get('tripView')?.replace(/^main$/,'') ?? '');
   const nav = {setAttribute(){},removeAttribute(){}};
   const document = {
-    activeElement:null, documentElement:{dataset:{}},
-    getElementById:() => activeMain,
+    activeElement:null, documentElement:{dataset:{}},body:{dataset:{workspaceTable:'vyvoz',workspaceUser:'1'}},
+    getElementById:id => id==='workspace-view-session' ? {content:initialSession} : activeMain,
     head:{querySelectorAll:() => meta,append(){}},
     querySelector:selector => pathName(selector) ? {closest:() => nav}
       : selector==='.vitrine-table-scroll' ? {clientHeight:620} : null,
@@ -77,6 +90,7 @@ function fixture() {
     matchMedia:() => ({matches:false}),
     PlanexNotifications:{show:notice => notices.push(notice.message)},
     WorkspaceLive:{cursor:0},
+    requestAnimationFrame:schedule,cancelAnimationFrame:clear,setTimeout:schedule,clearTimeout:clear,
   };
   class Parser {
     parseFromString(text) {
@@ -91,12 +105,13 @@ function fixture() {
     go(delta) {pointer+=delta;window.dispatchEvent({type:'popstate',state:this.state});},
   };
   async function fetch(url) {
+    requests.push(String(url));
     const view=new URL(url).searchParams.get('tripView');
     calls.set(view,(calls.get(view) ?? 0)+1);
     if (pendingFragments.has(view)) await pendingFragments.get(view).promise;
     return {
       ok:true,headers:{get:() => 'application/json'},
-      json:async () => ({version:1,view:view==='main' ? '' : view,cursor:0,head:'<head></head>',workspace:'SSR:'+(view==='main' ? '' : view)}),
+      json:async () => ({version:1,view:view==='main' ? '' : view,cursor:0,...identity,head:'<head></head>',workspace:'SSR:'+(view==='main' ? '' : view)}),
     };
   }
   const context=vm.createContext({
@@ -112,6 +127,7 @@ function fixture() {
       return url;
     }};
     const current=activeMain.view;
+    bindings.set(current,scope);
     window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){}};
   },['VitrineGridScope','VitrineRows']);
   vm.runInContext(read('vitrine-view-switch.js'),context);
@@ -119,7 +135,8 @@ function fixture() {
     active:() => activeMain.view, original:activeMain, main:() => activeMain,
     location,history,calls,notices,focus,focused:() => focused,
     entries:() => entries.map(({url}) => new URL(url).searchParams.get('tripView')),
-    pendingWindows,pendingFragments,
+    pendingWindows,pendingFragments,requests,documentLoads,bindings,tick,
+    authenticate(userId,session) {identity={userId,session};},
     click(view, options = {}) {
       const targetLink=link(view,activeMain.view===view);
       const event={
@@ -185,14 +202,47 @@ function fixture() {
     const ui=fixture();
     const window=deferred();
     ui.pendingWindows.set(expense,window);
+    const scope=ui.bindings.get('');
+    let rendered=0,saved=0;
+    scope.frame(() => rendered++);
+    scope.delay(() => saved++,100);
     ui.click(expense);
     await waitFor(() => ui.active()===expense);
+    ui.tick();
+    assert.equal(rendered,0);
+    assert.equal(saved,0);
     window.reject(Error('Не удалось загрузить вид'));
     await waitFor(() => ui.notices.includes('Не удалось загрузить вид'));
     assert.equal(ui.main(),ui.original);
     assert.equal(ui.location.href,address(''));
     assert.deepEqual(ui.entries(),['main']);
     assert.deepEqual(ui.focus,[]);
+    ui.tick();
+    ui.tick();
+    assert.equal(rendered,1);
+    assert.equal(saved,1);
   }
-  console.log('OK: last response, last mounted view, Back/Forward, failed mount and native new-tab links.');
+  for (const initial of [origin+'/vitrine',origin+'/vitrine?table=vyvoz&q=DEFAULT',origin+'/vitrine?tripView='+expense]) {
+    const ui=fixture(initial);
+    ui.click(settlement);
+    await waitFor(() => ui.active()===settlement && ui.location.href!==initial);
+    ui.history.go(-1);
+    const expected=new URL(initial).searchParams.get('tripView') || 'main';
+    await waitFor(() => ui.active()===(expected==='main' ? '' : expected));
+    const request=new URL(ui.requests.at(-1));
+    assert.equal(request.searchParams.get('table'),'vyvoz');
+    assert.equal(request.searchParams.get('tripView'),expected);
+    assert.equal(ui.location.href,initial);
+    assert.deepEqual(ui.documentLoads,[]);
+  }
+  for (const [userId,session] of [[2,'fixture-session'],[1,'other-session']]) {
+    const ui=fixture();
+    ui.authenticate(userId,session);
+    ui.click(expense);
+    await waitFor(() => ui.documentLoads.length);
+    assert.equal(ui.main(),ui.original);
+    assert.deepEqual(ui.documentLoads,[address(expense)]);
+    assert.deepEqual(ui.entries(),['main']);
+  }
+  console.log('OK: latest view, native links, history defaults, rollback tasks and account/session changes.');
 })().catch(error => {console.error(error);process.exitCode=1;});

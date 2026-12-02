@@ -5,8 +5,10 @@
   const fragments = 'application/vnd.dltk.trip-view+json';
   const metadata = 'meta[id^="vitrine-"],meta#workspace-preferences';
   const path = location.pathname;
-  const initialUrl = new URL(location.href);
-  if (!lifecycle || initialUrl.searchParams.get('table') !== 'vyvoz' || !document.querySelector(viewLink)) return;
+  if (!lifecycle || document.body.dataset.workspaceTable !== 'vyvoz' || document.body.dataset.vitrineCatalog
+      || !document.querySelector(viewLink)) return;
+  const userId = Number(document.body.dataset.workspaceUser);
+  const session = document.getElementById('workspace-view-session')?.content;
 
   let navigation, transition, commits = Promise.resolve();
   let index = 0, restoring = false;
@@ -27,7 +29,9 @@
   }
 
   function belongsToVitrine(url) {
-    return url.origin === location.origin && url.pathname === path && url.searchParams.get('table') === 'vyvoz';
+    const table = url.searchParams.get('table');
+    return url.origin === location.origin && url.pathname === path && (table === null || table === 'vyvoz')
+      && !url.searchParams.has('catalog') && !url.searchParams.has('quickCatalog');
   }
 
   function capturePage() {
@@ -155,6 +159,13 @@
     return work;
   }
 
+  function loadDocument(job) {
+    ensureCurrent(job);
+    if (guards()) throw Error('Завершите редактирование перед сменой вида.');
+    if (job.fromHistory) location.reload();
+    else location.assign(job.target.href);
+  }
+
   async function navigate(target, expected, destinationIndex = null) {
     const fromHistory = destinationIndex !== null;
     navigation?.abort.abort();
@@ -173,6 +184,8 @@
     nav?.setAttribute('aria-busy', 'true');
     try {
       const requestUrl = new URL(target);
+      requestUrl.searchParams.set('table','vyvoz');
+      requestUrl.searchParams.set('tripView',expected || 'main');
       const height = document.querySelector('.vitrine-table-scroll')?.clientHeight;
       if (height > 0) requestUrl.searchParams.set('viewport',String(height));
       const response = await fetch(requestUrl, {
@@ -180,11 +193,20 @@
         headers:{Accept:fragments},
       });
       if (navigation !== job) return;
+      if (response.redirected) {
+        loadDocument(job);
+        return;
+      }
       if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json')) {
         throw Error('Не удалось открыть выбранный вид. Повторите попытку.');
       }
-      const page = parsePage(await response.json(), expected);
-      if (navigation !== job) return;
+      const data = await response.json();
+      ensureCurrent(job);
+      if (data?.version === 1 && (!session || data.session !== session || data.userId !== userId)) {
+        loadDocument(job);
+        return;
+      }
+      const page = parsePage(data, expected);
       if (!page) throw Error('Не удалось открыть выбранный вид. Повторите попытку.');
       await queueCommit(job,page);
     } catch (failure) {

@@ -1,5 +1,6 @@
 'use strict';
 (window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target?.addEventListener(...event));
   const fetch = scope?.request ?? window.fetch.bind(window);
   const trigger = document.getElementById('vitrine-open-statuses');
   const addOnly = trigger?.hasAttribute('data-add-only');
@@ -120,7 +121,7 @@
       }
     });
   }
-  trigger?.addEventListener('click',async event => {
+  on(trigger,'click',async event => {
     event.preventDefault();
     if (document.querySelector('.vitrine-editor,.vitrine-time-inline')) { notify('Сначала сохраните правку ячейки или нажмите «Отмена».'); return; }
     document.querySelectorAll('.vitrine-folder[open]').forEach(folder => { folder.open = false; });

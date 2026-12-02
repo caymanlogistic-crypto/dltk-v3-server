@@ -6,9 +6,9 @@
   function createScope(url = null) {
     const controller = new AbortController();
     const {signal} = controller;
-    const timeouts = new Set(), intervals = new Set(), frames = new Set();
+    const timeouts = new Map(), intervals = new Set(), frames = new Map();
     const observers = new Set(), cleanups = [], beforeLeave = [];
-    let writes = 0, paused = false, reads = new AbortController();
+    let taskId = 0, writes = 0, paused = false, reads = new AbortController();
 
     function on(target, type, listener, options) {
       if (!target || signal.aborted) return;
@@ -20,19 +20,34 @@
       });
     }
 
-    function delay(callback, duration) {
+    function queue(tasks, schedule, callback) {
       if (signal.aborted) return 0;
-      const timer = window.setTimeout(() => {
-        timeouts.delete(timer);
-        if (!signal.aborted && !paused) callback();
-      }, duration);
-      timeouts.add(timer);
-      return timer;
+      const id = ++taskId;
+      const task = {handle:null, arm() {
+        task.handle = schedule(time => {
+          task.handle = null;
+          if (paused || signal.aborted) return;
+          tasks.delete(id);
+          callback(time);
+        });
+      }};
+      tasks.set(id,task);
+      task.arm();
+      return id;
+    }
+
+    function cancel(tasks, id, clear) {
+      const task = tasks.get(id);
+      if (task?.handle != null) clear(task.handle);
+      tasks.delete(id);
+    }
+
+    function delay(callback, duration) {
+      return queue(timeouts, run => window.setTimeout(run,duration), callback);
     }
 
     function clearDelay(timer) {
-      timeouts.delete(timer);
-      window.clearTimeout(timer);
+      cancel(timeouts,timer,id => window.clearTimeout(id));
     }
 
     function repeat(callback, duration) {
@@ -43,18 +58,11 @@
     }
 
     function frame(callback) {
-      if (signal.aborted) return 0;
-      const id = window.requestAnimationFrame(time => {
-        frames.delete(id);
-        if (!signal.aborted && !paused) callback(time);
-      });
-      frames.add(id);
-      return id;
+      return queue(frames, run => window.requestAnimationFrame(run), callback);
     }
 
     function cancelFrame(id) {
-      frames.delete(id);
-      window.cancelAnimationFrame(id);
+      cancel(frames,id,handle => window.cancelAnimationFrame(handle));
     }
 
     function observe(observer) {
@@ -101,14 +109,17 @@
       resume() {
         reads = new AbortController();
         paused = false;
+        for (const task of [...frames.values(),...timeouts.values()]) {
+          if (task.handle === null) task.arm();
+        }
       },
       dispose() {
         if (signal.aborted) return;
         controller.abort();
         reads.abort();
-        timeouts.forEach(timer => window.clearTimeout(timer));
+        timeouts.forEach((task,id) => clearDelay(id));
         intervals.forEach(timer => window.clearInterval(timer));
-        frames.forEach(id => window.cancelAnimationFrame(id));
+        frames.forEach((task,id) => cancelFrame(id));
         observers.forEach(observer => observer.disconnect());
         for (const cleanup of cleanups.reverse()) cleanup();
       },
