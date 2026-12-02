@@ -4,14 +4,13 @@
   const tableSlug = document.body.dataset.workspaceTable || 'vyvoz';
   const pageFilters = new URLSearchParams(location.search);
   const tripFilters = ['tripStatus','tripClient'];
-  const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
+  const currentTripView = pageFilters.get('tripView')==='terminal-expenses' ? 'terminal-expenses' : '';
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
-    if (!catalog && tableSlug==='vyvoz' && tripView
+    if (!catalog && tableSlug==='vyvoz' && tripView==='terminal-expenses'
         && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) {
-      params.set('tripView',tripView);
-      if (tripView==='terminal-expenses' && path!=='/api/workspace/manifest') params.set('tripExpensesAllColumns','1');
-      if (tripView==='counterparty-settlements' && path!=='/api/workspace/manifest') params.set('tripInvoiceColumns','3');
+      params.set('tripView','terminal-expenses');
+      if (path!=='/api/workspace/manifest') params.set('tripExpensesAllColumns','1');
     }
     if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {
       params.set('tripServiceColumns','1');

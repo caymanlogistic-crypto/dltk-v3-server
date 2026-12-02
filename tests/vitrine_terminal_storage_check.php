@@ -301,10 +301,10 @@ storage_check(workspace_trip_service_operation_amounts([
 ],$operationColumns),['CO'=>'700','CP'=>'500','CQ'=>'110','CR'=>'440'],
     'Categories remain separate, repeated entries combine, and totals with unknown treatment are not allocated');
 $_GET=['tripServiceColumns'=>'1'];
-storage_check(workspace_project_trip_api_columns($operationColumns),[],
+storage_check(workspace_project_trip_service_columns($operationColumns),[],
     'Previously opened tabs receive only the columns they know');
 $_GET=['tripServiceColumns'=>'1','tripOperationColumns'=>'1'];
-storage_check(workspace_project_trip_api_columns($operationColumns),$operationColumns,
+storage_check(workspace_project_trip_service_columns($operationColumns),$operationColumns,
     'Current tabs receive all operation columns');
 $mainGrid=['columns'=>[...$tripColumns,...$operationColumns],'defaultHiddenColumns'=>['AN','CO','CP','CQ','CR','CS'],
     'columnVisibilityVersion'=>1,'columnVisibilityNewHidden'=>array_column($operationColumns,'letter')];
@@ -317,33 +317,9 @@ $mainGrid['columnVisibilityAdditions']=[2=>['CT']];
 storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden'=>['CP']],'columnVisibilityVersion'=>1])['settings']['hidden'],
     ['CP','CT'],'An existing main layout hides only the newly introduced subtotal');
 $subtotal=[['letter'=>'CT','tripService'=>true,'tripServiceSubtotal'=>true]];
-storage_check(workspace_project_trip_api_columns($subtotal),[],'Previously opened tabs omit the new subtotal column');
+storage_check(workspace_project_trip_service_columns($subtotal),[],'Previously opened tabs omit the new subtotal column');
 $_GET['tripServiceSubtotals']='1';
-storage_check(workspace_project_trip_api_columns($subtotal),$subtotal,'Current tabs receive the subtotal column');
-$settlementColumns=array_map(static fn(string $letter): array=>['letter'=>$letter],WORKSPACE_TRIP_SETTLEMENT_COLUMNS);
-storage_check(workspace_project_trip_api_columns($settlementColumns),[],'Previously opened tabs omit settlement columns');
-$_GET['tripInvoiceColumns']='1';
-storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),['CU','CV','CW','CX'],
-    'Tabs from the first invoice release keep the transport columns');
-$_GET['tripInvoiceColumns']='2';
-storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
-    ['CU','CV','CW','CX','CY','CZ','DA','DB'],'Tabs from the terminal invoice release keep both invoice groups');
-$_GET['tripInvoiceColumns']='3';
-storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
-    ['CU','CV','CW','CX','DC','DD','DE','CY','CZ','DA','DB'],'Current tabs receive terminal totals before terminal invoices');
-$_GET['tripView']='counterparty-settlements';
-$settlementGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$settlementColumns]);
-$priorOrder=['CW','CX','CU','CV','CY','CZ','DA','DB'];
-storage_check(workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>$priorOrder]])['settings']['order'],
-    ['CW','CX','CU','CV','DC','DD','DE','CY','CZ','DA','DB'],'Add totals before the terminal block in saved column orders');
-storage_check(workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>[]]])['settings']['order'],
-    ['CU','CV','CW','CX','DC','DD','DE','CY','CZ','DA','DB'],'Supply both invoice groups to orders saved before invoices');
-storage_check(workspace_trip_terminal_total_values('9 876,54','9 999,01'),
-    ['DC'=>'9 876,54','DD'=>'9 999,01','DE'=>'-122,47'],'Terminal margin uses exact kopecks and can be negative');
-storage_check(workspace_trip_terminal_total_values('—','0'),
-    ['DC'=>'','DD'=>'0','DE'=>''],'Unavailable client amount leaves margin empty and preserves zero expense');
-storage_check(workspace_trip_terminal_total_values('0','0'),
-    ['DC'=>'0','DD'=>'0','DE'=>'0'],'Zero income and expense have a zero margin');
+storage_check(workspace_project_trip_service_columns($subtotal),$subtotal,'Current tabs receive the subtotal column');
 $_GET=$previousQuery;
 $values=workspace_trip_services_amounts([
     'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),

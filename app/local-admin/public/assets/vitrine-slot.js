@@ -201,26 +201,6 @@
     return groups.join(' ');
   }
 
-  function bindDecimalMoney(field,{allowSign=false}={}) {
-    field.inputMode='decimal';
-    field.addEventListener('input',()=>{
-      const {value,selectionStart}=field;
-      const spaces=/[ \u00a0\u202f]/g;
-      const compact=value.replace(spaces,'').replace('.',',');
-      const sign=allowSign && /^[+-]/.test(compact) ? compact[0] : '';
-      const unsigned=compact.slice(sign.length);
-      if (!/^[0-9]{0,12}(?:,[0-9]{0,2})?$/.test(unsigned)) return;
-      const [whole,fraction]=unsigned.split(',');
-      const formatted=sign+formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
-      if (formatted===value) return;
-      const cursor=value.slice(0,selectionStart).replace(spaces,'').length;
-      let end=0;
-      for (let count=0; count<cursor; end++) if (formatted[end]!==' ') count++;
-      field.value=formatted;
-      field.setSelectionRange(end,end);
-    });
-  }
-
   function mask(maxDigits,placeholder,format,read) {
     return {format,read,bind:(field,{digitsOnlyPaste=false,formula=false}={})=>bindDigits(field,
       {maxDigits,placeholder:formula ? '=' : placeholder,format,read,digitsOnlyPaste,formula})};
@@ -242,7 +222,6 @@
     money:{...mask(15000,'25 000',formatInteger,readInteger),
       valid:value=>Number(value)>=1000 && Number(value)<=9999999,
       invalidMessage:'Введите сумму от 1 000 до 9 999 999.'},
-    decimalMoney:{bind:bindDecimalMoney},
     percent:{read:readPercent,format:value=>value,bind:bindPercent,
       valid:value=>Number(value.replace(',','.'))>=0 && Number(value.replace(',','.'))<=100,
       invalidMessage:'Введите процент от 0 до 100, до двух знаков после запятой.'}
