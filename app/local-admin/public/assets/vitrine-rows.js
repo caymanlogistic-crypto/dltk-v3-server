@@ -599,6 +599,7 @@
   }
   window.addEventListener('vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
   let refreshTask=null,refreshAgain=false,manifestDeferred=false,createdFocus=null,keepAbsoluteTop=false,manifestWriteEpoch=0;
+  let rowsReloadGeneration=0,loadedReloadGeneration=0;
   const localRowWrites=new Map();
   function trackRowWrite(requestId,result) {
     localRowWrites.set(requestId,result);
@@ -620,8 +621,9 @@
       ?? dateLayout?.keyAt(positions.get(String(focus.row)));
     createdFocus={...focus,offset:screenTop-headBottom,originalDate,screenTop,startScroll:scroll.scrollTop};
   }
-  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[]}={}){
+  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false}={}){
     keepAbsoluteTop ||= keepViewport;
+    if (reloadRows) rowsReloadGeneration++;
     if (filledDrafts.length) manifestWriteEpoch++;
     for (const key of filledDrafts) {
       const slot=dateLayout?.draft(String(key));
@@ -638,6 +640,7 @@
       do{
         refreshAgain=false;
         requestedEpoch=manifestWriteEpoch;
+        const reloadGeneration=rowsReloadGeneration;
         const query=requestedSearch;
         const manifestUrl=()=>window.VitrineGridScope.url('/api/workspace/manifest',{rowFilters:true,search:requestedSearch});
         const urlRequested=manifestUrl();
@@ -660,7 +663,8 @@
         const preserveViewport=keepAbsoluteTop;
         keepAbsoluteTop=false;
         const structureChanged=next.join(',')!==ids.join(',') || (dateLayout && !dateLayout.agrees(nextDateGroups));
-        if(!searchChanged && !filterChanged && (!candidate || candidate.dateChange) && !structureChanged) {
+        const replaceRows=reloadGeneration!==loadedReloadGeneration;
+        if(!searchChanged && !filterChanged && (!candidate || candidate.dateChange) && !structureChanged && !replaceRows) {
           localDateEdits.clear();
           animateDayRefills();
           continue;
@@ -684,7 +688,8 @@
         const target=candidate && (!candidate.dateChange || dateMoves?.has(candidate.row)) ? candidate : null;
         manifestVersion++;generation++;navigationGeneration++;navigation=null;pending.clear();loaded.clear();first=last=-1;
         const allowed=new Set(ids);
-        for(const id of cache.keys())if(searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
+        for(const id of cache.keys())if(replaceRows||searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
+        loadedReloadGeneration=reloadGeneration;
         if(searchChanged){
           appliedSearch=query;
           const url=new URL(location.href);

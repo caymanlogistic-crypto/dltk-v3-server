@@ -16,6 +16,7 @@ require_once __DIR__.'/WorkspaceClientOrderStatuses.php';
 require_once __DIR__.'/WorkspaceFlightStatusGrid.php';
 require_once __DIR__.'/WorkspaceGridPreferences.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
+require_once __DIR__.'/WorkspaceUndo.php';
 
 function workspace_database_dsn(array $config): string {
     $endpoint=($config['DB_SOCKET']??'')!==''?'unix_socket='.$config['DB_SOCKET']:'host='.$config['DB_HOST'].';port='.$config['DB_PORT'];
@@ -280,6 +281,11 @@ function workspace_begin(): void {
     workspace_db()->beginTransaction();
     // One short writer lock gives outbox IDs commit order. No locks while the user types.
     wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
+    workspace_undo_begin();
+}
+function workspace_commit(): void {
+    workspace_undo_finish();
+    workspace_db()->commit();
 }
 function workspace_transaction(callable $write): mixed {
     $db = workspace_db();
@@ -287,7 +293,7 @@ function workspace_transaction(callable $write): mixed {
     try {
         workspace_begin();
         $result = $write();
-        $db->commit();
+        workspace_commit();
         return $result;
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
@@ -318,6 +324,7 @@ function workspace_tables(): array {
 }
 function workspace_api(string $path): never {
     $method=$_SERVER['REQUEST_METHOD'];if(!in_array($method,['GET','POST'],true))throw new ApiError('method','Метод не поддерживается.',405);
+    if($path==='/api/workspace/undo')workspace_undo_endpoint($method);
     if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>workspace_can('system','roles','view') ? wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll() : [],'policyMode'=>'open','googleSyncEnabled'=>false]);
     if($path==='/api/workspace/manifest'&&$method==='GET'){
         $directory=vitrine_directory_requested();
@@ -425,7 +432,7 @@ function workspace_api(string $path): never {
             else{$num=(int)($b['row']??0);$r=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? FOR UPDATE',[$t['id'],$num])->fetch();if(!$r||workspace_row_deleted('directory_deleted_record_',(int)$r['id']))throw new ApiError('not_found','Строка не найдена.',404);$archived=($b['action']??'')==='archive';if(!in_array($b['action']??'',['archive','restore'],true))throw new ApiError('invalid_action','Неизвестное действие.');wquery('UPDATE records SET archived=? WHERE id=?',[(int)$archived,$r['id']]);workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$num,'action'=>$archived?'archive':'restore','category'=>'row','before'=>['archived'=>(bool)$r['archived']],'after'=>['archived'=>$archived]]);}
             if ($b['action']==='create') workspace_publish_inserted_rows($t,[$num],workspace_current_user()['id']);
             else workspace_event('row.changed',['tableSlug'=>$t['slug'],'row'=>$num]);
-            workspace_db()->commit();json_response(['row'=>$num]);
+            workspace_commit();json_response(['row'=>$num]);
         }catch(Throwable $e){if(workspace_db()->inTransaction())workspace_db()->rollBack();throw $e;}
     }
     throw new ApiError('not_found','Раздел API не найден.',404);

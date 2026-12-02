@@ -35,6 +35,7 @@ $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
     <button class="btn btn-primary" type="button" data-terminal-price-open data-terminal-name="<?= $escape($selectedTerminal) ?>"
             aria-haspopup="dialog" aria-controls="terminal-price-import">Добавить тарифы</button>
     <?php endif; ?>
+    <?php require __DIR__.'/vitrine-undo-button.php'; ?>
     <?php if ($canDownload && !$tariffs['needsPrice']): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-tariff-export="<?= $escape($excelUrl) ?>" aria-label="Скачать Excel">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

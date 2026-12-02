@@ -362,7 +362,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         $result=workspace_effective_preferences($grid,$result,$defaults,$editsDefaults)+
             ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];
         workspace_event('preferences.changed', ['userId'=>$userId, 'tableSlug'=>$grid['slug']] + $result);
-        workspace_db()->commit();
+        workspace_commit();
         return $result;
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require __DIR__.'/vitrine-undo-button.php';
 ?>
 <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-vitrine-export="<?= $escape($tripView==='terminal-expenses' ? 'Терминальные расходы' : $currentTable['title']) ?>"
         aria-label="Скачать Excel">

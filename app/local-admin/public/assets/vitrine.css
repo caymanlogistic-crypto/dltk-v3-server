@@ -3788,6 +3788,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-avtovyvoz-toolbar .vitrine-search-field { min-inline-size:0; }
 .vitrine .vitrine-excel-button.btn-icon { display:inline-grid; place-items:center; flex:none; box-sizing:border-box; inline-size:var(--control-h); block-size:var(--control-h); }
+.vitrine [data-vitrine-undo]:focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-directory-import-form { margin:0; }
 .vitrine [data-terminal-price-link] {
   max-inline-size:100%; vertical-align:middle; text-decoration:none;

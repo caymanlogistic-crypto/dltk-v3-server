@@ -168,7 +168,7 @@ function workspace_client_manager_card(int $clientId,?array $body=null): array {
                     'after'=>['id'=>$clientId,'managerIds'=>$ids],'action'=>'edit']);
                 $existing=$ids;
             }
-            workspace_db()->commit();
+            workspace_commit();
         }
         $names=[];
         foreach ($existing as $id) if (isset($options[$id])) $names[]=$options[$id]['name'];

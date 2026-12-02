@@ -1251,7 +1251,9 @@
     }
     if (active) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyZ' && !event.target.closest('input, textarea, [contenteditable="true"], dialog')) {
-      event.preventDefault(); undoPaste(); return;
+      event.preventDefault();
+      if (!window.VitrineUndo?.handleKey()) undoPaste();
+      return;
     }
     const cell = eventCell(event);
     if (!cell) return;

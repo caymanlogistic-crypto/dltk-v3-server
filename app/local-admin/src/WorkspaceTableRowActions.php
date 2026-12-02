@@ -78,13 +78,13 @@ function workspace_table_row_action(array $body): array {
         $name='Строка '.$row;
         $wasArchived=(bool)$record['archived'];
         if ($action==='check_delete') {
-            workspace_db()->commit();
+            workspace_commit();
             return ['name'=>$name];
         }
         $archived=$action!=='restore';
         if ($reason===null && $wasArchived===$archived) workspace_directory_conflict();
         workspace_write_table_row_state($table,$record,$action,$reason);
-        workspace_db()->commit();
+        workspace_commit();
         return ['name'=>$name];
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();

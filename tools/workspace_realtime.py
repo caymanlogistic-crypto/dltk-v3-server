@@ -71,7 +71,7 @@ def authenticate(ticket):
 
 def allowed(event, user_id):
     data = event['data']
-    return event['event'] != 'preferences.changed' or int(data.get('userId', 0)) == int(user_id)
+    return event['event'] not in {'preferences.changed', 'undo.available'} or int(data.get('userId', 0)) == int(user_id)
 
 
 def envelope(row):
