@@ -117,6 +117,21 @@ sudo docker compose --project-name dltk-v3-test -f compose.yaml -f deploy/compos
 
 Do not dump compose configuration/environment or arbitrary SQL row contents into a public report. Data backup/restore needs a separate approved procedure and actual restore verification; this initial deployment helper is not a backup scheduler.
 
+## Необязательная проекция исторических значений Витрины
+
+Сначала примените `deploy/vitrine_import_display.sql` на выбранной схеме MySQL 8.4 штатным администратором. Таблица `record_import_display` содержит производные строки с версией алгоритма и хэшем исходного импортного блока. SQL можно выполнить повторно. Веб-учётке достаточно `SELECT` на новой таблице. Для заполнения используйте отдельное приватное подключение с правами `SELECT` на источники и `SELECT`, `INSERT`, `UPDATE` на проекцию.
+
+Запустите `php tools/backfill_vitrine_import_display.php --apply` с `DLTK_CONFIG_FILE`, указывающим на это подключение. Команда обрабатывает записи порциями по 64 и сохраняет результат только при совпадении хэша считанного исходника. Её можно повторить после обновления импорта или для новой версии проекции. Сверьте подсказки E и расчётных полей на одинаковых выборках, включая архив и ограниченные права.
+
+Включите чтение этой командой.
+
+```sql
+INSERT INTO workspace_meta (`key`,value) VALUES ('vitrine_import_display_projection',CAST('1' AS JSON))
+ON DUPLICATE KEY UPDATE value=CAST('1' AS JSON);
+```
+
+Редакции, справочные имена, тарифы и расчёты продолжают читаться из текущих источников. Приложение использует обычный импортный блок при отсутствии строки, устаревшем хэше или другой версии. Для отката удалите только ключ `vitrine_import_display_projection` из `workspace_meta`. Производная таблица остаётся доступной для следующих проверок.
+
 ## WebSocket/presence behavior
 
 The server copy reads the same private INI as PHP, accepts only the configured APP_URL origin, and binds0.0.0.0:33386 only inside its backend network. nginx `/ws` handles Upgrade. One reusable SQL connection/outbox poller serves all clients; single-use tickets, active/auth_version checks, per-user preferences, durable replay, presence leases and clipboard action events are preserved. Ephemeral editing markers do not write values/history/outbox. Any access_rules currently fail closed for event delivery; full restricted-data policies remain a future feature.

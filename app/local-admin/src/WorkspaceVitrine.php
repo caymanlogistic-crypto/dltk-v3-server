@@ -8,12 +8,13 @@ require_once __DIR__.'/WorkspaceTripStorage.php';
 require_once __DIR__.'/WorkspaceTripChargeRates.php';
 require_once __DIR__.'/WorkspaceTripServices.php';
 require_once __DIR__.'/WorkspaceTripTransport.php';
+require_once __DIR__.'/WorkspaceVitrineImportDisplay.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
 const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
 const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = WORKSPACE_AVTOVYVOZ_DRAFT_ROWS;
 
-function vitrine_requested_records(array $table,array $wanted,bool $archive,bool $fullArchive=false): array {
+function vitrine_requested_records(array $table,array $wanted,bool $archive,bool $fullArchive=false,bool $importDisplay=false): array {
     if (!$wanted) return [];
     $args=[$table['id'],(int)$archive,...$wanted];
     $slots=implode(',',array_fill(0,count($wanted),'?'));
@@ -29,6 +30,10 @@ function vitrine_requested_records(array $table,array $wanted,bool $archive,bool
         }
     }
     $order=!$archive && $table['slug']==='vyvoz' ? 'ASC' : 'DESC';
+    if ($importDisplay && vitrine_import_display_enabled()) {
+        return vitrine_import_display_read('r.id,r.row_num,r.values_json,r.baseline_json','FROM records r',
+            "WHERE $where ORDER BY r.row_num $order",$args,true)->fetchAll();
+    }
     return wquery("SELECT r.* FROM records r WHERE $where ORDER BY r.row_num $order",$args)->fetchAll();
 }
 
@@ -131,26 +136,27 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
     $slots=implode(',',array_fill(0,count($wanted),'?'));
     $visibility=$archive ? workspace_archive_row_visible() : 'r.row_num>1';
     $order=$archive ? 'DESC' : 'ASC';
-    $rows=wquery("SELECT r.row_num,e.name AS reference_name,v.record_id AS has_version,v.active,v.value AS edit,
-        IF(e.id IS NULL AND (v.record_id IS NULL OR v.active=0),r.metadata_zlib,NULL) AS metadata_zlib,
+    $rows=vitrine_import_display_read("r.row_num,e.name AS reference_name,v.record_id AS has_version,v.active,v.value AS edit,
         IF(e.id IS NULL AND v.record_id IS NULL,JSON_EXTRACT(r.values_json,'$.E'),NULL) AS current_e,
-        IF(e.id IS NULL AND v.active=0,JSON_EXTRACT(r.baseline_json,'$.E'),NULL) AS baseline_e
-        FROM records r
+        IF(e.id IS NULL AND v.active=0,JSON_EXTRACT(r.baseline_json,'$.E'),NULL) AS baseline_e",
+        "FROM records r
         LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='E'
         LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='E'
-        LEFT JOIN catalog_entries e ON e.id=rr.entry_id
-        WHERE r.table_id=? AND r.archived=? AND r.row_num IN ($slots) AND $visibility
-        ORDER BY r.row_num $order",[$table['id'],(int)$archive,...$wanted]);
-    $indexes=[column_number('E')=>true];
+        LEFT JOIN catalog_entries e ON e.id=rr.entry_id",
+        "WHERE r.table_id=? AND r.archived=? AND r.row_num IN ($slots) AND $visibility ORDER BY r.row_num $order",
+        [$table['id'],(int)$archive,...$wanted],true,'e.id IS NULL AND (v.record_id IS NULL OR v.active=0)');
+    $terminalIndex=column_number('E');
     foreach ($rows as $row) {
         if ($row['reference_name']!==null) {
             $value=$row['reference_name'];
         } elseif ($row['active']) {
             $value=$row['edit'];
         } else {
-            $metadata=vitrine_filter_cell_metadata($row['metadata_zlib'],$indexes);
+            $display=isset($row['import_display'])
+                ? (json_decode($row['import_display'],true,512,JSON_THROW_ON_ERROR)[$terminalIndex]??null)
+                : display_cell(vitrine_cell_metadata(vitrine_filter_cell_metadata($row['metadata_zlib'],[$terminalIndex=>true]),'E'));
             $saved=$row['has_version']===null ? $row['current_e'] : $row['baseline_e'];
-            $value=display_cell(vitrine_cell_metadata($metadata,'E')) ?? json_decode($saved??'null',true);
+            $value=$display ?? json_decode($saved??'null',true);
         }
         yield (int)$row['row_num']=>['E'=>workspace_string($value)];
     }
@@ -304,7 +310,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         : ($archive && $needsManifest ? array_values(array_intersect($requestedRows,$rowIds))
             : array_values(array_unique(array_filter($requestedRows,static fn($id)=>is_int($id)&&($archive||$id>1)))));
     $fullArchive=$archive && ($needsManifest || $projecting || workspace_column_filters($t));
-    $records=vitrine_requested_records($t,$wanted,$archive,$fullArchive);
+    $importDisplay=$isAvtovyvoz && $metadataIndexes && !array_diff_key($metadataIndexes,vitrine_import_display_indexes());
+    $records=vitrine_requested_records($t,$wanted,$archive,$fullArchive,$importDisplay);
     if ($needsManifest && !empty($manifest['tripDateGroups'])) {
         $recordsByRow=array_column($records,null,'row_num');
         $records=array_values(array_filter(array_map(static fn(int $id)=>$recordsByRow[$id]??null,$wanted)));
@@ -388,7 +395,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $rows=[];foreach($records as $r){
         $values=json_decode($r['values_json'],true);$baseline=json_decode($r['baseline_json'],true);
-        $raw=$projecting ? vitrine_filter_cell_metadata($r['metadata_zlib'],$metadataIndexes) : blob_json($r['metadata_zlib']);
+        $imported=isset($r['import_display']) ? json_decode($r['import_display'],true,512,JSON_THROW_ON_ERROR) : null;
+        if ($imported!==null) $raw=[];
+        else $raw=$projecting ? vitrine_filter_cell_metadata($r['metadata_zlib'],$metadataIndexes) : blob_json($r['metadata_zlib']);
         $kinds=[];$choices=[];
         $storageDates=array_intersect_key($values,WORKSPACE_TRIP_STORAGE_DATES);
         $tripFormulas=$isAvtovyvoz ? array_intersect_key($values['tripFormulas']??[],$compactInputs) : [];
@@ -412,7 +421,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
         unset($values['clientOrderStatus'],$values['dropoffDetails'],$values['fieldColorStatuses']);
         foreach($valueColumns as $f){$key=$f['letter'];$cell=vitrine_cell_metadata($raw,$key);
-            $display=display_cell($cell);if($display!==null){$baseline[$key]=$display;if(!isset($edits[(int)$r['id']][$key]))$values[$key]=$display;}
+            $display=$imported!==null && $key!=='U2' ? ($imported[column_number($key)]??null) : display_cell($cell);
+            if($display!==null){$baseline[$key]=$display;if(!isset($edits[(int)$r['id']][$key]))$values[$key]=$display;}
             if ($projecting) continue;
             $kinds[$key]=$key==='A'?'status':(mb_strtolower(trim($f['label']))==='время'?'time':vitrine_clipboard_kind($cell,$key));
             if(!$raw){$kinds[$key]=match(mb_strtolower($f['label'])){'дата'=>'date','время'=>'time',default=>$key==='A'?'status':'text'};}
