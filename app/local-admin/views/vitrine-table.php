@@ -28,7 +28,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): ?>
               <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['export']??true) ? '' : ' data-no-export' ?> class="<?= trim($columnClass($column)) ?>">
-                <span class="vitrine-column-letter"><?= $escape($column['letter']) ?><?php if (array_key_exists($column['letter'],$filterColumns)): ?> <span data-column-filter-mark aria-hidden="true"<?= isset($columnFilters[$column['letter']]) ? '' : ' hidden' ?>>●</span><?php endif; ?><?php if (!$isAvtovyvoz && isset($column['derivedSource'])): ?>
+                <span class="vitrine-column-letter"><?= $escape($column['letter']) ?><?php if (!$isAvtovyvoz && isset($column['derivedSource'])): ?>
                   <span class="vitrine-derived-icon" role="img" tabindex="0" aria-label="<?= $escape($column['derivedSource']) ?>">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>
                   </span><?php endif; ?></span>
@@ -44,6 +44,9 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
                   </button>
                   </div>
                 <span class="vitrine-column-label"<?php if (array_key_exists($column['letter'],$filterColumns)): ?> data-column-filter-trigger role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-pressed="<?= isset($columnFilters[$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Фильтр столбца '.$column['letter'].' '.$column['label']) ?>"<?php endif; ?>><?= $escape($column['label']!=='' ? $column['label'] : "\u{00A0}") ?></span>
+                <?php if (array_key_exists($column['letter'],$filterColumns)): ?>
+                  <div class="vitrine-editor-field-group cs-options" data-column-filter-chips role="group" aria-label="<?= $escape('Условия фильтра столбца '.$column['letter'].' '.$column['label']) ?>" hidden></div>
+                <?php endif; ?>
               </th>
             <?php endforeach; ?>
           </tr></thead>

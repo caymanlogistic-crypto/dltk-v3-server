@@ -27,13 +27,8 @@ function workspace_column_filters(array $grid): array {
     foreach ($rows as $row) {
         $field=substr($row['key'],strlen($prefix));
         if (!array_key_exists($field,$columns)) continue;
-        $filter=json_decode($row['value'],true);
-        if (!empty($filter['alternatives'])) {
-            $alternatives=$filter['alternatives'];
-            unset($filter['alternatives']);
-            $filter=[$filter,...$alternatives];
-        }
-        $filters[$field]=$filter;
+        $conditions=workspace_column_filter_conditions(json_decode($row['value'],true));
+        if ($conditions) $filters[$field]=count($conditions)===1 ? $conditions[0] : $conditions;
     }
     return $filters;
 }
@@ -49,7 +44,57 @@ function workspace_column_filter_search_key(string $value): string {
 }
 
 function workspace_column_filter_conditions(array $filter): array {
-    return array_is_list($filter) ? $filter : [$filter];
+    if (array_is_list($filter)) return $filter;
+    $alternatives=$filter['alternatives']??[];
+    if (!is_array($alternatives) || !array_is_list($alternatives)) throw new ApiError('invalid_filter','Укажите значение фильтра.');
+    unset($filter['alternatives']);
+    return [$filter,...$alternatives];
+}
+
+function workspace_column_filter_validate(mixed $condition): array {
+    if (!is_array($condition) || !in_array($condition['mode']??null,['contains','equals'],true) ||
+        !is_string($condition['value']??null) || mb_strlen($condition['value'])>20000) {
+        throw new ApiError('invalid_filter','Укажите значение фильтра длиной до 20 000 символов.');
+    }
+    $mode=$condition['mode'];
+    $value=trim(preg_replace('/\s+/u',' ',$condition['value'])??$condition['value']);
+    if ($mode==='contains' && $value==='') throw new ApiError('invalid_filter','Введите текст для поиска.');
+    return ['mode'=>$mode,'value'=>$value];
+}
+
+function workspace_column_filter_condition_key(array $condition): string {
+    $value=$condition['mode']==='contains' ? workspace_column_filter_search_key($condition['value']) : $condition['value'];
+    return wjson([$condition['mode'],$value]);
+}
+
+function workspace_write_column_filter(string $key,array $conditions): void {
+    if (!$conditions) {
+        wquery('DELETE FROM workspace_meta WHERE `key`=?',[$key]);
+        return;
+    }
+    // The previous release can still read the primary condition after a rollback.
+    $stored=array_shift($conditions);
+    if ($conditions) $stored['alternatives']=array_values($conditions);
+    wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE value=incoming.value',
+        [$key,wjson($stored)]);
+}
+
+function workspace_remove_column_filter_condition(string $key,array $condition): void {
+    $remove=workspace_column_filter_condition_key($condition);
+    $db=workspace_db();
+    $db->beginTransaction();
+    try {
+        $stored=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
+        if ($stored!==false) {
+            $conditions=workspace_column_filter_conditions(json_decode($stored,true));
+            $remaining=array_filter($conditions,static fn(array $item): bool=>workspace_column_filter_condition_key($item)!==$remove);
+            if ($remaining!==$conditions) workspace_write_column_filter($key,$remaining);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
 }
 
 function workspace_column_filter_matches(array $grid,array $values,array $filters): bool {
@@ -137,29 +182,18 @@ function workspace_column_filters_endpoint(string $method): never {
         sort($options,SORT_NATURAL|SORT_FLAG_CASE);
         json_response(['values'=>$options]);
     }
+    if (array_key_exists('removeCondition',$body)) {
+        workspace_remove_column_filter_condition($prefix.$field,workspace_column_filter_validate($body['removeCondition']));
+        json_response(['columnFilters'=>(object)workspace_column_filters($grid)]);
+    }
     if (!array_key_exists('filter',$body)) throw new ApiError('invalid_filter','Укажите значение фильтра.');
     $filter=$body['filter'];
-    if ($filter===null) {
-        wquery('DELETE FROM workspace_meta WHERE `key`=?',[$prefix.$field]);
-    } else {
-        if (!is_array($filter) || !$filter) throw new ApiError('invalid_filter','Укажите значение фильтра.');
-        $conditions=[];
-        foreach (workspace_column_filter_conditions($filter) as $condition) {
-            if (!is_array($condition) || !in_array($condition['mode']??null,['contains','equals'],true) ||
-                !is_string($condition['value']??null) || mb_strlen($condition['value'])>20000) {
-                throw new ApiError('invalid_filter','Укажите значение фильтра длиной до 20 000 символов.');
-            }
-            $mode=$condition['mode'];
-            $value=trim(preg_replace('/\s+/u',' ',$condition['value'])??$condition['value']);
-            if ($mode==='contains' && $value==='') throw new ApiError('invalid_filter','Введите текст для поиска.');
-            $key=wjson([$mode,$mode==='contains' ? workspace_column_filter_search_key($value) : $value]);
-            $conditions[$key]??=['mode'=>$mode,'value'=>$value];
-        }
-        // The previous release can still read the primary condition after a rollback.
-        $stored=array_shift($conditions);
-        if ($conditions) $stored['alternatives']=array_values($conditions);
-        wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE value=incoming.value',
-            [$prefix.$field,wjson($stored)]);
+    if ($filter!==null && (!is_array($filter) || !$filter)) throw new ApiError('invalid_filter','Укажите значение фильтра.');
+    $conditions=[];
+    foreach (workspace_column_filter_conditions($filter??[]) as $condition) {
+        $condition=workspace_column_filter_validate($condition);
+        $conditions[workspace_column_filter_condition_key($condition)]??=$condition;
     }
+    workspace_write_column_filter($prefix.$field,$conditions);
     json_response(['columnFilters'=>(object)workspace_column_filters($grid)]);
 }

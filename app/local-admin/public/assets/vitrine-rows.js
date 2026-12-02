@@ -569,7 +569,9 @@
     first=-1;
     queue();
   };
-  new ResizeObserver(resize).observe(scroll);
+  const gridResize=new ResizeObserver(resize);
+  gridResize.observe(scroll);
+  gridResize.observe(table.tHead);
   window.addEventListener('vitrine-editor-closed',queue);
   window.addEventListener('vitrine-statuses-updated',()=>{
     loaded.clear();
