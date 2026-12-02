@@ -2,7 +2,9 @@
 (() => {
   const table=document.querySelector('.vitrine-table');
   const reset=document.querySelector('[data-vitrine-column-filter-reset]');
-  if (!table || !reset) return;
+  const bar=document.querySelector('[data-column-filter-bar]');
+  if (!table || !reset || !bar) return;
+  const viewport=table.closest('.vitrine-table-scroll');
   const triggers=[...table.querySelectorAll('[data-column-filter-trigger]')];
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const endpoint=column=>window.VitrineGridScope.url('/api/workspace/column-filters',{rowFilters:true,column});
@@ -12,7 +14,21 @@
   const conditionKey=({mode,value})=>JSON.stringify([mode,mode==='contains' ? searchKey(value) : value]);
   const conditionLabel=({mode,value})=>mode==='contains' ? 'Содержит «'+value+'»' : value || 'Пусто';
   const asConditions=filter=>Array.isArray(filter) ? filter : (filter ? [filter] : []);
-  const headerList='[data-column-filter-chips]';
+  const groups=triggers.map(trigger=>{
+    const column=trigger.closest('th').dataset.column;
+    const label=clean(trigger.textContent)||column;
+    const group=document.createElement('div');
+    group.className='vitrine-active-column-filter-group';
+    group.dataset.columnFilterChips=column;
+    group.setAttribute('role','group');
+    group.setAttribute('aria-label','Условия фильтра столбца '+column+' '+label);
+    group.hidden=true;
+    const title=document.createElement('span');
+    title.className='filter-chips-label';
+    title.textContent=label;
+    bar.append(group);
+    return {trigger,group,title,column};
+  });
   let filters=JSON.parse(document.getElementById('vitrine-column-filters').content);
   let editor=null,saving=false;
 
@@ -43,30 +59,49 @@
     return chip;
   }
 
-  function focusHeaderCondition(group,trigger,index) {
+  function focusCondition(group,trigger,index) {
     const buttons=group.querySelectorAll('button');
-    (buttons[Math.min(index,buttons.length-1)]??trigger).focus({preventScroll:true});
+    const button=buttons[Math.min(index,buttons.length-1)];
+    if (button) {
+      button.focus({preventScroll:true});
+      const {left,right}=bar.getBoundingClientRect();
+      const chip=button.closest('.filter-chip').getBoundingClientRect();
+      if (chip.left<left) bar.scrollLeft+=chip.left-left;
+      else if (chip.right>right) bar.scrollLeft+=chip.right-right;
+      return;
+    }
+    const target=visibleTrigger(trigger) ? trigger : (reset.hidden ? viewport : reset);
+    target.focus({preventScroll:true});
+  }
+
+  function visibleTrigger(trigger) {
+    if (trigger.closest('th').hidden) return false;
+    const label=trigger.getBoundingClientRect(), grid=viewport.getBoundingClientRect();
+    const left=Math.max(0,label.left,grid.left), right=Math.min(innerWidth,label.right,grid.right);
+    const top=Math.max(0,label.top,grid.top), bottom=Math.min(innerHeight,label.bottom,grid.bottom);
+    return left<right && top<bottom && trigger.contains(document.elementFromPoint((left+right)/2,(top+bottom)/2));
   }
 
   function sync(next) {
     filters=next;
     reset.hidden=!Object.keys(filters).length;
-    for (const trigger of triggers) {
-      const header=trigger.closest('th');
-      const {column}=header.dataset;
+    let active=false,focus=null;
+    for (const {trigger,group,title,column} of groups) {
       const conditions=asConditions(filters[column]);
-      const group=header.querySelector(headerList);
+      active ||= conditions.length>0;
       const state=JSON.stringify(conditions);
       if (group.dataset.conditions===state) continue;
       const focusIndex=[...group.querySelectorAll('button')].indexOf(document.activeElement);
       group.dataset.conditions=state;
       trigger.setAttribute('aria-pressed',String(conditions.length>0));
       group.hidden=conditions.length===0;
-      group.replaceChildren(...conditions.map((condition,index)=>conditionChip(condition,()=>{
+      group.replaceChildren(title,...conditions.map((condition,index)=>conditionChip(condition,()=>{
         save({column,removeCondition:condition},{group,trigger,index});
       },true)));
-      if (focusIndex!==-1) focusHeaderCondition(group,trigger,focusIndex);
+      if (focusIndex!==-1 && !saving) focus={group,trigger,index:focusIndex};
     }
+    bar.hidden=!active;
+    if (focus) focusCondition(focus.group,focus.trigger,focus.index);
   }
 
   function close(restoreFocus=false) {
@@ -80,7 +115,7 @@
     if (restoreFocus && !trigger.closest('th').hidden) trigger.focus({preventScroll:true});
   }
 
-  async function save(change,headerFocus=null) {
+  async function save(change,chipFocus=null) {
     if (saving) return;
     saving=true;
     const current=editor;
@@ -88,7 +123,7 @@
     const controls=current?.panel.querySelectorAll('input,button')??[];
     reset.disabled=true;
     controls.forEach(control=>{control.disabled=true;});
-    table.querySelectorAll(headerList+' button').forEach(button=>{button.disabled=true;});
+    bar.querySelectorAll('button').forEach(button=>{button.disabled=true;});
     try {
       const response=await fetch(endpoint(),{
         method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
@@ -100,7 +135,7 @@
       await window.VitrineRows.refreshManifest({filtersChanged:true});
       saving=false;
       close(true);
-      if (!current && !headerFocus && reset.hidden) triggers.find(trigger=>!trigger.closest('th').hidden)?.focus({preventScroll:true});
+      if (!current && !chipFocus && reset.hidden) triggers.find(trigger=>!trigger.closest('th').hidden)?.focus({preventScroll:true});
     } catch (error) {
       report(error.message || 'Не удалось сохранить фильтр.');
       if (current) {
@@ -110,8 +145,8 @@
     } finally {
       reset.disabled=false;
       saving=false;
-      table.querySelectorAll(headerList+' button').forEach(button=>{button.disabled=false;});
-      if (headerFocus) focusHeaderCondition(headerFocus.group,headerFocus.trigger,headerFocus.index);
+      bar.querySelectorAll('button').forEach(button=>{button.disabled=false;});
+      if (chipFocus) focusCondition(chipFocus.group,chipFocus.trigger,chipFocus.index);
     }
   }
 
