@@ -263,6 +263,11 @@ function workspace_archive_row_visible(): string {
     return "NOT EXISTS (SELECT 1 FROM workspace_meta WHERE `key`=CONCAT('directory_deleted_record_',r.id))";
 }
 
+function workspace_active_row_visible(): string {
+    return "(r.metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,?)),''),'[^[:space:] ]')
+        OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))";
+}
+
 function workspace_vyvoz_filter(string $key): string {
     $value=$_GET[$key]??'';
     return is_string($value) ? mb_substr(trim($value),0,160) : '';
@@ -298,9 +303,7 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
             if (($error->errorInfo[1]??null)!==1176) throw $error;
         }
     }
-    $filter=$archive ? 'AND '.workspace_archive_row_visible()
-        : "AND (metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,?)),''),'[^[:space:] ]')
-            OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))";
+    $filter='AND '.($archive ? workspace_archive_row_visible() : workspace_active_row_visible());
     $args=$archive ? [$t['id'],1] : [$t['id'],0,'$.'.$t['carrier_column'],$t['carrier_column']];
     $baseFilter="WHERE r.table_id=? AND r.archived=? $filter";
     $baseRows="FROM records r $baseFilter";

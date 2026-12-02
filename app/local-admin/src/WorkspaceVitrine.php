@@ -680,6 +680,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $fieldColorChange=workspace_trip_field_color_change($t,$key,$values,$body['fieldColorStatus']??null,$clear);
         $reference=null;$binding=null;$entry=null;$links=vitrine_catalog_links($t);$link=$links[$key]??null;
+        $historicalCatalog=!empty($body['legacyCatalogPaste']);
         $checksCarrier=isset($links['S']) && in_array($key,['S','Y'],true);
         $carrierNames=$checksCarrier ? vitrine_trip_people_catalog_names($links['S']['id']) : [];
         $previousCarrier=0;
@@ -730,7 +731,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 $oldPartyId=(int)wquery('SELECT entry_id FROM record_references WHERE record_id=? AND field_key=?',[$r['id'],$key])->fetchColumn();
                 $partyProfiles=workspace_edo_party_profiles($binding);
             }
-            if ($party && $value!=='' && !$body['reset']) {
+            if (!$historicalCatalog && $party && $value!=='' && !$body['reset']) {
                 [,, $partyOptions]=vitrine_catalog_options($t,[$key=>$link]);
                 $reference=$partyOptions[$key][vitrine_catalog_key($value)]??null;
                 if (!$reference) throw new ApiError('invalid_reference',$link['invalid']);
@@ -745,7 +746,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     $reference=$entry['id'];
                     $value=$entry['name'];
                 }
-            } elseif (!$party && !$driverField && $value!=='') {
+            } elseif (!$historicalCatalog && !$party && !$driverField && $value!=='') {
                 $unload=$link['kind']==='unload-points';
                 $entry=match (true) {
                     $unload=>$body['reset']?null:vitrine_find_unload_point($t,$r,$values,$binding,$value,$copiedUnload['pointId']??0),
@@ -860,7 +861,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $catalogStyle=[];
         if(vitrine_catalog_uses_cell_fill($link['kind']??'')){
-            if(!$entry&&$value!=='')$entry=vitrine_find_catalog_entry($binding,$value,$link['kind']==='terminals-main');
+            if(!$historicalCatalog&&!$entry&&$value!=='')$entry=vitrine_find_catalog_entry($binding,$value,$link['kind']==='terminals-main');
             $catalogStyle=['catalogFill'=>$entry['color']??null];
         }
         $derived=$created+($dependentPatch&&workspace_can('field',$link['target'],'view',$t['id'])?['dependentCell'=>$dependentPatch]:[]);
