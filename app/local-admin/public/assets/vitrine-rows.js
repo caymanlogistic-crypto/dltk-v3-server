@@ -140,6 +140,7 @@
     const row=inlineDraftTemplate.cloneNode(true);
     row.dataset.rowNumber=key;
     row.dataset.tripDraftDate=slot.key;
+    row.dataset.tripDaySlot='';
     row.setAttribute('aria-label','Новая строка на '+slot.key);
     for (const cell of row.querySelectorAll('td[data-edit-cell]')) {
       cell.dataset.row=key;

@@ -159,7 +159,8 @@
       ...(state.transportChanged ? {vehicleRevision,carrierRevision,carrierId:Number(state.carrier.resolveValue()),
         tractor:state.tractor.resolveValue(),trailer:state.trailer.resolveValue()} : {}),
       ...(state.driverChanged ? {driverRevision,driverId:Number(state.driver.resolveValue())} : {}),
-      ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {})};
+      ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
+      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
     const signature=JSON.stringify(payload);
     if (state.signature!==signature) {
       state.signature=signature;

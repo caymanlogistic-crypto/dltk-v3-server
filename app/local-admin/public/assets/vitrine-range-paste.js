@@ -14,9 +14,12 @@
   }
 
   function payload(cell,value) {
-    const anchor=cell.closest('[data-trip-draft-anchor]')?.dataset.tripDraftAnchor;
+    const draft=cell.closest('[data-trip-draft]');
+    const anchor=draft?.dataset.tripDraftAnchor;
     return {row:Number(cell.dataset.row),column:cell.dataset.column,value,
-      revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,...(anchor ? {draftAnchor:Number(anchor)} : {})};
+      revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,
+      ...(anchor ? {draftAnchor:Number(anchor)} : {}),
+      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
   }
 
   function cellAt(row,column) {

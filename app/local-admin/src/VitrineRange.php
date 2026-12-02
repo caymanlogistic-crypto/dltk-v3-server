@@ -50,7 +50,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             return $result;
         }
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
-        $draftDays=[];
+        $draftDays=$draftAssignments=[];
         if ($pasteDay!==null) {
             $table=workspace_table();
             workspace_require('field','F','view',$table['id']);
@@ -102,6 +102,9 @@ function vitrine_save_range(?string $directory, array $body): array {
                 unset($ids[$slot]);
                 if (isset($newRows[$slot])) {
                     $ids[$newRows[$slot]]=$newRows[$slot];
+                    if ($displayDay!==null && $insertBefore===null) {
+                        $draftAssignments[$slot]=['row'=>$newRows[$slot],'slot'=>($firstCell['draftDaySlot']??null)===true];
+                    }
                     if ($displayDay!==null && trim($targets[$slot]['F']['value']??'')!=='') {
                         $draftDays[$newRows[$slot]]=$displayDay;
                     }
@@ -209,6 +212,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
         }
         foreach ($draftDays as $row=>$day) workspace_trip_set_display_day($data['table']['id'],$row,$day);
+        if ($draftAssignments) workspace_trip_claim_draft_slots($data['table'],$draftAssignments,$request,true);
         if ($pasteDay!==null && $insertBefore===null) foreach ($targets as $row=>$columns) {
             if ($row>0 && isset($columns['F']) && !in_array($row,$removedRows,true)) {
                 workspace_trip_set_display_day($data['table']['id'],$row,$pasteDay);

@@ -622,11 +622,15 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 $body['reset'] || trim($body['value'])==='') {
                 throw new ApiError('invalid_edit','Введите значение для новой строки.');
             }
-            $date=workspace_trip_day_draft_value($t,$body['row'],$body['draftAnchor']??null);
+            $draft=$body['row'];
+            $date=workspace_trip_day_draft_value($t,$draft,$body['draftAnchor']??null);
             $pasted=($body['editAction']??null)==='paste';
             $body['row']=workspace_create_record($t,$pasted ? null : $date,
                 $pasted && $date!==null ? workspace_trip_date_key($date) : null);
             $created=['createdRow'=>$body['row']];
+            if ($date!==null) {
+                workspace_trip_claim_draft_slots($t,[$draft=>['row'=>$body['row'],'slot'=>!empty($body['draftDaySlot'])]],$request);
+            }
         }
         $r=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$t['id'],$body['row']])->fetch();if(!$r)throw new ApiError('not_found','Строка не найдена.',404);
         $old=wquery('SELECT * FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$r['id'],$body['column']])->fetch();$revision=$old?(int)$old['revision']:0;

@@ -128,7 +128,6 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
 }
 
 function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous): array {
-    $dates=workspace_trip_row_order_apply($dates,$tableId);
     $ambiguous=$dates['ambiguous']??[];
     $undated=$dates['undated']??[];
     unset($dates['ambiguous'],$dates['undated']);
@@ -137,14 +136,20 @@ function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $
         $first=array_key_first($dates);
         $day=$first!==null && $first<$today->format('Y-m-d') ? new DateTimeImmutable($first,$today->getTimezone()) : $today;
         $end=$today->modify('+7 days');
-        for (; $day<=$end; $day=$day->modify('+1 day')) $dates[$day->format('Y-m-d')] ??= [];
+        for (; $day<=$end; $day=$day->modify('+1 day')) $dates[$day->format('Y-m-d')]??=[];
         ksort($dates,SORT_STRING);
     }
+    $groups=['ambiguous'=>$ambiguous]+$dates+['undated'=>$undated];
+    $ranks=workspace_trip_row_order_ranks(array_keys($groups),$tableId);
+    $groups=workspace_trip_row_order_apply($groups,$tableId,$ranks);
     $ordered=[];
     $markers=[];
-    foreach (['ambiguous'=>$ambiguous]+$dates+['undated'=>$undated] as $key=>$group) {
+    foreach ($groups as $key=>$group) {
         if (!$group && ($key==='ambiguous' || $key==='undated')) continue;
-        $markers[]=['rowId'=>$group[0]??null,'count'=>count($group),'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
+        $marker=['rowId'=>$group[0]??null,'count'=>count($group),'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
+        $slots=workspace_trip_slot_projection($ranks[$key]??[],$group);
+        if ($slots!==null) $marker['slots']=$slots;
+        $markers[]=$marker;
         array_push($ordered,...$group);
     }
     return ['rowIds'=>$ordered,'tripDateGroups'=>$markers,'tripDateToday'=>$today->format('Y-m-d')];

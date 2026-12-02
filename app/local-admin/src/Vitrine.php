@@ -496,7 +496,10 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         $orderEdit=['orderStatus'=>$code];
     }
     $comparison = $pasteData + ($rangeEdit ? ['rangeEdit'=>true] : []);
-    if ($dayDraft) $comparison['draftAnchor']=$body['draftAnchor']??null;
+    if ($dayDraft) {
+        $comparison['draftAnchor']=$body['draftAnchor']??null;
+        $comparison['draftDaySlot']=($body['draftDaySlot']??null)===true;
+    }
     if ($formulaField) $comparison['tripFormula']=$formula;
     if (array_key_exists('tripChargeOption',$body)) {
         $option=$body['tripChargeOption'];

@@ -59,6 +59,24 @@ foreach ([
         'Only an explicit trip move changes the placement group when writing F');
 }
 
+$slotOrder=workspace_trip_slot_claim([101,102],1,[3=>103],false);
+verify($slotOrder===['day-slots-v1:4',101,102,-1,-2,103],'Saving the third draft keeps two real gaps');
+verify(workspace_trip_slot_projection($slotOrder,[102,103])===['before'=>[[1,1],[1,2]],'next'=>4],
+    'Removing a record from the view preserves the identities of the surrounding gaps');
+verify(workspace_trip_slot_projection($slotOrder,[103])===['before'=>[[0,1],[0,2]],'next'=>4],
+    'A filtered view projects gaps without returning any occupied hidden or archived record IDs');
+$active=[102,103];
+$fullOrder=workspace_trip_slot_order($slotOrder,$active);
+verify(workspace_trip_slot_claim($fullOrder,4,[3=>104],false)===null,'Concurrent second writes cannot consume the same draft twice');
+verify(workspace_trip_slot_claim($fullOrder,4,[1=>104],false)===['day-slots-v1:4',101,102,104,-2,103],
+    'Filling a gap retains the slot of an archived record and every neighboring entry');
+verify(workspace_trip_slot_insert($slotOrder,$active,[104],103,false)===['day-slots-v1:4',101,102,-1,-2,104,103],
+    'Shift paste inserts before its actual target without filling a day gap');
+verify(workspace_trip_slot_remove($slotOrder,[101,102,103],103)===['day-slots-v1:5',101,102,-1,-2,-4],
+    'An explicit move leaves an available space in the source day');
+verify(workspace_trip_slot_move($slotOrder,[101,102,103],[103,101,102])===['day-slots-v1:4',103,101,-1,-2,102],
+    'An explicit move within a day reorders occupied places and preserves its gaps');
+
 foreach (['29.02.2024', '2024-02-29', '17.11.2026'] as $value) verify(vitrine_clipboard_accepts($value, 'date'), 'Valid date '.$value);
 foreach (['29.02.2025', '31.04.2026', '2026-13-01', '17.11', '45200'] as $value) verify(!vitrine_clipboard_accepts($value, 'date'), 'Invalid date '.$value);
 verify(vitrine_clipboard_accepts('2026-11-17T09:05:59', 'datetime'), 'ISO datetime');
