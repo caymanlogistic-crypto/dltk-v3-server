@@ -1,5 +1,6 @@
 'use strict';
 (() => {
+  const firstVacatedSlot=10000;
   function create(ids,withDayDrafts) {
     let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
     let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map();
@@ -29,7 +30,8 @@
         const first=index, start=entries.length;
         const canDraft=withDayDrafts && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(marker.key);
         const gaps=canDraft ? marker.slots?.before??[] : [];
-        const tail=canDraft ? Math.max(0,3-gaps.length,10-marker.count-gaps.length) : 0;
+        const previousGaps=gaps.filter(([,slot])=>slot<firstVacatedSlot).length;
+        const tail=canDraft ? Math.max(0,3-previousGaps,10-marker.count-gaps.length) : 0;
         const free=gaps.length+tail;
         let gap=0, empty=0, next=marker.slots?.next??1;
         function addSlot(number) {
@@ -46,7 +48,7 @@
           recordPositions.set(key,index++);
           addRow(key);
         }
-        for (let i=0;i<tail && next<10000;i++) addSlot(next++);
+        for (let i=0;i<tail && next<firstVacatedSlot;i++) addSlot(next++);
         dayRows.set(marker.key,entries.slice(start));
         tailStarts.set(marker.key,next);
       }
@@ -183,7 +185,7 @@
       const keys=insertBefore ? saved.filter(key=>slots.has(key)) : [...saved];
       const extra=new Map();
       const start=insertBefore ? 0 : keys.indexOf(anchor);
-      for (let slot=tailStarts.get(day);withDayDrafts && slot<10000 && keys.length<start+count;slot++) {
+      for (let slot=tailStarts.get(day);withDayDrafts && slot<firstVacatedSlot && keys.length<start+count;slot++) {
         const key=slotKey(day,slot);
         keys.push(key);
         extra.set(key,{key:day,anchor:marker.rowId});

@@ -64,6 +64,7 @@
   }
 
   function clearRows() {
+    if (!selectedRows.size && lastHeader===null) return;
     selectedRows.clear();
     lastHeader=null;
     draw();

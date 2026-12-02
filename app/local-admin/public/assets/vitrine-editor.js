@@ -1258,7 +1258,11 @@
   }
   function move(cell, rowOffset, columnOffset, wrap = true) {
     table?.classList.add('keyboard-navigation');
-    if(window.VitrineRows)return window.VitrineRows.move(cell,rowOffset,columnOffset,wrap);
+    if (window.VitrineRows) {
+      const moved=window.VitrineRows.move(cell,rowOffset,columnOffset,wrap);
+      if (moved && isTripGrid) window.VitrineRange?.clearRows();
+      return moved;
+    }
     const rowIndex = rowCells.findIndex(row => row.includes(cell));
     if (rowIndex < 0) return false;
     let r = rowIndex + rowOffset, c = rowCells[rowIndex].indexOf(cell) + columnOffset;
@@ -1338,6 +1342,7 @@
       table?.classList.add('keyboard-navigation');
       if (active) { (active.field.disabled && active.requestField ? active.requestField : active.field).focus(); return; }
       const target=selected??tabStop;
+      if (target && isTripGrid) window.VitrineRange?.clearRows();
       if(window.VitrineRows&&target){window.VitrineRows.activate(target);return;}
       target?.focus({preventScroll:true}); if (target) reveal(target); return;
     }
@@ -1408,7 +1413,11 @@
     if (event.key === 'Tab' && move(cell,0,event.shiftKey ? -1 : 1)) { event.preventDefault(); return; }
     if (event.key === 'Home' || event.key === 'End') {
       table?.classList.add('keyboard-navigation');
-      if(window.VitrineRows){event.preventDefault();window.VitrineRows.edge(cell,event.key==='End',event.ctrlKey);return;}
+      if (window.VitrineRows) {
+        event.preventDefault();
+        if (window.VitrineRows.edge(cell,event.key==='End',event.ctrlKey) && isTripGrid) window.VitrineRange?.clearRows();
+        return;
+      }
       event.preventDefault(); const r = rowCells.findIndex(row => row.includes(cell));
       const targetRow = event.ctrlKey ? (event.key === 'Home' ? 0 : rowCells.length-1) : r;
       const next = rowCells[targetRow][event.key === 'Home' ? 0 : rowCells[targetRow].length-1];
@@ -1417,8 +1426,9 @@
     if (['Enter','F2'].includes(event.key)) { event.preventDefault(); const action=next=>{if(event.key==='Enter'&&next.dataset.kind==='time'&&!next.dataset.compactInput)editTime(next);else open(next);};if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,action);else action(cell); }
   });
   function clipboardRowContext(event) {
-    return isTripGrid && (event.target===document.body || event.target.matches('.vitrine-table-scroll') ||
-      event.target.closest('[data-trip-row-selector]'));
+    if (!isTripGrid || event.target.closest('input,textarea,select,[contenteditable="true"]')) return false;
+    return event.target===document.body || event.target.matches('.vitrine-table-scroll') ||
+      event.target.closest('td[data-edit-cell],[data-trip-row-selector]');
   }
   document.addEventListener('copy', event => {
     const range=window.VitrineRange;
@@ -1430,8 +1440,14 @@
   });
   document.addEventListener('paste', event => {
     if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
-    const rowTarget=clipboardRowContext(event) ? window.VitrineRange?.rowTarget() : null;
-    const cell=rowTarget??eventCell(event);
+    const range=window.VitrineRange;
+    const fromSelectedRows=clipboardRowContext(event) && range?.rowSelection().length;
+    const cell=fromSelectedRows ? range.rowTarget() : eventCell(event);
+    if (fromSelectedRows && !cell && event.clipboardData) {
+      event.preventDefault();
+      report('Прокрутите таблицу к выбранной строке перед вставкой.','info');
+      return;
+    }
     const inEditor = active && event.target === active.field;
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'

@@ -39,6 +39,7 @@ foreach (['24001','24 001',"24\u{00A0}001","24\u{202F}001"] as $threshold) {
 verify(workspace_container_type_input(['C'=>''],$containerRule)['threshold']===null,'Container threshold can be cleared');
 verify(workspace_trip_day_draft_date(-202611171)==='2026-11-17'
     && workspace_trip_day_draft_date(-202611172)==='2026-11-17','Both trip drafts inherit the calendar group date');
+verify(workspace_trip_day_draft_date(-2026111710000)==='2026-11-17','A newly vacated gap carries its calendar date');
 foreach ([-202611173,-202602291,-41,-1,202611171] as $row) {
     verify(workspace_trip_day_draft_date($row)===null,'Other and invalid draft numbers do not map to a group date');
 }
@@ -74,21 +75,31 @@ verify(workspace_trip_slot_claim($fullOrder,4,[1=>104],false)===['day-slots-v1:4
 verify(workspace_trip_slot_insert($slotOrder,$active,[104],103,false)===['day-slots-v1:4',101,102,-1,-2,104,103],
     'Shift paste inserts before its actual target without filling a day gap');
 verify(workspace_trip_release_positions($slotOrder,[101,102,103],[103])
-    ===[['day-slots-v1:5',101,102,-1,-2,-4],[103=>4]],'A sparse day releases the exact removed position');
+    ===[['day-slots-v1:4',101,102,-1,-2,-10000,'vacated-slots-v1:10001'],[103=>10000]],
+    'A sparse day releases the exact removed position without changing the existing tail');
 [$releasedOrder,$releasedRows]=workspace_trip_release_positions([], [101,102,103], [102]);
-verify($releasedOrder===['day-slots-v1:2',101,-1,103] && $releasedRows===[102=>1],
-    'Removal within a compact day does not move the adjacent records');
-verify(workspace_trip_slot_projection($releasedOrder,[101,103])===['before'=>[[1,1]],'next'=>2],
+verify($releasedOrder===['day-slots-v1:1',101,-10000,103,'vacated-slots-v1:10001'] && $releasedRows===[102=>10000],
+    'Removal within a compact day preserves its adjacent records and its original tail keys');
+verify(workspace_trip_slot_projection($releasedOrder,[101,103])===['before'=>[[1,10000]],'next'=>1],
     'A released position is visible without sending the archived record ID');
-verify(workspace_trip_restore_position($releasedOrder,1,102)===['day-slots-v1:2',101,102,103],
+verify(workspace_trip_restore_position($releasedOrder,10000,102)===['day-slots-v1:1',101,102,103,'vacated-slots-v1:10001'],
     'Restoring returns the archived record to its former position');
-$claimedOrder=workspace_trip_slot_claim(workspace_trip_slot_order($releasedOrder,[101,103]),2,[1=>104],false);
-verify(workspace_trip_restore_position($claimedOrder,1,102)===null,
+$claimedOrder=workspace_trip_slot_claim(workspace_trip_slot_order($releasedOrder,[101,103]),1,[10000=>104],false,10001);
+verify(workspace_trip_restore_position($claimedOrder,10000,102)===null,
     'Restoring rejects a former position occupied by a new record');
+verify(workspace_trip_slot_claim(workspace_trip_slot_order($claimedOrder,[101,103,104]),1,[10000=>105],false,10001)===null,
+    'A repeated claim on a named vacated position cannot overwrite its occupant');
+[$releasedAgain]=workspace_trip_release_positions($claimedOrder,[101,103,104],[104]);
+verify($releasedAgain===['day-slots-v1:1',101,-10001,103,'vacated-slots-v1:10002'],
+    'Later releases never reuse an occupied position key or advance the existing tail');
+verify(workspace_trip_slot_claim(workspace_trip_slot_order($releasedOrder,[101,103]),1,[1=>104],false,10001)
+    ===['day-slots-v1:2',101,-10000,103,104,'vacated-slots-v1:10001'], 'The original first tail slot can still be claimed');
 verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],101,2,true)
-    ===['day-slots-v1:5',-4,102,-1,101,103], 'Dropping in a middle gap preserves every other position');
+    ===['day-slots-v1:4',-10000,102,-1,101,103,'vacated-slots-v1:10001'],
+    'Dropping in a legacy middle gap preserves every other position');
 verify(workspace_trip_drop_in_slot([], [101,102], 101,1,true)
-    ===['day-slots-v1:3',-2,102,101], 'Dropping in a fresh tail slot leaves the distinct source gap');
+    ===['day-slots-v1:2',-10000,102,101,'vacated-slots-v1:10001'],
+    'Dropping in a fresh tail slot leaves the distinct source gap');
 verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],104,3,false)===null,
     'Dropping on an occupied slot conflicts instead of appending');
 verify(workspace_trip_slot_move($slotOrder,[101,102,103],[103,101,102])===['day-slots-v1:4',103,101,-1,-2,102],
