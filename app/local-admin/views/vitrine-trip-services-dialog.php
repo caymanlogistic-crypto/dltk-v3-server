@@ -25,6 +25,7 @@
             <col class="vitrine-service-rate-column">
             <col class="vitrine-service-quantity-column">
             <col class="vitrine-service-amount-column">
+            <col class="vitrine-service-commission-column" hidden>
           </colgroup>
           <tbody data-service-lines></tbody>
         </table>

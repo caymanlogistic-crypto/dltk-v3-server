@@ -80,6 +80,43 @@ storage_check(workspace_trip_services_client_amount(['BG'=>'125','CJ'=>'20,50'],
     '1 345,50','Client total uses customer storage and the same service amounts');
 storage_check(workspace_trip_services_client_amount([],null,$amended),'—','Unavailable client amounts are shown as a dash');
 storage_check(workspace_trip_storage_client_free_days(['F'=>'0']),0,'A zero-day client allowance remains valid');
+$termsTariff=static fn()=>[
+    ...storage_rows($before,2,[[3,null,100]]),...storage_rows($after,2,[[3,null,300]]),
+];
+$termsStorage=static fn(?int $svh,?int $terminal)=>workspace_terminal_storage_calculate(
+    '2026-11-02','2026-11-05','2026-11-08',40,[$first],$termsTariff,clientFreeDays:$terminal,clientSvhFreeDays:$svh
+);
+storage_check(array_column([$termsStorage(null,null),$termsStorage(0,2),$termsStorage(1,0)],'total'),
+    [50000,70000,120000],'SVH and post-release days use independent allowances');
+storage_check(workspace_client_validate_requisites(['G'=>'00','H'=>'1000.25']),['G'=>'0','H'=>'1 000,25'],
+    'Store an explicit zero for SVH and normalize commission in rubles');
+$clientTerms=['H'=>'1 000'];
+$processing=['train'=>['factor'=>'2']];
+$manualCommission=workspace_trip_service_commission_changes(['train'=>'1 500'],[],$processing,$clientTerms,true);
+storage_check($manualCommission,['train'=>150000],'Store the absolute commission as integer kopecks');
+storage_check(workspace_trip_services_client_amount(['BK'=>'200'],$termsStorage(0,2),[],$processing,100000,[]),
+    '2 900','Client pays the service commission per unit');
+storage_check(workspace_trip_services_client_amount(['BK'=>'200'],$termsStorage(0,2),[],$processing,100000,$manualCommission),
+    '2 400','Client total uses the overridden commission once');
+storage_check(workspace_trip_service_commission_changes(['train'=>''],$manualCommission,$processing,$clientTerms,true),
+    [],'Clearing commission restores the automatic amount');
+storage_check(workspace_trip_service_commission_changes([],$manualCommission,['train'=>['factor'=>'0']],null,false),
+    [],'Removing processing clears its saved commission');
+$inspection=['inspection-100'=>['factor'=>'1']];
+workspace_trip_service_validate_variants([], $processing+$inspection);
+workspace_trip_service_validate_variants([], $processing+['train:2'=>['factor'=>'1']]);
+foreach ([
+    $processing+['wagon'=>['factor'=>'1']],
+    $inspection+['inspection-10-50'=>['factor'=>'1']],
+] as $conflict) {
+    workspace_trip_service_validate_variants($conflict,$conflict);
+    try {
+        workspace_trip_service_validate_variants([],$conflict);
+        throw new RuntimeException('Expected conflicting service variants to be rejected.');
+    } catch (ApiError $error) {
+        storage_check($error->publicCode,'conflicting_terminal_services','Reject new conflicts and preserve existing ones');
+    }
+}
 $reset=workspace_trip_storage_override_changes(['terminal:BE'=>null],$amended,$storageQuote);
 storage_check(array_keys($reset),['client:BE'],'Restoring the terminal rate preserves the client entry');
 storage_check(workspace_trip_storage_adjusted_total($terminal,$reset),[30000,['BC'=>'0','BE'=>'1']],

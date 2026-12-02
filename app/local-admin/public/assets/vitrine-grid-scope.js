@@ -34,7 +34,7 @@
     }
     if (ids) params.set('ids', ids.join(','));
     if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-client-requisites]')) {
-      params.set('clientRequisites','2');
+      params.set('clientRequisites','3');
     }
     if (fleetDocuments) params.set('fleetDocuments','1');
     if (tripDriver) params.set('tripDriver','1');

@@ -780,9 +780,14 @@
         ...(fleetEditor ? {searchKey:fleetSearchKey,showLabels:true} : {})})
       : null;
     const field = control?.field || element(mask || isSingleLine ? 'input' : 'textarea', 'field-input');
-    const clientFreeDays=cell.dataset.column==='F' && Boolean(cell.closest('[data-client-requisites]'));
+    const clientTerms=Boolean(cell.closest('[data-client-requisites]'));
+    const clientFreeDays=clientTerms && ['F','G'].includes(cell.dataset.column);
     if (clientFreeDays) field.inputMode='numeric';
     field.classList.add('vitrine-editor-field');
+    if (clientTerms && cell.dataset.column==='H') {
+      field.classList.add('vitrine-money-input');
+      window.VitrineCompactInput.decimalMoney.bind(field);
+    }
     if (['money','cargo-value'].includes(cell.dataset.compactInput)) field.classList.add('vitrine-money-input');
     field.id = 'vitrine-editor-field';
     field.setAttribute('aria-label', 'Значение ячейки');
