@@ -57,7 +57,7 @@
       || window.VitrineGrid?.rangeBusy());
   }
 
-  async function updateView(reload, direction, flashRestored=direction==='redo') {
+  async function updateView(reload, direction, restoration) {
     if (reload || !window.VitrineRows) {
       if (direction) sessionStorage.setItem('vitrine-undo-success',direction);
       location.reload();
@@ -65,7 +65,7 @@
     }
     if (direction) notice(messages[direction].success,'success');
     try {
-      await window.VitrineRows.refreshManifest({keepViewport:true,reloadRows:true,flashRestored});
+      await window.VitrineRows.refreshManifest({keepViewport:true,reloadRows:true,restoration});
     } catch (error) {
       notice(error.message,'warning');
     }
@@ -84,20 +84,24 @@
         return;
       }
       statusGeneration++;
+      const table = direction==='redo' && !document.body.hasAttribute('data-vitrine-catalog')
+        ? document.body.dataset.workspaceTable : undefined;
+      const values = direction==='redo' ? window.VitrineRows?.captureRestoration?.() : null;
       const response = await fetch(url,{
         method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-        body:JSON.stringify({action:target,direction})
+        body:JSON.stringify({action:target,direction,table})
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error?.message || messages[direction].error);
       setActions(result);
+      const restoration = values ? {values,targets:table ? result.restoredCells : undefined} : null;
       if (editorBusy()) {
         notice(messages[direction].success,'success');
-        remoteRefresh = {reload:remoteRefresh?.reload || result.reload,flashRestored:direction==='redo'};
+        remoteRefresh = {reload:remoteRefresh?.reload || result.reload,restoration};
         scheduleRemoteRefresh();
       } else {
-        await updateView(result.reload,direction);
+        await updateView(result.reload,direction,restoration);
       }
     } catch (error) {
       notice(error.message,'warning');
@@ -120,7 +124,7 @@
       }
       const change = remoteRefresh;
       remoteRefresh = null;
-      void updateView(change.reload,undefined,change.flashRestored);
+      void updateView(change.reload,undefined,change.restoration);
     },120);
   }
 

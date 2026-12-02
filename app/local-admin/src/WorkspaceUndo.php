@@ -205,7 +205,7 @@ function workspace_undo_validate_links(array $targets): void {
 }
 
 function workspace_undo_reverse(array $change,array &$versions,array &$touchedRecords,array &$linkTargets,
-    array &$restored,bool $later): void {
+    array &$restored,bool $later,?array &$previous): void {
     $table = $change['table_name'];
     $name = workspace_undo_identifier($table);
     $before = workspace_undo_image($change['before_row']);
@@ -217,6 +217,10 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
     if ($current !== $expected) workspace_undo_conflict();
     $key = wjson([$table,$args]);
     $restored[$table][$key] = $before;
+    if ($previous!==null && in_array($table,['records','cell_versions'],true)
+        && !array_key_exists($key,$previous[$table]??[])) {
+        $previous[$table][$key] = $current;
+    }
     if ($later) workspace_undo_link_targets($table,$before,$current,$linkTargets);
     foreach (['revision','version','auth_version'] as $field) {
         if (!isset($before[$field]) && !isset($current[$field])) continue;
@@ -331,10 +335,65 @@ function workspace_undo_has_later_writes(array $batch): bool {
             [$batch['audit_cursor'],$batch['actor_id']])->fetchColumn());
 }
 
-function workspace_undo_apply(string $expected,bool $redo): array {
+function workspace_undo_redo_cells(string $scope,array $previous,array $actual): array {
+    $tableId = (int)wquery('SELECT id FROM table_definitions WHERE slug=?',[$scope])->fetchColumn();
+    if ($tableId<1 || !workspace_can('table',(string)$tableId,'view',$tableId)) return [];
+    $changed = $restoredRows = [];
+    foreach ($previous['records']??[] as $key=>$before) {
+        $after = $actual[$key]??null;
+        if ($after===null || (int)$after['table_id']!==$tableId) continue;
+        $id = (int)$after['id'];
+        $old = json_decode($before['values_json']??'{}',true,512,JSON_THROW_ON_ERROR);
+        $new = json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
+        foreach (array_unique([...array_keys($old),...array_keys($new)]) as $column) {
+            if (preg_match('/^(?:[A-Z]{1,3}|U2)$/D',(string)$column) &&
+                ($old[$column]??'')!==($new[$column]??'')) $changed[$id][$column] = true;
+        }
+        foreach (workspace_trip_field_status_directories() as $column=>$definition) {
+            if (($old['fieldColorStatuses'][$column]??'')!==($new['fieldColorStatuses'][$column]??'')
+                && workspace_can('system',$definition['directory'],'view',$tableId)) $changed[$id][$column] = true;
+        }
+        if (($old['clientOrderStatus']??'')!==($new['clientOrderStatus']??'')
+            && workspace_can('system','client-order-statuses','view',$tableId)) $changed[$id]['B'] = true;
+        if (($before===null || (bool)$before['archived']) && !(bool)$after['archived']) $restoredRows[$id] = true;
+    }
+    foreach ($previous['cell_versions']??[] as $key=>$before) {
+        $after = $actual[$key]??null;
+        if ($after===null ||
+            (($before['value']??'')===($after['value']??'') &&
+             ($before['status_id']??null)===($after['status_id']??null) &&
+             (bool)($before['active']??false)===(bool)$after['active'])) continue;
+        $changed[(int)$after['record_id']][$after['field_key']] = true;
+    }
+    $targets = [];
+    $visible = [];
+    $ids = array_keys($changed+$restoredRows);
+    if (!$ids) return [];
+    $definition = array_column(workspace_table($scope)['columns'],null,'letter');
+    foreach (array_chunk($ids,100) as $chunk) {
+        $placeholders = implode(',',array_fill(0,count($chunk),'?'));
+        $rows = wquery("SELECT id,row_num FROM records WHERE table_id=? AND archived=FALSE AND id IN ($placeholders)",
+            [$tableId,...$chunk]);
+        foreach ($rows as $record) {
+            $columns = [];
+            foreach (array_keys($changed[(int)$record['id']]??[]) as $column) {
+                if ($visible[$column]??=(isset($definition[$column])
+                    && workspace_vitrine_field_visible($definition[$column],$tableId)
+                    && ($column!=='R' || workspace_fleet_trip_documents_can_view($tableId)))) $columns[] = $column;
+            }
+            if ($columns || isset($restoredRows[(int)$record['id']])) {
+                $targets[] = ['row'=>(int)$record['row_num'],'columns'=>$columns,
+                    'restored'=>isset($restoredRows[(int)$record['id']])];
+            }
+        }
+    }
+    return $targets;
+}
+
+function workspace_undo_apply(string $expected,bool $redo,?string $scope=null): array {
     $_SERVER['DLTK_UNDO_REQUEST'] = true;
     try {
-        return workspace_transaction(static function () use ($expected,$redo): array {
+        return workspace_transaction(static function () use ($expected,$redo,$scope): array {
             $actor = workspace_current_user();
             $current = workspace_user($actor['id']);
             if (!$current || !$current['active'] || $current['access_paused']
@@ -358,10 +417,11 @@ function workspace_undo_apply(string $expected,bool $redo): array {
             $capture = workspace_undo_capture($actor['id'],$batch['authority']);
             $changes = wquery('SELECT * FROM workspace_undo_changes WHERE batch_id=? ORDER BY id DESC',[$batch['id']]);
             $versions = $records = $linkTargets = $restored = [];
+            $previous = $redo && $scope!==null ? [] : null;
             $reload = false;
             foreach ($changes as $change) {
                 $reload = $reload || workspace_undo_requires_reload($change);
-                workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later);
+                workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later,$previous);
             }
             wquery('SET @dltk_undo_batch=NULL');
             if ($later) workspace_undo_validate_links($linkTargets);
@@ -377,7 +437,8 @@ function workspace_undo_apply(string $expected,bool $redo): array {
             }
             workspace_audit($audit);
             workspace_event('workspace.undo',['actorId'=>$actor['id'],'reload'=>$reload]);
-            return [$redo ? 'redone' : 'undone'=>true,'reload'=>$reload]+workspace_undo_status($actor);
+            $targets = $previous===null ? [] : workspace_undo_redo_cells($scope,$previous,$actual);
+            return [$redo ? 'redone' : 'undone'=>true,'reload'=>$reload,'restoredCells'=>$targets]+workspace_undo_status($actor);
         });
     } catch (PDOException $error) {
         if ($error->getCode()==='23000') workspace_undo_conflict();
@@ -399,5 +460,7 @@ function workspace_undo_endpoint(string $method): never {
         !preg_match('/^[1-9][0-9]{0,19}(?::[1-9][0-9]{0,19})?$/D',$action)) {
         throw new ApiError('invalid_undo','Последнее действие не выбрано.');
     }
-    json_response(workspace_undo_apply($action,$direction==='redo'));
+    $scope = $body['table']??null;
+    json_response(workspace_undo_apply($action,$direction==='redo',
+        is_string($scope) && preg_match('/^[a-z0-9-]{1,80}$/D',$scope) ? $scope : null));
 }

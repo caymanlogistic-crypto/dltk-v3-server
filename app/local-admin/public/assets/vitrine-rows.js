@@ -351,11 +351,48 @@
   const restorationKey=cell=>cell.dataset.row+':'+cell.dataset.column;
   const restorationValue=cell=>JSON.stringify([cell.textContent,cell.style.getPropertyValue('--order-status-fill'),
     cell.style.getPropertyValue('--catalog-fill'),cell.style.getPropertyValue('--status-fill')]);
-  function flashRestoredCells(values) {
-    for (const cell of restorationCells()) {
-      const key=restorationKey(cell);
-      if (values.has(key) && values.get(key)!==restorationValue(cell)) cell.classList.add('just-restored');
+  function captureRestoration() {
+    return new Map(Array.from(restorationCells(),cell=>[restorationKey(cell),restorationValue(cell)]));
+  }
+  function flashRestoredCells() {
+    if (!pendingRestoration || pendingRestoration.generation>mountedReloadGeneration) return;
+    const now=performance.now();
+    pendingRestoration.expires ??= now+5000;
+    if (pendingRestoration.expires<=now) {pendingRestoration=null;return;}
+    const {values,targets}=pendingRestoration;
+    const mountedRows=new Set();
+    if (targets?.size) {
+      const top=table.tHead.getBoundingClientRect().bottom;
+      const bottom=scroll.getBoundingClientRect().bottom;
+      for (const [key] of targets) {
+        if (!positions.has(key)) {targets.delete(key);continue;}
+        const row=cache.get(Number(key));
+        if (!row?.isConnected) continue;
+        const bounds=row.getBoundingClientRect();
+        if (bounds.top<bottom && bounds.bottom>top) mountedRows.add(key);
+      }
     }
+    const flashedRows=new Set();
+    if (values || mountedRows.size) {
+      for (const cell of restorationCells()) {
+        const row=cell.dataset.row;
+        const target=mountedRows.has(row) ? targets.get(row) : null;
+        const key=restorationKey(cell);
+        if (target?.columns.has(cell.dataset.column) ||
+            ((!targets || target) && values?.has(key) && values.get(key)!==restorationValue(cell))) {
+          cell.classList.add('just-restored');
+          flashedRows.add(row);
+        }
+      }
+    }
+    for (const key of mountedRows) {
+      if (targets.get(key).restored && !flashedRows.has(key)) {
+        cache.get(Number(key))?.querySelector('th.vitrine-row-number')?.classList.add('just-restored');
+      }
+      targets.delete(key);
+    }
+    if (targets?.size) pendingRestoration.values=null;
+    else pendingRestoration=null;
   }
   body.addEventListener('animationend',event=>{
     if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored');
@@ -363,6 +400,7 @@
   async function render(){
     if(window.VitrineGrid?.editing())return;
     const plan=viewportPlan;
+    const reloadGeneration=loadedReloadGeneration;
     if(!windowLength()){
       if (removedRows.size) {
         const ticket=generation;
@@ -372,6 +410,8 @@
       clearRemovedRows();
       viewportPlan=null;body.replaceChildren(top,bottom);stamp(top,0);stamp(bottom,0);stamp(tail,0);first=last=0;windowStartPage=0;windowEndPage=-1;prune();table.removeAttribute('aria-busy');
       if (plan) scroll.scrollTop=plan.top;
+      mountedReloadGeneration=reloadGeneration;
+      flashRestoredCells();
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
       return;
     }
@@ -424,7 +464,8 @@
         viewportPlan=null;
         scroll.scrollTop=plan.top;
       }
-      if (plan?.restoration) flashRestoredCells(plan.restoration);
+      mountedReloadGeneration=reloadGeneration;
+      flashRestoredCells();
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
       paintInsertedTrips();
       animateDayRefills();
@@ -454,7 +495,7 @@
     }
   }
   function queue(){if(!frame&&!viewportPlan)frame=requestAnimationFrame(()=>{frame=0;if(!viewportPlan)render();});}
-  scroll.addEventListener('scroll',()=>{paintInsertedTrips();queue();},{passive:true});
+  scroll.addEventListener('scroll',()=>{paintInsertedTrips();flashRestoredCells();queue();},{passive:true});
   const resize = () => {
     headHeight=table.querySelector('thead').getBoundingClientRect().height;
     first=-1;
@@ -644,8 +685,8 @@
     const filters=JSON.parse(appliedColumnFilters);
     if (['BL','DC','DD','DE'].some(column=>Object.hasOwn(filters,column))) refreshActiveColumnFilters();
   }
-  let rowsReloadGeneration=0,loadedReloadGeneration=0;
-  let restoration=null;
+  let rowsReloadGeneration=0,loadedReloadGeneration=0,mountedReloadGeneration=0;
+  let pendingRestoration=null;
   const localRowWrites=new Map();
   function trackRowWrite(requestId,result) {
     localRowWrites.set(requestId,result);
@@ -667,13 +708,15 @@
       ?? dateLayout?.keyAt(positions.get(String(focus.row)));
     createdFocus={...focus,offset:screenTop-headBottom,originalDate,screenTop,startScroll:scroll.scrollTop};
   }
-  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false,reordered=false,groups=null,filtersChanged=false,flashRestored=false}={}){
+  async function refreshManifest({focus=null,keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false,reordered=false,groups=null,filtersChanged=false,restoration}={}){
     keepAbsoluteTop ||= keepViewport;
     if (reloadRows) rowsReloadGeneration++;
-    if (flashRestored) {
-      restoration={generation:rowsReloadGeneration,
-        values:new Map(Array.from(restorationCells(),cell=>[restorationKey(cell),restorationValue(cell)]))};
-    }
+    if (restoration!==undefined) pendingRestoration=restoration ? {
+      values:restoration.values,generation:rowsReloadGeneration,
+      targets:restoration.targets && new Map(restoration.targets.map(target=>[String(target.row),{
+        columns:new Set(target.columns),restored:target.restored
+      }]))
+    } : null;
     if (filledDrafts.length || filtersChanged) manifestWriteEpoch++;
     const filledByDay=new Map();
     for (const key of filledDrafts) {
@@ -772,10 +815,7 @@
           ? rowOffset(positions.get(String(target.row)))-Math.max(0,Math.min(target.offset,availableHeight()-height))
           : returnToEnd ? (todayOffset()??rowOffset(ids.length-1)+height-availableHeight())
             : resetScroll ? 0 : preserveViewport || anchor===undefined || anchorMoved || onBlankDay ? scroll.scrollTop : rowOffset(newAnchor)+offset;
-        const restored=restoration && restoration.generation<=reloadGeneration ? restoration : null;
-        if (restored) restoration=null;
-        viewportPlan={top:Math.max(0,top),focus:target ?? (returnToEnd ? {row:ids.at(-1),onClear:true} : null),dateMoves,
-          restoration:searchChanged || filterChanged ? null : restored?.values};
+        viewportPlan={top:Math.max(0,top),focus:target ?? (returnToEnd ? {row:ids.at(-1),onClear:true} : null),dateMoves};
         await render();
         if(!target&&!returnToEnd&&chosenRow&&!chosen?.closest('[data-draft-slot]')&&!positions.has(chosenRow)){
           const candidate=body.querySelector('td[data-column="'+chosenColumn+'"]:not([hidden])')||table.querySelector('tbody td[data-edit-cell]:not([hidden])');
@@ -907,6 +947,7 @@
   }
 
   window.VitrineRows=Object.freeze({
+    captureRestoration,
     refreshManifest,
     refreshActiveColumnFilters,
     trackRowWrite,
