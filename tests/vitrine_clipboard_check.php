@@ -190,4 +190,17 @@ verify(workspace_column_filter_matches($demoGrid,['A'=>"  Ёлка\u{00A0}№ 2 
     'Column filters combine normalized text and exact displayed values');
 verify(!workspace_column_filter_matches($demoGrid,['A'=>'40','B'=>'filled'],
     ['A'=>['mode'=>'equals','value'=>'40'],'B'=>['mode'=>'equals','value'=>'']]),'Exact empty filters distinguish filled cells');
+$alternatives=[
+    'A'=>[['mode'=>'equals','value'=>'Казань'],['mode'=>'contains','value'=>'тул'],['mode'=>'equals','value'=>'']],
+    'B'=>['mode'=>'equals','value'=>'40'],
+];
+verify(workspace_column_filter_matches($demoGrid,['A'=>'Казань','B'=>'40'],$alternatives),
+    'The first exact condition can satisfy a column filter');
+verify(workspace_column_filter_matches($demoGrid,['A'=>'Тула','B'=>'40'],$alternatives),
+    'A text alternative matches while another column uses the legacy single condition');
+verify(workspace_column_filter_matches($demoGrid,['B'=>'40'],$alternatives),
+    'An empty value can be one of several alternatives');
+verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$alternatives)
+    && !workspace_column_filter_matches($demoGrid,['A'=>'Казань','B'=>'20'],$alternatives),
+    'Every filtered column must have a matching condition');
 echo 'PASS '.$checks." clipboard format, arithmetic and column filter checks\n";

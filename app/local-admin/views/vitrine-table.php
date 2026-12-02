@@ -4,10 +4,12 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
 ?>
     <?php if ($filterColumns): ?>
     <template id="vitrine-column-filter-form">
-      <form class="vitrine-editor" role="dialog" id="vitrine-column-filter-editor">
+      <form class="vitrine-editor" role="dialog" id="vitrine-column-filter-editor" aria-labelledby="vitrine-column-filter-title">
+        <h2 class="vitrine-editor-title" id="vitrine-column-filter-title"></h2>
         <div>
+          <div class="filter-chips cs-options" data-column-filter-conditions role="group" aria-label="Условия фильтра" hidden></div>
           <div data-column-filter-select></div>
-          <p class="vitrine-editor-help" role="status" data-column-filter-loading>Загрузка значений…</p>
+          <p class="vitrine-editor-help" role="status" data-column-filter-loading hidden>Загрузка значений…</p>
           <div class="vitrine-editor-actions">
             <button type="submit" class="btn btn-primary">Сохранить</button>
             <button type="button" class="btn btn-secondary" data-column-filter-cancel>Отмена</button>

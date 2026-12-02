@@ -26,7 +26,14 @@ function workspace_column_filters(array $grid): array {
     $filters=[];
     foreach ($rows as $row) {
         $field=substr($row['key'],strlen($prefix));
-        if (array_key_exists($field,$columns)) $filters[$field]=json_decode($row['value'],true);
+        if (!array_key_exists($field,$columns)) continue;
+        $filter=json_decode($row['value'],true);
+        if (!empty($filter['alternatives'])) {
+            $alternatives=$filter['alternatives'];
+            unset($filter['alternatives']);
+            $filter=[$filter,...$alternatives];
+        }
+        $filters[$field]=$filter;
     }
     return $filters;
 }
@@ -41,12 +48,20 @@ function workspace_column_filter_search_key(string $value): string {
     return str_replace('ё','е',mb_strtolower($value));
 }
 
+function workspace_column_filter_conditions(array $filter): array {
+    return array_is_list($filter) ? $filter : [$filter];
+}
+
 function workspace_column_filter_matches(array $grid,array $values,array $filters): bool {
     foreach ($filters as $field=>$filter) {
         $value=workspace_column_filter_display($grid,$field,$values[$field]??'');
-        $matches=$filter['mode']==='equals' ? $value===$filter['value'] :
-            str_contains(workspace_column_filter_search_key($value),workspace_column_filter_search_key($filter['value']));
-        if (!$matches) return false;
+        $searchValue=null;
+        foreach (workspace_column_filter_conditions($filter) as $condition) {
+            $matches=$condition['mode']==='equals' ? $value===$condition['value'] :
+                str_contains($searchValue??=workspace_column_filter_search_key($value),workspace_column_filter_search_key($condition['value']));
+            if ($matches) continue 2;
+        }
+        return false;
     }
     return true;
 }
@@ -127,14 +142,24 @@ function workspace_column_filters_endpoint(string $method): never {
     if ($filter===null) {
         wquery('DELETE FROM workspace_meta WHERE `key`=?',[$prefix.$field]);
     } else {
-        if (!is_array($filter) || !in_array($filter['mode']??null,['contains','equals'],true) ||
-            !is_string($filter['value']??null) || mb_strlen($filter['value'])>20000) {
-            throw new ApiError('invalid_filter','Укажите значение фильтра длиной до 20 000 символов.');
+        if (!is_array($filter) || !$filter) throw new ApiError('invalid_filter','Укажите значение фильтра.');
+        $conditions=[];
+        foreach (workspace_column_filter_conditions($filter) as $condition) {
+            if (!is_array($condition) || !in_array($condition['mode']??null,['contains','equals'],true) ||
+                !is_string($condition['value']??null) || mb_strlen($condition['value'])>20000) {
+                throw new ApiError('invalid_filter','Укажите значение фильтра длиной до 20 000 символов.');
+            }
+            $mode=$condition['mode'];
+            $value=trim(preg_replace('/\s+/u',' ',$condition['value'])??$condition['value']);
+            if ($mode==='contains' && $value==='') throw new ApiError('invalid_filter','Введите текст для поиска.');
+            $key=wjson([$mode,$mode==='contains' ? workspace_column_filter_search_key($value) : $value]);
+            $conditions[$key]??=['mode'=>$mode,'value'=>$value];
         }
-        $value=trim(preg_replace('/\s+/u',' ',$filter['value'])??$filter['value']);
-        if ($filter['mode']==='contains' && $value==='') throw new ApiError('invalid_filter','Введите текст для поиска.');
+        // The previous release can still read the primary condition after a rollback.
+        $stored=array_shift($conditions);
+        if ($conditions) $stored['alternatives']=array_values($conditions);
         wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE value=incoming.value',
-            [$prefix.$field,wjson(['mode'=>$filter['mode'],'value'=>$value])]);
+            [$prefix.$field,wjson($stored)]);
     }
     json_response(['columnFilters'=>(object)workspace_column_filters($grid)]);
 }
