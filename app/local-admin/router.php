@@ -27,6 +27,14 @@ try {
         $diagnostics->startHandler();
     }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
+    if ($path === '/api/vitrine/tab-session') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
+        if (!hash_equals(csrf_token(), $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
+            throw new ApiError('csrf','Сеанс Витрины изменился.',403);
+        }
+        http_response_code(204);
+        return;
+    }
     if ($path === '/workspace' && ($_GET['section'] ?? null) === 'users') {
         workspace_employee_require_view_scope();
         $url = '/vitrine?catalog=employees';

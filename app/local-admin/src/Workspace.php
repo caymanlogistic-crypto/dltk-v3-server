@@ -466,6 +466,10 @@ function workspace_api(string $path): never {
         json_response(['ticket'=>$ticket,'url'=>runtime_config()['WS_URL'],'cursor'=>(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn(),'userId'=>$u['id']]);
     }
     if($path==='/api/workspace/events'&&$method==='GET'){
+        $sessionToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null;
+        if ($sessionToken !== null && !hash_equals(csrf_token(), $sessionToken)) {
+            throw new ApiError('csrf','Сеанс Витрины изменился.',403);
+        }
         if((int)wquery('SELECT COUNT(*) FROM access_rules')->fetchColumn()>0)throw new ApiError('restricted_events_pending','Передача событий с ограниченными правами ещё не настроена.',403);
         $after=max(0,(int)($_GET['after']??0));$events=[];$cursor=$after;
         foreach(wquery('SELECT id,event_type,payload FROM outbox_events WHERE id>? ORDER BY id LIMIT 200',[$after])->fetchAll() as $e){$cursor=(int)$e['id'];$p=json_decode($e['payload'],true);if(isset($p['userId'])&&(int)$p['userId']!==workspace_current_user()['id'])continue;unset($p['_undoActor']);$events[]=['id'=>$cursor,'event'=>$e['event_type'],'data'=>$p];}
