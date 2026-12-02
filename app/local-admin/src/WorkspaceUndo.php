@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_UNDO_LIMIT = 20;
+
 // Only business data and saved view settings participate. Audit, outbox,
 // request deduplication and credentials have their own lifecycles.
 const WORKSPACE_UNDO_TABLES = [
@@ -52,11 +54,14 @@ function workspace_undo_begin(): void {
     if (($_SERVER['REQUEST_METHOD']??'')!=='POST' || empty($_SESSION['user_id'])
         || ($_SERVER['DLTK_UNDO_REQUEST']??false) || !workspace_undo_enabled()) return;
     $actor = workspace_current_user();
-    wquery('INSERT INTO workspace_undo_batches(actor_id,authority) VALUES(?,?)',
-        [$actor['id'],workspace_undo_authority($actor)]);
-    $batch = (string)workspace_db()->lastInsertId();
-    wquery('SET @dltk_undo_batch=?',[$batch]);
-    $GLOBALS['workspaceUndoBatch'] = $batch;
+    $GLOBALS['workspaceUndoBatch'] = workspace_undo_capture($actor['id'],workspace_undo_authority($actor));
+}
+
+function workspace_undo_capture(int $actorId,string $authority): string {
+    wquery('INSERT INTO workspace_undo_batches(actor_id,authority) VALUES(?,?)',[$actorId,$authority]);
+    $id = (string)workspace_db()->lastInsertId();
+    wquery('SET @dltk_undo_batch=?',[$id]);
+    return $id;
 }
 
 function workspace_undo_finish(): void {
@@ -73,19 +78,48 @@ function workspace_undo_finish(): void {
     }
 
     $actor = workspace_current_user();
-    wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND id<?',[$actor['id'],$batch]);
     $outbox = wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
     $audit = wquery('SELECT COALESCE(MAX(id),0) FROM change_history')->fetchColumn();
     $protected = (int)$changes['protected'];
+    if ($protected) {
+        wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND id<?',[$actor['id'],$batch]);
+        wquery('DELETE FROM workspace_undo_changes WHERE batch_id=?',[$batch]);
+    } else {
+        wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND undone=TRUE',[$actor['id']]);
+        $offset = WORKSPACE_UNDO_LIMIT - 1;
+        $oldest = wquery("SELECT id FROM workspace_undo_batches WHERE actor_id=? ORDER BY id DESC LIMIT 1 OFFSET $offset",
+            [$actor['id']])->fetchColumn();
+        if ($oldest) wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND id<?',[$actor['id'],$oldest]);
+    }
     wquery('UPDATE workspace_undo_batches SET protected_change=?,check_dependencies=?,outbox_cursor=?,audit_cursor=?
         WHERE id=?',[$protected,(int)$changes['dependencies'],$outbox,$audit,$batch]);
-    if ($protected) wquery('DELETE FROM workspace_undo_changes WHERE batch_id=?',[$batch]);
     workspace_event('undo.available',['userId'=>$actor['id']]);
 }
 
-function workspace_undo_latest(int $actorId): ?array {
-    $batch = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? ORDER BY id DESC LIMIT 1',[$actorId])->fetch();
+function workspace_undo_batch(int $actorId,bool $redo): ?array {
+    $order = $redo ? 'ASC' : 'DESC';
+    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND undone=? ORDER BY id $order LIMIT 1",
+        [$actorId,(int)$redo])->fetch();
     return $batch ?: null;
+}
+
+function workspace_undo_token(array $batch): string {
+    return (string)$batch['id'].($batch['transition'] ? ':'.$batch['transition'] : '');
+}
+
+function workspace_undo_status(array $actor): array {
+    $authority = workspace_undo_authority($actor);
+    $undo = $redo = null;
+    $batches = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? ORDER BY id DESC',[$actor['id']]);
+    foreach ($batches as $batch) {
+        if ((int)$batch['undone']) $redo = $batch;
+        else $undo ??= $batch;
+    }
+    $available = static function (?array $batch) use ($authority): ?string {
+        return $batch && !(int)$batch['protected_change'] && hash_equals($batch['authority'],$authority)
+            ? workspace_undo_token($batch) : null;
+    };
+    return ['action'=>$available($undo),'redo'=>$available($redo)];
 }
 
 function workspace_undo_where(string $table,array $row): array {
@@ -95,7 +129,23 @@ function workspace_undo_where(string $table,array $row): array {
 }
 
 function workspace_undo_conflict(): never {
-    throw new ApiError('undo_conflict','Данные изменились после сохранения. Отменить действие не удалось.',409);
+    throw new ApiError('undo_conflict','Данные изменились после сохранения. Действие не выполнено.',409);
+}
+
+function workspace_undo_image(?string $json): ?array {
+    $row = $json===null ? null : json_decode($json,true,512,JSON_THROW_ON_ERROR);
+    if ($row!==null) ksort($row);
+    return $row;
+}
+
+function workspace_undo_snapshot(string $table,array $shape): ?array {
+    [$where,$args] = workspace_undo_where($table,$shape);
+    $columns = array_map('workspace_undo_identifier',array_keys($shape));
+    $selected = implode(',',array_map(static fn(string $column): string=>"CAST($column AS CHAR CHARACTER SET utf8mb4) AS $column",$columns));
+    $name = workspace_undo_identifier($table);
+    $current = wquery("SELECT $selected FROM $name WHERE $where FOR UPDATE",$args)->fetch() ?: null;
+    if ($current!==null) ksort($current);
+    return $current;
 }
 
 function workspace_undo_requires_reload(array $change): bool {
@@ -154,26 +204,26 @@ function workspace_undo_validate_links(array $targets): void {
     }
 }
 
-function workspace_undo_reverse(array $change,array &$versions,array &$touchedRecords,array &$linkTargets,bool $later): void {
+function workspace_undo_reverse(array $change,array &$versions,array &$touchedRecords,array &$linkTargets,
+    array &$restored,bool $later): void {
     $table = $change['table_name'];
     $name = workspace_undo_identifier($table);
-    $before = $change['before_row']===null ? null : json_decode($change['before_row'],true,512,JSON_THROW_ON_ERROR);
-    $after = $change['after_row']===null ? null : json_decode($change['after_row'],true,512,JSON_THROW_ON_ERROR);
-    [$where,$args] = workspace_undo_where($table,$after??$before);
-    $columns = array_map('workspace_undo_identifier',array_keys($after??$before));
-    $selected = implode(',',array_map(static fn(string $column): string=>"CAST($column AS CHAR CHARACTER SET utf8mb4) AS $column",$columns));
-    $current = wquery("SELECT $selected FROM $name WHERE $where FOR UPDATE",$args)->fetch() ?: null;
-    if ($after!==null && $current!==null) {
-        ksort($after);
-        ksort($current);
-    }
-    if ($current !== $after) workspace_undo_conflict();
-    if ($later) workspace_undo_link_targets($table,$before,$after,$linkTargets);
+    $before = workspace_undo_image($change['before_row']);
+    $after = workspace_undo_image($change['after_row']);
+    $shape = $after??$before;
+    [$where,$args] = workspace_undo_where($table,$shape);
+    $current = workspace_undo_snapshot($table,$shape);
+    $expected = $change['expected_row']===null ? $after : workspace_undo_image($change['expected_row']);
+    if ($current !== $expected) workspace_undo_conflict();
+    $key = wjson([$table,$args]);
+    $restored[$table][$key] = $before;
+    if ($later) workspace_undo_link_targets($table,$before,$current,$linkTargets);
     foreach (['revision','version','auth_version'] as $field) {
-        if (!isset($before[$field],$after[$field])) continue;
-        if ($field==='auth_version' && $before[$field]===$after[$field]) continue;
-        $key = wjson([$table,$where,$args,$field]);
-        $versions[$key] = [$name,$where,$args,$field,max((int)$before[$field],(int)$after[$field],$versions[$key][4]??0),false];
+        if (!isset($before[$field]) && !isset($current[$field])) continue;
+        if ($field==='auth_version' && (!isset($before[$field],$current[$field]) || $before[$field]===$current[$field])) continue;
+        $versionKey = $key.':'.$field;
+        $highest = max((int)($before[$field]??0),(int)($current[$field]??0),$versions[$versionKey][4]??0);
+        $versions[$versionKey] = [$name,$where,$args,$field,$highest,$table==='cell_versions' && $before===null];
     }
     if ($table==='records') $touchedRecords[(int)($after??$before)['id']] = true;
     if ($before === null) {
@@ -185,9 +235,6 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
             $retiredLogin = 'undo-'.$after['id'].'-'.bin2hex(random_bytes(6)).'@deleted.invalid';
             wquery("UPDATE $name SET login=?,active=FALSE,auth_version=auth_version+1 WHERE $where",[$retiredLogin,...$args]);
             workspace_mark_row_deleted('directory_deleted_user_',(int)$after['id']);
-        } elseif ($table==='cell_versions') {
-            $versions[wjson(['created-cell',...$args])] = [$name,$where,$args,'revision',(int)$after['revision'],true];
-            wquery("DELETE FROM $name WHERE $where",$args);
         } else {
             if ($later && $table==='catalog_entries') {
                 $kind = (string)wquery('SELECT kind FROM catalogs WHERE id=?',[$after['catalog_id']])->fetchColumn();
@@ -203,7 +250,7 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
         return;
     }
     $fields = array_map('workspace_undo_identifier',array_keys($before));
-    if ($after===null) {
+    if ($current===null) {
         wquery("INSERT INTO $name (".implode(',',$fields).') VALUES('.
             implode(',',array_fill(0,count($fields),'?')).')',array_values($before));
         return;
@@ -212,55 +259,117 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
     wquery("UPDATE $name SET $assignments WHERE $where",[...array_values($before),...$args]);
 }
 
-function workspace_undo_apply(string $expected): array {
+// A replay creates fresh revisions. Only update the nearest matching saved
+// expectation for the same row, and only if it matches the exact old image.
+function workspace_undo_rebase(array $batch,bool $redo,array $restored,array $actual): void {
+    foreach ($restored as $table=>$rows) {
+        $order = $redo ? 'ASC' : 'DESC';
+        $changes = wquery("SELECT c.id,c.before_row,c.after_row,c.expected_row
+            FROM workspace_undo_batches b JOIN workspace_undo_changes c ON c.batch_id=b.id
+            WHERE b.actor_id=? AND b.undone=? AND b.id ".($redo ? '>' : '<')."? AND c.table_name=?
+            ORDER BY b.id $order,c.id DESC",[$batch['actor_id'],(int)$redo,$batch['id'],$table]);
+        foreach ($changes as $change) {
+            $after = workspace_undo_image($change['after_row']);
+            [,$args] = workspace_undo_where($table,$after??workspace_undo_image($change['before_row']));
+            $key = wjson([$table,$args]);
+            if (!array_key_exists($key,$rows) || !array_key_exists($key,$actual)) continue;
+            $expected = $change['expected_row']===null ? $after : workspace_undo_image($change['expected_row']);
+            if ($expected===$rows[$key] && $expected!==$actual[$key]) {
+                wquery('UPDATE workspace_undo_changes SET expected_row=? WHERE id=?',[wjson($actual[$key]),$change['id']]);
+            }
+            unset($rows[$key]);
+            if (!$rows) break;
+        }
+    }
+}
+
+function workspace_undo_replace_tape(array $batch,string $capture,array $versions,array $records): array {
+    $normalized = [];
+    foreach ($versions as [$table,$where,$args,$field,$revision,$created]) {
+        $name = trim($table,'`');
+        $normalized[wjson([$name,$args])] = true;
+        if ($created) {
+            wquery("INSERT INTO cell_versions(record_id,field_key,value,revision,active,status_id)
+                SELECT id,?,'',?,FALSE,NULL FROM records WHERE id=? AND archived=FALSE
+                ON DUPLICATE KEY UPDATE revision=GREATEST(cell_versions.revision,?)",
+                [$args[1],$revision+1,$args[0],$revision+1]);
+            continue;
+        }
+        $column = workspace_undo_identifier($field);
+        wquery("UPDATE $table SET $column=? WHERE $where",[$revision+1,...$args]);
+    }
+    foreach (array_keys($records) as $record) {
+        wquery('UPDATE records SET updated_at=UTC_TIMESTAMP(6) WHERE id=?',[$record]);
+        $normalized[wjson(['records',[(string)$record]])] = true;
+    }
+    $actual = [];
+    $changes = wquery('SELECT id,table_name,before_row,after_row FROM workspace_undo_changes WHERE batch_id=? ORDER BY id DESC',[$capture]);
+    foreach ($changes as $change) {
+        $table = $change['table_name'];
+        $after = workspace_undo_image($change['after_row']);
+        $shape = $after??workspace_undo_image($change['before_row']);
+        [,$args] = workspace_undo_where($table,$shape);
+        $key = wjson([$table,$args]);
+        if (array_key_exists($key,$actual)) continue;
+        $actual[$key] = isset($normalized[$key]) ? workspace_undo_snapshot($table,$shape) : $after;
+        if ($actual[$key]!==$after) {
+            wquery('UPDATE workspace_undo_changes SET after_row=? WHERE id=?',
+                [$actual[$key]===null ? null : wjson($actual[$key]),$change['id']]);
+        }
+    }
+    wquery('DELETE FROM workspace_undo_changes WHERE batch_id=?',[$batch['id']]);
+    wquery('UPDATE workspace_undo_changes SET batch_id=? WHERE batch_id=?',[$batch['id'],$capture]);
+    wquery('DELETE FROM workspace_undo_batches WHERE id=?',[$capture]);
+    return $actual;
+}
+
+function workspace_undo_has_later_writes(array $batch): bool {
+    return (bool)(wquery("SELECT 1 FROM outbox_events WHERE id>? AND event_type<>'undo.available'
+        AND COALESCE(payload->>'$._undoActor',IF(event_type='workspace.undo',payload->>'$.actorId',NULL),'')<>? LIMIT 1",
+        [$batch['outbox_cursor'],(string)$batch['actor_id']])->fetchColumn()
+        || wquery('SELECT 1 FROM change_history WHERE id>? AND NOT (actor_id <=> ?) LIMIT 1',
+            [$batch['audit_cursor'],$batch['actor_id']])->fetchColumn());
+}
+
+function workspace_undo_apply(string $expected,bool $redo): array {
     $_SERVER['DLTK_UNDO_REQUEST'] = true;
     try {
-        return workspace_transaction(static function () use ($expected): array {
+        return workspace_transaction(static function () use ($expected,$redo): array {
             $actor = workspace_current_user();
             $current = workspace_user($actor['id']);
             if (!$current || !$current['active'] || $current['access_paused']
                 || (int)$current['auth_version']!==(int)($_SESSION['auth_version']??0)) {
                 throw new ApiError('unauthenticated','Войдите в систему.',401);
             }
-            $batch = workspace_undo_latest($actor['id']);
-            if (!$batch || !hash_equals((string)$batch['id'],$expected)) {
-                throw new ApiError('undo_stale','Последнее действие изменилось. Нажмите отмену ещё раз.',409);
+            $batch = workspace_undo_batch($actor['id'],$redo);
+            if (!$batch || !hash_equals(workspace_undo_token($batch),$expected)) {
+                throw new ApiError('undo_stale','История действий изменилась. Повторите попытку.',409);
             }
             if ((int)$batch['protected_change']) {
                 throw new ApiError('undo_unavailable','Изменение пароля нельзя отменить из панели Витрины.',409);
             }
             if (!hash_equals($batch['authority'],workspace_undo_authority($actor))) {
-                throw new ApiError('forbidden','Права изменились после сохранения. Отмена недоступна.',403);
+                throw new ApiError('forbidden','Права изменились после сохранения. Действие недоступно.',403);
             }
-            $later = (bool)(wquery('SELECT 1 FROM outbox_events WHERE id>? AND event_type<>? LIMIT 1',[$batch['outbox_cursor'],'undo.available'])->fetchColumn() ||
-                 wquery('SELECT 1 FROM change_history WHERE id>? LIMIT 1',[$batch['audit_cursor']])->fetchColumn());
+            $later = workspace_undo_has_later_writes($batch);
             if ((int)$batch['check_dependencies'] && $later) {
                 workspace_undo_conflict();
             }
+            $capture = workspace_undo_capture($actor['id'],$batch['authority']);
             $changes = wquery('SELECT * FROM workspace_undo_changes WHERE batch_id=? ORDER BY id DESC',[$batch['id']]);
-            $versions = $records = $linkTargets = [];
+            $versions = $records = $linkTargets = $restored = [];
             $reload = false;
             foreach ($changes as $change) {
                 $reload = $reload || workspace_undo_requires_reload($change);
-                workspace_undo_reverse($change,$versions,$records,$linkTargets,$later);
+                workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later);
             }
+            wquery('SET @dltk_undo_batch=NULL');
             if ($later) workspace_undo_validate_links($linkTargets);
-            foreach ($versions as [$table,$where,$args,$field,$revision,$created]) {
-                if ($created) {
-                    wquery("INSERT INTO cell_versions(record_id,field_key,value,revision,active,status_id)
-                        SELECT id,?,'',?,FALSE,NULL FROM records WHERE id=? AND archived=FALSE
-                        ON DUPLICATE KEY UPDATE revision=GREATEST(cell_versions.revision,?)",
-                        [$args[1],$revision+1,$args[0],$revision+1]);
-                    continue;
-                }
-                $column = workspace_undo_identifier($field);
-                wquery("UPDATE $table SET $column=? WHERE $where",[$revision+1,...$args]);
-            }
-            foreach (array_keys($records) as $record) {
-                wquery('UPDATE records SET updated_at=UTC_TIMESTAMP(6) WHERE id=?',[$record]);
-            }
-            wquery('DELETE FROM workspace_undo_batches WHERE id=?',[$batch['id']]);
-            $audit = ['category'=>'undo','label'=>'Отмена последнего действия','action'=>'undo'];
+            $actual = workspace_undo_replace_tape($batch,$capture,$versions,$records);
+            workspace_undo_rebase($batch,$redo,$restored,$actual);
+            wquery('UPDATE workspace_undo_batches SET undone=?,transition=transition+1 WHERE id=?',[(int)!$redo,$batch['id']]);
+            $audit = ['category'=>'undo','label'=>$redo ? 'Возврат отменённого действия' : 'Отмена последнего действия',
+                'action'=>$redo ? 'redo' : 'undo'];
             if (count($records)===1) {
                 $id = array_key_first($records);
                 $record = wquery('SELECT table_id,row_num FROM records WHERE id=?',[$id])->fetch();
@@ -268,7 +377,7 @@ function workspace_undo_apply(string $expected): array {
             }
             workspace_audit($audit);
             workspace_event('workspace.undo',['actorId'=>$actor['id'],'reload'=>$reload]);
-            return ['undone'=>true,'reload'=>$reload];
+            return [$redo ? 'redone' : 'undone'=>true,'reload'=>$reload]+workspace_undo_status($actor);
         });
     } catch (PDOException $error) {
         if ($error->getCode()==='23000') workspace_undo_conflict();
@@ -280,14 +389,15 @@ function workspace_undo_endpoint(string $method): never {
     $actor = workspace_current_user();
     $enabled = workspace_undo_enabled();
     if ($method==='GET') {
-        $batch = $enabled ? workspace_undo_latest($actor['id']) : null;
-        json_response(['supported'=>$enabled,'action'=>$batch && !(int)$batch['protected_change']
-            && hash_equals($batch['authority'],workspace_undo_authority($actor)) ? (string)$batch['id'] : null]);
+        json_response(['supported'=>$enabled]+($enabled ? workspace_undo_status($actor) : ['action'=>null,'redo'=>null]));
     }
     if (!$enabled) throw new ApiError('undo_unavailable','Отмена пока недоступна.',503);
-    $action = wbody()['action']??null;
-    if (!is_string($action) || !preg_match('/^[1-9][0-9]{0,19}$/D',$action)) {
+    $body = wbody();
+    $action = $body['action']??null;
+    $direction = $body['direction']??'undo';
+    if (!in_array($direction,['undo','redo'],true) || !is_string($action) ||
+        !preg_match('/^[1-9][0-9]{0,19}(?::[1-9][0-9]{0,19})?$/D',$action)) {
         throw new ApiError('invalid_undo','Последнее действие не выбрано.');
     }
-    json_response(workspace_undo_apply($action));
+    json_response(workspace_undo_apply($action,$direction==='redo'));
 }

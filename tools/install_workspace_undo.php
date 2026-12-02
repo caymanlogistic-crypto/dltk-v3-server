@@ -36,6 +36,8 @@ $db->exec('CREATE TABLE IF NOT EXISTS workspace_undo_batches (
     check_dependencies BOOLEAN NOT NULL DEFAULT FALSE,
     outbox_cursor BIGINT UNSIGNED NOT NULL DEFAULT 0,
     audit_cursor BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    undone BOOLEAN NOT NULL DEFAULT FALSE,
+    transition BIGINT UNSIGNED NOT NULL DEFAULT 0,
     INDEX actor_latest(actor_id,id)
 ) ENGINE=InnoDB');
 $db->exec('CREATE TABLE IF NOT EXISTS workspace_undo_changes (
@@ -44,11 +46,25 @@ $db->exec('CREATE TABLE IF NOT EXISTS workspace_undo_changes (
     table_name VARCHAR(64) NOT NULL,
     before_row JSON,
     after_row JSON,
+    expected_row JSON,
     protected_change BOOLEAN NOT NULL,
     check_dependencies BOOLEAN NOT NULL,
     INDEX batch_order(batch_id,id),
     FOREIGN KEY (batch_id) REFERENCES workspace_undo_batches(id) ON DELETE CASCADE
 ) ENGINE=InnoDB');
+
+foreach ([
+    'workspace_undo_batches'=>['undone'=>'BOOLEAN NOT NULL DEFAULT FALSE',
+        'transition'=>'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+    'workspace_undo_changes'=>['expected_row'=>'JSON'],
+] as $table=>$definitions) {
+    $name = workspace_undo_identifier($table);
+    $existing = wquery("SHOW COLUMNS FROM $name")->fetchAll(PDO::FETCH_COLUMN);
+    foreach (array_diff_key($definitions,array_flip($existing)) as $column=>$definition) {
+        $column = workspace_undo_identifier($column);
+        $db->exec("ALTER TABLE $name ADD COLUMN $column $definition");
+    }
+}
 
 function undo_projection(string $source,array $columns): string {
     $fields = [];
@@ -84,4 +100,4 @@ foreach ($projections as $table=>$columns) {
             END");
     }
 }
-fwrite(STDOUT,"Undo tables and triggers are ready. Grant application access and enable user_undo_v1 as documented.\n");
+fwrite(STDOUT,"Undo and redo schema is ready. Grant application access and enable user_undo_v1 as documented.\n");

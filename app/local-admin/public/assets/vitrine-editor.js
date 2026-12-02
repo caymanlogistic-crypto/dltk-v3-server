@@ -1241,7 +1241,7 @@
   });
 
   document.addEventListener('keydown', event => {
-    if (window.VitrineRangePaste?.busy()) return;
+    if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
     if (event.key === 'F6' && !document.querySelector('dialog[open]')) {
       event.preventDefault();
       table?.classList.add('keyboard-navigation');
@@ -1252,7 +1252,7 @@
     if (active) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyZ' && !event.target.closest('input, textarea, [contenteditable="true"], dialog')) {
       event.preventDefault();
-      if (!window.VitrineUndo?.handleKey()) undoPaste();
+      undoPaste();
       return;
     }
     const cell = eventCell(event);

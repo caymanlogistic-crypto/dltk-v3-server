@@ -75,7 +75,9 @@ def allowed(event, user_id):
 
 
 def envelope(row):
-    return {'type': 'event', 'id': int(row['id']), 'event': row['event_type'], 'data': json.loads(row['payload']) if isinstance(row['payload'], str) else row['payload']}
+    payload = json.loads(row['payload']) if isinstance(row['payload'], str) else dict(row['payload'])
+    payload.pop('_undoActor', None)
+    return {'type': 'event', 'id': int(row['id']), 'event': row['event_type'], 'data': payload}
 
 
 def valid_cell_shape(cell):

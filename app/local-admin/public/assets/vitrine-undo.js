@@ -1,12 +1,18 @@
 (() => {
   'use strict';
-  const button = document.querySelector('[data-vitrine-undo]');
-  if (!button) return;
+  const buttons = {
+    undo:document.querySelector('[data-vitrine-undo]'),
+    redo:document.querySelector('[data-vitrine-redo]')
+  };
+  if (!buttons.undo || !buttons.redo) return;
   const url = window.DltkPaths.path('/api/workspace/undo');
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const notice = (message,tone) => window.PlanexNotifications.show({message,tone});
-  const success = 'Последнее действие отменено.';
-  let action = null;
+  const messages = {
+    undo:{success:'Последнее действие отменено.',empty:'Нет сохранённого действия для отмены.',error:'Не удалось отменить действие.'},
+    redo:{success:'Отменённое действие возвращено.',empty:'Нет отменённого действия для возврата.',error:'Не удалось вернуть действие.'}
+  };
+  let actions = {undo:null,redo:null};
   let supported = false;
   let saving = false;
   let statusRequest;
@@ -15,8 +21,13 @@
   let remoteRefresh = null;
   let remoteTimer = null;
 
-  function updateButton() {
-    button.disabled = !action || saving;
+  function updateButtons() {
+    for (const [direction,button] of Object.entries(buttons)) button.disabled = !actions[direction] || saving;
+  }
+
+  function setActions(state) {
+    actions = {undo:state.action,redo:state.redo};
+    updateButtons();
   }
 
   function readStatus() {
@@ -30,8 +41,7 @@
       const state = await response.json();
       if (generation!==statusGeneration) return;
       supported = state.supported;
-      action = state.action;
-      updateButton();
+      setActions(state);
     }).catch(() => {}).finally(() => {
       statusRequest = null;
       if (statusQueued) {
@@ -47,13 +57,13 @@
       || window.VitrineGrid?.rangeBusy());
   }
 
-  async function updateView(reload, local) {
+  async function updateView(reload, direction) {
     if (reload || !window.VitrineRows) {
-      if (local) sessionStorage.setItem('vitrine-undo-success','1');
+      if (direction) sessionStorage.setItem('vitrine-undo-success',direction);
       location.reload();
       return;
     }
-    if (local) notice(success,'success');
+    if (direction) notice(messages[direction].success,'success');
     try {
       await window.VitrineRows.refreshManifest({keepViewport:true,reloadRows:true});
     } catch (error) {
@@ -61,39 +71,39 @@
     }
   }
 
-  async function undo() {
+  async function moveHistory(direction) {
     if (saving || editorBusy()) return;
     saving = true;
-    const expected = action;
-    updateButton();
+    const expected = actions[direction];
+    updateButtons();
     try {
       if (!expected) await readStatus();
-      if (!action) {
-        notice('Нет сохранённого действия для отмены.','info');
+      const target = expected ?? actions[direction];
+      if (!target) {
+        notice(messages[direction].empty,'info');
         return;
       }
-      const target = expected ?? action;
       statusGeneration++;
       const response = await fetch(url,{
         method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-        body:JSON.stringify({action:target})
+        body:JSON.stringify({action:target,direction})
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error?.message || 'Не удалось отменить действие.');
-      action = null;
+      if (!response.ok) throw new Error(result.error?.message || messages[direction].error);
+      setActions(result);
       if (editorBusy()) {
-        notice(success,'success');
+        notice(messages[direction].success,'success');
         remoteRefresh = {reload:remoteRefresh?.reload || result.reload};
         scheduleRemoteRefresh();
       } else {
-        await updateView(result.reload,true);
+        await updateView(result.reload,direction);
       }
     } catch (error) {
       notice(error.message,'warning');
     } finally {
       saving = false;
-      updateButton();
+      updateButtons();
       await readStatus();
     }
   }
@@ -110,26 +120,20 @@
       }
       const change = remoteRefresh;
       remoteRefresh = null;
-      void updateView(change.reload,false);
+      void updateView(change.reload);
     },120);
   }
 
-  window.VitrineUndo = Object.freeze({
-    handleKey() {
-      if (!supported) return false;
-      void undo();
-      return true;
-    }
+  document.addEventListener('keydown',event => {
+    if (!supported || (!event.ctrlKey && !event.metaKey) || event.altKey || event.defaultPrevented || editorBusy() ||
+        event.target.closest?.('input, textarea, [contenteditable="true"], dialog')) return;
+    const direction = event.code==='KeyZ' ? (event.shiftKey ? 'redo' : 'undo')
+      : (event.code==='KeyY' && event.ctrlKey && !event.shiftKey ? 'redo' : null);
+    if (!direction) return;
+    event.preventDefault();
+    if (!event.repeat) void moveHistory(direction);
   });
-  button.addEventListener('click',undo);
-  if (document.getElementById('ws-content')) {
-    document.addEventListener('keydown',event => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code==='KeyZ' &&
-          !event.target.closest('input, textarea, [contenteditable="true"], dialog') && window.VitrineUndo.handleKey()) {
-        event.preventDefault();
-      }
-    });
-  }
+  for (const [direction,button] of Object.entries(buttons)) button.addEventListener('click',() => moveHistory(direction));
   document.addEventListener('close',() => {
     void readStatus();
     scheduleRemoteRefresh();
@@ -157,9 +161,10 @@
   setInterval(() => {
     if (supported && !document.hidden && document.documentElement.dataset.liveState!=='online') void readStatus();
   },2500);
-  if (sessionStorage.getItem('vitrine-undo-success')) {
+  const previous = sessionStorage.getItem('vitrine-undo-success');
+  if (previous) {
     sessionStorage.removeItem('vitrine-undo-success');
-    notice(success,'success');
+    notice((messages[previous]??messages.undo).success,'success');
   }
   void readStatus();
 })();

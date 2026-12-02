@@ -300,7 +300,11 @@ function workspace_transaction(callable $write): mixed {
         throw $error;
     }
 }
-function workspace_event(string $type,array $payload): int {wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);return (int)workspace_db()->lastInsertId();}
+function workspace_event(string $type,array $payload): int {
+    if (isset($GLOBALS['workspaceUndoBatch'])) $payload['_undoActor']=(int)$_SESSION['user_id'];
+    wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);
+    return (int)workspace_db()->lastInsertId();
+}
 function workspace_publish_inserted_rows(array $table,array $rows,int $actorId,?string $requestId=null): void {
     workspace_event('row.changed',['tableSlug'=>$table['slug'],'row'=>$rows[0],
         'insertedRows'=>$rows,'actorId'=>$actorId,'requestId'=>$requestId]);
@@ -373,7 +377,7 @@ function workspace_api(string $path): never {
     if($path==='/api/workspace/events'&&$method==='GET'){
         if((int)wquery('SELECT COUNT(*) FROM access_rules')->fetchColumn()>0)throw new ApiError('restricted_events_pending','Передача событий с ограниченными правами ещё не настроена.',403);
         $after=max(0,(int)($_GET['after']??0));$events=[];$cursor=$after;
-        foreach(wquery('SELECT id,event_type,payload FROM outbox_events WHERE id>? ORDER BY id LIMIT 200',[$after])->fetchAll() as $e){$cursor=(int)$e['id'];$p=json_decode($e['payload'],true);if(isset($p['userId'])&&(int)$p['userId']!==workspace_current_user()['id'])continue;$events[]=['id'=>$cursor,'event'=>$e['event_type'],'data'=>$p];}
+        foreach(wquery('SELECT id,event_type,payload FROM outbox_events WHERE id>? ORDER BY id LIMIT 200',[$after])->fetchAll() as $e){$cursor=(int)$e['id'];$p=json_decode($e['payload'],true);if(isset($p['userId'])&&(int)$p['userId']!==workspace_current_user()['id'])continue;unset($p['_undoActor']);$events[]=['id'=>$cursor,'event'=>$e['event_type'],'data'=>$p];}
         json_response(['events'=>$events,'cursor'=>$cursor]);
     }
     if($path==='/api/workspace/history'&&$method==='GET'){
