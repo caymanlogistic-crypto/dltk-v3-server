@@ -153,7 +153,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=column-filters')) ?>"></script>
   <?php if ($filterColumns): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=multiple-conditions')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=quick-catalog-2'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
