@@ -898,8 +898,11 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $revision++;
         if ($writeValue) {
-            $values[$key]=$value;
-            if ($key==='F' && !$created) unset($values['tripClipboardDay']);
+            if ($t['slug']==='vyvoz' && $key==='F') {
+                workspace_trip_update_loading_date($values,$value,!empty($body['tripMove']));
+            } else {
+                $values[$key]=$value;
+            }
         }
         $statusId=$key==='A'?($body['statusId']??null):null;
         if ($key==='AZ' && $writeValue) workspace_trip_services_change_mode($t,$r,$values,$u,$before,$action,$request,$operation);

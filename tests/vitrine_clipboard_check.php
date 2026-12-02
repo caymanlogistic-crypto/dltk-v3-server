@@ -43,6 +43,22 @@ foreach ([-202611173,-202602291,-41,-1,202611171] as $row) {
     verify(workspace_trip_day_draft_date($row)===null,'Other and invalid draft numbers do not map to a group date');
 }
 
+foreach ([
+    [['F'=>'17.11.26'],'18.11.26',false,'2026-11-17','2026-11-17'],
+    [['F'=>'17.11.26'],'',false,'2026-11-17','2026-11-17'],
+    [['F'=>''],'18.11.26',false,'undated','undated'],
+    [['F'=>'neither date nor empty'],'18.11.26',false,'ambiguous','ambiguous'],
+    [['F'=>'17.11.26'],'2026-11-17',false,'2026-11-17',null],
+    [['F'=>'','tripClipboardDay'=>'2026-11-17'],'18.11.26',false,'2026-11-17','2026-11-17'],
+    [['F'=>'18.11.26','tripClipboardDay'=>'2026-11-17'],'18.11.26',true,'2026-11-18',null],
+    [['F'=>'17.11.26'],'18.11.26',true,'2026-11-18',null],
+] as [$values,$date,$move,$day,$storedPlacement]) {
+    workspace_trip_update_loading_date($values,$date,$move);
+    verify($values['F']===$date && ($values['tripClipboardDay']??null)===$storedPlacement
+        && workspace_trip_display_group($values['F'],$values['tripClipboardDay']??null)===$day,
+        'Only an explicit trip move changes the placement group when writing F');
+}
+
 foreach (['29.02.2024', '2024-02-29', '17.11.2026'] as $value) verify(vitrine_clipboard_accepts($value, 'date'), 'Valid date '.$value);
 foreach (['29.02.2025', '31.04.2026', '2026-13-01', '17.11', '45200'] as $value) verify(!vitrine_clipboard_accepts($value, 'date'), 'Invalid date '.$value);
 verify(vitrine_clipboard_accepts('2026-11-17T09:05:59', 'datetime'), 'ISO datetime');

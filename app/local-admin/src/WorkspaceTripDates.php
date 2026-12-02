@@ -47,6 +47,19 @@ function workspace_trip_display_group(mixed $raw,mixed $placement): string {
         ? $placement : workspace_trip_date_group_key($raw);
 }
 
+function workspace_trip_update_loading_date(array &$values,string $date,bool $moveBetweenDays): void {
+    if ($moveBetweenDays) {
+        unset($values['tripClipboardDay']);
+    } else {
+        $placement=$values['tripClipboardDay']??null;
+        $currentDay=workspace_trip_display_group($values['F']??null,$placement);
+        if ($currentDay!==workspace_trip_display_group($date,$placement)) {
+            $values['tripClipboardDay']=$currentDay;
+        }
+    }
+    $values['F']=$date;
+}
+
 function workspace_trip_day_draft_date(int $row): ?string {
     if (!preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})(?:[12]|0[1-9]|10|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})$/D',(string)$row,$parts)) return null;
     [, $year, $month, $day]=$parts;
