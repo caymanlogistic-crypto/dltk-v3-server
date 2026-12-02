@@ -129,7 +129,7 @@ REGEX;
 
 function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $archive): Generator {
     $slots=implode(',',array_fill(0,count($wanted),'?'));
-    $archiveVisibility=$archive ? ' AND '.workspace_archive_row_visible() : '';
+    $visibility=$archive ? workspace_archive_row_visible() : 'r.row_num>1';
     $order=$archive ? 'DESC' : 'ASC';
     $rows=wquery("SELECT r.row_num,e.name AS reference_name,v.record_id AS has_version,v.active,v.value AS edit,
         IF(e.id IS NULL AND (v.record_id IS NULL OR v.active=0),r.metadata_zlib,NULL) AS metadata_zlib,
@@ -139,7 +139,7 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
         LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='E'
         LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='E'
         LEFT JOIN catalog_entries e ON e.id=rr.entry_id
-        WHERE r.table_id=? AND r.archived=? AND r.row_num IN ($slots)$archiveVisibility
+        WHERE r.table_id=? AND r.archived=? AND r.row_num IN ($slots) AND $visibility
         ORDER BY r.row_num $order",[$table['id'],(int)$archive,...$wanted]);
     $indexes=[column_number('E')=>true];
     foreach ($rows as $row) {
