@@ -50,7 +50,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             return $result;
         }
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
-        $draftDays=[];
+        $draftDays=$draftAssignments=[];
         if ($pasteDay!==null) {
             $table=workspace_table();
             workspace_require('field','F','view',$table['id']);
@@ -102,6 +102,9 @@ function vitrine_save_range(?string $directory, array $body): array {
                 unset($ids[$slot]);
                 if (isset($newRows[$slot])) {
                     $ids[$newRows[$slot]]=$newRows[$slot];
+                    if ($displayDay!==null && $insertBefore===null) {
+                        $draftAssignments[$slot]=['row'=>$newRows[$slot],'slot'=>($firstCell['draftDaySlot']??null)===true];
+                    }
                     if ($displayDay!==null && trim($targets[$slot]['F']['value']??'')!=='') {
                         $draftDays[$newRows[$slot]]=$displayDay;
                     }
@@ -195,12 +198,18 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
             $results[$index] = ['row'=>$row,'column'=>$column,'result'=>$result];
         }
-        foreach ($emptyCandidates as $row=>$_) {
+        if ($emptyCandidates) {
             $table=$data['table'];
-            $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',
-                [$table['id'],$row])->fetch();
-            if ($record && workspace_remove_empty_trip($table,$record,
-                json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR),$request,$user)) $removedRows[]=$row;
+            $numbers=array_keys($emptyCandidates);
+            $slots=implode(',',array_fill(0,count($numbers),'?'));
+            $records=wquery("SELECT * FROM records WHERE table_id=? AND row_num IN ($slots) AND archived=FALSE FOR UPDATE",
+                [$table['id'],...$numbers])->fetchAll();
+            $byNumber=array_column($records,null,'row_num');
+            $ordered=[];
+            foreach ($numbers as $number) {
+                if (isset($byNumber[$number])) $ordered[]=$byNumber[$number];
+            }
+            $removedRows=workspace_remove_empty_trips_after_paste($table,$ordered,$request,$user);
         }
         foreach ($restoredRows as $row) {
             $values=wquery('SELECT values_json FROM records WHERE table_id=? AND row_num=?',[$data['table']['id'],$row])->fetchColumn();
@@ -209,6 +218,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
         }
         foreach ($draftDays as $row=>$day) workspace_trip_set_display_day($data['table']['id'],$row,$day);
+        if ($draftAssignments) workspace_trip_claim_draft_slots($data['table'],$draftAssignments,$request,true);
         if ($pasteDay!==null && $insertBefore===null) foreach ($targets as $row=>$columns) {
             if ($row>0 && isset($columns['F']) && !in_array($row,$removedRows,true)) {
                 workspace_trip_set_display_day($data['table']['id'],$row,$pasteDay);

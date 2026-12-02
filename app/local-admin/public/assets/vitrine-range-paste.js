@@ -14,9 +14,12 @@
   }
 
   function payload(cell,value) {
-    const anchor=cell.closest('[data-trip-draft-anchor]')?.dataset.tripDraftAnchor;
+    const draft=cell.closest('[data-trip-draft]');
+    const anchor=draft?.dataset.tripDraftAnchor;
     return {row:Number(cell.dataset.row),column:cell.dataset.column,value,
-      revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,...(anchor ? {draftAnchor:Number(anchor)} : {})};
+      revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,
+      ...(anchor ? {draftAnchor:Number(anchor)} : {}),
+      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
   }
 
   function cellAt(row,column) {
@@ -196,6 +199,7 @@
       grid.rememberRange({cells:history,blocked,requestId,removedRows});
       range.pasted();
       const createdKeys=Object.keys(createdRows);
+      if (createdKeys.length) grid.rememberCreatedTripRows(createdRows);
       if (createdKeys.length || removedRows.length) {
         try {
           await rows.refreshManifest({filledDrafts:createdKeys,deletedRows:removedRows,keepViewport:true});

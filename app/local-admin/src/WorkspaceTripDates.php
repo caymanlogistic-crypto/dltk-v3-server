@@ -43,12 +43,27 @@ function workspace_trip_date_group_key(mixed $raw): string {
 }
 
 function workspace_trip_display_group(mixed $raw,mixed $placement): string {
-    return is_string($placement) && ($placement==='undated' || $placement==='ambiguous' || workspace_trip_move_date_valid($placement))
+    return is_string($placement) && ($placement==='undated' || $placement==='ambiguous'
+        || workspace_trip_move_date_valid($placement)
+        || (preg_match('/^1999-([0-9]{2})-([0-9]{2})$/D',$placement,$parts) && checkdate((int)$parts[1],(int)$parts[2],1999)))
         ? $placement : workspace_trip_date_group_key($raw);
 }
 
+function workspace_trip_update_loading_date(array &$values,string $date,bool $moveBetweenDays): void {
+    if ($moveBetweenDays) {
+        unset($values['tripClipboardDay']);
+    } else {
+        $placement=$values['tripClipboardDay']??null;
+        $currentDay=workspace_trip_display_group($values['F']??null,$placement);
+        if ($currentDay!==workspace_trip_display_group($date,$placement)) {
+            $values['tripClipboardDay']=$currentDay;
+        }
+    }
+    $values['F']=$date;
+}
+
 function workspace_trip_day_draft_date(int $row): ?string {
-    if (!preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})(?:[12]|0[1-9]|10|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})$/D',(string)$row,$parts)) return null;
+    if (!preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})(?:[12]|0[1-9]|10|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3,6})$/D',(string)$row,$parts)) return null;
     [, $year, $month, $day]=$parts;
     return checkdate((int)$month,(int)$day,(int)$year) ? "$year-$month-$day" : null;
 }
@@ -68,6 +83,10 @@ function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?s
         $valid=$record && workspace_trip_record_group($record)===$date;
     } else {
         $valid=$anchor===null && $date<=workspace_trip_today()->modify('+7 days')->format('Y-m-d');
+        if (!$valid && $anchor===null) {
+            $ranks=workspace_trip_row_order_ranks([$date],$table['id'])[$date]??[];
+            $valid=workspace_trip_slot_next($ranks)!==null && in_array(-(int)substr((string)$row,9),$ranks,true);
+        }
     }
     if (!$valid) {
         throw new ApiError('trip_day_changed','Группа даты изменилась. Обновите таблицу и выберите строку снова.',409);
@@ -115,23 +134,35 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
 }
 
 function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous): array {
-    $dates=workspace_trip_row_order_apply($dates,$tableId);
     $ambiguous=$dates['ambiguous']??[];
     $undated=$dates['undated']??[];
     unset($dates['ambiguous'],$dates['undated']);
+    $groupKeys=[...array_keys($dates),...($ambiguous ? ['ambiguous'] : []),...($undated ? ['undated'] : [])];
+    $ranks=workspace_trip_row_order_ranks($continuous ? null : $groupKeys,$tableId);
+    if ($continuous) {
+        foreach ($ranks as $key=>$rank) {
+            if (workspace_trip_move_date_valid($key) && workspace_trip_slot_next($rank)!==null
+                && array_filter($rank,static fn(mixed $entry): bool=>is_int($entry) && $entry<0)) $dates[$key]??=[];
+        }
+    }
     ksort($dates,SORT_STRING);
     if ($continuous) {
         $first=array_key_first($dates);
         $day=$first!==null && $first<$today->format('Y-m-d') ? new DateTimeImmutable($first,$today->getTimezone()) : $today;
         $end=$today->modify('+7 days');
-        for (; $day<=$end; $day=$day->modify('+1 day')) $dates[$day->format('Y-m-d')] ??= [];
+        for (; $day<=$end; $day=$day->modify('+1 day')) $dates[$day->format('Y-m-d')]??=[];
         ksort($dates,SORT_STRING);
     }
+    $groups=['ambiguous'=>$ambiguous]+$dates+['undated'=>$undated];
+    $groups=workspace_trip_row_order_apply($groups,$tableId,$ranks);
     $ordered=[];
     $markers=[];
-    foreach (['ambiguous'=>$ambiguous]+$dates+['undated'=>$undated] as $key=>$group) {
+    foreach ($groups as $key=>$group) {
         if (!$group && ($key==='ambiguous' || $key==='undated')) continue;
-        $markers[]=['rowId'=>$group[0]??null,'count'=>count($group),'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
+        $marker=['rowId'=>$group[0]??null,'count'=>count($group),'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
+        $slots=workspace_trip_slot_projection($ranks[$key]??[],$group);
+        if ($slots!==null) $marker['slots']=$slots;
+        $markers[]=$marker;
         array_push($ordered,...$group);
     }
     return ['rowIds'=>$ordered,'tripDateGroups'=>$markers,'tripDateToday'=>$today->format('Y-m-d')];

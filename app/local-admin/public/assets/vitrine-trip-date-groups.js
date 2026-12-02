@@ -1,8 +1,10 @@
 'use strict';
 (() => {
+  const firstVacatedSlot=10000;
   function create(ids,withDayDrafts) {
     let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
-    let days=new Map(), slots=new Map(), recordPositions=new Map();
+    let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map();
+    const slotKey=(day,number)=>'-'+day.replaceAll('-','')+String(number).padStart(number<=10 ? 2 : 4,'0');
 
     function replace(rowIds,nextMarkers) {
       markers=nextMarkers;
@@ -14,6 +16,8 @@
       days=new Map();
       slots=new Map();
       recordPositions=new Map();
+      dayRows=new Map();
+      tailStarts=new Map();
       let index=0;
       function addRow(key) {
         rowPositions.set(key,rowKeys.length);
@@ -23,21 +27,30 @@
       for (const marker of markers) {
         days.set(marker.key,entries.length);
         entries.push(marker);
-        const first=index;
-        for (const end=index+marker.count;index<end;index++) {
-          dates[index]=marker.key;
-          units[index]=entries.length;
-          recordPositions.set(String(rowIds[index]),index);
-          addRow(String(rowIds[index]));
-        }
-        if (!withDayDrafts || !/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(marker.key)) continue;
-        const base=Number(marker.key.replaceAll('-',''))*100;
-        const free=Math.max(3,10-marker.count);
-        for (let slot=1;slot<=free;slot++) {
-          const key=String(-base-slot);
-          slots.set(key,{key:marker.key,anchor:marker.rowId,index:first,units:entries.length,slot,free});
+        const first=index, start=entries.length;
+        const canDraft=withDayDrafts && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(marker.key);
+        const gaps=canDraft ? marker.slots?.before??[] : [];
+        const previousGaps=gaps.filter(([,slot])=>slot<firstVacatedSlot).length;
+        const tail=canDraft ? Math.max(0,3-previousGaps,10-marker.count-gaps.length) : 0;
+        const free=gaps.length+tail;
+        let gap=0, empty=0, next=marker.slots?.next??1;
+        function addSlot(number) {
+          const key=slotKey(marker.key,number);
+          slots.set(key,{key:marker.key,anchor:marker.rowId,index:first,units:entries.length,slot:++empty,free});
           addRow(key);
         }
+        for (let before=0;before<=marker.count;before++) {
+          while(gap<gaps.length && gaps[gap][0]===before) addSlot(gaps[gap++][1]);
+          if (before===marker.count) break;
+          dates[index]=marker.key;
+          units[index]=entries.length;
+          const key=String(rowIds[index]);
+          recordPositions.set(key,index++);
+          addRow(key);
+        }
+        for (let i=0;i<tail && next<firstVacatedSlot;i++) addSlot(next++);
+        dayRows.set(marker.key,entries.slice(start));
+        tailStarts.set(marker.key,next);
       }
       for (;index<rowIds.length;index++) {
         units[index]=entries.length;
@@ -49,15 +62,22 @@
       const kept=new Set(remaining);
       let index=0;
       const next=markers.flatMap(marker=>{
-        const group=previous.slice(index,index+marker.count).filter(id=>kept.has(id));
+        const old=previous.slice(index,index+marker.count);
+        const group=old.filter(id=>kept.has(id));
         index+=marker.count;
         if (!group.length && !/^\d{4}-\d{2}-\d{2}$/.test(marker.key)) return [];
-        return [{...marker,rowId:group[0]??null,count:group.length}];
+        const projected={...marker,rowId:group[0]??null,count:group.length};
+        if (marker.slots) {
+          const positions=[0];
+          for (const id of old) positions.push(positions[positions.length-1]+Number(kept.has(id)));
+          projected.slots={...marker.slots,before:marker.slots.before.map(([before,slot])=>[positions[before],slot])};
+        }
+        return [projected];
       });
       replace(remaining,next);
     }
 
-    function reorderedManifest(ids,{before,after},today,filtered=false) {
+    function reorderedManifest(ids,{before,after,slots:nextSlots={}},today,filtered=false) {
       if (!markers.length) return null;
       const nextIds=[],nextMarkers=[];
       let index=0, matched=0, recalculatesStart=false;
@@ -71,12 +91,14 @@
           nextMarkers.push(marker);
           continue;
         }
-        if (group.join(',')!==before[marker.key].join(',')) return null;
+        const layout=nextSlots[marker.key];
+        if ((marker.slots && !layout) || group.join(',')!==before[marker.key].join(',')) return null;
         const moved=after[marker.key];
+        const hasGaps=Boolean(layout?.before.length);
         matched++;
-        if (!filtered && !moved.length && marker.key===firstDated && marker.key<today) recalculatesStart=true;
-        if (moved.length || (!filtered && marker.key<=lastDay)) {
-          nextMarkers.push({...marker,rowId:moved[0]??null,count:moved.length});
+        if (!filtered && !moved.length && !hasGaps && marker.key===firstDated && marker.key<today) recalculatesStart=true;
+        if (moved.length || (!filtered && (hasGaps || marker.key<=lastDay))) {
+          nextMarkers.push({...marker,rowId:moved[0]??null,count:moved.length,...(layout ? {slots:layout} : {})});
         }
         nextIds.push(...moved);
       }
@@ -94,7 +116,8 @@
       if (!canChangeDay) return null;
       const group=markers[markers.findIndex(marker=>marker.key===day)+step];
       if (!group || !/^\d{4}-\d{2}-\d{2}$/.test(group.key)) return null;
-      const unit=days.get(group.key)+(down ? 1 : group.count);
+      const first=recordPositions.get(String(group.rowId));
+      const unit=units[first+(down ? 0 : group.count-1)];
       return {target:group.count ? Number(entries[unit]) : null,date:group.key,after:!down};
     }
 
@@ -158,14 +181,12 @@
       const divider=days.get(day);
       if (divider===undefined || !/^20\d{2}-\d{2}-\d{2}$/.test(day)) return null;
       const marker=entries[divider];
-      const firstDraft=divider+1+marker.count;
-      const free=withDayDrafts ? Math.max(3,10-marker.count) : 0;
-      const first=insertBefore ? firstDraft : divider+1;
-      const keys=entries.slice(first,firstDraft+free);
+      const saved=dayRows.get(day);
+      const keys=insertBefore ? saved.filter(key=>slots.has(key)) : [...saved];
       const extra=new Map();
       const start=insertBefore ? 0 : keys.indexOf(anchor);
-      for (let slot=free+1;withDayDrafts && keys.length<start+count;slot++) {
-        const key='-'+day.replaceAll('-','')+String(slot).padStart(slot<=10 ? 2 : 4,'0');
+      for (let slot=tailStarts.get(day);withDayDrafts && slot<firstVacatedSlot && keys.length<start+count;slot++) {
+        const key=slotKey(day,slot);
         keys.push(key);
         extra.set(key,{key:day,anchor:marker.rowId});
       }

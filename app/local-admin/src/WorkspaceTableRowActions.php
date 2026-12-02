@@ -6,8 +6,13 @@ function workspace_table_row_token(array $record): string {
 }
 
 function workspace_write_table_row_state(array $table,array $record,string $action,?string $reason,
-    ?string $request=null,?array $deleteMarker=null,bool $publish=true): void {
+    ?string $request=null,?array $deleteMarker=null,bool $publish=true,bool $slotsReleased=false): void {
     $archived=$action!=='restore';
+    if ($table['slug']==='vyvoz' && $archived!==(bool)$record['archived']) {
+        require_once __DIR__.'/WorkspaceTripDates.php';
+        if (!$archived) workspace_trip_restore_record_slot($table,$record);
+        elseif (!$slotsReleased) workspace_trip_release_record_slots($table,[$record]);
+    }
     wquery('UPDATE records SET archived=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[(int)$archived,$record['id']]);
     $after=['archived'=>$archived];
     if ($action==='delete') {
@@ -51,7 +56,11 @@ function workspace_delete_trip_rows(array $body): array {
         if (count($records)!==count($ids)) workspace_directory_conflict();
         foreach ($records as $record) {
             if (!hash_equals(workspace_table_row_token($record),$expected[$record['row_num']])) workspace_directory_conflict();
-            workspace_write_table_row_state($table,$record,'delete',$reason,$request,publish:false);
+        }
+        require_once __DIR__.'/WorkspaceTripDates.php';
+        workspace_trip_release_record_slots($table,$records);
+        foreach ($records as $record) {
+            workspace_write_table_row_state($table,$record,'delete',$reason,$request,publish:false,slotsReleased:true);
         }
         workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'delete','row'=>$ids[0],'deletedRows'=>$ids,'requestId'=>$request]);
         $result=['deletedRows'=>$ids];
@@ -75,15 +84,33 @@ function workspace_trip_values_have_content(array $values): bool {
     return workspace_trip_has_content($values);
 }
 
-function workspace_remove_empty_trip(array $table,array $record,array $values,string $request,?int $undoUser=null): bool {
+function workspace_can_remove_empty_trip(array $table,array $record,array $values): bool {
     if ($table['slug']!=='vyvoz' || $record['archived'] || workspace_trip_values_have_content($values)) return false;
     $id=(int)$record['id'];
     if (wquery('SELECT 1 FROM record_references WHERE record_id=? LIMIT 1',[$id])->fetchColumn()) return false;
     if (wquery("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fleet_trip_documents'")->fetchColumn()
         && workspace_trip_has_content(wquery('SELECT document_text FROM fleet_trip_documents WHERE record_id=?',[$id])->fetchColumn() ?: '')) return false;
-    $marker=$undoUser===null ? null : ['pasteRequestId'=>$request,'userId'=>$undoUser];
-    workspace_write_table_row_state($table,$record,'delete','После редактирования строка стала пустой.',$request,$marker);
     return true;
+}
+
+function workspace_remove_empty_trip(array $table,array $record,array $values,string $request): bool {
+    if (!workspace_can_remove_empty_trip($table,$record,$values)) return false;
+    workspace_write_table_row_state($table,$record,'delete','После редактирования строка стала пустой.',$request);
+    return true;
+}
+
+function workspace_remove_empty_trips_after_paste(array $table,array $records,string $request,int $undoUser): array {
+    $removable=array_filter($records,static fn(array $record): bool=>workspace_can_remove_empty_trip(
+        $table,$record,json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR)));
+    if (!$removable) return [];
+    require_once __DIR__.'/WorkspaceTripDates.php';
+    workspace_trip_release_record_slots($table,$removable);
+    $marker=['pasteRequestId'=>$request,'userId'=>$undoUser];
+    foreach ($removable as $record) {
+        workspace_write_table_row_state($table,$record,'delete','После редактирования строка стала пустой.',
+            $request,$marker,slotsReleased:true);
+    }
+    return array_map('intval',array_column($removable,'row_num'));
 }
 
 function workspace_restore_empty_trip_after_paste(array $table,int $row,string $pasteRequest,int $user,string $request): void {

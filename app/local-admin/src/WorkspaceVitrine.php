@@ -14,7 +14,7 @@ const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
 const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
 const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = WORKSPACE_AVTOVYVOZ_DRAFT_ROWS;
 
-function vitrine_requested_records(array $table,array $wanted,bool $archive,bool $fullArchive=false,bool $importDisplay=false): array {
+function vitrine_requested_records(array $table,array $wanted,bool $archive,bool $fullArchive=false,int $importDisplayVersion=0): array {
     if (!$wanted) return [];
     $args=[$table['id'],(int)$archive,...$wanted];
     $slots=implode(',',array_fill(0,count($wanted),'?'));
@@ -30,9 +30,9 @@ function vitrine_requested_records(array $table,array $wanted,bool $archive,bool
         }
     }
     $order=!$archive && $table['slug']==='vyvoz' ? 'ASC' : 'DESC';
-    if ($importDisplay && vitrine_import_display_enabled()) {
+    if ($importDisplayVersion && vitrine_import_display_enabled($importDisplayVersion)) {
         return vitrine_import_display_read('r.id,r.row_num,r.values_json,r.baseline_json','FROM records r',
-            "WHERE $where ORDER BY r.row_num $order",$args,true)->fetchAll();
+            "WHERE $where ORDER BY r.row_num $order",$args,true,minimumVersion:$importDisplayVersion)->fetchAll();
     }
     return wquery("SELECT r.* FROM records r WHERE $where ORDER BY r.row_num $order",$args)->fetchAll();
 }
@@ -310,8 +310,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         : ($archive && $needsManifest ? array_values(array_intersect($requestedRows,$rowIds))
             : array_values(array_unique(array_filter($requestedRows,static fn($id)=>is_int($id)&&($archive||$id>1)))));
     $fullArchive=$archive && ($needsManifest || $projecting || workspace_column_filters($t));
-    $importDisplay=$isAvtovyvoz && $metadataIndexes && !array_diff_key($metadataIndexes,vitrine_import_display_indexes());
-    $records=vitrine_requested_records($t,$wanted,$archive,$fullArchive,$importDisplay);
+    $importDisplayVersion=$isAvtovyvoz ? vitrine_import_display_version($metadataIndexes) : 0;
+    $records=vitrine_requested_records($t,$wanted,$archive,$fullArchive,$importDisplayVersion);
     if ($needsManifest && !empty($manifest['tripDateGroups'])) {
         $recordsByRow=array_column($records,null,'row_num');
         $records=array_values(array_filter(array_map(static fn(int $id)=>$recordsByRow[$id]??null,$wanted)));
@@ -622,11 +622,15 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 $body['reset'] || trim($body['value'])==='') {
                 throw new ApiError('invalid_edit','Введите значение для новой строки.');
             }
-            $date=workspace_trip_day_draft_value($t,$body['row'],$body['draftAnchor']??null);
+            $draft=$body['row'];
+            $date=workspace_trip_day_draft_value($t,$draft,$body['draftAnchor']??null);
             $pasted=($body['editAction']??null)==='paste';
             $body['row']=workspace_create_record($t,$pasted ? null : $date,
                 $pasted && $date!==null ? workspace_trip_date_key($date) : null);
             $created=['createdRow'=>$body['row']];
+            if ($date!==null) {
+                workspace_trip_claim_draft_slots($t,[$draft=>['row'=>$body['row'],'slot'=>!empty($body['draftDaySlot'])]],$request);
+            }
         }
         $r=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$t['id'],$body['row']])->fetch();if(!$r)throw new ApiError('not_found','Строка не найдена.',404);
         $old=wquery('SELECT * FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$r['id'],$body['column']])->fetch();$revision=$old?(int)$old['revision']:0;
@@ -899,8 +903,11 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $revision++;
         if ($writeValue) {
-            $values[$key]=$value;
-            if ($key==='F' && !$created) unset($values['tripClipboardDay']);
+            if ($t['slug']==='vyvoz' && $key==='F') {
+                workspace_trip_update_loading_date($values,$value,!empty($body['tripMove']));
+            } else {
+                $values[$key]=$value;
+            }
         }
         $statusId=$key==='A'?($body['statusId']??null):null;
         if ($key==='AZ' && $writeValue) workspace_trip_services_change_mode($t,$r,$values,$u,$before,$action,$request,$operation);

@@ -48,7 +48,10 @@
       if (!window.VitrineSelect.pasteOption(target,value)) throw new Error('Выберите значение из списка.');
       return;
     }
-    if (target.matches(gridCell)) window.VitrineGrid.select(target);
+    if (target.matches(gridCell)) {
+      if (tripGrid) return window.VitrineGrid.pasteText(target,value);
+      window.VitrineGrid.select(target);
+    }
     const data = new DataTransfer();
     data.setData('text/plain',value);
     if (!clipboardEvent(target,'paste',data) || !target.matches(textField)) return;
@@ -160,7 +163,7 @@
         if (value === '') { report('В буфере обмена нет текста.'); return; }
         try {
           const original = target.value;
-          pasteValue(target,value);
+          await pasteValue(target,value);
           if (original!==undefined && original!==target.value) window.VitrineRange?.pasted();
         }
         catch (error) { report(error.message); }

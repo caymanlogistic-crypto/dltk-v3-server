@@ -39,9 +39,71 @@ foreach (['24001','24 001',"24\u{00A0}001","24\u{202F}001"] as $threshold) {
 verify(workspace_container_type_input(['C'=>''],$containerRule)['threshold']===null,'Container threshold can be cleared');
 verify(workspace_trip_day_draft_date(-202611171)==='2026-11-17'
     && workspace_trip_day_draft_date(-202611172)==='2026-11-17','Both trip drafts inherit the calendar group date');
+verify(workspace_trip_day_draft_date(-2026111710000)==='2026-11-17','A newly vacated gap carries its calendar date');
 foreach ([-202611173,-202602291,-41,-1,202611171] as $row) {
     verify(workspace_trip_day_draft_date($row)===null,'Other and invalid draft numbers do not map to a group date');
 }
+
+foreach ([
+    [['F'=>'17.11.26'],'18.11.26',false,'2026-11-17','2026-11-17'],
+    [['F'=>'17.11.26'],'',false,'2026-11-17','2026-11-17'],
+    [['F'=>''],'18.11.26',false,'undated','undated'],
+    [['F'=>'neither date nor empty'],'18.11.26',false,'ambiguous','ambiguous'],
+    [['F'=>'31.12-01.01.00'],'18.11.26',false,'1999-12-31','1999-12-31'],
+    [['F'=>'17.11.26'],'2026-11-17',false,'2026-11-17',null],
+    [['F'=>'','tripClipboardDay'=>'2026-11-17'],'18.11.26',false,'2026-11-17','2026-11-17'],
+    [['F'=>'18.11.26','tripClipboardDay'=>'2026-11-17'],'18.11.26',true,'2026-11-18',null],
+    [['F'=>'17.11.26'],'18.11.26',true,'2026-11-18',null],
+] as [$values,$date,$move,$day,$storedPlacement]) {
+    workspace_trip_update_loading_date($values,$date,$move);
+    verify($values['F']===$date && ($values['tripClipboardDay']??null)===$storedPlacement
+        && workspace_trip_display_group($values['F'],$values['tripClipboardDay']??null)===$day,
+        'Only an explicit trip move changes the placement group when writing F');
+}
+
+$slotOrder=workspace_trip_slot_claim([101,102],1,[3=>103],false);
+verify($slotOrder===['day-slots-v1:4',101,102,-1,-2,103],'Saving the third draft keeps two real gaps');
+verify(workspace_trip_slot_projection($slotOrder,[102,103])===['before'=>[[1,1],[1,2]],'next'=>4],
+    'Removing a record from the view preserves the identities of the surrounding gaps');
+verify(workspace_trip_slot_projection($slotOrder,[103])===['before'=>[[0,1],[0,2]],'next'=>4],
+    'A filtered view projects gaps without returning any occupied hidden or archived record IDs');
+$active=[102,103];
+$fullOrder=workspace_trip_slot_order($slotOrder,$active);
+verify(workspace_trip_slot_claim($fullOrder,4,[3=>104],false)===null,'Concurrent second writes cannot consume the same draft twice');
+verify(workspace_trip_slot_claim($fullOrder,4,[1=>104],false)===['day-slots-v1:4',101,102,104,-2,103],
+    'Filling a gap retains the slot of an archived record and every neighboring entry');
+verify(workspace_trip_slot_insert($slotOrder,$active,[104],103,false)===['day-slots-v1:4',101,102,-1,-2,104,103],
+    'Shift paste inserts before its actual target without filling a day gap');
+verify(workspace_trip_release_positions($slotOrder,[101,102,103],[103])
+    ===[['day-slots-v1:4',101,102,-1,-2,-10000,'vacated-slots-v1:10001'],[103=>10000]],
+    'A sparse day releases the exact removed position without changing the existing tail');
+[$releasedOrder,$releasedRows]=workspace_trip_release_positions([], [101,102,103], [102]);
+verify($releasedOrder===['day-slots-v1:1',101,-10000,103,'vacated-slots-v1:10001'] && $releasedRows===[102=>10000],
+    'Removal within a compact day preserves its adjacent records and its original tail keys');
+verify(workspace_trip_slot_projection($releasedOrder,[101,103])===['before'=>[[1,10000]],'next'=>1],
+    'A released position is visible without sending the archived record ID');
+verify(workspace_trip_restore_position($releasedOrder,10000,102)===['day-slots-v1:1',101,102,103,'vacated-slots-v1:10001'],
+    'Restoring returns the archived record to its former position');
+$claimedOrder=workspace_trip_slot_claim(workspace_trip_slot_order($releasedOrder,[101,103]),1,[10000=>104],false,10001);
+verify(workspace_trip_restore_position($claimedOrder,10000,102)===null,
+    'Restoring rejects a former position occupied by a new record');
+verify(workspace_trip_slot_claim(workspace_trip_slot_order($claimedOrder,[101,103,104]),1,[10000=>105],false,10001)===null,
+    'A repeated claim on a named vacated position cannot overwrite its occupant');
+[$releasedAgain]=workspace_trip_release_positions($claimedOrder,[101,103,104],[104]);
+verify($releasedAgain===['day-slots-v1:1',101,-10001,103,'vacated-slots-v1:10002'],
+    'Later releases never reuse an occupied position key or advance the existing tail');
+verify(workspace_trip_slot_claim(workspace_trip_slot_order($releasedOrder,[101,103]),1,[1=>104],false,10001)
+    ===['day-slots-v1:2',101,-10000,103,104,'vacated-slots-v1:10001'], 'The original first tail slot can still be claimed');
+verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],101,2,true)
+    ===['day-slots-v1:4',-10000,102,-1,101,103,'vacated-slots-v1:10001'],
+    'Dropping in a legacy middle gap preserves every other position');
+verify(workspace_trip_drop_in_slot([], [101,102], 101,1,true)
+    ===['day-slots-v1:2',-10000,102,101,'vacated-slots-v1:10001'],
+    'Dropping in a fresh tail slot leaves the distinct source gap');
+verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],104,3,false)===null,
+    'Dropping on an occupied slot conflicts instead of appending');
+verify(workspace_trip_slot_move($slotOrder,[101,102,103],[103,101,102])===['day-slots-v1:4',103,101,-1,-2,102],
+    'An explicit move within a day reorders occupied places and preserves its gaps');
 
 foreach (['29.02.2024', '2024-02-29', '17.11.2026'] as $value) verify(vitrine_clipboard_accepts($value, 'date'), 'Valid date '.$value);
 foreach (['29.02.2025', '31.04.2026', '2026-13-01', '17.11', '45200'] as $value) verify(!vitrine_clipboard_accepts($value, 'date'), 'Invalid date '.$value);

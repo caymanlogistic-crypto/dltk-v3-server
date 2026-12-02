@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripDayPlacement.php';
+
 function workspace_trip_row_order_prefix(int $tableId): string {
     return 'trip-row-order-'.$tableId.'-';
 }
@@ -57,35 +59,49 @@ function workspace_trip_insert_order(array $table,int $before,array $inserted): 
         if (!isset($new[$row]) && (!$grouped || workspace_trip_record_group($record)===$group)) $members[]=$row;
     }
     if ($grouped) foreach ($inserted as $row) workspace_trip_set_display_day($table['id'],$row,$group);
-    $ordered=workspace_trip_row_order_apply([$group=>$members],$table['id'])[$group];
-    array_splice($ordered,array_search($before,$ordered,true),0,$inserted);
-    wquery('INSERT INTO workspace_meta(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
-        [workspace_trip_row_order_prefix($table['id']).$group,wjson($ordered)]);
+    $ranks=workspace_trip_row_order_ranks([$group],$table['id'])[$group]??[];
+    $ordered=workspace_trip_slot_insert($ranks,$members,$inserted,$before,false);
+    workspace_trip_write_row_order($table['id'],$group,$ordered);
     workspace_audit(['tableId'=>$table['id'],'row'=>$before,'label'=>'Порядок рейсов','after'=>$inserted,
         'action'=>'reorder','category'=>'row']);
 }
 
-/** Retain ranked members of each date and append unranked members in row-number order. */
-function workspace_trip_row_order_apply(array $groups,int $tableId): array {
-    if (!$groups) return $groups;
+function workspace_trip_row_order_ranks(?array $days,int $tableId): array {
+    if ($days===[]) return [];
     $prefix=workspace_trip_row_order_prefix($tableId);
-    $orders=count($groups)<=2
-        ? wquery('SELECT `key`,value FROM workspace_meta WHERE `key` IN ('.implode(',',array_fill(0,count($groups),'?')).')',
-            array_map(static fn(string $day): string=>$prefix.$day,array_keys($groups)))
+    $orders=$days!==null && count($days)<=2
+        ? wquery('SELECT `key`,value FROM workspace_meta WHERE `key` IN ('.implode(',',array_fill(0,count($days),'?')).')',
+            array_map(static fn(string $day): string=>$prefix.$day,$days))
         : wquery('SELECT `key`,value FROM workspace_meta WHERE `key` LIKE ?',[$prefix.'%']);
+    $allowed=$days===null ? null : array_fill_keys($days,true);
+    $ranks=[];
     foreach ($orders as $order) {
-        $date=substr($order['key'],strlen($prefix));
-        if (!isset($groups[$date])) continue;
-        $ranks=json_decode($order['value'],true);
-        if (!is_array($ranks)) continue;
-        $remaining=array_fill_keys($groups[$date],true);
+        $day=substr($order['key'],strlen($prefix));
+        if ($allowed!==null && !isset($allowed[$day])) continue;
+        $values=json_decode($order['value'],true);
+        if (is_array($values)) $ranks[$day]=$values;
+    }
+    return $ranks;
+}
+
+function workspace_trip_write_row_order(int $tableId,string $day,array $order): void {
+    wquery('INSERT INTO workspace_meta(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+        [workspace_trip_row_order_prefix($tableId).$day,wjson($order)]);
+}
+
+/** Retain ranked members of each date and append unranked members in row-number order. */
+function workspace_trip_row_order_apply(array $groups,int $tableId,?array $ranks=null): array {
+    $ranks??=workspace_trip_row_order_ranks(array_keys($groups),$tableId);
+    foreach ($ranks as $day=>$order) {
+        if (!isset($groups[$day])) continue;
+        $remaining=array_fill_keys($groups[$day],true);
         $ranked=[];
-        foreach ($ranks as $row) {
+        foreach ($order as $row) {
             if (!is_int($row) || !isset($remaining[$row])) continue;
             $ranked[]=$row;
             unset($remaining[$row]);
         }
-        $groups[$date]=[...$ranked,...array_keys($remaining)];
+        $groups[$day]=[...$ranked,...array_keys($remaining)];
     }
     return $groups;
 }
@@ -104,16 +120,18 @@ function workspace_trip_row_reorder(): never {
     $after=$move['after']??null;
     $date=$move['date']??null;
     $sourceDate=$move['sourceDate']??$date;
+    $draftTarget=$move['draftSlot']??null;
     $requestId=$move['requestId']??null;
     if (!is_int($source) || $source<=1 || ($target!==null && (!is_int($target) || $target<=1 || $source===$target)) ||
         !is_bool($after) || !workspace_trip_move_date_valid($date) || !workspace_trip_move_date_valid($sourceDate) ||
+        ($draftTarget!==null && ($target!==null || !is_int($draftTarget) || workspace_trip_day_draft_date($draftTarget)!==$date)) ||
         !is_string($requestId) || !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/D',$requestId)) {
         throw new ApiError('invalid_order','Выберите строку и день для переноса.');
     }
     $crossesDay=$sourceDate!==$date;
-    if ($crossesDay) workspace_require('field','F','edit',$table['id']);
+    if ($crossesDay || $draftTarget!==null) workspace_require('field','F','edit',$table['id']);
     $actor=workspace_current_user()['id'];
-    $result=workspace_transaction(static function () use ($table,$source,$target,$after,$date,$sourceDate,$crossesDay,$requestId,$actor): array {
+    $result=workspace_transaction(static function () use ($table,$source,$target,$after,$date,$sourceDate,$crossesDay,$draftTarget,$requestId,$actor): array {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$requestId])->fetchColumn();
         if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
         $records=workspace_trip_order_records($table);
@@ -133,16 +151,28 @@ function workspace_trip_row_reorder(): never {
             }
         }
         $records->closeCursor();
+        $ranks=workspace_trip_row_order_ranks(array_keys($groups),$table['id']);
+        $slot=$draftTarget===null ? null : (int)substr((string)$draftTarget,9);
         if ($recordId===null || ($target!==null && !in_array($target,$groups[$date],true)) ||
-            ($target===null && !$groups[$date] && $date>workspace_trip_today()->modify('+7 days')->format('Y-m-d'))) {
+            ($target===null && !$groups[$date] && $date>workspace_trip_today()->modify('+7 days')->format('Y-m-d')
+                && ($slot===null || !in_array(-$slot,$ranks[$date]??[],true)))) {
             throw new ApiError('invalid_order','Строка или дата рейса изменилась. Обновите таблицу и повторите перенос.',409);
         }
-        $ordered=workspace_trip_row_order_apply($groups,$table['id']);
+        $ordered=workspace_trip_row_order_apply($groups,$table['id'],$ranks);
         $current=$ordered[$date];
-        $next=array_values(array_filter($current,static fn(int $row): bool=>$row!==$source));
-        $position=$target===null ? count($next) : array_search($target,$next,true)+(int)$after;
-        array_splice($next,$position,0,[$source]);
-        $result=['saved'=>true,'changed'=>$crossesDay || $next!==$current];
+        $destination=null;
+        if ($slot===null) {
+            $next=array_values(array_filter($current,static fn(int $row): bool=>$row!==$source));
+            $position=$target===null ? count($next) : array_search($target,$next,true)+(int)$after;
+            array_splice($next,$position,0,[$source]);
+        } else {
+            $destination=workspace_trip_drop_in_slot($ranks[$date]??[],$current,$source,$slot,!$crossesDay);
+            if ($destination===null) workspace_trip_slot_conflict();
+            $members=array_fill_keys([...$current,$source],true);
+            $next=array_values(array_filter($destination,static fn(mixed $row): bool=>is_int($row) && isset($members[$row])));
+            $position=array_search($source,$next,true);
+        }
+        $result=['saved'=>true,'changed'=>$crossesDay || $slot!==null || $next!==$current];
         if (!$result['changed']) return $result;
         $search=workspace_vyvoz_filter('q');
         $searchGroups=null;
@@ -153,8 +183,8 @@ function workspace_trip_row_reorder(): never {
             if ($searchMatches!==null) $searchGroups=workspace_trip_order_visible_groups($ordered,$searchMatches);
         }
         $before=array_search($source,$ordered[$sourceDate],true)+1;
-        $prefix=workspace_trip_row_order_prefix($table['id']);
         $nextGroups=[$date=>$next];
+        $nextRanks=[];
         if ($crossesDay) {
             $data=vitrine_data([$source]);
             $row=$data['rows'][0];
@@ -171,30 +201,43 @@ function workspace_trip_row_reorder(): never {
                 'revision'=>$saved['revision'],'edited'=>$saved['edited'],'original'=>$original,'baseHash'=>$row['baseHash']];
             $oldOrder=array_values(array_diff($ordered[$sourceDate],[$source]));
             $nextGroups[$sourceDate]=$oldOrder;
-            if ($oldOrder) wquery('UPDATE workspace_meta SET value=? WHERE `key`=?',[wjson($oldOrder),$prefix.$sourceDate]);
-            else wquery('DELETE FROM workspace_meta WHERE `key`=?',[$prefix.$sourceDate]);
+            [$nextRanks[$sourceDate]]=workspace_trip_release_positions($ranks[$sourceDate]??[],$ordered[$sourceDate],[$source]);
+            workspace_trip_write_row_order($table['id'],$sourceDate,$nextRanks[$sourceDate]);
         }
-        wquery('INSERT INTO workspace_meta(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',[$prefix.$date,wjson($next)]);
+        $nextRanks[$date]=$destination??($crossesDay
+            ? workspace_trip_slot_insert($ranks[$date]??[],$current,[$source],$target,$after)
+            : workspace_trip_slot_move($ranks[$date]??[],$current,$next));
+        workspace_trip_write_row_order($table['id'],$date,$nextRanks[$date]);
         workspace_audit(['tableId'=>$table['id'],'recordId'=>$recordId,'row'=>$source,'label'=>'Порядок рейсов',
             'before'=>$crossesDay ? ['date'=>$sourceDate,'position'=>$before] : $before,
             'after'=>$crossesDay ? ['date'=>$date,'position'=>$position+1] : $position+1,
             'action'=>'reorder','category'=>'row','requestId'=>$requestId]);
         workspace_event('trip.row.reordered',['tableSlug'=>'vyvoz','row'=>$source,'target'=>$target,
             'direction'=>$crossesDay ? ($date<=>$sourceDate) : ($position+1<=>$before),'requestId'=>$requestId]);
-        $result['groups']=['before'=>$ordered,'after'=>$nextGroups];
+        $result['groups']=['before'=>$ordered,'after'=>$nextGroups,'slots'=>workspace_trip_reordered_slot_projections($nextRanks,$nextGroups)];
         if ($searchGroups!==null) {
             // Only the moved record's searchable values can change within this write.
             $movedMatches=$crossesDay ? workspace_trip_search_group_matches($table,[$source],$search) : [];
             if ($movedMatches!==null) {
                 if ($crossesDay) unset($searchMatches[$source]);
+                $visibleNext=workspace_trip_order_visible_groups($nextGroups,$searchMatches+$movedMatches);
                 $result['searchGroups']=['search'=>$search,'limit'=>WORKSPACE_MANIFEST_LIMIT,'before'=>$searchGroups,
-                    'after'=>workspace_trip_order_visible_groups($nextGroups,$searchMatches+$movedMatches)];
+                    'after'=>$visibleNext,'slots'=>workspace_trip_reordered_slot_projections($nextRanks,$visibleNext)];
             }
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$requestId,wjson($result)]);
         return $result;
     },true);
     json_response($result);
+}
+
+function workspace_trip_reordered_slot_projections(array $ranks,array $groups): array {
+    $slots=[];
+    foreach ($groups as $day=>$rows) {
+        $projection=workspace_trip_slot_projection($ranks[$day]??[],$rows);
+        if ($projection!==null) $slots[$day]=$projection;
+    }
+    return $slots;
 }
 
 function workspace_trip_move_date_valid(mixed $date): bool {

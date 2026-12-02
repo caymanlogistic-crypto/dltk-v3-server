@@ -121,7 +121,7 @@ Do not dump compose configuration/environment or arbitrary SQL row contents into
 
 Сначала примените `deploy/vitrine_import_display.sql` на выбранной схеме MySQL 8.4 штатным администратором. Таблица `record_import_display` содержит производные строки с версией алгоритма и хэшем исходного импортного блока. SQL можно выполнить повторно. Веб-учётке достаточно `SELECT` на новой таблице. Для заполнения используйте отдельное приватное подключение с правами `SELECT` на источники и `SELECT`, `INSERT`, `UPDATE` на проекцию.
 
-Запустите `php tools/backfill_vitrine_import_display.php --apply` с `DLTK_CONFIG_FILE`, указывающим на это подключение. Команда обрабатывает записи порциями по 64 и сохраняет результат только при совпадении хэша считанного исходника. Её можно повторить после обновления импорта или для новой версии проекции. Сверьте подсказки E и расчётных полей на одинаковых выборках, включая архив и ограниченные права.
+Запустите `php tools/backfill_vitrine_import_display.php --apply` с `DLTK_CONFIG_FILE`, указывающим на это подключение. Команда обрабатывает записи порциями по 64 и сохраняет результат только при совпадении хэша считанного исходника. Её можно повторить после обновления импорта или для новой версии проекции. Сверьте подсказки D «Релиз», E «Постановка» и расчётных полей на одинаковых выборках, включая архив и ограниченные права.
 
 Проверьте покрытие перед включением. Запрос возвращает только количества по активным и архивным строкам с импортными данными.
 
@@ -129,7 +129,7 @@ Do not dump compose configuration/environment or arbitrary SQL row contents into
 SELECT r.archived, COUNT(*) AS imported_rows, COUNT(p.record_id) AS current_projection_rows
 FROM records r
 JOIN table_definitions t ON t.id=r.table_id AND t.slug='vyvoz'
-LEFT JOIN record_import_display p ON p.record_id=r.id AND p.projection_version=1
+LEFT JOIN record_import_display p ON p.record_id=r.id AND p.projection_version=2
     AND JSON_TYPE(p.payload)='OBJECT' AND p.source_sha=UNHEX(SHA2(r.metadata_zlib,256))
 WHERE r.metadata_zlib IS NOT NULL
 GROUP BY r.archived;
@@ -140,11 +140,11 @@ GROUP BY r.archived;
 Включите чтение этой командой.
 
 ```sql
-INSERT INTO workspace_meta (`key`,value) VALUES ('vitrine_import_display_projection',CAST('1' AS JSON))
-ON DUPLICATE KEY UPDATE value=CAST('1' AS JSON);
+INSERT INTO workspace_meta (`key`,value) VALUES ('vitrine_import_display_projection',CAST('2' AS JSON))
+ON DUPLICATE KEY UPDATE value=CAST('2' AS JSON);
 ```
 
-Редакции, справочные имена, тарифы и расчёты продолжают читаться из текущих источников. Приложение использует обычный импортный блок при отсутствии строки, устаревшем хэше или другой версии. Для отката удалите только ключ `vitrine_import_display_projection` из `workspace_meta`. Производная таблица остаётся доступной для следующих проверок.
+Редакции, справочные имена, тарифы и расчёты читаются из текущих источников. Версия 2 добавляет D «Релиз». При флаге `1` поля из прежней проекции читают строки версий 1 и 2. Для D используется исходный импортный блок. После установки флага `2` строки версии 1 по-прежнему пригодны для прежних полей. Для D они, как и отсутствующие строки или строки с другим хэшем, возвращают чтение к исходному блоку. Чтобы выключить ускорение D, верните флаг `1`. Удаление ключа `vitrine_import_display_projection` выключает всю проекцию. Если откатывается и само приложение, версия 1 приложения продолжит читать исходный импорт. Для восстановления её ускорения повторно заполните проекцию из той версии и установите флаг `1`.
 
 ## WebSocket/presence behavior
 
