@@ -35,6 +35,7 @@ jobs:
           php -r 'exit(class_exists("ZipArchive") && class_exists("DOMDocument") ? 0 : 1);'
           php tests/vitrine_clipboard_check.php
           php tests/runtime_config_check.php
+          node tests/vitrine_tab_gate_check.cjs
           .ci-venv/bin/python -m unittest discover -s tests -p 'test_server_*.py'
       - name: Package exact Git source
         if: github.event_name != 'pull_request'

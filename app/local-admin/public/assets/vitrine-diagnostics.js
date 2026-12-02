@@ -157,7 +157,8 @@
   }
 
   window.addEventListener('vitrine-rows-updated', () => afterPaint(measureNavigation), {once:true});
-  window.addEventListener('load', () => afterPaint(measureNavigation), {once:true});
+  if (document.readyState === 'complete') afterPaint(measureNavigation);
+  else window.addEventListener('load', () => afterPaint(measureNavigation), {once:true});
 
   window.addEventListener('workspace:connection', ({detail}) => {
     if (detail?.state === 'online') {

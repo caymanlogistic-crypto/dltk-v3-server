@@ -1,0 +1,195 @@
+(() => {
+  'use strict';
+  const workspace = document.querySelector('[data-vitrine-tab-workspace]');
+  const assets = document.getElementById('vitrine-startup-scripts');
+  const skip = document.querySelector('[data-vitrine-tab-skip]');
+  const message = document.querySelector('[data-vitrine-tab-message]');
+  const title = document.getElementById('vitrine-tab-message-title');
+  const description = message.querySelector('[data-vitrine-tab-description]');
+  const retry = message.querySelector('[data-vitrine-tab-retry]');
+  const base = document.querySelector('meta[name="app-base-path"]').content;
+  const key = document.querySelector('meta[name="vitrine-tab-key"]').content;
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const channelName = 'dltk-vitrine-session:' + base;
+  const framed = window.parent !== window;
+  let phase = 'waiting';
+  let release = null;
+  let reloadOnReturn = false;
+  let sessionCheck = null;
+  let retirementUrl = null;
+
+  function closeDiscardedDialogs() {
+    // Discard the old dialogs without invoking their application close handlers.
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.remove();
+    for (const popover of document.querySelectorAll('[popover]')) {
+      if (typeof popover.hidePopover === 'function' && popover.matches(':popover-open')) popover.hidePopover();
+    }
+  }
+
+  function lockMessage(heading, detail) {
+    workspace.hidden = workspace.inert = true;
+    if (skip) skip.hidden = true;
+    closeDiscardedDialogs();
+    title.textContent = heading;
+    description.textContent = detail;
+    message.hidden = false;
+  }
+
+  function unavailable() {
+    if (phase === 'left') return;
+    phase = 'blocked';
+    window.WorkspaceLive?.stop();
+    lockMessage('Витрина недоступна', 'Не удалось получить доступ к рабочей вкладке. Для работы нужен браузер с поддержкой блокировки вкладок.');
+  }
+
+  function ownerValid() {
+    try {
+      return workspace.hasAttribute('data-vitrine-tab-embedded')
+        && window.frameElement?.closest('dialog[data-vitrine-quick-catalog][open]')
+        && window.parent.VitrineTabGate?.owns(key, csrf) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  function active() {
+    return (phase === 'starting' || phase === 'ready') && (!framed || ownerValid());
+  }
+
+  function checkSession() {
+    sessionCheck ??= fetch(base + '/api/vitrine/tab-session', {
+      credentials: 'same-origin', cache: 'no-store', headers: {'X-CSRF-Token': csrf}
+    }).then(response => response.status === 204 ? 'current'
+      : [401, 403].includes(response.status) ? 'changed' : 'unavailable',
+    () => 'unavailable').finally(() => { sessionCheck = null; });
+    return sessionCheck;
+  }
+
+  function retireDocument(issue, heading, detail) {
+    if (phase === 'left' || phase === 'retiring') return;
+    phase = 'retiring';
+    window.WorkspaceLive?.stop();
+    lockMessage(heading, detail);
+    for (const element of document.body.children) {
+      if (element !== message) element.hidden = element.inert = true;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('tabIssue', issue);
+    retirementUrl = url;
+    // Keep ownership until pagehide retires the document and its pending work together.
+    location.replace(retirementUrl);
+  }
+
+  function sessionChanged() {
+    retireDocument('session-changed', 'Сеанс Витрины изменился', 'Нажмите «Повторить», чтобы открыть Витрину с текущим входом.');
+  }
+
+  function startupFailed() {
+    retireDocument('startup-failed', 'Не удалось загрузить Витрину', 'Нажмите «Повторить», чтобы загрузить страницу снова.');
+  }
+
+  async function recheckSession() {
+    if (!active()) return;
+    if (await checkSession() === 'changed' && active()) sessionChanged();
+  }
+
+  function loadAsset(resource) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.async = false;
+      script.onload = resolve;
+      script.onerror = reject;
+      script.src = resource.dataset.src;
+      document.head.append(script);
+    });
+  }
+
+  async function start() {
+    performance.mark('vitrine-tab-acquired');
+    phase = 'starting';
+    if (!framed) {
+      const session = await checkSession();
+      if (!active()) return;
+      if (session === 'changed') { sessionChanged(); return; }
+      if (session !== 'current') {
+        phase = 'blocked';
+        lockMessage('Не удалось открыть Витрину', 'Нажмите «Повторить», чтобы загрузить страницу снова.');
+        release?.();
+        return;
+      }
+    }
+    workspace.hidden = false;
+    await Promise.all([...assets.content.querySelectorAll('script[data-src]')].map(loadAsset));
+    if (!active()) return;
+    phase = 'ready';
+    workspace.inert = false;
+    if (skip) skip.hidden = false;
+    performance.mark('vitrine-tab-ready');
+  }
+
+  function announceSessionChange() {
+    try {
+      const channel = new BroadcastChannel(channelName);
+      channel.postMessage(null);
+      channel.close();
+    } catch { /* The next focus still verifies the active session. */ }
+  }
+
+  window.VitrineTabGate = Object.freeze({
+    active,
+    owns: (account, token) => !framed && phase === 'ready' && account === key && token === csrf,
+    usesParentLive: () => framed && ownerValid(),
+    announceSessionChange
+  });
+  retry.addEventListener('click', () => location.reload());
+  for (const type of ['keydown', 'copy', 'cut', 'paste']) {
+    window.addEventListener(type, event => {
+      if (phase !== 'ready') event.stopImmediatePropagation();
+    }, true);
+  }
+  window.addEventListener('pagehide', () => {
+    reloadOnReturn = active() || phase === 'waiting';
+    phase = 'left';
+    workspace.inert = true;
+    if (skip) skip.hidden = true;
+    window.WorkspaceLive?.stop();
+    release?.();
+  });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted || (!reloadOnReturn && !retirementUrl)) return;
+    workspace.hidden = true;
+    closeDiscardedDialogs();
+    if (retirementUrl) location.replace(retirementUrl);
+    else location.reload();
+  });
+
+  if (!/^[0-9a-f]{64}$/.test(key) || !('inert' in workspace)) { unavailable(); return; }
+  if (framed) {
+    if (ownerValid()) void start().catch(startupFailed);
+    else unavailable();
+    return;
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void recheckSession(); });
+  window.addEventListener('focus', recheckSession);
+  try {
+    const channel = new BroadcastChannel(channelName);
+    channel.addEventListener('message', recheckSession);
+    window.addEventListener('pagehide', () => channel.close(), {once: true});
+  } catch { /* The next focus still verifies the active session. */ }
+  try {
+    if (!window.isSecureContext || typeof navigator.locks?.request !== 'function') { unavailable(); return; }
+    navigator.locks.request('dltk-vitrine:' + key, {mode: 'exclusive', ifAvailable: true}, held => {
+      if (phase !== 'waiting') return;
+      if (!held) {
+        phase = 'blocked';
+        lockMessage('Витрина уже открыта в другой вкладке', 'Закройте рабочую вкладку и нажмите «Повторить».');
+        return;
+      }
+      const lifetime = new Promise(resolve => { release = resolve; });
+      void start().catch(startupFailed);
+      return lifetime;
+    }).catch(() => { if (phase !== 'left') unavailable(); });
+  } catch {
+    unavailable();
+  }
+})();

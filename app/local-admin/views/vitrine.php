@@ -6,6 +6,10 @@ $vitrineStylesheet = static function(): void {
   <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-layer-opacity&view-mount=2'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
+if (isset($tabRetryUrl)) {
+    require __DIR__.'/vitrine-tab-passive.php';
+    return;
+}
 if (!empty($diagnosticsReportView)) {
     require __DIR__.'/diagnostics.php';
     return;
@@ -96,7 +100,6 @@ $showTripRowOrder = $isAvtovyvoz && !$rowArchive && empty($error) &&
 $canReorderTripRows = $showTripRowOrder && $canManageRows;
 $quickCatalogs = $isAvtovyvoz && !$rowArchive && empty($error) ? vitrine_quick_catalogs($currentTable) : [];
 $loginArrival = $isAvtovyvoz && !$rowArchive && empty($error) && ($_GET['from']??null)==='login';
-$arrivalBlocking = $loginArrival ? ' blocking="render"' : '';
 $defaultGridWidth = $currentTable['defaultGridWidth'] ?? 'full';
 $gridWidth = $preferences['settings']['layoutWidth'] ?? $defaultGridWidth;
 $columns = $data['columns'] ?? [];
@@ -120,7 +123,6 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz): ?>
   <meta id="workspace-view-session" content="<?= hash('sha256','vitrine-view:'.csrf_token()) ?>">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=2')) ?>"></script>
   <meta id="vitrine-status-data" name="vitrine-status-data" content="<?= $escape(json_encode(['statuses'=>$data['statuses'] ?? [], 'palette'=>$data['palette'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>">
   <meta id="vitrine-order-statuses" content="<?= $escape(wjson(workspace_active_client_order_statuses())) ?>">
   <?php if (!empty($data['fieldColorLists'])): ?>
@@ -129,17 +131,11 @@ if ($tripViewFragment) ob_start();
   <?php if ($quickCatalogs): ?>
   <meta id="vitrine-quick-catalogs" content="<?= $escape(wjson($quickCatalogs)) ?>">
   <?php endif; ?>
-  <?php if ($quickCatalogs || $isAvtovyvoz): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2&view-mount=1')) ?>"></script>
-  <?php endif; ?>
   <?php if (($currentTable['catalogKind']??null)==='fleet-vehicles'): ?>
   <meta id="vitrine-fleet-edit-groups" content="<?= $escape(wjson(workspace_fleet_edit_groups())) ?>">
   <?php endif; ?>
   <?php if (!empty($data['dropoffEnabled'])): ?>
   <meta id="vitrine-dropoff-options" content="<?= $escape(wjson($data['dropoffOptions'])) ?>">
-  <?php endif; ?>
-  <?php if (!empty($data['dropoffEnabled']) || $isAvtovyvoz): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-dropoff.js?view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($data['sharedOptions'])): ?>
   <meta id="vitrine-shared-options" data-catalogs="<?= $escape(wjson($data['sharedOptionCatalogs']??[])) ?>" content="<?= $escape(wjson($data['sharedOptions'])) ?>">
@@ -158,6 +154,7 @@ if ($tripViewFragment) ob_start();
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=initial-trip-window&view-mount=1')) ?>"<?= !$terminalTariffs && ($initialLayout['widths'] || $initialLayout['visiblePinned']) ? ' data-prepare-grid-layout' : '' ?>></script>
   <meta id="workspace-preferences" name="workspace-preferences" content="<?= $escape(wjson($preferences)) ?>">
   <meta name="workspace-event-cursor" content="<?= (int)$eventCursor ?>">
+  <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key((int)$currentUser['id'])) ?>">
   <meta name="workspace-user" content="<?= (int)$currentUser['id'] ?>">
   <meta name="workspace-table" content="<?= $escape($currentTable['slug']) ?>">
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
@@ -167,95 +164,106 @@ if ($tripViewFragment) ob_start();
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <?php if ($showDiagnostics): ?><script defer src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js')) ?>"></script><?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=counterparty-terminal-totals&view-mount=1')) ?>"></script>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=separate-row-context&view-mount=1')) ?>"></script>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=retire-startup')) ?>"></script>
+  <template id="vitrine-startup-scripts">
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=2')) ?>"></script>
+  <?php if ($quickCatalogs || $isAvtovyvoz): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2&view-mount=1')) ?>"></script>
+  <?php endif; ?>
+  <?php if (!empty($data['dropoffEnabled']) || $isAvtovyvoz): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-dropoff.js?view-mount=1')) ?>"></script>
+  <?php endif; ?>
+  <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership')) ?>"></script><?php endif; ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=counterparty-terminal-totals&view-mount=1')) ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=separate-row-context&view-mount=1')) ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js?view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js?view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!$directory): ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-statuses.js?view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-statuses.js?view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=filter-field-anchor')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=filter-field-anchor')) ?>"></script>
   <?php if ($filterColumns || $isAvtovyvoz): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=filter-layer-field&view-mount=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=filter-layer-field&view-mount=2')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=trip-day-jump')) ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=trip-day-jump')) ?>"></script>
   <?php if ($isAvtovyvoz): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=keyboard-cell-clears-rows&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=keyboard-cell-clears-rows&view-mount=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripServicesCard'),true)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=14&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=14&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar&view-mount=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar&view-mount=2&tab-ownership=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot&view-mount=1')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=keyboard-cell-clears-rows&view-mount=1')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=remember-trip-selection&view-mount=1')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard')) ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=tab-ownership'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=keyboard-cell-clears-rows&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=remember-trip-selection&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard-tab-ownership')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=context-paste-anchor&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=context-paste-anchor&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!$directory): ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=avtovyvoz-toolbar&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=avtovyvoz-toolbar&view-mount=1')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters&view-mount=1')) ?>"></script>
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels')) ?>"></script>
   <?php endif; ?>
   <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=separate-row-context&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=separate-row-context&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['unloadPoints'])): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-unload-contacts.js')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-unload-contacts.js')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientUnloadCatalog']) || !empty($catalogGrid['clientManagers']) || !empty($catalogGrid['standaloneCard'])): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-client-relations-keyboard.js')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-relations-keyboard.js')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientUnloadCatalog'])): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-client-unload-points.js?v=row-deletion-1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-unload-points.js?v=row-deletion-1')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientManagers'])): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-client-managers.js?v=row-deletion-1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-managers.js?v=row-deletion-1')) ?>"></script>
   <?php endif; ?>
   <?php if ($clientCatalog || $directory === 'entries'): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-client-catalog.js')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-catalog.js')) ?>"></script>
   <?php elseif ($directory === 'employees'): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=5')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=tab-ownership')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=3')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=3')) ?>"></script>
   <?php endif; ?>
+  </template>
 </head>
 <?php if ($tripViewFragment): $tripViewHead=ob_get_clean(); ob_start(); else: ?>
 <body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>" data-vitrine-catalog-kind="<?= $escape($currentTable['catalogKind']??'') ?>"<?php endif; ?><?= $isAvtovyvoz && vitrine_copy_diagnostics_enabled() ? ' data-copy-diagnostics' : '' ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>">
-<a class="vitrine-skip" href="#workspace">К таблице</a>
-<div class="app app--workspace<?= $embeddedCatalog ? ' vitrine-embedded-catalog' : '' ?>">
+<?php require __DIR__.'/vitrine-tab-message.php'; ?>
+<a class="vitrine-skip" href="#workspace" data-vitrine-tab-skip hidden>К таблице</a>
+<div class="app app--workspace<?= $embeddedCatalog ? ' vitrine-embedded-catalog' : '' ?>" data-vitrine-tab-workspace<?= $embeddedCatalog ? ' data-vitrine-tab-embedded' : '' ?> hidden inert>
   <?php if (!$embeddedCatalog): ?>
   <?php $account = workspace_employee_records((int)$currentUser['id'])[0] ?? []; ?>
   <header class="vitrine-topbar">

@@ -3,7 +3,23 @@
  'use strict';
  const root=document.getElementById('ws-content');if(!root)return;
  const csrf=document.querySelector('meta[name="csrf-token"]').content;
- document.querySelector('form[action$="/logout"]')?.addEventListener('submit',async event=>{event.preventDefault();try{const response=await fetch(window.DltkPaths.path('/logout'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:'{}'});const result=await response.json();if(!response.ok)throw Error(result.error?.message||'Не удалось выйти.');location.href=window.DltkPaths.path(result.redirect||'/login');}catch(e){error(e);}});
+ document.querySelector('form[action$="/logout"]')?.addEventListener('submit',async event=>{
+   event.preventDefault();
+   try {
+     const response=await fetch(window.DltkPaths.path('/logout'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:'{}'});
+     const result=await response.json();
+     if(!response.ok)throw Error(result.error?.message||'Не удалось выйти.');
+     if (window.VitrineTabGate) window.VitrineTabGate.announceSessionChange();
+     else {
+       try {
+         const channel = new BroadcastChannel('dltk-vitrine-session:' + window.DltkPaths.base);
+         channel.postMessage(null);
+         channel.close();
+       } catch { /* The other tab verifies the session when focused. */ }
+     }
+     location.href=window.DltkPaths.path(result.redirect||'/login');
+   } catch(e) { error(e); }
+ });
  const params=new URLSearchParams(location.search),section=params.get('section')||'history';let boot,liveRefresh=null,liveTimer=0;
  function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text??'');return n;}
  function error(e){window.PlanexNotifications.show({tone:'danger',message:e.message||'Не удалось выполнить действие.'});}

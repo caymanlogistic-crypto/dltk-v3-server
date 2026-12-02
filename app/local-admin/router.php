@@ -28,6 +28,30 @@ try {
         $diagnostics->startHandler();
     }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
+    if ($path === '/api/vitrine/tab-session') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
+        if (!hash_equals(csrf_token(), $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
+            throw new ApiError('csrf','Сеанс Витрины изменился.',403);
+        }
+        http_response_code(204);
+        return;
+    }
+    $tabIssue = $_GET['tabIssue'] ?? null;
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
+        && (in_array($path, ['/vitrine', '/vitrine/'], true)
+            || ($path === '/workspace' && ($_GET['section'] ?? null) === 'catalogs'))) {
+        $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
+        if ($tabMessageEmbedded) {
+            require_once __DIR__.'/src/Vitrine.php';
+            vitrine_quick_catalog_validate_directory($_GET['quickCatalog'], vitrine_directory_requested());
+            app_frame_headers(true);
+        }
+        $query = $_GET;
+        unset($query['tabIssue']);
+        $tabRetryUrl = app_url_path($path).($query ? '?'.http_build_query($query) : '');
+        require __DIR__.'/views/vitrine.php';
+        return;
+    }
     if ($path === '/workspace' && ($_GET['section'] ?? null) === 'users') {
         workspace_employee_require_view_scope();
         $url = '/vitrine?catalog=employees';
