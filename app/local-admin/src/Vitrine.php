@@ -196,6 +196,13 @@ function vitrine_copied_value_matches(array $row,array $source,string $column,st
         && is_string($source['baseHash']??null) && hash_equals($row['baseHash'],$source['baseHash']);
 }
 
+const VITRINE_HISTORICAL_COPY_CATALOGS = [
+    'O'=>'fleet-vehicles','T'=>'assignment-statuses','U'=>'etrn-statuses','AE'=>'edo-counterparties',
+];
+const VITRINE_IMPORTED_COPY_KINDS = [
+    'AO'=>'number','AP'=>'number','AQ'=>'number','AV'=>'boolean','AX'=>'boolean','AY'=>'boolean',
+];
+
 function vitrine_verified_trip_copy(array $table,string $column,string $value,mixed $source,array $rows): ?array {
     if ($table['slug']!=='vyvoz' || !is_array($source) || !is_int($source['row']??null)
         || $source['row']<1 || !workspace_can('field',$column,'view',$table['id'])) return null;
@@ -218,10 +225,28 @@ function vitrine_historical_transport_amount(array $table,string $column,string 
 function vitrine_historical_slot_copy(array $table,string $value,mixed $source,array $rows): bool {
     if (!vitrine_legacy_slot_interval($value)) return false;
     $row=vitrine_verified_trip_copy($table,'C',$value,$source,$rows);
-    if (($row['kinds']['C']??null)!=='slot') return false;
+    return ($row['kinds']['C']??null)==='slot' && vitrine_trip_copy_row_visible($table,$row);
+}
+
+function vitrine_trip_copy_row_visible(array $table,array $row): bool {
     return (bool)wquery('SELECT 1 FROM records r WHERE r.table_id=? AND r.id=? AND r.archived=0 AND '.
         workspace_archive_row_visible().' AND '.workspace_active_row_visible(),
         [$table['id'],$row['recordId'],'$.'.$table['carrier_column'],$table['carrier_column']])->fetchColumn();
+}
+
+function vitrine_historical_catalog_copy(array $table,string $column,string $value,array $source,array $row,array $target,array $link): bool {
+    $kind=$link['kind'];
+    $binding=$link['id'];
+    if (isset($row['references'][$column]) ||
+        ($row['catalogBindings'][$column]??null)!==$binding || ($target['catalogBindings'][$column]??null)!==$binding ||
+        vitrine_verified_trip_copy($table,$column,$value,$source,[$row])===null ||
+        !vitrine_trip_copy_row_visible($table,$row)) return false;
+    if ($kind==='fleet-vehicles') return !vitrine_find_fleet_vehicle($binding,$value);
+    if ($kind==='edo-counterparties') {
+        [,, $options]=vitrine_catalog_options($table,[$column=>$link]);
+        return !isset($options[$column][vitrine_catalog_key($value)]);
+    }
+    return !vitrine_find_catalog_entry($binding,$value);
 }
 
 /** Returns server-verified data that travels with a copied cell. */
@@ -243,7 +268,19 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         if (!is_array($source) || !is_int($source['row']??null) || !is_string($source['column']??null) || !is_int($source['revision']??null) || !is_string($source['baseHash']??null) || !is_string($source['value']??null)) throw new ApiError('invalid_clipboard','Некорректный формат скопированной ячейки.');
         foreach ($sourceRows??$data['rows'] as $row) if ($row['rowIndex']===$source['row']) $sourceRow=$row;
         $sourceKind=$sourceRow['kinds'][$source['column']]??null;
-        if ($sourceKind!==null && $sourceKind!==$kind) throw new ApiError('clipboard_type_mismatch','Форматы ячеек не совпадают: '.$labels[$sourceKind].' → '.$labels[$kind].'. Вставка отменена.');
+        if ($sourceKind!==null && $sourceKind!==$kind) {
+            $column=$body['column'];
+            $value=$body['value'];
+            // An imported cell may have a sheet format where the local field has only a text default.
+            $importedValue=$kind==='text' && !$compact && ($target['choices'][$column]??[])===[] &&
+                (VITRINE_IMPORTED_COPY_KINDS[$column]??null)===$sourceKind &&
+                vitrine_clipboard_accepts($value,$sourceKind) &&
+                vitrine_verified_trip_copy($data['table'],$column,$value,$source,[$sourceRow])!==null &&
+                vitrine_trip_copy_row_visible($data['table'],$sourceRow);
+            if (!$importedValue) {
+                throw new ApiError('clipboard_type_mismatch','Форматы ячеек не совпадают: '.$labels[$sourceKind].' → '.$labels[$kind].'. Вставка отменена.');
+            }
+        }
     }
     $column=$body['column'];
     $value=$body['value'];
@@ -276,6 +313,16 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     }
     if ($kind==='slot' && $column==='C' && $sourceRow!==null &&
         vitrine_historical_slot_copy($data['table'],$value,$source,[$sourceRow])) return [];
+    if ($value!=='' && isset(VITRINE_HISTORICAL_COPY_CATALOGS[$column])) {
+        $link=vitrine_catalog_links($data['table'])[$column]??null;
+        if (($link['kind']??null)===VITRINE_HISTORICAL_COPY_CATALOGS[$column]) {
+            workspace_require('catalog',(string)$link['id'],'view',$data['table']['id']);
+            if ($sourceRow!==null && !in_array($value,$target['choices'][$column]??[],true) &&
+                vitrine_historical_catalog_copy($data['table'],$column,$value,$source,$sourceRow,$target,$link)) {
+                return ['legacyCatalogPaste'=>true];
+            }
+        }
+    }
     $normalized = $compact ? vitrine_compact_input($value,$kind) : null;
     if ($compact && $kind==='money' && $normalized===null && $sourceRow!==null
         && vitrine_historical_transport_amount($data['table'],$column,$body['value'],$source,[$sourceRow])!==null) return [];
@@ -387,13 +434,14 @@ function vitrine_save_cell(): never {
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (($body['action']??null)==='deleteRows') json_response(workspace_delete_trip_rows($body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
-    if (isset($body['paste']['source']) && is_string($body['value']??null) && match ($body['column']??null) {
+    if (isset($body['paste']['source']) && is_string($body['value']??null) && is_string($body['column']??null) && match ($body['column']) {
         'C'=>vitrine_legacy_slot_interval($body['value']),
         'X','Y'=>vitrine_compact_input($body['value'],'money')===null,
-        default=>false,
+        default=>$body['value']!=='' && (isset(VITRINE_HISTORICAL_COPY_CATALOGS[$body['column']])
+            || isset(VITRINE_IMPORTED_COPY_KINDS[$body['column']])),
     }) {
         // Validate the source under the same writer lock as the destination save, as for a range paste.
-        json_response(workspace_transaction(static fn(): array=>vitrine_table_cell($body)));
+        json_response(workspace_transaction(static fn(): array=>vitrine_table_cell($body),true));
     }
     json_response(vitrine_table_cell($body));
 }

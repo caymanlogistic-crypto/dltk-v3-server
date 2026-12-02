@@ -82,6 +82,13 @@ foreach (['001225102','001225102026','2412251026','0024251026','0012310426','001
     verify(vitrine_slot_input((string)$input)===null,'Invalid slot rejected '.$input);
     verify(!vitrine_clipboard_accepts((string)$input,'slot'),'Invalid slot paste rejected '.$input);
 }
+foreach (['09-13 18.06','7-2 4.6','23-01 29.02'] as $input) {
+    verify(vitrine_legacy_slot_interval($input),'A previously saved yearless slot can be recognized');
+    verify(!vitrine_clipboard_accepts($input,'slot'),'A yearless interval still needs a verified copy source');
+}
+foreach (['24-01 17.12','07-11 00.02','08-12 31.04','09-12 1.13','09-13 18.06.26','09-13 18.06 extra','09-13  18.06'] as $input) {
+    verify(!vitrine_legacy_slot_interval($input),'Impossible or nonhistorical short slot rejected');
+}
 $moscowMidnight = new DateTimeImmutable('2026-11-24T21:00:00Z');
 verify(!vitrine_slot_date_in_window('с 01 до 02 - 24.11.26',$moscowMidnight),'Slot yesterday is rejected at Moscow midnight');
 verify(vitrine_slot_date_in_window('с 01 до 02 - 25.11.26',$moscowMidnight),'Slot today is allowed');
