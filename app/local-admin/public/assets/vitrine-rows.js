@@ -347,6 +347,74 @@
     stamp(bottom,(windowLength()-end)*height+(tripDraftBody ? 0 : endPadding));
     if(tripDraftBody)stamp(tail,Math.max(0,endPadding-drafts.length*height));
   }
+  // The fetched rows contain saved state. Keep interactive state owned by the mounted grid.
+  const liveRowAttributes=new Set(['tabindex','aria-selected','aria-rowindex','aria-expanded',
+    'data-vitrine-range','data-vitrine-range-edges','data-vitrine-copy-error','data-vitrine-row-selected',
+    'data-vitrine-row-moving','data-trip-row-reordered','data-trip-row-removing','data-trip-row-inserted','data-quick-drop']);
+  const savedAnimations=['just-saved','just-remote','just-cleared','just-restored'];
+  const liveRowClasses=new Set(['is-current-row','is-current-cell','is-remotely-editing',
+    'vitrine-column-moving',...savedAnimations]);
+  function syncSavedAttributes(current,fresh) {
+    for (const {name} of Array.from(current.attributes)) {
+      if (name==='class' || liveRowAttributes.has(name) || name==='style' && current.tagName==='TR') continue;
+      if (!fresh.hasAttribute(name)) current.removeAttribute(name);
+    }
+    for (const {name,value} of fresh.attributes) {
+      if (name==='class' || liveRowAttributes.has(name) && current.hasAttribute(name)) continue;
+      if (current.getAttribute(name)!==value) current.setAttribute(name,value);
+    }
+    for (const name of Array.from(current.classList)) {
+      if (!liveRowClasses.has(name) && !fresh.classList.contains(name)) current.classList.remove(name);
+    }
+    for (const name of fresh.classList) if (!current.classList.contains(name)) current.classList.add(name);
+  }
+  function syncSavedCell(current,fresh) {
+    if (current.isEqualNode(fresh)) return;
+    if (current.nodeType!==Node.ELEMENT_NODE) {
+      current.nodeValue=fresh.nodeValue;
+      return;
+    }
+    syncSavedAttributes(current,fresh);
+    const handle=current.querySelector(':scope > button[data-quick-row-drag]');
+    const previous=Array.from(current.childNodes).filter(node=>node!==handle);
+    const next=Array.from(fresh.childNodes);
+    for (const [index,node] of next.entries()) {
+      const old=previous[index];
+      if (old?.nodeName===node.nodeName && old.namespaceURI===node.namespaceURI) syncSavedCell(old,node);
+      else if (old) old.replaceWith(node);
+      else current.insertBefore(node,handle);
+    }
+    for (const node of previous.slice(next.length)) node.remove();
+  }
+  function keepMountedHistoryRows(rows) {
+    const mounted=new Map(Array.from(body.querySelectorAll('tr[data-vitrine-row]:not([data-draft-slot])'),
+      row=>[row.dataset.rowNumber,row]));
+    window.VitrineDisplay?.prepareRows(rows.filter(row=>mounted.has(row.dataset.rowNumber) && !row.isConnected));
+    const cellKey=cell=>cell.tagName+':'+(cell.dataset.column??'');
+    return rows.map(fresh=>{
+      const row=mounted.get(fresh.dataset.rowNumber);
+      if (!row || row===fresh) return fresh;
+      syncSavedAttributes(row,fresh);
+      const previous=new Map(Array.from(row.cells,cell=>[cellKey(cell),cell]));
+      let cursor=row.firstElementChild;
+      for (const cell of Array.from(fresh.cells)) {
+        const key=cellKey(cell);
+        const old=previous.get(key);
+        if (old) {
+          if (old.tagName==='TD' && savedAnimations.some(name=>old.classList.contains(name)) &&
+              restorationValue(old)!==restorationValue(cell)) old.classList.remove(...savedAnimations);
+          syncSavedCell(old,cell);
+        }
+        const shown=old??cell;
+        if (shown===cursor) cursor=cursor.nextElementSibling;
+        else row.insertBefore(shown,cursor);
+        previous.delete(key);
+      }
+      for (const cell of previous.values()) cell.remove();
+      cache.set(Number(row.dataset.rowNumber),row);
+      return row;
+    });
+  }
   const restorationCells=()=>body.querySelectorAll('tr[data-vitrine-row]:not([data-draft-slot]) td[data-edit-cell]:not([hidden])');
   const restorationKey=cell=>cell.dataset.row+':'+cell.dataset.column;
   const restorationValue=cell=>JSON.stringify([cell.textContent,cell.style.getPropertyValue('--order-status-fill'),
@@ -372,7 +440,7 @@
         if (bounds.top<bottom && bounds.bottom>top) mountedRows.add(key);
       }
     }
-    const flashedRows=new Set();
+    const flashedRows=new Set(), flashes=[];
     if (values || mountedRows.size) {
       for (const cell of restorationCells()) {
         const row=cell.dataset.row;
@@ -380,17 +448,24 @@
         const key=restorationKey(cell);
         if (target?.columns.has(cell.dataset.column) ||
             ((!targets || target) && values?.has(key) && values.get(key)!==restorationValue(cell))) {
-          cell.classList.add('just-restored');
+          flashes.push(cell);
           flashedRows.add(row);
         }
       }
     }
     for (const key of mountedRows) {
       if (targets.get(key).restored && !flashedRows.has(key)) {
-        cache.get(Number(key))?.querySelector('th.vitrine-row-number')?.classList.add('just-restored');
+        const header=cache.get(Number(key))?.querySelector('th.vitrine-row-number');
+        if (header) flashes.push(header);
       }
       targets.delete(key);
     }
+    let restart=false;
+    for (const cell of flashes) {
+      if (savedAnimations.some(name=>cell.classList.contains(name))) {cell.classList.remove(...savedAnimations);restart=true;}
+    }
+    if (restart) void body.offsetWidth;
+    for (const cell of flashes) cell.classList.add('just-restored');
     if (targets?.size) pendingRestoration.values=null;
     else pendingRestoration=null;
   }
@@ -439,9 +514,12 @@
         clearRemovedRows();
       }
       if(statusVersion!==statusCatalogVersion)return render();
-      const rows=ids.slice(startRecord,endRecord).map(id=>cache.get(id));
+      let rows=ids.slice(startRecord,endRecord).map(id=>cache.get(id));
       if(rows.some(row=>!row))throw new Error('Не удалось загрузить все строки окна. Повторите прокрутку.');
       const mountStarted=performance.now();
+      const historyRefresh=reloadGeneration!==mountedReloadGeneration;
+      const focused=historyRefresh && body.contains(document.activeElement) ? document.activeElement : null;
+      if (historyRefresh) rows=keepMountedHistoryRows(rows);
       rows.forEach((row,index)=>{
         row.setAttribute('aria-rowindex',String((dateLayout?.rowIndex(row.dataset.rowNumber)??start+index)+2));
         if (dateLayout) {
@@ -459,6 +537,7 @@
       for(const row of body.querySelectorAll('[data-vitrine-row],[data-trip-date-divider]'))if(!keep.has(row))row.remove();
       let cursor=top.nextSibling;
       for(const row of mounted){if(cursor===row)cursor=cursor.nextSibling;else body.insertBefore(row,cursor||bottom);}
+      if (focused?.isConnected && document.activeElement===document.body) focused.focus({preventScroll:true});
       first=start;last=end;
       if(plan) {
         viewportPlan=null;
