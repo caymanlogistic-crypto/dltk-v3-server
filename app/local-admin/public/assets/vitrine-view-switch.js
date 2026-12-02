@@ -117,7 +117,7 @@
       signal.addEventListener('abort',cancel,{once:true});
     });
     try {
-      const result = await Promise.race([work,aborted]);
+      const result = await Promise.race([work(),aborted]);
       ensureCurrent(job);
       return result;
     } finally {
@@ -129,8 +129,8 @@
     ensureCurrent(job);
     if (guards()) throw Error('Завершите редактирование перед сменой вида.');
     const copy = window.VitrineClipboardHistory?.settled();
-    if (copy) await untilCurrent(job,copy);
-    if (!(await untilCurrent(job,lifecycle.prepareLeave()))) {
+    if (copy) await untilCurrent(job,() => copy);
+    if (!(await untilCurrent(job,() => lifecycle.prepareLeave()))) {
       restoreHistory(job);
       return;
     }
@@ -145,10 +145,10 @@
       try {
         stage = lifecycle.stage(job.target, () => replacePage(page), () => restorePage(previous), targetIndex);
         const rows = window.VitrineRows;
-        await untilCurrent(job,rows.ready());
+        await untilCurrent(job,() => rows.ready());
         if ((window.WorkspaceLive?.cursor ?? 0) > page.cursor) {
-          await untilCurrent(job,rows.refreshManifest({reloadRows:true, keepViewport:true}));
-          await untilCurrent(job,rows.ready());
+          await untilCurrent(job,() => rows.refreshManifest({reloadRows:true, keepViewport:true}));
+          await untilCurrent(job,() => rows.ready());
         }
         ensureCurrent(job);
         if (!job.fromHistory) {

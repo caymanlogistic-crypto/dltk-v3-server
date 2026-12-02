@@ -255,7 +255,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=tab-ownership')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=tab-ownership')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=tab-ownership-checked')) ?>"></script>
   <?php endif; ?>
   </template>
 </head>

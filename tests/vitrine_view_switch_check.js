@@ -80,7 +80,7 @@ function fixture(initial = address('')) {
   const initialSession='fixture-session';
   let identity={userId:1,session:initialSession};
   let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1], application, transitions=0;
-  let tabActive = true, mounts = 0;
+  let tabActive = true, mounts = 0, retireAfterCheck = false;
   let holdNextGo=false;
   let entries = [{url:initial,state:null}];
   function schedule(callback) { tasks.set(++sequence,callback);return sequence; }
@@ -149,7 +149,13 @@ function fixture(initial = address('')) {
     matchMedia:() => ({matches:false}),
     PlanexNotifications:{show:notice => notices.push(notice.message)},
     WorkspaceLive:{cursor:0},
-    VitrineTabGate:{active: () => tabActive},
+    VitrineTabGate:{active() {
+      if (retireAfterCheck) {
+        retireAfterCheck=false;
+        queueMicrotask(() => {tabActive=false;});
+      }
+      return tabActive;
+    }},
     fetch:(url,{signal}) => new Promise((resolve,reject) => signal.addEventListener('abort',()=>reject(signal.reason),{once:true})),
     requestAnimationFrame:schedule,cancelAnimationFrame:clear,setTimeout:schedule,clearTimeout:clear,
   };
@@ -227,6 +233,7 @@ function fixture(initial = address('')) {
     get transitions() {return transitions;},
     get mounts() {return mounts;},
     retireTab() {tabActive=false;},
+    retireAfterGateCheck() {retireAfterCheck=true;},
     paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
     peerRows(rows) {serverRows=rows;window.WorkspaceLive.cursor++;},
     get busy() {return window.VitrineViewLifecycle.busy;},
@@ -277,6 +284,24 @@ async function checkRetiredTab() {
   assert.equal(preparing.requests.length,1);
   assert.deepEqual(preparing.notices,[]);
   assert.deepEqual(preparing.refreshes,[]);
+}
+
+async function checkRetiredTabBeforeReconciliation() {
+  const ui = fixture();
+  const windowReady = deferred();
+  ui.pendingWindows.set(expense,windowReady);
+  ui.click(expense);
+  await waitFor(() => ui.active()===expense);
+  ui.peerRows([1,2]);
+  ui.retireAfterGateCheck();
+  windowReady.resolve();
+  await waitFor(() => ui.bindings.get(expense).signal.aborted);
+  assert.equal(ui.mounts,0);
+  assert.equal(ui.location.href,address(''));
+  assert.deepEqual(ui.entries(),['main']);
+  assert.deepEqual(ui.notices,[]);
+  assert.deepEqual(ui.refreshes,[]);
+  assert.equal(ui.requests.length,1);
 }
 
 async function rollbackRefreshAfterCancelledRequest() {
@@ -563,5 +588,6 @@ async function rollbackRefreshAfterCancelledRequest() {
   await rollbackRefreshAfterCancelledRequest();
   checkDayJumpLifecycle();
   await checkRetiredTab();
+  await checkRetiredTabBeforeReconciliation();
   console.log('OK: latest view, native links, history defaults, rollback tasks and account/session changes.');
 })().catch(error => {console.error(error);process.exitCode=1;});
