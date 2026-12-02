@@ -139,11 +139,16 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $fil
     $storageCatalog=workspace_trip_storage_catalog($t,$columns,$links);
     $storageEnabled=workspace_trip_storage_enabled($t);
     $servicesEnabled=workspace_trip_services_enabled($t);
-    $servicesAccess=$servicesEnabled && (!$projecting || isset($filterColumns['BL'])) ? workspace_trip_services_access($t,$archive) : [];
+    $terminalTotalColumns=$isAvtovyvoz
+        ? array_intersect_key(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS,array_fill_keys(array_column($columns,'letter'),true)) : [];
+    $terminalTotalsRequested=$terminalTotalColumns && ($projecting
+        ? array_intersect_key($terminalTotalColumns,$filterColumns)!==[] : ($_GET['tripView']??null)==='counterparty-settlements');
+    $servicesAccess=$servicesEnabled && (!$projecting || isset($filterColumns['BL']) || $terminalTotalsRequested)
+        ? workspace_trip_services_access($t,$archive) : [];
     $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
     $serviceExtras=in_array(true,array_column($columns,'tripServiceSubtotal'),true);
     $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter'),$servicesEnabled,$serviceExtras) : [];
-    $calculateProjection=$projecting && array_intersect_key($calculated,$filterColumns)!==[];
+    $calculateProjection=$projecting && (array_intersect_key($calculated,$filterColumns)!==[] || $terminalTotalsRequested);
     if ($projecting) {
         $operations=array_intersect_key($operations,$filterColumns);
         if (!$calculateProjection) {
@@ -173,6 +178,21 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $fil
         $derivedByColumn['Z']=['source'=>'Доход минус расход','empty'=>'Укажите доход и расход','field'=>'X Y'];
     }
     $derivedByColumn+=$calculated;
+    $terminalTotalsDerived=[];
+    if ($terminalTotalsRequested) {
+        $terminalTotalInputs=trim('B BL '.($calculated['BL']['field']??''));
+        $terminalTotalEmptyLabels=[
+            'DC'=>'Появится после расчёта суммы клиенту в «Итоге ТО».',
+            'DD'=>'Появится после расчёта оплаты терминалу в «Итоге ТО».',
+            'DE'=>'Появится после расчёта дохода и расхода ТО.',
+        ];
+        foreach (array_keys($terminalTotalColumns) as $letter) {
+            $terminalTotalsDerived[$letter]=['source'=>'Расчёт рейса','empty'=>$terminalTotalEmptyLabels[$letter],
+                'field'=>$terminalTotalInputs];
+        }
+        $derivedByColumn+=$terminalTotalsDerived;
+        $numericInputs+=array_fill_keys(array_keys($terminalTotalColumns),'money');
+    }
     $documentsColumn=$links['P']['documentsTarget']??null;
     $canViewDocuments=$documentsColumn!==null && (!$projecting || isset($filterColumns[$documentsColumn])) && workspace_fleet_trip_documents_can_view($t['id']);
     $canEditTransport=!$projecting && !$archive && workspace_trip_transport_can_edit($t,$links);
@@ -455,15 +475,23 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $fil
         $status=($statusId===null ? null : ($byId[$statusId]??null))??($byName[vitrine_status_key($values['A']??'')]??null);
         if ($status) $values['A']=$status['name'];
         $clientTotal=null;
-        if ($clientCatalog!==null && ($values['BL']??'')!=='' && (!$projecting || isset($filterColumns['BL']))) {
+        if ($clientCatalog!==null && ($values['BL']??'')!=='' &&
+            (!$projecting || isset($filterColumns['BL']) || $terminalTotalsRequested)) {
             $clientTotal=workspace_trip_services_client_amount(
                 $values,$storage['clientBreakdown']??null,$storageOverrides,
                 $tripServices??workspace_trip_services_legacy($values,$tripChargeOptions),
                 workspace_trip_service_commission_rate($clientProfile),$commissionOverrides);
         }
+        if ($terminalTotalsRequested) {
+            $income=isset($terminalTotalColumns['DC']) ? $clientTotal : null;
+            $expense=isset($terminalTotalColumns['DD']) && !empty($calculated['BL']['field']) ? ($values['BL']??null) : null;
+            $values=array_replace($values,array_intersect_key(
+                workspace_trip_terminal_total_values($income,$expense),$terminalTotalColumns
+            ));
+        }
         if ($projecting) {
             $projection=array_intersect_key($values,$filterColumns);
-            if ($clientTotal!==null) $projection['BL'].=' / '.$clientTotal;
+            if ($clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;
             $rows[]=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
             continue;
         }
@@ -493,6 +521,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $fil
                     ? ($storage['label']??$column['empty'])
                     : (($values[$field]??'')==='' ? $column['empty'] : 'Сумма рассчитывается автоматически.');
             }
+        }
+        foreach ($terminalTotalsDerived as $field=>$column) {
+            $derivedLabels[$field]=($values[$field]??'')==='' ? $column['empty'] : 'Сумма рассчитывается автоматически.';
         }
         if ($servicesEnabled) {
             foreach ([...WORKSPACE_TRIP_SERVICE_FIELDS,...array_column($operations,'letter')] as $field) {

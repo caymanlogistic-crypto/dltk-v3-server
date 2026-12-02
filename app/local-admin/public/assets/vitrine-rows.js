@@ -640,6 +640,10 @@
     clearTimeout(filterRefresh);
     filterRefresh=setTimeout(()=>refreshManifest({keepViewport:true,filtersChanged:true}).catch(report),120);
   }
+  function refreshTerminalCalculationFilters() {
+    const filters=JSON.parse(appliedColumnFilters);
+    if (['BL','DC','DD','DE'].some(column=>Object.hasOwn(filters,column))) refreshActiveColumnFilters();
+  }
   let rowsReloadGeneration=0,loadedReloadGeneration=0;
   let restoration=null;
   const localRowWrites=new Map();
@@ -836,6 +840,7 @@
   const storageRequests=new Map();
   let storageFrame=0;
   function refreshTripStorage(rowNumber,column) {
+    if (column==='BL') refreshTerminalCalculationFilters();
     const row=Number(rowNumber);
     const element=cache.get(row);
     if (row<=0 || !element) return;
@@ -891,6 +896,7 @@
   }
 
   function refreshTripStorageTariffs(catalogId) {
+    refreshTerminalCalculationFilters();
     for (const [id,row] of cache) {
       const terminal=row.querySelector('td[data-column="E"]');
       if (Number(terminal?.dataset.catalogId)!==catalogId) continue;
