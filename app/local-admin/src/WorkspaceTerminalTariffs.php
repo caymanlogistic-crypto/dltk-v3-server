@@ -71,9 +71,10 @@ function workspace_terminal_tariff_directory_dates(int $catalogId): array {
 }
 
 function workspace_terminal_tariff_meta(string $prefix): array {
+    $pattern=strtr($prefix,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
     return array_map(static fn(string $value): array => json_decode($value,true,512,JSON_THROW_ON_ERROR),
-        wquery('SELECT value FROM workspace_meta WHERE LEFT(`key`,?)=?',
-            [strlen($prefix),$prefix])->fetchAll(PDO::FETCH_COLUMN));
+        wquery("SELECT value FROM workspace_meta WHERE `key` LIKE ? ESCAPE '!' ORDER BY `key`",
+            [$pattern])->fetchAll(PDO::FETCH_COLUMN));
 }
 
 function workspace_terminal_tariff_catalog(int $catalogId): array {
