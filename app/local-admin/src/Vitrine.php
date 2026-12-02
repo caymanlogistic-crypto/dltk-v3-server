@@ -507,7 +507,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     }
     if ($compactInteger) $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);
-    $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'','compactKind'=>$compactKind]+$orderEdit+$fieldColorEdit+$comparison);
+    $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'','compactKind'=>$compactKind]+$orderEdit+$fieldColorEdit+$comparison,table:$rangeEdit ? $data['table'] : null);
     $result['value']=vitrine_compact_display($result['value'],$compactKind);
     if (($current['kinds'][$body['column']] ?? '') === 'slot') {
         $result['value'] = vitrine_slot_input($result['value']) ?? $result['value'];

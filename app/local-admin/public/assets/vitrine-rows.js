@@ -770,7 +770,7 @@
     // Other tabs and failed responses still refresh from the event.
     return local.then(confirmed=>{if(!confirmed)return refreshManifest(options);});
   }
-  async function refreshManifest({keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false,reordered=false,groups=null,filtersChanged=false,restoration}={}){
+  async function refreshManifest({keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false,reordered=false,groups=null,searchGroups=null,filtersChanged=false,restoration}={}){
     keepAbsoluteTop ||= keepViewport;
     if (reloadRows) rowsReloadGeneration++;
     if (restoration!==undefined) pendingRestoration=restoration ? {
@@ -792,8 +792,11 @@
     for (const row of deletedRows) if (positions.has(String(row))) removedRows.add(Number(row));
     if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
     if(refreshTask){refreshAgain=true;return refreshTask;}
-    let updated=groups && !filtersChanged && !requestedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && manifestToday &&
-      dateLayout?.reorderedManifest(ids,groups,manifestToday);
+    const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
+    let updated=reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
+      appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && manifestToday &&
+      dateLayout?.reorderedManifest(ids,reorderedGroups,manifestToday,Boolean(requestedSearch));
+    if (updated && requestedSearch && updated.rowIds.length>=searchGroups.limit) updated=null;
     let requestedEpoch=manifestWriteEpoch;
     refreshTask=(async()=>{
       do{
@@ -810,6 +813,9 @@
           if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
           result=await response.json();
           if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось обновить список строк.');
+        } else if (query) {
+          // Show the confirmed groups now, then reconcile other matching rows from the full list.
+          refreshAgain=true;
         }
         if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
         if(search&&search.value.trim()!==query)continue;

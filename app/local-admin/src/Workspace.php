@@ -94,7 +94,8 @@ function workspace_can(string $type,string $resource,string $action,?int $tableI
     if ($type==='system' && $resource==='roles' && workspace_has_restricted_directory_role()) return false;
     static $readRules=[];
     $readOnly=in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true);
-    $rules=$readOnly ? ($readRules[$u['id']]??=workspace_access_rules($u['id'])) : workspace_access_rules($u['id']);
+    $rules=$GLOBALS['workspaceAccessSnapshot']??($readOnly
+        ? ($readRules[$u['id']]??=workspace_access_rules($u['id'])) : workspace_access_rules($u['id']));
     foreach($rules as $r){
         $object=$r['resource_type']===$type&&in_array($r['resource_id'],['*',$resource],true);
         $parent=$tableId!==null&&$r['resource_type']==='table'&&in_array($r['resource_id'],['*',(string)$tableId],true);
@@ -104,6 +105,14 @@ function workspace_can(string $type,string $resource,string $action,?int $tableI
 }
 function workspace_access_rules(int $userId): array {
     return wquery('SELECT resource_type,resource_id,action,effect FROM access_rules WHERE user_id=? OR role_id IN (SELECT role_id FROM user_roles WHERE user_id=?)',[$userId,$userId])->fetchAll();
+}
+function workspace_with_access_snapshot(callable $operation): mixed {
+    if (isset($GLOBALS['workspaceAccessSnapshot']) || in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true)) {
+        return $operation();
+    }
+    $GLOBALS['workspaceAccessSnapshot']=workspace_access_rules(workspace_current_user()['id']);
+    try { return $operation(); }
+    finally { unset($GLOBALS['workspaceAccessSnapshot']); }
 }
 function workspace_require(string $type,string $id,string $action,?int $tableId=null): void {if(!workspace_can($type,$id,$action,$tableId))throw new ApiError('forbidden','Для этого действия нет доступа.',403);}
 function workspace_table_display_title(string $slug,string $title): string {
@@ -259,11 +268,15 @@ function workspace_vyvoz_filter(string $key): string {
     return is_string($value) ? mb_substr(trim($value),0,160) : '';
 }
 
+function workspace_vyvoz_manifest_index_visible(): bool {
+    return (bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records'
+        AND INDEX_NAME='idx_vyvoz_manifest_scan' AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn();
+}
+
 function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,bool $ignoreToolbar=false): array {
     if (!$fullPeriod && !$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' &&
         workspace_vyvoz_filter('q')==='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')==='' &&
-        wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records'
-            AND INDEX_NAME='idx_vyvoz_manifest_scan' AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn()) {
+        workspace_vyvoz_manifest_index_visible()) {
         try {
             // The index covers the active list without fetching the trip JSON or the imported snapshot.
             $ids=wquery("SELECT row_num FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)
@@ -299,16 +312,18 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
             $scope=$archive ? "FROM (SELECT id,row_num,values_json $visibleRows) AS r" : 'FROM records r';
             $where=$archive ? 'WHERE TRUE' : $baseFilter;
             $extra=$conditions ? ' AND '.implode(' AND ',$conditions) : '';
-            $canViewDocuments=workspace_fleet_trip_documents_can_view($t['id']);
-            $documents=$canViewDocuments ? 'd.document_text' : 'NULL';
-            $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id' : '';
-            $records=wquery("SELECT r.row_num,r.values_json,$documents AS documents,
-                (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
-                 FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
-                 WHERE rr.record_id=r.id) AS cell_references, cv.status_id
-                $scope
-                LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
-                $joinDocuments $where $extra ORDER BY r.row_num DESC",$args);
+            $records=null;
+            if (!$archive && $t['carrier_column']==='S' && workspace_vyvoz_manifest_index_visible()) {
+                try {
+                    $indexed="WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible OR EXISTS
+                        (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
+                    $records=workspace_trip_search_records($t,'FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)',
+                        $indexed.$extra,[$t['id'],...array_slice($args,4)]);
+                } catch (PDOException $error) {
+                    if (($error->errorInfo[1]??null)!==1176) throw $error;
+                }
+            }
+            $records??=workspace_trip_search_records($t,$scope,$where.$extra,$args);
             $ids=workspace_trip_search_ids($t,$records,$query,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
             return $archive ? $ids : array_reverse($ids);
         }
@@ -348,12 +363,12 @@ function workspace_commit(): void {
     workspace_undo_finish();
     workspace_db()->commit();
 }
-function workspace_transaction(callable $write): mixed {
+function workspace_transaction(callable $write,bool $stableAccess=false): mixed {
     $db = workspace_db();
-    if ($db->inTransaction()) return $write();
+    if ($db->inTransaction()) return $stableAccess ? workspace_with_access_snapshot($write) : $write();
     try {
         workspace_begin();
-        $result = $write();
+        $result = $stableAccess ? workspace_with_access_snapshot($write) : $write();
         workspace_commit();
         return $result;
     } catch (Throwable $error) {

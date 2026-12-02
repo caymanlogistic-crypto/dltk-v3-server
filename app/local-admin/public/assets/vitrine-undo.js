@@ -28,6 +28,7 @@
   let batches = [];
   let copies = [];
   let pendingCopy = null;
+  let historyAfterWrite = null;
 
   const batchId = token => BigInt(token?.split(':',1)[0] ?? 0);
 
@@ -55,7 +56,7 @@
 
   function updateButtons() {
     for (const [direction,button] of Object.entries(buttons)) {
-      button.disabled = saving || Boolean(pendingCopy) || !(clipboardStep(direction) || savedStep(direction));
+      button.disabled = saving || Boolean(pendingCopy || historyAfterWrite) || !(clipboardStep(direction) || savedStep(direction));
     }
   }
 
@@ -117,7 +118,17 @@
     return task;
   }
 
-  window.VitrineClipboardHistory = Object.freeze({trackCopy,settled:()=>pendingCopy,refresh:readStatus});
+  function refreshAfterWrite() {
+    const request = readStatus();
+    historyAfterWrite = request;
+    updateButtons();
+    return request.finally(() => {
+      if (historyAfterWrite===request) historyAfterWrite = null;
+      updateButtons();
+    });
+  }
+
+  window.VitrineClipboardHistory = Object.freeze({trackCopy,settled:()=>pendingCopy,refresh:readStatus,refreshAfterWrite});
 
   function editorBusy() {
     return Boolean(document.querySelector('dialog[open]') || window.VitrineGrid?.editing()
@@ -139,7 +150,7 @@
   }
 
   async function moveHistory(direction) {
-    if (saving || pendingCopy || editorBusy()) return;
+    if (saving || pendingCopy || historyAfterWrite || editorBusy()) return;
     saving = true;
     const copy = clipboardStep(direction);
     const expected = savedStep(direction);

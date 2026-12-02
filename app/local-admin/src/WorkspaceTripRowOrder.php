@@ -5,7 +5,28 @@ function workspace_trip_row_order_prefix(int $tableId): string {
     return 'trip-row-order-'.$tableId.'-';
 }
 
+function workspace_trip_order_visible_groups(array $groups,array $matches): array {
+    return array_map(static fn(array $rows): array=>
+        array_values(array_filter($rows,static fn(int $row): bool=>isset($matches[$row]))),$groups);
+}
+
 function workspace_trip_order_records(array $table): PDOStatement {
+    if ($table['carrier_column']==='S' && wquery("SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records' AND INDEX_NAME='idx_vyvoz_order_scan'
+            AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn()) {
+        // Cover the ordered scan. Rare long date cells still go through the full PHP date parser.
+        $visible="(r.vyvoz_manifest_visible OR EXISTS (SELECT 1 FROM cell_versions v
+            WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
+        $from="FROM records r FORCE INDEX (idx_vyvoz_order_scan) WHERE r.table_id=? AND r.archived=FALSE AND $visible";
+        try {
+            return wquery("SELECT r.id,r.row_num,r.vyvoz_order_trip_date AS trip_date,r.vyvoz_order_placement AS placement
+                $from AND r.vyvoz_order_date_overflow=FALSE
+                UNION ALL SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F'),r.vyvoz_order_placement
+                $from AND r.vyvoz_order_date_overflow=TRUE ORDER BY row_num",[$table['id'],$table['id']]);
+        } catch (PDOException $error) {
+            if (($error->errorInfo[1]??null)!==1176) throw $error;
+        }
+    }
     return wquery("SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement
         FROM records r WHERE r.table_id=? AND r.archived=FALSE
@@ -123,6 +144,14 @@ function workspace_trip_row_reorder(): never {
         array_splice($next,$position,0,[$source]);
         $result=['saved'=>true,'changed'=>$crossesDay || $next!==$current];
         if (!$result['changed']) return $result;
+        $search=workspace_vyvoz_filter('q');
+        $searchGroups=null;
+        if ($search!=='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')===''
+            && array_sum(array_map('count',$ordered))<=256) {
+            require_once __DIR__.'/WorkspaceTripSearch.php';
+            $searchMatches=workspace_trip_search_group_matches($table,array_merge(...array_values($ordered)),$search,true);
+            if ($searchMatches!==null) $searchGroups=workspace_trip_order_visible_groups($ordered,$searchMatches);
+        }
         $before=array_search($source,$ordered[$sourceDate],true)+1;
         $prefix=workspace_trip_row_order_prefix($table['id']);
         $nextGroups=[$date=>$next];
@@ -153,9 +182,18 @@ function workspace_trip_row_reorder(): never {
         workspace_event('trip.row.reordered',['tableSlug'=>'vyvoz','row'=>$source,'target'=>$target,
             'direction'=>$crossesDay ? ($date<=>$sourceDate) : ($position+1<=>$before),'requestId'=>$requestId]);
         $result['groups']=['before'=>$ordered,'after'=>$nextGroups];
+        if ($searchGroups!==null) {
+            // Only the moved record's searchable values can change within this write.
+            $movedMatches=$crossesDay ? workspace_trip_search_group_matches($table,[$source],$search) : [];
+            if ($movedMatches!==null) {
+                if ($crossesDay) unset($searchMatches[$source]);
+                $result['searchGroups']=['search'=>$search,'limit'=>WORKSPACE_MANIFEST_LIMIT,'before'=>$searchGroups,
+                    'after'=>workspace_trip_order_visible_groups($nextGroups,$searchMatches+$movedMatches)];
+            }
+        }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$requestId,wjson($result)]);
         return $result;
-    });
+    },true);
     json_response($result);
 }
 
