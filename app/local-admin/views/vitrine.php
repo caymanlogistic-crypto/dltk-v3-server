@@ -203,7 +203,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-day-jump&history-flash=1&view-mount=3')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-day-jump&history-flash=1&view-mount=4')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
   <?php endif; ?>
@@ -249,7 +249,7 @@ if ($tripViewFragment) ob_start();
   <script defer src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=5')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=6')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=7')) ?>"></script>
   <?php endif; ?>
 </head>
 <?php if ($tripViewFragment): $tripViewHead=ob_get_clean(); ob_start(); else: ?>

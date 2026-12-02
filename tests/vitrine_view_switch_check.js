@@ -26,7 +26,11 @@ function manifestForScope(window, location, history, document, scope, fieldValue
   let noTripFilter='',ids=[],manifestToday,refreshTask,manifestDeferred,manifestWriteEpoch=0;
   let rowsReloadGeneration=0,loadedReloadGeneration=0,refreshAgain=false,keepAbsoluteTop=false;
   let manifestVersion=0,generation=0,navigationGeneration=0,navigation,first,last,viewportPlan;
-  return eval(rowsSource.slice(start,end)+'\n({apply(query){requestedSearch=query;return refreshManifest();}})');
+  return eval(rowsSource.slice(start,end)+`\n({
+    apply(query){requestedSearch=query;return refreshManifest();},
+    applied:()=>appliedSearch,
+    syncSearchHistory:typeof syncSearchHistory==='function' ? syncSearchHistory : ()=>{},
+  })`);
 }
 
 function deferred() {
@@ -166,7 +170,8 @@ function fixture(initial = address('')) {
     const current=mounted.view;
     const manifest=manifestForScope(window,location,history,document,scope,()=>mounted.field?.value ?? mounted.query,mounted.query);
     bindings.set(current,scope);
-    window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){},applySearch:manifest.apply,
+    window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){},manifest,
+      syncSearchHistory:manifest.syncSearchHistory,
       async refreshAfterViewRollback() {return this.refreshManifest({reloadRows:true,keepViewport:true});},
       async refreshManifest(options) {refreshes.push({current,options,rows:serverRows});},resolveCell:cell=>cell,
     };
@@ -182,7 +187,8 @@ function fixture(initial = address('')) {
     pendingWindows,pendingFragments,requests,documentLoads,bindings,refreshes,tick,clipboardRead,pasted,
     focusOriginal(name = 'original cell') {document.activeElement={focus:()=>focus.push(name)};},
     typeSearch(value) {activeMain.field={value};},
-    applySearch(value) {return window.VitrineRows.applySearch(value);},
+    applySearch(value) {return window.VitrineRows.manifest.apply(value);},
+    appliedSearch() {return window.VitrineRows.manifest.applied();},
     holdApplication() {return application=deferred();},
     get transitions() {return transitions;},
     paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
@@ -410,6 +416,27 @@ async function rollbackRefreshAfterCancelledRequest() {
     await waitFor(() => ui.active()==='');
     assert.equal(ui.location.href,address(''));
     assert.equal(ui.main().query,'QAZU73510');
+  }
+  {
+    const ui=fixture();
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+    const outgoing=ui.main();
+    const incoming=deferred();
+    ui.pendingFragments.set('main',incoming);
+    ui.typeSearch('OUTGOING');
+    ui.history.go(-1);
+    await ui.applySearch('OUTGOING');
+    assert.equal(ui.appliedSearch(),'OUTGOING');
+    assert.equal(ui.location.href,address(''));
+    ui.typeSearch('UNAPPLIED');
+    incoming.reject(Error('Main fragment failed'));
+    await waitFor(() => ui.notices.includes('Main fragment failed'));
+    assert.equal(ui.main(),outgoing);
+    assert.equal(ui.main().field.value,'UNAPPLIED');
+    assert.equal(ui.location.href,address(expense,'OUTGOING'));
+    const reloaded=fixture(ui.location.href);
+    assert.equal(reloaded.main().query,'OUTGOING');
   }
   {
     const ui=fixture();

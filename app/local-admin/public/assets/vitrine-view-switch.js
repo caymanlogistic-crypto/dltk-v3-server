@@ -90,10 +90,16 @@
     if (job.destinationIndex === null || history.state?.vitrineViewIndex !== job.destinationIndex) return;
     if (job.destinationIndex === index) {
       history.replaceState(history.state, '', current.href);
+      syncRestoredHistory();
       return;
     }
     restoring = true;
     history.go(index - job.destinationIndex);
+  }
+
+  function syncRestoredHistory() {
+    window.VitrineRows?.syncSearchHistory();
+    current.href = location.href;
   }
 
   function ensureCurrent(job) {
@@ -274,7 +280,7 @@
   window.addEventListener('popstate', event => {
     if (restoring) {
       restoring = false;
-      current.href = location.href;
+      syncRestoredHistory();
       return;
     }
     const target = new URL(location.href);
