@@ -19,6 +19,7 @@
   const storageBody=content.querySelector('[data-storage-lines]');
   const storageTable=storageBody.closest('table');
   const serviceTable=tbody.closest('table');
+  const commissionColumn=serviceTable.querySelector('.vitrine-service-commission-column');
   const total=dialog.querySelector('[data-services-total]');
   const subtotal=total.querySelector('[data-services-subtotal]');
   const totalAmount=subtotal.querySelector('strong');
@@ -132,9 +133,28 @@
     }
   }
 
+  function updateServiceChoices() {
+    const selected=new Map();
+    for (const {item,factor} of active.lines.values()) {
+      if (!item.choiceGroup || !readQuantity(factor.value)?.units) continue;
+      if (!selected.has(item.choiceGroup)) selected.set(item.choiceGroup,new Set());
+      selected.get(item.choiceGroup).add(item.code);
+    }
+    for (const {item,row} of active.lines.values()) {
+      const options=selected.get(item.choiceGroup);
+      if (row.toggleAttribute('data-service-excluded',Boolean(options && !options.has(item.code)))) row.hidden=true;
+    }
+  }
+
+  function automaticCommission(quantity) {
+    return quantity?.units ? lineAmount(BigInt(active.commission.rate),quantity) : null;
+  }
+
   function preview() {
+    updateServiceChoices();
     showTripHeading();
     let sum=0n, complete=true;
+    let commission=0n, commissionComplete=true;
     for (const line of active.lines.values()) {
       markLine(line);
       const quantity=readQuantity(line.factor.value);
@@ -142,6 +162,16 @@
       line.amount.textContent=amount===null ? '—' : money(amount);
       if (amount!==null) sum+=amount;
       else if (!quantity || (quantity.units!==0n && line.base.value.trim()!=='')) complete=false;
+      if (line.commission) {
+        const automatic=automaticCommission(quantity);
+        const charge=quantity?.units ? (line.commissionOverride===null ? automatic : readRate(line.commissionOverride)) : 0n;
+        if (document.activeElement!==line.commission) {
+          line.commission.value=quantity?.units ? (charge===null ? line.commissionOverride??'—' : money(charge)) : '';
+        }
+        line.commission.toggleAttribute('data-trip-manual',Boolean(quantity?.units && line.commissionOverride!==null));
+        if (charge===null || charge<0n) commissionComplete=false;
+        else commission+=charge;
+      }
     }
     const storage=active.storage??{};
     const storageAmounts={terminal:storage.terminal ? 0n : null,client:storage.client ? 0n : null};
@@ -161,7 +191,9 @@
     for (const [scope,line] of Object.entries(storageTotals)) {
       const amount=storageAmounts[scope];
       line.hidden=!storage.showTotals || (scope==='client' && !storage.clientVisible);
-      line.querySelector('strong').textContent=complete && amount!==null ? money(sum+amount)+' ₽' : '—';
+      const client=scope==='client';
+      line.querySelector('strong').textContent=complete && amount!==null && (!client || commissionComplete)
+        ? money(sum+amount+(client ? commission : 0n))+' ₽' : '—';
     }
   }
 
@@ -170,6 +202,7 @@
     const disabled=!item.editable || active.saving;
     factor.disabled=disabled;
     base.disabled=disabled || (!line.group && !readQuantity(factor.value)?.units);
+    if (line.commission) line.commission.disabled=base.disabled;
     const days=line.group ? storageDays(factor.value) : null;
     decrease.disabled=disabled || (line.group ? days===null || days===0 : shiftQuantity(factor.value,-1)===null);
     increase.disabled=disabled || (line.group ? days===storageDayLimit : shiftQuantity(factor.value,1)===null);
@@ -194,7 +227,7 @@
 
   function fitPages(anchor) {
     active.fitAnchor=anchor;
-    const rows=[...storageBody.rows,...tbody.rows];
+    const rows=[...storageBody.rows,...tbody.rows].filter(row=>!row.hasAttribute('data-service-excluded'));
     showTables(rows);
     if (!rows.length) {
       active.pages=[[]];
@@ -342,12 +375,14 @@
     }
   }
 
-  function sectionRow(body,label) {
+  function sectionRow(label,choiceGroup) {
     const row=node('tr','vitrine-service-section');
     const title=node('th','',label);
-    title.colSpan=4;
+    const showCommission=active.commission && choiceGroup==='BK';
+    title.colSpan=active.commission && !showCommission ? 5 : 4;
     row.append(title);
-    body.append(row);
+    if (showCommission) row.append(node('th','vitrine-services-commission','Наценка ТО'));
+    tbody.append(row);
   }
 
   function applyServiceRates(context,rates) {
@@ -465,6 +500,7 @@
     stepper.append(decrease,factor,increase);
     const amount=node(group ? 'span' : 'td','vitrine-services-amount');
     amount.setAttribute('aria-label','Сумма — '+label);
+    let commission=null;
     if (group) {
       element.append(rateFields,stepper,amount);
       group.cell.append(element);
@@ -475,12 +511,37 @@
       rateCell.append(rateFields);
       multiplierCell.append(stepper);
       row.append(service,rateCell,multiplierCell,amount);
+      if (active.commission) {
+        const cell=node('td','vitrine-services-commission');
+        if (item.choiceGroup==='BK') {
+          commission=node('input','field-input vitrine-money-input');
+          commission.type='text';
+          window.VitrineCompactInput.decimalMoney.bind(commission);
+          commission.maxLength=22;
+          commission.setAttribute('aria-label','Наценка ТО — '+label);
+          cell.append(commission);
+        }
+        row.append(cell);
+      }
       tbody.append(row);
     }
     const tariffEdition=()=>entry && base.value===entry.base ? entry.from
       : (base.value===line.quote?.amount ? line.quote.from : null);
-    const line={item,base,factor,amount,decrease,increase,entry,initial:entry?.initial??entry,
+    const line={item,base,factor,amount,decrease,increase,entry,initial:entry?.initial??entry,commission,
       quote:item.rate,useQuote:!entry,tariffEdition,tariffMarker,group,row};
+    if (commission) {
+      const saved=active.commission.overrides[id];
+      line.commissionOverride=saved===undefined ? null : money(BigInt(saved));
+      commission.addEventListener('input',()=>{
+        commission.removeAttribute('aria-invalid');
+        const value=commission.value.trim();
+        const automatic=automaticCommission(readQuantity(factor.value));
+        line.commissionOverride=value && (automatic===null || readRate(value)!==automatic) ? value : null;
+        line.commissionEdited=true;
+        preview();
+      });
+      commission.addEventListener('blur',()=>{if (active && dialog.open) preview();});
+    }
     if (group) group.lines.push(line);
     else active.lines.set(id,line);
     lineState(line);
@@ -524,16 +585,18 @@
   }
 
   function render(data) {
-    const {items,trip,version,editable}=data;
+    const {items,trip,version,editable,commission}=data;
     active.version=version;
     errorText.hidden=true;
     active.trip=trip??{};
+    active.commission=commission;
+    commissionColumn.hidden=!commission;
     renderStorage(active,data);
     let section;
     for (const item of items) {
       if (item.section!==section) {
         section=item.section;
-        sectionRow(tbody,section);
+        sectionRow(section,item.choiceGroup);
       }
       const entries=Object.entries(item.saved);
       if (entries.length) entries.forEach(([id,entry])=>renderLine(item,id,entry));
@@ -653,7 +716,7 @@
       }
     }
     context.fitAnchor=document.activeElement?.closest('[data-service-line]')??context.pages?.[context.page]?.[0];
-    const items={};
+    const items={},commissionEdits={};
     for (const [id,line] of context.lines) {
       if (!line.item.editable) continue;
       const base=line.base.value.trim(),factor=line.factor.value.trim()||'0';
@@ -674,12 +737,25 @@
         return;
       }
       items[id]={base:legacy ? line.entry.base : base,factor};
+      if (line.commissionEdited && quantity?.units) {
+        const value=line.commissionOverride;
+        const amount=value===null ? 0n : readRate(value);
+        if (amount===null || amount<0n) {
+          line.commission.setAttribute('aria-invalid','true');
+          context.fitAnchor=line.row;
+          showPageWith(line.row);
+          line.commission.focus();
+          window.PlanexNotifications.show({tone:'danger',message:'Введите неотрицательную наценку ТО в рублях.'});
+          return;
+        }
+        commissionEdits[id]=value??'';
+      }
     }
     const storageEdits=submittedStorage(context);
     if (storageEdits===null) return;
     const focused=document.activeElement;
     context.saving=true;
-    const signature=JSON.stringify({items,dates,storageEdits});
+    const signature=JSON.stringify({items,dates,storageEdits,commissionEdits});
     if (context.retry?.signature!==signature) context.retry={signature,id:crypto.randomUUID()};
     save.disabled=cancel.disabled=true;
     for (const line of context.lines.values()) lineState(line);
@@ -691,7 +767,7 @@
     }
     try {
       const data=await postServices({action:'saveTripServices',row:context.row,version:context.version,
-        requestId:context.retry.id,items,dates,storageEdits});
+        requestId:context.retry.id,items,dates,storageEdits,commissionEdits});
       if (!Array.isArray(data.cells)) throw new Error('Не удалось сохранить услуги терминала.');
       for (const patch of data.cells) window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(context.row,'BL');

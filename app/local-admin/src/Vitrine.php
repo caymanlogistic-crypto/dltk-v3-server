@@ -127,10 +127,13 @@ function vitrine_rows_endpoint(): never {
         $columns=workspace_trip_expenses_columns($columns,false);
     }
     if ($directory===null && $data['table']['slug']==='vyvoz') $columns=workspace_project_trip_service_columns($columns);
-    if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='2') {
+    if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='3') {
         // Keep rows aligned with headers in tabs opened before the latest client column.
-        $unsupported=($_GET['clientRequisites']??'')==='1'
-            ? [WORKSPACE_CLIENT_TERMINAL_FREE_DAYS=>true] : WORKSPACE_CLIENT_REQUISITE_LABELS;
+        $unsupported=match ($_GET['clientRequisites']??'') {
+            '2'=>[WORKSPACE_CLIENT_SVH_FREE_DAYS=>true,WORKSPACE_CLIENT_TERMINAL_COMMISSION=>true],
+            '1'=>array_diff_key(WORKSPACE_CLIENT_REQUISITE_LABELS,['D'=>true,'E'=>true]),
+            default=>WORKSPACE_CLIENT_REQUISITE_LABELS,
+        };
         $columns=array_filter($columns,static fn(array $column): bool=>!isset($unsupported[$column['letter']]));
     }
     $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');

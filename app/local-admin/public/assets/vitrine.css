@@ -3367,7 +3367,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 /* Редактор ячейки */
 .vitrine .vitrine-table { user-select:none; -webkit-user-select:none; }
 .vitrine td[data-edit-cell] { cursor:default; }
-.vitrine td:is([data-kind="money"],[data-kind="cargo-value"]), .vitrine .vitrine-money-input { text-align:right; }
+.vitrine td:is([data-kind="money"],[data-kind="cargo-value"]), .vitrine .vitrine-money-input,
+.vitrine [data-client-requisites] td[data-column="H"] { text-align:right; }
 .vitrine td[data-edit-cell]:focus { outline:none; }
 .vitrine .vitrine-time-inline { position:fixed; z-index:100; box-sizing:border-box; }
 .vitrine .vitrine-time-inline-field { box-sizing:border-box; width:100%; height:100%; padding:0 2px; text-align:center; font:500 12px var(--font); }
@@ -3549,6 +3550,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-service-rate-column { width:184px; }
 .vitrine-service-quantity-column { width:120px; }
 .vitrine-service-amount-column { width:122px; }
+.vitrine-service-commission-column { width:104px; }
 .vitrine-service-rates :is(th,td) { border-block-end:1px solid var(--line); text-align:start; padding:2px 4px; }
 .vitrine-service-section { background:var(--surface-muted); }
 .vitrine-storage-table:not([hidden]) + .vitrine-service-rates:not([hidden]) { margin-block-start:20px; }
@@ -3575,7 +3577,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-service-rates .number-input { vertical-align:middle; }
 .vitrine-service-rates .number-input:focus-within { border-color:var(--accent); }
 .vitrine-trip-services-dialog .field-input[data-trip-manual]:not([aria-invalid="true"]) { background:var(--p-warning-fill); }
-.vitrine-service-rates :is(.number-input:has(input[aria-invalid="true"]), .vitrine-services-rate .field-input[aria-invalid="true"]) {
+.vitrine-service-rates :is(.number-input:has(input[aria-invalid="true"]), .vitrine-services-rate .field-input[aria-invalid="true"], .vitrine-services-commission .field-input[aria-invalid="true"]) {
   border-color:var(--danger-border); background:var(--danger-field);
 }
 .vitrine-service-rates .number-input .field-input {
@@ -3593,6 +3595,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-services-rate .field-input { inline-size:clamp(62px,12vw,103px); }
 .vitrine-services-rate-date { white-space:nowrap; }
 .vitrine-service-rates td.vitrine-services-amount { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.vitrine-service-rates .vitrine-services-commission { text-align:end; overflow-wrap:anywhere; }
+.vitrine-services-commission .field-input { inline-size:100%; font-variant-numeric:tabular-nums; }
 .vitrine-trip-services-dialog [data-services-pages] .btn-icon {
   inline-size:24px; block-size:24px; min-block-size:24px; padding:0;
 }
@@ -3603,8 +3607,14 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   .vitrine-service-rate-column { width:clamp(72px,17vw,105px); }
   .vitrine-service-quantity-column { width:clamp(96px,19vw,120px); }
   .vitrine-service-amount-column { width:clamp(68px,19vw,122px); }
+  .vitrine-service-commission-column { width:clamp(54px,15vw,104px); }
   .vitrine-services-rate { flex-direction:column; align-items:flex-start; }
   .vitrine-service-rates td.vitrine-services-amount { white-space:normal; overflow-wrap:anywhere; }
+}
+@media(max-width:420px) {
+  .vitrine-service-rates:has(.vitrine-service-commission-column:not([hidden])) .vitrine-service-rate-column { width:62px; }
+  .vitrine-service-rates:has(.vitrine-service-commission-column:not([hidden])) .vitrine-services-rate .field-input { inline-size:100%; }
+  .vitrine-service-rates:has(.vitrine-service-commission-column:not([hidden])) .vitrine-service-amount-column { width:52px; }
 }
 
 /* Выпадающие списки */

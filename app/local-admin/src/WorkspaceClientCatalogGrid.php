@@ -1,9 +1,13 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const WORKSPACE_CLIENT_TERMINAL_FREE_DAYS = 'F';
+const WORKSPACE_CLIENT_SVH_FREE_DAYS = 'G';
+const WORKSPACE_CLIENT_TERMINAL_COMMISSION = 'H';
 const WORKSPACE_CLIENT_REQUISITE_LABELS = [
     'D'=>'ИНН','E'=>'Юридическое название',WORKSPACE_CLIENT_TERMINAL_FREE_DAYS=>'Бесплатные дни на терминале',
+    WORKSPACE_CLIENT_SVH_FREE_DAYS=>'Бесплатные дни СВХ',WORKSPACE_CLIENT_TERMINAL_COMMISSION=>'Комиссия ТО',
 ];
 
 function workspace_client_validate_requisites(array $values): array {
@@ -15,12 +19,19 @@ function workspace_client_validate_requisites(array $values): array {
         if ($column==='D' && $value!=='' && !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$value)) {
             throw new ApiError('invalid_inn','ИНН должен содержать 10 или 12 цифр.');
         }
-        if ($column===WORKSPACE_CLIENT_TERMINAL_FREE_DAYS && $value!=='') {
+        if (in_array($column,[WORKSPACE_CLIENT_TERMINAL_FREE_DAYS,WORKSPACE_CLIENT_SVH_FREE_DAYS],true) && $value!=='') {
             $days=filter_var(ltrim($value,'0') ?: '0',FILTER_VALIDATE_INT);
             if (!ctype_digit($value) || $days===false) {
                 throw new ApiError('invalid_free_days','Введите целое неотрицательное число бесплатных дней.');
             }
             $value=(string)$days;
+        }
+        if ($column===WORKSPACE_CLIENT_TERMINAL_COMMISSION && $value!=='') {
+            $amount=workspace_trip_amount_minor($value);
+            if ($amount===null || $amount<0) {
+                throw new ApiError('invalid_terminal_commission','Введите неотрицательную сумму комиссии ТО в рублях.');
+            }
+            $value=workspace_trip_amount_label($amount);
         }
         $requisites[$column]=$column==='E' && $value!=='' ? workspace_catalog_validate_name($value) : $value;
     }
