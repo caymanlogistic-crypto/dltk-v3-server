@@ -370,6 +370,7 @@
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
   async function showCreatedTrip(cell,row,pasted=false) {
+    rememberCreatedTripRows({[cell.dataset.row]:row});
     try {
       await window.VitrineRows.refreshManifest({
         keepViewport:true,filledDrafts:[cell.dataset.row]
@@ -1117,56 +1118,123 @@
   let cells = Array.from(document.querySelectorAll('td[data-edit-cell]'));
   const visibleRows = () => Array.from(document.querySelectorAll('[data-vitrine-row]')).map(row => Array.from(row.querySelectorAll('td[data-edit-cell]:not([hidden])')));
   let rowCells = visibleRows();
-  window.addEventListener('vitrine-columns-updated', () => {
-    rowCells = visibleRows();
-    if (!selected?.hidden) return;
-    const replacement=Array.from(selected.parentElement.querySelectorAll('td[data-edit-cell]')).find(cell=>!cell.hidden);
-    if (isTripGrid && !selected.classList.contains('is-current-cell')) setTabStop(replacement);
-    else select(replacement);
-  });
-  let selected = cells.find(cell=>!cell.hidden) || null;
+  const account=document.body.dataset.workspaceUser;
+  const selectionKey=isTripGrid && account ? JSON.stringify([
+    'vitrine.selection',document.querySelector('meta[name="app-base-path"]')?.content??'',account,
+    window.VitrineGridScope.currentTripView,new URLSearchParams(location.search).get('archive')==='1'
+  ]) : null;
+  let remembered=readTripSelection(), tripGridUsed=false, selectionFrame=0;
+  let selected=isTripGrid ? null : cells.find(cell=>!cell.hidden)??null;
+  let tabStop=selected;
   table?.setAttribute('role','grid');
-  cells.forEach(cell => { cell.tabIndex = cell === selected ? 0 : -1; });
-  function setTabStop(cell) {
-    if (selected) selected.tabIndex=-1;
-    selected=cell;
-    if (selected) selected.tabIndex=0;
+  cells.forEach(cell=>{cell.tabIndex=cell===tabStop ? 0 : -1;});
+
+  function readTripSelection() {
+    if (!selectionKey) return null;
+    try {
+      const address=JSON.parse(localStorage.getItem(selectionKey));
+      return typeof address?.row==='string' && /^-?[1-9][0-9]*$/.test(address.row) &&
+        Number.isSafeInteger(Number(address.row)) && /^(?:[A-Z]{1,3}|U2)$/.test(address.column) ? address : null;
+    } catch { return null; }
   }
+
+  function rememberTripCell(row,column) {
+    if (remembered?.row===row && remembered.column===column) return;
+    remembered={row,column};
+    if (selectionKey) {
+      try { localStorage.setItem(selectionKey,JSON.stringify(remembered)); } catch {}
+    }
+  }
+
+  function rememberCreatedTripRows(created) {
+    if (!isTripGrid || !remembered || !Object.hasOwn(created,remembered.row)) return;
+    rememberTripCell(String(created[remembered.row]),remembered.column);
+    restoreTripSelection();
+  }
+
+  function setTabStop(cell) {
+    if (tabStop && tabStop!==cell) tabStop.tabIndex=-1;
+    tabStop=cell;
+    if (tabStop) tabStop.tabIndex=0;
+  }
+
+  function paintSelection(cell) {
+    if (selected===cell && (!cell || cell.classList.contains('is-current-cell'))) return;
+    const previousRow=selected?.parentElement;
+    const nextRow=cell?.parentElement;
+    if (selected && selected!==cell) {
+      selected.setAttribute('aria-selected','false');
+      selected.classList.remove('is-current-cell');
+      if (previousRow!==nextRow) previousRow?.classList.remove('is-current-row');
+    }
+    selected=cell;
+    if (cell) {
+      cell.setAttribute('aria-selected','true');
+      cell.classList.add('is-current-cell');
+      nextRow.classList.add('is-current-row');
+    }
+  }
+
   function select(cell) {
     if (!cell) return;
-    if (selected === cell && cell.classList.contains('is-current-cell')) return;
-    const previousRow = selected?.parentElement;
-    const nextRow = cell.parentElement;
-    if (selected && selected !== cell) {
-      selected.tabIndex = -1; selected.setAttribute('aria-selected','false');
-      selected.classList.remove('is-current-cell');
-      if (previousRow !== nextRow) previousRow?.classList.remove('is-current-row');
+    if (isTripGrid) {
+      tripGridUsed=true;
+      rememberTripCell(cell.dataset.row,cell.dataset.column);
     }
-    selected = cell; cell.tabIndex = 0; cell.setAttribute('aria-selected','true');
-    cell.classList.add('is-current-cell');
-    if (previousRow !== nextRow || !nextRow.classList.contains('is-current-row')) nextRow.classList.add('is-current-row');
-    window.dispatchEvent(new CustomEvent('vitrine-cell-selected'));
+    const changed=selected!==cell || !cell.classList.contains('is-current-cell');
+    paintSelection(cell);
+    setTabStop(cell);
+    if (changed) window.dispatchEvent(new CustomEvent('vitrine-cell-selected'));
   }
+
+  function visibleTripTabStop() {
+    const rows=window.VitrineRows;
+    if (!rows) return null;
+    const viewport=rows.rowViewport();
+    if (selected && rows.visibleRowRect(selected.parentElement,viewport)) return selected;
+    for (const row of table.querySelectorAll('tr[data-vitrine-row]')) {
+      if (!rows.visibleRowRect(row,viewport)) continue;
+      const cell=row.querySelector('td[data-edit-cell]:not([hidden])');
+      if (cell) return cell;
+    }
+    return null;
+  }
+
+  function restoreTripSelection() {
+    const cell=remembered && cells.find(cell=>!cell.hidden && cell.isConnected &&
+      cell.dataset.row===remembered.row && cell.dataset.column===remembered.column);
+    paintSelection(cell || null);
+    setTabStop(visibleTripTabStop());
+  }
+
   function clearUnavailableSelection(rowIds) {
     if (!selected || Number(selected.dataset.row)<=0 || rowIds.has(Number(selected.dataset.row))) return;
-    selected.classList.remove('is-current-cell');
-    selected.setAttribute('aria-selected','false');
-    selected.parentElement?.classList.remove('is-current-row');
+    paintSelection(null);
     setTabStop(null);
   }
+
   function eventCell(event) {
     if (event.target.closest('.vitrine-derived-icon, .display-column-controls, [data-quick-row-drag], [data-employee-access-indicator], [data-terminal-price-link], .vitrine-clipboard-menu, input, textarea, select')) return null;
     if (!selected?.classList.contains('is-current-cell')) return null;
-    return event.target === document.body || event.target.closest('.vitrine-table-scroll') ? selected : null;
+    const gridTarget=event.target.closest('.vitrine-table-scroll');
+    const canUseBody=event.target===document.body && (!isTripGrid || tripGridUsed);
+    return gridTarget || canUseBody ? selected : null;
   }
+
   if (!isTripGrid) select(selected);
+  window.addEventListener('vitrine-columns-updated',()=>{
+    rowCells=visibleRows();
+    if (isTripGrid) return restoreTripSelection();
+    if (selected?.hidden) select(selected.parentElement.querySelector('td[data-edit-cell]:not([hidden])'));
+  });
   window.addEventListener('vitrine-rows-updated',()=>{
     cells=Array.from(document.querySelectorAll('td[data-edit-cell]'));rowCells=visibleRows();
+    if (isTripGrid) return restoreTripSelection();
     const replacement=selected && cells.find(cell=>cell.dataset.row===selected.dataset.row&&cell.dataset.column===selected.dataset.column);
-    if (replacement && (!isTripGrid || selected?.classList.contains('is-current-cell'))) {
-      select(replacement);
-    } else if (!selected || (isTripGrid && !selected.isConnected)) {
-      setTabStop(cells.find(cell=>!cell.hidden));
+    if (replacement) select(replacement);
+    else if (!selected) {
+      selected=cells.find(cell=>!cell.hidden)??null;
+      setTabStop(selected);
     }
   });
   table?.addEventListener('focusin', event => { const cell = event.target.closest('td[data-edit-cell]'); if (cell) select(cell); });
@@ -1269,8 +1337,9 @@
       event.preventDefault();
       table?.classList.add('keyboard-navigation');
       if (active) { (active.field.disabled && active.requestField ? active.requestField : active.field).focus(); return; }
-      if(window.VitrineRows&&selected){window.VitrineRows.activate(selected);return;}
-      selected?.focus({preventScroll:true}); if (selected) reveal(selected); return;
+      const target=selected??tabStop;
+      if(window.VitrineRows&&target){window.VitrineRows.activate(target);return;}
+      target?.focus({preventScroll:true}); if (target) reveal(target); return;
     }
     if (active) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyZ' && !event.target.closest('input, textarea, [contenteditable="true"], dialog')) {
@@ -1449,9 +1518,17 @@
       pendingCells.delete(target); target.removeAttribute('aria-busy'); if(!created && !isTripGrid)target.focus({preventScroll:true});
     }
   }
-  document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll', position);
+  document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll',()=>{
+    position();
+    if (!isTripGrid || selectionFrame) return;
+    selectionFrame=requestAnimationFrame(()=>{
+      selectionFrame=0;
+      setTabStop(visibleTripTabStop());
+    });
+  },{passive:true});
   window.addEventListener('resize', fitEditor);
-  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clearUnavailableSelection,editing:()=>Boolean(active || clearTarget),
+  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clearUnavailableSelection,rememberCreatedTripRows,
+    editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),

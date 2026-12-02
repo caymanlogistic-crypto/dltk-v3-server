@@ -199,6 +199,7 @@
       grid.rememberRange({cells:history,blocked,requestId,removedRows});
       range.pasted();
       const createdKeys=Object.keys(createdRows);
+      if (createdKeys.length) grid.rememberCreatedTripRows(createdRows);
       if (createdKeys.length || removedRows.length) {
         try {
           await rows.refreshManifest({filledDrafts:createdKeys,deletedRows:removedRows,keepViewport:true});

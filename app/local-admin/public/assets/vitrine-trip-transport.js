@@ -186,6 +186,7 @@
       }
       dialog.close();
       if (result.createdRow) {
+        window.VitrineGrid.rememberCreatedTripRows({[origin.dataset.row]:result.createdRow});
         await window.VitrineRows.refreshManifest({keepViewport:true,filledDrafts:[origin.dataset.row]});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {

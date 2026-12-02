@@ -163,9 +163,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=reorder-history')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=persistent-day-slots')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=remember-trip-selection')) ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=persistent-day-slots')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection')) ?>"></script>
   <?php endif; ?>
   <?php if (in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview')) ?>"></script>
@@ -182,7 +182,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=context-paste-anchor')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=persistent-day-slots')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=remember-trip-selection')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=context-paste-anchor')) ?>"></script>
