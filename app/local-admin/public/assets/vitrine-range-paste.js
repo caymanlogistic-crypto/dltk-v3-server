@@ -89,9 +89,6 @@
       if (day && loaded.some(row=>row.dataset.tripDraftDate!==day)) {
         throw new Error('Вставьте данные в свободные строки этой даты частями.');
       }
-      if (anchor.closest('[data-trip-planned-draft]') && loaded.some(row=>!row.hasAttribute('data-trip-planned-draft'))) {
-        throw new Error('Вставьте данные в пустые строки перед планируемыми рейсами частями.');
-      }
       const changes=[];
       const addressSnapshots=new Map();
       const priorOrderStatus=new Map();
