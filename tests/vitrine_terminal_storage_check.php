@@ -360,7 +360,11 @@ storage_check(workspace_project_trip_api_columns($subtotal),$subtotal,'Current t
 $invoiceColumns=array_map(static fn(string $letter): array=>['letter'=>$letter],WORKSPACE_TRIP_INVOICE_COLUMNS);
 storage_check(workspace_project_trip_api_columns($invoiceColumns),[],'Previously opened tabs omit invoice columns');
 $_GET['tripInvoiceColumns']='1';
-storage_check(workspace_project_trip_api_columns($invoiceColumns),$invoiceColumns,'Current tabs receive invoice columns');
+storage_check(array_column(workspace_project_trip_api_columns($invoiceColumns),'letter'),['CU','CV','CW','CX'],
+    'Tabs from the first invoice release keep the transport columns');
+$_GET['tripInvoiceColumns']='2';
+storage_check(array_column(workspace_project_trip_api_columns($invoiceColumns),'letter'),
+    ['CU','CV','CW','CX','CY','CZ','DA','DB'],'Current tabs receive transport and terminal invoice columns');
 $_GET=$previousQuery;
 $values=workspace_trip_services_amounts([
     'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),

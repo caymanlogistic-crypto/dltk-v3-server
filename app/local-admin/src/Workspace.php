@@ -113,9 +113,16 @@ function workspace_table_display_title(string $slug,string $title): string {
 const WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
 const WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER=['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,'BL'];
 const WORKSPACE_TRIP_VIEW_COMMON_COLUMNS=['B','E','F','H','I'];
-const WORKSPACE_TRIP_INVOICE_NUMBERS=['CU'=>'Номер счета (К)','CW'=>'Номер счета (П)'];
-const WORKSPACE_TRIP_INVOICE_AMOUNTS=['CV'=>'Сумма (К)','CX'=>'Сумма (П)'];
-const WORKSPACE_TRIP_INVOICE_COLUMNS=['CU','CV','CW','CX'];
+const WORKSPACE_TRIP_INVOICE_NUMBERS=[
+    'CU'=>'Номер счета (К)','CW'=>'Номер счета (П)',
+    'CY'=>'Номер счета ТО (К)','DA'=>'Номер счета ТО (П)',
+];
+const WORKSPACE_TRIP_INVOICE_AMOUNTS=[
+    'CV'=>'Сумма (К)','CX'=>'Сумма (П)',
+    'CZ'=>'Сумма ТО (К)','DB'=>'Сумма ТО (П)',
+];
+const WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS=['CY','CZ','DA','DB'];
+const WORKSPACE_TRIP_INVOICE_COLUMNS=['CU','CV','CW','CX',...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS];
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
@@ -128,14 +135,23 @@ const WORKSPACE_TRIP_VIEW_LABELS=[
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
 ];
 
+function workspace_trip_invoice_columns_unavailable_to_tab(): array {
+    return match ($_GET['tripInvoiceColumns']??null) {
+        '2'=>[],
+        '1'=>WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,
+        default=>WORKSPACE_TRIP_INVOICE_COLUMNS,
+    };
+}
+
 function workspace_project_trip_api_columns(array $columns): array {
     $services=($_GET['tripServiceColumns']??null)==='1';
     $operations=($_GET['tripOperationColumns']??null)==='1';
+    $unsupportedInvoiceColumns=workspace_trip_invoice_columns_unavailable_to_tab();
     $projected=[];
     foreach ($columns as $column) {
         if ((!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))
             || (($_GET['tripServiceSubtotals']??null)!=='1' && !empty($column['tripServiceSubtotal']))
-            || (($_GET['tripInvoiceColumns']??null)!=='1' && in_array($column['letter'],WORKSPACE_TRIP_INVOICE_COLUMNS,true))) continue;
+            || in_array($column['letter'],$unsupportedInvoiceColumns,true)) continue;
         if (!$services) unset($column['tripServicesCard']);
         $projected[]=$column;
     }

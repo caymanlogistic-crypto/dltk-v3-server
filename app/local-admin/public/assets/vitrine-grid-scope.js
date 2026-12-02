@@ -11,7 +11,7 @@
         && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) {
       params.set('tripView',tripView);
       if (tripView==='terminal-expenses' && path!=='/api/workspace/manifest') params.set('tripExpensesAllColumns','1');
-      if (tripView==='counterparty-settlements' && path!=='/api/workspace/manifest') params.set('tripInvoiceColumns','1');
+      if (tripView==='counterparty-settlements' && path!=='/api/workspace/manifest') params.set('tripInvoiceColumns','2');
     }
     if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {
       params.set('tripServiceColumns','1');
