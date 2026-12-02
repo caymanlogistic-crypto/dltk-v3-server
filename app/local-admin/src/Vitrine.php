@@ -203,6 +203,9 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     }
     $column=$body['column'];
     $value=$body['value'];
+    if ($data['table']['slug']==='vyvoz' && isset(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS[$column])) {
+        vitrine_require_manual_field($data['table'],$column);
+    }
     if (isset(WORKSPACE_TRIP_CALC_INPUTS[$column]) && workspace_trip_storage_enabled($data['table'])) {
         workspace_trip_calc_input($value);
         return [];
