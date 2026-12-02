@@ -9,6 +9,7 @@ require_once __DIR__.'/WorkspaceEmployees.php';
 require_once __DIR__.'/WorkspaceEmployeeGrid.php';
 require_once __DIR__.'/WorkspaceDirectoryGrid.php';
 require_once __DIR__.'/WorkspaceDirectoryActions.php';
+require_once __DIR__.'/WorkspaceTripDelivered.php';
 require_once __DIR__.'/WorkspaceTableRowActions.php';
 require_once __DIR__.'/WorkspaceRoleDirectory.php';
 require_once __DIR__.'/WorkspaceCatalogDirectory.php';
@@ -497,6 +498,7 @@ function workspace_api(string $path): never {
         $fleetDocuments=workspace_fleet_catalog('fleet-vehicles')>0;
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
             if ($r['table_slug']==='vyvoz') {
+                if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) continue;
                 $serviceFields=match ($r['category']) {
                     'terminal-services'=>['BL',...WORKSPACE_TRIP_SERVICE_FIELDS],
                     'terminal-service-commission'=>['BL','BK'],

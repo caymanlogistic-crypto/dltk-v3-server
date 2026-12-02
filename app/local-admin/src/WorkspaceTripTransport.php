@@ -151,6 +151,7 @@ function workspace_trip_transport_save(array $body): array {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached!==false) return json_decode($cached,true);
         $row=workspace_trip_transport_row($number);
+        if (!empty($row['tripDelivered'])) workspace_trip_delivered_error($table);
         $conflict=!hash_equals($row['baseHash'],$base);
         foreach ($revisions as $field=>$revision) {
             $conflict=$conflict || (int)($row['edits'][$field]['revision']??0)!==$revision;

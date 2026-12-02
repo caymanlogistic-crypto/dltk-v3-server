@@ -112,6 +112,13 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
         }
         $data = $directory === null ? vitrine_data(array_values($ids)) : null;
+        if ($data!==null && $data['table']['slug']==='vyvoz') {
+            foreach ($data['rows'] as $record) {
+                if (!empty($record['tripDelivered']) && isset($targets[$record['rowIndex']])) {
+                    workspace_trip_delivered_error($data['table']);
+                }
+            }
+        }
         $directoryRows = $directory === null ? [] :
             array_column(workspace_directory_grid_data($directory,array_keys($targets))['rows'],null,'rowIndex');
         $versions = $results = $updated = $refreshUnload = [];
@@ -121,6 +128,8 @@ function vitrine_save_range(?string $directory, array $body): array {
             $rowOrder = array_flip(array_keys($targets));
             // Validate dependent values against the inputs from the same paste, regardless of column positions.
             $priority = ['B'=>-1,'F'=>-1,'X'=>-1,'K'=>1,'Y'=>1];
+            // A newly delivered destination is locked after all its other cells have been saved.
+            if ($data['table']['slug']==='vyvoz') $priority['A']=2;
             usort($order,static fn(int $a,int $b): int=>
                 [$rowOrder[$cells[$a]['row']],$priority[$cells[$a]['column']]??0,$a] <=>
                 [$rowOrder[$cells[$b]['row']],$priority[$cells[$b]['column']]??0,$b]);

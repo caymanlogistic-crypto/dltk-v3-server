@@ -134,6 +134,57 @@ function workspace_undo_conflict(): never {
     throw new ApiError('undo_conflict','Данные изменились после сохранения. Действие не выполнено.',409);
 }
 
+function workspace_undo_trip_status_only(?array $before,?array $after): bool {
+    if ($before===null || $after===null) return false;
+    $previous=json_decode($before['values_json'],true,512,JSON_THROW_ON_ERROR);
+    $next=json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
+    unset($previous['A'],$next['A'], $before['values_json'],$after['values_json'],
+        $before['updated_at'],$after['updated_at']);
+    return $before===$after && $previous===$next;
+}
+
+function workspace_undo_require_writable_trips(iterable $changes): void {
+    $otherChanges=$previousRecords=$previousStatuses=[];
+    foreach ($changes as $change) {
+        $kind=$change['table_name'];
+        if (!in_array($kind,['records','cell_versions','record_references','fleet_trip_documents',
+            'fleet_trip_origins','unload_point_origins'],true)) continue;
+        $before=workspace_undo_image($change['before_row']);
+        $after=workspace_undo_image($change['after_row']);
+        $shape=$after??$before;
+        if ($kind==='records') {
+            $id=(int)$shape['id'];
+            $previousRecords[$id]=$before;
+            if (!workspace_undo_trip_status_only($before,$after)) $otherChanges[$id]=true;
+        } elseif ($kind==='cell_versions' && $shape['field_key']==='A') {
+            $previousStatuses[(int)$shape['record_id']]=$before??[];
+        } else {
+            $otherChanges[(int)$shape['record_id']]=true;
+        }
+    }
+    if (!$otherChanges) return;
+    $id=(int)wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn();
+    if (!$id) return;
+    $table=['id'=>$id,'slug'=>'vyvoz'];
+    $statusNames=workspace_trip_delivery_statuses($table);
+    foreach (array_chunk(array_keys($otherChanges),100) as $ids) {
+        $versions=workspace_trip_delivery_versions($ids);
+        $slots=implode(',',array_fill(0,count($ids),'?'));
+        $records=wquery("SELECT * FROM records WHERE table_id=? AND id IN ($slots) FOR UPDATE",[$id,...$ids]);
+        foreach ($records as $record) {
+            $recordId=(int)$record['id'];
+            if (!workspace_trip_delivered_record($record,$versions[$recordId]??[],$statusNames)) continue;
+            if (isset($previousStatuses[$recordId]) && array_key_exists($recordId,$previousRecords)) {
+                // Undo images omit immutable import data. Normal replay still checks every exact current image.
+                $previous=$previousRecords[$recordId];
+                if ($previous===null || !workspace_trip_delivered_record($previous+$record,
+                    $previousStatuses[$recordId],$statusNames)) continue;
+            }
+            workspace_trip_delivered_error($table);
+        }
+    }
+}
+
 function workspace_undo_image(?string $json): ?array {
     $row = $json===null ? null : json_decode($json,true,512,JSON_THROW_ON_ERROR);
     if ($row!==null) ksort($row);
@@ -486,9 +537,12 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null): 
             if ((int)$batch['check_dependencies'] && $later) {
                 workspace_undo_conflict();
             }
+            $changes = wquery('SELECT * FROM workspace_undo_changes WHERE batch_id=? ORDER BY id DESC',[$batch['id']]);
+            workspace_undo_require_writable_trips($changes);
+            $changes->closeCursor();
+            $changes->execute([$batch['id']]);
             $markupBefore = $scope==='vyvoz' ? workspace_undo_markup_totals(workspace_undo_markup_rows($batch['id'])) : [];
             $capture = workspace_undo_capture($actor['id'],$batch['authority']);
-            $changes = wquery('SELECT * FROM workspace_undo_changes WHERE batch_id=? ORDER BY id DESC',[$batch['id']]);
             $versions = $records = $linkTargets = $restored = [];
             $previous = $scope!==null ? [] : null;
             $reload = false;
