@@ -7,6 +7,19 @@ function verify(bool $condition, string $test): void {
     if (!$condition) throw new RuntimeException($test);
 }
 
+function mail_commands(string $protocol, string $login, string $password, array $replies): array {
+    $commands=[];
+    $read=static function() use (&$replies): string {
+        return array_shift($replies)??throw new RuntimeException('Unexpected mail read');
+    };
+    $send=static function(string $command) use (&$commands): void {
+        $commands[]=$command;
+    };
+    integration_mail_conversation($protocol,$login,$password,$read,$send);
+    verify($replies===[],'Mail conversation consumed expected replies');
+    return $commands;
+}
+
 $directory=sys_get_temp_dir().'/dltk-integrations-'.bin2hex(random_bytes(6));
 mkdir($directory,0700);
 $config=$directory.'/runtime.ini';
@@ -26,11 +39,75 @@ try {
     $tg=integrations_save('telegram',0,true,['token'=>$fakeToken]);
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
+    $legacy=integrations_read();
+    unset($legacy['mail']);
+    $iv=random_bytes(12);
+    $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
+        OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
+    $legacyEnvelope=base64_encode($iv.$tag.$cipher);
+    file_put_contents($directory.'/integrations.enc',$legacyEnvelope);
+    verify(integrations_status('mail',integrations_read()['mail'])['canCheck']===false,'Legacy store adds empty mail on read');
+    verify(file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,'Legacy envelope is unmodified by read');
     $stored=file_get_contents($directory.'/integrations.enc');
     foreach ([$fakeToken,$fakeApiKey,$fakeSecret] as $credential) {
         verify(!str_contains($stored,$credential),'Stored configuration is encrypted');
         verify(!str_contains(json_encode(integrations_status('dadata',$dd)),$credential),'Public DaData settings are redacted');
         verify(!str_contains(json_encode(integrations_status('telegram',$tg)),$credential),'Public Telegram settings are redacted');
+    }
+    verify(integrations_reveal('dadata','apiKey',1)===$fakeApiKey,'Only explicitly selected field is returned');
+    foreach ([['telegram','apiKey',1,422],['dadata','apiKey',0,409],['mail','password',0,404]] as [$provider,$field,$version,$http]) {
+        try { integrations_reveal($provider,$field,$version); throw new RuntimeException('Unexpected reveal'); }
+        catch(ApiError $error) { verify($error->httpStatus===$http,'Reveal rejects wrong provider field, stale revision, or missing key'); }
+    }
+
+    $fakeMailLogin='mailbox.qa@example.test';
+    $fakeMailPassword=' QA mock "value" ';
+    $mailLoginOnly=integrations_save('mail',0,false,['login'=>$fakeMailLogin]);
+    verify(!integrations_status('mail',$mailLoginOnly)['canCheck'],'Mail check requires both credentials');
+    try { integrations_save('mail',1,true,[]); throw new RuntimeException('Mail enabled while missing password'); }
+    catch(ApiError $error) { verify($error->httpStatus===422,'Enabling incomplete mail is rejected'); }
+    $mail=integrations_save('mail',1,true,['password'=>$fakeMailPassword]);
+    verify(integrations_status('mail',$mail)['canCheck'],'Saved login and password enable mail check');
+    verify(integrations_reveal('mail','password',2)===$fakeMailPassword,'Mail password whitespace is preserved');
+    verify(!str_contains(json_encode(integrations_status('mail',$mail)),$fakeMailLogin),'Mail login is also hidden in settings');
+    $mailProtocols=[];
+    $mailProbe=static function(string $protocol,string $host,string $login,string $password)
+        use (&$mailProtocols,$fakeMailLogin,$fakeMailPassword): void {
+        verify($host===INTEGRATION_MAIL_HOST && $login===$fakeMailLogin && $password===$fakeMailPassword,
+            'Mail uses the approved host and saved AUTH credentials');
+        $mailProtocols[]=$protocol;
+    };
+    verify(integrations_check('mail',2,null,$mailProbe)['lastCheck']['outcome']==='ok','Mock mail authorization succeeds');
+    verify($mailProtocols===['IMAP','SMTP'],'Mail check authenticates to both protocols');
+    $partial=integrations_check('mail',2,null,static function(string $protocol): void {
+        if ($protocol==='SMTP') throw new IntegrationServiceError('credentials','upstream-secret-placeholder');
+    });
+    verify($partial['lastCheck']['outcome']==='credentials'
+        && str_contains($partial['lastCheck']['message'],'IMAP: вход подтверждён.')
+        && str_contains($partial['lastCheck']['message'],'SMTP: не приняты учётные данные.')
+        && !str_contains($partial['lastCheck']['message'],'upstream-secret-placeholder'),'Partial mail failure is sanitized');
+    $mailDisabled=integrations_save('mail',2,false,[]);
+    verify($mailDisabled['keys']===$mail['keys'] && $mailDisabled['lastCheck']===$partial['lastCheck'],
+        'Turning mail off keeps credentials and status');
+
+    $commands=mail_commands('IMAP',$fakeMailLogin,$fakeMailPassword,['* OK greeting','* CAPABILITY IMAP4rev1','A001 OK authenticated']);
+    verify(count($commands)===1 && preg_match('/^A001 LOGIN "/',$commands[0])===1,'IMAP authenticates without selecting a mailbox');
+    $commands=mail_commands('SMTP',$fakeMailLogin,$fakeMailPassword,
+        ['220 greeting','250-mail.example.test','250 AUTH PLAIN LOGIN','235 accepted']);
+    verify($commands===['EHLO dltk.local','AUTH PLAIN '.base64_encode("\0".$fakeMailLogin."\0".$fakeMailPassword)],
+        'SMTP PLAIN sends no mail commands');
+    $commands=mail_commands('SMTP',$fakeMailLogin,$fakeMailPassword,
+        ['220 greeting','250 AUTH LOGIN','334 login','334 password','235 accepted']);
+    verify($commands===['EHLO dltk.local','AUTH LOGIN',base64_encode($fakeMailLogin),base64_encode($fakeMailPassword)],
+        'SMTP LOGIN supports explicit challenge responses only');
+    foreach ([[],['334 login']] as $challenges) {
+        try {
+            mail_commands('SMTP',$fakeMailLogin,$fakeMailPassword,
+                array_merge(['220 greeting','250 AUTH LOGIN'],$challenges,['235 premature']));
+            throw new RuntimeException('Unexpected acceptance of premature SMTP success');
+        } catch (IntegrationServiceError $error) {
+            verify($error->kind==='unavailable','SMTP LOGIN requires both challenges before accepting success');
+        }
     }
 
     $calls=[];

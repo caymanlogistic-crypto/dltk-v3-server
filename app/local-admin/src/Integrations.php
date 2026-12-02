@@ -1,10 +1,17 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/IntegrationClients.php';
+require_once __DIR__.'/IntegrationMail.php';
 
 const INTEGRATION_FIELDS=[
     'telegram'=>['token'],
     'dadata'=>['apiKey','secretKey'],
+    'mail'=>['login','password'],
+];
+const INTEGRATION_REQUIRED_FIELDS=[
+    'telegram'=>['token'],
+    'dadata'=>['apiKey'],
+    'mail'=>['login','password'],
 ];
 
 function integrations_superadmin(): bool {
@@ -38,8 +45,9 @@ function integrations_encryption_key(bool $create): string {
 
 function integrations_read(): array {
     $path=private_dir().'/integrations.enc';
+    $empty=['version'=>0,'enabled'=>false,'keys'=>[],'lastCheck'=>null];
     if (!file_exists($path)) {
-        return array_fill_keys(array_keys(INTEGRATION_FIELDS),['version'=>0,'enabled'=>false,'keys'=>[],'lastCheck'=>null]);
+        return array_fill_keys(array_keys(INTEGRATION_FIELDS),$empty);
     }
     $raw=@file_get_contents($path,false,null,0,16385);
     $envelope=is_string($raw) ? base64_decode($raw,true) : false;
@@ -47,6 +55,7 @@ function integrations_read(): array {
     $data=@openssl_decrypt(substr($envelope,28),'aes-256-gcm',integrations_encryption_key(false),OPENSSL_RAW_DATA,
         substr($envelope,0,12),substr($envelope,12,16),'dltk-integrations-v1');
     $state=is_string($data) ? json_decode($data,true,16) : null;
+    if (is_array($state) && array_keys($state)===['telegram','dadata']) $state['mail']=$empty;
     if (!is_array($state) || array_keys($state)!==array_keys(INTEGRATION_FIELDS)) integrations_storage_error();
     return $state;
 }
@@ -76,8 +85,15 @@ function integrations_status(string $provider, array $settings): array {
     foreach (INTEGRATION_FIELDS[$provider] as $field) $saved[$field]=isset($settings['keys'][$field]);
     return [
         'version'=>$settings['version'],'enabled'=>$settings['enabled'],
-        'saved'=>$saved,'lastCheck'=>$settings['lastCheck'],
+        'saved'=>$saved,'canCheck'=>integrations_has_keys($provider,$settings['keys']),'lastCheck'=>$settings['lastCheck'],
     ];
+}
+
+function integrations_has_keys(string $provider, array $keys): bool {
+    foreach (INTEGRATION_REQUIRED_FIELDS[$provider] as $required) {
+        if (!isset($keys[$required])) return false;
+    }
+    return true;
 }
 
 function integrations_version(array $settings, int $version): void {
@@ -93,9 +109,10 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
     $trimmed=[];
     foreach ($keys as $field=>$value) {
         if (!is_string($value)) throw new ApiError('integration_input','Проверьте формат ключей.',422);
-        $value=trim($value);
+        if ($field!=='password') $value=trim($value);
         if ($value==='') continue;
-        if (!integration_key_valid($field,$value)) {
+        $valid=$provider==='mail' ? integration_mail_field_valid($field,$value) : integration_key_valid($field,$value);
+        if (!$valid) {
             throw new ApiError('integration_input','Проверьте формат ключей.',422);
         }
         $trimmed[$field]=$value;
@@ -104,9 +121,8 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
         $old=$state[$provider];
         integrations_version($old,$version);
         $keys=$trimmed+$old['keys'];
-        $required=$provider==='telegram' ? 'token' : 'apiKey';
-        if ($enabled && !isset($keys[$required])) {
-            throw new ApiError('integration_credentials','Сначала укажите ключ интеграции.',422);
+        if ($enabled && !integrations_has_keys($provider,$keys)) {
+            throw new ApiError('integration_credentials','Сначала сохраните учётные данные интеграции.',422);
         }
         $changed=$keys!=$old['keys'];
         if ($old['enabled']!==$enabled || $changed) {
@@ -119,25 +135,43 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
     })[$provider];
 }
 
-// For future workflows that have been explicitly enabled. Never pass the result to a view or route.
+// For future workflows that have been explicitly enabled.
 function integrations_enabled_keys(string $provider): array {
     $settings=integrations_read()[$provider];
     if (!$settings['enabled']) throw new IntegrationServiceError('disabled','Интеграция отключена.');
     return $settings['keys'];
 }
 
-function integrations_check(string $provider, int $version, ?callable $transport=null): array {
+function integrations_reveal(string $provider, string $field, int $version): string {
+    if (!in_array($field,INTEGRATION_FIELDS[$provider]??[],true)) {
+        throw new ApiError('integration_input','Выберите поле интеграции.',422);
+    }
+    $settings=integrations_read()[$provider];
+    integrations_version($settings,$version);
+    if (!isset($settings['keys'][$field])) {
+        throw new ApiError('integration_credentials','Значение ещё не сохранено.',404);
+    }
+    return $settings['keys'][$field];
+}
+
+function integrations_check(string $provider, int $version, ?callable $transport=null, ?callable $mailAuthenticate=null): array {
     $settings=integrations_read()[$provider];
     integrations_version($settings,$version);
     $keys=$settings['keys'];
-    if (!isset($keys[$provider==='telegram' ? 'token' : 'apiKey'])) {
-        throw new ApiError('integration_credentials','Сначала сохраните ключ интеграции.',422);
+    if (!integrations_has_keys($provider,$keys)) {
+        throw new ApiError('integration_credentials','Сначала сохраните учётные данные интеграции.',422);
     }
     $outcome='ok';
-    $message=$provider==='telegram' ? 'Telegram подтвердил данные бота.' : 'DaData нашла организацию по проверочному ИНН.';
+    $message=match($provider) {
+        'telegram'=>'Telegram подтвердил данные бота.',
+        'dadata'=>'DaData нашла организацию по проверочному ИНН.',
+        'mail'=>'Почта подтвердила вход по IMAP и SMTP.',
+    };
     try {
         if ($provider==='telegram') {
             integration_telegram_get_me($keys['token'],$transport);
+        } elseif ($provider==='mail') {
+            integration_mail_check($keys['login'],$keys['password'],$mailAuthenticate);
         } elseif (!integration_dadata_find_company($keys['apiKey'],'7721581040',null,$transport)) {
             throw new IntegrationServiceError('response','DaData не нашла организацию по проверочному ИНН.');
         }
@@ -156,7 +190,7 @@ function integrations_check(string $provider, int $version, ?callable $transport
     })[$provider];
 }
 
-function integrations_route(string $path): void {
+function integrations_route(string $path, ?callable $transport=null, ?callable $mailAuthenticate=null): void {
     if (!integrations_superadmin()) throw new ApiError('forbidden','Для этого действия нет доступа.',403);
     $method=$_SERVER['REQUEST_METHOD'];
     if ($path==='/system/integrations' && $method==='GET') {
@@ -167,12 +201,15 @@ function integrations_route(string $path): void {
             $tabRetryUrl=app_url_path($path).($query ? '?'.http_build_query($query) : '');
             $tabMessageEmbedded=false;
         } else {
-            $integrationSettings=integrations_read();
+            $integrationSettings=[];
+            foreach (integrations_read() as $provider=>$settings) {
+                $integrationSettings[$provider]=integrations_status($provider,$settings);
+            }
         }
         require __DIR__.'/../views/vitrine.php';
         return;
     }
-    if ($path!=='/api/system/integrations' || $method!=='POST') {
+    if ($method!=='POST' || !in_array($path,['/api/system/integrations','/api/system/integrations/reveal'],true)) {
         throw new ApiError('method_not_allowed','Метод не поддерживается.',405);
     }
     $body=wbody();
@@ -181,11 +218,21 @@ function integrations_route(string $path): void {
     if (!is_string($provider) || !isset(INTEGRATION_FIELDS[$provider]) || !is_int($version) || $version<0) {
         throw new ApiError('integration_input','Выберите сервис и обновите его настройки.',422);
     }
+    if ($path==='/api/system/integrations/reveal') {
+        $field=$body['field']??null;
+        if (($_SERVER['QUERY_STRING']??'')!=='' || count($body)!==3 || !is_string($field)) {
+            throw new ApiError('integration_input','Выберите одно поле интеграции.',422);
+        }
+        header('Cache-Control: no-store');
+        json_response(['value'=>integrations_reveal($provider,$field,$version)]);
+    }
     $action=$body['action']??null;
     if ($action==='save' && is_bool($body['enabled']??null) && is_array($body['keys']??null)) {
         $settings=integrations_save($provider,$version,$body['enabled'],$body['keys']);
+    } elseif ($action==='toggle' && is_bool($body['enabled']??null)) {
+        $settings=integrations_save($provider,$version,$body['enabled'],[]);
     } elseif ($action==='check') {
-        $settings=integrations_check($provider,$version);
+        $settings=integrations_check($provider,$version,$transport,$mailAuthenticate);
     } else {
         throw new ApiError('integration_input','Укажите действие интеграции.',422);
     }

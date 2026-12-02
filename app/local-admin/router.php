@@ -13,7 +13,9 @@ try {
         '/api/diagnostics/live', '/api/diagnostics/live/authorize'], true);
     if ($diagnosticsRoute || $diagnosticsStart !== null) {
         require_once __DIR__.'/src/Diagnostics.php';
-        if ($diagnosticsStart !== null && diagnostics_enabled()) DiagnosticsRequest::begin($path, $diagnosticsStart);
+        if ($diagnosticsStart !== null && $path!=='/api/system/integrations/reveal' && diagnostics_enabled()) {
+            DiagnosticsRequest::begin($path, $diagnosticsStart);
+        }
     }
     require_once __DIR__.'/src/Workspace.php';
     if ($diagnosticsRoute) diagnostics_route($path);
@@ -29,7 +31,7 @@ try {
         $diagnostics->authComplete($authStart);
         $diagnostics->startHandler();
     }
-    if (in_array($path,['/system/integrations','/api/system/integrations'],true)) {
+    if (in_array($path,['/system/integrations','/api/system/integrations','/api/system/integrations/reveal'],true)) {
         require_once __DIR__.'/src/Integrations.php';
         integrations_route($path);
         return;
