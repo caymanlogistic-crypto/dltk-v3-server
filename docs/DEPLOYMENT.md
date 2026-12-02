@@ -123,6 +123,20 @@ Do not dump compose configuration/environment or arbitrary SQL row contents into
 
 Запустите `php tools/backfill_vitrine_import_display.php --apply` с `DLTK_CONFIG_FILE`, указывающим на это подключение. Команда обрабатывает записи порциями по 64 и сохраняет результат только при совпадении хэша считанного исходника. Её можно повторить после обновления импорта или для новой версии проекции. Сверьте подсказки E и расчётных полей на одинаковых выборках, включая архив и ограниченные права.
 
+Проверьте покрытие перед включением. Запрос возвращает только количества по активным и архивным строкам с импортными данными.
+
+```sql
+SELECT r.archived, COUNT(*) AS imported_rows, COUNT(p.record_id) AS current_projection_rows
+FROM records r
+JOIN table_definitions t ON t.id=r.table_id AND t.slug='vyvoz'
+LEFT JOIN record_import_display p ON p.record_id=r.id AND p.projection_version=1
+    AND JSON_TYPE(p.payload)='OBJECT' AND p.source_sha=UNHEX(SHA2(r.metadata_zlib,256))
+WHERE r.metadata_zlib IS NOT NULL
+GROUP BY r.archived;
+```
+
+Порционное заполнение пишет только в производную таблицу. Оно сохраняет счётчики записей, Undo, журнала, outbox и идемпотентности. Запустите заполнение до установки флага, по возможности вне основной нагрузки. При частичном заполнении оставшиеся строки читаются через исходный блок.
+
 Включите чтение этой командой.
 
 ```sql
