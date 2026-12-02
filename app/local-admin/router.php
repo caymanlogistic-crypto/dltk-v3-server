@@ -35,6 +35,15 @@ try {
         http_response_code(204);
         return;
     }
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['tabSessionChanged'] ?? null) === '1'
+        && (in_array($path, ['/vitrine', '/vitrine/'], true)
+            || ($path === '/workspace' && ($_GET['section'] ?? null) === 'catalogs'))) {
+        $query = $_GET;
+        unset($query['tabSessionChanged']);
+        $tabSessionRetryUrl = app_url_path($path).($query ? '?'.http_build_query($query) : '');
+        require __DIR__.'/views/vitrine.php';
+        return;
+    }
     if ($path === '/workspace' && ($_GET['section'] ?? null) === 'users') {
         workspace_employee_require_view_scope();
         $url = '/vitrine?catalog=employees';

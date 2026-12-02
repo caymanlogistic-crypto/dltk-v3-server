@@ -18,18 +18,29 @@
   let sessionCheck = null;
   let loadingAssets = false;
 
+  function closeDiscardedDialogs() {
+    // Discard the old dialogs without invoking their application close handlers.
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.remove();
+    for (const popover of document.querySelectorAll('[popover]')) {
+      if (typeof popover.hidePopover === 'function' && popover.matches(':popover-open')) popover.hidePopover();
+    }
+  }
+
   function lockMessage(heading, detail) {
     workspace.hidden = workspace.inert = true;
-    skip.hidden = true;
+    if (skip) skip.hidden = true;
+    closeDiscardedDialogs();
     title.textContent = heading;
     description.textContent = detail;
     message.hidden = false;
   }
 
   function unavailable() {
+    if (phase === 'left') return;
     phase = 'blocked';
     window.WorkspaceLive?.stop();
     lockMessage('Витрина недоступна', 'Не удалось получить доступ к рабочей вкладке. Для работы нужен браузер с поддержкой блокировки вкладок.');
+    release?.();
   }
 
   function ownerValid() {
@@ -59,7 +70,13 @@
     phase = 'changed';
     window.WorkspaceLive?.stop();
     lockMessage('Сеанс Витрины изменился', 'Нажмите «Повторить», чтобы открыть Витрину с текущим входом.');
+    for (const element of document.body.children) {
+      if (element !== message) element.hidden = element.inert = true;
+    }
     if (!loadingAssets) release?.();
+    const url = new URL(location.href);
+    url.searchParams.set('tabSessionChanged', '1');
+    location.replace(url);
   }
 
   async function recheckSession() {
@@ -101,10 +118,12 @@
       phase = 'blocked';
       window.WorkspaceLive?.stop();
       lockMessage('Не удалось загрузить Витрину', 'Нажмите «Повторить», чтобы загрузить страницу снова.');
+      release?.();
       return;
     }
     phase = 'ready';
-    workspace.inert = skip.hidden = false;
+    workspace.inert = false;
+    if (skip) skip.hidden = false;
     performance.mark('vitrine-tab-ready');
   }
 
@@ -123,16 +142,23 @@
     announceSessionChange
   });
   retry.addEventListener('click', () => location.reload());
+  for (const type of ['keydown', 'copy', 'cut', 'paste']) {
+    window.addEventListener(type, event => {
+      if (phase !== 'ready') event.stopImmediatePropagation();
+    }, true);
+  }
   window.addEventListener('pagehide', () => {
     reloadOnReturn = active() || phase === 'waiting';
     phase = 'left';
-    workspace.inert = skip.hidden = true;
+    workspace.inert = true;
+    if (skip) skip.hidden = true;
     window.WorkspaceLive?.stop();
     release?.();
   });
   window.addEventListener('pageshow', event => {
     if (!event.persisted || !reloadOnReturn) return;
     workspace.hidden = true;
+    closeDiscardedDialogs();
     location.reload();
   });
 

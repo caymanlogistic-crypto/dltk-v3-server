@@ -44,6 +44,7 @@
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
+      if (window.VitrineTabGate && !window.VitrineTabGate.active()) return;
       const today=dateLayout.refreshToday(body);
       if (manifestToday && today!==manifestToday) refreshManifest({keepViewport:true}).catch(report);
     };

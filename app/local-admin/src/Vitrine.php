@@ -610,31 +610,6 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function vitrine_tab_account_key(int $userId): string {
-    $path = private_dir().'/vitrine-tab-lock.key';
-    $secret = @file_get_contents($path, false, null, 0, 65);
-    if ($secret === false || strlen($secret) !== 64 || !ctype_xdigit($secret)) {
-        $file = @fopen($path, 'c+b');
-        if ($file === false) return '';
-        try {
-            if (!@flock($file, LOCK_EX)) return '';
-            $secret = stream_get_contents($file, 65);
-            if ($secret === '') {
-                $secret = bin2hex(random_bytes(32));
-                @chmod($path, 0600);
-                if (@fwrite($file, $secret) !== 64 || !@fflush($file)) {
-                    @ftruncate($file, 0);
-                    return '';
-                }
-            }
-        } finally {
-            fclose($file);
-        }
-    }
-    if (!is_string($secret) || strlen($secret) !== 64 || !ctype_xdigit($secret)) return '';
-    return hash_hmac('sha256', "dltk-vitrine-tab\0".app_url_path('/')."\0".$userId, $secret);
-}
-
 function render_vitrine(): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');

@@ -28,7 +28,12 @@ function events(target = {}) {
     if (!listeners.has(name)) listeners.set(name, []);
     listeners.get(name).push(callback);
   };
-  target.emit = (name, data) => { for (const callback of listeners.get(name) || []) callback(data); };
+  target.emit = (name, data) => {
+    for (const callback of listeners.get(name) || []) {
+      callback(data);
+      if (data?.stopped) break;
+    }
+  };
   target.dispatchEvent = event => target.emit(event.type, event);
   return target;
 }
@@ -43,8 +48,13 @@ function page(locks, settings = {}) {
   const startup = {content:{querySelectorAll:() => [
     {dataset:{src:'/assets/editor.js'}}, {dataset:{src:'/assets/workspace-live.js'}}
   ]}};
-  const state = {loaded:[], marks:[], requests:0, reloads:0, status:204};
+  const state = {loaded:[], marks:[], requests:0, reloads:0, status:204, stopped:0, removed:0, closed:0};
+  const panel = {hidden:false, inert:false};
+  const dialog = {remove: () => { state.removed++; }};
+  const popover = {matches: () => true, hidePopover: () => { state.closed++; }};
   const document = events({
+    body:{children:[shell, message, panel]},
+    querySelectorAll: selector => settings.externalUI ? (selector==='dialog[open]' ? [dialog] : [popover]) : [],
     querySelector(selector) {
       const meta = {
         'meta[name="vitrine-tab-key"]': settings.key ?? key,
@@ -54,7 +64,7 @@ function page(locks, settings = {}) {
       if (Object.hasOwn(meta, selector)) return {content:meta[selector]};
       return {
         '[data-vitrine-tab-workspace]': shell,
-        '[data-vitrine-tab-skip]': skip,
+        '[data-vitrine-tab-skip]': settings.legacy ? null : skip,
         '[data-vitrine-tab-message]': message
       }[selector];
     },
@@ -63,17 +73,25 @@ function page(locks, settings = {}) {
     head: {append(script) {
       assert.equal(script.async, false);
       state.loaded.push(script.src);
-      if (!settings.pendingAssets) queueMicrotask(script.onload);
+      if (!settings.pendingAssets) {
+        queueMicrotask(script.src === settings.failedAsset ? script.onerror : script.onload);
+      }
     }}
   });
   let sessionListener;
   const window = events({isSecureContext:!settings.insecure,
     frameElement:settings.frame ? {closest:() => settings.realFrame ? {} : null} : null});
   window.parent = settings.frame || window;
+  if (settings.initialLive) window.WorkspaceLive = {stop:() => state.stopped++};
   const context = {
-    window, document, navigator:{locks},
-    location:{reload:() => state.reloads++},
-    performance:{mark:name => state.marks.push(name)},
+    window, document, navigator:{locks}, URL,
+    location:{href:settings.legacy ? 'https://example.test/dltk-v3/workspace?section=catalogs'
+      : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH',
+    reload:() => state.reloads++, replace:url => { state.replacement = url.toString(); }},
+    performance:{mark(name) {
+      if (settings.failedStart) throw new Error('startup failed');
+      state.marks.push(name);
+    }},
     fetch(url, options) {
       assert.equal(url, '/dltk-v3/api/vitrine/tab-session');
       assert.equal(options.headers['X-CSRF-Token'], settings.csrf ?? 'csrf');
@@ -86,7 +104,7 @@ function page(locks, settings = {}) {
     }
   };
   vm.runInNewContext(assets('vitrine-tab-gate.js'), context);
-  return {state, window, shell, heading, retry, message, skip,
+  return {state, window, shell, heading, retry, message, skip, panel,
     receiveSessionChange:() => sessionListener()};
 }
 
@@ -153,7 +171,7 @@ async function check() {
   assert.equal(primary.state.reloads, 1);
   assert.equal(primary.shell.hidden, true);
 
-  const renewed = page(locks);
+  const renewed = page(locks, {externalUI:true, initialLive:true});
   await flush();
   assert.equal(renewed.shell.inert, false);
   renewed.state.status = 403;
@@ -161,6 +179,44 @@ async function check() {
   await flush();
   assert.equal(renewed.window.VitrineTabGate.active(), false);
   assert.match(renewed.heading.textContent, /Сеанс/);
+  assert.equal(renewed.state.replacement, 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH&tabSessionChanged=1');
+  assert.deepEqual([renewed.state.removed, renewed.state.closed, renewed.state.stopped], [1,1,1]);
+  assert.equal(renewed.panel.inert, true);
+  assert.equal(renewed.panel.hidden, true);
+  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
+
+  for (const legacy of [false, true]) {
+    const shared = lockManager();
+    const first = page(shared, {legacy});
+    const second = page(shared, {legacy:!legacy});
+    await flush();
+    assert.equal(first.shell.inert, false);
+    assert.equal(second.state.loaded.length, 0);
+    assert.match(second.heading.textContent, /другой вкладке/);
+    first.window.emit('pagehide');
+    await flush();
+    second.retry.emit('click');
+    const retried = page(shared, {legacy:!legacy});
+    await flush();
+    assert.equal(second.state.reloads, 1);
+    assert.equal(retried.shell.inert, false);
+  }
+
+  const badAssets = page(locks, {failedAsset:'/assets/editor.js', initialLive:true});
+  await flush();
+  assert.match(badAssets.heading.textContent, /загрузить/);
+  assert.equal(badAssets.state.stopped, 1);
+  assert.equal(badAssets.shell.inert, true);
+  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
+  let editorShortcut = false;
+  badAssets.window.addEventListener('keydown', () => { editorShortcut = true; });
+  badAssets.window.emit('keydown', {stopImmediatePropagation() {this.stopped = true;}});
+  assert.equal(editorShortcut, false);
+
+  const failedStart = page(locks, {failedStart:true});
+  await flush();
+  assert.match(failedStart.heading.textContent, /недоступна/);
+  assert.deepEqual(failedStart.state.loaded, []);
   assert.equal(locks.held.has('dltk-vitrine:' + key), false);
 
   for (const disabled of [page(undefined), page(locks,{insecure:true}),

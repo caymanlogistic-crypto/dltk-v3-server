@@ -6,6 +6,10 @@ $vitrineStylesheet = static function(): void {
   <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
+if (isset($tabSessionRetryUrl)) {
+    require __DIR__.'/vitrine-tab-session-changed.php';
+    return;
+}
 if (!empty($diagnosticsReportView)) {
     require __DIR__.'/diagnostics.php';
     return;
@@ -151,7 +155,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=catalog-workspace')) ?>"></script>
   <template id="vitrine-startup-scripts">
   <?php if ($quickCatalogs): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2')) ?>"></script>
@@ -195,7 +199,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=persistent-day-slots')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=persistent-day-slots-tab-session')) ?>"></script>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot')) ?>"></script>
   <?php endif; ?>
@@ -240,16 +244,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   </template>
 </head>
 <body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>" data-vitrine-catalog-kind="<?= $escape($currentTable['catalogKind']??'') ?>"<?php endif; ?><?= $isAvtovyvoz && vitrine_copy_diagnostics_enabled() ? ' data-copy-diagnostics' : '' ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>">
-<main class="content ui-detail-card" data-vitrine-tab-message hidden>
-  <section class="vitrine-message" aria-labelledby="vitrine-tab-message-title">
-    <h2 id="vitrine-tab-message-title" role="status"></h2>
-    <p data-vitrine-tab-description></p>
-    <button class="btn btn-secondary" type="button" data-vitrine-tab-retry>Повторить</button>
-  </section>
-</main>
-<noscript><main class="content ui-detail-card"><section class="vitrine-message" role="alert">
-  <h2>Витрина недоступна</h2><p>Разрешите JavaScript и откройте страницу снова.</p>
-</section></main></noscript>
+<?php require __DIR__.'/vitrine-tab-message.php'; ?>
 <a class="vitrine-skip" href="#workspace" data-vitrine-tab-skip hidden>К таблице</a>
 <div class="app app--workspace<?= $embeddedCatalog ? ' vitrine-embedded-catalog' : '' ?>" data-vitrine-tab-workspace<?= $embeddedCatalog ? ' data-vitrine-tab-embedded' : '' ?> hidden inert>
   <?php if (!$embeddedCatalog): ?>
