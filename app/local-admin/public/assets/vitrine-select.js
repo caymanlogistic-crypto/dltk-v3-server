@@ -29,7 +29,7 @@
       .replace(/^\s*([АВЕІКМНОРСТХABEIKMHOPCTX]{2})\s*\p{Pd}\s*([0-9])\s+([0-9]{4})\s*$/u,'$1 $3-$2')
       .replace(/[АВЕІКМНОРСТУХ]/g,
       letter => 'ABEIKMHOPCTYX'['АВЕІКМНОРСТУХ'.indexOf(letter)]).replace(/[\s\p{Pd}]+/gu,''),
-    create(sourceOptions, initialValue = '', {searchable = false, searchKey = value => value, showLabels = false, showColorSwatches = false, floating = false} = {}) {
+    create(sourceOptions, initialValue = '', {searchable = false, searchKey = value => value, showLabels = false, showColorSwatches = false, floating = false, floatingBoundary, showEmpty = false, highlightOnOpen = true, onSelect} = {}) {
       const withSwatches = showColorSwatches || sourceOptions.some(option => Object.hasOwn(option, 'color'));
       const normalizeOptions = items => items.map(option => ({value:String(option.value ?? ''),label:String(option.label ?? option.value ?? ''),color:option.color,search:String(option.search ?? '')}));
       let options = normalizeOptions(sourceOptions);
@@ -124,7 +124,7 @@
         empty.hidden = visible.length > 0;
       }
       function open() {
-        if (field.disabled || !options.length) return;
+        if (field.matches(':disabled') || (!options.length && !showEmpty)) return;
         for (const instance of instances) if (instance.element !== element) instance.close();
         opened = true; element.classList.add('is-open'); field.classList.add('is-open'); dropdown.classList.add('is-open');
         field.setAttribute('aria-expanded','true');
@@ -137,21 +137,22 @@
           dropdown.classList.toggle('vitrine-select-up',up);
         }
         const selected = selectedIndex();
-        activate(visible.includes(selected) ? selected : (visible[0] ?? -1));
+        activate(highlightOnOpen ? (visible.includes(selected) ? selected : (visible[0] ?? -1)) : -1);
       }
       function position(event) {
         if (!opened || (event?.target instanceof Node && dropdown.contains(event.target))) return;
         const rect=field.getBoundingClientRect();
+        const boundary=floatingBoundary?.getBoundingClientRect()??rect;
         const viewport=window.visualViewport;
         const top=viewport?.offsetTop ?? 0;
         const height=viewport?.height ?? window.innerHeight;
-        const above=rect.top-top-10;
-        const below=top+height-rect.bottom-10;
+        const above=boundary.top-top-10;
+        const below=top+height-boundary.bottom-10;
         const expectedHeight=Math.min(222,Math.max(1,visible.length)*30+2);
         const up=below<expectedHeight && above>below;
         dropdown.classList.toggle('vitrine-select-up',up);
         dropdown.style.setProperty('--vitrine-select-x',rect.left+'px');
-        dropdown.style.setProperty('--vitrine-select-y',(up ? rect.top-3 : rect.bottom+3)+'px');
+        dropdown.style.setProperty('--vitrine-select-y',(up ? boundary.top-3 : boundary.bottom+3)+'px');
         dropdown.style.setProperty('--vitrine-select-width',rect.width+'px');
         dropdown.style.setProperty('--vitrine-select-list-height',Math.max(0,Math.min(220,up ? above : below))+'px');
       }
@@ -160,6 +161,7 @@
         field.value = displayValue(options[index]); filtering = false; activate(index); close();
         if (!searchable) field.dispatchEvent(new Event('input',{bubbles:true})); field.dispatchEvent(new Event('change',{bubbles:true}));
         field.focus({preventScroll:true});
+        onSelect?.(options[index].value);
       }
       if (!searchable) pasteOptions.set(field,value => {
         const query = normalize(value);
@@ -178,12 +180,14 @@
         if (event.isComposing) return;
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault(); event.stopPropagation();
+          const wasOpened=opened;
           if (!opened) open();
-          else {
-            const next = visible.indexOf(activeIndex) + (event.key === 'ArrowDown' ? 1 : -1);
+          if (wasOpened || !highlightOnOpen) {
+            const current=visible.indexOf(activeIndex);
+            const next = event.key==='ArrowDown' ? current+1 : (current===-1 && !highlightOnOpen ? visible.length-1 : current-1);
             activate(visible[Math.max(0,Math.min(visible.length-1,next))] ?? -1);
           }
-        } else if (opened && event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); choose(activeIndex); }
+        } else if (opened && event.key === 'Enter' && (highlightOnOpen || activeIndex!==-1)) { event.preventDefault(); event.stopPropagation(); choose(activeIndex); }
         else if (opened && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
         else if (event.key === 'Tab') close();
         else if (!searchable && opened && (event.key === 'Home' || event.key === 'End')) { event.preventDefault(); event.stopPropagation(); activate(event.key === 'Home' ? 0 : options.length-1); }
@@ -223,7 +227,7 @@
         field.placeholder = options.find(option => option.value === '')?.label || 'Не выбран';
         empty.hidden = true;
       }
-      return {element,field,resolveValue,replaceOptions};
+      return {element,field,resolveValue,replaceOptions,open,position:floating ? position : null};
     }
   });
 })();

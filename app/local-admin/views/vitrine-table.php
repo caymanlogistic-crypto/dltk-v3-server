@@ -2,6 +2,21 @@
 declare(strict_types=1);
 $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 16"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>';
 ?>
+    <?php if ($filterColumns): ?>
+    <template id="vitrine-column-filter-form">
+      <form class="vitrine-editor" role="dialog" id="vitrine-column-filter-editor">
+        <div>
+          <div data-column-filter-select></div>
+          <p class="vitrine-editor-help" role="status" data-column-filter-loading>Загрузка значений…</p>
+          <div class="vitrine-editor-actions">
+            <button type="submit" class="btn btn-primary">Сохранить</button>
+            <button type="button" class="btn btn-secondary" data-column-filter-cancel>Отмена</button>
+            <button type="button" class="btn btn-secondary vitrine-editor-reset" data-column-filter-clear>Сбросить</button>
+          </div>
+        </div>
+      </form>
+    </template>
+    <?php endif; ?>
     <div class="vitrine-grid-region" data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
       <div class="table-scroll vitrine-table-scroll"<?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
@@ -11,7 +26,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): ?>
               <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['export']??true) ? '' : ' data-no-export' ?> class="<?= trim($columnClass($column)) ?>">
-                <span class="vitrine-column-letter"><?= $escape($column['letter']) ?><?php if (!$isAvtovyvoz && isset($column['derivedSource'])): ?>
+                <span class="vitrine-column-letter"><?= $escape($column['letter']) ?><?php if (array_key_exists($column['letter'],$filterColumns)): ?> <span data-column-filter-mark aria-hidden="true"<?= isset($columnFilters[$column['letter']]) ? '' : ' hidden' ?>>●</span><?php endif; ?><?php if (!$isAvtovyvoz && isset($column['derivedSource'])): ?>
                   <span class="vitrine-derived-icon" role="img" tabindex="0" aria-label="<?= $escape($column['derivedSource']) ?>">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>
                   </span><?php endif; ?></span>
@@ -26,7 +41,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5m-7-5v-1a2 2 0 0 1 1.1-1.8l1.8-.9A2 2 0 0 0 9 11.5V6H8a2 2 0 0 1 0-4h8a2 2 0 0 1 0 4h-1v5.5a2 2 0 0 0 1.1 1.8l1.8.9A2 2 0 0 1 19 16v1z"/></svg>
                   </button>
                   </div>
-                <span class="vitrine-column-label"><?= $escape($column['label']) ?></span>
+                <span class="vitrine-column-label"<?php if (array_key_exists($column['letter'],$filterColumns)): ?> data-column-filter-trigger role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-pressed="<?= isset($columnFilters[$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Фильтр столбца '.$column['letter'].' '.$column['label']) ?>"<?php endif; ?>><?= $escape($column['label']!=='' ? $column['label'] : "\u{00A0}") ?></span>
               </th>
             <?php endforeach; ?>
           </tr></thead>
@@ -40,7 +55,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           <button type="button" class="vitrine-cell-icon" draggable="true" data-quick-row-drag aria-keyshortcuts="ArrowUp ArrowDown"><?= $dragGrip ?></button>
         </template>
         <?php endif; ?>
-        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= count($rows) || $tripDraft || ($showDraftRows && $catalogGrid['search'] === '') ? 'hidden' : '' ?> role="status"><?= ($catalogGrid ? $catalogGrid['search'] !== '' : count($rows) > 0) ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
+        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= count($rows) || (!$columnFilters && ($tripDraft || ($showDraftRows && $catalogGrid['search'] === ''))) ? 'hidden' : '' ?> role="status"><?= ($columnFilters || ($catalogGrid ? $catalogGrid['search'] !== '' : count($rows) > 0)) ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
       </div>
     </section>
     </div>

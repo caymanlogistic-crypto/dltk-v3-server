@@ -77,23 +77,26 @@ function workspace_trip_date_group_label(string $key): string {
 function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate): array {
     if (!$ids || !workspace_can('field','F','view',$table['id'])) return ['rowIds'=>$ids,'tripDateGroups'=>[]];
     $today=(new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
-    $placeholders=implode(',',array_fill(0,count($ids),'?'));
-    $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS load_date FROM records
-        WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$ids]);
     $dates=[];
     $keys=[];
     $regularRows=[];
     $plannedRows=[];
-    while ($row=$rows->fetch()) {
-        $raw=$row['load_date']??'null';
-        $key=$keys[$raw]??=workspace_trip_date_group_key(json_decode($raw,true));
-        $id=(int)$row['row_num'];
-        if ($groupTripsByDate) {
-            $dates[$key][]=$id;
-        } elseif ($key!=='ambiguous' && $key!=='undated' && $key>$today) {
-            $plannedRows[]=$id;
-        } else {
-            $regularRows[]=$id;
+    sort($ids,SORT_NUMERIC);
+    foreach (array_chunk($ids,10000) as $batch) {
+        $placeholders=implode(',',array_fill(0,count($batch),'?'));
+        $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS load_date FROM records
+            WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$batch]);
+        while ($row=$rows->fetch()) {
+            $raw=$row['load_date']??'null';
+            $key=$keys[$raw]??=workspace_trip_date_group_key(json_decode($raw,true));
+            $id=(int)$row['row_num'];
+            if ($groupTripsByDate) {
+                $dates[$key][]=$id;
+            } elseif ($key!=='ambiguous' && $key!=='undated' && $key>$today) {
+                $plannedRows[]=$id;
+            } else {
+                $regularRows[]=$id;
+            }
         }
     }
 

@@ -90,7 +90,7 @@ function vitrine_rows_endpoint(): never {
         if ($value===null) throw new ApiError('not_found','Рейс не найден.',404);
         json_response(['value'=>$value]);
     }
-    $data = $directory ? workspace_directory_grid_data($directory,$ids)
+    $data = $directory ? workspace_column_filtered_directory($directory,$ids)
         : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1'));
     if (($_GET['tripStorage']??null)==='1') {
         if ($directory!==null || !workspace_trip_storage_enabled($data['table'])) {
@@ -505,7 +505,7 @@ function render_vitrine(): void {
         }
     }
     try {
-        $data = $directory ? workspace_directory_grid_data($directory)
+        $data = $directory ? workspace_column_filtered_directory($directory)
             : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             if (($_GET['storage']??null)==='1') {

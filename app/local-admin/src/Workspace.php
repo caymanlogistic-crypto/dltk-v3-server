@@ -15,6 +15,7 @@ require_once __DIR__.'/WorkspaceCatalogDirectory.php';
 require_once __DIR__.'/WorkspaceClientOrderStatuses.php';
 require_once __DIR__.'/WorkspaceFlightStatusGrid.php';
 require_once __DIR__.'/WorkspaceGridPreferences.php';
+require_once __DIR__.'/WorkspaceColumnFilters.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
 
 function workspace_database_dsn(array $config): string {
@@ -201,8 +202,8 @@ function workspace_vyvoz_filter(string $key): string {
     return is_string($value) ? mb_substr(trim($value),0,160) : '';
 }
 
-function workspace_manifest(array $t, bool $archive=false): array {
-    if (!$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' &&
+function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,bool $ignoreToolbar=false): array {
+    if (!$fullPeriod && !$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' &&
         workspace_vyvoz_filter('q')==='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')==='' &&
         wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records'
             AND INDEX_NAME='idx_vyvoz_manifest_scan' AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn()) {
@@ -224,9 +225,9 @@ function workspace_manifest(array $t, bool $archive=false): array {
     $args=$archive ? [$t['id'],1] : [$t['id'],0,'$.'.$t['carrier_column'],$t['carrier_column']];
     $baseFilter="WHERE r.table_id=? AND r.archived=? $filter";
     $baseRows="FROM records r $baseFilter";
-    $visibleRows="$baseRows ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT;
+    $visibleRows="$baseRows ORDER BY row_num DESC".($fullPeriod ? '' : ' LIMIT '.WORKSPACE_MANIFEST_LIMIT);
     $conditions=[];
-    if ($t['slug']==='vyvoz') {
+    if ($t['slug']==='vyvoz' && !$ignoreToolbar) {
         $valueSql=static fn(string $column): string=>"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.$column')),'')";
         foreach (['tripStatus'=>'A','tripClient'=>'B'] as $parameter=>$column) {
             $value=workspace_vyvoz_filter($parameter);
@@ -251,7 +252,7 @@ function workspace_manifest(array $t, bool $archive=false): array {
                 $scope
                 LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
                 $joinDocuments $where $extra ORDER BY r.row_num DESC",$args);
-            $ids=workspace_trip_search_ids($t,$records,$query);
+            $ids=workspace_trip_search_ids($t,$records,$query,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
             return $archive ? $ids : array_reverse($ids);
         }
     }
@@ -261,11 +262,14 @@ function workspace_manifest(array $t, bool $archive=false): array {
     return !$archive && $t['slug']==='vyvoz' ? array_reverse($ids) : $ids;
 }
 function workspace_manifest_payload(array $table,bool $archive,?bool $groupTripsByDate=null): array {
-    $ids=workspace_manifest($table,$archive);
-    if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids];
+    $filters=workspace_column_filters($table);
+    $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
+    if ($filters) $ids=workspace_filter_table_rows($table,$ids,$archive,$filters);
+    $state=['columnFilters'=>(object)$filters];
+    if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids]+$state;
     $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
     require_once __DIR__.'/WorkspaceTripDates.php';
-    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate);
+    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate)+$state;
 }
 
 function workspace_create_record(array $table,?string $tripDate=null): int {
@@ -318,10 +322,13 @@ function workspace_tables(): array {
 }
 function workspace_api(string $path): never {
     $method=$_SERVER['REQUEST_METHOD'];if(!in_array($method,['GET','POST'],true))throw new ApiError('method','Метод не поддерживается.',405);
+    if($path==='/api/workspace/column-filters')workspace_column_filters_endpoint($method);
     if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>workspace_can('system','roles','view') ? wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll() : [],'policyMode'=>'open','googleSyncEnabled'=>false]);
     if($path==='/api/workspace/manifest'&&$method==='GET'){
         $directory=vitrine_directory_requested();
-        json_response($directory ? ['rowIds'=>workspace_directory_grid_data($directory,[])['rowIds']]
+        header('Cache-Control: no-store');
+        json_response($directory ? array_intersect_key(workspace_column_filtered_directory($directory,[]),
+            ['rowIds'=>true,'columnFilters'=>true])
             : workspace_manifest_payload(workspace_table(),($_GET['archive']??null)==='1'));
     }
     if($path==='/api/workspace/preferences'){

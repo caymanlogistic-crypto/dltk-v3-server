@@ -1,0 +1,140 @@
+<?php
+declare(strict_types=1);
+
+function workspace_column_filter_columns(array $grid): array {
+    $columns=[];
+    foreach ($grid['columns'] as $column) {
+        $field=$column['letter'];
+        if ($grid['id'] && (!workspace_vitrine_field_visible($column,$grid['id']) ||
+            ($grid['slug']==='vyvoz' && $field==='R' && !workspace_fleet_trip_documents_can_view($grid['id'])))) continue;
+        if (($column['kind']??null)==='terminal-price-action' || ($grid['slug']==='catalog-employees' && $field==='C')) continue;
+        $columns[$field]=$column['label'];
+    }
+    return $columns;
+}
+
+function workspace_column_filter_prefix(array $grid): string {
+    $scope=$grid['id'] ? 'table-'.$grid['id'] : (isset($grid['catalogId']) ? 'catalog-'.$grid['catalogId'] : $grid['slug']);
+    return 'column-filter:'.workspace_current_user()['id'].':'.$scope.':';
+}
+
+function workspace_column_filters(array $grid): array {
+    $prefix=workspace_column_filter_prefix($grid);
+    $rows=wquery('SELECT `key`,value FROM workspace_meta WHERE `key` LIKE ? ORDER BY `key`',[$prefix.'%'])->fetchAll();
+    if (!$rows) return [];
+    $columns=workspace_column_filter_columns($grid);
+    $filters=[];
+    foreach ($rows as $row) {
+        $field=substr($row['key'],strlen($prefix));
+        if (array_key_exists($field,$columns)) $filters[$field]=json_decode($row['value'],true);
+    }
+    return $filters;
+}
+
+function workspace_column_filter_display(array $grid,string $field,mixed $value): string {
+    $text=is_bool($value) ? ($value ? 'TRUE' : 'FALSE') : workspace_string($value);
+    if ($grid['slug']==='vyvoz' && in_array($field,['AL','AM'],true)) $text=workspace_account_short_names($text);
+    return trim(preg_replace('/\s+/u',' ',$text)??$text);
+}
+
+function workspace_column_filter_search_key(string $value): string {
+    return str_replace('ё','е',mb_strtolower($value));
+}
+
+function workspace_column_filter_matches(array $grid,array $values,array $filters): bool {
+    foreach ($filters as $field=>$filter) {
+        $value=workspace_column_filter_display($grid,$field,$values[$field]??'');
+        $matches=$filter['mode']==='equals' ? $value===$filter['value'] :
+            str_contains(workspace_column_filter_search_key($value),workspace_column_filter_search_key($filter['value']));
+        if (!$matches) return false;
+    }
+    return true;
+}
+
+function workspace_column_filter_table_values(array $table,array $ids,bool $archive,array $columns): Generator {
+    require_once __DIR__.'/Vitrine.php';
+    foreach (array_chunk($ids,192) as $batch) {
+        foreach (vitrine_data($batch,$archive,$columns,$table)['rows'] as $row) {
+            yield $row['rowIndex']=>$row['values'];
+        }
+    }
+}
+
+function workspace_filter_table_rows(array $table,array $ids,bool $archive,array $filters): array {
+    $matching=[];
+    foreach (workspace_column_filter_table_values($table,$ids,$archive,$filters) as $id=>$values) {
+        if (workspace_column_filter_matches($table,$values,$filters)) $matching[$id]=true;
+    }
+    return array_values(array_filter($ids,static fn(int $id): bool=>isset($matching[$id])));
+}
+
+function workspace_column_filtered_directory(string $directory,?array $requestedRows=null): array {
+    $grid=workspace_directory_grid_model($directory);
+    $filters=workspace_column_filters($grid);
+    $data=workspace_directory_grid_data($directory,$requestedRows,complete:(bool)$filters);
+    $data['columnFilters']=(object)$filters;
+    if (!$filters) return $data;
+    require_once __DIR__.'/Vitrine.php';
+    $allowed=$requestedRows===null ? null : array_fill_keys($requestedRows,true);
+    $rows=$data['rows'];
+    $data['rowIds']=$data['rows']=[];
+    foreach ($rows as $row) {
+        if (!workspace_column_filter_matches($grid,$row['values'],$filters)) continue;
+        $id=$row['rowIndex'];
+        $data['rowIds'][]=$id;
+        if ($allowed===null ? count($data['rows'])>=100 : !isset($allowed[$id])) continue;
+        $row['rowLabel']=count($data['rowIds']);
+        $data['rows'][]=$row;
+    }
+    return $data;
+}
+
+function workspace_column_filters_endpoint(string $method): never {
+    require_once __DIR__.'/Vitrine.php';
+    $directory=vitrine_directory_requested();
+    $grid=$directory===null ? workspace_table() : workspace_directory_grid_model($directory);
+    $body=$method==='POST' ? wbody() : [];
+    $field=$method==='POST' ? ($body['column']??null) : ($_GET['column']??null);
+    header('Cache-Control: no-store');
+    $prefix=workspace_column_filter_prefix($grid);
+    if ($method==='POST' && ($body['clearAll']??false)===true) {
+        wquery('DELETE FROM workspace_meta WHERE `key` LIKE ?',[$prefix.'%']);
+        json_response(['columnFilters'=>(object)[]]);
+    }
+    if (!is_string($field) || !array_key_exists($field,workspace_column_filter_columns($grid))) {
+        throw new ApiError('invalid_column','Для этого столбца фильтр недоступен.',403);
+    }
+    if ($method==='GET') {
+        $archive=($_GET['archive']??null)==='1';
+        $options=[];
+        if ($directory===null) {
+            $ids=workspace_manifest($grid,$archive,fullPeriod:true,ignoreToolbar:true);
+            $values=workspace_column_filter_table_values($grid,$ids,$archive,[$field=>true]);
+        } else {
+            $data=workspace_directory_grid_data($directory,complete:true,ignoreToolbar:true);
+            $values=array_column($data['rows'],'values');
+        }
+        foreach ($values as $row) {
+            $text=workspace_column_filter_display($grid,$field,$row[$field]??'');
+            $options[$text]=$text;
+        }
+        $options=array_values($options);
+        sort($options,SORT_NATURAL|SORT_FLAG_CASE);
+        json_response(['values'=>$options]);
+    }
+    if (!array_key_exists('filter',$body)) throw new ApiError('invalid_filter','Укажите значение фильтра.');
+    $filter=$body['filter'];
+    if ($filter===null) {
+        wquery('DELETE FROM workspace_meta WHERE `key`=?',[$prefix.$field]);
+    } else {
+        if (!is_array($filter) || !in_array($filter['mode']??null,['contains','equals'],true) ||
+            !is_string($filter['value']??null) || mb_strlen($filter['value'])>20000) {
+            throw new ApiError('invalid_filter','Укажите значение фильтра длиной до 20 000 символов.');
+        }
+        $value=trim(preg_replace('/\s+/u',' ',$filter['value'])??$filter['value']);
+        if ($filter['mode']==='contains' && $value==='') throw new ApiError('invalid_filter','Введите текст для поиска.');
+        wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE value=incoming.value',
+            [$prefix.$field,wjson(['mode'=>$filter['mode'],'value'=>$value])]);
+    }
+    json_response(['columnFilters'=>(object)workspace_column_filters($grid)]);
+}
