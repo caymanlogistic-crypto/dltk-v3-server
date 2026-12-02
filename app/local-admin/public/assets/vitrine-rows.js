@@ -368,6 +368,8 @@
   function stamp(spacer,size){spacer.hidden=size===0;spacer.firstElementChild.style.setProperty('--spacer-height',size+'px');}
   const availableHeight=()=>scroll.clientHeight-headHeight;
   const windowLength=()=>dateLayout?.length??ids.length;
+  const windowCovers=(start,end,length)=>first>=0 && (first===0 || start>=first+refillMargin)
+    && (last===length || end<=last-refillMargin);
   const rowOffset=index=>(dateLayout?.units(index)??index)*height;
   const savedViewport=readPosition(positionKey);
   let lastLiveViewport=Number.isFinite(savedViewport?.top) ? savedViewport : null;
@@ -556,7 +558,7 @@
     const visible=Math.max(1,Math.ceil(availableHeight()/height));
     const viewportStart=Math.max(0,Math.min(length-1,Math.floor(displayTop/height)));
     const viewportEnd=Math.min(length,viewportStart+visible+1);
-    if(first>=0&&(first===0||viewportStart>=first+refillMargin)&&(last===length||viewportEnd<=last-refillMargin))return;
+    if (windowCovers(viewportStart,viewportEnd,length)) return;
     const start=Math.max(0,viewportStart-bufferBefore);
     const end=Math.min(length,compactWindow ? viewportEnd+bufferAfter : start+visible+bufferBefore+bufferAfter);
     const startRecord=dateLayout?.firstRecord(start)??start;
@@ -629,14 +631,48 @@
   }
   function queue(){if(!frame&&!viewportPlan)frame=requestAnimationFrame(()=>{frame=0;if(!viewportPlan)render();});}
   let positionTimer;
+  function saveViewport(viewport) {
+    if (!positionKey || !viewport) return;
+    savePosition(positionKey,viewport);
+    if (startup) window.VitrineTripStartup.remember(viewport,Math.max(1,Math.ceil(availableHeight()/height)));
+  }
   function rememberPosition() {
     if (!positionKey) return;
     rememberView();
     const viewport=viewportPlan ? lastLiveViewport : rememberLiveViewport(captureViewport());
-    if (viewport) {
-      savePosition(positionKey,viewport);
-      if (startup) window.VitrineTripStartup.remember(viewport,Math.max(1,Math.ceil(availableHeight()/height)));
+    saveViewport(viewport);
+  }
+  let tripDayJump=0;
+  function tripDayJumpBlocked() {
+    return window.VitrineGrid?.editing() || window.VitrineGrid?.rangeBusy();
+  }
+  async function jumpToTripDay(day) {
+    const ticket=++tripDayJump;
+    if (refreshTask) await refreshTask;
+    if (ticket!==tripDayJump) return;
+    if (tripDayJumpBlocked()) return 'editing';
+    const unit=dateLayout?.dayUnits(day);
+    if (!manifestToday) return 'unavailable';
+    if (unit===undefined) return 'missing';
+    const length=windowLength();
+    const available=Math.max(0,availableHeight());
+    const visible=Math.max(1,Math.ceil(available/height));
+    const plan={
+      top:Math.min(unit*height,Math.max(0,length*height-available)),
+      left:scroll.scrollLeft,
+    };
+    const start=Math.min(length-1,Math.floor(plan.top/height));
+    const end=Math.min(length,start+visible+1);
+    if (!viewportPlan && windowCovers(start,end,length)) {
+      applyViewport(plan);
+    } else {
+      viewportPlan=plan;
+      first=-1;
+      await render();
     }
+    if (ticket!==tripDayJump || first<0 || unit<first || unit>=last) return;
+    lastLiveViewport=captureViewport();
+    saveViewport(lastLiveViewport);
   }
   scroll.addEventListener('scroll',()=>{
     paintInsertedTrips();
@@ -1096,6 +1132,8 @@
     visibleRowRect,
     flashInsertedTrips,
     refreshTripDates,rowViewport,resolvePasteCell,
+    jumpToTripDay,tripDayJumpBlocked,
+    currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>dateLayout?.pasteRows(anchor,count,insertBefore),
     neighboringTripTarget:(row,down,canChangeDay)=>dateLayout?.neighboringTarget(row,down,canChangeDay),
     refreshTripStorage,
