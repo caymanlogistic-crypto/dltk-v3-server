@@ -4119,14 +4119,25 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   .auth-submit-spinner, .ui-spinner { animation:none; }
 }
 
-/* Плавный переход после входа */
+/* На переходе между документами сохраняется последний кадр до готовности нового. */
+@view-transition { navigation: auto; }
+
+:root[data-vitrine-document-pending]::view-transition-old(root) {
+  animation: none;
+  opacity: 1;
+}
+:root[data-vitrine-document-pending]::view-transition-new(root) {
+  animation: vitrine-document-hold 10s linear both;
+}
+@keyframes vitrine-document-hold {
+  from, to { opacity: 0; }
+}
+
 :root.vitrine-view-switching { view-transition-name: none; }
 .vitrine-view-switching .vitrine-table-scroll { view-transition-name: vitrine-grid; }
 .vitrine-view-switching::view-transition { pointer-events: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  @view-transition { navigation: auto; }
-
   ::view-transition-group(root),
   ::view-transition-old(root),
   ::view-transition-new(root),
@@ -4137,6 +4148,14 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   }
 
   ::view-transition-group(vitrine-grid) { animation-name: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-vitrine-document-pending])::view-transition-group(root),
+  :root:not([data-vitrine-document-pending])::view-transition-old(root),
+  :root:not([data-vitrine-document-pending])::view-transition-new(root) {
+    animation: none;
+  }
 }
 
 

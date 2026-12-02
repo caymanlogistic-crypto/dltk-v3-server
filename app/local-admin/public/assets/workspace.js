@@ -59,13 +59,12 @@
      nav.append(a);
    }
    document.getElementById('ws-user').textContent=boot.user.name+' · '+boot.user.roles.map(roleName).join(', ');
-   const titles={history:'Журнал изменений',catalogs:'Справочники',reports:'Сводные'};
-   document.getElementById('ws-title').textContent=titles[section]||titles.history;
    for (const a of document.querySelectorAll('.ws-sections a')) {
      if (new URL(a.href).searchParams.get('section')===section) a.setAttribute('aria-current','page');
    }
    await({history,catalogs,reports}[section]||history)();
  }
  window.addEventListener('workspace:event',event=>{if(['preferences.changed','grid.layout.changed','grid.color_default.changed','undo.available'].includes(event.detail?.event))return;clearTimeout(liveTimer);liveTimer=setTimeout(()=>{if(!document.querySelector('dialog[open]'))Promise.resolve(liveRefresh?.()).catch(error);},200);});
- start().catch(error);
+ const ready = start().catch(error);
+ window.VitrinePageNavigation?.waitFor(ready);
 })();

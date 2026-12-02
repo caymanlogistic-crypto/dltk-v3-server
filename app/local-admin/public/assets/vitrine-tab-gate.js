@@ -39,6 +39,7 @@
     title.textContent = heading;
     description.textContent = detail;
     message.hidden = false;
+    window.VitrinePageNavigation?.reveal();
   }
 
   function unavailable() {
@@ -158,6 +159,8 @@
     workspace.inert = false;
     if (skip) skip.hidden = false;
     performance.mark('vitrine-tab-ready');
+    window.VitrinePageNavigation?.waitFor(window.VitrineRows?.ready());
+    window.VitrinePageNavigation?.ready();
   }
 
   function announceSessionChange() {
