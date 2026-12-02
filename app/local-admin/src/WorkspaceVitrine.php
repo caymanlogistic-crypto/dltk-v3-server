@@ -11,8 +11,7 @@ require_once __DIR__.'/WorkspaceTripTransport.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
 const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
-const WORKSPACE_AVTOVYVOZ_PLANNED_DRAFT_ROWS = 5;
-const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = WORKSPACE_AVTOVYVOZ_DRAFT_ROWS + WORKSPACE_AVTOVYVOZ_PLANNED_DRAFT_ROWS;
+const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = WORKSPACE_AVTOVYVOZ_DRAFT_ROWS;
 
 function vitrine_requested_records(array $table, array $wanted, bool $archive, bool $checkArchiveWindow): array {
     if (!$wanted) return [];
@@ -765,7 +764,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
             }
         }
         if ($created) workspace_publish_inserted_rows($t,[$body['row']],$u['id'],$request);
-        elseif (!isset($result['removedRow']) && ($key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F'))) {
+        elseif (!isset($result['removedRow']) && ($key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F' && empty($body['tripMove'])))) {
             workspace_event('row.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'requestId'=>$request]);
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;
