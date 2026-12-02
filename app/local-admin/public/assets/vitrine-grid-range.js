@@ -10,6 +10,9 @@
   const point = cell => ({row:rowKey(cell),column:cell.dataset.column});
   const same = (a,b) => a?.row===b?.row && a?.column===b?.column;
   const report = error => window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обработать диапазон.'});
+  const rowHeaders = '[data-trip-row-selector]';
+  const selectedRows = new Set();
+  let lastHeader = null;
   let range = null;
   let copiedRange = null;
   let copyCheck = null;
@@ -34,6 +37,32 @@
     return rowKeys.length && columns.length ? {rowKeys,columns} : null;
   }
 
+  function rowSelection() {
+    return rows.rangeRows().filter(key=>selectedRows.has(key));
+  }
+
+  function selectHeader(header,extendRows=false,context=false) {
+    const key=header.closest('tr').dataset.rowNumber;
+    if (context && !selectedRows.has(key)) selectedRows.clear();
+    if (!context && selectedRows.has(key) && !extendRows) selectedRows.delete(key);
+    else {
+      const keys=extendRows && lastHeader ? span(rows.rangeRows(),lastHeader,key) : [key];
+      for (const id of keys) if (Number(id)>0) selectedRows.add(id);
+    }
+    lastHeader=key;
+    range=singleSelection=null;
+    const cell=header.closest('tr').querySelector(cellSelector);
+    if (cell) grid.select(cell);
+    header.focus({preventScroll:true});
+    draw();
+  }
+
+  function clearRows() {
+    selectedRows.clear();
+    lastHeader=null;
+    draw();
+  }
+
   function addresses(cell) {
     const selected = bounds();
     if (selected?.rowKeys.includes(rowKey(cell)) && selected.columns.includes(cell.dataset.column)) return selected;
@@ -51,7 +80,7 @@
         for (const [c,column] of area.columns.entries()) {
           const cell = row.querySelector('td[data-column="'+column+'"]:not([hidden])');
           if (!cell) continue;
-          const edges = [r===0?'top':'',r===area.rowKeys.length-1?'bottom':'',
+          const edges = [area.wholeRows || r===0?'top':'',area.wholeRows || r===area.rowKeys.length-1?'bottom':'',
             c===0?'left':'',c===area.columns.length-1?'right':''].filter(Boolean).join(' ');
           marks.set(cell,{kind,edges});
           if (kind==='selected') cell.setAttribute('aria-selected','true');
@@ -64,7 +93,16 @@
       cell.removeAttribute('data-vitrine-copy-error');
       if (!cell.classList.contains('is-current-cell')) cell.setAttribute('aria-selected','false');
     }
-    const selected = bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
+    const selected = selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true}
+      : bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
+    for (const row of visible.values()) {
+      const header=row.querySelector(rowHeaders);
+      if (header) {
+        const selected=selectedRows.has(row.dataset.rowNumber);
+        row.toggleAttribute('data-vitrine-row-selected',selected);
+        row.setAttribute('aria-selected',String(selected));
+      }
+    }
     if (copiedRange && (range!==copiedSelection || singleSelection)) {
       mark(copiedRange,'copied');
       mark(selected,'selected');
@@ -111,6 +149,7 @@
       swallowClick=true;
       return;
     }
+    if (selectedRows.size) clearRows();
     clearSelection();
     drag={pointer:event.pointerId,anchor:point(cell),started:false,x:event.clientX,y:event.clientY};
     grid.select(cell);
@@ -155,6 +194,13 @@
   window.addEventListener('pointercancel',finishDrag);
   window.addEventListener('blur',finishDrag);
   table.addEventListener('click',event=>{
+    const header=event.target.closest(rowHeaders);
+    if (header && !event.target.closest('button,a') && !grid.editing() && !grid.rangeBusy()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      selectHeader(header,event.shiftKey);
+      return;
+    }
     if (!swallowClick) return;
     swallowClick=false;
     event.preventDefault();
@@ -170,10 +216,18 @@
     else if (!same(previousSingle,singleSelection)) draw();
   });
   for (const name of ['vitrine-rows-updated','vitrine-columns-updated']) {
-    window.addEventListener(name,()=>{if (painted.size || range || copiedRange) draw();});
+    window.addEventListener(name,()=>{if (painted.size || range || copiedRange || selectedRows.size) draw();});
   }
 
   document.addEventListener('keydown',event=>{
+    const header=event.target.closest(rowHeaders);
+    if (header && ['Enter',' ','Escape'].includes(event.key) && !grid.editing() && !grid.rangeBusy()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key==='Escape') clearRows();
+      else selectHeader(header,event.shiftKey);
+      return;
+    }
     const cell=event.target.closest(cellSelector);
     const focusLeftViewport=range && (event.target===document.body || event.target===scroll);
     if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy() || window.VitrineClipboardMenu?.opened()) return;
@@ -195,6 +249,7 @@
   },true);
 
   function selectContext(cell) {
+    if (selectedRows.size) clearRows();
     const area=bounds(), location=point(cell);
     if (area?.rowKeys.includes(location.row) && area.columns.includes(location.column)) return table.querySelector('.is-current-cell')??cell;
     clearSelection();
@@ -248,7 +303,7 @@
 
   function copied(area,data,selection) {
     resetCopyCheck();
-    clipboard=data;
+    clipboard={...data,rowColumns:area.wholeRows ? area.columns : null};
     copiedRange=area;
     copiedSelection=selection;
     singleSelection=null;
@@ -256,8 +311,9 @@
     if (document.body.hasAttribute('data-copy-diagnostics')) checkCopiedFormats(area).catch(()=>{});
   }
 
-  async function copy(cell,event=null) {
-    const area=addresses(cell);
+  async function copy(cell,event=null,wholeRows=false) {
+    const area=wholeRows || selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : addresses(cell);
+    if (!area.rowKeys.length) return;
     const selection=range;
     const mountedRows=rows.cachedRangeRows(area.rowKeys);
     event?.preventDefault();
@@ -279,8 +335,12 @@
     copied(area,await data,selection);
   }
 
+  function matchesClipboard(text) {
+    return clipboard?.text.replace(/\r\n/g,'\n')===text.replace(/\r\n/g,'\n');
+  }
+
   function parse(text) {
-    if (clipboard?.text.replace(/\r\n/g,'\n')===text.replace(/\r\n/g,'\n')) return clipboard.values;
+    if (matchesClipboard(text)) return clipboard.values;
     if (!/[\t\r\n]/.test(text)) return [[{value:text}]];
     const input=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
     const result=[];
@@ -321,8 +381,10 @@
     if (event.inputType==='insertFromPaste') window.VitrineRange.pasted();
   });
   window.VitrineRange=Object.freeze({
-    blocksHover:()=>Boolean(drag || range), clearSelection, selectContext,
+    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, selectHeader, rowSelection, clearRows,
     copy, parse, cellText, destination,
+    clipboardText:()=>clipboard?.text,
+    copiedRowColumns:text=>matchesClipboard(text) ? clipboard.rowColumns : null,
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
     pasted(){if (copiedRange) {resetCopyCheck();copiedRange=null;copiedSelection=null;singleSelection=null;draw();}}
   });

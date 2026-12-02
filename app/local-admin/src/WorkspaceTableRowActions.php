@@ -6,7 +6,7 @@ function workspace_table_row_token(array $record): string {
 }
 
 function workspace_write_table_row_state(array $table,array $record,string $action,?string $reason,
-    ?string $request=null,?array $deleteMarker=null): void {
+    ?string $request=null,?array $deleteMarker=null,bool $publish=true): void {
     $archived=$action!=='restore';
     wquery('UPDATE records SET archived=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[(int)$archived,$record['id']]);
     $after=['archived'=>$archived];
@@ -18,7 +18,46 @@ function workspace_write_table_row_state(array $table,array $record,string $acti
     $row=(int)$record['row_num'];
     workspace_audit(['category'=>'row','label'=>'Строка','tableId'=>$table['id'],'recordId'=>(int)$record['id'],
         'row'=>$row,'before'=>['archived'=>(bool)$record['archived']],'after'=>$after,'action'=>$action,'requestId'=>$request]);
-    workspace_event('row.changed',['tableSlug'=>$table['slug'],'row'=>$row,'action'=>$action,'requestId'=>$request]);
+    if ($publish) workspace_event('row.changed',['tableSlug'=>$table['slug'],'row'=>$row,'action'=>$action,'requestId'=>$request]);
+}
+
+function workspace_delete_trip_rows(array $body): array {
+    $table=workspace_table();
+    workspace_require('table',(string)$table['id'],'edit',$table['id']);
+    $selection=$body['rows']??null;
+    $request=$body['requestId']??null;
+    if ($table['slug']!=='vyvoz' || ($_GET['archive']??null)==='1' || !is_array($selection)
+        || !array_is_list($selection) || !$selection || count($selection)>100
+        || !is_string($request) || !preg_match('/^[a-f0-9-]{36}$/D',$request)) {
+        throw new ApiError('invalid_row','Выберите до 100 сохранённых рейсов в активной таблице.');
+    }
+    $expected=[];
+    foreach ($selection as $item) {
+        $number=$item['row']??null;
+        $token=$item['rowToken']??null;
+        if (!is_int($number) || $number<2 || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D',$token)
+            || isset($expected[$number])) throw new ApiError('invalid_row','Проверьте выбранные рейсы.');
+        $expected[$number]=$token;
+    }
+    $reason=workspace_row_delete_reason($body['reason']??null);
+    $actor=workspace_current_user()['id'];
+    return workspace_transaction(static function () use ($table,$expected,$reason,$request,$actor): array {
+        $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$request])->fetchColumn();
+        if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
+        $ids=array_keys($expected);
+        $mask=implode(',',array_fill(0,count($ids),'?'));
+        $records=wquery("SELECT * FROM records WHERE table_id=? AND archived=0 AND row_num IN ($mask) FOR UPDATE",
+            [$table['id'],...$ids])->fetchAll();
+        if (count($records)!==count($ids)) workspace_directory_conflict();
+        foreach ($records as $record) {
+            if (!hash_equals(workspace_table_row_token($record),$expected[$record['row_num']])) workspace_directory_conflict();
+            workspace_write_table_row_state($table,$record,'delete',$reason,$request,publish:false);
+        }
+        workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'delete','row'=>$ids[0],'deletedRows'=>$ids,'requestId'=>$request]);
+        $result=['deletedRows'=>$ids];
+        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$request,wjson($result)]);
+        return $result;
+    });
 }
 
 function workspace_trip_has_content(mixed $value): bool {
@@ -32,7 +71,7 @@ function workspace_trip_has_content(mixed $value): bool {
 
 function workspace_trip_values_have_content(array $values): bool {
     // This map only records revisions of dates edited in the services dialog.
-    unset($values['tripServiceDateEdits']);
+    unset($values['tripServiceDateEdits'],$values['tripClipboardDay']);
     return workspace_trip_has_content($values);
 }
 

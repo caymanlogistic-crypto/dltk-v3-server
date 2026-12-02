@@ -87,12 +87,20 @@
   function targetFor(element) {
     const field = element.closest(textField+', select');
     if (!field && (window.VitrineGrid?.editing() || window.VitrineGrid?.rangeBusy())) return null;
-    return field || element.closest(visibleCell);
+    if (field) return field;
+    const header=element.closest('[data-trip-row-selector]');
+    const cell=element.closest(visibleCell);
+    return header || cell?.closest('[data-vitrine-row-selected]')?.querySelector('[data-trip-row-selector]') || cell;
   }
 
-  function open(target,x,y) {
+  function open(target,x,y,choices=null,label='Буфер обмена') {
     close();
-    if (target.matches(gridCell)) target = window.VitrineRange?.selectContext(target) ?? target;
+    if (!choices && target.matches('[data-trip-row-selector]')) {
+      choices=window.VitrineRowClipboard?.rowActions(target);
+      if (!choices) return;
+    } else if (!choices && target.matches(gridCell)) {
+      target=window.VitrineRange?.selectContext(target)??target;
+    }
     source = target;
     menu = document.createElement('div');
     menu.className = 'vitrine-select vitrine-clipboard-menu';
@@ -101,29 +109,36 @@
     const options = document.createElement('div');
     options.className = 'cs-options';
     options.setAttribute('role','menu');
-    options.setAttribute('aria-label','Буфер обмена');
-    const actions = actionsFor(target);
-    options.append(item('Копировать',actions.copy,async ()=>{
-      close(true);
-      try {
-        if (target.matches(gridCell) && window.VitrineRange) await window.VitrineRange.copy(target);
-        else await navigator.clipboard.writeText(copyValue(target));
-      }
-      catch { report('Не удалось скопировать значение в буфер обмена.'); }
-    }),item('Вставить',actions.paste,async ()=>{
-      close(true);
-      let value;
-      try { value = await navigator.clipboard.readText(); }
-      catch { report('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.'); return; }
-      if (!target.isConnected || !actionsFor(target).paste) return;
-      if (value === '') { report('В буфере обмена нет текста.'); return; }
-      try {
-        const original = target.value;
-        pasteValue(target,value);
-        if (original!==undefined && original!==target.value) window.VitrineRange?.pasted();
-      }
-      catch (error) { report(error.message); }
-    }));
+    options.setAttribute('aria-label',label);
+    if (choices) {
+      for (const choice of choices) options.append(item(choice.label,choice.enabled,()=>{
+        close(true);
+        Promise.resolve().then(choice.run).catch(error=>report(error.message));
+      }));
+    } else {
+      const actions=actionsFor(target);
+      options.append(item('Копировать',actions.copy,async ()=>{
+        close(true);
+        try {
+          if (target.matches(gridCell) && window.VitrineRange) await window.VitrineRange.copy(target);
+          else await navigator.clipboard.writeText(copyValue(target));
+        }
+        catch { report('Не удалось скопировать значение в буфер обмена.'); }
+      }),item('Вставить',actions.paste,async ()=>{
+        close(true);
+        let value;
+        try { value = await navigator.clipboard.readText(); }
+        catch { report('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.'); return; }
+        if (!target.isConnected || !actionsFor(target).paste) return;
+        if (value === '') { report('В буфере обмена нет текста.'); return; }
+        try {
+          const original = target.value;
+          pasteValue(target,value);
+          if (original!==undefined && original!==target.value) window.VitrineRange?.pasted();
+        }
+        catch (error) { report(error.message); }
+      }));
+    }
     dropdown.append(options);
     menu.append(dropdown);
     const mount = target.closest('dialog[open], .vitrine-editor') || document.body;
@@ -144,7 +159,9 @@
         close(true);
       } else if (key.key==='ArrowDown' || key.key==='ArrowUp') {
         key.preventDefault();
-        enabled.find(button=>button!==document.activeElement)?.focus({preventScroll:true});
+        const index=enabled.indexOf(document.activeElement);
+        const next=(index+(key.key==='ArrowDown' ? 1 : -1)+enabled.length)%enabled.length;
+        enabled[next]?.focus({preventScroll:true});
       }
     });
   }
@@ -166,7 +183,10 @@
   document.addEventListener('pointerdown',event=>{
     if (menu && !menu.contains(event.target)) close(true);
   },true);
-  window.VitrineClipboardMenu=Object.freeze({opened:()=>Boolean(menu?.isConnected)});
+  window.VitrineClipboardMenu=Object.freeze({opened:()=>Boolean(menu?.isConnected),openChoices(target,choices,label){
+    const rect=target.getBoundingClientRect();
+    open(target,rect.left,rect.bottom,choices,label);
+  }});
   document.addEventListener('scroll',()=>close(),{capture:true,passive:true});
   window.addEventListener('resize',()=>close());
 })();

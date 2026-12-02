@@ -3402,6 +3402,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-table tbody tr.is-current-row > :is(td, th) { background:var(--table-row-hover); }
 .vitrine .vitrine-table tbody tr > td[data-edit-cell].is-current-cell { background:var(--table-row-selected); box-shadow:inset 0 0 0 2px var(--accent); }
+.vitrine .vitrine-table tbody th[data-trip-row-selector] { cursor:pointer; }
+.vitrine .vitrine-table tbody tr[data-vitrine-row-selected] > th[data-trip-row-selector] {
+  box-shadow:inset 0 0 0 100vmax color-mix(in srgb,var(--accent-bg) 60%,transparent);
+}
 .vitrine .vitrine-table tbody tr > td[data-edit-cell][data-vitrine-range] {
   --vitrine-range-color:var(--accent);
   --vitrine-range-fill:color-mix(in srgb,var(--accent-bg) 60%,transparent);
