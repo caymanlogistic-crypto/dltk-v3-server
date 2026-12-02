@@ -1039,6 +1039,10 @@
     });
     return refreshTask;
   }
+  async function refreshAfterViewRollback() {
+    if (refreshTask) await refreshTask.catch(() => {});
+    if (!scope?.inactive) await refreshManifest({reloadRows:true,keepViewport:true});
+  }
   let tripDateFrame=0;
   function refreshTripDates(cell) {
     if (!dateLayout) return;
@@ -1156,6 +1160,7 @@
   window.VitrineRows=Object.freeze({
     captureRestoration,
     refreshManifest,
+    refreshAfterViewRollback,
     refreshActiveColumnFilters,
     trackRowWrite,
     refreshAfterRowChange,
