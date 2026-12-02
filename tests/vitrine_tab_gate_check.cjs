@@ -73,7 +73,7 @@ function page(locks, settings = {}) {
     head: {append(script) {
       assert.equal(script.async, false);
       state.loaded.push(script.src);
-      if (!settings.pendingAssets) {
+      if (!settings.pendingAssets && script.src !== settings.pendingAsset) {
         queueMicrotask(script.src === settings.failedAsset ? script.onerror : script.onload);
       }
     }}
@@ -179,10 +179,13 @@ async function check() {
   await flush();
   assert.equal(renewed.window.VitrineTabGate.active(), false);
   assert.match(renewed.heading.textContent, /Сеанс/);
-  assert.equal(renewed.state.replacement, 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH&tabSessionChanged=1');
+  assert.equal(renewed.state.replacement, 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH&tabIssue=session-changed');
   assert.deepEqual([renewed.state.removed, renewed.state.closed, renewed.state.stopped], [1,1,1]);
   assert.equal(renewed.panel.inert, true);
   assert.equal(renewed.panel.hidden, true);
+  assert.equal(locks.held.has('dltk-vitrine:' + key), true);
+  renewed.window.emit('pagehide');
+  await flush();
   assert.equal(locks.held.has('dltk-vitrine:' + key), false);
 
   for (const legacy of [false, true]) {
@@ -202,21 +205,37 @@ async function check() {
     assert.equal(retried.shell.inert, false);
   }
 
-  const badAssets = page(locks, {failedAsset:'/assets/editor.js', initialLive:true});
+  const badAssets = page(locks, {failedAsset:'/assets/editor.js', pendingAsset:'/assets/workspace-live.js', initialLive:true});
   await flush();
   assert.match(badAssets.heading.textContent, /загрузить/);
   assert.equal(badAssets.state.stopped, 1);
   assert.equal(badAssets.shell.inert, true);
-  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
+  assert.match(badAssets.state.replacement, /tabIssue=startup-failed$/);
+  assert.equal(locks.held.has('dltk-vitrine:' + key), true);
+  const duringRetirement = page(locks, {legacy:true});
+  await flush();
+  assert.equal(duringRetirement.state.loaded.length, 0);
+  assert.match(duringRetirement.heading.textContent, /другой вкладке/);
   let editorShortcut = false;
   badAssets.window.addEventListener('keydown', () => { editorShortcut = true; });
   badAssets.window.emit('keydown', {stopImmediatePropagation() {this.stopped = true;}});
   assert.equal(editorShortcut, false);
+  badAssets.window.emit('pagehide');
+  await flush();
+  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
+  const afterRetirement = page(locks, {legacy:true});
+  await flush();
+  assert.equal(afterRetirement.shell.inert, false);
+  afterRetirement.window.emit('pagehide');
+  await flush();
 
   const failedStart = page(locks, {failedStart:true});
   await flush();
-  assert.match(failedStart.heading.textContent, /недоступна/);
+  assert.match(failedStart.heading.textContent, /загрузить/);
   assert.deepEqual(failedStart.state.loaded, []);
+  assert.equal(locks.held.has('dltk-vitrine:' + key), true);
+  failedStart.window.emit('pagehide');
+  await flush();
   assert.equal(locks.held.has('dltk-vitrine:' + key), false);
 
   for (const disabled of [page(undefined), page(locks,{insecure:true}),

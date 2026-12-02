@@ -6,8 +6,8 @@ $vitrineStylesheet = static function(): void {
   <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
-if (isset($tabSessionRetryUrl)) {
-    require __DIR__.'/vitrine-tab-session-changed.php';
+if (isset($tabRetryUrl)) {
+    require __DIR__.'/vitrine-tab-passive.php';
     return;
 }
 if (!empty($diagnosticsReportView)) {
@@ -155,7 +155,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=catalog-workspace')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=retire-startup')) ?>"></script>
   <template id="vitrine-startup-scripts">
   <?php if ($quickCatalogs): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2')) ?>"></script>

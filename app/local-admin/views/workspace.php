@@ -16,7 +16,7 @@ $colorPreset=$personalPreset['value']??workspace_read_default_color_preset()['va
 <?php if ($showUndo): ?>
 <meta name="workspace-user" content="<?= $layoutUserId ?>">
 <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($layoutUserId)) ?>">
-<script defer src="<?= $asset('vitrine-tab-gate.js?v=catalog-workspace') ?>"></script>
+<script defer src="<?= $asset('vitrine-tab-gate.js?v=retire-startup') ?>"></script>
 <template id="vitrine-startup-scripts">
 <?php endif; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=deduplicate-notices', 'vitrine-select.js',

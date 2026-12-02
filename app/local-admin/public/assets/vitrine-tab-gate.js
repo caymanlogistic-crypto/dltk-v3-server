@@ -16,7 +16,7 @@
   let release = null;
   let reloadOnReturn = false;
   let sessionCheck = null;
-  let loadingAssets = false;
+  let retirementUrl = null;
 
   function closeDiscardedDialogs() {
     // Discard the old dialogs without invoking their application close handlers.
@@ -40,7 +40,6 @@
     phase = 'blocked';
     window.WorkspaceLive?.stop();
     lockMessage('Витрина недоступна', 'Не удалось получить доступ к рабочей вкладке. Для работы нужен браузер с поддержкой блокировки вкладок.');
-    release?.();
   }
 
   function ownerValid() {
@@ -66,17 +65,27 @@
     return sessionCheck;
   }
 
-  function sessionChanged() {
-    phase = 'changed';
+  function retireDocument(issue, heading, detail) {
+    if (phase === 'left' || phase === 'retiring') return;
+    phase = 'retiring';
     window.WorkspaceLive?.stop();
-    lockMessage('Сеанс Витрины изменился', 'Нажмите «Повторить», чтобы открыть Витрину с текущим входом.');
+    lockMessage(heading, detail);
     for (const element of document.body.children) {
       if (element !== message) element.hidden = element.inert = true;
     }
-    if (!loadingAssets) release?.();
     const url = new URL(location.href);
-    url.searchParams.set('tabSessionChanged', '1');
-    location.replace(url);
+    url.searchParams.set('tabIssue', issue);
+    retirementUrl = url;
+    // Keep ownership until pagehide retires the document and its pending work together.
+    location.replace(retirementUrl);
+  }
+
+  function sessionChanged() {
+    retireDocument('session-changed', 'Сеанс Витрины изменился', 'Нажмите «Повторить», чтобы открыть Витрину с текущим входом.');
+  }
+
+  function startupFailed() {
+    retireDocument('startup-failed', 'Не удалось загрузить Витрину', 'Нажмите «Повторить», чтобы загрузить страницу снова.');
   }
 
   async function recheckSession() {
@@ -110,17 +119,8 @@
       }
     }
     workspace.hidden = false;
-    loadingAssets = true;
-    const scripts = await Promise.allSettled([...assets.content.querySelectorAll('script[data-src]')].map(loadAsset));
-    loadingAssets = false;
+    await Promise.all([...assets.content.querySelectorAll('script[data-src]')].map(loadAsset));
     if (!active()) return;
-    if (scripts.some(script => script.status === 'rejected')) {
-      phase = 'blocked';
-      window.WorkspaceLive?.stop();
-      lockMessage('Не удалось загрузить Витрину', 'Нажмите «Повторить», чтобы загрузить страницу снова.');
-      release?.();
-      return;
-    }
     phase = 'ready';
     workspace.inert = false;
     if (skip) skip.hidden = false;
@@ -156,15 +156,16 @@
     release?.();
   });
   window.addEventListener('pageshow', event => {
-    if (!event.persisted || !reloadOnReturn) return;
+    if (!event.persisted || (!reloadOnReturn && !retirementUrl)) return;
     workspace.hidden = true;
     closeDiscardedDialogs();
-    location.reload();
+    if (retirementUrl) location.replace(retirementUrl);
+    else location.reload();
   });
 
   if (!/^[0-9a-f]{64}$/.test(key) || !('inert' in workspace)) { unavailable(); return; }
   if (framed) {
-    if (ownerValid()) void start().catch(unavailable);
+    if (ownerValid()) void start().catch(startupFailed);
     else unavailable();
     return;
   }
@@ -185,7 +186,7 @@
         return;
       }
       const lifetime = new Promise(resolve => { release = resolve; });
-      void start().then(() => { if (phase === 'changed') release(); }, unavailable);
+      void start().catch(startupFailed);
       return lifetime;
     }).catch(() => { if (phase !== 'left') unavailable(); });
   } catch {

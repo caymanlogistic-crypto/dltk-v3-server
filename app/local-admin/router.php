@@ -35,12 +35,19 @@ try {
         http_response_code(204);
         return;
     }
-    if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['tabSessionChanged'] ?? null) === '1'
+    $tabIssue = $_GET['tabIssue'] ?? null;
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
         && (in_array($path, ['/vitrine', '/vitrine/'], true)
             || ($path === '/workspace' && ($_GET['section'] ?? null) === 'catalogs'))) {
+        $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
+        if ($tabMessageEmbedded) {
+            require_once __DIR__.'/src/Vitrine.php';
+            vitrine_quick_catalog_validate_directory($_GET['quickCatalog'], vitrine_directory_requested());
+            app_frame_headers(true);
+        }
         $query = $_GET;
-        unset($query['tabSessionChanged']);
-        $tabSessionRetryUrl = app_url_path($path).($query ? '?'.http_build_query($query) : '');
+        unset($query['tabIssue']);
+        $tabRetryUrl = app_url_path($path).($query ? '?'.http_build_query($query) : '');
         require __DIR__.'/views/vitrine.php';
         return;
     }
