@@ -6,6 +6,7 @@ $url=static fn(string $path): string=>$escape(app_url_path($path));
 $labels=[
     'telegram'=>['Telegram',['token'=>'Токен бота']],
     'dadata'=>['DaData',['apiKey'=>'API-ключ','secretKey'=>'Секрет для стандартизации']],
+    'mail'=>['Системная почта',['login'=>'Логин','password'=>'Пароль']],
 ];
 $moscow=new DateTimeZone('Europe/Moscow');
 ?>
@@ -23,7 +24,7 @@ $moscow=new DateTimeZone('Europe/Moscow');
   <script defer src="<?= $url('/assets/vitrine-tab-gate.js?v=session-recheck') ?>"></script>
   <template id="vitrine-startup-scripts">
     <script data-src="<?= $url('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
-    <script data-src="<?= $url('/assets/vitrine-integrations.js?v=key-entry-focus') ?>"></script>
+    <script data-src="<?= $url('/assets/vitrine-integrations.js?v=integration-directory') ?>"></script>
   </template>
 </head>
 <body class="vitrine">
@@ -40,41 +41,75 @@ $moscow=new DateTimeZone('Europe/Moscow');
     </nav>
   </header>
   <main class="content ui-detail-card" id="workspace" tabindex="-1">
-    <section class="vitrine-catalog-toolbar" aria-label="Управление интеграциями">
-      <h1>Интеграции</h1>
+    <section class="vitrine-catalog-toolbar" aria-label="Управление справочником">
+      <h1>Справочник: <strong>Интеграции</strong></h1>
     </section>
-    <div class="ws-cards">
-      <?php foreach ($labels as $provider=>[$title,$fields]):
-          $status=integrations_status($provider,$integrationSettings[$provider]);
-          $check=$status['lastCheck'];
-          $checkDate=$check ? (new DateTimeImmutable($check['checkedAt']))->setTimezone($moscow)->format('d.m.Y H:i') : '';
-      ?>
-      <form class="vitrine-message" method="post" autocomplete="off" data-integration-provider="<?= $escape($provider) ?>"
-            data-integration-version="<?= (int)$status['version'] ?>" aria-labelledby="integration-<?= $escape($provider) ?>">
-        <h2 id="integration-<?= $escape($provider) ?>"><?= $escape($title) ?></h2>
-        <label class="checkbox-item vitrine-editor-status-group">
-          <input type="checkbox" name="enabled"<?= $status['enabled'] ? ' checked' : '' ?>>
-          <span class="checkbox-mark" aria-hidden="true"></span>
-          <span>Включить <?= $escape($title) ?></span>
-        </label>
-        <?php foreach ($fields as $key=>$label): ?>
-        <label class="vitrine-editor-field-group">
-          <span class="field-label"><?= $escape($label) ?></span>
-          <input class="field-input vitrine-editor-field" name="<?= $escape($key) ?>" type="password"
-                 autocomplete="new-password" spellcheck="false" maxlength="256" data-integration-key
-                 placeholder="<?= $status['saved'][$key] ? 'Сохранён' : 'Не задан' ?>">
-        </label>
-        <?php endforeach; ?>
-        <p>Пустые поля сохраняют действующие ключи.</p>
-        <?php if ($provider==='dadata'): ?><p>Проверка по публичному ИНН использует API-ключ.</p><?php endif; ?>
-        <p data-integration-status role="status"><?= $check ? $escape($check['message'].' '.$checkDate.' МСК') : 'Проверка ещё не проводилась.' ?></p>
-        <div class="vitrine-editor-actions">
-          <button type="submit" class="btn btn-primary" data-integration-save disabled>Сохранить</button>
-          <button type="button" class="btn btn-secondary" data-integration-check<?= $status['saved'][array_key_first($fields)] ? '' : ' disabled' ?>>Проверить</button>
-          <button type="reset" class="btn btn-secondary" data-integration-cancel disabled>Отмена</button>
+    <?php foreach ($labels as $provider=>[$title,$fields]): ?>
+    <form id="integration-<?= $escape($provider) ?>" method="post" autocomplete="off" hidden></form>
+    <?php endforeach; ?>
+    <div class="vitrine-grid-region">
+      <section class="table-card vitrine-table-card" aria-label="Справочник «Интеграции»">
+        <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Таблица интеграций">
+          <table class="table vitrine-table">
+            <caption class="vitrine-sr-only">Справочник «Интеграции». Пустые поля сохраняют действующие учётные данные.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Интеграция</th>
+                <th scope="col">Токен / API-ключ / Логин</th>
+                <th scope="col">Секрет / Пароль</th>
+                <th scope="col">Результат проверки</th>
+                <th scope="col">Подключение</th>
+                <th scope="col">Изменения</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($labels as $provider=>[$title,$fields]):
+                  $status=$integrationSettings[$provider];
+                  $check=$status['lastCheck'];
+                  $checkText=$check ? $check['message'].' '
+                      .(new DateTimeImmutable($check['checkedAt']))->setTimezone($moscow)->format('d.m.Y H:i').' МСК'
+                      : 'Проверка ещё не проводилась.';
+                  $formId='integration-'.$provider;
+              ?>
+              <tr data-integration-provider="<?= $escape($provider) ?>" data-integration-title="<?= $escape($title) ?>"
+                  data-integration-version="<?= (int)$status['version'] ?>">
+                <td>
+                  <?= $escape($title) ?>
+                  <button type="button" class="vitrine-cell-icon" data-integration-toggle
+                          data-employee-access-indicator="<?= $status['enabled'] ? 'active' : 'paused' ?>"
+                          aria-label="<?= $escape(($status['enabled'] ? 'Отключить ' : 'Включить ').$title) ?>"
+                          aria-pressed="<?= $status['enabled'] ? 'true' : 'false' ?>">
+                    <?php require __DIR__.'/vitrine-play-pause.php'; ?>
+                  </button>
+                </td>
+                <?php foreach ($fields as $key=>$label):
+                    $passwordEyeField=$formId.'-'.$key;
+                    $passwordEyeLabel='Показать значение: '.$label;
+                    $passwordEyeInline=true;
+                ?>
+                <td>
+                  <div class="auth-password">
+                    <input class="field-input" type="password" id="<?= $escape($passwordEyeField) ?>" form="<?= $escape($formId) ?>"
+                           autocomplete="new-password" spellcheck="false" maxlength="256" data-integration-key="<?= $escape($key) ?>"
+                           aria-label="<?= $escape($title.': '.$label) ?>" data-integration-key-label="<?= $escape($label) ?>"
+                           placeholder="<?= $status['saved'][$key] ? 'Сохранён' : 'Не задан' ?>">
+                    <?php require __DIR__.'/password-eye.php'; unset($passwordEyeInline,$passwordEyeLabel); ?>
+                  </div>
+                </td>
+                <?php endforeach; ?>
+                <?php if (count($fields)<2): ?><td>—</td><?php endif; ?>
+                <td><span data-integration-status role="status" title="<?= $escape($checkText) ?>"><?= $escape($checkText) ?></span></td>
+                <td><button type="button" class="btn btn-secondary" data-integration-check<?= $status['canCheck'] ? '' : ' disabled' ?>>Проверить</button></td>
+                <td>
+                  <button type="submit" form="<?= $escape($formId) ?>" class="btn btn-primary" data-integration-save disabled>Сохранить</button>
+                  <button type="reset" form="<?= $escape($formId) ?>" class="btn btn-secondary" data-integration-cancel disabled>Отмена</button>
+                </td>
+              </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
         </div>
-      </form>
-      <?php endforeach; ?>
+      </section>
     </div>
   </main>
 </div>
