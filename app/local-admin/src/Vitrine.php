@@ -196,18 +196,32 @@ function vitrine_copied_value_matches(array $row,array $source,string $column,st
         && is_string($source['baseHash']??null) && hash_equals($row['baseHash'],$source['baseHash']);
 }
 
-function vitrine_historical_transport_amount(array $table,string $column,string $value,mixed $source,array $rows): ?string {
-    if ($table['slug']!=='vyvoz' || !in_array($column,['X','Y'],true) || !is_array($source) || !is_int($source['row']??null)
+function vitrine_verified_trip_copy(array $table,string $column,string $value,mixed $source,array $rows): ?array {
+    if ($table['slug']!=='vyvoz' || !is_array($source) || !is_int($source['row']??null)
         || $source['row']<1 || !workspace_can('field',$column,'view',$table['id'])) return null;
-    $amount=workspace_trip_amount_minor($value);
-    [$min,$max]=vitrine_compact_integer_bounds('money');
-    if ($amount===null || $amount%100===0 || $amount<$min*100 || $amount>$max*100) return null;
     foreach ($rows as $row) {
         if ($row['rowIndex']===$source['row'] && empty($row['archived']) && vitrine_copied_value_matches($row,$source,$column,$value)) {
-            return workspace_trip_amount_label($amount);
+            return $row;
         }
     }
     return null;
+}
+
+function vitrine_historical_transport_amount(array $table,string $column,string $value,mixed $source,array $rows): ?string {
+    if (!in_array($column,['X','Y'],true)) return null;
+    $amount=workspace_trip_amount_minor($value);
+    [$min,$max]=vitrine_compact_integer_bounds('money');
+    if ($amount===null || $amount%100===0 || $amount<$min*100 || $amount>$max*100) return null;
+    return vitrine_verified_trip_copy($table,$column,$value,$source,$rows)===null ? null : workspace_trip_amount_label($amount);
+}
+
+function vitrine_historical_slot_copy(array $table,string $value,mixed $source,array $rows): bool {
+    if (!vitrine_legacy_slot_interval($value)) return false;
+    $row=vitrine_verified_trip_copy($table,'C',$value,$source,$rows);
+    if (($row['kinds']['C']??null)!=='slot') return false;
+    return (bool)wquery('SELECT 1 FROM records r WHERE r.table_id=? AND r.id=? AND r.archived=0 AND '.
+        workspace_archive_row_visible().' AND '.workspace_active_row_visible(),
+        [$table['id'],$row['recordId'],'$.'.$table['carrier_column'],$table['carrier_column']])->fetchColumn();
 }
 
 /** Returns server-verified data that travels with a copied cell. */
@@ -260,6 +274,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         $value=WorkspaceTripFormula::evaluate($value);
         vitrine_require_compact_integer_range($value,$kind);
     }
+    if ($kind==='slot' && $column==='C' && $sourceRow!==null &&
+        vitrine_historical_slot_copy($data['table'],$value,$source,[$sourceRow])) return [];
     $normalized = $compact ? vitrine_compact_input($value,$kind) : null;
     if ($compact && $kind==='money' && $normalized===null && $sourceRow!==null
         && vitrine_historical_transport_amount($data['table'],$column,$body['value'],$source,[$sourceRow])!==null) return [];
@@ -371,8 +387,11 @@ function vitrine_save_cell(): never {
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (($body['action']??null)==='deleteRows') json_response(workspace_delete_trip_rows($body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
-    if (isset($body['paste']['source']) && in_array($body['column']??null,['X','Y'],true) && is_string($body['value']??null)
-        && vitrine_compact_input($body['value'],'money')===null) {
+    if (isset($body['paste']['source']) && is_string($body['value']??null) && match ($body['column']??null) {
+        'C'=>vitrine_legacy_slot_interval($body['value']),
+        'X','Y'=>vitrine_compact_input($body['value'],'money')===null,
+        default=>false,
+    }) {
         // Validate the source under the same writer lock as the destination save, as for a range paste.
         json_response(workspace_transaction(static fn(): array=>vitrine_table_cell($body)));
     }
@@ -466,16 +485,20 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     if (!$clear && $compactKind==='date' && $data['table']['slug']==='vyvoz' && $body['column']==='F') {
         vitrine_require_trip_date_limit($body['reset'] ? $original : $body['value']);
     }
+    $pasteData = null;
     if (!$clear && ($current['kinds'][$body['column']] ?? '') === 'slot') {
         $normalized = vitrine_slot_input($body['reset'] ? $original : $body['value']);
-        if ($normalized === null) {
+        if ($normalized === null && !$body['reset'] && $body['column']==='C' && $data['table']['slug']==='vyvoz' &&
+            isset($body['paste']['source']) && vitrine_legacy_slot_interval($body['value'])) {
+            $pasteData=vitrine_validate_paste($body,$data,$current,$pasteSourceRows);
+        } elseif ($normalized === null) {
             throw new ApiError('invalid_slot','Введите 10 цифр: часы начала и окончания от 00 до 23 и действительную дату ДДММГГ.');
+        } else {
+            vitrine_require_slot_date_limit($normalized);
+            $body['value'] = $normalized;
         }
-        vitrine_require_slot_date_limit($normalized);
-        $body['value'] = $normalized;
     }
-    $pasteData = [];
-    if (!$body['reset']) {
+    if (!$body['reset'] && $pasteData===null) {
         if (isset($body['paste'])) $pasteData = vitrine_validate_paste(array_replace($body,['value'=>$formula===null ? $submittedValue : $body['value']]),$data,$current,$pasteSourceRows);
         else vitrine_validate_single_line($body['value'],$current,$body['column']);
     }
@@ -495,7 +518,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
         $orderEdit=['orderStatus'=>$code];
     }
-    $comparison = $pasteData + ($rangeEdit ? ['rangeEdit'=>true] : []);
+    $comparison = ($pasteData??[]) + ($rangeEdit ? ['rangeEdit'=>true] : []);
     if ($dayDraft) $comparison['draftAnchor']=$body['draftAnchor']??null;
     if ($formulaField) $comparison['tripFormula']=$formula;
     if (array_key_exists('tripChargeOption',$body)) {
