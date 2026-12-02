@@ -249,7 +249,7 @@ if ($tripViewFragment) ob_start();
   <script defer src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=5')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=3')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=4')) ?>"></script>
   <?php endif; ?>
 </head>
 <?php if ($tripViewFragment): $tripViewHead=ob_get_clean(); ob_start(); else: ?>

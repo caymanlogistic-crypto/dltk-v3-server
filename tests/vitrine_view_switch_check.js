@@ -65,10 +65,12 @@ function fixture(initial = address('')) {
     };
   }
   function page(view) {
+    const scroll={scrollLeft:0,scrollTop:0};
     return {
-      view, replaceWith:other => {activeMain=other;},
-      contains:() => false,
-      querySelector:selector => pathName(selector) ? link(view,true) : selector==='.vitrine-table' ? {} : null,
+      view, replaceWith:other => {activeMain=other;scroll.scrollLeft=0;scroll.scrollTop=0;},
+      contains:element => Boolean(element && view===''),
+      querySelector:selector => pathName(selector) ? link(view,true)
+        : selector==='.vitrine-table-scroll' ? scroll : selector==='.vitrine-table' ? {} : null,
     };
   }
   activeMain=page(new URL(initial).searchParams.get('tripView')?.replace(/^main$/,'') ?? '');
@@ -146,6 +148,7 @@ function fixture(initial = address('')) {
     location,history,calls,notices,focus,focused:() => focused,
     entries:() => entries.map(({url}) => new URL(url).searchParams.get('tripView')),
     pendingWindows,pendingFragments,requests,documentLoads,bindings,refreshes,tick,clipboardRead,pasted,
+    focusOriginal() {document.activeElement={focus:()=>focus.push('original cell')};},
     paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
     peerRows(rows) {serverRows=rows;window.WorkspaceLive.cursor++;},
     get busy() {return window.VitrineViewLifecycle.busy;},
@@ -254,6 +257,10 @@ async function rollbackRefreshAfterCancelledRequest() {
     const ui=fixture();
     const window=deferred();
     ui.pendingWindows.set(expense,window);
+    const scroll=ui.original.querySelector('.vitrine-table-scroll');
+    scroll.scrollLeft=213;
+    scroll.scrollTop=1855;
+    ui.focusOriginal();
     const scope=ui.bindings.get('');
     let rendered=0,saved=0;
     scope.frame(() => rendered++);
@@ -270,7 +277,8 @@ async function rollbackRefreshAfterCancelledRequest() {
     assert.equal(ui.main(),ui.original);
     assert.equal(ui.location.href,address(''));
     assert.deepEqual(ui.entries(),['main']);
-    assert.deepEqual(ui.focus,[]);
+    assert.deepEqual(ui.focus,['original cell']);
+    assert.deepEqual([scroll.scrollLeft,scroll.scrollTop],[213,1855]);
     ui.tick();
     ui.tick();
     assert.equal(rendered,1);

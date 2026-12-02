@@ -35,8 +35,12 @@
   }
 
   function capturePage() {
+    const main = document.getElementById('workspace');
+    const scroll = main.querySelector('.vitrine-table-scroll');
+    const focused = document.activeElement;
     return {
-      main: document.getElementById('workspace'),
+      main, scroll, x:scroll?.scrollLeft, y:scroll?.scrollTop,
+      focus:main.contains(focused) ? focused : null,
       preset: document.documentElement.dataset.colorPreset,
       meta: [...document.head.querySelectorAll(metadata)],
     };
@@ -58,6 +62,15 @@
     for (const meta of document.head.querySelectorAll(metadata)) meta.remove();
     document.head.append(...page.meta);
     if (page.preset) window.VitrineTheme?.apply(page.preset);
+  }
+
+  function restorePage(page) {
+    replacePage(page);
+    if (page.scroll) {
+      page.scroll.scrollLeft = page.x;
+      page.scroll.scrollTop = page.y;
+    }
+    page.focus?.focus({preventScroll:true});
   }
 
   function restoreHistory(job) {
@@ -110,7 +123,7 @@
       if (guards()) throw Error('Завершите редактирование перед сменой вида.');
       let stage;
       try {
-        stage = lifecycle.stage(job.target, () => replacePage(page), () => replacePage(previous));
+        stage = lifecycle.stage(job.target, () => replacePage(page), () => restorePage(previous));
         const rows = window.VitrineRows;
         await untilCurrent(job,rows.ready());
         if ((window.WorkspaceLive?.cursor ?? 0) > page.cursor) {
