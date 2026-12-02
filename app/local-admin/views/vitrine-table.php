@@ -11,7 +11,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
         <div>
           <div class="filter-chips cs-options" data-column-filter-conditions role="group" aria-label="Условия фильтра" hidden></div>
           <div data-column-filter-select></div>
-          <p class="vitrine-editor-help" role="status" data-column-filter-loading hidden>Загрузка значений…</p>
+          <div class="vitrine-select-empty" role="status" data-column-filter-loading hidden>Загрузка значений…</div>
           <div class="vitrine-editor-actions">
             <button type="submit" class="btn btn-primary">Сохранить</button>
             <button type="button" class="btn btn-secondary" data-column-filter-cancel>Отмена</button>
@@ -23,7 +23,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
     <?php endif; ?>
     <div class="vitrine-grid-region" data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
     <?php if ($filterColumns): ?>
-      <div class="filter-chips vitrine-active-column-filters" data-column-filter-bar role="group" aria-label="Активные фильтры столбцов" tabindex="0" hidden></div>
+      <div class="vitrine-active-column-filters" data-column-filter-layer role="group" aria-label="Активные фильтры столбцов" hidden></div>
     <?php endif; ?>
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
       <div class="table-scroll vitrine-table-scroll"<?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?><?= !empty($canReorderTripRows) && workspace_can('field','F','edit',$currentTable['id']) ? " data-trip-row-change-day" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
