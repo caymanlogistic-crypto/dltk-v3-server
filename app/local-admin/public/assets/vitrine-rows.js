@@ -7,10 +7,11 @@
   const setInterval = scope?.repeat ?? window.setInterval.bind(window);
   const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   let preparingView=Boolean(scope?.url), viewError, prepared, failed;
-  const initialView = preparingView ? new Promise((resolve,reject) => {
+  const initialView = preparingView || window.VitrinePageNavigation?.awaiting() ? new Promise((resolve,reject) => {
     prepared=resolve;
     failed=reject;
   }) : Promise.resolve();
+  initialView.catch(() => {});
   const table=document.querySelector('.vitrine-table'),body=document.getElementById('vitrine-rows'),scroll=document.querySelector('.vitrine-table-scroll');
   if(!table||!body||!scroll)return;
   const usable=()=>!scope?.inactive && (!window.VitrineTabGate || window.VitrineTabGate.active());
@@ -30,19 +31,6 @@
   function savePosition(key,value) {
     if (!key) return;
     try { localStorage.setItem(key,JSON.stringify(value)); } catch {}
-  }
-  const lastView=readPosition(lastViewKey);
-  const defaultOpening=activeTrips && [...pageParams.keys()].every(key=>['table','from','viewport'].includes(key));
-  if (!preparingView && defaultOpening && typeof lastView==='string' && lastView!==tripView) {
-    const link=[...document.querySelectorAll('[data-trip-view-link]')].find(item=>item.dataset.tripViewLink===lastView);
-    if (link) {
-      const target=new URL(link.href,location.href);
-      if (target.origin===location.origin && target.pathname===location.pathname) {
-        for (const key of ['from','viewport']) if (pageParams.has(key)) target.searchParams.set(key,pageParams.get(key));
-        location.replace(target.href);
-        return;
-      }
-    }
   }
   function rememberView() { if (!preparingView) savePosition(lastViewKey,tripView); }
   rememberView();
@@ -142,6 +130,7 @@
       failed(error);
       return;
     }
+    failed?.(error);
     window.PlanexNotifications.show({tone:'danger',message:error.message||'Не удалось загрузить строки. Повторите прокрутку.'});
   }
   function prune(){

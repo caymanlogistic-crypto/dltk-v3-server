@@ -110,6 +110,9 @@ $classify = static function(array $trace): string {
   <title>Производительность — ЛК ДЛТК</title>
   <script src="<?= $url('/assets/vitrine-theme.js') ?>"></script>
   <?php $vitrineStylesheet(); ?>
+  <meta name="vitrine-navigation-account" content="<?= (int)workspace_current_user()['id'] ?>"
+        data-viewport-cookie="<?= $esc(workspace_trip_viewport_cookie()) ?>">
+  <script src="<?= $url('/assets/vitrine-page-navigation.js?v=1') ?>"></script>
   <script defer src="<?= $url('/assets/vitrine-diagnostics-live.js') ?>"></script>
 </head>
 <body class="vitrine">

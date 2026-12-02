@@ -17,6 +17,7 @@ require_once __DIR__.'/WorkspaceFlightStatusGrid.php';
 require_once __DIR__.'/WorkspaceGridPreferences.php';
 require_once __DIR__.'/WorkspaceColumnFilters.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
+require_once __DIR__.'/WorkspaceTripInitialWindow.php';
 require_once __DIR__.'/WorkspaceUndo.php';
 
 function workspace_database_dsn(array $config): string {
@@ -85,7 +86,16 @@ function workspace_auth_route(string $path): void {
             if(!$u||!$u['active']||$u['access_paused']||!workspace_password_verify($password,$u['password_hash']))throw new ApiError('invalid_login','Неверный логин или пароль.',401);
             wquery('DELETE FROM login_attempts WHERE login_key=?',[$attemptKey]);
             session_start();session_regenerate_id(true);$_SESSION['user_id']=(int)$u['id'];$_SESSION['auth_version']=(int)$u['auth_version'];$_SESSION['csrf']=bin2hex(random_bytes(32));session_write_close();
-            json_response(['redirect'=>app_url_path('/vitrine?table=vyvoz')]);
+            $landing='/workspace?section=history';
+            $tables=wquery("SELECT id,slug FROM table_definitions WHERE is_demo=FALSE ORDER BY (slug='vyvoz') DESC,id");
+            foreach ($tables as $table) {
+                $id=(int)$table['id'];
+                if (!workspace_can('table',(string)$id,'view',$id)) continue;
+                $landing='/vitrine?table='.rawurlencode($table['slug']);
+                break;
+            }
+            json_response(['redirect'=>app_url_path($landing),'account'=>(int)$u['id'],
+                'viewportCookie'=>workspace_trip_viewport_cookie()]);
         }
         if($_SERVER['REQUEST_METHOD']!=='GET')throw new ApiError('method','Метод не поддерживается.',405);
         header('Content-Type:text/html;charset=utf-8');require __DIR__.'/../views/login.php';exit;

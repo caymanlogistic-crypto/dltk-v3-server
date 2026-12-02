@@ -7,18 +7,51 @@ const assets = name => fs.readFileSync(path.join(__dirname, '../app/local-admin/
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const key = 'a'.repeat(64);
 
-function lockManager() {
+function lockManager(beforeRelease = () => {}) {
   const held = new Set();
+  const pending = new Map();
   return {
     held,
     async request(name, options, callback) {
-      assert.equal(options.ifAvailable, true);
       assert.equal(options.mode, 'exclusive');
-      if (held.has(name)) return callback(null);
+      if (options.signal?.aborted) throw options.signal.reason;
+      if (held.has(name)) {
+        if (options.ifAvailable) return callback(null);
+        assert.ok(options.signal);
+        await new Promise((resolve, reject) => {
+          const waiting = pending.get(name) || [];
+          pending.set(name, waiting);
+          const ready = () => {
+            options.signal.removeEventListener('abort',cancel);
+            resolve();
+          };
+          const cancel = () => {
+            waiting.splice(waiting.indexOf(ready),1);
+            reject(options.signal.reason);
+          };
+          waiting.push(ready);
+          options.signal.addEventListener('abort',cancel,{once:true});
+        });
+        return this.request(name, options, callback);
+      }
       held.add(name);
       try { return await callback({name}); }
-      finally { held.delete(name); }
+      finally {
+        await beforeRelease(name);
+        held.delete(name);
+        pending.get(name)?.shift()?.();
+      }
     }
+  };
+}
+
+function tabStorage(copy) {
+  const items = new Map(copy);
+  return {
+    setItem:(name,value) => items.set(name,value),
+    getItem:name => items.get(name) ?? null,
+    removeItem:name => items.delete(name),
+    clone:() => tabStorage(items),
   };
 }
 
@@ -40,20 +73,22 @@ function events(target = {}) {
 
 function page(locks, settings = {}) {
   const shell = {hidden:true, inert:true, hasAttribute: () => Boolean(settings.embedded)};
-  const heading = {};
+  const heading = {textContent:'Подключение к Витрине'};
   const retry = events();
   const skip = {hidden:true};
   const description = {};
-  const message = {hidden:true, querySelector: name => name.includes('retry') ? retry : description};
+  const message = {hidden:false, querySelector: name => name.includes('retry') ? retry : description};
   const startup = {content:{querySelectorAll:() => [
     {dataset:{src:'/assets/editor.js'}}, {dataset:{src:'/assets/workspace-live.js'}}
   ]}};
   const state = {loaded:[], marks:[], requests:0, reloads:0, status:204, stopped:0, removed:0, closed:0};
+  const chrome = new Set();
   const panel = {hidden:false, inert:false};
   const dialog = {remove: () => { state.removed++; }};
   const popover = {matches: () => true, hidePopover: () => { state.closed++; }};
   const document = events({
     body:{children:[shell, message, panel]},
+    documentElement:{setAttribute:name => chrome.add(name),removeAttribute:name => chrome.delete(name)},
     querySelectorAll: selector => settings.externalUI ? (selector==='dialog[open]' ? [dialog] : [popover]) : [],
     querySelector(selector) {
       const meta = {
@@ -79,14 +114,22 @@ function page(locks, settings = {}) {
     }}
   });
   let sessionListener;
+  const timers = new Map();
   const window = events({isSecureContext:!settings.insecure,
-    frameElement:settings.frame ? {closest:() => settings.realFrame ? {} : null} : null});
+    frameElement:settings.frame ? {closest:() => settings.realFrame ? {} : null} : null,
+    sessionStorage:settings.storage ?? tabStorage(),
+    navigation:{activation:settings.activation ?? null},
+    setTimeout(callback) { const id = Symbol(); timers.set(id,callback); return id; },
+    clearTimeout(id) { timers.delete(id); }});
   window.parent = settings.frame || window;
+  if (settings.pageTransition) window.VitrinePageNavigation = {
+    awaiting:() => true, reveal:() => {}, waitFor:() => {}, ready:() => {},
+  };
   if (settings.initialLive) window.WorkspaceLive = {stop:() => state.stopped++};
   const context = {
-    window, document, navigator:{locks}, URL,
+    window, document, navigator:{locks}, URL, AbortController,
     location:{href:settings.legacy ? 'https://example.test/dltk-v3/workspace?section=catalogs'
-      : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH',
+      : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH' + (settings.login ? '&from=login' : ''),
     reload:() => state.reloads++, replace:url => { state.replacement = url.toString(); }},
     performance:{mark(name) {
       if (settings.failedStart) throw new Error('startup failed');
@@ -104,8 +147,133 @@ function page(locks, settings = {}) {
     }
   };
   vm.runInNewContext(assets('vitrine-tab-gate.js'), context);
-  return {state, window, shell, heading, retry, message, skip, panel,
+  return {state, window, shell, heading, retry, message, skip, panel, chrome,
+    expireWait:() => { for (const callback of timers.values()) callback(); },
     receiveSessionChange:() => sessionListener()};
+}
+
+async function checkPassiveChrome() {
+  const manager = lockManager();
+  let accept;
+  const waiting = new Promise(resolve => { accept = resolve; });
+  const owner = page(manager,{pageTransition:true,pendingSession:waiting});
+  await flush();
+  assert.equal(owner.chrome.has('data-vitrine-tab-checking'),true);
+  assert.deepEqual([owner.shell.hidden,owner.shell.inert,owner.state.loaded.length],[true,true,0]);
+  const duplicate = page(manager,{pageTransition:true});
+  await flush();
+  assert.equal(duplicate.chrome.has('data-vitrine-tab-checking'),false);
+  assert.equal(duplicate.message.hidden,false);
+  assert.deepEqual([duplicate.shell.hidden,duplicate.shell.inert,duplicate.state.requests],[true,true,0]);
+  accept({status:204});
+  await flush();
+  assert.equal(owner.chrome.has('data-vitrine-tab-checking'),false);
+  assert.deepEqual([owner.shell.hidden,owner.shell.inert],[false,false]);
+  owner.window.emit('pagehide');
+  await flush();
+
+  const stale = page(manager,{pageTransition:true,pendingSession:Promise.resolve({status:403})});
+  await flush();
+  assert.equal(stale.chrome.has('data-vitrine-tab-checking'),false);
+  assert.deepEqual([stale.shell.hidden,stale.shell.inert,stale.state.loaded.length],[true,true,0]);
+  assert.match(stale.state.replacement,/tabIssue=session-changed$/);
+  stale.window.emit('pagehide');
+}
+
+async function checkHandoff() {
+  const activation = (from,to) => ({from:from ? {id:from} : null,entry:{id:to}});
+  for (const [legacy, reload] of [[false,false],[true,false],[true,true]]) {
+    let release;
+    const delay = new Promise(resolve => { release = resolve; });
+    const manager = lockManager(() => delay);
+    const storage = tabStorage();
+    const source = page(manager,{legacy,storage});
+    await flush();
+    const swap = activation('origin',reload ? 'origin' : 'destination');
+    source.window.emit('pageswap',{activation:swap});
+    for (const foreignActivation of [activation(null,swap.entry.id),activation('origin','foreign')]) {
+      const foreign = page(manager,{legacy:!legacy,login:true,storage:storage.clone(),activation:foreignActivation});
+      await flush();
+      assert.match(foreign.heading.textContent,/другой вкладке/);
+      assert.equal(foreign.state.requests,0);
+    }
+    const target = page(manager,{legacy:reload ? legacy : !legacy,storage,activation:swap});
+    await flush();
+    assert.equal(target.message.hidden,true);
+    assert.equal(target.shell.hidden,true);
+    assert.equal(target.state.requests,0);
+    const duplicate = page(manager,{legacy:!legacy});
+    await flush();
+    assert.match(duplicate.heading.textContent,/другой вкладке/);
+    assert.equal(duplicate.state.requests,0);
+    source.window.emit('pagehide');
+    await flush(); // The old document's promise resolved; the manager has not released its lock.
+    assert.equal(target.message.hidden,true);
+    assert.equal(target.state.requests,0);
+    release();
+    await flush();
+    assert.equal(target.shell.inert,false);
+    assert.equal(target.state.requests,1);
+    assert.equal(target.message.hidden,true);
+    duplicate.window.emit('pagehide');
+    assert.equal(duplicate.message.hidden,true);
+    duplicate.window.emit('pageshow',{persisted:true});
+    assert.equal(duplicate.state.reloads,1);
+    assert.equal(duplicate.state.requests,0);
+    target.window.emit('pagehide');
+    await flush();
+    const retried = page(manager,{legacy:!legacy});
+    await flush();
+    assert.equal(retried.shell.inert,false);
+  }
+
+  const occupied = lockManager();
+  const owner = page(occupied);
+  await flush();
+  const signingIn = page(occupied,{login:true});
+  await flush();
+  assert.match(signingIn.heading.textContent,/другой вкладке/);
+  assert.equal(signingIn.state.requests,0);
+  const storage = owner.window.sessionStorage;
+  const swap = activation('origin','destination');
+  owner.window.emit('pageswap',{activation:swap});
+  const timedOut = page(occupied,{storage:storage.clone(),activation:swap});
+  assert.equal(timedOut.message.hidden,true);
+  timedOut.expireWait();
+  await flush();
+  assert.match(timedOut.heading.textContent,/другой вкладке/);
+  assert.equal(timedOut.state.requests,0);
+  const abandoned = page(occupied,{storage,activation:swap});
+  abandoned.window.emit('pagehide');
+  owner.window.emit('pagehide');
+  await flush();
+  assert.equal(abandoned.state.requests,0);
+  const firstLogin = page(occupied,{login:true});
+  await flush();
+  assert.equal(firstLogin.shell.inert,false);
+  firstLogin.window.emit('pagehide');
+  await flush();
+
+  const historyLocks = lockManager();
+  const historyStorage = tabStorage();
+  const old = page(historyLocks,{storage:historyStorage});
+  old.window.emit('pagehide');
+  await flush();
+  const outgoing = page(historyLocks,{legacy:true,storage:historyStorage});
+  await flush();
+  const back = activation('legacy','modern');
+  outgoing.window.emit('pageswap',{activation:back});
+  old.window.navigation.activation = back;
+  old.window.emit('pageshow',{persisted:true});
+  const reload = activation('modern','modern');
+  old.window.emit('pageswap',{activation:reload});
+  const reloaded = page(historyLocks,{storage:historyStorage,activation:reload});
+  assert.equal(old.state.reloads,1);
+  assert.equal(reloaded.message.hidden,true);
+  assert.equal(reloaded.state.requests,0);
+  outgoing.window.emit('pagehide');
+  await flush();
+  assert.equal(reloaded.shell.inert,false);
 }
 
 function live(settings = {}) {
@@ -221,6 +389,8 @@ async function checkPendingGrid(retire, pause = false) {
 }
 
 async function check() {
+  await checkHandoff();
+  await checkPassiveChrome();
   const locks = lockManager();
   const primary = page(locks);
   const duplicate = page(locks);

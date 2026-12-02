@@ -11,14 +11,20 @@
   const key = document.querySelector('meta[name="vitrine-tab-key"]').content;
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const channelName = 'dltk-vitrine-session:' + base;
+  const handoffKey = 'dltk-vitrine-handoff:' + base;
+  const handoffTimeout = 1500;
   const framed = window.parent !== window;
+  const chrome = !framed && window.VitrinePageNavigation?.awaiting() ? document.documentElement : null;
   message.hidden = true;
+  chrome?.setAttribute('data-vitrine-tab-checking','');
   let phase = 'waiting';
   let release = null;
   let reloadOnReturn = false;
   let sessionCheck = null;
   let sessionGeneration = 0;
   let retirementUrl = null;
+  let resumingHandoff = false;
+  let acquiring = null;
 
   function closeDiscardedDialogs() {
     // Discard the old dialogs without invoking their application close handlers.
@@ -29,12 +35,14 @@
   }
 
   function lockMessage(heading, detail) {
+    chrome?.removeAttribute('data-vitrine-tab-checking');
     workspace.hidden = workspace.inert = true;
     if (skip) skip.hidden = true;
     closeDiscardedDialogs();
     title.textContent = heading;
     description.textContent = detail;
     message.hidden = false;
+    window.VitrinePageNavigation?.reveal();
   }
 
   function unavailable() {
@@ -56,6 +64,30 @@
 
   function active() {
     return (phase === 'starting' || phase === 'ready') && (!framed || ownerValid());
+  }
+
+  function rememberHandoff({activation}) {
+    if (framed || (!resumingHandoff && (!release || !active()))) return;
+    const from = activation?.from?.id;
+    const to = activation?.entry?.id;
+    if (!from || !to) return;
+    try {
+      window.sessionStorage.setItem(handoffKey, JSON.stringify([key, from, to, Date.now()]));
+    } catch { /* The lock still governs access when session storage is disabled. */ }
+  }
+
+  function comesFromHandoff() {
+    try {
+      const saved = window.sessionStorage.getItem(handoffKey);
+      if (!saved) return false;
+      window.sessionStorage.removeItem(handoffKey);
+      const [account, from, to, time] = JSON.parse(saved);
+      const activation = window.navigation?.activation;
+      const age = Date.now() - time;
+      // The browser reports both entries only for a navigation inside this context.
+      return account === key && Boolean(from && to) && from === activation?.from?.id
+        && to === activation?.entry?.id && age >= 0 && age < handoffTimeout;
+    } catch { return false; }
   }
 
   function checkSession() {
@@ -124,12 +156,15 @@
       }
     }
     workspace.hidden = false;
+    chrome?.removeAttribute('data-vitrine-tab-checking');
     await Promise.all([...assets.content.querySelectorAll('script[data-src]')].map(loadAsset));
     if (!active()) return;
     phase = 'ready';
     workspace.inert = false;
     if (skip) skip.hidden = false;
     performance.mark('vitrine-tab-ready');
+    window.VitrinePageNavigation?.waitFor(window.VitrineRows?.ready());
+    window.VitrinePageNavigation?.ready();
   }
 
   function announceSessionChange() {
@@ -152,9 +187,13 @@
       if (phase !== 'ready') event.stopImmediatePropagation();
     }, true);
   }
+  window.addEventListener('pageswap', rememberHandoff);
   window.addEventListener('pagehide', () => {
-    reloadOnReturn = active() || phase === 'waiting';
+    chrome?.removeAttribute('data-vitrine-tab-checking');
+    reloadOnReturn = active() || phase === 'waiting' || phase === 'blocked';
+    if (phase === 'blocked') message.hidden = true;
     phase = 'left';
+    acquiring?.abort();
     workspace.inert = true;
     if (skip) skip.hidden = true;
     window.WorkspaceLive?.stop();
@@ -165,7 +204,10 @@
     workspace.hidden = true;
     closeDiscardedDialogs();
     if (retirementUrl) location.replace(retirementUrl);
-    else location.reload();
+    else {
+      resumingHandoff = comesFromHandoff();
+      location.reload();
+    }
   });
 
   if (!/^[0-9a-f]{64}$/.test(key) || !('inert' in workspace)) { unavailable(); return; }
@@ -184,9 +226,11 @@
     });
     window.addEventListener('pagehide', () => channel.close(), {once: true});
   } catch { /* The next focus still verifies the active session. */ }
-  try {
-    if (!window.isSecureContext || typeof navigator.locks?.request !== 'function') { unavailable(); return; }
-    navigator.locks.request('dltk-vitrine:' + key, {mode: 'exclusive', ifAvailable: true}, held => {
+
+  async function acquire() {
+    if (!window.isSecureContext || typeof navigator.locks?.request !== 'function') return unavailable();
+    const name = 'dltk-vitrine:' + key;
+    const lockGranted = held => {
       if (phase !== 'waiting') return;
       if (!held) {
         phase = 'blocked';
@@ -196,8 +240,26 @@
       const lifetime = new Promise(resolve => { release = resolve; });
       void start().catch(startupFailed);
       return lifetime;
-    }).catch(() => { if (phase !== 'left') unavailable(); });
-  } catch {
-    unavailable();
+    };
+    if (comesFromHandoff()) {
+      const controller = new AbortController();
+      acquiring = controller;
+      const timeout = window.setTimeout(() => controller.abort(), handoffTimeout);
+      try {
+        return await navigator.locks.request(name, {mode:'exclusive', signal:controller.signal}, held => {
+          window.clearTimeout(timeout);
+          acquiring = null;
+          return lockGranted(held);
+        });
+      } catch (error) {
+        if (error.name !== 'AbortError' || !controller.signal.aborted) throw error;
+      } finally {
+        window.clearTimeout(timeout);
+        acquiring = null;
+      }
+    }
+    if (phase === 'waiting') await navigator.locks.request(name, {mode:'exclusive', ifAvailable:true}, lockGranted);
   }
+
+  void acquire().catch(unavailable);
 })();
