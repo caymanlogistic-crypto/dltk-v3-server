@@ -338,10 +338,10 @@ storage_check(workspace_trip_service_operation_amounts([
 ],$operationColumns),['CO'=>'700','CP'=>'500','CQ'=>'110','CR'=>'440'],
     'Categories remain separate, repeated entries combine, and totals with unknown treatment are not allocated');
 $_GET=['tripServiceColumns'=>'1'];
-storage_check(workspace_project_trip_service_columns($operationColumns),[],
+storage_check(workspace_project_trip_api_columns($operationColumns),[],
     'Previously opened tabs receive only the columns they know');
 $_GET=['tripServiceColumns'=>'1','tripOperationColumns'=>'1'];
-storage_check(workspace_project_trip_service_columns($operationColumns),$operationColumns,
+storage_check(workspace_project_trip_api_columns($operationColumns),$operationColumns,
     'Current tabs receive all operation columns');
 $mainGrid=['columns'=>[...$tripColumns,...$operationColumns],'defaultHiddenColumns'=>['AN','CO','CP','CQ','CR','CS'],
     'columnVisibilityVersion'=>1,'columnVisibilityNewHidden'=>array_column($operationColumns,'letter')];
@@ -354,9 +354,13 @@ $mainGrid['columnVisibilityAdditions']=[2=>['CT']];
 storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden'=>['CP']],'columnVisibilityVersion'=>1])['settings']['hidden'],
     ['CP','CT'],'An existing main layout hides only the newly introduced subtotal');
 $subtotal=[['letter'=>'CT','tripService'=>true,'tripServiceSubtotal'=>true]];
-storage_check(workspace_project_trip_service_columns($subtotal),[],'Previously opened tabs omit the new subtotal column');
+storage_check(workspace_project_trip_api_columns($subtotal),[],'Previously opened tabs omit the new subtotal column');
 $_GET['tripServiceSubtotals']='1';
-storage_check(workspace_project_trip_service_columns($subtotal),$subtotal,'Current tabs receive the subtotal column');
+storage_check(workspace_project_trip_api_columns($subtotal),$subtotal,'Current tabs receive the subtotal column');
+$invoiceColumns=array_map(static fn(string $letter): array=>['letter'=>$letter],WORKSPACE_TRIP_INVOICE_COLUMNS);
+storage_check(workspace_project_trip_api_columns($invoiceColumns),[],'Previously opened tabs omit invoice columns');
+$_GET['tripInvoiceColumns']='1';
+storage_check(workspace_project_trip_api_columns($invoiceColumns),$invoiceColumns,'Current tabs receive invoice columns');
 $_GET=$previousQuery;
 $values=workspace_trip_services_amounts([
     'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),

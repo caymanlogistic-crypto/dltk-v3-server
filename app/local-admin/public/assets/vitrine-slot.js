@@ -201,15 +201,17 @@
     return groups.join(' ');
   }
 
-  function bindDecimalMoney(field) {
+  function bindDecimalMoney(field,{allowSign=false}={}) {
     field.inputMode='decimal';
     field.addEventListener('input',()=>{
       const {value,selectionStart}=field;
       const spaces=/[ \u00a0\u202f]/g;
       const compact=value.replace(spaces,'').replace('.',',');
-      if (!/^[0-9]{0,12}(?:,[0-9]{0,2})?$/.test(compact)) return;
-      const [whole,fraction]=compact.split(',');
-      const formatted=formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
+      const sign=allowSign && /^[+-]/.test(compact) ? compact[0] : '';
+      const unsigned=compact.slice(sign.length);
+      if (!/^[0-9]{0,12}(?:,[0-9]{0,2})?$/.test(unsigned)) return;
+      const [whole,fraction]=unsigned.split(',');
+      const formatted=sign+formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
       if (formatted===value) return;
       const cursor=value.slice(0,selectionStart).replace(spaces,'').length;
       let end=0;

@@ -230,10 +230,14 @@
   async function exportRows(columns){
     const selectedIds=[...ids], search=appliedSearch, values=new Map(), missing=[];
     function capture(row){
-      const cells=new Map(Array.from(row.querySelectorAll('td[data-column]'),cell=>[
-        cell.dataset.column,cell.dataset.tripPersonName ??
-          cell.querySelector('[data-trip-vehicle-value]')?.textContent ?? cell.textContent,
-      ]));
+      const cells=new Map(Array.from(row.querySelectorAll('td[data-column]'),cell=>{
+        const value=cell.dataset.tripPersonName ?? cell.querySelector('[data-trip-vehicle-value]')?.textContent ?? cell.textContent;
+        if (cell.dataset.compactInput==='decimalMoney' && value.trim()!=='') {
+          const amount=Number(value.replace(/[ \u00a0\u202f]/g,'').replace(',','.'));
+          if (Number.isFinite(amount)) return [cell.dataset.column,amount];
+        }
+        return [cell.dataset.column,value];
+      }));
       values.set(Number(row.dataset.rowNumber),[row.querySelector('th')?.firstChild?.textContent ?? '',...columns.map(column=>cells.get(column) ?? '')]);
     }
     for(const id of selectedIds){
