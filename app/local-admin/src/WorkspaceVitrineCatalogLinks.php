@@ -187,7 +187,8 @@ function vitrine_find_unload_point(array $table,array $record,array $values,int 
     $clientRef=(int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='B'",[$record['id']])->fetchColumn();
     $clientKey=vitrine_unload_client_key($table,workspace_string($values['B']??''),$clientRef);
     $input=vitrine_catalog_key($value);
-    foreach (workspace_unload_points($catalogId) as $point) {
+    $clientId=str_starts_with($clientKey,'id:') ? (int)substr($clientKey,3) : null;
+    foreach (workspace_unload_points($catalogId,$clientId) as $point) {
         if ($pointId && (int)$point['id']!==$pointId) continue;
         if (!$point['active'] || $point['review_required'] || $point['client']==='') continue;
         if ($input!==vitrine_catalog_key($point['address'])) continue;

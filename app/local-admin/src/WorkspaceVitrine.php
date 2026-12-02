@@ -802,7 +802,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $unloadId=$links['K']['id']??null;
         if ($key==='B' && $unloadId && workspace_can('field','K','view',$t['id'])
             && workspace_can('catalog',(string)$unloadId,'view',$t['id'])) {
-            $points=workspace_unload_points($unloadId);
+            $points=workspace_unload_points($unloadId,$reference ?: null);
             $unloadResult['unloadChoices']=workspace_unload_row_options(
                 workspace_unload_options_by_client($points,$unloadId),$reference,$value);
         }

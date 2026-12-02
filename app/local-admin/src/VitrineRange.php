@@ -152,7 +152,9 @@ function vitrine_save_range(?string $directory, array $body): array {
                 if ($directory === null) {
                     $cell['row'] = $newRows[$row] ?? $row;
                     if (isset($updated[$row][$column])) $cell['revision'] = $updated[$row][$column];
-                    $state = $column==='K' && isset($refreshUnload[$row]) ? vitrine_data(array_values($ids)) : $data;
+                    // Refresh this destination after B may have replaced its choices and cleared K/L.
+                    $state = $column==='K' && isset($refreshUnload[$row])
+                        ? vitrine_data([$cell['row']],table:$data['table']) : $data;
                     $result = vitrine_table_cell($cell,$state,$data['rows']);
                     if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
                     unset($result['emptyTripCandidate']);
