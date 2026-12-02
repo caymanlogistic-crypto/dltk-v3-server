@@ -78,7 +78,8 @@ final class DiagnosticsRequest {
     }
 
     private static function section(string $path): ?string {
-        if (in_array($path, ['/api/workspace/events','/api/workspace/ws-ticket'], true)) return null;
+        if (in_array($path, ['/api/workspace/events','/api/workspace/ws-ticket'], true)
+            || ($path === '/api/workspace/undo' && ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST')) return null;
         $page = in_array($path, ['/vitrine', '/vitrine/'], true);
         $context = $page ? [] : self::refererContext();
         if (($_GET['tariffs'] ?? $context['tariffs'] ?? null) === '1'

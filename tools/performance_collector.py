@@ -155,7 +155,8 @@ class Store:
         source, request_id = event['source'], event['id']
         if source == 'server':
             section = packet.get('section')
-            if isinstance(section, str) and section in SECTIONS and (server_actor := actor_id(packet.get('actor'))):
+            if (200 <= event.get('status', 200) < 300 and isinstance(section, str)
+                    and section in SECTIONS and (server_actor := actor_id(packet.get('actor')))):
                 event.update(section=section, actor=server_actor)
         if source == 'resource' and actor:
             event['actor'] = actor

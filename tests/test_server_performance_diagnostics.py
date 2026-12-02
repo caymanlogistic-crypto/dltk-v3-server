@@ -38,6 +38,8 @@ class DiagnosticsTest(unittest.TestCase):
                 event(source='resource', request_id=f"{i:024x}", elapsed=9000, actor=11, section='trips')
             ]}, NOW, 'abc')
         self.store.record(event(request_id='e'*24, elapsed=10000, actor=14, section='tariffs'), NOW, 'abc')
+        for i in range(10):
+            self.store.record(event(request_id=f"{i+800:024x}", elapsed=10000, actor=14, section='tariffs', status=302), NOW, 'abc')
         self.store.flush(NOW, None, cleanup=True)
         report = self.store.report(NOW, 'abc', True, {})
         overview = report['overview']['hour']
@@ -139,7 +141,8 @@ class DiagnosticsTest(unittest.TestCase):
                 "function app_url_path($path){return '/dltk-v3'.$path;} require $argv[1]; "
                 "$select=new ReflectionMethod(DiagnosticsRequest::class,'section'); "
                 "foreach(json_decode(stream_get_contents(STDIN),true) as [$path,$query,$ref]) {"
-                "$_GET=$query; $_SERVER['HTTP_REFERER']=$ref; $sections[]=$select->invoke(null,$path); } "
+                "$_GET=$query; $_SERVER['HTTP_REFERER']=$ref; $_SERVER['REQUEST_METHOD']=($query['post']??false)?'POST':'GET'; "
+                "$sections[]=$select->invoke(null,$path); } "
                 "echo json_encode($sections);")
         page = 'https://qa.example.test/dltk-v3/vitrine?table=vyvoz&tripView='
         target = '/api/vitrine/cell'
@@ -150,11 +153,13 @@ class DiagnosticsTest(unittest.TestCase):
             [target,{},page.replace('/dltk-v3','')+'terminal-expenses'],
             [target,{'tripView':'main'},page+'counterparty-settlements'],
             ['/vitrine',{},''],
+            ['/api/workspace/undo',{},page+'terminal-expenses'],
+            ['/api/workspace/undo',{'post':True},page+'terminal-expenses'],
         ]
         result = subprocess.run(['php','-r',code,str(helper)], input=json.dumps(cases), capture_output=True,
                                 text=True, check=True)
         self.assertEqual(['trips','terminal_expenses','settlements','trips_common','trips_common','trips_common',
-                          'trips','trips'], json.loads(result.stdout))
+                          'trips','trips',None,'terminal_expenses'], json.loads(result.stdout))
 
     def test_wire_requires_key_and_valid_json(self):
         self.assertIsNone(packet_from_wire(b'wrong\n{}', b'key'))
