@@ -175,7 +175,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=date-policy')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=trip-day-jump')) ?>"></script>
   <?php if ($isAvtovyvoz): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
@@ -193,7 +193,10 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=initial-trip-window-history-flash')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar')) ?>"></script>
+  <?php if ($isAvtovyvoz && !$rowArchive): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=1')) ?>"></script>
+  <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot')) ?>"></script>
   <?php endif; ?>
@@ -388,7 +391,21 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
           </span>
         </div>
         <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
+        <?php if (!$rowArchive): ?>
+        <div class="vitrine-catalog-actions" role="group" aria-label="Действия с рейсами">
+          <?php require __DIR__.'/vitrine-export-button.php'; ?>
+          <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-trip-day-calendar
+                  aria-label="Перейти к выбранной дате" aria-haspopup="dialog" aria-expanded="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="18" height="16" rx="2"/>
+              <path d="M16 3v4M8 3v4M3 11h18M8 15h2M14 15h2"/>
+            </svg>
+          </button>
+          <button class="btn btn-secondary" type="button" data-trip-today-jump>Сегодня</button>
+        </div>
+        <?php else: ?>
         <?php require __DIR__.'/vitrine-export-button.php'; ?>
+        <?php endif; ?>
       </form>
       <?php else: ?>
       <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
