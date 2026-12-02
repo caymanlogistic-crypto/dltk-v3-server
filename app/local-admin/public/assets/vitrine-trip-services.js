@@ -1,5 +1,8 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   const dialog=document.getElementById('trip-services-dialog');
   if (!dialog) return;
 
@@ -280,7 +283,7 @@
     });
   }
 
-  window.addEventListener('resize',()=>{
+  on(window,'resize',()=>{
     if (dialog.open && active?.pages) {
       fitPages(document.activeElement?.closest('[data-service-line]')??active.pages[active.page][0]);
     }
@@ -640,7 +643,7 @@
     }
   }
 
-  document.addEventListener('click',event=>{
+  on(document,'click',event=>{
     const trigger=event.target.closest('[data-trip-services-button]');
     if (!trigger || dialog.open || window.VitrineGrid?.editing() || window.VitrineGrid?.rangeBusy()) return;
     const origin=trigger.closest('td');
@@ -790,4 +793,4 @@
       if (dialog.open && focused instanceof HTMLElement) focused.focus({preventScroll:true});
     }
   });
-})();
+}, []);

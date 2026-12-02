@@ -1,5 +1,10 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
+  const cancelAnimationFrame = scope?.cancelFrame ?? window.cancelAnimationFrame.bind(window);
   const body=document.getElementById('vitrine-rows');
   const template=document.getElementById('vitrine-row-drag-template');
   const scroll=body?.closest('.vitrine-table-scroll');
@@ -17,7 +22,7 @@
   let markerSide, pointer=null, pointerFrame=0;
 
   function orderPath() {
-    const params=new URLSearchParams(location.search);
+    const params=new URLSearchParams(scope?.url?.search ?? location.search);
     if (tripOrder) params.set('tripOrder','1');
     else {
       params.set('quickOrder',params.get('quickCatalog')??params.get('catalog'));
@@ -123,7 +128,7 @@
     });
     scroll.addEventListener('lostpointercapture',stopPointer);
     scroll.addEventListener('scroll',queuePointer,{passive:true});
-    window.addEventListener('keydown',event=>{
+    on(window,'keydown',event=>{
       if (pointer && event.key==='Escape') {
         event.preventDefault();
         scroll.releasePointerCapture(pointer.id);
@@ -236,7 +241,7 @@
     }
   }
   if (tripOrder) {
-    window.addEventListener('workspace:event',event=>{
+    on(window,'workspace:event',event=>{
       const move=event.detail?.data;
       if (event.detail?.event!=='trip.row.reordered' || move?.tableSlug!=='vyvoz' || !Number.isSafeInteger(move.row)) return;
       function applyRemoteMove() {
@@ -250,8 +255,8 @@
       else applyRemoteMove();
     });
   }
-  window.addEventListener('vitrine-rows-updated',animateMoves);
-  window.addEventListener('vitrine-rows-updated',decorate);
-  if (tripOrder) window.addEventListener('vitrine-rows-updated',queuePointer);
+  on(window,'vitrine-rows-updated',animateMoves);
+  on(window,'vitrine-rows-updated',decorate);
+  if (tripOrder) on(window,'vitrine-rows-updated',queuePointer);
   decorate();
-})();
+}, []);

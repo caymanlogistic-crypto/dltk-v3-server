@@ -1,5 +1,6 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const button = document.querySelector('[data-vitrine-export]');
   const table = document.querySelector('.vitrine-table');
 
@@ -114,4 +115,4 @@
       button.disabled = false;
     }
   });
-})();
+}, ['VitrineTableExport']);

@@ -1,5 +1,8 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   const table=document.querySelector('.vitrine-table');
   const reset=document.querySelector('[data-vitrine-column-filter-reset]');
   const layer=document.querySelector('[data-column-filter-layer]');
@@ -392,29 +395,31 @@
     open(trigger);
   });
   reset.addEventListener('click',()=>save({clearAll:true}));
-  document.addEventListener('pointerdown',event=>{
+  on(document,'pointerdown',event=>{
     if (editor && !editor.panel.contains(event.target) && !editor.trigger.contains(event.target)) close();
   },true);
-  document.addEventListener('scroll',position,true);
-  viewport.addEventListener('scroll',scheduleGroups,{passive:true});
-  table.addEventListener('pointermove',()=>{
+  on(document,'scroll',position,true);
+  on(viewport,'scroll',scheduleGroups,{passive:true});
+  on(table,'pointermove',()=>{
     if (draggingColumns()) scheduleGroups();
   },{passive:true});
-  window.addEventListener('resize',position);
-  window.visualViewport?.addEventListener('resize',()=>{
-    scheduleGroups();
-    position();
+  on(window,'resize',position);
+  if (window.visualViewport) {
+    for (const event of ['resize','scroll']) on(window.visualViewport,event,()=>{
+      scheduleGroups();
+      position();
+    });
+  }
+  on(window,'vitrine-columns-updated',position);
+  on(window,'vitrine-columns-updated',updateColumns);
+  const resizeObserver=new ResizeObserver(() => {
+    if (!scope?.inactive) scheduleGroups();
   });
-  window.visualViewport?.addEventListener('scroll',()=>{
-    scheduleGroups();
-    position();
-  });
-  window.addEventListener('vitrine-columns-updated',position);
-  window.addEventListener('vitrine-columns-updated',updateColumns);
-  const resizeObserver=new ResizeObserver(scheduleGroups);
+  scope?.observe(resizeObserver);
+  scope?.cleanup(() => close(false));
   resizeObserver.observe(viewport);
   resizeObserver.observe(table);
   updateColumns();
   sync(filters);
   window.VitrineColumnFilters=Object.freeze({sync});
-})();
+}, ['VitrineColumnFilters']);

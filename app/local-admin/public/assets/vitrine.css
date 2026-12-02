@@ -4120,14 +4120,23 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 
 /* Плавный переход после входа */
+:root.vitrine-view-switching { view-transition-name: none; }
+.vitrine-view-switching .vitrine-table-scroll { view-transition-name: vitrine-grid; }
+.vitrine-view-switching::view-transition { pointer-events: none; }
+
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
 
   ::view-transition-group(root),
   ::view-transition-old(root),
-  ::view-transition-new(root) {
+  ::view-transition-new(root),
+  ::view-transition-group(vitrine-grid),
+  ::view-transition-old(vitrine-grid),
+  ::view-transition-new(vitrine-grid) {
     animation-duration: 200ms;
   }
+
+  ::view-transition-group(vitrine-grid) { animation-name: none; }
 }
 
 

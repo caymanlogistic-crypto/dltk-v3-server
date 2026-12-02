@@ -93,6 +93,7 @@
         if (measureNow) measure();
       },
       mark,
+      disconnect: () => size.disconnect(),
     };
     controllers.set(table,controller);
     return controller;
@@ -151,7 +152,12 @@
     parser.observe(document.documentElement,{childList:true,subtree:true});
     document.addEventListener('DOMContentLoaded',()=>parser.disconnect(),{once:true});
   }
-  window.VitrineGridLayout = Object.freeze({forTable,finishInitial,setWidth});
+  function release(table) {
+    controllers.get(table)?.disconnect();
+    controllers.delete(table);
+  }
+
+  window.VitrineGridLayout = Object.freeze({forTable,finishInitial,setWidth,release});
 })();
 
 (() => {
@@ -175,17 +181,18 @@
   }
   function remember(position, units) {
     if (!Number.isFinite(position?.top)) return false;
+    const activeView = document.getElementById('vitrine-trip-startup')?.dataset.view ?? view;
     const saved = viewportCookie();
     const entries = {};
     for (const id of views) if (saved.views[id]) entries[id]=saved.views[id];
     const next = {top:position.top,left:position.left,offset:position.offset,dayOffset:position.dayOffset,units};
     if (Number.isSafeInteger(Number(position.row)) && Number(position.row)>0) next.row=String(position.row);
     if (typeof position.day==='string' && /^(?:20\d\d-\d\d-\d\d|undated|ambiguous)$/.test(position.day)) next.day=position.day;
-    if (JSON.stringify(entries[view])===JSON.stringify(next)) return true;
-    const value = encodeURIComponent(JSON.stringify({account:Number(account),views:{...entries,[view]:next}}));
+    if (JSON.stringify(entries[activeView])===JSON.stringify(next)) return true;
+    const value = encodeURIComponent(JSON.stringify({account:Number(account),views:{...entries,[activeView]:next}}));
     document.cookie = meta.content+'='+value+'; Path='+base+'/; SameSite=Strict; Max-Age=15552000'+
       (location.protocol==='https:' ? '; Secure' : '');
-    return viewportCookie().views[view]?.top===position.top;
+    return viewportCookie().views[activeView]?.top===position.top;
   }
 
   const url = new URL(location.href);
@@ -203,7 +210,6 @@
     location.replace(url.href);
     return;
   }
-  const address = local(key('vitrine.selection'));
   const windows = new WeakMap();
   const attached = new WeakSet();
   const rowHeight = 32;
@@ -217,6 +223,8 @@
   document.addEventListener('DOMContentLoaded',()=>parser.disconnect(),{once:true});
 
   function prepare(table) {
+    const activeView = document.getElementById('vitrine-trip-startup')?.dataset.view ?? view;
+    const address = local(JSON.stringify(['vitrine.selection',base,account,activeView,false]));
     const initial = JSON.parse(table.dataset.initialWindow);
     const top = table.querySelector('[data-initial-top-spacer]');
     const bottom = table.querySelector('[data-initial-bottom-spacer]');

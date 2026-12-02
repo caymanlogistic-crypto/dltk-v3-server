@@ -1,5 +1,6 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
   const metadata=document.getElementById('vitrine-container-type-rules');
   const body=document.getElementById('vitrine-rows');
   if (!metadata || !body) return;
@@ -35,8 +36,8 @@
     ({names,rules}=data);
     paintMounted();
   }
-  window.addEventListener('vitrine-rows-updated',paintMounted);
-  window.addEventListener('workspace:event',event=>{
+  on(window,'vitrine-rows-updated',paintMounted);
+  on(window,'workspace:event',event=>{
     const patch=event.detail?.data;
     if (event.detail?.event!=='catalog.changed' || patch?.catalogId!==catalogId || !patch.containerRule) return;
     rules[patch.id]=patch.containerRule;
@@ -46,4 +47,4 @@
   });
   window.VitrineContainerRules=Object.freeze({paintRow,replace});
   paintMounted();
-})();
+}, ['VitrineContainerRules']);

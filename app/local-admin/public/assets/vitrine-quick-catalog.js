@@ -1,7 +1,10 @@
 'use strict';
-(() => {
-  const catalogs=JSON.parse(document.getElementById('vitrine-quick-catalogs').content);
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const catalogMeta=document.getElementById('vitrine-quick-catalogs');
   const dialog=document.querySelector('[data-vitrine-quick-catalog]');
+  if (!catalogMeta || !dialog) return;
+  const catalogs=JSON.parse(catalogMeta.content);
   const frame=dialog.querySelector('iframe');
   const close=dialog.querySelector('[data-quick-close]');
   let session;
@@ -101,4 +104,4 @@
   }
 
   window.VitrineQuickCatalog=Object.freeze({attach});
-})();
+}, ['VitrineQuickCatalog']);

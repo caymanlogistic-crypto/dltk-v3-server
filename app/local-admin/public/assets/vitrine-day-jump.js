@@ -1,6 +1,6 @@
 'use strict';
 
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   const trigger=document.querySelector('[data-trip-day-calendar]');
   const rows=window.VitrineRows;
   const calendar=window.VitrineCalendar;
@@ -17,9 +17,9 @@
   async function jump(day) {
     try {
       const result=await rows.jumpToTripDay(day);
-      if (result) notify(messages[result]);
+      if (result && !scope?.inactive) notify(messages[result]);
     } catch {
-      notify('Не удалось перейти к выбранной дате. Повторите попытку.','danger');
+      if (!scope?.inactive) notify('Не удалось перейти к выбранной дате. Повторите попытку.','danger');
     }
   }
   calendar.attachTrigger(trigger,{
@@ -34,4 +34,6 @@
     },
     onSelect:jump,
   });
-})();
+  scope?.beforeLeave(() => picker.close());
+  scope?.cleanup(() => picker.close());
+});

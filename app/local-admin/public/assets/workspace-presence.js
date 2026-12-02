@@ -1,15 +1,20 @@
 /* Ephemeral editing indicators. Editing presence never changes cell values or history. */
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   'use strict';
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
+  const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   const table = document.querySelector('.vitrine-table');
   const scroll = document.querySelector('.vitrine-table-scroll');
   const slug = document.body.dataset.workspaceTable;
   const userId = Number(document.body.dataset.workspaceUser);
   if (!table || !scroll || !slug) return;
-  let editors = [], frame = 0;
+  let editors = scope?.carry.presence ?? [], frame = 0;
   const badges = new Map();
   const outlined = new Set();
   const pasteFlashes = new Map();
+  scope?.cleanup(() => badges.forEach(node=>node.remove()));
   function render() {
     frame = 0;
     const groups = new Map();
@@ -64,9 +69,9 @@
     }
   }
   function schedule() {if(!frame)frame=requestAnimationFrame(render);}
-  window.addEventListener('workspace:presence',event=>{editors=Array.isArray(event.detail?.editors)?event.detail.editors:[];schedule();});
-  window.addEventListener('workspace:connection',event=>{if(event.detail?.state!=='online'){editors=[];schedule();}});
-  window.addEventListener('vitrine-remote-change',event=>{
+  on(window,'workspace:presence',event=>{editors=Array.isArray(event.detail?.editors)?event.detail.editors:[];if(scope)scope.carry.presence=editors;schedule();});
+  on(window,'workspace:connection',event=>{if(event.detail?.state!=='online'){editors=[];if(scope)scope.carry.presence=editors;schedule();}});
+  on(window,'vitrine-remote-change',event=>{
     const change=event.detail;
     if(change.action!=='paste')return;
     const key=change.row+':'+change.column,previous=pasteFlashes.get(key);
@@ -76,12 +81,13 @@
     flash.timer=setTimeout(()=>{if(pasteFlashes.get(key)===flash){pasteFlashes.delete(key);schedule();}},duration);
     pasteFlashes.set(key,flash);schedule();
   });
-  window.addEventListener('vitrine-editor-opened',event=>{
+  on(window,'vitrine-editor-opened',event=>{
     if(event.detail.row>0)window.WorkspaceLive?.setEditing({tableSlug:slug,row:event.detail.row,column:event.detail.column});
   });
-  window.addEventListener('vitrine-editor-closed',()=>window.WorkspaceLive?.setEditing(null));
-  for(const name of ['vitrine-rows-updated','vitrine-columns-updated','resize'])window.addEventListener(name,schedule);
+  on(window,'vitrine-editor-closed',()=>window.WorkspaceLive?.setEditing(null));
+  for(const name of ['vitrine-rows-updated','vitrine-columns-updated','resize'])on(window,name,schedule);
   scroll.addEventListener('scroll',schedule,{passive:true});
+  schedule();
   const current = window.VitrineGrid?.editingCell();
   if(Number(current?.dataset.row)>0)window.WorkspaceLive?.setEditing({tableSlug:slug,row:Number(current.dataset.row),column:current.dataset.column});
-})();
+}, []);

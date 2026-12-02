@@ -1,5 +1,5 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   let catalog = JSON.parse(document.getElementById('vitrine-dropoff-options')?.content || '{}');
   function supports(cell) {
     return cell.dataset.column==='M' && Number(cell.dataset.catalogId)>0 &&
@@ -63,4 +63,4 @@
     cell.parentElement.dataset.dropoffDetails=JSON.stringify({...previous,...result.dropoffDetails});
   }
   window.VitrineDropoff=Object.freeze({supports,attach,update,replaceOptions:options=>{catalog=options;}});
-})();
+}, ['VitrineDropoff']);

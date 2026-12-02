@@ -1,5 +1,12 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
+  const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
+  const setInterval = scope?.repeat ?? window.setInterval.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
+  const cancelAnimationFrame = scope?.cancelFrame ?? window.cancelAnimationFrame.bind(window);
   const {tableSlug,url,currentTripView}=window.VitrineGridScope;
   const userId=document.body.dataset.workspaceUser||'anonymous';
   let serverPreferences={};try{serverPreferences=JSON.parse(document.getElementById('workspace-preferences')?.content||'{}');}catch{}
@@ -102,7 +109,7 @@
     window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},paintCell:()=>{}});
     return;
   }
-  window.addEventListener('workspace:event',event=>{
+  on(window,'workspace:event',event=>{
     const item=event.detail,data=item?.data;
     if(item?.event==='grid.layout.changed' && data?.layoutDefaultsKey===serverPreferences.layoutDefaultsKey){
       receiveLayoutDefaults(data.layoutDefaults);return;
@@ -114,9 +121,13 @@
     receiveColorPreset(data.colorPreset,data.defaultColorPreset);
     if(data.tableSlug===tableSlug && data.layoutDefaultsKey===serverPreferences.layoutDefaultsKey)queueRemote(data);
   });
-  window.addEventListener('pagehide',()=>flushPreferences(true));
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)flushPreferences(true);else applyBuffered();});
-  window.addEventListener('vitrine-editor-closed',applyBuffered);
+  scope?.beforeLeave(async () => {
+    await flushPreferences();
+    return !inFlight && Object.keys(pendingChanges).length===0;
+  });
+  on(window,'pagehide',()=>flushPreferences(true));
+  on(document,'visibilitychange',()=>{if(document.hidden)flushPreferences(true);else applyBuffered();});
+  on(window,'vitrine-editor-closed',applyBuffered);
   setInterval(applyBuffered,500);
   const region = table.closest('.vitrine-grid-region');
   const defaultWidth = region.dataset.gridDefaultWidth;
@@ -128,6 +139,7 @@
   const layout = window.VitrineGridLayout;
   const initialWidths = initialColumns && layout.finishInitial(table);
   const frozen = freezeColumns ? layout.forTable(table) : null;
+  if (frozen) scope?.cleanup(() => layout.release(table));
   const scrollContainer = table.parentElement;
   let catalog = {};
   try { catalog = JSON.parse(document.getElementById('vitrine-status-data')?.content || '{}'); } catch {}
@@ -501,6 +513,7 @@
   window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows});
   applyWidths(state.widths,initialWidths);applyLines();applyLayoutWidth();applyColumns(initialColumns);paintAll();
   let dialog,body,foot,title,opener,draft,mode,dragged,columnContext;
+  scope?.cleanup(() => dialog?.remove());
   let savingDialog=false;
   const el = (tag,cls,text) => { const node=document.createElement(tag); if(cls) node.className=cls; if(text!==undefined) node.textContent=text; return node; };
   function button(text,action,primary=false) { const node=el('button','btn '+(primary?'btn-primary':'btn-secondary'),text); node.type='button'; node.addEventListener('click',action); return node; }
@@ -757,16 +770,16 @@
       window.PlanexNotifications.show({tone:'danger',message:error.message});
     }
   }
-  document.querySelectorAll('[data-display-open]').forEach(trigger=>trigger.addEventListener('click',event=>{
+  document.querySelectorAll('[data-display-open]').forEach(trigger=>on(trigger,'click',event=>{
     event.preventDefault();
     openDisplay(trigger);
   }));
   const tripSettingsTrigger=[...document.querySelectorAll('[data-display-trip-settings]')]
     .find(trigger=>trigger.dataset.displayTripSettings===currentTripView);
   const currentUrl=new URL(location.href);
-  if (tripSettingsTrigger && currentUrl.searchParams.get('columnSettings')==='1') {
+  if (!scope?.url && tripSettingsTrigger && currentUrl.searchParams.get('columnSettings')==='1') {
     currentUrl.searchParams.delete('columnSettings');
     history.replaceState(history.state,'',currentUrl);
     openDisplay(tripSettingsTrigger);
   }
-})();
+}, ['VitrineDisplay']);

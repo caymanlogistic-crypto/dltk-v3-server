@@ -1,8 +1,8 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   const catalog = document.body.dataset.vitrineCatalog;
   const tableSlug = document.body.dataset.workspaceTable || 'vyvoz';
-  const pageFilters = new URLSearchParams(location.search);
+  const pageFilters = new URLSearchParams(scope?.url?.search ?? location.search);
   const tripFilters = ['tripStatus','tripClient'];
   const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
@@ -45,15 +45,15 @@
     const endpoint = path + '?' + params;
     return window.DltkPaths?.path(endpoint) ?? endpoint;
   }
-  document.querySelectorAll('[data-trip-view-link]').forEach(link=>link.addEventListener('click',()=>{
-    const current=new URL(location.href);
-    const target=new URL(link.href);
+  function viewUrl(href, from = location.href) {
+    const current=new URL(from,location.href);
+    const target=new URL(href,location.href);
     for (const key of ['archive','q',...tripFilters]) {
       const value=current.searchParams.get(key);
       if (value) target.searchParams.set(key,value);
       else target.searchParams.delete(key);
     }
-    link.href=target.href;
-  }));
-  window.VitrineGridScope = Object.freeze({tableSlug,url,currentTripView});
-})();
+    return target;
+  }
+  window.VitrineGridScope = Object.freeze({tableSlug,url,currentTripView,viewUrl});
+}, ['VitrineGridScope']);
