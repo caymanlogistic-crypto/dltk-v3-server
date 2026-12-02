@@ -194,6 +194,37 @@ function workspace_effective_preferences(array $grid, array $personal, array $de
         'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null,'editsLayoutDefaults'=>$editsDefaults];
 }
 
+/** Use the rendered grid's ACL-filtered schema and its effective preferences for the first paint. */
+function workspace_grid_initial_columns(array $columns, array $preferences): array {
+    $byLetter = array_column($columns, null, 'letter');
+    $known = array_keys($byLetter);
+    $columnList = static function (mixed $value) use ($known): array {
+        if (!is_array($value) || !array_is_list($value)) return [];
+        return array_values(array_unique(array_filter($value, static fn(mixed $letter): bool=>in_array($letter,$known,true))));
+    };
+    $settings = $preferences['settings'] ?? [];
+    $order = $columnList($settings['order'] ?? []);
+    $pinned = $columnList($settings['pinned'] ?? []);
+    $hidden = $columnList($settings['hidden'] ?? []);
+    if ($hidden && count($hidden) === count($known)) array_shift($hidden);
+    $readWidths = static function (mixed $value) use ($known): array {
+        $widths = [];
+        if (is_array($value)) foreach ($known as $letter) {
+            $width = $value[$letter] ?? null;
+            if ((is_int($width) || is_float($width)) && is_finite($width)) {
+                $widths[$letter] = (int)max(44,min(1200, floor($width+0.5)));
+            }
+        }
+        return $widths;
+    };
+    $defaults = $readWidths($preferences['layoutDefaults']['settings']['widths'] ?? []);
+    $widths = !empty($preferences['editsLayoutDefaults']) ? $defaults : $readWidths($settings['widths'] ?? []) + $defaults;
+    $displayOrder = array_values(array_unique([...$pinned, ...$order, ...$known]));
+    return ['schema'=>$known, 'columns'=>array_map(static fn(string $letter): array=>$byLetter[$letter], $displayOrder),
+        'widths'=>$widths, 'hidden'=>array_fill_keys($hidden,true), 'pinned'=>array_fill_keys($pinned,true),
+        'visiblePinned'=>array_values(array_diff($pinned,$hidden))];
+}
+
 function workspace_read_color_preset(int $userId): ?array {
     $stored=wquery('SELECT value FROM workspace_meta WHERE `key`=?',['grid_color_preset_'.$userId])->fetchColumn();
     if ($stored!==false) return json_decode($stored,true);

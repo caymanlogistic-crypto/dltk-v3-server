@@ -25,3 +25,131 @@
   });
   window.VitrineTheme = Object.freeze({apply});
 })();
+
+(() => {
+  const controllers = new WeakMap();
+  const initial = new WeakMap();
+  const interactive = new WeakSet();
+  const cellSelector = ':is(th,td)[data-column]';
+  const columnSelector = '[data-column]';
+  const widthProperty = '--vitrine-cell-width';
+
+  function setWidth(node, width) {
+    if (width===undefined) node.style.removeProperty(widthProperty);
+    else node.style.setProperty(widthProperty, width+'px');
+  }
+
+  function forTable(table) {
+    if (controllers.has(table)) return controllers.get(table);
+    const scroll = table.parentElement;
+    const rowNumber = table.querySelector('thead .vitrine-row-number');
+    let headers = [];
+    let offsets = new Map();
+    let last = null;
+
+    function mark(cells) {
+      for (const cell of cells) {
+        const letter = cell.dataset.column;
+        const frozen = offsets.get(letter);
+        if (frozen) {
+          cell.dataset.frozenColumn = String(frozen.index);
+          cell.style.setProperty('--vitrine-frozen-offset', frozen.left+'px');
+        } else delete cell.dataset.frozenColumn;
+        cell.toggleAttribute('data-frozen-edge', letter===last);
+      }
+    }
+
+    function measure() {
+      const next = new Map();
+      let left = rowNumber.getBoundingClientRect().width;
+      const limit = scroll.clientWidth - 64;
+      for (const header of headers) {
+        const width = header.getBoundingClientRect().width;
+        if (left + width > limit) break;
+        next.set(header.dataset.column, {index:next.size+1,left});
+        left += width;
+      }
+      if (next.size===offsets.size && [...next].every(([letter, value])=>
+        offsets.get(letter)?.left===value.left && offsets.get(letter)?.index===value.index)) {
+        table.dataset.frozenCount ??= '0';
+        return;
+      }
+      offsets = next;
+      last = [...next.keys()].at(-1) ?? null;
+      table.dataset.frozenCount = String(next.size);
+      mark(table.querySelectorAll(cellSelector));
+    }
+
+    const size = new ResizeObserver(measure);
+    const controller = {
+      setHeaders(next, measureNow = true) {
+        if (next.length!==headers.length || next.some((header,index)=>header!==headers[index])) {
+          headers = next;
+          size.disconnect();
+          size.observe(scroll);
+          size.observe(rowNumber,{box:'border-box'});
+          headers.forEach(header=>size.observe(header,{box:'border-box'}));
+        }
+        if (measureNow) measure();
+      },
+      mark,
+    };
+    controllers.set(table,controller);
+    return controller;
+  }
+
+  function prepareInitial(table) {
+    const widths = JSON.parse(table.dataset.initialWidths || '{}');
+    const pinned = new Set((table.dataset.initialPinned || '').split(',').filter(Boolean));
+    let frozen = null;
+    function decorate(nodes) {
+      for (const node of nodes) {
+        const width = widths[node.dataset.column];
+        if (width!==undefined && node.style.getPropertyValue(widthProperty)!==width+'px') setWidth(node,width);
+        if (frozen && node.matches(cellSelector)) frozen.mark([node]);
+      }
+    }
+    function preparePins() {
+      if (frozen || !pinned.size || !table.tHead) return;
+      const headers = Array.from(table.tHead.querySelectorAll('th[data-column]')).filter(header=>pinned.has(header.dataset.column));
+      if (headers.length!==pinned.size) return;
+      frozen = forTable(table);
+      // ResizeObserver measures the CSS layout before paint, including the responsive pin limit.
+      frozen.setHeaders(headers,false);
+    }
+    function handle(records) {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (!(node instanceof Element)) continue;
+        if (node.matches(columnSelector)) decorate([node]);
+        else decorate(node.querySelectorAll(columnSelector));
+      }
+      preparePins();
+    }
+    const parser = new MutationObserver(handle);
+    parser.observe(table,{childList:true,subtree:true});
+    decorate(table.querySelectorAll(columnSelector));
+    preparePins();
+    initial.set(table,()=>{ handle(parser.takeRecords()); parser.disconnect(); });
+  }
+
+  function finishInitial(table) {
+    interactive.add(table);
+    const finish = initial.get(table);
+    finish?.();
+    initial.delete(table);
+    return Boolean(finish) || !table.dataset.initialWidths;
+  }
+
+  // The head asset is already loaded for the color preset. Apply the server's widths as the table is parsed.
+  if (document.currentScript.hasAttribute('data-prepare-grid-layout')) {
+    const parser = new MutationObserver(()=> {
+      const table = document.querySelector('.vitrine-table[data-original-columns]');
+      if (!table) return;
+      parser.disconnect();
+      if (!interactive.has(table)) prepareInitial(table);
+    });
+    parser.observe(document.documentElement,{childList:true,subtree:true});
+    document.addEventListener('DOMContentLoaded',()=>parser.disconnect(),{once:true});
+  }
+  window.VitrineGridLayout = Object.freeze({forTable,finishInitial,setWidth});
+})();
