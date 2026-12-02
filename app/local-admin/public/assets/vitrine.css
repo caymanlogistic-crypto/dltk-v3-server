@@ -3220,6 +3220,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-active-column-filters .filter-chip {
   flex:none; box-sizing:border-box; inline-size:auto; min-inline-size:0; max-inline-size:min(100%, 230px);
   gap:4px; padding-inline:3px 5px; pointer-events:auto;
+  background-color:rgb(from var(--accent-bg) r g b / 70%);
 }
 .vitrine .vitrine-active-column-filters .filter-chip .cs-value {
   min-inline-size:0; overflow:hidden; text-overflow:ellipsis;
