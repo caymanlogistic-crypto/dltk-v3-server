@@ -82,11 +82,13 @@ function page(locks, settings = {}) {
     {dataset:{src:'/assets/editor.js'}}, {dataset:{src:'/assets/workspace-live.js'}}
   ]}};
   const state = {loaded:[], marks:[], requests:0, reloads:0, status:204, stopped:0, removed:0, closed:0};
+  const chrome = new Set();
   const panel = {hidden:false, inert:false};
   const dialog = {remove: () => { state.removed++; }};
   const popover = {matches: () => true, hidePopover: () => { state.closed++; }};
   const document = events({
     body:{children:[shell, message, panel]},
+    documentElement:{setAttribute:name => chrome.add(name),removeAttribute:name => chrome.delete(name)},
     querySelectorAll: selector => settings.externalUI ? (selector==='dialog[open]' ? [dialog] : [popover]) : [],
     querySelector(selector) {
       const meta = {
@@ -120,6 +122,9 @@ function page(locks, settings = {}) {
     setTimeout(callback) { const id = Symbol(); timers.set(id,callback); return id; },
     clearTimeout(id) { timers.delete(id); }});
   window.parent = settings.frame || window;
+  if (settings.pageTransition) window.VitrinePageNavigation = {
+    awaiting:() => true, reveal:() => {}, waitFor:() => {}, ready:() => {},
+  };
   if (settings.initialLive) window.WorkspaceLive = {stop:() => state.stopped++};
   const context = {
     window, document, navigator:{locks}, URL, AbortController,
@@ -142,9 +147,37 @@ function page(locks, settings = {}) {
     }
   };
   vm.runInNewContext(assets('vitrine-tab-gate.js'), context);
-  return {state, window, shell, heading, retry, message, skip, panel,
+  return {state, window, shell, heading, retry, message, skip, panel, chrome,
     expireWait:() => { for (const callback of timers.values()) callback(); },
     receiveSessionChange:() => sessionListener()};
+}
+
+async function checkPassiveChrome() {
+  const manager = lockManager();
+  let accept;
+  const waiting = new Promise(resolve => { accept = resolve; });
+  const owner = page(manager,{pageTransition:true,pendingSession:waiting});
+  await flush();
+  assert.equal(owner.chrome.has('data-vitrine-tab-checking'),true);
+  assert.deepEqual([owner.shell.hidden,owner.shell.inert,owner.state.loaded.length],[true,true,0]);
+  const duplicate = page(manager,{pageTransition:true});
+  await flush();
+  assert.equal(duplicate.chrome.has('data-vitrine-tab-checking'),false);
+  assert.equal(duplicate.message.hidden,false);
+  assert.deepEqual([duplicate.shell.hidden,duplicate.shell.inert,duplicate.state.requests],[true,true,0]);
+  accept({status:204});
+  await flush();
+  assert.equal(owner.chrome.has('data-vitrine-tab-checking'),false);
+  assert.deepEqual([owner.shell.hidden,owner.shell.inert],[false,false]);
+  owner.window.emit('pagehide');
+  await flush();
+
+  const stale = page(manager,{pageTransition:true,pendingSession:Promise.resolve({status:403})});
+  await flush();
+  assert.equal(stale.chrome.has('data-vitrine-tab-checking'),false);
+  assert.deepEqual([stale.shell.hidden,stale.shell.inert,stale.state.loaded.length],[true,true,0]);
+  assert.match(stale.state.replacement,/tabIssue=session-changed$/);
+  stale.window.emit('pagehide');
 }
 
 async function checkHandoff() {
@@ -357,6 +390,7 @@ async function checkPendingGrid(retire, pause = false) {
 
 async function check() {
   await checkHandoff();
+  await checkPassiveChrome();
   const locks = lockManager();
   const primary = page(locks);
   const duplicate = page(locks);

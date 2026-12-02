@@ -14,7 +14,9 @@
   const handoffKey = 'dltk-vitrine-handoff:' + base;
   const handoffTimeout = 1500;
   const framed = window.parent !== window;
+  const chrome = !framed && window.VitrinePageNavigation?.awaiting() ? document.documentElement : null;
   message.hidden = true;
+  chrome?.setAttribute('data-vitrine-tab-checking','');
   let phase = 'waiting';
   let release = null;
   let reloadOnReturn = false;
@@ -33,6 +35,7 @@
   }
 
   function lockMessage(heading, detail) {
+    chrome?.removeAttribute('data-vitrine-tab-checking');
     workspace.hidden = workspace.inert = true;
     if (skip) skip.hidden = true;
     closeDiscardedDialogs();
@@ -153,6 +156,7 @@
       }
     }
     workspace.hidden = false;
+    chrome?.removeAttribute('data-vitrine-tab-checking');
     await Promise.all([...assets.content.querySelectorAll('script[data-src]')].map(loadAsset));
     if (!active()) return;
     phase = 'ready';
@@ -185,6 +189,7 @@
   }
   window.addEventListener('pageswap', rememberHandoff);
   window.addEventListener('pagehide', () => {
+    chrome?.removeAttribute('data-vitrine-tab-checking');
     reloadOnReturn = active() || phase === 'waiting' || phase === 'blocked';
     if (phase === 'blocked') message.hidden = true;
     phase = 'left';

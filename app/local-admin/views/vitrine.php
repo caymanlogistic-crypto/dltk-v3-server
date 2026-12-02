@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=document-navigation'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=document-ready-frame'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -166,7 +166,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer blocking="render" data-vitrine-gate-script src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=document-navigation')) ?>"></script>
+  <script defer blocking="render" data-vitrine-gate-script src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=document-ready-frame')) ?>"></script>
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>

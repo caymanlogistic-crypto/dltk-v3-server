@@ -4123,14 +4123,28 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 @view-transition { navigation: auto; }
 
 :root[data-vitrine-document-pending]::view-transition-old(root) {
-  animation: none;
-  opacity: 1;
+  animation: vitrine-document-hold 10s linear both;
+  mix-blend-mode: normal;
+  z-index: 1;
 }
 :root[data-vitrine-document-pending]::view-transition-new(root) {
-  animation: vitrine-document-hold 10s linear both;
+  animation: none;
+  mix-blend-mode: normal;
 }
 @keyframes vitrine-document-hold {
-  from, to { opacity: 0; }
+  from, to { opacity: 1; }
+}
+
+/* Preserve the native navigation bar during the session check if there is no outgoing snapshot. */
+:root[data-vitrine-tab-checking] [data-vitrine-tab-workspace][hidden]:not([data-vitrine-tab-embedded]) {
+  display: block !important;
+}
+:root[data-vitrine-tab-checking] .app[data-vitrine-tab-workspace][hidden] {
+  display: grid !important;
+}
+:root[data-vitrine-tab-checking] [data-vitrine-tab-workspace][hidden] > :not(.vitrine-topbar, .ws-header),
+:root[data-vitrine-tab-checking] [data-vitrine-tab-workspace][hidden] :is(.vitrine-account,.ws-user,.ws-header form) {
+  visibility: hidden;
 }
 
 :root.vitrine-view-switching { view-transition-name: none; }

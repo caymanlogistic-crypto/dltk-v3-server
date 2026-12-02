@@ -14,14 +14,14 @@ $sectionTitle=match ($workspaceSection) {
 ?>
 <!doctype html><html lang="ru" data-color-preset="<?= $colorPreset==='night' ? 'night' : 'light' ?>"><head><meta name="app-base-path" content="<?= htmlspecialchars(runtime_config()['APP_BASE_PATH'],ENT_QUOTES,'UTF-8') ?>"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= $escape(csrf_token()) ?>"><meta name="workspace-event-cursor" content="<?= (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn() ?>"><title><?= $escape($sectionTitle) ?> — ЛК ДЛТК</title>
   <meta name="vitrine-navigation-account" content="<?= $layoutUserId ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
-  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=document-navigation')) ?>">
+  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=document-ready-frame')) ?>">
 
 <script src="<?= $asset('vitrine-page-navigation.js?v=1') ?>" <?= $showUndo ? 'data-await-tab' : 'data-await-page' ?>></script>
 <script src="<?= $asset('vitrine-theme.js') ?>"></script>
 <?php if ($showUndo): ?>
 <meta name="workspace-user" content="<?= $layoutUserId ?>">
 <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($layoutUserId)) ?>">
-<script defer blocking="render" data-vitrine-gate-script src="<?= $asset('vitrine-tab-gate.js?v=document-navigation') ?>"></script>
+<script defer blocking="render" data-vitrine-gate-script src="<?= $asset('vitrine-tab-gate.js?v=document-ready-frame') ?>"></script>
 <template id="vitrine-startup-scripts">
 <?php endif; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=deduplicate-notices', 'vitrine-select.js',
