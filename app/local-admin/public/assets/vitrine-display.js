@@ -229,7 +229,11 @@
   function paintAll() {
     window.VitrineTheme.apply(state.preset);
     if (red) table.style.setProperty('--vitrine-preset-red',color(red));
-    if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
+    if (gray) {
+      const fill=color(gray);
+      table.style.setProperty('--vitrine-preset-gray',fill);
+      table.style.setProperty('--vitrine-preset-gray-ink',ink(fill));
+    }
     table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));
   }

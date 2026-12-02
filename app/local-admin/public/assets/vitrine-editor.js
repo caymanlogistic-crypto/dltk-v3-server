@@ -201,8 +201,30 @@
     if (value) cell.removeAttribute('aria-label');
     else cell.setAttribute('aria-label',cell.dataset.emptyLabel);
   }
+  function tripDeliveryMessage(row) {
+    return row?.closest('table')?.querySelector('thead [data-column="A"]')
+      ? 'Рейс сдан. Чтобы изменить его, сначала выберите другой статус в столбце A.'
+      : 'Рейс доступен только для просмотра.';
+  }
+  function updateTripDelivery(row,result) {
+    if (!isTripGrid || !row || !Object.hasOwn(result,'tripDelivered')
+      || Number(row.dataset.tripStatusRevision||0)>Number(result.revision)) return;
+    row.dataset.tripStatusRevision=String(result.revision);
+    if (result.rowToken && row.hasAttribute('data-row-token')) row.dataset.rowToken=result.rowToken;
+    row.toggleAttribute('data-trip-delivered',result.tripDelivered);
+    for (const cell of row.querySelectorAll('td[data-edit-cell]:not([data-column="A"])')) {
+      if (result.tripDelivered && !cell.hasAttribute('aria-readonly')) {
+        cell.setAttribute('aria-readonly','true');
+        cell.setAttribute('data-trip-delivered-aria','');
+      } else if (!result.tripDelivered && cell.hasAttribute('data-trip-delivered-aria')) {
+        cell.removeAttribute('data-trip-delivered-aria');
+        if (!cell.matches('[data-readonly-cell],[data-derived-source]')) cell.removeAttribute('aria-readonly');
+      }
+    }
+  }
   function applyResult(cell, result) {
     if (Number(cell.dataset.revision || 0) > result.revision) return;
+    updateTripDelivery(cell.parentElement,result);
     if ('formula' in result) {
       if (result.formula===null) delete cell.dataset.formula;
       else cell.dataset.formula=result.formula;
@@ -684,6 +706,11 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    const delivered=cell.closest('tr[data-trip-delivered]');
+    if (delivered && cell.dataset.column!=='A' && !cell.matches('[data-trip-services-cell],[data-trip-driver-cell]')) {
+      report(tripDeliveryMessage(delivered),'info');
+      return;
+    }
     if (cell.hasAttribute('data-trip-transport-editor') && window.VitrineTripTransport) {
       window.VitrineTripTransport.open(cell,firstCharacter);
       return;
@@ -1058,6 +1085,8 @@
       if (status) cell.style.setProperty('--status-fill',status.color); else cell.style.removeProperty('--status-fill');
       cell.dataset.choices = JSON.stringify(statuses.map(item => item.name));
       window.VitrineDisplay?.paintCell(cell);
+      if (isTripGrid) updateTripDelivery(cell.parentElement,{
+        tripDelivered:key(status?.name??cell.textContent)==='сдан',revision:Number(cell.dataset.revision||0)});
     });
   });
   const table = document.querySelector('.vitrine-table');
@@ -1277,6 +1306,8 @@
     select(next); next.focus({preventScroll:true}); reveal(next); return true;
   }
   function askClear(cell) {
+    const delivered=cell.closest('tr[data-trip-delivered]');
+    if (delivered) { report(tripDeliveryMessage(delivered),'info'); return; }
     if (cell.dataset.kind === 'password') {
       report('Откройте редактор ячейки для смены пароля.', 'info');
       return;
@@ -1496,6 +1527,8 @@
       return;
     }
     if (target.dataset.derivedSource) { notifyDerivedCell(target); return; }
+    const delivered=target.closest('tr[data-trip-delivered]');
+    if (delivered) { report(tripDeliveryMessage(delivered),'info'); return; }
     if (target.hasAttribute('data-readonly-cell')) { report(target.dataset.readonlyCell, 'info'); return; }
     if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
     if (!source) {
@@ -1556,7 +1589,7 @@
   on(window,'resize', fitEditor);
   window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clearUnavailableSelection,rememberCreatedTripRows,
     editing:()=>Boolean(active || clearTarget),
-    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,
+    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,updateTripDelivery,tripDeliveryMessage,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),
     applyRangeSave(cell,result){

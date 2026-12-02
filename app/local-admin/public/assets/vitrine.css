@@ -3475,6 +3475,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine[data-workspace-table="vyvoz"]:not([data-vitrine-catalog]) .vitrine-table tbody tr:not([data-trip-draft]) > td:is([data-column="P"],[data-column="S"])[data-readonly-cell]:not(.is-current-cell) {
   background:var(--vitrine-readonly-fill,var(--vitrine-preset-gray));
 }
+.vitrine[data-workspace-table="vyvoz"] .vitrine-table tbody tr[data-trip-delivered] > :is(td[data-edit-cell],th) {
+  background-color:var(--vitrine-preset-gray,var(--vitrine-readonly-fill,var(--surface-muted))) !important;
+  color:var(--vitrine-preset-gray-ink,var(--text-main)) !important;
+}
 .vitrine tr:not([data-trip-draft]) > td[data-derived-source]:empty::before { content:"—"; color:var(--text-muted); }
 .vitrine .vitrine-derived-icon { position:relative; display:inline-flex; align-items:center; margin-inline-start:3px; vertical-align:middle; color:var(--text-muted); }
 .vitrine .vitrine-derived-icon svg { width:12px; height:12px; }
