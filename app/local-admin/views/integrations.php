@@ -19,12 +19,12 @@ $moscow=new DateTimeZone('Europe/Moscow');
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
   <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($actor)) ?>">
   <title>Интеграции — ЛК ДЛТК</title>
-  <script src="<?= $url('/assets/vitrine-theme.js') ?>"></script>
+  <script src="<?= $url('/assets/vitrine-theme.js') ?>" data-prepare-grid-layout></script>
   <?php $vitrineStylesheet(); ?>
   <script defer src="<?= $url('/assets/vitrine-tab-gate.js?v=session-recheck') ?>"></script>
   <template id="vitrine-startup-scripts">
     <script data-src="<?= $url('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
-    <script data-src="<?= $url('/assets/vitrine-integrations.js?v=integration-directory') ?>"></script>
+    <script data-src="<?= $url('/assets/vitrine-integrations.js?v=integration-directory-2') ?>"></script>
   </template>
 </head>
 <body class="vitrine">
@@ -50,16 +50,17 @@ $moscow=new DateTimeZone('Europe/Moscow');
     <div class="vitrine-grid-region">
       <section class="table-card vitrine-table-card" aria-label="Справочник «Интеграции»">
         <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Таблица интеграций">
-          <table class="table vitrine-table">
+          <table class="table vitrine-table" data-integration-grid data-original-columns="A,B,C,D,E,F"
+                 data-initial-widths='{"A":152,"B":178,"C":178,"D":408,"E":102,"F":212}'>
             <caption class="vitrine-sr-only">Справочник «Интеграции». Пустые поля сохраняют действующие учётные данные.</caption>
             <thead>
               <tr>
-                <th scope="col">Интеграция</th>
-                <th scope="col">Токен / API-ключ / Логин</th>
-                <th scope="col">Секрет / Пароль</th>
-                <th scope="col">Результат проверки</th>
-                <th scope="col">Подключение</th>
-                <th scope="col">Изменения</th>
+                <th scope="col" data-column="A">Интеграция</th>
+                <th scope="col" data-column="B">Токен / API-ключ / Логин</th>
+                <th scope="col" data-column="C">Секрет / Пароль</th>
+                <th scope="col" data-column="D">Результат проверки</th>
+                <th scope="col" data-column="E">Подключение</th>
+                <th scope="col" data-column="F">Изменения</th>
               </tr>
             </thead>
             <tbody>
@@ -73,7 +74,7 @@ $moscow=new DateTimeZone('Europe/Moscow');
               ?>
               <tr data-integration-provider="<?= $escape($provider) ?>" data-integration-title="<?= $escape($title) ?>"
                   data-integration-version="<?= (int)$status['version'] ?>">
-                <td>
+                <td data-column="A">
                   <?= $escape($title) ?>
                   <button type="button" class="vitrine-cell-icon" data-integration-toggle
                           data-employee-access-indicator="<?= $status['enabled'] ? 'active' : 'paused' ?>"
@@ -82,12 +83,12 @@ $moscow=new DateTimeZone('Europe/Moscow');
                     <?php require __DIR__.'/vitrine-play-pause.php'; ?>
                   </button>
                 </td>
-                <?php foreach ($fields as $key=>$label):
+                <?php $column='B'; foreach ($fields as $key=>$label):
                     $passwordEyeField=$formId.'-'.$key;
                     $passwordEyeLabel='Показать значение: '.$label;
                     $passwordEyeInline=true;
                 ?>
-                <td>
+                <td data-column="<?= $column ?>">
                   <div class="auth-password">
                     <input class="field-input" type="password" id="<?= $escape($passwordEyeField) ?>" form="<?= $escape($formId) ?>"
                            autocomplete="new-password" spellcheck="false" maxlength="256" data-integration-key="<?= $escape($key) ?>"
@@ -96,11 +97,11 @@ $moscow=new DateTimeZone('Europe/Moscow');
                     <?php require __DIR__.'/password-eye.php'; unset($passwordEyeInline,$passwordEyeLabel); ?>
                   </div>
                 </td>
-                <?php endforeach; ?>
-                <?php if (count($fields)<2): ?><td>—</td><?php endif; ?>
-                <td><span data-integration-status role="status" title="<?= $escape($checkText) ?>"><?= $escape($checkText) ?></span></td>
-                <td><button type="button" class="btn btn-secondary" data-integration-check<?= $status['canCheck'] ? '' : ' disabled' ?>>Проверить</button></td>
-                <td>
+                <?php $column='C'; endforeach; ?>
+                <?php if (count($fields)<2): ?><td data-column="C">—</td><?php endif; ?>
+                <td data-column="D"><span data-integration-status role="status" title="<?= $escape($checkText) ?>"><?= $escape($checkText) ?></span></td>
+                <td data-column="E"><button type="button" class="btn btn-secondary" data-integration-check<?= $status['canCheck'] ? '' : ' disabled' ?>>Проверить</button></td>
+                <td data-column="F">
                   <button type="submit" form="<?= $escape($formId) ?>" class="btn btn-primary" data-integration-save disabled>Сохранить</button>
                   <button type="reset" form="<?= $escape($formId) ?>" class="btn btn-secondary" data-integration-cancel disabled>Отмена</button>
                 </td>

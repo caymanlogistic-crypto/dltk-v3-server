@@ -8,6 +8,8 @@
   const gate = () => !window.VitrineTabGate || window.VitrineTabGate.active();
   const notice = (message, tone) => window.PlanexNotifications.show({message, tone});
   const hideFields = [];
+  const grid = document.querySelector('[data-integration-grid]');
+  if (grid) window.VitrineGridLayout?.finishInitial(grid);
 
   async function request(url, body, signal) {
     const response = await fetch(url, {
