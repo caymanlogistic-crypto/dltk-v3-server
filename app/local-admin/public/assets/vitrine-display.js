@@ -120,46 +120,15 @@
   setInterval(applyBuffered,500);
   const region = table.closest('.vitrine-grid-region');
   const defaultWidth = region.dataset.gridDefaultWidth;
-  const columns = Array.from(table.querySelectorAll('thead th[data-column]')).map(node => ({letter:node.dataset.column,label:node.querySelector('.vitrine-column-label').textContent}));
-  const originalOrder = columns.map(column => column.letter);
-  const freezeColumns = table.hasAttribute('data-freeze-columns');
-  const scrollContainer = table.parentElement;
-  const rowNumberHeader = table.querySelector('thead .vitrine-row-number');
   const headersByColumn = new Map([...table.querySelectorAll('thead th[data-column]')].map(header=>[header.dataset.column,header]));
-  let frozenColumns = [];
-  let frozenOffsets = new Map();
-  let frozenHeaders = [];
-  function updateFrozenWidths(force=false) {
-    let offset = rowNumberHeader.getBoundingClientRect().width;
-    const limit = scrollContainer.clientWidth - 64;
-    const next = [];
-    const offsets = new Map();
-    for (const header of frozenHeaders) {
-      const width = header.getBoundingClientRect().width;
-      if (offset+width > limit) break;
-      const letter = header.dataset.column;
-      next.push(letter);
-      offsets.set(letter,offset);
-      offset += width;
-    }
-    if (!force && next.length===frozenColumns.length && next.every(letter=>frozenOffsets.get(letter)===offsets.get(letter))) return;
-    frozenColumns=next;
-    frozenOffsets=offsets;
-    table.dataset.frozenCount=String(next.length);
-    markFrozenColumns(table.querySelectorAll(':is(th,td)[data-column]'));
-  }
-  const frozenWidthObserver = freezeColumns ? new ResizeObserver(()=>updateFrozenWidths()) : null;
-  function markFrozenColumns(cells) {
-    for (const cell of cells) {
-      const index = frozenColumns.indexOf(cell.dataset.column);
-      if (index===-1) delete cell.dataset.frozenColumn;
-      else {
-        cell.dataset.frozenColumn=String(index+1);
-        cell.style.setProperty('--vitrine-frozen-offset',frozenOffsets.get(cell.dataset.column)+'px');
-      }
-      cell.toggleAttribute('data-frozen-edge',index!==-1 && index===frozenColumns.length-1);
-    }
-  }
+  const initialColumns = table.hasAttribute('data-original-columns');
+  const originalOrder = initialColumns ? table.dataset.originalColumns.split(',').filter(letter=>headersByColumn.has(letter)) : [...headersByColumn.keys()];
+  const columns = originalOrder.map(letter=>({letter,label:headersByColumn.get(letter).querySelector('.vitrine-column-label').textContent}));
+  const freezeColumns = table.hasAttribute('data-freeze-columns');
+  const layout = window.VitrineGridLayout;
+  const initialWidths = initialColumns && layout.finishInitial(table);
+  const frozen = freezeColumns ? layout.forTable(table) : null;
+  const scrollContainer = table.parentElement;
   let catalog = {};
   try { catalog = JSON.parse(document.getElementById('vitrine-status-data')?.content || '{}'); } catch {}
   const palette = catalog.palette || [];
@@ -265,35 +234,30 @@
   function displayOrder() {
     return [...state.pinned,...state.order.filter(letter=>!state.pinned.includes(letter))];
   }
-  function applyColumns() {
+  function applyColumns(alreadyRendered = false) {
     if (matrix) return;
-    applyOrder(displayOrder());
     const hiddenColumns = new Set(state.hidden);
-    table.querySelectorAll('[data-column]').forEach(node=>{node.hidden=hiddenColumns.has(node.dataset.column);});
-    if (freezeColumns) {
-      for (const [letter,header] of headersByColumn) {
-        header.querySelector('[data-column-pin]').setAttribute('aria-pressed',String(state.pinned.includes(letter)));
+    if (!alreadyRendered) {
+      applyOrder(displayOrder());
+      table.querySelectorAll('[data-column]').forEach(node=>{node.hidden=hiddenColumns.has(node.dataset.column);});
+      if (freezeColumns) {
+        for (const [letter,header] of headersByColumn) {
+          header.querySelector('[data-column-pin]').setAttribute('aria-pressed',String(state.pinned.includes(letter)));
+        }
       }
-      frozenHeaders=state.pinned.filter(letter=>!hiddenColumns.has(letter)).map(letter=>headersByColumn.get(letter));
-      frozenWidthObserver.disconnect();
-      frozenWidthObserver.observe(scrollContainer);
-      frozenWidthObserver.observe(rowNumberHeader,{box:'border-box'});
-      frozenHeaders.forEach(header=>frozenWidthObserver.observe(header,{box:'border-box'}));
-      updateFrozenWidths(true);
     }
+    frozen?.setHeaders(state.pinned.filter(letter=>!hiddenColumns.has(letter)).map(letter=>headersByColumn.get(letter)));
     window.dispatchEvent(new CustomEvent('vitrine-columns-updated'));
   }
   let columnWidths={};
   function applyCellWidth(node) {
-    const width=columnWidths[node.dataset.column];
-    if (width!==undefined) node.style.setProperty('--vitrine-cell-width',width+'px');
-    else node.style.removeProperty('--vitrine-cell-width');
+    layout.setWidth(node,columnWidths[node.dataset.column]);
   }
-  function applyWidths(widths) {
+  function applyWidths(widths, alreadyRendered = false) {
     if (matrix) return;
     const defaults=editsDefaults ? {} : validWidths(layoutDefaults?.settings?.widths);
     columnWidths={...defaults,...widths};
-    table.querySelectorAll('[data-column]').forEach(applyCellWidth);
+    if (!alreadyRendered) table.querySelectorAll('[data-column]').forEach(applyCellWidth);
   }
   function lineColor(preset, colorPreset) {
     if (colorPreset!=='night') return preset.color;
@@ -530,12 +494,12 @@
       const nodes=new Map(Array.from(row.querySelectorAll('td[data-column]')).map(node=>[node.dataset.column,node]));
       const fragment=document.createDocumentFragment();
       for(const letter of order){const cell=nodes.get(letter);if(!cell)continue;cell.hidden=state.hidden.includes(letter);applyCellWidth(cell);paintCell(cell);fragment.append(cell);}
-      if (freezeColumns) markFrozenColumns(nodes.values());
+      frozen?.mark(nodes.values());
       row.append(fragment);
     }
   }
   window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows});
-  applyWidths(state.widths);applyLines();applyLayoutWidth();applyColumns();paintAll();
+  applyWidths(state.widths,initialWidths);applyLines();applyLayoutWidth();applyColumns(initialColumns);paintAll();
   let dialog,body,foot,title,opener,draft,mode,dragged,columnContext;
   let savingDialog=false;
   const el = (tag,cls,text) => { const node=document.createElement(tag); if(cls) node.className=cls; if(text!==undefined) node.textContent=text; return node; };

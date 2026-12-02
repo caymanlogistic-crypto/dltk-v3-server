@@ -9,7 +9,7 @@ declare(strict_types=1);
        data-draft-fields="<?= $escape(wjson($catalogGrid['draftFields'])) ?>">
 <?php endif; ?>
 <?php
-(static function (array $columns, ?array $tripDraft, array $fields, int $draftRowCount, Closure $escape, Closure $columnClass): void {
+(static function (array $columns, ?array $tripDraft, array $fields, int $draftRowCount, Closure $escape, Closure $columnClass, array $initialColumnHidden): void {
     $template = $tripDraft ?? ['rowLabel'=>'','draftSlot'=>true,
         'readOnly'=>array_fill_keys(array_column(array_filter($columns,static fn(array $column): bool=>($column['export']??true)===false),'letter'),
             'Сначала сохраните машину и укажите водителя.'),
@@ -21,6 +21,6 @@ declare(strict_types=1);
         'rowIndex'=>-$slot,'rowLabel'=>'','draftSlot'=>true,'tripDraft'=>$tripDraft!==null,
     ]),range(1,$count));
     require __DIR__.'/vitrine-rows.php';
-})($columns,$tripDraft,$catalogGrid['draftFields']??[],$catalogGrid['draftRowCount']??3,$escape,$columnClass);
+})($columns,$tripDraft,$catalogGrid['draftFields']??[],$catalogGrid['draftRowCount']??3,$escape,$columnClass,$initialColumnHidden);
 ?>
 </tbody>
