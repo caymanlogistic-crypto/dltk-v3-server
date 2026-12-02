@@ -195,7 +195,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=1')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot')) ?>"></script>
@@ -401,7 +401,6 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
               <path d="M16 3v4M8 3v4M3 11h18M8 15h2M14 15h2"/>
             </svg>
           </button>
-          <button class="btn btn-secondary" type="button" data-trip-today-jump>Сегодня</button>
         </div>
         <?php else: ?>
         <?php require __DIR__.'/vitrine-export-button.php'; ?>

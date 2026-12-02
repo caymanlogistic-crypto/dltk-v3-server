@@ -2,10 +2,9 @@
 
 (() => {
   const trigger=document.querySelector('[data-trip-day-calendar]');
-  const today=document.querySelector('[data-trip-today-jump]');
   const rows=window.VitrineRows;
   const calendar=window.VitrineCalendar;
-  if (!trigger || !today || !rows || !calendar) return;
+  if (!trigger || !rows || !calendar) return;
 
   const messages={
     editing:'Сначала завершите редактирование или вставку.',
@@ -23,7 +22,7 @@
       notify('Не удалось перейти к выбранной дате. Повторите попытку.','danger');
     }
   }
-  const picker=calendar.attachTrigger(trigger,{
+  calendar.attachTrigger(trigger,{
     label:'Перейти к дате',
     min:'0001-01-01',
     max:'9999-12-31',
@@ -34,9 +33,5 @@
       return false;
     },
     onSelect:jump,
-  });
-  today.addEventListener('click',()=>{
-    picker.close();
-    jump(calendar.todayKey());
   });
 })();
