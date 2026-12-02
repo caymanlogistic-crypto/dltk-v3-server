@@ -327,6 +327,18 @@
   archiveToggle?.addEventListener('click',()=>confirmRow());
   remove?.addEventListener('click',()=>confirmRow('delete'));
   if (deleteDialog) bindForm(deleteDialog, async fields => {
+    if (target.action==='deleteRows') {
+      if (window.VitrineGrid.rangeBusy()) throw new Error('Дождитесь сохранения таблицы.');
+      const payload={...target.row,reason:fields.get('reason')?.trim()??''};
+      const write=request(target.action,payload);
+      window.VitrineRows.trackRowWrite(payload.requestId,write.then(()=>true,()=>false));
+      const {deletedRows}=await write;
+      deleteDialog.close();
+      window.VitrineRange.clearRows();
+      await window.VitrineRows.refreshManifest({keepViewport:true,deletedRows});
+      notice(deletedRows.length===1 ? 'Строка удалена.' : 'Строки удалены.','success');
+      return;
+    }
     const payload=reason && !reason.disabled ? {...target.row,reason:fields.get('reason').trim()} : target.row;
     await request(target.action,payload);
     if (target.action==='delete') {
@@ -336,5 +348,15 @@
       return;
     }
     refresh({restore:'Запись восстановлена.',archive:'Запись перенесена в архив.'}[target.action]);
+  });
+  if (deleteDialog) window.VitrineDirectoryActions=Object.freeze({
+    confirmRows(selection) {
+      target={action:'deleteRows',row:{rows:selection,requestId:crypto.randomUUID()}};
+      deleteDialog.querySelector('#directory-delete-title').textContent='Удаление строк';
+      deleteDialog.querySelector('[data-directory-delete-text]').textContent='Удалить выбранные строки ('+selection.length+')?';
+      deleteDialog.querySelector('[type=submit]').textContent='Удалить';
+      if (reason) { reasonField.hidden=reason.disabled=false; reason.value=''; }
+      deleteDialog.showModal();
+    }
   });
 })();

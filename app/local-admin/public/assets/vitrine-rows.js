@@ -920,6 +920,8 @@
     rangeRows,
     cachedRangeRows,
     readRangeRows,
+    tripDraftKeys:()=>tripDraftBody ? drafts.map(row=>row.dataset.rowNumber) : [],
+    freshRangeRows:async keys=>Array.from((await fetchRows(keys.map(Number),appliedSearch)).rows),
     revealRangeEnd,
     invalidateRangeRows,
     visibleColumns,

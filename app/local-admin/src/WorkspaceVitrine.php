@@ -540,7 +540,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
                 throw new ApiError('invalid_edit','Введите значение для новой строки.');
             }
             $date=workspace_trip_day_draft_value($t,$body['row'],$body['draftAnchor']??null);
-            $body['row']=workspace_create_record($t,$date);
+            $pasted=($body['editAction']??null)==='paste';
+            $body['row']=workspace_create_record($t,$pasted ? null : $date,
+                $pasted && $date!==null && $body['column']!=='F' ? workspace_trip_date_key($date) : null);
             $created=['createdRow'=>$body['row']];
         }
         $r=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$t['id'],$body['row']])->fetch();if(!$r)throw new ApiError('not_found','Строка не найдена.',404);
@@ -811,7 +813,12 @@ function vitrine_store(array $body,bool $fromTripTransport=false): array {
             if($dependentPatch || $phonePatch || $unloadChanged)wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$r['id']]);
             wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;
         }
-        $revision++;if($writeValue)$values[$key]=$value;$statusId=$key==='A'?($body['statusId']??null):null;
+        $revision++;
+        if ($writeValue) {
+            $values[$key]=$value;
+            if ($key==='F') unset($values['tripClipboardDay']);
+        }
+        $statusId=$key==='A'?($body['statusId']??null):null;
         if ($key==='AZ' && $writeValue) workspace_trip_services_change_mode($t,$r,$values,$u,$before,$action,$request,$operation);
         if ($updateMargin && ($margin=workspace_trip_margin($values))!==$previousMargin) {
             $marginPatch=vitrine_update_catalog_value($t,$r,$values,'Z',$margin,$previousMargin,$u,$action,$request,$operation,false);

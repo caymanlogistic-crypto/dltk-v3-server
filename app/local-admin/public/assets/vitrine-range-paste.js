@@ -28,10 +28,14 @@
       cell.dataset.column==='M' && Number(cell.dataset.catalogId)>0;
   }
 
+  function writable(cell) {
+    return cell && !cell.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]') &&
+      !['client-managers','client-unload-points','unload-contacts'].includes(cell.dataset.kind) &&
+      cell.dataset.draftType!=='password' && cell.dataset.kind!=='password';
+  }
+
   function check(cell) {
-    if (!cell || cell.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]') ||
-        ['client-managers','client-unload-points','unload-contacts'].includes(cell.dataset.kind) ||
-        cell.dataset.draftType==='password' || cell.dataset.kind==='password') {
+    if (!writable(cell)) {
       const address=cell ? cell.dataset.column+(cell.closest('tr').querySelector('th')?.firstChild?.textContent??'') : '';
       throw new Error([address,'Ячейка недоступна для вставки.'].filter(Boolean).join(' · '));
     }
@@ -45,14 +49,17 @@
       fieldColorStatus:grid.fieldColorStatus(cell),initial:payload(cell,'')};
   }
 
-  async function send(action,changes,pasteRequestId) {
+  async function send(action,changes,pasteRequestId,insertBefore) {
     const cells=changes.map(item=>item.payload);
-    const signature=JSON.stringify({action,cells,pasteRequestId});
+    const signature=JSON.stringify({action,cells,pasteRequestId,insertBefore});
     const requestId=retry?.signature===signature ? retry.id : crypto.randomUUID();
-    const body=JSON.stringify({action,cells,requestId,pasteRequestId});
+    const body=JSON.stringify({action,cells,requestId,pasteRequestId,insertBefore});
     if (new TextEncoder().encode(body).length>99000) throw new Error('Диапазон слишком большой. Вставьте его частями.');
     retry={signature,id:requestId};
-    const write=fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
+    const scope=window.VitrineGridScope;
+    const endpoint=scope.url('/api/vitrine/cell');
+    const view=insertBefore && scope.currentTripView ? '&tripView='+encodeURIComponent(scope.currentTripView) : '';
+    const write=fetch(endpoint+view,{
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body
@@ -62,7 +69,8 @@
       if (!Array.isArray(data.cells) || data.cells.length!==changes.length) throw new Error('Не удалось подтвердить сохранение диапазона. Обновите таблицу.');
       return data;
     });
-    rows.trackRowWrite(requestId,write.then(data=>Boolean(data.removedRows?.length || data.restoredRows?.length),()=>false));
+    rows.trackRowWrite(requestId,write.then(data=>Boolean(data.removedRows?.length || data.restoredRows?.length ||
+      Object.keys(data.createdRows??{}).length),()=>false));
     const data=await write;
     const keys=new Set();
     for (const [i,item] of data.cells.entries()) {
@@ -80,12 +88,36 @@
     return {saved,requestId,createdRows:data.createdRows??{},removedRows:data.removedRows??[],restoredRows:data.restoredRows??[]};
   }
 
-  async function paste(anchor,source) {
+  function tripDestination(anchor,source,{columns,selected,shift},insertBefore) {
+    const visible=rows.visibleColumns();
+    const x=selected?.length ? 0 : visible.indexOf(anchor.dataset.column);
+    const from=columns??visible.slice(x,x+source[0].length);
+    if (from.length!==source[0].length) throw new Error('Вставка выходит за границы столбцов.');
+    if (insertBefore) {
+      const keys=rows.tripDraftKeys().slice(0,source.length);
+      if (keys.length<source.length) throw new Error('Вставьте строки частями.');
+      return {rowKeys:keys,columns:from};
+    }
+    if (!shift && selected?.length>1) {
+      if (selected.length%source.length!==0) throw new Error('Число строк в буфере не совпадает с выделением.');
+      return {rowKeys:selected,columns:from};
+    }
+    const all=rows.rangeRows();
+    const at=all.indexOf(anchor.dataset.row);
+    let tail=at<0 ? [] : all.slice(at);
+    if (Number(anchor.dataset.row)>0) tail=tail.filter(id=>Number(id)>0);
+    const keys=tail.slice(0,source.length);
+    if (keys.length!==source.length) throw new Error('Вставка выходит за границы строк.');
+    return {rowKeys:keys,columns:from};
+  }
+
+  async function paste(anchor,source,options=null) {
     if (grid.rangeBusy() || grid.editing()) throw new Error('Завершите текущую правку перед вставкой.');
     return transaction(async ()=>{
-      const {rowKeys,columns}=range.destination(anchor,source);
+      const insertBefore=options?.shift && Number(anchor.dataset.row)>0 ? Number(anchor.dataset.row) : undefined;
+      const {rowKeys,columns}=options ? tripDestination(anchor,source,options,insertBefore) : range.destination(anchor,source);
       const loaded=await rows.readRangeRows(rowKeys);
-      const day=anchor.closest('[data-trip-draft-date]')?.dataset.tripDraftDate;
+      const day=insertBefore ? null : anchor.closest('[data-trip-draft-date]')?.dataset.tripDraftDate;
       if (day && loaded.some(row=>row.dataset.tripDraftDate!==day)) {
         throw new Error('Вставьте данные в свободные строки этой даты частями.');
       }
@@ -99,6 +131,7 @@
           const cell=cellAt(row,column);
           const {value,source:ref}=copiedRow[c%copiedRow.length];
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
+          if (options?.wholeRows && (!writable(cell) || requiresForm(cell))) continue;
           if (ref?.column===column && cell?.matches('[data-trip-service-result],[data-trip-storage-date]')) {
             const tripInputs=cell.hasAttribute('data-trip-storage-date') ? ['E','I'] : ['E','I','BB'];
             if (copiedRow.some(other=>other.source?.row===ref.row && tripInputs.includes(other.source.column))) continue;
@@ -109,6 +142,7 @@
           })) continue;
           check(cell);
           const change=rememberBefore(cell);
+          if (options?.wholeRows && value===change.before) continue;
           if (value!=='' && requiresForm(cell)) throw new Error('Откройте форму «Сдача» для выбора точки.');
           const key=change.initial.row+':'+column;
           byTarget.add(key);
@@ -122,8 +156,11 @@
           changes.push({...change,payload:{...payload(cell,value),...(ref ? {source:ref} : {})}});
         }
       }
-      if (!changes.length) throw new Error('В буфере нет данных для новых строк.');
-      const {saved,requestId,createdRows,removedRows}=await send('pasteRange',changes);
+      if (!changes.length) {
+        if (options?.wholeRows && loaded.every(row=>!row.hasAttribute('data-trip-draft'))) return;
+        throw new Error('В буфере нет данных для новых строк.');
+      }
+      const {saved,requestId,createdRows,removedRows}=await send('pasteRange',changes,undefined,insertBefore);
       const history=[];
       let blocked=false;
       for (const change of changes) {
@@ -157,10 +194,11 @@
       if (createdKeys.length || removedRows.length) {
         try {
           const focusKey=createdRows[anchor.dataset.row] ? anchor.dataset.row : createdKeys[0];
-          const focus=focusKey && Number(anchor.dataset.row)<0
+          const focus=focusKey && (Number(anchor.dataset.row)<0 || insertBefore)
             ? {row:Number(createdRows[focusKey]),column:changes.find(change=>change.initial.row===Number(focusKey)).initial.column,origin:anchor}
             : null;
-          await rows.refreshManifest({focus,filledDrafts:createdKeys,deletedRows:removedRows,keepViewport:removedRows.length>0});
+          await rows.refreshManifest({focus,filledDrafts:createdKeys,deletedRows:removedRows,
+            keepViewport:removedRows.length>0 || Boolean(insertBefore)});
         } catch (error) {
           window.PlanexNotifications.show({tone:'danger',message:'Рейсы сохранены. Обновите таблицу, чтобы их увидеть.'});
         }

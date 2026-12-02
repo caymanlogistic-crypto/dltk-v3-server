@@ -42,6 +42,11 @@ function workspace_trip_date_group_key(mixed $raw): string {
     return workspace_trip_date_key($raw) ?? ($raw===null || (is_string($raw) && trim($raw)==='') ? 'undated' : 'ambiguous');
 }
 
+function workspace_trip_display_group(mixed $raw,mixed $placement): string {
+    return is_string($placement) && ($placement==='undated' || $placement==='ambiguous' || workspace_trip_move_date_valid($placement))
+        ? $placement : workspace_trip_date_group_key($raw);
+}
+
 function workspace_trip_day_draft_date(int $row): ?string {
     if (!preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})(?:0[1-9]|10)$/D',(string)$row,$parts)
         && !preg_match('/^-(20[0-9]{2})([0-9]{2})([0-9]{2})[12]$/D',(string)$row,$parts)) return null;
@@ -58,9 +63,10 @@ function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?s
     workspace_require('field','F','view',$table['id']);
     workspace_require('field','F','edit',$table['id']);
     if (is_int($anchor) && $anchor>1) {
-        $raw=wquery("SELECT JSON_EXTRACT(values_json,'$.F') FROM records WHERE table_id=? AND row_num=? AND archived=0",
-            [$table['id'],$anchor])->fetchColumn();
-        $valid=is_string($raw) && workspace_trip_date_key(json_decode($raw,true))===$date;
+        $record=wquery("SELECT JSON_EXTRACT(values_json,'$.F') AS trip_date,
+            JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement
+            FROM records WHERE table_id=? AND row_num=? AND archived=0",[$table['id'],$anchor])->fetch();
+        $valid=$record && workspace_trip_record_group($record)===$date;
     } else {
         $valid=$anchor===null && $date<=workspace_trip_today()->modify('+7 days')->format('Y-m-d');
     }
@@ -88,17 +94,20 @@ function workspace_trip_date_group_label(string $key): string {
 }
 
 function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters): array {
-    if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) return ['rowIds'=>$ids,'tripDateGroups'=>[]];
+    if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) {
+        return ['rowIds'=>workspace_trip_row_order_apply(['flat'=>$ids],$table['id'])['flat'],'tripDateGroups'=>[]];
+    }
     $today=workspace_trip_today();
     $dates=[];
     $keys=[];
     foreach (array_chunk($ids,10000) as $batch) {
         $placeholders=implode(',',array_fill(0,count($batch),'?'));
-        $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS load_date FROM records
+        $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS trip_date,
+            JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement FROM records
             WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$batch]);
         foreach ($rows as $row) {
-            $raw=$row['load_date']??'null';
-            $key=$keys[$raw]??=workspace_trip_date_group_key(json_decode($raw,true));
+            $raw=($row['placement']??'').'|'.($row['trip_date']??'null');
+            $key=$keys[$raw]??=workspace_trip_record_group($row);
             $dates[$key][]=(int)$row['row_num'];
         }
     }
@@ -107,11 +116,11 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
 }
 
 function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous): array {
+    $dates=workspace_trip_row_order_apply($dates,$tableId);
     $ambiguous=$dates['ambiguous']??[];
     $undated=$dates['undated']??[];
     unset($dates['ambiguous'],$dates['undated']);
     ksort($dates,SORT_STRING);
-    $dates=workspace_trip_row_order_apply($dates,$tableId);
     if ($continuous) {
         $first=array_key_first($dates);
         $day=$first!==null && $first<$today->format('Y-m-d') ? new DateTimeImmutable($first,$today->getTimezone()) : $today;

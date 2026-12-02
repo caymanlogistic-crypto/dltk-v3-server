@@ -5,6 +5,43 @@ function workspace_trip_row_order_prefix(int $tableId): string {
     return 'trip-row-order-'.$tableId.'-';
 }
 
+function workspace_trip_order_records(array $table): PDOStatement {
+    return wquery("SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
+        JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement
+        FROM records r WHERE r.table_id=? AND r.archived=FALSE
+            AND (r.metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,?)),''),'[^[:space:] ]')
+                OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))
+        ORDER BY r.row_num",[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']]);
+}
+
+function workspace_trip_record_group(array $record): string {
+    return workspace_trip_display_group(json_decode($record['trip_date']??'null',true),$record['placement']);
+}
+
+function workspace_trip_insert_order(array $table,int $before,array $inserted): void {
+    $grid=workspace_trip_view_grid($table);
+    $grouped=workspace_can('field','F','view',$table['id']) && workspace_preferences($grid)['settings']['groupTripsByDate'];
+    $records=[];
+    foreach (workspace_trip_order_records($table) as $record) $records[(int)$record['row_num']]=$record;
+    if (!isset($records[$before])) workspace_directory_conflict();
+    $group=$grouped ? workspace_trip_record_group($records[$before]) : 'flat';
+    $new=array_fill_keys($inserted,true);
+    $members=[];
+    foreach ($records as $row=>$record) {
+        if (!isset($new[$row]) && (!$grouped || workspace_trip_record_group($record)===$group)) $members[]=$row;
+    }
+    if ($grouped) foreach ($inserted as $row) {
+        wquery("UPDATE records SET values_json=JSON_SET(values_json,'$.tripClipboardDay',?) WHERE table_id=? AND row_num=?",
+            [$group,$table['id'],$row]);
+    }
+    $ordered=workspace_trip_row_order_apply([$group=>$members],$table['id'])[$group];
+    array_splice($ordered,array_search($before,$ordered,true),0,$inserted);
+    wquery('INSERT INTO workspace_meta(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+        [workspace_trip_row_order_prefix($table['id']).$group,wjson($ordered)]);
+    workspace_audit(['tableId'=>$table['id'],'row'=>$before,'label'=>'Порядок рейсов','after'=>$inserted,
+        'action'=>'reorder','category'=>'row']);
+}
+
 /** Retain ranked members of each date and append unranked members in row-number order. */
 function workspace_trip_row_order_apply(array $groups,int $tableId): array {
     if (!$groups) return $groups;
@@ -56,23 +93,21 @@ function workspace_trip_row_reorder(): never {
     $result=workspace_transaction(static function () use ($table,$source,$target,$after,$date,$sourceDate,$crossesDay,$requestId,$actor): array {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$requestId])->fetchColumn();
         if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
-        $records=wquery("SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F') AS trip_date
-            FROM records r WHERE r.table_id=? AND r.archived=FALSE
-              AND JSON_EXTRACT(r.values_json,'$.F') IS NOT NULL
-              AND (r.metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,?)),''),'[^[:space:] ]')
-                OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))
-            ORDER BY r.row_num",[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']]);
+        $records=workspace_trip_order_records($table);
         $groups=[$sourceDate=>[],$date=>[]];
         $parsed=[];
         $recordId=null;
+        $sourcePlacement=null;
         foreach ($records as $record) {
             $row=(int)$record['row_num'];
-            $raw=$record['trip_date'];
-            if (!array_key_exists($raw,$parsed)) $parsed[$raw]=workspace_trip_date_key(json_decode($raw,true));
-            $day=$parsed[$raw];
+            $raw=($record['placement']??'').'|'.($record['trip_date']??'null');
+            $day=$parsed[$raw]??=workspace_trip_record_group($record);
             if (!isset($groups[$day])) continue;
             $groups[$day][]=$row;
-            if ($row===$source && $day===$sourceDate) $recordId=(int)$record['id'];
+            if ($row===$source && $day===$sourceDate) {
+                $recordId=(int)$record['id'];
+                $sourcePlacement=$record['placement'];
+            }
         }
         $records->closeCursor();
         if ($recordId===null || ($target!==null && !in_array($target,$groups[$date],true)) ||
@@ -97,6 +132,10 @@ function workspace_trip_row_reorder(): never {
                 'value'=>workspace_trip_date_display($date),'revision'=>$row['edits']['F']['revision']??0,
                 'reset'=>false,'original'=>$original,'currentValue'=>$row['values']['F']??'',
                 'compactKind'=>'date','requestId'=>$requestId.'-date','tripMove'=>true]);
+            if ($sourcePlacement!==null) {
+                wquery("UPDATE records SET values_json=JSON_REMOVE(values_json,'$.tripClipboardDay'),updated_at=UTC_TIMESTAMP(6)
+                    WHERE id=? AND JSON_CONTAINS_PATH(values_json,'one','$.tripClipboardDay')",[$recordId]);
+            }
             $result['dateCell']=['row'=>$source,'column'=>'F','value'=>vitrine_compact_display($saved['value'],'date'),
                 'revision'=>$saved['revision'],'edited'=>$saved['edited'],'original'=>$original,'baseHash'=>$row['baseHash']];
             $oldOrder=array_values(array_diff($ordered[$sourceDate],[$source]));

@@ -1343,10 +1343,11 @@
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
+    let value = event.clipboardData.getData('text/plain');
+    const copiedCell = event.clipboardData.getData('application/x-dltk-cell');
     event.preventDefault();
     if(cell&&!cell.isConnected&&window.VitrineRows){cell=await window.VitrineRows.activate(cell);if(!cell)return;}
     const target = cell || active.cell;
-    let value = event.clipboardData.getData('text/plain');
     let source = null;
     if (!inEditor && !active && window.VitrineRange) {
       if (!value && !window.VitrineRange.containsMany(target)) {
@@ -1354,11 +1355,13 @@
       }
       try {
         const data = window.VitrineRange.parse(value);
-        if (data.length>1 || data[0].length>1 || window.VitrineRange.containsMany(target)) {
+        const rowOptions=window.VitrineRowClipboard?.pasteOptions(value,false);
+        const useRows=rowOptions && (rowOptions.columns || rowOptions.selected.length);
+        if (useRows || data.length>1 || data[0].length>1 || window.VitrineRange.containsMany(target)) {
           if (value === '' && !data[0][0].source) {
             report('В буфере обмена нет текста.','info'); return;
           }
-          await window.VitrineRangePaste.paste(target,data);
+          await window.VitrineRangePaste.paste(target,data,useRows ? rowOptions : null);
           return;
         }
         value=data[0][0].value;
@@ -1378,7 +1381,7 @@
     if (target.hasAttribute('data-readonly-cell')) { report(target.dataset.readonlyCell, 'info'); return; }
     if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
     if (!source) {
-      try { source = JSON.parse(event.clipboardData.getData('application/x-dltk-cell') || 'null'); } catch {}
+      try { source = JSON.parse(copiedCell || 'null'); } catch {}
     }
     if (value.length > 20000) { report('Вставляйте одну ячейку размером до 20 000 символов.','danger'); return; }
     const paste = {source};
