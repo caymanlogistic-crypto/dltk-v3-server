@@ -197,9 +197,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     if ($source !== null) {
         if (!is_array($source) || !is_int($source['row']??null) || !is_string($source['column']??null) || !is_int($source['revision']??null) || !is_string($source['baseHash']??null) || !is_string($source['value']??null)) throw new ApiError('invalid_clipboard','Некорректный формат скопированной ячейки.');
         foreach ($sourceRows??$data['rows'] as $row) if ($row['rowIndex']===$source['row']) $sourceRow=$row;
-        if ($sourceRow===null || !isset($sourceRow['kinds'][$source['column']])) throw new ApiError('clipboard_source_missing','Скопированная ячейка больше не входит в текущую выборку. Скопируйте значение заново.',409);
-        $sourceKind = $sourceRow['kinds'][$source['column']];
-        if ($sourceKind!==$kind) throw new ApiError('clipboard_type_mismatch','Форматы ячеек не совпадают: '.$labels[$sourceKind].' → '.$labels[$kind].'. Вставка отменена.');
+        $sourceKind=$sourceRow['kinds'][$source['column']]??null;
+        if ($sourceKind!==null && $sourceKind!==$kind) throw new ApiError('clipboard_type_mismatch','Форматы ячеек не совпадают: '.$labels[$sourceKind].' → '.$labels[$kind].'. Вставка отменена.');
     }
     $column=$body['column'];
     $value=$body['value'];
@@ -336,6 +335,7 @@ function vitrine_save_cell(): never {
     }
     if (($body['action']??null)==='saveTripTransport') json_response(workspace_trip_transport_save($body));
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
+    if (($body['action']??null)==='deleteRows') json_response(workspace_delete_trip_rows($body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
     json_response(vitrine_table_cell($body));
 }
