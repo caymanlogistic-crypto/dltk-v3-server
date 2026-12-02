@@ -20,13 +20,57 @@
   let statusQueued = false;
   let remoteRefresh = null;
   let remoteTimer = null;
+  let latestBatch = 0n;
+  let cursor = 0n;
+  let expiredUndo = 0n;
+  const abandonedRedo = new Set();
+  let historyLimit = 20;
+  let batches = [];
+  let copies = [];
+  let pendingCopy = null;
+
+  const batchId = token => BigInt(token?.split(':',1)[0] ?? 0);
+
+  function trimHistory() {
+    // Copies follow their anchor batch. A trimmed server step stays hidden in this tab.
+    const saved = batches.filter(batch=>batch.id>expiredUndo && !abandonedRedo.has(batch.id));
+    const entries = [...saved,...copies].sort((a,b)=>a.id===b.id
+      ? Number(Boolean(a.restore))-Number(Boolean(b.restore)) : a.id<b.id ? -1 : 1);
+    for (const entry of entries.slice(0,Math.max(0,entries.length-historyLimit))) {
+      if (entry.restore) copies.splice(copies.indexOf(entry),1);
+      else expiredUndo = entry.id;
+    }
+  }
+
+  function clipboardStep(direction) {
+    const atCursor = copy => copy.id===cursor && copy.undone===(direction==='redo');
+    return direction==='undo' ? copies.findLast(atCursor) : copies.find(atCursor);
+  }
+
+  function savedStep(direction) {
+    const token = actions[direction];
+    const id = batchId(token);
+    return id>expiredUndo && !abandonedRedo.has(id) ? token : null;
+  }
 
   function updateButtons() {
-    for (const [direction,button] of Object.entries(buttons)) button.disabled = !actions[direction] || saving;
+    for (const [direction,button] of Object.entries(buttons)) {
+      button.disabled = saving || Boolean(pendingCopy) || !(clipboardStep(direction) || savedStep(direction));
+    }
   }
 
   function setActions(state) {
     actions = {undo:state.action,redo:state.redo};
+    batches = (state.history??[]).map(batch=>({...batch,id:BigInt(batch.id)}));
+    cursor = batches.find(batch=>!batch.undone)?.id ?? 0n;
+    const head = batches[0]?.id ?? 0n;
+    const newSave = head>latestBatch;
+    if (newSave) latestBatch = head;
+    const anchors = new Set(batches.map(batch=>batch.id));
+    for (const id of abandonedRedo) if (!anchors.has(id)) abandonedRedo.delete(id);
+    copies = copies.filter(copy=>(!newSave || !copy.undone) && (copy.id===0n || anchors.has(copy.id)));
+    historyLimit = state.limit ?? historyLimit;
+    trimHistory();
     updateButtons();
   }
 
@@ -41,6 +85,7 @@
       const state = await response.json();
       if (generation!==statusGeneration) return;
       supported = state.supported;
+      if (!supported) copies = [];
       setActions(state);
     }).catch(() => {}).finally(() => {
       statusRequest = null;
@@ -51,6 +96,28 @@
     });
     return statusRequest;
   }
+
+  function trackCopy(restore) {
+    const previous = pendingCopy;
+    const commit = async () => {
+      await previous;
+      await readStatus();
+      if (!supported) return;
+      copies = copies.filter(copy=>!copy.undone && copy.id<=cursor);
+      for (const batch of batches) if (batch.undone) abandonedRedo.add(batch.id);
+      copies.push({id:cursor,undone:false,restore});
+      trimHistory();
+    };
+    const task = commit().finally(() => {
+      if (pendingCopy===task) pendingCopy = null;
+      updateButtons();
+    });
+    pendingCopy = task;
+    updateButtons();
+    return task;
+  }
+
+  window.VitrineClipboardHistory = Object.freeze({trackCopy,settled:()=>pendingCopy,refresh:readStatus});
 
   function editorBusy() {
     return Boolean(document.querySelector('dialog[open]') || window.VitrineGrid?.editing()
@@ -72,13 +139,20 @@
   }
 
   async function moveHistory(direction) {
-    if (saving || editorBusy()) return;
+    if (saving || pendingCopy || editorBusy()) return;
     saving = true;
-    const expected = actions[direction];
+    const copy = clipboardStep(direction);
+    const expected = savedStep(direction);
     updateButtons();
     try {
+      if (copy) {
+        await copy.restore(direction);
+        copy.undone = direction==='undo';
+        notice(messages[direction].success,'success');
+        return;
+      }
       if (!expected) await readStatus();
-      const target = expected ?? actions[direction];
+      const target = expected ?? savedStep(direction);
       if (!target) {
         notice(messages[direction].empty,'info');
         return;

@@ -110,8 +110,10 @@ function workspace_undo_token(array $batch): string {
 function workspace_undo_status(array $actor): array {
     $authority = workspace_undo_authority($actor);
     $undo = $redo = null;
+    $history = [];
     $batches = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? ORDER BY id DESC',[$actor['id']]);
     foreach ($batches as $batch) {
+        $history[] = ['id'=>(string)$batch['id'],'undone'=>(bool)$batch['undone']];
         if ((int)$batch['undone']) $redo = $batch;
         else $undo ??= $batch;
     }
@@ -119,7 +121,7 @@ function workspace_undo_status(array $actor): array {
         return $batch && !(int)$batch['protected_change'] && hash_equals($batch['authority'],$authority)
             ? workspace_undo_token($batch) : null;
     };
-    return ['action'=>$available($undo),'redo'=>$available($redo)];
+    return ['action'=>$available($undo),'redo'=>$available($redo),'history'=>$history,'limit'=>WORKSPACE_UNDO_LIMIT];
 }
 
 function workspace_undo_where(string $table,array $row): array {

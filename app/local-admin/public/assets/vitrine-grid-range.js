@@ -301,14 +301,38 @@
     }
   }
 
-  function copied(area,data,selection) {
+  function showClipboard(state) {
     resetCopyCheck();
-    clipboard={...data,rowColumns:area.wholeRows ? area.columns : null};
-    copiedRange=area;
-    copiedSelection=selection;
+    ({clipboard,copiedRange,copiedSelection}=state);
     singleSelection=null;
     draw();
-    if (document.body.hasAttribute('data-copy-diagnostics')) checkCopiedFormats(area).catch(()=>{});
+    if (copiedRange && document.body.hasAttribute('data-copy-diagnostics')) checkCopiedFormats(copiedRange).catch(()=>{});
+  }
+
+  function flashCopiedCells(area) {
+    const ids=new Set(area.rowKeys);
+    const columns=new Set(area.columns);
+    const cells=[...table.querySelectorAll('tbody td[data-column]:not([hidden])')]
+      .filter(cell=>ids.has(rowKey(cell)) && columns.has(cell.dataset.column));
+    for (const cell of cells) cell.classList.remove('just-saved','just-remote','just-cleared','just-restored');
+    if (cells.length) void table.offsetWidth;
+    for (const cell of cells) cell.classList.add('just-restored');
+  }
+
+  function copied(area,data,selection) {
+    const before={clipboard,copiedRange,copiedSelection};
+    const after={clipboard:{...data,rowColumns:area.wholeRows ? area.columns : null},copiedRange:area,copiedSelection:selection};
+    showClipboard(after);
+    void window.VitrineClipboardHistory?.trackCopy(async direction=>{
+      const state=direction==='undo' ? before : after;
+      try {
+        await navigator.clipboard.writeText(state.clipboard?.text??'');
+      } catch {
+        throw new Error('Разрешите сайту запись в буфер обмена и повторите действие.');
+      }
+      showClipboard(state);
+      flashCopiedCells(state.copiedRange??area);
+    });
   }
 
   async function copy(cell,event=null,wholeRows=false) {

@@ -313,6 +313,8 @@
   }
   const tripDraftRequests=new WeakMap();
   async function writeCell(cell, value, reset = false, paste = null, editAction = null, orderStatus = undefined, dropoffDetails = undefined, fleetGroup = undefined, birthRevision = undefined, editFields = undefined) {
+    const pendingCopy=window.VitrineClipboardHistory?.settled();
+    if (pendingCopy) await pendingCopy;
     const draft=cell.closest('[data-trip-draft]');
     if (!draft && cell.closest('[data-draft-slot]')) return window.VitrineDirectoryDrafts.write(cell,value,fleetGroup);
     if (!fleetGroup && fleetGroups.length && cell.dataset.column==='P') {
@@ -1420,8 +1422,10 @@
     pendingCells.add(target); target.setAttribute('aria-busy','true');
     const before = snapshot(target);
     let created=false;
+    let historyRefresh;
     try {
       const result = await writeCell(target,value,false,paste);
+      historyRefresh=window.VitrineClipboardHistory?.refresh();
       window.VitrineRange?.pasted();
       if(result.createdRow){
         created=true;
@@ -1432,7 +1436,10 @@
       if (result.draftSaved) await window.VitrineDirectoryDrafts.finish(target);
       if (!result.draft) { flash(target); rememberPaste(before,result); }
     } catch(error) { report(error instanceof TypeError ? 'Нет связи с сервером. Вставка не выполнена.' : error.message,'danger'); }
-    finally { pendingCells.delete(target); target.removeAttribute('aria-busy'); if(!created && !isTripGrid)target.focus({preventScroll:true}); }
+    finally {
+      await historyRefresh;
+      pendingCells.delete(target); target.removeAttribute('aria-busy'); if(!created && !isTripGrid)target.focus({preventScroll:true});
+    }
   }
   document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll', position);
   window.addEventListener('resize', fitEditor);

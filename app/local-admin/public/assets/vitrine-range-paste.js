@@ -162,7 +162,10 @@
         if (options?.wholeRows && loaded.every(row=>!row.hasAttribute('data-trip-draft'))) return;
         throw new Error('В буфере нет данных для новых строк.');
       }
+      const pendingCopy=window.VitrineClipboardHistory?.settled();
+      if (pendingCopy) await pendingCopy;
       const {saved,requestId,createdRows,removedRows}=await send('pasteRange',changes,undefined,insertBefore,scope?.day);
+      const historyRefresh=window.VitrineClipboardHistory?.refresh();
       const history=[];
       let blocked=false;
       for (const change of changes) {
@@ -201,6 +204,7 @@
           window.PlanexNotifications.show({tone:'danger',message:'Рейсы сохранены. Обновите таблицу, чтобы их увидеть.'});
         }
       }
+      await historyRefresh;
     });
   }
 
