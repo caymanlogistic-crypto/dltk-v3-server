@@ -11,9 +11,10 @@
   const activeRows='tr[data-row-number]:not([data-directory-archived])';
   const dragButton='button[data-quick-row-drag]';
   const findRow=id=>body.querySelector('tr[data-row-number="'+id+'"]');
-  const ownMoves=new Set();
+  const ownMoves=new Map();
   const pendingMoves=new Map();
-  let draggedDate;
+  const canChangeDay=scroll.hasAttribute('data-trip-row-change-day');
+  let markerSide, pointer=null, pointerFrame=0;
 
   function orderPath() {
     const params=new URLSearchParams(location.search);
@@ -23,10 +24,6 @@
       params.delete('quickCatalog');
     }
     return window.DltkPaths.path('/api/vitrine/cell?'+params);
-  }
-
-  function sameDate(date,row) {
-    return !tripOrder || (date!==undefined && date===row.dataset.tripDate);
   }
 
   function decorate() {
@@ -48,68 +45,149 @@
   function clearMarker() {
     marker?.removeAttribute('data-quick-drop');
     marker=null;
+    markerSide=null;
   }
 
-  function targetFor(event) {
-    const row=event.target.closest(activeRows);
-    if (!source || !row || row.dataset.rowNumber===source || !body.contains(row) || !sameDate(draggedDate,row)) return null;
+  function showMarker(target) {
+    if (!target) {clearMarker();return;}
+    const side=target.after ? 'after' : 'before';
+    if (marker===target.row && markerSide===side) return;
+    if (marker!==target.row) clearMarker();
+    marker=target.row;
+    markerSide=side;
+    marker.dataset.quickDrop=side;
+  }
+
+  function targetFor(element,y,moved,date) {
+    const row=element?.closest(tripOrder ? activeRows+',tr[data-trip-date-divider]' : activeRows);
+    if (!moved || !row || row.dataset.rowNumber===moved || row.parentElement!==body) return null;
+    const day=targetDate(row);
+    if (tripOrder && (!/^20\d{2}-\d{2}-\d{2}$/.test(day) || (day!==date && !canChangeDay))) return null;
     const rect=row.getBoundingClientRect();
-    return {row,after:event.clientY>rect.top+rect.height/2};
+    return {row,after:y>rect.top+rect.height/2};
+  }
+  const targetDate=row=>row?.dataset.tripDate??row?.dataset.tripDraftDate??row?.dataset.tripDateKey;
+
+  function queuePointer() {
+    if (pointer?.started && !pointerFrame) pointerFrame=requestAnimationFrame(paintPointer);
+  }
+  function paintPointer(time) {
+    pointerFrame=0;
+    if (!pointer?.started) return;
+    const {x,y,top,bottom,left,right}=pointer;
+    if (x<left || x>=right) {clearMarker();return;}
+    const depth=y<top+32 ? Math.max(-32,y-top-32) : Math.max(0,Math.min(32,y-bottom+32));
+    const elapsed=Math.min(32,time-(pointer.time??time-16));
+    pointer.time=time;
+    const before=scroll.scrollTop;
+    if (depth) scroll.scrollTop+=depth*elapsed/22;
+    const hitY=Math.max(top+1,Math.min(bottom-1,y));
+    const hit=document.elementFromPoint(x,hitY);
+    showMarker(targetFor(hit,hitY,pointer.source,pointer.date));
+    if (depth && scroll.scrollTop!==before) queuePointer();
+  }
+  function stopPointer() {
+    pointer=null;
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame=0;
+    clearMarker();
+  }
+  if (tripOrder) {
+    body.addEventListener('pointerdown',event=>{
+      const handle=event.target.closest(dragButton);
+      if (!handle || event.button!==0 || !event.isPrimary || busy || pointer || window.VitrineGrid.editing()) return;
+      const row=handle.closest('tr');
+      if (!row.dataset.tripDate) return;
+      event.preventDefault();
+      handle.focus({preventScroll:true});
+      pointer={...window.VitrineRows.rowViewport(),id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
+        x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
+      scroll.setPointerCapture(event.pointerId);
+    });
+    scroll.addEventListener('pointermove',event=>{
+      if (pointer?.id!==event.pointerId) return;
+      pointer.x=event.clientX;
+      pointer.y=event.clientY;
+      pointer.started ||= Math.hypot(pointer.x-pointer.startX,pointer.y-pointer.startY)>=4;
+      queuePointer();
+    });
+    scroll.addEventListener('pointerup',event=>{
+      if (pointer?.id!==event.pointerId) return;
+      const {source,date,started,top,bottom}=pointer;
+      const y=event.clientY;
+      const target=started && y>=top && y<bottom
+        ? targetFor(document.elementFromPoint(event.clientX,y),y,source,date) : null;
+      stopPointer();
+      if (target) saveMove(source,{target:target.row.dataset.tripDate ? Number(target.row.dataset.rowNumber) : null,
+        date:targetDate(target.row),after:target.after,sourceDate:date});
+    });
+    scroll.addEventListener('lostpointercapture',stopPointer);
+    scroll.addEventListener('scroll',queuePointer,{passive:true});
+    window.addEventListener('keydown',event=>{
+      if (pointer && event.key==='Escape') {
+        event.preventDefault();
+        scroll.releasePointerCapture(pointer.id);
+        stopPointer();
+      }
+    });
   }
 
   body.addEventListener('dragstart',event=>{
     const handle=event.target.closest(dragButton);
     if (!handle) return;
-    if (busy || window.VitrineGrid.editing()) {
+    if (tripOrder || busy || window.VitrineGrid.editing()) {
       event.preventDefault();
       return;
     }
     const row=handle.closest('tr');
     source=row.dataset.rowNumber;
-    draggedDate=row.dataset.tripDate;
     event.dataTransfer.effectAllowed='move';
     event.dataTransfer.setData('text/plain',source);
   });
   body.addEventListener('dragover',event=>{
-    const target=targetFor(event);
+    if (tripOrder) return;
+    const target=targetFor(event.target,event.clientY,source);
     if (!target) {clearMarker();return;}
     event.preventDefault();
     event.dataTransfer.dropEffect='move';
-    if (marker!==target.row) clearMarker();
-    marker=target.row;
-    marker.dataset.quickDrop=target.after ? 'after' : 'before';
+    showMarker(target);
   });
   body.addEventListener('dragleave',event=>{
     if (!marker?.contains(event.relatedTarget)) clearMarker();
   });
   body.addEventListener('dragend',()=>{source=null;clearMarker();});
   body.addEventListener('drop',event=>{
-    const target=targetFor(event);
+    if (tripOrder) return;
+    const target=targetFor(event.target,event.clientY,source);
     if (!target || busy) return;
     event.preventDefault();
     const moved=source;
     source=null;
     clearMarker();
-    saveMove(moved,target.row,target.after);
+    saveMove(moved,{target:Number(target.row.dataset.rowNumber),after:target.after});
   });
   body.addEventListener('keydown',event=>{
     const button=event.target.closest(dragButton);
     if (!button || !['ArrowUp','ArrowDown'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
+    if (busy || pointer || window.VitrineGrid.editing()) return;
     const row=button.closest('tr');
     const after=event.key==='ArrowDown';
-    const target=after ? row.nextElementSibling : row.previousElementSibling;
-    if (!busy && !window.VitrineGrid.editing() && target?.matches(activeRows) && sameDate(row.dataset.tripDate,target)) {
-      saveMove(row.dataset.rowNumber,target,after,button);
+    if (tripOrder) {
+      const destination=window.VitrineRows.neighboringTripTarget(row.dataset.rowNumber,after,canChangeDay);
+      if (destination) saveMove(row.dataset.rowNumber,{...destination,sourceDate:row.dataset.tripDate},button);
+      return;
     }
+    const target=after ? row.nextElementSibling : row.previousElementSibling;
+    if (target?.matches(activeRows)) saveMove(row.dataset.rowNumber,{target:Number(target.dataset.rowNumber),after},button);
   });
 
-  async function saveMove(moved,target,after,button) {
-    const move={source:Number(moved),target:Number(target.dataset.rowNumber),after};
+  async function saveMove(moved,destination,button) {
+    const move={source:Number(moved),...destination};
+    let confirm,applied=false;
     if (tripOrder) {
-      move.date=target.dataset.tripDate;
       move.requestId=crypto.randomUUID();
-      ownMoves.add(move.requestId);
+      ownMoves.set(move.requestId,new Promise(resolve=>{confirm=resolve;}));
     }
     busy=true;
     body.setAttribute('data-quick-order-saving','');
@@ -118,15 +196,19 @@
         body:JSON.stringify(move)});
       const result=await response.json();
       if (!response.ok) throw new Error(result.error?.message || 'Не удалось изменить порядок строк.');
-      if (!result.changed) return;
+      if (!result.changed) {applied=true;return;}
+      if (result.dateCell) window.VitrineRows.patch(result.dateCell);
       rememberMove(moved);
-      await window.VitrineRows.refreshManifest({keepViewport:true});
-      if (button && document.activeElement===document.body) {
-        findRow(moved)?.querySelector(dragButton)?.focus({preventScroll:true});
+      await window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,groups:result.groups});
+      if (button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
+        const row=tripOrder ? await window.VitrineRows.revealOrderedRow(moved) : findRow(moved);
+        row?.querySelector(dragButton)?.focus({preventScroll:true});
       }
+      applied=true;
     } catch (error) {
       window.PlanexNotifications.show({tone:'danger',message:error.message});
     } finally {
+      confirm?.(applied);
       if (move.requestId) setTimeout(()=>ownMoves.delete(move.requestId),30000);
       busy=false;
       body.removeAttribute('data-quick-order-saving');
@@ -156,14 +238,19 @@
     window.addEventListener('workspace:event',event=>{
       const move=event.detail?.data;
       if (event.detail?.event!=='trip.row.reordered' || move?.tableSlug!=='vyvoz' || !Number.isSafeInteger(move.row)) return;
-      if (ownMoves.delete(move.requestId)) return;
-      rememberMove(move.row,move.direction);
-      window.VitrineRows.refreshManifest({keepViewport:true}).catch(error=>{
-        window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
-      });
+      function applyRemoteMove() {
+        rememberMove(move.row,move.direction);
+        window.VitrineRows.refreshManifest({keepViewport:true,reordered:true}).catch(error=>{
+          window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
+        });
+      }
+      const local=ownMoves.get(move.requestId);
+      if (local) local.then(confirmed=>{if (!confirmed) applyRemoteMove();});
+      else applyRemoteMove();
     });
   }
   window.addEventListener('vitrine-rows-updated',animateMoves);
   window.addEventListener('vitrine-rows-updated',decorate);
+  if (tripOrder) window.addEventListener('vitrine-rows-updated',queuePointer);
   decorate();
 })();

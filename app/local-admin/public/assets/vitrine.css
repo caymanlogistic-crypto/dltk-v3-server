@@ -3489,6 +3489,20 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine [data-quick-row-drag]:active { cursor:grabbing; }
 .vitrine tr[data-quick-drop="before"] > :is(th,td) { box-shadow:inset 0 2px var(--accent); }
 .vitrine tr[data-quick-drop="after"] > :is(th,td) { box-shadow:inset 0 -2px var(--accent); }
+.vitrine [data-trip-row-order] [data-quick-row-drag] { touch-action:none; }
+.vitrine [data-trip-row-order] tr[data-quick-drop] { position:relative; }
+.vitrine [data-trip-row-order] tr[data-quick-drop] > :is(th,td) { box-shadow:none; }
+.vitrine [data-trip-row-order] tr[data-quick-drop]::after {
+  content:"";
+  position:absolute;
+  inset-inline:0;
+  block-size:2px;
+  background:var(--accent);
+  z-index:8;
+  pointer-events:none;
+}
+.vitrine [data-trip-row-order] tr[data-quick-drop="before"]::after { inset-block-start:0; }
+.vitrine [data-trip-row-order] tr[data-quick-drop="after"]::after { inset-block-end:0; }
 .vitrine :is(.ui-date-field,.ui-time-field)>.vitrine-editor-field { padding-inline-end:34px; }
 .vitrine .ui-slot-field>.vitrine-editor-field { padding-inline-end:64px; }
 .vitrine .vitrine-table tbody tr > td[data-edit-cell][style*="--preset-cell-fill"] {
@@ -3726,6 +3740,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   from { transform:translateY(var(--vitrine-row-shift,0px)); }
   to { transform:translateY(0); }
 }
+.vitrine [data-trip-row-order] tbody tr[data-vitrine-row-moving] { animation-duration:180ms; }
 .vitrine :is(.vitrine-table,.vitrine-client-relations-table) tbody tr[data-trip-row-removing] {
   pointer-events:none;
   animation:vitrine-trip-row-remove 240ms ease-in both;

@@ -1,141 +1,174 @@
 'use strict';
 (() => {
-  const dateKey=/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
-
-  function create(ids,withDayDrafts=false,plannedDrafts=[]) {
-    let markers=[];
-    let plannedStart=-1;
-    let starts=new Map(), before=[], keys=[];
-    let dayEnds=new Map(), slots=new Map(), rowKeys=[], rowPositions=new Map();
+  function create(ids,withDayDrafts) {
+    let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
+    let days=new Map(), slots=new Map(), recordPositions=new Map();
 
     function replace(rowIds,nextMarkers) {
       markers=nextMarkers;
-      const firstPlanned=markers.find(marker=>marker.key==='planned');
-      plannedStart=plannedDrafts.length && firstPlanned ? rowIds.indexOf(firstPlanned.rowId) : -1;
-      const byId=new Map();
-      for (const marker of markers) {
-        if (!byId.has(marker.rowId)) byId.set(marker.rowId,[]);
-        byId.get(marker.rowId).push(marker);
-      }
-      starts=new Map();
-      before=[0];
-      keys=[];
-      dayEnds=new Map();
-      slots=new Map();
+      entries=[];
+      dates=[];
+      units=[];
       rowKeys=[];
-      let group=null;
-      rowIds.forEach((id,index)=>{
-        const dividers=byId.get(id);
-        if (dividers) {
-          starts.set(index,dividers);
-          group=dividers.at(-1);
+      rowPositions=new Map();
+      days=new Map();
+      slots=new Map();
+      recordPositions=new Map();
+      let index=0;
+      function addRow(key) {
+        rowPositions.set(key,rowKeys.length);
+        rowKeys.push(key);
+        entries.push(key);
+      }
+      for (const marker of markers) {
+        days.set(marker.key,entries.length);
+        entries.push(marker);
+        const first=index;
+        for (const end=index+marker.count;index<end;index++) {
+          dates[index]=marker.key;
+          units[index]=entries.length;
+          recordPositions.set(String(rowIds[index]),index);
+          addRow(String(rowIds[index]));
         }
-        const leadCount=index===plannedStart ? plannedDrafts.length : 0;
-        const top=index+before[index];
-        if (leadCount) {
-          plannedDrafts.forEach((key,slot)=>slots.set(key,{index,units:top+slot}));
-          rowKeys.push(...plannedDrafts);
+        if (!withDayDrafts || !/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(marker.key)) continue;
+        const base=Number(marker.key.replaceAll('-',''))*100;
+        const free=Math.max(3,10-marker.count);
+        for (let slot=1;slot<=free;slot++) {
+          const key=String(-base-slot);
+          slots.set(key,{key:marker.key,anchor:marker.rowId,index:first,units:entries.length,slot,free});
+          addRow(key);
         }
-        keys.push(group?.key ?? '');
-        rowKeys.push(String(id));
-        const end=index===rowIds.length-1 || byId.has(rowIds[index+1]);
-        if (withDayDrafts && end && index+1!==plannedStart && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(group?.key ?? '')) {
-          const base=Number(group.key.replaceAll('-',''))*10;
-          const draftKeys=[String(-base-1),String(-base-2)];
-          dayEnds.set(index,draftKeys);
-          const firstDraft=top+leadCount+(dividers?.length ?? 0)+1;
-          draftKeys.forEach((key,slot)=>slots.set(key,{key:group.key,anchor:group.rowId,index,slot,units:firstDraft+slot}));
-          rowKeys.push(...draftKeys);
-        }
-        before.push(before[index]+leadCount+(dividers?.length ?? 0)+(dayEnds.get(index)?.length ?? 0));
-      });
-      rowPositions=new Map(rowKeys.map((key,index)=>[key,index]));
+      }
+      for (;index<rowIds.length;index++) {
+        units[index]=entries.length;
+        addRow(String(rowIds[index]));
+      }
     }
 
     function remove(previous,remaining) {
       const kept=new Set(remaining);
-      const next=[];
-      let pending=[];
-      previous.forEach((id,index)=>{
-        const dividers=starts.get(index);
-        if (dividers) pending=[...pending.filter(marker=>marker.key==='planned'),...dividers];
-        if (pending.length && kept.has(id)) {
-          next.push(...pending.map(marker=>({...marker,rowId:id})));
-          pending=[];
-        }
+      let index=0;
+      const next=markers.flatMap(marker=>{
+        const group=previous.slice(index,index+marker.count).filter(id=>kept.has(id));
+        index+=marker.count;
+        if (!group.length && !/^\d{4}-\d{2}-\d{2}$/.test(marker.key)) return [];
+        return [{...marker,rowId:group[0]??null,count:group.length}];
       });
       replace(remaining,next);
     }
 
+    function reorderedManifest(ids,{before,after},today) {
+      if (!markers.length) return null;
+      const nextIds=[],nextMarkers=[];
+      let index=0, matched=0, recalculatesStart=false;
+      const firstDated=markers.find(marker=>marker.rowId!==null && /^\d{4}-\d{2}-\d{2}$/.test(marker.key))?.key;
+      const lastDay=horizon(today);
+      for (const marker of markers) {
+        const group=ids.slice(index,index+marker.count);
+        index+=marker.count;
+        if (!Object.hasOwn(before,marker.key)) {
+          nextIds.push(...group);
+          nextMarkers.push(marker);
+          continue;
+        }
+        if (group.join(',')!==before[marker.key].join(',')) return null;
+        const moved=after[marker.key];
+        matched++;
+        if (!moved.length && marker.key===firstDated && marker.key<today) recalculatesStart=true;
+        if (moved.length || marker.key<=lastDay) {
+          nextMarkers.push({...marker,rowId:moved[0]??null,count:moved.length});
+        }
+        nextIds.push(...moved);
+      }
+      if (matched!==Object.keys(before).length || recalculatesStart) return null;
+      return {rowIds:nextIds,tripDateGroups:nextMarkers,tripDateToday:today};
+    }
+
+    function neighboringTarget(id,down,canChangeDay) {
+      const record=recordPositions.get(id);
+      const day=dates[record];
+      if (!day) return null;
+      const step=down ? 1 : -1;
+      const adjacent=dates[record+step];
+      if (adjacent===day) return {target:Number(entries[units[record+step]]),date:day,after:down};
+      if (!canChangeDay) return null;
+      const group=markers[markers.findIndex(marker=>marker.key===day)+step];
+      if (!group || !/^\d{4}-\d{2}-\d{2}$/.test(group.key)) return null;
+      const unit=days.get(group.key)+(down ? 1 : group.count);
+      return {target:group.count ? Number(entries[unit]) : null,date:group.key,after:!down};
+    }
+
+    function horizon(today) {
+      const day=new Date(today+'T00:00:00Z');
+      day.setUTCDate(day.getUTCDate()+7);
+      return day.toISOString().slice(0,10);
+    }
+
     let currentToday;
     function paintToday(divider) {
-      const today = divider.dataset.tripDateKey === currentToday;
+      const today=divider.dataset.tripDateKey===currentToday;
       divider.toggleAttribute('data-trip-today',today);
-      divider.firstElementChild.firstElementChild.textContent =
+      divider.firstElementChild.firstElementChild.textContent=
         divider.dataset.tripDateLabel+(today ? ' — СЕГОДНЯ' : '');
     }
     function refreshToday(body) {
-      const today = window.VitrineCalendar.todayKey();
-      if (today !== currentToday) {
-        currentToday = today;
+      const today=window.VitrineCalendar.todayKey();
+      if (today!==currentToday) {
+        currentToday=today;
         body.querySelectorAll('[data-trip-date-divider]').forEach(paintToday);
       }
       return today;
     }
 
-    function rowsWithDividers(rows,start,body,colspan,draftRow) {
+    function rowsWithDividers(start,end,body,colspan,draftRow,recordRow) {
       refreshToday(body);
-      const mounted=new Map(Array.from(body.querySelectorAll('[data-trip-date-divider]'), row=>[row.dataset.tripDateDivider,row]));
-      const result=[];
-      rows.forEach((row,offset)=>{
-        const index=start+offset;
-        if (index===plannedStart) for (const key of plannedDrafts) result.push(draftRow(key));
-        const key=keys[index];
-        if (dateKey.test(key)) row.dataset.tripDate=key;
-        else delete row.dataset.tripDate;
-        for (const marker of starts.get(index) ?? []) {
-          const markerId=marker.key;
-          let divider=mounted.get(markerId);
-          if (!divider) {
-            divider=document.createElement('tr');
-            divider.dataset.tripDateDivider=markerId;
-            divider.setAttribute('aria-hidden','true');
-            const span=document.createElement('span');
-            divider.insertCell().append(span);
-          }
-          divider.firstElementChild.colSpan=colspan;
-          divider.dataset.tripDateKey=marker.key;
-          divider.dataset.tripDateLabel=marker.label;
-          paintToday(divider);
-          result.push(divider);
+      const mounted=new Map(Array.from(body.querySelectorAll('[data-trip-date-divider]'),row=>[row.dataset.tripDateDivider,row]));
+      return entries.slice(start,end).map(entry=>{
+        if (typeof entry==='string') {
+          if (slots.has(entry)) return draftRow(entry);
+          return recordRow(Number(entry));
         }
-        result.push(row);
-        for (const key of dayEnds.get(index) ?? []) result.push(draftRow(key));
+        let divider=mounted.get(entry.key);
+        if (!divider) {
+          divider=document.createElement('tr');
+          divider.dataset.tripDateDivider=entry.key;
+          divider.setAttribute('aria-hidden','true');
+          divider.insertCell().append(document.createElement('span'));
+        }
+        divider.firstElementChild.colSpan=colspan;
+        divider.dataset.tripDateKey=entry.key;
+        divider.dataset.tripDateLabel=entry.label;
+        paintToday(divider);
+        return divider;
       });
-      return result;
+    }
+
+    function firstRecord(unit) {
+      let lo=0,hi=units.length;
+      while (lo<hi) {
+        const mid=Math.floor((lo+hi)/2);
+        if (units[mid]<unit) lo=mid+1;
+        else hi=mid;
+      }
+      return lo;
     }
 
     let initial=[];
     try { initial=JSON.parse(document.getElementById('vitrine-trip-date-groups').content); } catch {}
     replace(ids,initial);
     return {
-      replace,remove,rowsWithDividers,refreshToday,
+      replace,remove,reorderedManifest,rowsWithDividers,refreshToday,firstRecord,neighboringTarget,
       get rowKeys(){return rowKeys;},
+      get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),
-      keyAt:index=>keys[index],
+      dayUnits:key=>days.get(key),
+      keyAt:index=>dates[index],
       draft:key=>slots.get(key),
-      agrees: next=>JSON.stringify(next)===JSON.stringify(markers),
-      units: (index,includeDivider=false)=>index+(before[index]??0)+(includeDivider
-        ? (starts.get(index)?.length ?? 0)+(index===plannedStart ? plannedDrafts.length : 0) : 0),
+      agrees:next=>JSON.stringify(next)===JSON.stringify(markers),
+      units:index=>units[index]??entries.length,
       draftUnits:key=>slots.get(key).units,
-      indexAt(offset,height,length) {
-        let lo=0,hi=length-1;
-        while (lo<hi) {
-          const mid=Math.ceil((lo+hi)/2);
-          if ((mid+before[mid])*height<=offset) lo=mid;
-          else hi=mid-1;
-        }
-        return lo;
+      indexAt(offset,height) {
+        return Math.max(0,firstRecord(Math.floor(offset/height)+1)-1);
       }
     };
   }
