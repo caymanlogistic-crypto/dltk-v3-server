@@ -2,6 +2,39 @@
 (() => {
   const table=document.querySelector('.vitrine-table'),body=document.getElementById('vitrine-rows'),scroll=document.querySelector('.vitrine-table-scroll');
   if(!table||!body||!scroll)return;
+  const pageParams=new URLSearchParams(location.search);
+  const tripGrid=document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
+  const archive=pageParams.get('archive')==='1';
+  const activeTrips=tripGrid && !archive;
+  const tripView=window.VitrineGridScope.currentTripView;
+  const account=document.body.dataset.workspaceUser;
+  const basePath=document.querySelector('meta[name="app-base-path"]')?.content ?? '';
+  const positionKey=tripGrid && account ? JSON.stringify(['vitrine.position',basePath,account,tripView,archive]) : null;
+  const lastViewKey=activeTrips && account ? JSON.stringify(['vitrine.last-trip-view',basePath,account]) : null;
+  function readPosition(key) {
+    if (!key) return null;
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+  }
+  function savePosition(key,value) {
+    if (!key) return;
+    try { localStorage.setItem(key,JSON.stringify(value)); } catch {}
+  }
+  const lastView=readPosition(lastViewKey);
+  const defaultOpening=activeTrips && [...pageParams.keys()].every(key=>['table','from','viewport'].includes(key));
+  if (defaultOpening && typeof lastView==='string' && lastView!==tripView) {
+    const link=[...document.querySelectorAll('[data-trip-view-link]')].find(item=>item.dataset.tripViewLink===lastView);
+    if (link) {
+      const target=new URL(link.href,location.href);
+      if (target.origin===location.origin && target.pathname===location.pathname) {
+        for (const key of ['from','viewport']) if (pageParams.has(key)) target.searchParams.set(key,pageParams.get(key));
+        location.replace(target.href);
+        return;
+      }
+    }
+  }
+  function rememberView() { savePosition(lastViewKey,tripView); }
+  rememberView();
+  window.addEventListener('pageshow',event=>{if(event.persisted)rememberView();});
   let ids=[];try{ids=JSON.parse(document.getElementById('vitrine-row-manifest').content);}catch{}
   const drafts=Array.from(document.querySelectorAll('[data-draft-slot]'));
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
@@ -31,7 +64,7 @@
   let appliedSearch=search?.value.trim() ?? '', requestedSearch=appliedSearch;
   const tripFilterKey=params=>JSON.stringify(['tripStatus','tripClient'].map(key=>params.get(key) || ''));
   const noTripFilter=tripFilterKey(new URLSearchParams());
-  let appliedTripFilter=tripFilterKey(new URLSearchParams(location.search));
+  let appliedTripFilter=tripFilterKey(pageParams);
   let appliedColumnFilters=document.getElementById('vitrine-column-filters')?.content ?? '{}';
   const draftIndex=cell=>drafts.indexOf(cell.closest?.('[data-draft-slot]'));
   const dataRowCount=()=>dateLayout?.rowKeys.length ?? ids.length;
@@ -53,9 +86,6 @@
   const remotePatches=new Map(),catalogPatches=new Map();
   const pageSize=Number(table.dataset.rowPageSize)||100,cache=new Map(),loaded=new Map(),pending=new Map();
   const compactWindow=table.hasAttribute('data-row-page-size');
-  const openAtLastRow=table.hasAttribute('data-open-at-last-row');
-  const openUnfiltered=openAtLastRow && !appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}';
-  const centerOnLogin=openUnfiltered && table.hasAttribute('data-center-on-login');
   const bufferBefore=compactWindow ? 6 : 20;
   const bufferAfter=compactWindow ? 12 : 20;
   const refillMargin=compactWindow ? 3 : 5;
@@ -87,8 +117,8 @@
     loaded.set(start/pageSize,true);
   }
   let height=initial[0]?.getBoundingClientRect().height||32,headHeight=table.querySelector('thead').getBoundingClientRect().height,generation=0,frame=0,first=-1,last=-1,navigation=null,navigationGeneration=0,mounts=0,lastScrollTop=scroll.scrollTop,manifestVersion=0;
-  const top=document.createElement('tr'),bottom=document.createElement('tr'),tail=document.createElement('tr');
-  for(const spacer of [top,bottom,tail]){spacer.dataset.virtualSpacer='';spacer.setAttribute('aria-hidden','true');const cell=document.createElement('td');cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;spacer.append(cell);}
+  const top=document.createElement('tr'),bottom=document.createElement('tr');
+  for(const spacer of [top,bottom]){spacer.dataset.virtualSpacer='';spacer.setAttribute('aria-hidden','true');const cell=document.createElement('td');cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;spacer.append(cell);}
   setCounts();
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
   function report(error){window.PlanexNotifications.show({tone:'danger',message:error.message||'Не удалось загрузить строки. Повторите прокрутку.'});}
@@ -335,18 +365,34 @@
   }
   function stamp(spacer,size){spacer.hidden=size===0;spacer.firstElementChild.style.setProperty('--spacer-height',size+'px');}
   const availableHeight=()=>scroll.clientHeight-headHeight;
-  // Only the login arrival adds space to center the last row of a short table.
-  let endPadding=centerOnLogin ? Math.max(0,(availableHeight()-height)/2) : 0;
   const windowLength=()=>dateLayout?.length??ids.length;
-  const lastRowUnits=dateLayout?.units(Math.max(0,ids.length-1))??ids.length-1;
-  let startPadding=centerOnLogin ? Math.max(0,availableHeight()/2-(lastRowUnits+.5)*height) : 0;
-  const rowOffset=index=>startPadding+(dateLayout?.units(index)??index)*height;
-  const viewportIndex=(top=scroll.scrollTop)=>dateLayout
-    ? dateLayout.indexAt(top-startPadding,height,ids.length)
-    : Math.max(0,Math.min(ids.length-1,Math.floor((top-startPadding)/height)));
+  const rowOffset=index=>(dateLayout?.units(index)??index)*height;
+  function captureViewport() {
+    const top=scroll.scrollTop, left=scroll.scrollLeft;
+    const unit=Math.floor(top/height);
+    const entry=dateLayout ? dateLayout.viewportEntry(unit) : {row:ids[unit]};
+    const dayUnit=dateLayout?.dayUnits(entry?.day);
+    return {top,left,row:entry?.row,day:entry?.day,offset:top-unit*height,dayOffset:dayUnit===undefined ? 0 : top-dayUnit*height};
+  }
+  function viewportTop(saved) {
+    const index=positions.get(String(saved.row));
+    if (index!==undefined && (!saved.day || dateLayout?.keyAt(index)===saved.day) && Number.isFinite(saved.offset)) {
+      return Math.max(0,rowOffset(index)+saved.offset);
+    }
+    const dayUnit=dateLayout?.dayUnits(saved.day);
+    if (dayUnit!==undefined && Number.isFinite(saved.dayOffset)) {
+      const remaining=(dateLayout.dayEndUnits(saved.day)-dayUnit)*height;
+      return dayUnit*height+Math.max(0,Math.min(saved.dayOffset,remaining-1));
+    }
+    return Math.max(0,saved.top);
+  }
+  function applyViewport(plan) {
+    if (!plan) return;
+    scroll.scrollTop=plan.top;
+    if (Number.isFinite(plan.left)) scroll.scrollLeft=plan.left;
+  }
   function stampEnd(end) {
-    stamp(bottom,(windowLength()-end)*height+(tripDraftBody ? 0 : endPadding));
-    if(tripDraftBody)stamp(tail,Math.max(0,endPadding-drafts.length*height));
+    stamp(bottom,(windowLength()-end)*height);
   }
   // The fetched rows contain saved state. Keep interactive state owned by the mounted grid.
   const liveRowAttributes=new Set(['tabindex','aria-selected','aria-rowindex','aria-expanded',
@@ -484,8 +530,8 @@
         if (generation!==ticket || window.VitrineGrid?.editing()) return;
       }
       clearRemovedRows();
-      viewportPlan=null;body.replaceChildren(top,bottom);stamp(top,0);stamp(bottom,0);stamp(tail,0);first=last=0;windowStartPage=0;windowEndPage=-1;prune();table.removeAttribute('aria-busy');
-      if (plan) scroll.scrollTop=plan.top;
+      viewportPlan=null;body.replaceChildren(top,bottom);stamp(top,0);stamp(bottom,0);first=last=0;windowStartPage=0;windowEndPage=-1;prune();table.removeAttribute('aria-busy');
+      applyViewport(plan);
       mountedReloadGeneration=reloadGeneration;
       flashRestoredCells();
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
@@ -494,7 +540,7 @@
     const displayTop=plan?.top??scroll.scrollTop;
     const length=windowLength();
     const visible=Math.max(1,Math.ceil(availableHeight()/height));
-    const viewportStart=Math.max(0,Math.min(length-1,Math.floor((displayTop-startPadding)/height)));
+    const viewportStart=Math.max(0,Math.min(length-1,Math.floor(displayTop/height)));
     const viewportEnd=Math.min(length,viewportStart+visible+1);
     if(first>=0&&(first===0||viewportStart>=first+refillMargin)&&(last===length||viewportEnd<=last-refillMargin))return;
     const start=Math.max(0,viewportStart-bufferBefore);
@@ -529,7 +575,7 @@
           else delete row.dataset.tripDate;
         }
       });
-      stamp(top,startPadding+start*height);stampEnd(end);
+      stamp(top,start*height);stampEnd(end);
       if(top.parentElement!==body)body.prepend(top);
       if(bottom.parentElement!==body)body.append(bottom);
       const mounted=dateLayout?.rowsWithDividers(start,end,body,visibleColumns().length+1,mountedInlineDraft,id=>cache.get(id))??rows;
@@ -546,7 +592,7 @@
       first=start;last=end;
       if(plan) {
         viewportPlan=null;
-        scroll.scrollTop=plan.top;
+        applyViewport(plan);
       }
       mountedReloadGeneration=reloadGeneration;
       flashRestoredCells();
@@ -568,7 +614,25 @@
     }
   }
   function queue(){if(!frame&&!viewportPlan)frame=requestAnimationFrame(()=>{frame=0;if(!viewportPlan)render();});}
-  scroll.addEventListener('scroll',()=>{paintInsertedTrips();flashRestoredCells();queue();},{passive:true});
+  let positionTimer;
+  function rememberPosition() {
+    if (!positionKey || viewportPlan) return;
+    rememberView();
+    savePosition(positionKey,captureViewport());
+  }
+  scroll.addEventListener('scroll',()=>{
+    paintInsertedTrips();
+    flashRestoredCells();
+    queue();
+    if (positionKey) {
+      clearTimeout(positionTimer);
+      positionTimer=setTimeout(rememberPosition,150);
+    }
+  },{passive:true});
+  window.addEventListener('pagehide',()=>{
+    clearTimeout(positionTimer);
+    rememberPosition();
+  });
   const resize = () => {
     headHeight=table.querySelector('thead').getBoundingClientRect().height;
     first=-1;
@@ -645,7 +709,7 @@
   function visibleColumns(){return Array.from(table.querySelectorAll('thead th[data-column]:not([hidden])')).map(node=>node.dataset.column);}
   function ensureVisible(index,key){
     const available=availableHeight();
-    const offset=dateLayout?.draft(key) ? startPadding+dateLayout.draftUnits(key)*height : rowOffset(index);
+    const offset=dateLayout?.draft(key) ? dateLayout.draftUnits(key)*height : rowOffset(index);
     if(offset<scroll.scrollTop)scroll.scrollTop=offset;
     else if(offset+height>scroll.scrollTop+available)scroll.scrollTop=Math.max(0,offset+height-available);
   }
@@ -843,11 +907,7 @@
           animateDayRefills();
           continue;
         }
-        const anchorIndex=Math.max(0,Math.min(ids.length-1,viewportIndex()));
-        const anchor=ids[anchorIndex],offset=scroll.scrollTop-rowOffset(anchorIndex);
-        const anchorDate=dateLayout?.keyAt(anchorIndex);
-        const onBlankDay=dateLayout && Math.abs(offset)>height*2;
-        const chosen=table.querySelector('td.is-current-cell'),chosenRow=chosen?.dataset.row,chosenColumn=chosen?.dataset.column;
+        const viewport=captureViewport();
         const oldPositions=document.body.hasAttribute('data-vitrine-catalog') ? new Map(positions) : null;
         const dateMoves=dateLayout && !searchChanged && !filterChanged && structureChanged && !reordered
           ? tripDateOrigins() : null;
@@ -862,6 +922,7 @@
         localDateEdits.clear();
         manifestVersion++;generation++;navigationGeneration++;navigation=null;pending.clear();loaded.clear();first=last=-1;
         const allowed=new Set(ids);
+        window.VitrineGrid?.clearUnavailableSelection?.(allowed);
         for(const id of cache.keys())if(replaceRows||searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
         loadedReloadGeneration=reloadGeneration;
         if(searchChanged){
@@ -873,19 +934,9 @@
         appliedTripFilter=tripFilter;
         appliedColumnFilters=columnFilters;
         setCounts();
-        const resetScroll=searchChanged || filterChanged;
-        if (resetScroll) startPadding=endPadding=0;
-        const anchorPosition=positions.get(String(anchor));
-        const anchorMoved=anchorDate && anchorPosition!==undefined && dateLayout.keyAt(anchorPosition)!==anchorDate;
-        const newAnchor=resetScroll?0:anchorPosition??Math.min(anchorIndex,Math.max(ids.length-1,0));
-        const top=resetScroll ? 0 : preserveViewport || anchor===undefined || anchorMoved || onBlankDay
-          ? scroll.scrollTop : rowOffset(newAnchor)+offset;
-        viewportPlan={top:Math.max(0,top),dateMoves};
+        const top=preserveViewport && !searchChanged && !filterChanged ? viewport.top : viewportTop(viewport);
+        viewportPlan={top,dateMoves};
         await render();
-        if(oldPositions&&chosenRow&&!chosen?.closest('[data-draft-slot]')&&!positions.has(chosenRow)){
-          const candidate=body.querySelector('td[data-column="'+chosenColumn+'"]:not([hidden])')||table.querySelector('tbody td[data-edit-cell]:not([hidden])');
-          if(candidate)window.VitrineGrid?.select(candidate);
-        }
       }while(refreshAgain);
     })().finally(()=>{
       refreshTask=null;
@@ -1081,18 +1132,14 @@
     edge(cell,end,full){const columns=visibleColumns();return go(cell,full?(end?dataRowCount()+drafts.length-1:0):rowIndex(cell),end?columns.length-1:0);},
     get total(){return ids.length;}
   });
-  if(tripDraftBody)tripDraftBody.append(tail);
-  function todayOffset() {
-    const units=dateLayout?.dayUnits(manifestToday);
-    return units===undefined ? null : startPadding+units*height;
+  const saved=readPosition(positionKey);
+  if (saved && Number.isFinite(saved.top)) {
+    viewportPlan={top:viewportTop(saved),left:saved.left};
+  } else if (activeTrips) {
+    const today=dateLayout?.dayUnits(manifestToday);
+    if (today!==undefined) viewportPlan={top:today*height};
   }
-  if(openUnfiltered && windowLength()){
-    const today=todayOffset();
-    if (today!==null) startPadding=endPadding=0;
-    const alignment=centerOnLogin ? (height-availableHeight())/2 : height-availableHeight();
-    viewportPlan={top:Math.max(0,todayOffset()??rowOffset(ids.length-1)+alignment)};
-  }
-  if (table.hasAttribute('data-center-on-login')) {
+  if (table.hasAttribute('data-vitrine-login-arrival')) {
     const url=new URL(location.href);
     url.searchParams.delete('from');
     url.searchParams.delete('viewport');

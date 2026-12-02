@@ -1146,18 +1146,25 @@
     if (previousRow !== nextRow || !nextRow.classList.contains('is-current-row')) nextRow.classList.add('is-current-row');
     window.dispatchEvent(new CustomEvent('vitrine-cell-selected'));
   }
+  function clearUnavailableSelection(rowIds) {
+    if (!selected || Number(selected.dataset.row)<=0 || rowIds.has(Number(selected.dataset.row))) return;
+    selected.classList.remove('is-current-cell');
+    selected.setAttribute('aria-selected','false');
+    selected.parentElement?.classList.remove('is-current-row');
+    setTabStop(null);
+  }
   function eventCell(event) {
     if (event.target.closest('.vitrine-derived-icon, .display-column-controls, [data-quick-row-drag], [data-employee-access-indicator], [data-terminal-price-link], .vitrine-clipboard-menu, input, textarea, select')) return null;
-    if (isTripGrid && !selected?.classList.contains('is-current-cell')) return null;
+    if (!selected?.classList.contains('is-current-cell')) return null;
     return event.target === document.body || event.target.closest('.vitrine-table-scroll') ? selected : null;
   }
   if (!isTripGrid) select(selected);
   window.addEventListener('vitrine-rows-updated',()=>{
     cells=Array.from(document.querySelectorAll('td[data-edit-cell]'));rowCells=visibleRows();
-    const replacement=selected?cells.find(cell=>cell.dataset.row===selected.dataset.row&&cell.dataset.column===selected.dataset.column):cells.find(cell=>!cell.hidden);
+    const replacement=selected && cells.find(cell=>cell.dataset.row===selected.dataset.row&&cell.dataset.column===selected.dataset.column);
     if (replacement && (!isTripGrid || selected?.classList.contains('is-current-cell'))) {
       select(replacement);
-    } else if (isTripGrid && !selected?.isConnected) {
+    } else if (!selected || (isTripGrid && !selected.isConnected)) {
       setTabStop(cells.find(cell=>!cell.hidden));
     }
   });
@@ -1443,7 +1450,7 @@
   }
   document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll', position);
   window.addEventListener('resize', fitEditor);
-  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,editing:()=>Boolean(active || clearTarget),
+  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clearUnavailableSelection,editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),

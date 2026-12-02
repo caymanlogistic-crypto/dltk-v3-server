@@ -181,6 +181,16 @@
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),
       dayUnits:key=>days.get(key),
+      dayEndUnits(key) {
+        const index=markers.findIndex(marker=>marker.key===key);
+        return days.get(markers[index+1]?.key) ?? entries.length;
+      },
+      viewportEntry(unit) {
+        const entry=entries[unit];
+        if (typeof entry!=='string') return entry ? {day:entry.key} : null;
+        const slot=slots.get(entry);
+        return slot ? {day:slot.key} : {row:entry,day:dates[recordPositions.get(entry)]};
+      },
       keyAt:index=>dates[index],
       draft:key=>slots.get(key),
       agrees:next=>JSON.stringify(next)===JSON.stringify(markers),

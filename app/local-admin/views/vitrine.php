@@ -163,7 +163,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=reorder-history')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=context-paste-anchor')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=remember-viewport')) ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=day-paste')) ?>"></script>
   <?php endif; ?>
@@ -174,9 +174,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=14')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=search-groups')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=remember-viewport')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=integrated-excel-row-actions')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=remember-viewport')) ?>"></script>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=search-groups-history')) ?>"></script>
   <?php endif; ?>
@@ -341,7 +341,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
       <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
         <?php foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
           $selected=$tripView===$view;
-          $query=$view==='' ? $tripViewQuery : $tripViewQuery+['tripView'=>$view];
+          $query=$tripViewQuery+['tripView'=>$view==='' ? 'main' : $view];
           $settingsViewLabel=$label;
         ?>
         <?php if ($view!==''): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
