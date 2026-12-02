@@ -179,6 +179,26 @@ function vitrine_require_trip_date_limit(string $value): void {
     }
 }
 
+function vitrine_copied_value_matches(array $row,array $source,string $column,string $value): bool {
+    return ($source['column']??null)===$column && ($source['value']??null)===$value
+        && ($row['values'][$column]??null)===$value && ($row['edits'][$column]['revision']??0)===($source['revision']??null)
+        && is_string($source['baseHash']??null) && hash_equals($row['baseHash'],$source['baseHash']);
+}
+
+function vitrine_historical_transport_amount(array $table,string $column,string $value,mixed $source,array $rows): ?string {
+    if ($table['slug']!=='vyvoz' || !in_array($column,['X','Y'],true) || !is_array($source) || !is_int($source['row']??null)
+        || $source['row']<1 || !workspace_can('field',$column,'view',$table['id'])) return null;
+    $amount=workspace_trip_amount_minor($value);
+    [$min,$max]=vitrine_compact_integer_bounds('money');
+    if ($amount===null || $amount%100===0 || $amount<$min*100 || $amount>$max*100) return null;
+    foreach ($rows as $row) {
+        if ($row['rowIndex']===$source['row'] && empty($row['archived']) && vitrine_copied_value_matches($row,$source,$column,$value)) {
+            return workspace_trip_amount_label($amount);
+        }
+    }
+    return null;
+}
+
 /** Returns server-verified data that travels with a copied cell. */
 function vitrine_validate_paste(array $body, array $data, array $target, ?array $sourceRows=null): array {
     vitrine_require_manual_field($data['table'],$body['column']);
@@ -214,9 +234,7 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         return [];
     }
     if ($value!=='' && $data['table']['slug']==='vyvoz' && isset($target['catalogBindings'][$column]) && in_array($column,['E','K'],true)) {
-        $verified=$sourceRow!==null && $source['column']===$column && $source['value']===$value &&
-            ($sourceRow['values'][$column]??null)===$value && ($sourceRow['edits'][$column]['revision']??0)===$source['revision'] &&
-            hash_equals($sourceRow['baseHash'],$source['baseHash']);
+        $verified=$sourceRow!==null && vitrine_copied_value_matches($sourceRow,$source,$column,$value);
         if ($column==='K' && $verified && workspace_can('field','L','view',$data['table']['id'])) {
             return ['copiedUnload'=>['client'=>$sourceRow['values']['B']??'','clientId'=>$sourceRow['references']['B']['id']??0,
                 'pointId'=>$sourceRow['references']['K']['id']??0,'contact'=>$sourceRow['values']['L']??'']];
@@ -232,6 +250,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         vitrine_require_compact_integer_range($value,$kind);
     }
     $normalized = $compact ? vitrine_compact_input($value,$kind) : null;
+    if ($compact && $kind==='money' && $normalized===null && $sourceRow!==null
+        && vitrine_historical_transport_amount($data['table'],$column,$body['value'],$source,[$sourceRow])!==null) return [];
     if ($normalized !== null) vitrine_require_compact_integer_range($normalized,$kind);
     $accepted = $compact ? $normalized !== null
         : vitrine_clipboard_accepts($body['value'],$kind,$target['choices'][$body['column']]??[]);
@@ -340,6 +360,11 @@ function vitrine_save_cell(): never {
     if (in_array($body['action']??null,['pasteRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (($body['action']??null)==='deleteRows') json_response(workspace_delete_trip_rows($body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
+    if (isset($body['paste']['source']) && in_array($body['column']??null,['X','Y'],true) && is_string($body['value']??null)
+        && vitrine_compact_input($body['value'],'money')===null) {
+        // Validate the source under the same writer lock as the destination save, as for a range paste.
+        json_response(workspace_transaction(static fn(): array=>vitrine_table_cell($body)));
+    }
     json_response(vitrine_table_cell($body));
 }
 
@@ -398,7 +423,10 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $compactInteger=$compactKind!==null && vitrine_compact_integer_bounds($compactKind)!==null;
     if (!$clear && !$body['reset'] && $compactKind !== null) {
         $normalized = vitrine_compact_input($numericInput,$compactKind);
-        if ($normalized === null && (($compactKind==='container' || $compactInteger)
+        $historicalAmount=$normalized===null && $compactKind==='money' && $formula===null
+            ? vitrine_historical_transport_amount($data['table'],$body['column'],$numericInput,
+                $body['paste']['source']??null,$pasteSourceRows??$data['rows']) : null;
+        if ($normalized === null && $historicalAmount===null && (($compactKind==='container' || $compactInteger)
             || $body['value'] !== ($current['values'][$body['column']] ?? ''))) {
             $message = match ($compactKind) {
                 'container'=>'Введите номер ISO 6346: три латинские буквы, U и семь цифр. Проверьте последнюю цифру.',
@@ -415,6 +443,8 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         if ($normalized !== null) {
             vitrine_require_compact_integer_range($normalized,$compactKind);
             $body['value'] = $normalized;
+        } elseif ($historicalAmount!==null) {
+            $body['value'] = $historicalAmount;
         }
     } elseif (!$clear && !$body['reset'] && ($current['kinds'][$body['column']] ?? '') === 'time') {
         $normalized = vitrine_time_input($body['value']);
