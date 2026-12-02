@@ -20,6 +20,9 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
     </template>
     <?php endif; ?>
     <div class="vitrine-grid-region" data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
+    <?php if ($filterColumns): ?>
+      <div class="filter-chips vitrine-active-column-filters" data-column-filter-bar role="group" aria-label="Активные фильтры столбцов" tabindex="0" hidden></div>
+    <?php endif; ?>
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
       <div class="table-scroll vitrine-table-scroll"<?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?><?= !empty($canReorderTripRows) && workspace_can('field','F','edit',$currentTable['id']) ? " data-trip-row-change-day" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
         <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns<?= ($currentTable['catalogKind']??null)==='clients' ? ' data-client-requisites' : '' ?><?= $isAvtovyvoz ? ' data-row-page-size="'.WORKSPACE_AVTOVYVOZ_PAGE_SIZE.'"'.(!$rowArchive ? ' data-open-at-last-row' : '') : '' ?><?= $loginArrival ? ' data-center-on-login' : '' ?>>
@@ -44,9 +47,6 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
                   </button>
                   </div>
                 <span class="vitrine-column-label"<?php if (array_key_exists($column['letter'],$filterColumns)): ?> data-column-filter-trigger role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-pressed="<?= isset($columnFilters[$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Фильтр столбца '.$column['letter'].' '.$column['label']) ?>"<?php endif; ?>><?= $escape($column['label']!=='' ? $column['label'] : "\u{00A0}") ?></span>
-                <?php if (array_key_exists($column['letter'],$filterColumns)): ?>
-                  <div class="vitrine-editor-field-group cs-options" data-column-filter-chips role="group" aria-label="<?= $escape('Условия фильтра столбца '.$column['letter'].' '.$column['label']) ?>" hidden></div>
-                <?php endif; ?>
               </th>
             <?php endforeach; ?>
           </tr></thead>
