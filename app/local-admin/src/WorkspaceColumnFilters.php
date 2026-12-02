@@ -113,6 +113,12 @@ function workspace_column_filter_matches(array $grid,array $values,array $filter
 
 function workspace_column_filter_table_values(array $table,array $ids,bool $archive,array $columns): Generator {
     require_once __DIR__.'/Vitrine.php';
+    if ($table['slug']==='vyvoz' && array_keys($columns)===['E'] &&
+        isset(workspace_column_filter_columns($table)['E']) &&
+        (vitrine_catalog_links($table)['E']['kind']??null)==='terminals-main') {
+        foreach (array_chunk($ids,192) as $batch) yield from vitrine_pickup_terminal_filter_values($table,$batch,$archive);
+        return;
+    }
     foreach (array_chunk($ids,192) as $batch) {
         foreach (vitrine_data($batch,$archive,$columns,$table)['rows'] as $row) {
             yield $row['rowIndex']=>$row['values'];

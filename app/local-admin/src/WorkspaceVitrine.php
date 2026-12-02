@@ -127,6 +127,35 @@ REGEX;
     return $cells;
 }
 
+function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $archive): Generator {
+    $slots=implode(',',array_fill(0,count($wanted),'?'));
+    $archiveVisibility=$archive ? ' AND '.workspace_archive_row_visible() : '';
+    $order=$archive ? 'DESC' : 'ASC';
+    $rows=wquery("SELECT r.row_num,e.name AS reference_name,v.record_id AS has_version,v.active,v.value AS edit,
+        IF(e.id IS NULL AND (v.record_id IS NULL OR v.active=0),r.metadata_zlib,NULL) AS metadata_zlib,
+        IF(e.id IS NULL AND v.record_id IS NULL,JSON_EXTRACT(r.values_json,'$.E'),NULL) AS current_e,
+        IF(e.id IS NULL AND v.active=0,JSON_EXTRACT(r.baseline_json,'$.E'),NULL) AS baseline_e
+        FROM records r
+        LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='E'
+        LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='E'
+        LEFT JOIN catalog_entries e ON e.id=rr.entry_id
+        WHERE r.table_id=? AND r.archived=? AND r.row_num IN ($slots)$archiveVisibility
+        ORDER BY r.row_num $order",[$table['id'],(int)$archive,...$wanted]);
+    $indexes=[column_number('E')=>true];
+    foreach ($rows as $row) {
+        if ($row['reference_name']!==null) {
+            $value=$row['reference_name'];
+        } elseif ($row['active']) {
+            $value=$row['edit'];
+        } else {
+            $metadata=vitrine_filter_cell_metadata($row['metadata_zlib'],$indexes);
+            $saved=$row['has_version']===null ? $row['current_e'] : $row['baseline_e'];
+            $value=display_cell(vitrine_cell_metadata($metadata,'E')) ?? json_decode($saved??'null',true);
+        }
+        yield (int)$row['row_num']=>['E'=>workspace_string($value)];
+    }
+}
+
 function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null): array {
     return workspace_with_access_snapshot(static fn(): array=>vitrine_project_data($requestedRows,$archive,$filterColumns,$table));
 }
