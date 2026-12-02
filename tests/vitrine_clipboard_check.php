@@ -94,16 +94,24 @@ verify($releasedAgain===['day-slots-v1:1',101,-10001,103,'vacated-slots-v1:10002
     'Later releases never reuse an occupied position key or advance the existing tail');
 verify(workspace_trip_slot_claim(workspace_trip_slot_order($releasedOrder,[101,103]),1,[1=>104],false,10001)
     ===['day-slots-v1:2',101,-10000,103,104,'vacated-slots-v1:10001'], 'The original first tail slot can still be claimed');
-verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],101,2,true)
-    ===['day-slots-v1:4',-10000,102,-1,101,103,'vacated-slots-v1:10001'],
-    'Dropping in a legacy middle gap preserves every other position');
-verify(workspace_trip_drop_in_slot([], [101,102], 101,1,true)
-    ===['day-slots-v1:2',-10000,102,101,'vacated-slots-v1:10001'],
-    'Dropping in a fresh tail slot leaves the distinct source gap');
-verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],104,3,false)===null,
+verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],101,2)
+    ===['day-slots-v1:4',102,-1,101,103],
+    'Dropping in a middle gap closes the old place and preserves every other gap');
+verify(workspace_trip_drop_in_slot([], [101,102], 101,1)
+    ===['day-slots-v1:2',102,101],
+    'Dropping in the first tail slot closes the original occupied place');
+verify(workspace_trip_drop_in_slot($slotOrder,[101,102,103],104,3)===null,
     'Dropping on an occupied slot conflicts instead of appending');
-verify(workspace_trip_slot_move($slotOrder,[101,102,103],[103,101,102])===['day-slots-v1:4',103,101,-1,-2,102],
-    'An explicit move within a day reorders occupied places and preserves its gaps');
+verify(workspace_trip_slot_move($slotOrder,[101,102,103],103,101,false)===['day-slots-v1:4',103,101,102,-1,-2],
+    'Moving a record leaves the relative order of all other records and gaps intact');
+verify(workspace_trip_slot_move($slotOrder,[101,102,103],103,102,true)===['day-slots-v1:4',101,102,103,-1,-2],
+    'A move across gaps can change physical placement while the record order stays the same');
+verify(workspace_trip_remove_positions($slotOrder,[101,102,103],[101,103])===['day-slots-v1:4',102,-1,-2],
+    'Explicit removal closes selected places and preserves the original gaps and tail');
+verify(workspace_trip_remove_positions($releasedOrder,[101,103],[101])===['day-slots-v1:1',-10000,103,'vacated-slots-v1:10001'],
+    'Explicit removal preserves a preexisting archive vacancy and its next identifier');
+verify(workspace_trip_remove_positions([], [101], [101])===[],
+    'Removing the last compact record introduces no saved positions');
 
 foreach (['29.02.2024', '2024-02-29', '17.11.2026'] as $value) verify(vitrine_clipboard_accepts($value, 'date'), 'Valid date '.$value);
 foreach (['29.02.2025', '31.04.2026', '2026-13-01', '17.11', '45200'] as $value) verify(!vitrine_clipboard_accepts($value, 'date'), 'Invalid date '.$value);

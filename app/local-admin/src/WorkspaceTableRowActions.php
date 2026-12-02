@@ -6,12 +6,12 @@ function workspace_table_row_token(array $record): string {
 }
 
 function workspace_write_table_row_state(array $table,array $record,string $action,?string $reason,
-    ?string $request=null,?array $deleteMarker=null,bool $publish=true,bool $slotsReleased=false): void {
+    ?string $request=null,?array $deleteMarker=null,bool $publish=true,bool $slotsReleased=false,bool $keepVacancy=true): void {
     $archived=$action!=='restore';
     if ($table['slug']==='vyvoz' && $archived!==(bool)$record['archived']) {
         require_once __DIR__.'/WorkspaceTripDates.php';
         if (!$archived) workspace_trip_restore_record_slot($table,$record);
-        elseif (!$slotsReleased) workspace_trip_release_record_slots($table,[$record]);
+        elseif (!$slotsReleased) workspace_trip_release_record_slots($table,[$record],$keepVacancy);
     }
     wquery('UPDATE records SET archived=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[(int)$archived,$record['id']]);
     $after=['archived'=>$archived];
@@ -58,7 +58,7 @@ function workspace_delete_trip_rows(array $body): array {
             if (!hash_equals(workspace_table_row_token($record),$expected[$record['row_num']])) workspace_directory_conflict();
         }
         require_once __DIR__.'/WorkspaceTripDates.php';
-        workspace_trip_release_record_slots($table,$records);
+        workspace_trip_release_record_slots($table,$records,keepVacancy:false);
         foreach ($records as $record) {
             workspace_write_table_row_state($table,$record,'delete',$reason,$request,publish:false,slotsReleased:true);
         }
@@ -149,7 +149,7 @@ function workspace_table_row_action(array $body): array {
         }
         $archived=$action!=='restore';
         if ($reason===null && $wasArchived===$archived) workspace_directory_conflict();
-        workspace_write_table_row_state($table,$record,$action,$reason);
+        workspace_write_table_row_state($table,$record,$action,$reason,keepVacancy:$action!=='delete');
         workspace_commit();
         return ['name'=>$name];
     } catch (Throwable $error) {

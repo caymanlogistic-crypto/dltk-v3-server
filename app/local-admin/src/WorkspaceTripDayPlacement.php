@@ -136,32 +136,25 @@ function workspace_trip_slot_insert(array $ranks,array $members,array $inserted,
     return $next===null ? $order : workspace_trip_encode_slots($order,$next,workspace_trip_slot_next_vacated($ranks));
 }
 
-function workspace_trip_slot_move(array $ranks,array $before,array $after): array {
+function workspace_trip_remove_positions(array $ranks,array $members,array $rows): array {
+    $removing=array_fill_keys($rows,true);
+    $order=array_values(array_filter(workspace_trip_slot_order($ranks,$members),
+        static fn(int $entry): bool=>!isset($removing[$entry])));
     $next=workspace_trip_slot_next($ranks);
-    if ($next===null) return $after;
-    $order=workspace_trip_slot_order($ranks,$before);
-    $active=array_fill_keys($before,true);
-    $index=0;
-    foreach ($order as &$entry) {
-        if (!isset($active[$entry])) continue;
-        $entry=$after[$index++];
-    }
-    unset($entry);
-    return workspace_trip_encode_slots($order,$next,workspace_trip_slot_next_vacated($ranks));
+    return $next===null ? $order : workspace_trip_encode_slots($order,$next,workspace_trip_slot_next_vacated($ranks));
 }
 
-function workspace_trip_drop_in_slot(array $ranks,array $members,int $source,int $slot,bool $sameDay): ?array {
-    $order=workspace_trip_slot_order($ranks,$members);
-    $previous=$sameDay ? array_search($source,$order,true) : false;
-    $nextVacated=workspace_trip_slot_next_vacated($ranks);
-    $claimed=workspace_trip_slot_claim($order,workspace_trip_slot_next($ranks)??1,[$slot=>$source],false,$nextVacated);
-    if ($claimed!==null && $previous!==false) {
-        if ($nextVacated!==null) array_pop($claimed);
-        $newGap=$nextVacated??WORKSPACE_TRIP_FIRST_VACATED_SLOT;
-        $claimed[$previous+1]=-$newGap;
-        $claimed[]=WORKSPACE_TRIP_VACATED_SLOT_PREFIX.($newGap+1);
-    }
-    return $claimed;
+function workspace_trip_slot_move(array $ranks,array $members,int $source,?int $target,bool $after): array {
+    $remaining=array_values(array_diff($members,[$source]));
+    return workspace_trip_slot_insert(workspace_trip_remove_positions($ranks,$members,[$source]),
+        $remaining,[$source],$target,$after);
+}
+
+function workspace_trip_drop_in_slot(array $ranks,array $members,int $source,int $slot): ?array {
+    $ranks=workspace_trip_remove_positions($ranks,$members,[$source]);
+    $remaining=array_values(array_diff($members,[$source]));
+    return workspace_trip_slot_claim(workspace_trip_slot_order($ranks,$remaining),
+        workspace_trip_slot_next($ranks)??1,[$slot=>$source],false,workspace_trip_slot_next_vacated($ranks));
 }
 
 function workspace_trip_release_positions(array $ranks,array $members,array $rows): array {
@@ -191,8 +184,8 @@ function workspace_trip_vacated_slot_key(array $table,array $record): string {
     return 'trip-vacated-slot-'.$table['id'].'-'.$record['id'];
 }
 
-/** Called before archiving the records, under the workspace writer lock. */
-function workspace_trip_release_record_slots(array $table,array $records): void {
+/** Update the days before removing their records, under the workspace writer lock. */
+function workspace_trip_release_record_slots(array $table,array $records,bool $keepVacancy=true): void {
     $byDay=[];
     foreach ($records as $record) {
         if ($record['archived']) continue;
@@ -214,7 +207,14 @@ function workspace_trip_release_record_slots(array $table,array $records): void 
     $cursor->closeCursor();
 
     foreach ($byDay as $day=>$recordsForDay) {
-        [$order,$released]=workspace_trip_release_positions($ranks[$day]??[],$members[$day]??[],array_keys($recordsForDay));
+        $current=$ranks[$day]??[];
+        $dayMembers=$members[$day]??[];
+        $rows=array_keys($recordsForDay);
+        if (!$keepVacancy) {
+            workspace_trip_write_row_order($table['id'],$day,workspace_trip_remove_positions($current,$dayMembers,$rows));
+            continue;
+        }
+        [$order,$released]=workspace_trip_release_positions($current,$dayMembers,$rows);
         if (!$released) continue;
         workspace_trip_write_row_order($table['id'],$day,$order);
         foreach ($released as $row=>$slot) {

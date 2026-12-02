@@ -160,19 +160,16 @@ function workspace_trip_row_reorder(): never {
         }
         $ordered=workspace_trip_row_order_apply($groups,$table['id'],$ranks);
         $current=$ordered[$date];
-        $destination=null;
-        if ($slot===null) {
-            $next=array_values(array_filter($current,static fn(int $row): bool=>$row!==$source));
-            $position=$target===null ? count($next) : array_search($target,$next,true)+(int)$after;
-            array_splice($next,$position,0,[$source]);
-        } else {
-            $destination=workspace_trip_drop_in_slot($ranks[$date]??[],$current,$source,$slot,!$crossesDay);
-            if ($destination===null) workspace_trip_slot_conflict();
-            $members=array_fill_keys([...$current,$source],true);
-            $next=array_values(array_filter($destination,static fn(mixed $row): bool=>is_int($row) && isset($members[$row])));
-            $position=array_search($source,$next,true);
-        }
-        $result=['saved'=>true,'changed'=>$crossesDay || $slot!==null || $next!==$current];
+        $targetRanks=$ranks[$date]??[];
+        $destination=$slot!==null
+            ? workspace_trip_drop_in_slot($targetRanks,$current,$source,$slot)
+            : ($crossesDay ? workspace_trip_slot_insert($targetRanks,$current,[$source],$target,$after)
+                : workspace_trip_slot_move($targetRanks,$current,$source,$target,$after));
+        if ($destination===null) workspace_trip_slot_conflict();
+        $members=array_fill_keys([...$current,$source],true);
+        $next=array_values(array_filter($destination,static fn(mixed $row): bool=>is_int($row) && isset($members[$row])));
+        $position=array_search($source,$next,true);
+        $result=['saved'=>true,'changed'=>$crossesDay || $destination!==workspace_trip_remove_positions($targetRanks,$current,[])];
         if (!$result['changed']) return $result;
         $search=workspace_vyvoz_filter('q');
         $searchGroups=null;
@@ -201,12 +198,10 @@ function workspace_trip_row_reorder(): never {
                 'revision'=>$saved['revision'],'edited'=>$saved['edited'],'original'=>$original,'baseHash'=>$row['baseHash']];
             $oldOrder=array_values(array_diff($ordered[$sourceDate],[$source]));
             $nextGroups[$sourceDate]=$oldOrder;
-            [$nextRanks[$sourceDate]]=workspace_trip_release_positions($ranks[$sourceDate]??[],$ordered[$sourceDate],[$source]);
+            $nextRanks[$sourceDate]=workspace_trip_remove_positions($ranks[$sourceDate]??[],$ordered[$sourceDate],[$source]);
             workspace_trip_write_row_order($table['id'],$sourceDate,$nextRanks[$sourceDate]);
         }
-        $nextRanks[$date]=$destination??($crossesDay
-            ? workspace_trip_slot_insert($ranks[$date]??[],$current,[$source],$target,$after)
-            : workspace_trip_slot_move($ranks[$date]??[],$current,$next));
+        $nextRanks[$date]=$destination;
         workspace_trip_write_row_order($table['id'],$date,$nextRanks[$date]);
         workspace_audit(['tableId'=>$table['id'],'recordId'=>$recordId,'row'=>$source,'label'=>'Порядок рейсов',
             'before'=>$crossesDay ? ['date'=>$sourceDate,'position'=>$before] : $before,
