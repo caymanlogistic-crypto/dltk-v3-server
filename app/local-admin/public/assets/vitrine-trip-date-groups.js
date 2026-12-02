@@ -182,6 +182,16 @@
       return {destination,offset};
     }
 
+    function dragTarget(unit,after) {
+      const entry=entries[unit];
+      if (typeof entry!=='string') {
+        return entry ? {unit,day:entry.key,boundary:dayGeometry.get(entry.key).tailStart,row:null,after} : null;
+      }
+      const slot=slots.get(entry);
+      if (slot) return {unit,day:slot.key,boundary:unit,row:null,slotKey:entry,after};
+      return {unit,day:dates[recordPositions.get(entry)],boundary:unit+Number(after),row:Number(entry),after};
+    }
+
     function neighboringTarget(id,down,canChangeDay) {
       const record=recordPositions.get(id);
       const day=dates[record];
@@ -278,8 +288,8 @@
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),
       dayUnits:key=>days.get(key),
-      dropUnit:key=>dayGeometry.get(key)?.tailStart,
       dragLayout,
+      dragTarget,
       rowUnit:key=>slots.get(key)?.units ?? units[recordPositions.get(key)],
       dayEndUnits(key) {
         const index=markers.findIndex(marker=>marker.key===key);
