@@ -274,15 +274,24 @@ function workspace_vyvoz_manifest_index_visible(): bool {
 }
 
 function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,bool $ignoreToolbar=false): array {
-    if (!$fullPeriod && !$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' &&
-        workspace_vyvoz_filter('q')==='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')==='' &&
+    $query='';
+    $toolbar=[];
+    if ($t['slug']==='vyvoz' && !$ignoreToolbar) {
+        $query=workspace_vyvoz_filter('q');
+        foreach (['tripStatus'=>'A','tripClient'=>'B'] as $parameter=>$column) {
+            $value=workspace_vyvoz_filter($parameter);
+            if ($value!=='' && workspace_can('field',$column,'view',$t['id'])) $toolbar[$column]=mb_strtolower($value);
+        }
+    }
+    $limit=$fullPeriod ? '' : ' LIMIT '.WORKSPACE_MANIFEST_LIMIT;
+    if (!$archive && $t['slug']==='vyvoz' && $t['carrier_column']==='S' && $query==='' && !$toolbar &&
         workspace_vyvoz_manifest_index_visible()) {
         try {
             // The index covers the active list without fetching the trip JSON or the imported snapshot.
             $ids=wquery("SELECT row_num FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)
                 WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible
                     OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))
-                ORDER BY row_num DESC LIMIT ".WORKSPACE_MANIFEST_LIMIT,[$t['id']])->fetchAll(PDO::FETCH_COLUMN);
+                ORDER BY row_num DESC".$limit,[$t['id']])->fetchAll(PDO::FETCH_COLUMN);
             return array_reverse(array_map('intval',$ids));
         } catch (PDOException $error) {
             // The administrator may have made the index invisible after the check above.
@@ -295,38 +304,31 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
     $args=$archive ? [$t['id'],1] : [$t['id'],0,'$.'.$t['carrier_column'],$t['carrier_column']];
     $baseFilter="WHERE r.table_id=? AND r.archived=? $filter";
     $baseRows="FROM records r $baseFilter";
-    $visibleRows="$baseRows ORDER BY row_num DESC".($fullPeriod ? '' : ' LIMIT '.WORKSPACE_MANIFEST_LIMIT);
+    $visibleRows="$baseRows ORDER BY row_num DESC".$limit;
     $conditions=[];
-    if ($t['slug']==='vyvoz' && !$ignoreToolbar) {
-        $valueSql=static fn(string $column): string=>"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.$column')),'')";
-        foreach (['tripStatus'=>'A','tripClient'=>'B'] as $parameter=>$column) {
-            $value=workspace_vyvoz_filter($parameter);
-            if ($value!=='' && workspace_can('field',$column,'view',$t['id'])) {
-                $conditions[]='LOWER(TRIM('.$valueSql($column).'))=?';
-                $args[]=mb_strtolower($value);
+    foreach ($toolbar as $column=>$value) {
+        $conditions[]="LOWER(TRIM(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.$column')),'')))=?";
+        $args[]=$value;
+    }
+    if ($query!=='') {
+        require_once __DIR__.'/WorkspaceTripSearch.php';
+        $scope=$archive ? "FROM (SELECT id,row_num,values_json $visibleRows) AS r" : 'FROM records r';
+        $where=$archive ? 'WHERE TRUE' : $baseFilter;
+        $extra=$conditions ? ' AND '.implode(' AND ',$conditions) : '';
+        $records=null;
+        if (!$archive && $t['carrier_column']==='S' && workspace_vyvoz_manifest_index_visible()) {
+            try {
+                $indexed="WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible OR EXISTS
+                    (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
+                $records=workspace_trip_search_records($t,'FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)',
+                    $indexed.$extra,[$t['id'],...array_slice($args,4)]);
+            } catch (PDOException $error) {
+                if (($error->errorInfo[1]??null)!==1176) throw $error;
             }
         }
-        $query=workspace_vyvoz_filter('q');
-        if ($query!=='') {
-            require_once __DIR__.'/WorkspaceTripSearch.php';
-            $scope=$archive ? "FROM (SELECT id,row_num,values_json $visibleRows) AS r" : 'FROM records r';
-            $where=$archive ? 'WHERE TRUE' : $baseFilter;
-            $extra=$conditions ? ' AND '.implode(' AND ',$conditions) : '';
-            $records=null;
-            if (!$archive && $t['carrier_column']==='S' && workspace_vyvoz_manifest_index_visible()) {
-                try {
-                    $indexed="WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible OR EXISTS
-                        (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
-                    $records=workspace_trip_search_records($t,'FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)',
-                        $indexed.$extra,[$t['id'],...array_slice($args,4)]);
-                } catch (PDOException $error) {
-                    if (($error->errorInfo[1]??null)!==1176) throw $error;
-                }
-            }
-            $records??=workspace_trip_search_records($t,$scope,$where.$extra,$args);
-            $ids=workspace_trip_search_ids($t,$records,$query,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
-            return $archive ? $ids : array_reverse($ids);
-        }
+        $records??=workspace_trip_search_records($t,$scope,$where.$extra,$args);
+        $ids=workspace_trip_search_ids($t,$records,$query,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
+        return $archive ? $ids : array_reverse($ids);
     }
     $sql=$conditions ? "SELECT row_num FROM (SELECT row_num,values_json $visibleRows) AS visible_rows WHERE ".implode(' AND ',$conditions).' ORDER BY row_num DESC'
         : 'SELECT row_num '.$visibleRows;
