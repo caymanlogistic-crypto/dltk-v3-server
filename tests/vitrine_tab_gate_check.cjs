@@ -45,12 +45,13 @@ function lockManager(beforeRelease = () => {}) {
   };
 }
 
-function tabStorage() {
-  const items = new Map();
+function tabStorage(copy) {
+  const items = new Map(copy);
   return {
     setItem:(name,value) => items.set(name,value),
     getItem:name => items.get(name) ?? null,
     removeItem:name => items.delete(name),
+    clone:() => tabStorage(items),
   };
 }
 
@@ -115,6 +116,7 @@ function page(locks, settings = {}) {
   const window = events({isSecureContext:!settings.insecure,
     frameElement:settings.frame ? {closest:() => settings.realFrame ? {} : null} : null,
     sessionStorage:settings.storage ?? tabStorage(),
+    navigation:{activation:settings.activation ?? null},
     setTimeout(callback) { const id = Symbol(); timers.set(id,callback); return id; },
     clearTimeout(id) { timers.delete(id); }});
   window.parent = settings.frame || window;
@@ -146,15 +148,23 @@ function page(locks, settings = {}) {
 }
 
 async function checkHandoff() {
-  for (const [legacy, login, early] of [[false,false,true],[true,false,true],[true,true,true],[true,false,false]]) {
+  const activation = (from,to) => ({from:from ? {id:from} : null,entry:{id:to}});
+  for (const [legacy, reload] of [[false,false],[true,false],[true,true]]) {
     let release;
     const delay = new Promise(resolve => { release = resolve; });
     const manager = lockManager(() => delay);
     const storage = tabStorage();
     const source = page(manager,{legacy,storage});
     await flush();
-    source.window.emit(early ? 'pageswap' : 'pagehide');
-    const target = page(manager,{legacy:early ? !legacy : legacy,login,storage:login ? tabStorage() : storage});
+    const swap = activation('origin',reload ? 'origin' : 'destination');
+    source.window.emit('pageswap',{activation:swap});
+    for (const foreignActivation of [activation(null,swap.entry.id),activation('origin','foreign')]) {
+      const foreign = page(manager,{legacy:!legacy,login:true,storage:storage.clone(),activation:foreignActivation});
+      await flush();
+      assert.match(foreign.heading.textContent,/другой вкладке/);
+      assert.equal(foreign.state.requests,0);
+    }
+    const target = page(manager,{legacy:reload ? legacy : !legacy,storage,activation:swap});
     await flush();
     assert.equal(target.message.hidden,true);
     assert.equal(target.shell.hidden,true);
@@ -163,7 +173,7 @@ async function checkHandoff() {
     await flush();
     assert.match(duplicate.heading.textContent,/другой вкладке/);
     assert.equal(duplicate.state.requests,0);
-    if (early) source.window.emit('pagehide');
+    source.window.emit('pagehide');
     await flush(); // The old document's promise resolved; the manager has not released its lock.
     assert.equal(target.message.hidden,true);
     assert.equal(target.state.requests,0);
@@ -189,16 +199,48 @@ async function checkHandoff() {
   await flush();
   const signingIn = page(occupied,{login:true});
   await flush();
-  assert.equal(signingIn.message.hidden,true);
-  signingIn.expireWait();
-  await flush();
   assert.match(signingIn.heading.textContent,/другой вкладке/);
   assert.equal(signingIn.state.requests,0);
-  const abandoned = page(occupied,{login:true});
+  const storage = owner.window.sessionStorage;
+  const swap = activation('origin','destination');
+  owner.window.emit('pageswap',{activation:swap});
+  const timedOut = page(occupied,{storage:storage.clone(),activation:swap});
+  assert.equal(timedOut.message.hidden,true);
+  timedOut.expireWait();
+  await flush();
+  assert.match(timedOut.heading.textContent,/другой вкладке/);
+  assert.equal(timedOut.state.requests,0);
+  const abandoned = page(occupied,{storage,activation:swap});
   abandoned.window.emit('pagehide');
   owner.window.emit('pagehide');
   await flush();
   assert.equal(abandoned.state.requests,0);
+  const firstLogin = page(occupied,{login:true});
+  await flush();
+  assert.equal(firstLogin.shell.inert,false);
+  firstLogin.window.emit('pagehide');
+  await flush();
+
+  const historyLocks = lockManager();
+  const historyStorage = tabStorage();
+  const old = page(historyLocks,{storage:historyStorage});
+  old.window.emit('pagehide');
+  await flush();
+  const outgoing = page(historyLocks,{legacy:true,storage:historyStorage});
+  await flush();
+  const back = activation('legacy','modern');
+  outgoing.window.emit('pageswap',{activation:back});
+  old.window.navigation.activation = back;
+  old.window.emit('pageshow',{persisted:true});
+  const reload = activation('modern','modern');
+  old.window.emit('pageswap',{activation:reload});
+  const reloaded = page(historyLocks,{storage:historyStorage,activation:reload});
+  assert.equal(old.state.reloads,1);
+  assert.equal(reloaded.message.hidden,true);
+  assert.equal(reloaded.state.requests,0);
+  outgoing.window.emit('pagehide');
+  await flush();
+  assert.equal(reloaded.shell.inert,false);
 }
 
 function live(settings = {}) {

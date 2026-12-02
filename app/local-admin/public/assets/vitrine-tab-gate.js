@@ -21,7 +21,7 @@
   let sessionCheck = null;
   let sessionGeneration = 0;
   let retirementUrl = null;
-  let handoffMarked = false;
+  let resumingHandoff = false;
   let acquiring = null;
 
   function closeDiscardedDialogs() {
@@ -62,25 +62,28 @@
     return (phase === 'starting' || phase === 'ready') && (!framed || ownerValid());
   }
 
-  function rememberHandoff() {
-    if (framed || handoffMarked || !release || !active()) return;
+  function rememberHandoff({activation}) {
+    if (framed || (!resumingHandoff && (!release || !active()))) return;
+    const from = activation?.from?.id;
+    const to = activation?.entry?.id;
+    if (!from || !to) return;
     try {
-      window.sessionStorage.setItem(handoffKey, key + ':' + Date.now());
-      handoffMarked = true;
+      window.sessionStorage.setItem(handoffKey, JSON.stringify([key, from, to, Date.now()]));
     } catch { /* The lock still governs access when session storage is disabled. */ }
   }
 
   function comesFromHandoff() {
     try {
       const saved = window.sessionStorage.getItem(handoffKey);
-      if (saved) {
-        window.sessionStorage.removeItem(handoffKey);
-        const [account, time] = saved.split(':');
-        const age = Date.now() - Number(time);
-        if (account === key && age >= 0 && age < handoffTimeout) return true;
-      }
-    } catch { /* Successful sign-in can still use the same lock handoff. */ }
-    return new URL(location.href).searchParams.get('from') === 'login';
+      if (!saved) return false;
+      window.sessionStorage.removeItem(handoffKey);
+      const [account, from, to, time] = JSON.parse(saved);
+      const activation = window.navigation?.activation;
+      const age = Date.now() - time;
+      // The browser reports both entries only for a navigation inside this context.
+      return account === key && Boolean(from && to) && from === activation?.from?.id
+        && to === activation?.entry?.id && age >= 0 && age < handoffTimeout;
+    } catch { return false; }
   }
 
   function checkSession() {
@@ -179,7 +182,6 @@
   }
   window.addEventListener('pageswap', rememberHandoff);
   window.addEventListener('pagehide', () => {
-    rememberHandoff();
     reloadOnReturn = active() || phase === 'waiting' || phase === 'blocked';
     if (phase === 'blocked') message.hidden = true;
     phase = 'left';
@@ -194,7 +196,10 @@
     workspace.hidden = true;
     closeDiscardedDialogs();
     if (retirementUrl) location.replace(retirementUrl);
-    else location.reload();
+    else {
+      resumingHandoff = comesFromHandoff();
+      location.reload();
+    }
   });
 
   if (!/^[0-9a-f]{64}$/.test(key) || !('inert' in workspace)) { unavailable(); return; }
