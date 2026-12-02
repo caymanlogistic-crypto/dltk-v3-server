@@ -14,6 +14,7 @@
   let index = 0, restoring = false;
   let current = {index, href: location.href};
   history.replaceState({...history.state, vitrineViewIndex: index}, '', location.href);
+  lifecycle.bindHistory(index);
 
   const info = message => window.PlanexNotifications.show({tone: 'info', message});
   const error = message => window.PlanexNotifications.show({tone: 'danger', message});
@@ -51,7 +52,7 @@
     const focused = document.activeElement;
     return {
       main, scroll, x:scroll?.scrollLeft, y:scroll?.scrollTop,
-      href:withSearch(location.href,main).href,
+      href:history.state?.vitrineViewIndex === index ? withSearch(location.href,main).href : null,
       focus:main.contains(focused) ? focused : null,
       preset: document.documentElement.dataset.colorPreset,
       meta: [...document.head.querySelectorAll(metadata)],
@@ -135,7 +136,7 @@
       const moveFocus = !job.fromHistory || previous.focus !== null;
       let stage;
       try {
-        stage = lifecycle.stage(job.target, () => replacePage(page), () => restorePage(previous));
+        stage = lifecycle.stage(job.target, () => replacePage(page), () => restorePage(previous), targetIndex);
         const rows = window.VitrineRows;
         await untilCurrent(job,rows.ready());
         if ((window.WorkspaceLive?.cursor ?? 0) > page.cursor) {
@@ -144,7 +145,7 @@
         }
         ensureCurrent(job);
         if (!job.fromHistory) {
-          if (previous.href !== location.href) history.replaceState(history.state,'',previous.href);
+          if (previous.href && previous.href !== location.href) history.replaceState(history.state,'',previous.href);
           history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
         }
       } catch (failure) {

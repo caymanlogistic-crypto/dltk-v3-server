@@ -120,7 +120,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz): ?>
   <meta id="workspace-view-session" content="<?= hash('sha256','vitrine-view:'.csrf_token()) ?>">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=2')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=3')) ?>"></script>
   <meta id="vitrine-status-data" name="vitrine-status-data" content="<?= $escape(json_encode(['statuses'=>$data['statuses'] ?? [], 'palette'=>$data['palette'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>">
   <meta id="vitrine-order-statuses" content="<?= $escape(wjson(workspace_active_client_order_statuses())) ?>">
   <?php if (!empty($data['fieldColorLists'])): ?>
@@ -203,7 +203,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-day-jump&history-flash=1&view-mount=2')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-day-jump&history-flash=1&view-mount=3')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
   <?php endif; ?>
@@ -249,7 +249,7 @@ if ($tripViewFragment) ob_start();
   <script defer src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=5')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=5')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=6')) ?>"></script>
   <?php endif; ?>
 </head>
 <?php if ($tripViewFragment): $tripViewHead=ob_get_clean(); ob_start(); else: ?>

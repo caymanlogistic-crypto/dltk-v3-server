@@ -1021,9 +1021,11 @@
         loadedReloadGeneration=reloadGeneration;
         if(searchChanged){
           appliedSearch=query;
-          const url=new URL(location.href);
-          if(query)url.searchParams.set('q',query);else url.searchParams.delete('q');
-          if (!preparingView) history.replaceState(history.state,'',url);
+          if (!preparingView && (!scope || scope.ownsHistory())) {
+            const url=new URL(location.href);
+            if(query)url.searchParams.set('q',query);else url.searchParams.delete('q');
+            history.replaceState(history.state,'',url);
+          }
         }
         appliedTripFilter=tripFilter;
         appliedColumnFilters=columnFilters;
