@@ -138,11 +138,20 @@
       return;
     }
     transition?.skipTransition();
-    const nextTransition = document.startViewTransition(apply);
+    document.documentElement.classList.add('vitrine-view-switching');
+    let nextTransition;
+    try { nextTransition = document.startViewTransition(apply); }
+    catch (failure) {
+      document.documentElement.classList.remove('vitrine-view-switching');
+      throw failure;
+    }
     transition = nextTransition;
     nextTransition.ready.catch(() => {});
     nextTransition.finished.catch(() => {}).then(() => {
-      if (transition === nextTransition) transition = null;
+      if (transition === nextTransition) {
+        transition = null;
+        document.documentElement.classList.remove('vitrine-view-switching');
+      }
     });
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       nextTransition.updateCallbackDone.then(() => nextTransition.skipTransition(), () => {});

@@ -74,7 +74,8 @@ function fixture(initial = address('')) {
   activeMain=page(new URL(initial).searchParams.get('tripView')?.replace(/^main$/,'') ?? '');
   const nav = {setAttribute(){},removeAttribute(){}};
   const document = {
-    activeElement:null, documentElement:{dataset:{}},body:{dataset:{workspaceTable:'vyvoz',workspaceUser:'1'}},
+    activeElement:null, documentElement:{dataset:{},classList:{add(){},remove(){}}},
+    body:{dataset:{workspaceTable:'vyvoz',workspaceUser:'1'}},
     getElementById:id => id==='workspace-view-session' ? {content:initialSession} : activeMain,
     head:{querySelectorAll:() => meta,append(){}},
     querySelector:selector => pathName(selector) ? {closest:() => nav}

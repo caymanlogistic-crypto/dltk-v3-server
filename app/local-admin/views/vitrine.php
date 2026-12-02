@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane&view-mount=1'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (!empty($diagnosticsReportView)) {
@@ -120,7 +120,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz): ?>
   <meta id="workspace-view-session" content="<?= hash('sha256','vitrine-view:'.csrf_token()) ?>">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=2')) ?>"></script>
   <meta id="vitrine-status-data" name="vitrine-status-data" content="<?= $escape(json_encode(['statuses'=>$data['statuses'] ?? [], 'palette'=>$data['palette'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>">
   <meta id="vitrine-order-statuses" content="<?= $escape(wjson(workspace_active_client_order_statuses())) ?>">
   <?php if (!empty($data['fieldColorLists'])): ?>
@@ -249,7 +249,7 @@ if ($tripViewFragment) ob_start();
   <script defer src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=5')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=2')) ?>"></script>
   <?php endif; ?>
 </head>
 <?php if ($tripViewFragment): $tripViewHead=ob_get_clean(); ob_start(); else: ?>
