@@ -113,12 +113,12 @@
     ];
   }
 
-  function open(target,x,y) {
+  function open(target,x,y,clickedCell) {
     close();
     let choices=null;
     if (target.matches('[data-trip-row-selector]')) {
-      const anchor=[...target.parentElement.querySelectorAll(gridCell+':not([hidden])')].find(cell=>actionsFor(cell).paste);
-      choices=window.VitrineRowClipboard?.rowActions(target,pasteModes(anchor));
+      const anchor=clickedCell ?? [...target.parentElement.querySelectorAll(gridCell+':not([hidden])')].find(cell=>actionsFor(cell).paste);
+      choices=window.VitrineRowClipboard?.rowActions(target,pasteModes(anchor && actionsFor(anchor).paste ? anchor : null));
       if (!choices) return;
     } else if (target.matches(gridCell)) {
       target=window.VitrineRange?.selectContext(target)??target;
@@ -165,8 +165,10 @@
         }
         catch (error) { report(error.message); }
       }));
-      if (tripGrid && window.VitrineRowClipboard && actions.paste && target.matches(gridCell) && Number(target.dataset.row)>0) {
-        appendChoices(pasteModes(target));
+      const anchor=clickedCell ?? target;
+      if (tripGrid && window.VitrineRowClipboard && target.matches(gridCell) &&
+          Number(anchor.dataset.row)>0 && actionsFor(anchor).paste) {
+        appendChoices(pasteModes(anchor));
       }
     }
     dropdown.append(options);
@@ -218,7 +220,7 @@
     const target=targetFor(event.target);
     if (!target) return;
     event.preventDefault();
-    open(target,event.clientX,event.clientY);
+    open(target,event.clientX,event.clientY,event.target.closest(gridCell));
   });
   document.addEventListener('keydown',event=>{
     if (event.key!=='ContextMenu' && !(event.key==='F10' && event.shiftKey && !event.altKey)) return;
@@ -227,7 +229,7 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     const rect=target.getBoundingClientRect();
-    open(target,rect.left,rect.bottom);
+    open(target,rect.left,rect.bottom,event.target.closest(gridCell));
   },true);
   document.addEventListener('pointerdown',event=>{
     if (menu && !menu.contains(event.target)) close(true);

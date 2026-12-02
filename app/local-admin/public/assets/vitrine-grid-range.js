@@ -421,7 +421,7 @@
   });
   window.VitrineRange=Object.freeze({
     blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, selectHeader, rowSelection, clearRows,
-    copy, parse, cellText, destination,
+    copy, parse, cellText, destination, rowsForPaste:cell=>addresses(cell).rowKeys,
     clipboardText:()=>clipboard?.text,
     copiedRowColumns:text=>matchesClipboard(text) ? clipboard.rowColumns : null,
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},

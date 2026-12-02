@@ -88,9 +88,9 @@
     return {saved,requestId,createdRows:data.createdRows??{},removedRows:data.removedRows??[],restoredRows:data.restoredRows??[]};
   }
 
-  function tripDestination(anchor,source,{columns,selected,shift},insertBefore,allowedRows) {
+  function tripDestination(anchor,source,{columns,selected,shift,contextStart},insertBefore,allowedRows) {
     const visible=rows.visibleColumns();
-    const x=selected?.length ? 0 : visible.indexOf(anchor.dataset.column);
+    const x=!contextStart && selected?.length ? 0 : visible.indexOf(anchor.dataset.column);
     const from=columns??visible.slice(x,x+source[0].length);
     if (from.length!==source[0].length) throw new Error('Вставка выходит за границы столбцов.');
     if (insertBefore) {

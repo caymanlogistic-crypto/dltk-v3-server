@@ -23,10 +23,11 @@
     ];
   }
 
-  function pasteOptions(text,shift) {
+  function pasteOptions(text,shift,contextCell) {
     const columns=range.copiedRowColumns(text);
-    const selected=range.rowSelection();
-    return {shift,columns,selected,wholeRows:Boolean(columns)};
+    const selectedRows=range.rowSelection();
+    const selected=contextCell && !selectedRows.length ? range.rowsForPaste(contextCell) : selectedRows;
+    return {shift,columns,selected,wholeRows:Boolean(columns),contextStart:Boolean(contextCell)};
   }
 
   async function paste(anchor,shift) {
@@ -38,7 +39,7 @@
     }
     if (text==='') throw new Error('В буфере обмена нет текста.');
     if (!ready()) return;
-    await grid.pasteText(rows.resolveCell(anchor),text,{shift});
+    await grid.pasteText(rows.resolveCell(anchor),text,{shift,contextStart:true});
   }
 
   window.VitrineRowClipboard=Object.freeze({rowActions,pasteOptions,paste});

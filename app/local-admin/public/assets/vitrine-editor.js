@@ -1356,7 +1356,7 @@
     event.preventDefault();
     pasteText(cell,value,{inEditor,copiedCell}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
   });
-  async function pasteText(cell,value,{inEditor=false,copiedCell='',shift=false}={}) {
+  async function pasteText(cell,value,{inEditor=false,copiedCell='',shift=false,contextStart=false}={}) {
     if (cell && !cell.isConnected && window.VitrineRows) {
       cell=await (isTripGrid ? window.VitrineRows.resolvePasteCell(cell) : window.VitrineRows.activate(cell));
       if (!cell) return;
@@ -1369,8 +1369,8 @@
       }
       try {
         const data = window.VitrineRange.parse(value);
-        const rowOptions=window.VitrineRowClipboard?.pasteOptions(value,shift);
-        const useRows=rowOptions && (shift || rowOptions.columns || rowOptions.selected.length);
+        const rowOptions=window.VitrineRowClipboard?.pasteOptions(value,shift,contextStart ? target : null);
+        const useRows=rowOptions && (shift || contextStart || rowOptions.columns || rowOptions.selected.length);
         if (useRows || data.length>1 || data[0].length>1 || window.VitrineRange.containsMany(target)) {
           if (value === '' && !data[0][0].source) {
             report('В буфере обмена нет текста.','info'); return;
