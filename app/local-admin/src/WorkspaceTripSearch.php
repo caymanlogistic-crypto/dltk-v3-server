@@ -18,11 +18,18 @@ function workspace_trip_search_records(array $table,string $from,string $where,a
         $joinDocuments $where ORDER BY r.row_num DESC",$args);
 }
 
-function workspace_trip_search_group_matches(array $table,array $rows,string $search): array {
-    $slots=implode(',',array_fill(0,count($rows),'?'));
-    $records=workspace_trip_search_records($table,'FROM records r',
-        "WHERE r.table_id=? AND r.archived=0 AND r.row_num IN ($slots)",[$table['id'],...$rows]);
-    return array_fill_keys(workspace_trip_search_ids($table,$records,$search,null),true);
+function workspace_trip_search_group_matches(array $table,array $rows,string $search,bool $checkFilters=false): ?array {
+    try {
+        if ($checkFilters && workspace_column_filters($table)) return null;
+        $slots=implode(',',array_fill(0,count($rows),'?'));
+        $records=workspace_trip_search_records($table,'FROM records r',
+            "WHERE r.table_id=? AND r.archived=0 AND r.row_num IN ($slots)",[$table['id'],...$rows]);
+        return array_fill_keys(workspace_trip_search_ids($table,$records,$search,null),true);
+    } catch (Throwable $error) {
+        // A failed preview must not cancel the reorder while its write transaction is intact.
+        if (!workspace_db()->inTransaction()) throw $error;
+        return null;
+    }
 }
 
 function workspace_trip_search_ids(array $table,PDOStatement $records,string $query,?int $limit=WORKSPACE_MANIFEST_LIMIT): array {

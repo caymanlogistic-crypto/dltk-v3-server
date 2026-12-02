@@ -813,6 +813,9 @@
           if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
           result=await response.json();
           if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось обновить список строк.');
+        } else if (query) {
+          // Show the confirmed groups now, then reconcile other matching rows from the full list.
+          refreshAgain=true;
         }
         if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
         if(search&&search.value.trim()!==query)continue;

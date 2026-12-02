@@ -196,9 +196,11 @@
       const result=await response.json();
       if (!response.ok) throw new Error(result.error?.message || 'Не удалось изменить порядок строк.');
       if (!result.changed) {applied=true;return;}
+      const history=tripOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
       rememberMove(moved);
-      await window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,groups:result.groups,searchGroups:result.searchGroups});
+      await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
+        groups:result.groups,searchGroups:result.searchGroups})]);
       if (!tripOrder && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
         findRow(moved)?.querySelector(dragButton)?.focus({preventScroll:true});
       }

@@ -147,10 +147,10 @@ function workspace_trip_row_reorder(): never {
         $search=workspace_vyvoz_filter('q');
         $searchGroups=null;
         if ($search!=='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')===''
-            && array_sum(array_map('count',$ordered))<=256 && !workspace_column_filters($table)) {
+            && array_sum(array_map('count',$ordered))<=256) {
             require_once __DIR__.'/WorkspaceTripSearch.php';
-            $searchMatches=workspace_trip_search_group_matches($table,array_merge(...array_values($ordered)),$search);
-            $searchGroups=workspace_trip_order_visible_groups($ordered,$searchMatches);
+            $searchMatches=workspace_trip_search_group_matches($table,array_merge(...array_values($ordered)),$search,true);
+            if ($searchMatches!==null) $searchGroups=workspace_trip_order_visible_groups($ordered,$searchMatches);
         }
         $before=array_search($source,$ordered[$sourceDate],true)+1;
         $prefix=workspace_trip_row_order_prefix($table['id']);
@@ -184,12 +184,12 @@ function workspace_trip_row_reorder(): never {
         $result['groups']=['before'=>$ordered,'after'=>$nextGroups];
         if ($searchGroups!==null) {
             // Only the moved record's searchable values can change within this write.
-            if ($crossesDay) {
-                unset($searchMatches[$source]);
-                $searchMatches+=workspace_trip_search_group_matches($table,[$source],$search);
+            $movedMatches=$crossesDay ? workspace_trip_search_group_matches($table,[$source],$search) : [];
+            if ($movedMatches!==null) {
+                if ($crossesDay) unset($searchMatches[$source]);
+                $result['searchGroups']=['search'=>$search,'limit'=>WORKSPACE_MANIFEST_LIMIT,'before'=>$searchGroups,
+                    'after'=>workspace_trip_order_visible_groups($nextGroups,$searchMatches+$movedMatches)];
             }
-            $result['searchGroups']=['search'=>$search,'limit'=>WORKSPACE_MANIFEST_LIMIT,'before'=>$searchGroups,
-                'after'=>workspace_trip_order_visible_groups($nextGroups,$searchMatches)];
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$requestId,wjson($result)]);
         return $result;
