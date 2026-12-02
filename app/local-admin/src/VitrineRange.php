@@ -198,12 +198,18 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
             $results[$index] = ['row'=>$row,'column'=>$column,'result'=>$result];
         }
-        foreach ($emptyCandidates as $row=>$_) {
+        if ($emptyCandidates) {
             $table=$data['table'];
-            $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',
-                [$table['id'],$row])->fetch();
-            if ($record && workspace_remove_empty_trip($table,$record,
-                json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR),$request,$user)) $removedRows[]=$row;
+            $numbers=array_keys($emptyCandidates);
+            $slots=implode(',',array_fill(0,count($numbers),'?'));
+            $records=wquery("SELECT * FROM records WHERE table_id=? AND row_num IN ($slots) AND archived=FALSE FOR UPDATE",
+                [$table['id'],...$numbers])->fetchAll();
+            $byNumber=array_column($records,null,'row_num');
+            $ordered=[];
+            foreach ($numbers as $number) {
+                if (isset($byNumber[$number])) $ordered[]=$byNumber[$number];
+            }
+            $removedRows=workspace_remove_empty_trips_after_paste($table,$ordered,$request,$user);
         }
         foreach ($restoredRows as $row) {
             $values=wquery('SELECT values_json FROM records WHERE table_id=? AND row_num=?',[$data['table']['id'],$row])->fetchColumn();

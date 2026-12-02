@@ -75,7 +75,7 @@
       replace(remaining,next);
     }
 
-    function reorderedManifest(ids,{before,after},today,filtered=false) {
+    function reorderedManifest(ids,{before,after,slots:nextSlots={}},today,filtered=false) {
       if (!markers.length) return null;
       const nextIds=[],nextMarkers=[];
       let index=0, matched=0, recalculatesStart=false;
@@ -89,12 +89,14 @@
           nextMarkers.push(marker);
           continue;
         }
-        if (marker.slots || group.join(',')!==before[marker.key].join(',')) return null;
+        const layout=nextSlots[marker.key];
+        if ((marker.slots && !layout) || group.join(',')!==before[marker.key].join(',')) return null;
         const moved=after[marker.key];
+        const hasGaps=Boolean(layout?.before.length);
         matched++;
-        if (!filtered && !moved.length && marker.key===firstDated && marker.key<today) recalculatesStart=true;
-        if (moved.length || (!filtered && marker.key<=lastDay)) {
-          nextMarkers.push({...marker,rowId:moved[0]??null,count:moved.length});
+        if (!filtered && !moved.length && !hasGaps && marker.key===firstDated && marker.key<today) recalculatesStart=true;
+        if (moved.length || (!filtered && (hasGaps || marker.key<=lastDay))) {
+          nextMarkers.push({...marker,rowId:moved[0]??null,count:moved.length,...(layout ? {slots:layout} : {})});
         }
         nextIds.push(...moved);
       }

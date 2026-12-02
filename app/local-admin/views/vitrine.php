@@ -174,11 +174,11 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=14')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=persistent-day-slots')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=vacated-day-slots')) ?>"></script>
   <?php endif; ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=persistent-day-slots')) ?>"></script>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=search-groups-history')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=context-paste-anchor')) ?>"></script>

@@ -118,6 +118,7 @@
         ? targetFor(document.elementFromPoint(event.clientX,y),y,source,date) : null;
       stopPointer();
       if (target) saveMove(source,{target:target.row.dataset.tripDate ? Number(target.row.dataset.rowNumber) : null,
+        ...(target.row.hasAttribute('data-trip-day-slot') ? {draftSlot:Number(target.row.dataset.rowNumber)} : {}),
         date:targetDate(target.row),after:target.after,sourceDate:date});
     });
     scroll.addEventListener('lostpointercapture',stopPointer);

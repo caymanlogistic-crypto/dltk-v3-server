@@ -136,11 +136,88 @@ function workspace_trip_slot_move(array $ranks,array $before,array $after): arra
     return [WORKSPACE_TRIP_SLOT_ORDER_PREFIX.$next,...$order];
 }
 
-function workspace_trip_slot_remove(array $ranks,array $members,int $moved): array {
-    $next=workspace_trip_slot_next($ranks);
-    if ($next===null) return array_values(array_diff($members,[$moved]));
+function workspace_trip_drop_in_slot(array $ranks,array $members,int $source,int $slot,bool $sameDay): ?array {
     $order=workspace_trip_slot_order($ranks,$members);
-    $index=array_search($moved,$order,true);
-    if ($index!==false) $order[$index]=-$next++;
-    return [WORKSPACE_TRIP_SLOT_ORDER_PREFIX.$next,...$order];
+    $previous=$sameDay ? array_search($source,$order,true) : false;
+    $claimed=workspace_trip_slot_claim($order,workspace_trip_slot_next($ranks)??1,[$slot=>$source],false);
+    if ($claimed!==null && $previous!==false) {
+        $next=workspace_trip_slot_next($claimed);
+        $claimed[$previous+1]=-$next;
+        $claimed[0]=WORKSPACE_TRIP_SLOT_ORDER_PREFIX.($next+1);
+    }
+    return $claimed;
+}
+
+function workspace_trip_release_positions(array $ranks,array $members,array $rows): array {
+    $next=workspace_trip_slot_next($ranks)??1;
+    $order=workspace_trip_slot_order($ranks,$members);
+    $releasing=array_fill_keys($rows,true);
+    $released=[];
+    foreach ($order as &$entry) {
+        if (!isset($releasing[$entry])) continue;
+        $released[$entry]=$next;
+        $entry=-$next++;
+    }
+    unset($entry);
+    return [[WORKSPACE_TRIP_SLOT_ORDER_PREFIX.$next,...$order],$released];
+}
+
+function workspace_trip_restore_position(array $ranks,int $slot,int $row): ?array {
+    if (workspace_trip_slot_next($ranks)===null) return null;
+    $index=array_search(-$slot,$ranks,true);
+    if ($index===false) return null;
+    $ranks[$index]=$row;
+    return $ranks;
+}
+
+function workspace_trip_vacated_slot_key(array $table,array $record): string {
+    return 'trip-vacated-slot-'.$table['id'].'-'.$record['id'];
+}
+
+/** Called before archiving the records, under the workspace writer lock. */
+function workspace_trip_release_record_slots(array $table,array $records): void {
+    $byDay=[];
+    foreach ($records as $record) {
+        if ($record['archived']) continue;
+        $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+        $day=workspace_trip_display_group($values['F']??null,$values['tripClipboardDay']??null);
+        if (workspace_trip_move_date_valid($day)) $byDay[$day][(int)$record['row_num']]=$record;
+    }
+    if (!$byDay) return;
+
+    $ranks=workspace_trip_row_order_ranks(array_keys($byDay),$table['id']);
+    $members=[];
+    $groups=[];
+    $cursor=workspace_trip_order_records($table);
+    foreach ($cursor as $record) {
+        $key=($record['placement']??'').'|'.($record['trip_date']??'null');
+        $day=$groups[$key]??=workspace_trip_record_group($record);
+        if (isset($byDay[$day])) $members[$day][]=(int)$record['row_num'];
+    }
+    $cursor->closeCursor();
+
+    foreach ($byDay as $day=>$recordsForDay) {
+        [$order,$released]=workspace_trip_release_positions($ranks[$day]??[],$members[$day]??[],array_keys($recordsForDay));
+        if (!$released) continue;
+        workspace_trip_write_row_order($table['id'],$day,$order);
+        foreach ($released as $row=>$slot) {
+            $key=workspace_trip_vacated_slot_key($table,$recordsForDay[$row]);
+            wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?)',[$key,wjson(['day'=>$day,'slot'=>$slot])]);
+        }
+    }
+}
+
+function workspace_trip_restore_record_slot(array $table,array $record): void {
+    $key=workspace_trip_vacated_slot_key($table,$record);
+    $value=wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn();
+    if ($value===false) return;
+    $vacated=json_decode($value,true,512,JSON_THROW_ON_ERROR);
+    $day=$vacated['day'];
+    $ranks=workspace_trip_row_order_ranks([$day],$table['id'])[$day]??[];
+    $order=workspace_trip_restore_position($ranks,$vacated['slot'],(int)$record['row_num']);
+    if ($order===null) {
+        throw new ApiError('trip_day_slot_changed','Прежнее место рейса уже занято. Восстановление не выполнено.',409);
+    }
+    workspace_trip_write_row_order($table['id'],$day,$order);
+    wquery('DELETE FROM workspace_meta WHERE `key`=?',[$key]);
 }

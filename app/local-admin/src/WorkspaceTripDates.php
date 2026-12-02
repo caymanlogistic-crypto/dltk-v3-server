@@ -43,7 +43,9 @@ function workspace_trip_date_group_key(mixed $raw): string {
 }
 
 function workspace_trip_display_group(mixed $raw,mixed $placement): string {
-    return is_string($placement) && ($placement==='undated' || $placement==='ambiguous' || workspace_trip_move_date_valid($placement))
+    return is_string($placement) && ($placement==='undated' || $placement==='ambiguous'
+        || workspace_trip_move_date_valid($placement)
+        || (preg_match('/^1999-([0-9]{2})-([0-9]{2})$/D',$placement,$parts) && checkdate((int)$parts[1],(int)$parts[2],1999)))
         ? $placement : workspace_trip_date_group_key($raw);
 }
 
@@ -81,6 +83,10 @@ function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?s
         $valid=$record && workspace_trip_record_group($record)===$date;
     } else {
         $valid=$anchor===null && $date<=workspace_trip_today()->modify('+7 days')->format('Y-m-d');
+        if (!$valid && $anchor===null) {
+            $ranks=workspace_trip_row_order_ranks([$date],$table['id'])[$date]??[];
+            $valid=workspace_trip_slot_next($ranks)!==null && in_array(-(int)substr((string)$row,9),$ranks,true);
+        }
     }
     if (!$valid) {
         throw new ApiError('trip_day_changed','Группа даты изменилась. Обновите таблицу и выберите строку снова.',409);
@@ -131,6 +137,14 @@ function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $
     $ambiguous=$dates['ambiguous']??[];
     $undated=$dates['undated']??[];
     unset($dates['ambiguous'],$dates['undated']);
+    $groupKeys=[...array_keys($dates),...($ambiguous ? ['ambiguous'] : []),...($undated ? ['undated'] : [])];
+    $ranks=workspace_trip_row_order_ranks($continuous ? null : $groupKeys,$tableId);
+    if ($continuous) {
+        foreach ($ranks as $key=>$rank) {
+            if (workspace_trip_move_date_valid($key) && workspace_trip_slot_next($rank)!==null
+                && array_filter($rank,static fn(mixed $entry): bool=>is_int($entry) && $entry<0)) $dates[$key]??=[];
+        }
+    }
     ksort($dates,SORT_STRING);
     if ($continuous) {
         $first=array_key_first($dates);
@@ -140,7 +154,6 @@ function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $
         ksort($dates,SORT_STRING);
     }
     $groups=['ambiguous'=>$ambiguous]+$dates+['undated'=>$undated];
-    $ranks=workspace_trip_row_order_ranks(array_keys($groups),$tableId);
     $groups=workspace_trip_row_order_apply($groups,$tableId,$ranks);
     $ordered=[];
     $markers=[];
