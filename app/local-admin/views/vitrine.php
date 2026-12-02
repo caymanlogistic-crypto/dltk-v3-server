@@ -137,7 +137,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=client-terminal-terms')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=counterparty-settlements')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=account-password-1')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
@@ -329,14 +329,14 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
           }
       ?>
       <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
-        <?php foreach ([''=>'Основное','terminal-expenses'=>'Терминальные расходы'] as $view=>$label):
+        <?php foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
           $selected=$tripView===$view;
           $query=$view==='' ? $tripViewQuery : $tripViewQuery+['tripView'=>$view];
           $settingsViewLabel=$label;
         ?>
         <?php if ($view!==''): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
         <span class="vitrine-catalog-actions">
-          <a class="vitrine-tariff-back" data-trip-view-link
+          <a class="vitrine-tariff-back" data-trip-view-link="<?= $escape($view) ?>"
              href="<?= $escape($viewUrl('/vitrine?'.http_build_query($query))) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
             <?php if ($selected): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
           </a>
