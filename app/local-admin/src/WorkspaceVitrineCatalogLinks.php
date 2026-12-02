@@ -228,6 +228,9 @@ function vitrine_require_manual_field(array $table,string $column): void {
     if ($column==='Z' && workspace_trip_margin_enabled($table)) {
         throw new ApiError('derived_field','Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.',403);
     }
+    if ($table['slug']==='vyvoz' && isset(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS[$column])) {
+        throw new ApiError('derived_field','Сумма рассчитывается по «Итогу ТО». Эту ячейку нельзя редактировать.',403);
+    }
     if (workspace_trip_storage_enabled($table) &&
         (in_array($column,WORKSPACE_TRIP_STORAGE_FIELDS,true) || isset(WORKSPACE_TRIP_TOTAL_FIELDS[$column]))) {
         throw new ApiError('derived_field','Ячейка рассчитывается автоматически.',403);
