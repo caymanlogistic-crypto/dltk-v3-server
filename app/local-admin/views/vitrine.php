@@ -186,7 +186,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=reorder-history&view-mount=1')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=keyboard-cell-clears-rows&view-mount=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection&view-mount=1')) ?>"></script>
@@ -200,7 +200,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=initial-trip-window&view-mount=1')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=initial-trip-window&history-flash=1&view-mount=1')) ?>"></script>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot&view-mount=1')) ?>"></script>
   <?php endif; ?>

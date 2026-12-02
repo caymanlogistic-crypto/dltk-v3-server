@@ -184,7 +184,8 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.error?.message || messages[direction].error);
       setActions(result);
-      const restoration = values ? {values,targets:table ? result.restoredCells : undefined} : null;
+      const restoration = values ? {values,targets:table ? result.restoredCells : undefined,
+        slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined} : null;
       if (editorBusy()) {
         notice(messages[direction].success,'success');
         remoteRefresh = {reload:remoteRefresh?.reload || result.reload,restoration};
