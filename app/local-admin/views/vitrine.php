@@ -181,7 +181,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=search-groups-history')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=clipboard-history')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=copy-highlight-escape')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=clipboard-history')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>

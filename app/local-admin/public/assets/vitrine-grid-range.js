@@ -224,16 +224,21 @@
     if (header && ['Enter',' ','Escape'].includes(event.key) && !grid.editing() && !grid.rangeBusy()) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key==='Escape') clearRows();
-      else selectHeader(header,event.shiftKey);
+      if (event.key==='Escape') {
+        removeCopyHighlight();
+        clearRows();
+      } else selectHeader(header,event.shiftKey);
       return;
     }
     const cell=event.target.closest(cellSelector);
-    const focusLeftViewport=range && (event.target===document.body || event.target===scroll);
+    const focusLeftViewport=(range || copiedRange) && (event.target===document.body || event.target===scroll);
     if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy()) return;
-    if (event.key==='Escape' && range) {
-      event.preventDefault();
-      clearSelection();
+    if (event.key==='Escape') {
+      const clearedCopy=removeCopyHighlight();
+      if (range) {
+        event.preventDefault();
+        clearSelection();
+      } else if (clearedCopy) draw();
       return;
     }
     const movement = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]}[event.key];
@@ -279,6 +284,13 @@
   function resetCopyCheck() {
     copyCheck?.abort();
     invalidCopies.clear();
+  }
+
+  function removeCopyHighlight() {
+    if (!copiedRange) return false;
+    resetCopyCheck();
+    copiedRange=copiedSelection=singleSelection=null;
+    return true;
   }
 
   async function checkCopiedFormats(area) {
@@ -413,6 +425,6 @@
     clipboardText:()=>clipboard?.text,
     copiedRowColumns:text=>matchesClipboard(text) ? clipboard.rowColumns : null,
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
-    pasted(){if (copiedRange) {resetCopyCheck();copiedRange=null;copiedSelection=null;singleSelection=null;draw();}}
+    pasted(){if (removeCopyHighlight()) draw();}
   });
 })();
