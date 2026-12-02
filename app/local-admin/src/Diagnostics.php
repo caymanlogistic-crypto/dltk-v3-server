@@ -78,16 +78,33 @@ final class DiagnosticsRequest {
     }
 
     private static function section(string $path): ?string {
-        if (($_GET['tariffs'] ?? null) === '1' || $path === '/api/vitrine/terminal-tariff-excel') return 'tariffs';
-        if (isset($_GET['catalog']) || $path === '/api/vitrine/directory-excel') return 'directory';
         if (in_array($path, ['/api/workspace/events','/api/workspace/ws-ticket'], true)) return null;
-        if (($_GET['table'] ?? 'vyvoz') !== 'vyvoz') return null;
-        return match ($_GET['tripView'] ?? 'main') {
+        $page = in_array($path, ['/vitrine', '/vitrine/'], true);
+        $context = $page ? [] : self::refererContext();
+        if (($_GET['tariffs'] ?? $context['tariffs'] ?? null) === '1'
+            || $path === '/api/vitrine/terminal-tariff-excel') return 'tariffs';
+        if (isset($_GET['catalog']) || isset($context['catalog']) || $path === '/api/vitrine/directory-excel') return 'directory';
+        if (($_GET['table'] ?? $context['table'] ?? 'vyvoz') !== 'vyvoz') return null;
+        return match ($_GET['tripView'] ?? $context['tripView'] ?? ($page ? 'main' : null)) {
             'main' => 'trips',
             'terminal-expenses' => 'terminal_expenses',
             'counterparty-settlements' => 'settlements',
-            default => null,
+            default => 'trips_common',
         };
+    }
+
+    private static function refererContext(): array {
+        // Scope is a fixed dashboard category. Identity always comes from workspace auth.
+        $url = $_SERVER['HTTP_REFERER'] ?? '';
+        if ($url === '' || strlen($url) > 4096) return [];
+        $ref = parse_url($url);
+        if (!isset($ref['scheme'], $ref['host']) || isset($ref['user']) || isset($ref['pass'])
+            || !in_array($ref['path'] ?? '', [app_url_path('/vitrine'), app_url_path('/vitrine/')], true)
+            || configured_origin($url) !== configured_origin(runtime_config()['APP_URL'])) return [];
+        parse_str($ref['query'] ?? '', $parameters);
+        $context = array_intersect_key($parameters, array_fill_keys(['table','catalog','tariffs','tripView'],true));
+        $context['tripView'] ??= 'main';
+        return $context;
     }
 
     private function writeHeader(): void {

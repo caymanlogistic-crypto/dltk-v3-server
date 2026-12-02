@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 import math
 
-SECTIONS = {'trips', 'terminal_expenses', 'settlements', 'directory', 'tariffs'}
+SECTIONS = {'trips', 'trips_common', 'terminal_expenses', 'settlements', 'directory', 'tariffs'}
 MEASUREMENTS = ('visible', 'resource', 'server')
 MIN_SAMPLES = 10
 MAX_PENDING = 1024
@@ -25,8 +25,9 @@ def percentile_ceiling(buckets, count, fraction):
 
 
 class Overview:
-    def __init__(self, db):
+    def __init__(self, db, ceilings):
         self.db = db
+        self.lower_bounds = dict(zip(ceilings, (0, *ceilings)))
         self.pending = {}
         db.execute("""CREATE TABLE IF NOT EXISTS overview(
             minute INTEGER, release TEXT, section TEXT, op TEXT, source TEXT,
@@ -72,6 +73,7 @@ class Overview:
         people = {}
         sections = defaultdict(Counter)
         picked = set()
+        personal_comparable = False
         for (section, op, source), actors in sorted(by_group.items(),
                 key=lambda entry: (entry[0][:2], MEASUREMENTS.index(entry[0][2]))):
             overall = Counter()
@@ -89,24 +91,31 @@ class Overview:
                     actions.append(dict(section=section, op=op, source=source, count=count, slow=slow,
                                         tail=percentile_ceiling(overall, count, .9)))
 
+            cohort = {actor: sample for actor, sample in actors.items() if sample[1] >= MIN_SAMPLES}
+            if len(cohort) < 2:
+                continue
+            personal_comparable = True
+            pooled = Counter()
+            for buckets, _, _ in cohort.values():
+                pooled.update(buckets)
+            pooled_count = sum(sample[1] for sample in cohort.values())
             threshold = operations[op][1]
-            for actor, (buckets, own_count, own_slow) in actors.items():
-                peer_count = count - own_count
-                if own_count < MIN_SAMPLES or peer_count < MIN_SAMPLES or own_slow < 3:
+            for actor, (buckets, own_count, own_slow) in cohort.items():
+                if own_slow < 3:
                     continue
                 typical = percentile_ceiling(buckets, own_count, .5)
-                peers = percentile_ceiling(overall - buckets, peer_count, .5)
-                if typical <= threshold or typical < max(peers * 1.5, peers + 100):
+                peers = percentile_ceiling(pooled - buckets, pooled_count - own_count, .5)
+                lower = self.lower_bounds[typical]
+                if lower < threshold or lower < max(peers * 1.5, peers + 100):
                     continue
-                rank = (typical - peers, typical)
+                rank = (lower - peers, typical)
                 if actor not in people or rank > people[actor][0]:
                     people[actor] = (rank, dict(actor=actor, section=section, op=op, source=source,
-                        typical=typical, peers=peers, count=own_count))
+                        typical=[lower, typical], peers=[self.lower_bounds[peers], peers], count=own_count))
         actions.sort(key=lambda row: (-row['tail'], -row['slow'], row['section'], row['op']))
         areas = [dict(section=section, **stats) for section, stats in sections.items() if stats['slow']]
         areas.sort(key=lambda row: (-row['slow'], -(row['slow'] / row['count']), row['section']))
         ranked = sorted(people.values(), key=lambda entry: entry[0], reverse=True)
         return dict(actions=actions[:4], sections=areas[:3], people=[row for _, row in ranked[:4]],
                     comparable=bool(picked),
-                    personal_comparable=any(sum(sample[1] >= MIN_SAMPLES for sample in actors.values()) >= 2
-                                            for actors in by_group.values()))
+                    personal_comparable=personal_comparable)

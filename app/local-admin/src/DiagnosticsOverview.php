@@ -65,6 +65,10 @@ function diagnostics_overview_names(array $people): array {
     return wquery("SELECT id,name FROM users WHERE id IN ($placeholders)", $ids)->fetchAll(PDO::FETCH_KEY_PAIR);
 }
 
+function diagnostics_human_range(array $range): string {
+    return 'от '.diagnostics_human_time($range[0]).' до '.diagnostics_human_time($range[1]);
+}
+
 function diagnostics_human_time(int $ms): string {
     if ($ms < 1000) return $ms.' мс';
     $seconds = number_format($ms/1000, $ms % 1000 === 0 ? 0 : 1, ',', ' ');

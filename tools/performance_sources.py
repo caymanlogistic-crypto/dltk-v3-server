@@ -234,8 +234,7 @@ class LiveHostSampler:
         self.write({'timestamp': now, 'sequence': self.sequence, 'available': bool(values.get('available')),
                     **{name: values[name] for name in ('cpu_pct', 'memory_total_mib', 'memory_available_mib')
                        if name in values}})
-        scheduled = self.next + 1
-        self.next = scheduled if tick < scheduled <= tick + 1 else tick + 1
+        self.next = tick + 1
 
 
 class DatabaseSampler:

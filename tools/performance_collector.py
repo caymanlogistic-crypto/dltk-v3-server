@@ -107,7 +107,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS releases(
                 release TEXT PRIMARY KEY, last_seen INTEGER NOT NULL);
         """)
-        self.overview = Overview(self.db)
+        self.overview = Overview(self.db, BUCKETS)
         self.hist = defaultdict(Counter)
         self.details = {}
         self.recent = OrderedDict()

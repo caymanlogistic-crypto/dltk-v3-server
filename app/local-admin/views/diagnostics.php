@@ -19,12 +19,13 @@ $reportFresh = $reportAge >= -1 && $reportAge <= 25 && !empty($report['healthy']
 
 require_once __DIR__.'/../src/DiagnosticsOverview.php';
 $overview = $reportFresh ? ($report['overview'][$period] ?? []) : [];
-$sectionNames = ['trips'=>'Автовывоз', 'terminal_expenses'=>'Терминальные расходы',
+$sectionNames = ['trips'=>'Автовывоз · Основное', 'trips_common'=>'Автовывоз · общий вид', 'terminal_expenses'=>'Терминальные расходы',
     'settlements'=>'Взаиморасчёты с контрагентами', 'directory'=>'Справочники', 'tariffs'=>'Тарифы'];
 $sampleNames = ['visible'=>'До появления на экране', 'resource'=>'До получения ответа', 'server'=>'На сервере'];
 $hostOverview = diagnostics_host_overview($report['history'] ?? [], $reportFresh, time());
 $names = diagnostics_overview_names($overview['people'] ?? []);
-$people = array_filter($overview['people'] ?? [], static fn(array $row): bool => isset($names[$row['actor']]));
+$people = array_filter($overview['people'] ?? [], static fn(array $row): bool => isset($names[$row['actor']])
+    && is_array($row['typical'] ?? null) && is_array($row['peers'] ?? null));
 
 $sources = ['server'=>'PHP', 'resource'=>'HTTP в браузере', 'visible'=>'Первый кадр', 'browser'=>'Браузер',
     'ws'=>'WebSocket', 'edge'=>'Apache'];
@@ -156,8 +157,8 @@ $classify = static function(array $trace): string {
           <ul>
           <?php foreach ($people as $row): ?>
             <li><strong><?= $esc($names[$row['actor']]) ?></strong> · <?= $esc($sectionNames[$row['section']]) ?>, <?= $esc(mb_strtolower($operations[$row['op']][0])) ?>.
-              <?= $esc($sampleNames[$row['source']]) ?> обычно <?= $esc(diagnostics_human_time($row['typical'])) ?>,
-              у других в том же действии — <?= $esc(diagnostics_human_time($row['peers'])) ?>.</li>
+              <?= $esc($sampleNames[$row['source']]) ?> обычно <?= $esc(diagnostics_human_range($row['typical'])) ?>,
+              у других в том же действии — <?= $esc(diagnostics_human_range($row['peers'])) ?>.</li>
           <?php endforeach; ?>
           </ul>
         <?php elseif (!empty($overview['personal_comparable'])): ?>
