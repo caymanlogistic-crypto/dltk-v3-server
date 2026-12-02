@@ -85,7 +85,14 @@ class HostSampler:
                 pass
         return values
 
-    def linux(self):
+    def quick(self):
+        """Use the same host counters without reading disks, pressure or services."""
+        try:
+            return self.windows() if os.name == 'nt' else self.linux(quick=True)
+        except (OSError, ValueError, IndexError, AttributeError, KeyError):
+            return {'available': False}
+
+    def linux(self, quick=False):
         current = {}
         values = {'platform': 'Linux', 'available': True}
         for line in Path('/proc/stat').read_text().splitlines():
@@ -116,6 +123,9 @@ class HostSampler:
             name, *fields = line.split()
             memory[name[:-1]] = int(fields[0])
         values['memory_available_mib'] = round(memory.get('MemAvailable', memory['MemFree']) / 1024)
+        values['memory_total_mib'] = round(memory['MemTotal'] / 1024)
+        if quick:
+            return values
         values['swap_used_mib'] = round((memory['SwapTotal'] - memory['SwapFree']) / 1024)
         values['pressure'] = {}
         for name in ('cpu', 'io', 'memory'):
@@ -179,7 +189,8 @@ class HostSampler:
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         counters = [wintypes.FILETIME() for _ in range(3)]
         values = {'platform': 'Windows', 'available': True}
-        if kernel.GetSystemTimes(*(ctypes.byref(counter) for counter in counters)):
+        # GetSystemTimes is scoped to the calling processor group on multi-group hosts.
+        if kernel.GetActiveProcessorGroupCount() == 1 and kernel.GetSystemTimes(*(ctypes.byref(counter) for counter in counters)):
             current = tuple(counter.dwHighDateTime * 2**32 + counter.dwLowDateTime for counter in counters)
             previous = self.prev_cpu.get('cpu')
             self.prev_cpu['cpu'] = current
@@ -191,7 +202,39 @@ class HostSampler:
         memory.length = ctypes.sizeof(memory)
         if kernel.GlobalMemoryStatusEx(ctypes.byref(memory)):
             values['memory_available_mib'] = round(memory.available / 2**20)
+            values['memory_total_mib'] = round(memory.total / 2**20)
         return values
+
+
+class LiveHostSampler:
+    def __init__(self, write, sampler=HostSampler):
+        self.write = write
+        self.sampler = sampler
+        self.host = None
+        self.until = 0
+        self.next = 0
+        self.sequence = 0
+
+    def watch(self, tick):
+        self.until = tick + 3
+
+    def deadline(self, tick, fallback):
+        return min(self.next, fallback) if tick < self.until else fallback
+
+    def update(self, tick, now):
+        if tick >= self.until:
+            self.host = None
+            return
+        if tick < self.next:
+            return
+        if self.host is None:
+            self.host = self.sampler()
+        values = self.host.quick()
+        self.sequence += 1
+        self.write({'timestamp': now, 'sequence': self.sequence, 'available': bool(values.get('available')),
+                    **{name: values[name] for name in ('cpu_pct', 'memory_total_mib', 'memory_available_mib')
+                       if name in values}})
+        self.next = tick + 1
 
 
 class DatabaseSampler:

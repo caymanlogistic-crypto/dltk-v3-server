@@ -36,9 +36,11 @@ final class DiagnosticsRequest {
     private string $id;
     private array $stages = [];
     private int $databaseCalls = 0;
+    private ?int $actor = null;
     private ?int $cpuStarted;
 
-    private function __construct(private string $operation, private readonly int $start) {
+    private function __construct(private string $operation, private readonly int $start,
+        private readonly ?string $section) {
         $this->id = bin2hex(random_bytes(12));
         $this->cpuStarted = self::cpuMicroseconds();
         $this->writeHeader();
@@ -66,13 +68,44 @@ final class DiagnosticsRequest {
         if ($operation === null) return;
 
         try {
-            $request = new self($operation, $start);
+            $request = new self($operation, $start, self::section($path));
             self::$active = $request;
             $request->add('session', $start);
             register_shutdown_function($request->finish(...));
         } catch (Throwable) {
             self::$active = null;
         }
+    }
+
+    private static function section(string $path): ?string {
+        if (in_array($path, ['/api/workspace/events','/api/workspace/ws-ticket'], true)
+            || ($path === '/api/workspace/undo' && ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST')) return null;
+        $page = in_array($path, ['/vitrine', '/vitrine/'], true);
+        $context = $page ? [] : self::refererContext();
+        if (($_GET['tariffs'] ?? $context['tariffs'] ?? null) === '1'
+            || $path === '/api/vitrine/terminal-tariff-excel') return 'tariffs';
+        if (isset($_GET['catalog']) || isset($context['catalog']) || $path === '/api/vitrine/directory-excel') return 'directory';
+        if (($_GET['table'] ?? $context['table'] ?? 'vyvoz') !== 'vyvoz') return null;
+        return match ($_GET['tripView'] ?? $context['tripView'] ?? ($page ? 'main' : null)) {
+            'main' => 'trips',
+            'terminal-expenses' => 'terminal_expenses',
+            'counterparty-settlements' => 'settlements',
+            default => 'trips_common',
+        };
+    }
+
+    private static function refererContext(): array {
+        // Scope is a fixed dashboard category. Identity always comes from workspace auth.
+        $url = $_SERVER['HTTP_REFERER'] ?? '';
+        if ($url === '' || strlen($url) > 4096) return [];
+        $ref = parse_url($url);
+        if (!isset($ref['scheme'], $ref['host']) || isset($ref['user']) || isset($ref['pass'])
+            || !in_array($ref['path'] ?? '', [app_url_path('/vitrine'), app_url_path('/vitrine/')], true)
+            || configured_origin($url) !== configured_origin(runtime_config()['APP_URL'])) return [];
+        parse_str($ref['query'] ?? '', $parameters);
+        $context = array_intersect_key($parameters, array_fill_keys(['table','catalog','tariffs','tripView'],true));
+        $context['tripView'] ??= 'main';
+        return $context;
     }
 
     private function writeHeader(): void {
@@ -101,6 +134,7 @@ final class DiagnosticsRequest {
 
     public function authComplete(int $start): void {
         $this->add('auth', $start);
+        if ($this->section !== null) $this->actor = workspace_current_user()['id'];
     }
 
     public function startHandler(): void {
@@ -134,6 +168,8 @@ final class DiagnosticsRequest {
             'outcome' => $status === 504 ? 'timeout' : ($status >= 400 ? 'error' : 'ok'),
             'status' => $status,
             'sql_count' => $this->databaseCalls,
+            'actor' => $this->actor,
+            'section' => $this->section,
             'stages' => array_map(static fn(int $ns): float => round($ns / 1e6, 2), $this->stages),
         ]);
     }
@@ -144,7 +180,7 @@ const DIAGNOSTICS_CLIENT_ACTIONS = ['interaction', 'live_apply', 'live_disconnec
 
 function diagnostics_ingest(): never {
     if (!diagnostics_enabled()) throw new ApiError('not_found', 'Страница не найдена.', 404);
-    workspace_current_user();
+    $actor = workspace_current_user()['id'];
     if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 8192) {
         throw new ApiError('diagnostics_limit', 'Пакет превышает допустимый размер.', 413);
     }
@@ -179,7 +215,7 @@ function diagnostics_ingest(): never {
                 'outcome'=>$operation === 'request_incomplete' && ($event['outcome'] ?? null) === 'error' ? 'error' : 'ok'];
         }
     }
-    if ($events) diagnostics_emit(['source'=>'client_batch',
+    if ($events) diagnostics_emit(['source'=>'client_batch', 'actor'=>$actor,
         'session'=>substr(hash_hmac('sha256', session_id(), runtime_config()['DIAGNOSTICS_KEY']), 0, 24), 'events'=>$events]);
     http_response_code(204);
     exit;
@@ -203,7 +239,18 @@ function diagnostics_route(string $path): never {
         if ($method !== 'POST') throw new ApiError('method', 'Метод не поддерживается.', 405);
         diagnostics_ingest();
     }
+    if ($path === '/api/diagnostics/live') {
+        if ($method !== 'GET') throw new ApiError('method', 'Метод не поддерживается.', 405);
+        diagnostics_live();
+    }
     if (!diagnostics_superadmin()) throw new ApiError('forbidden', 'Для этого действия нет доступа.', 403);
+    if ($path === '/api/diagnostics/live/authorize') {
+        if ($method !== 'POST') throw new ApiError('method', 'Метод не поддерживается.', 405);
+        if (!diagnostics_enabled()) json_response(['state'=>'disabled']);
+        $expires = time() + DIAGNOSTICS_LIVE_GRANT_SECONDS;
+        json_response(['state'=>'waiting', 'grant'=>$expires.'.'.diagnostics_live_signature($expires),
+            'renewAfter'=>DIAGNOSTICS_LIVE_GRANT_SECONDS - 5]);
+    }
     if ($method !== 'GET') throw new ApiError('method', 'Метод не поддерживается.', 405);
 
     $enabled = diagnostics_enabled();
@@ -214,4 +261,40 @@ function diagnostics_route(string $path): never {
     $diagnosticsReportView = true;
     require __DIR__.'/../views/vitrine.php';
     exit;
+}
+
+const DIAGNOSTICS_LIVE_GRANT_SECONDS = 30;
+
+function diagnostics_live_signature(int $expires): string {
+    $claim = implode(':', ['diagnostics-live', $expires, session_id(),
+        $_SESSION['user_id'] ?? '', $_SESSION['auth_version'] ?? '']);
+    return hash_hmac('sha256', $claim, runtime_config()['DIAGNOSTICS_KEY']);
+}
+
+function diagnostics_live(): never {
+    $grant = $_SERVER['HTTP_X_DLTK_DIAGNOSTICS_GRANT'] ?? '';
+    $now = time();
+    if (!isset($_SESSION['user_id']) || !diagnostics_enabled()
+        || !preg_match('/^([0-9]{10})\.([0-9a-f]{64})$/D', $grant, $parts)
+        || (int)$parts[1] <= $now || (int)$parts[1] > $now + DIAGNOSTICS_LIVE_GRANT_SECONDS
+        || !hash_equals(diagnostics_live_signature((int)$parts[1]), $parts[2])) {
+        throw new ApiError('diagnostics_live_access', 'Доступ к текущим показателям нужно подтвердить.', 403);
+    }
+    diagnostics_emit(['source'=>'live_watch']);
+    $raw = @file_get_contents(private_dir().'/diagnostics/live.json', false, null, 0, 2048);
+    if ($raw === false) json_response(['state'=>'waiting']);
+    $sample = json_decode($raw, true, 6);
+    $timestamp = $sample['timestamp'] ?? null;
+    if (!is_int($timestamp) || $timestamp > $now + 1) json_response(['state'=>'unavailable']);
+    if ($now - $timestamp > 3) json_response(['state'=>'stale']);
+    if (($sample['available'] ?? null) !== true) json_response(['state'=>'unavailable']);
+
+    $cpu = $sample['cpu_pct'] ?? null;
+    if ((!is_float($cpu) && !is_int($cpu)) || !is_finite((float)$cpu) || $cpu < 0 || $cpu > 100) $cpu = null;
+    $total = $sample['memory_total_mib'] ?? null;
+    $free = $sample['memory_available_mib'] ?? null;
+    $memory = is_int($total) && is_int($free) && $total > 0 && $free >= 0 && $free <= $total ?
+        ['total'=>$total, 'used'=>$total-$free, 'available'=>$free, 'percent'=>round(100*($total-$free)/$total)] : null;
+    if ($cpu === null && $memory === null) json_response(['state'=>'unavailable']);
+    json_response(['state'=>'fresh', 'sampledAt'=>$timestamp, 'cpu'=>$cpu, 'memory'=>$memory]);
 }

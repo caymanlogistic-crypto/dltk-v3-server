@@ -10,10 +10,23 @@ $day = ($_GET['period'] ?? null) === 'day';
 $filter = $_GET['operation'] ?? null;
 $filter = is_string($filter) && isset($operations[$filter]) ? $filter : null;
 $period = $day ? 'day' : 'hour';
-$link = static fn(string $period, ?string $operation=null): string => $url('/system/diagnostics?'.http_build_query(
-    ['period'=>$period] + ($operation ? ['operation'=>$operation] : [])));
+$link = static fn(string $period, ?string $operation=null, bool $technical=false): string => $url('/system/diagnostics?'.http_build_query(
+    ['period'=>$period] + ($operation ? ['operation'=>$operation] : []) + ($technical ? ['details'=>1] : [])));
+$showTechnical = $filter !== null || ($_GET['details'] ?? null) === '1';
 $theme = workspace_read_default_color_preset()['value'] ?? null;
-$reportFresh = isset($report['timestamp']) && time() - (int)$report['timestamp'] <= 25 && !empty($report['healthy']);
+$reportAge = time() - (int)($report['timestamp'] ?? 0);
+$reportFresh = $reportAge >= -1 && $reportAge <= 25 && !empty($report['healthy']);
+
+require_once __DIR__.'/../src/DiagnosticsOverview.php';
+$overview = $reportFresh ? ($report['overview'][$period] ?? []) : [];
+$sectionNames = ['trips'=>'Автовывоз · Основное', 'trips_common'=>'Автовывоз · общий вид', 'terminal_expenses'=>'Терминальные расходы',
+    'settlements'=>'Взаиморасчёты с контрагентами', 'directory'=>'Справочники', 'tariffs'=>'Тарифы'];
+$sampleNames = ['visible'=>'До появления на экране', 'resource'=>'До получения ответа', 'server'=>'На сервере'];
+$hostOverview = diagnostics_host_overview($report['history'] ?? [], $reportFresh, time());
+$names = diagnostics_overview_names($overview['people'] ?? []);
+$people = array_filter($overview['people'] ?? [], static fn(array $row): bool => isset($names[$row['actor']])
+    && is_array($row['typical'] ?? null) && is_array($row['peers'] ?? null));
+
 $sources = ['server'=>'PHP', 'resource'=>'HTTP в браузере', 'visible'=>'Первый кадр', 'browser'=>'Браузер',
     'ws'=>'WebSocket', 'edge'=>'Apache'];
 $stageNames = ['session'=>'Начало PHP и сессия', 'auth'=>'Авторизация', 'handler'=>'Обработчик (включая SQL)',
@@ -97,6 +110,7 @@ $classify = static function(array $trace): string {
   <title>Производительность — ЛК ДЛТК</title>
   <script src="<?= $url('/assets/vitrine-theme.js') ?>"></script>
   <?php $vitrineStylesheet(); ?>
+  <script defer src="<?= $url('/assets/vitrine-diagnostics-live.js') ?>"></script>
 </head>
 <body class="vitrine">
 <a class="vitrine-skip" href="#workspace">К показателям</a>
@@ -114,19 +128,82 @@ $classify = static function(array $trace): string {
     <section class="vitrine-catalog-toolbar" aria-label="Управление отчётом">
       <h1>Производительность</h1>
       <nav class="vitrine-catalog-actions" aria-label="Период">
-        <a class="vitrine-tariff-back" href="<?= $link('hour',$filter) ?>"<?= !$day ? ' aria-current="page"' : '' ?>>Последний час</a>
+        <a class="vitrine-tariff-back" href="<?= $link('hour',$filter,$showTechnical) ?>"<?= !$day ? ' aria-current="page"' : '' ?>>Последний час</a>
         <span class="cell-muted" aria-hidden="true">│</span>
-        <a class="vitrine-tariff-back" href="<?= $link('day',$filter) ?>"<?= $day ? ' aria-current="page"' : '' ?>>Последние сутки</a>
+        <a class="vitrine-tariff-back" href="<?= $link('day',$filter,$showTechnical) ?>"<?= $day ? ' aria-current="page"' : '' ?>>Последние сутки</a>
         <?php if ($filter): ?><a class="vitrine-tariff-back" href="<?= $link($period) ?>">Все операции</a><?php endif; ?>
       </nav>
-      <a class="btn btn-secondary" href="<?= $link($period,$filter) ?>">Обновить</a>
+      <a class="btn btn-secondary" href="<?= $link($period,$filter,$showTechnical) ?>">Обновить</a>
     </section>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Отчёт о производительности">
-    <p class="panel-section" role="status"><?= $esc($status) ?>
+
+    <section class="panel-section" aria-labelledby="server-heading">
+      <h2 class="section-title" id="server-heading">Сервер</h2>
+      <div class="form-alert alert-<?= $esc($hostOverview['tone']) ?>">
+        <span class="alert-mark" aria-hidden="true"><?= $esc($hostOverview['mark']) ?></span>
+        <div class="alert-body">
+          <div class="alert-body-title"><?= $esc($hostOverview['title']) ?></div>
+          <div class="alert-body-sub"><?= $esc($hostOverview['fact']) ?></div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-toolbar" data-live-open aria-haspopup="dialog">Следить онлайн</button>
+      </div>
+    </section>
+    <?php if (!$reportFresh): ?>
+      <p class="panel-section" role="status"><?= $esc($status) ?> Данные о пользователях, разделах и действиях появятся, когда будут свежие замеры.</p>
+    <?php else: ?>
+      <section class="panel-section" aria-labelledby="people-heading">
+        <h2 class="section-title" id="people-heading">У кого заметны задержки</h2>
+        <?php if ($people): ?>
+          <ul>
+          <?php foreach ($people as $row): ?>
+            <li><strong><?= $esc($names[$row['actor']]) ?></strong> · <?= $esc($sectionNames[$row['section']]) ?>, <?= $esc(mb_strtolower($operations[$row['op']][0])) ?>.
+              <?= $esc($sampleNames[$row['source']]) ?> обычно <?= $esc(diagnostics_human_range($row['typical'])) ?>,
+              у других в том же действии — <?= $esc(diagnostics_human_range($row['peers'])) ?>.</li>
+          <?php endforeach; ?>
+          </ul>
+        <?php elseif (!empty($overview['personal_comparable'])): ?>
+          <p>В сопоставимых действиях устойчивой разницы между пользователями не видно.</p>
+        <?php else: ?>
+          <p>Пока мало повторов одних и тех же действий у разных пользователей.</p>
+        <?php endif; ?>
+      </section>
+      <section class="panel-section" aria-labelledby="areas-heading">
+        <h2 class="section-title" id="areas-heading">Где ждут чаще</h2>
+        <?php if (!empty($overview['sections'])): ?>
+          <ul>
+          <?php foreach ($overview['sections'] as $row): ?>
+            <li><strong><?= $esc($sectionNames[$row['section']]) ?></strong> · <?= $esc($row['slow']) ?> долгих из <?= $esc($row['count']) ?> замеров.</li>
+          <?php endforeach; ?>
+          </ul>
+        <?php else: ?>
+          <p><?= empty($overview['comparable']) ? 'Пока мало замеров по разделам.' : 'В достаточно измеренных действиях долгого ожидания не видно.' ?></p>
+        <?php endif; ?>
+      </section>
+      <section class="panel-section" aria-labelledby="action-heading">
+        <h2 class="section-title" id="action-heading">Какие действия дольше</h2>
+        <?php if (!empty($overview['actions'])): ?>
+          <ul>
+          <?php foreach ($overview['actions'] as $row): ?>
+            <li><a class="vitrine-tariff-back" href="<?= $link($period,$row['op']) ?>#technical-details"><?= $esc($operations[$row['op']][0]) ?></a>
+              · <?= $esc($sectionNames[$row['section']]) ?>. <?= $esc($sampleNames[$row['source']]) ?> до
+              <?= $esc(diagnostics_human_time($row['tail'])) ?> в 9 из 10 замеров. Долгих <?= $esc($row['slow']) ?> из <?= $esc($row['count']) ?>.</li>
+          <?php endforeach; ?>
+          </ul>
+        <?php else: ?>
+          <p><?= empty($overview['comparable']) ? 'Пока мало повторов для сравнения действий.' : 'Долгого ожидания в повторяющихся действиях не видно.' ?></p>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
+
+    <?php if ($report && !$showTechnical): ?>
+      <p class="panel-section"><a class="btn btn-secondary" href="<?= $link($period,null,true) ?>#technical-details">Технические детали</a></p>
+    <?php elseif ($report && $showTechnical): ?>
+    <details class="panel-section" id="technical-details" open>
+      <summary>Технические детали</summary>
+    <p role="status"><?= $esc($status) ?>
       <?php if (isset($report['timestamp'])): ?> Данные от <?= $esc($clock($report['timestamp'])) ?> МСК. Выпуск <?= $esc($report['release']) ?>.<?php endif; ?>
       <?php if ($filter): ?> Операция «<?= $esc($operations[$filter][0]) ?>».<?php endif; ?>
     </p>
-    <?php if ($report): ?>
     <section class="panel-section" aria-labelledby="operations-heading">
       <h2 id="operations-heading">Операции</h2>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Показатели операций">
@@ -136,7 +213,7 @@ $classify = static function(array $trace): string {
           <th scope="col">Ошибки</th><th scope="col">Сверх порога, мс</th></tr></thead>
         <tbody>
         <?php foreach ($summary as $row): ?>
-          <tr><th scope="row"><a class="vitrine-tariff-back text-prewrap" href="<?= $link($period,$row['op']) ?>"><?= $esc($operations[$row['op']][0] ?? $row['op']) ?></a></th>
+          <tr><th scope="row"><a class="vitrine-tariff-back text-prewrap" href="<?= $link($period,$row['op']) ?>#technical-details"><?= $esc($operations[$row['op']][0] ?? $row['op']) ?></a></th>
             <td><?= $esc($sources[$row['source']] ?? $row['source']) ?></td><td><?= $esc($row['count']) ?></td>
             <td><?= $esc($row['p50']) ?></td><td><?= $row['count'] < 20 ? '—' : $esc($row['p95']) ?></td>
             <td><?php if ($row['slow']): ?><strong><?= $esc($row['slow']) ?></strong><?php else: ?>0<?php endif; ?></td>
@@ -233,8 +310,31 @@ $classify = static function(array $trace): string {
         · потеряно при записи <?= $esc($counters['storage_dropped'] ?? 0) ?>
         · удалено ради лимита <?= $esc(($counters['details_purged'] ?? 0)+($counters['histogram_buckets_purged'] ?? 0)) ?></p>
     </section>
+    </details>
     <?php endif; ?>
     </div>
+
+    <dialog class="vitrine-catalog-dialog" id="diagnostics-live" aria-labelledby="diagnostics-live-heading">
+      <header class="modal-head"><h2 class="modal-title" id="diagnostics-live-heading">Нагрузка сервера онлайн</h2></header>
+      <div class="modal-body">
+        <div class="form-alert alert-info">
+          <div class="alert-body">
+            <div class="alert-body-title">Процессор всего сервера</div>
+            <div class="alert-body-sub" data-live-cpu>Нет замера</div>
+          </div>
+        </div>
+        <div class="form-alert alert-info">
+          <div class="alert-body">
+            <div class="alert-body-title">Оперативная память всего сервера</div>
+            <div class="alert-body-sub" data-live-memory>Нет замера</div>
+          </div>
+        </div>
+        <p data-live-status role="status">Ждём первый замер.</p>
+        <p data-live-time>Время замера неизвестно</p>
+      </div>
+      <form class="modal-foot" method="dialog"><button class="btn btn-secondary" autofocus>Закрыть</button></form>
+    </dialog>
+
   </main>
 </div>
 </body>

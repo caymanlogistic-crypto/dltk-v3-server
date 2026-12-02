@@ -1,6 +1,9 @@
 from io import BytesIO
 from pathlib import Path
+import json
+from shutil import which
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -9,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from performance_collector import Store, clean, packet_from_wire, percentile
-from performance_sources import ApacheSampler, fpm_status
+from performance_sources import ApacheSampler, LiveHostSampler, fpm_status
 from performance_wire import RealtimeDiagnostics
 
 NOW = 1_800_000_000
@@ -25,6 +28,138 @@ class DiagnosticsTest(unittest.TestCase):
         self.store = Store(Path(self.temp.name) / 'metrics.sqlite3')
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.store.db.close)
+
+    def test_overview_compares_only_authenticated_equivalent_samples_and_keeps_details_private(self):
+        for i in range(12):
+            self.store.record(event(request_id=f"{i:024x}", elapsed=1800, actor=11, section='trips'), NOW, 'abc')
+            self.store.record(event(request_id=f"{i+100:024x}", elapsed=230, actor=12, section='trips'), NOW, 'abc')
+            self.store.record(event(request_id=f"{i+200:024x}", elapsed=2100, actor=13, section='directory'), NOW, 'abc')
+            self.store.accept({'source':'client_batch','session':'a'*24,'actor':12,'events':[
+                event(source='resource', request_id=f"{i:024x}", elapsed=9000, actor=11, section='trips')
+            ]}, NOW, 'abc')
+        self.store.record(event(request_id='e'*24, elapsed=10000, actor=14, section='tariffs'), NOW, 'abc')
+        for i in range(10):
+            self.store.record(event(request_id=f"{i+800:024x}", elapsed=10000, actor=14, section='tariffs', status=302), NOW, 'abc')
+        self.store.flush(NOW, None, cleanup=True)
+        report = self.store.report(NOW, 'abc', True, {})
+        overview = report['overview']['hour']
+        self.assertEqual([(11, 'server', 'trips')], [(p['actor'], p['source'], p['section']) for p in overview['people']])
+        self.assertEqual({'trips','directory'}, {area['section'] for area in overview['sections']})
+        self.assertEqual({'trips','directory'}, {item['section'] for item in overview['actions']})
+        self.assertTrue(overview['personal_comparable'])
+        self.assertNotIn('"actor"', self.store.db.execute('SELECT GROUP_CONCAT(event) FROM detail').fetchone()[0])
+        self.assertEqual(0, self.store.db.execute("SELECT COUNT(*) FROM overview WHERE source='resource'").fetchone()[0])
+        self.store.expire(NOW+90000)
+        self.assertEqual(0, self.store.db.execute("SELECT COUNT(*) FROM overview").fetchone()[0])
+
+    def test_overview_requires_individually_comparable_peers(self):
+        for actor, count, elapsed in ((11,10,1800),(12,9,230),(13,1,230)):
+            for i in range(count):
+                self.store.record(event(request_id=f"{actor*100+i:024x}", elapsed=elapsed, actor=actor,
+                                        section='terminal_expenses'), NOW, 'abc')
+        self.store.flush(NOW, None)
+        overview = self.store.report(NOW, 'abc', True, {})['overview']['hour']
+        self.assertFalse(overview['personal_comparable'])
+        self.assertEqual([], overview['people'])
+        self.store.record(event(request_id='e'*24, elapsed=230, actor=12,
+                                section='terminal_expenses'), NOW, 'abc')
+        self.store.flush(NOW, None)
+        overview = self.store.report(NOW, 'abc', True, {})['overview']['hour']
+        self.assertTrue(overview['personal_comparable'])
+        self.assertEqual([11], [row['actor'] for row in overview['people']])
+
+    def test_overview_compares_guaranteed_bucket_bounds(self):
+        for actor, elapsed in ((11,351),(12,299)):
+            for i in range(10):
+                self.store.record(event(request_id=f"{actor*100+i:024x}", operation='save_cell', elapsed=elapsed,
+                                        actor=actor, section='trips'), NOW, 'abc')
+        self.store.flush(NOW, None)
+        overview = self.store.report(NOW, 'abc', True, {})['overview']['hour']
+        self.assertTrue(overview['personal_comparable'])
+        self.assertEqual([], overview['people'])
+
+    def test_live_sampler_has_one_clock_and_stops_without_a_viewer(self):
+        produced = []
+        sampler = LiveHostSampler(produced.append, lambda: type('Probe', (), {'quick': lambda s: {
+            'available':True, 'cpu_pct':27, 'memory_total_mib':8192, 'memory_available_mib':4096,
+            'filesystem':'ignore'}})())
+        sampler.update(10, NOW)
+        sampler.watch(10)
+        sampler.update(10, NOW)
+        sampler.watch(10.2)
+        sampler.update(10.2, NOW)
+        sampler.update(11, NOW+1)
+        sampler.update(13.5, NOW+4)
+        sampler.update(18, NOW+8)
+        self.assertEqual([1, 2], [row['sequence'] for row in produced])
+        self.assertEqual({'available','cpu_pct','memory_total_mib','memory_available_mib','sequence','timestamp'}, set(produced[0]))
+        self.assertIsNone(sampler.host)
+
+    def test_live_sampler_does_not_catch_up_after_a_late_sample(self):
+        produced = []
+        sampler = LiveHostSampler(produced.append, lambda: type('Probe', (), {'quick': lambda s: {
+            'available':True, 'cpu_pct':27}})())
+        sampler.watch(0.1)
+        sampler.update(0.1, NOW)
+        sampler.update(1.99, NOW+1)
+        sampler.update(2.10, NOW+1)
+        self.assertEqual([NOW,NOW+1], [row['timestamp'] for row in produced])
+        self.assertEqual(2.99, sampler.deadline(2.10, 4))
+        sampler.watch(2.35)
+        sampler.update(3.0, NOW+2)
+        self.assertEqual([NOW,NOW+1,NOW+2], [row['timestamp'] for row in produced])
+
+    @unittest.skipUnless(which('php'), 'PHP required to run the dashboard status contract')
+    def test_host_summary_needs_sustained_measured_pressure(self):
+        def samples(cpu, memory=(50, 50, 50), times=(0, 15, 30), linux_disk=False):
+            rows = []
+            for busy, used, age in zip(cpu, memory, times):
+                host = dict(available=True, cpu_pct=busy, memory_total_mib=100, memory_available_mib=100-used)
+                if linux_disk:
+                    host.update(platform='Linux', disk_delay_ms=80, pressure={'io':{'some':40,'full':31}})
+                rows.append([NOW-age, {'host':host}])
+            return rows
+
+        scenarios = [samples((24, 21, 42)), samples((84, 87, 90)), samples((94, 65, 20), (98, 99, 97)),
+                     samples((99, 14, 18)), samples((80, 80, 80), times=(40, 55, 70)),
+                     samples((None, None, None)), samples((20, 20, 20), linux_disk=True)]
+        helper = Path(__file__).resolve().parents[1] / 'app/local-admin/src/DiagnosticsOverview.php'
+        code = ("require $argv[1]; $input=json_decode(stream_get_contents(STDIN),true); "
+                "echo json_encode(array_map(fn($history) => diagnostics_host_overview($history,true,1800000000),$input));")
+        result = subprocess.run(['php','-r',code,str(helper)], input=json.dumps(scenarios), capture_output=True,
+                                text=True, check=True)
+        states = json.loads(result.stdout)
+        self.assertEqual(['success','warning','error','success','info','info','error'], [s['tone'] for s in states])
+        self.assertIn('ОЗУ', states[2]['fact'])
+        self.assertIn('диск', states[-1]['fact'])
+
+    @unittest.skipUnless(which('php'), 'PHP required to run the diagnostics scope contract')
+    def test_scope_keeps_three_views_separate_and_falls_back_to_common(self):
+        helper = Path(__file__).resolve().parents[1] / 'app/local-admin/src/Diagnostics.php'
+        code = ("function runtime_config(){return ['APP_URL'=>'https://qa.example.test'];} "
+                "function configured_origin($url){$p=parse_url($url);return $p['scheme'].'://'.$p['host'];} "
+                "function app_url_path($path){return '/dltk-v3'.$path;} require $argv[1]; "
+                "$select=new ReflectionMethod(DiagnosticsRequest::class,'section'); "
+                "foreach(json_decode(stream_get_contents(STDIN),true) as [$path,$query,$ref]) {"
+                "$_GET=$query; $_SERVER['HTTP_REFERER']=$ref; $_SERVER['REQUEST_METHOD']=($query['post']??false)?'POST':'GET'; "
+                "$sections[]=$select->invoke(null,$path); } "
+                "echo json_encode($sections);")
+        page = 'https://qa.example.test/dltk-v3/vitrine?table=vyvoz&tripView='
+        target = '/api/vitrine/cell'
+        cases = [
+            [target,{},page+'main'], [target,{},page+'terminal-expenses'],
+            [target,{},page+'counterparty-settlements'], [target,{},''],
+            [target,{},page.replace('qa.example','bad.example')+'terminal-expenses'],
+            [target,{},page.replace('/dltk-v3','')+'terminal-expenses'],
+            [target,{'tripView':'main'},page+'counterparty-settlements'],
+            ['/vitrine',{},''],
+            ['/api/workspace/undo',{},page+'terminal-expenses'],
+            ['/api/workspace/undo',{'post':True},page+'terminal-expenses'],
+        ]
+        result = subprocess.run(['php','-r',code,str(helper)], input=json.dumps(cases), capture_output=True,
+                                text=True, check=True)
+        self.assertEqual(['trips','terminal_expenses','settlements','trips_common','trips_common','trips_common',
+                          'trips','trips',None,'terminal_expenses'], json.loads(result.stdout))
 
     def test_wire_requires_key_and_valid_json(self):
         self.assertIsNone(packet_from_wire(b'wrong\n{}', b'key'))
