@@ -94,7 +94,8 @@ function workspace_can(string $type,string $resource,string $action,?int $tableI
     if ($type==='system' && $resource==='roles' && workspace_has_restricted_directory_role()) return false;
     static $readRules=[];
     $readOnly=in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true);
-    $rules=$readOnly ? ($readRules[$u['id']]??=workspace_access_rules($u['id'])) : workspace_access_rules($u['id']);
+    $rules=$GLOBALS['workspaceAccessSnapshot']??($readOnly
+        ? ($readRules[$u['id']]??=workspace_access_rules($u['id'])) : workspace_access_rules($u['id']));
     foreach($rules as $r){
         $object=$r['resource_type']===$type&&in_array($r['resource_id'],['*',$resource],true);
         $parent=$tableId!==null&&$r['resource_type']==='table'&&in_array($r['resource_id'],['*',(string)$tableId],true);
@@ -104,6 +105,14 @@ function workspace_can(string $type,string $resource,string $action,?int $tableI
 }
 function workspace_access_rules(int $userId): array {
     return wquery('SELECT resource_type,resource_id,action,effect FROM access_rules WHERE user_id=? OR role_id IN (SELECT role_id FROM user_roles WHERE user_id=?)',[$userId,$userId])->fetchAll();
+}
+function workspace_with_access_snapshot(callable $operation): mixed {
+    if (isset($GLOBALS['workspaceAccessSnapshot']) || in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true)) {
+        return $operation();
+    }
+    $GLOBALS['workspaceAccessSnapshot']=workspace_access_rules(workspace_current_user()['id']);
+    try { return $operation(); }
+    finally { unset($GLOBALS['workspaceAccessSnapshot']); }
 }
 function workspace_require(string $type,string $id,string $action,?int $tableId=null): void {if(!workspace_can($type,$id,$action,$tableId))throw new ApiError('forbidden','Для этого действия нет доступа.',403);}
 function workspace_table_display_title(string $slug,string $title): string {
@@ -348,12 +357,12 @@ function workspace_commit(): void {
     workspace_undo_finish();
     workspace_db()->commit();
 }
-function workspace_transaction(callable $write): mixed {
+function workspace_transaction(callable $write,bool $stableAccess=false): mixed {
     $db = workspace_db();
-    if ($db->inTransaction()) return $write();
+    if ($db->inTransaction()) return $stableAccess ? workspace_with_access_snapshot($write) : $write();
     try {
         workspace_begin();
-        $result = $write();
+        $result = $stableAccess ? workspace_with_access_snapshot($write) : $write();
         workspace_commit();
         return $result;
     } catch (Throwable $error) {

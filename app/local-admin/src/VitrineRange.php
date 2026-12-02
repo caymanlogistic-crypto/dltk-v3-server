@@ -222,5 +222,5 @@ function vitrine_save_range(?string $directory, array $body): array {
         if ($restoredRows) $result['restoredRows']=$restoredRows;
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user,$request,wjson($result)]);
         return $result;
-    });
+    },$directory===null);
 }

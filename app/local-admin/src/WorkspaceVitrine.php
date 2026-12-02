@@ -128,6 +128,10 @@ REGEX;
 }
 
 function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null): array {
+    return workspace_with_access_snapshot(static fn(): array=>vitrine_project_data($requestedRows,$archive,$filterColumns,$table));
+}
+
+function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table): array {
     $t=$table??workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
     $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
@@ -552,8 +556,8 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $fil
         'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences];
 }
 
-function vitrine_store(array $body,bool $fromTripTransport=false): array {
-    $t=workspace_table();
+function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=null): array {
+    $t=$table??workspace_table();
     if($body['action']==='statuses_list')return workspace_status_catalog($t);
     if($body['action']==='status_save'){
         $catalog=workspace_status_catalog($t);workspace_catalog_save($body+['catalogId'=>$catalog['id']]);return workspace_status_catalog($t);
