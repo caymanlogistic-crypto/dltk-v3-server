@@ -5,6 +5,13 @@
   const bar=document.querySelector('[data-column-filter-bar]');
   if (!table || !reset || !bar) return;
   const viewport=table.closest('.vitrine-table-scroll');
+  const rowHeading=table.querySelector('thead .vitrine-row-number');
+  const hiddenGroups=document.createElement('div');
+  hiddenGroups.className='vitrine-hidden-column-filters';
+  hiddenGroups.setAttribute('role','group');
+  hiddenGroups.setAttribute('aria-label','Фильтры скрытых столбцов');
+  hiddenGroups.hidden=true;
+  bar.append(hiddenGroups);
   const triggers=[...table.querySelectorAll('[data-column-filter-trigger]')];
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const endpoint=column=>window.VitrineGridScope.url('/api/workspace/column-filters',{rowFilters:true,column});
@@ -15,7 +22,8 @@
   const conditionLabel=({mode,value})=>mode==='contains' ? 'Содержит «'+value+'»' : value || 'Пусто';
   const asConditions=filter=>Array.isArray(filter) ? filter : (filter ? [filter] : []);
   const groups=triggers.map(trigger=>{
-    const column=trigger.closest('th').dataset.column;
+    const header=trigger.closest('th');
+    const column=header.dataset.column;
     const label=clean(trigger.textContent)||column;
     const group=document.createElement('div');
     group.className='vitrine-active-column-filter-group';
@@ -25,12 +33,69 @@
     group.hidden=true;
     const title=document.createElement('span');
     title.className='filter-chips-label';
-    title.textContent=label;
+    title.textContent=column;
+    title.title=label;
     bar.append(group);
-    return {trigger,group,title,column};
+    return {trigger,header,group,title,column};
   });
   let filters=JSON.parse(document.getElementById('vitrine-column-filters').content);
-  let editor=null,saving=false;
+  let editor=null,saving=false,layoutFrame=0;
+  let scrollLeft=viewport.scrollLeft;
+  let groupOrder='';
+  let frozen=[];
+
+  function positionGroups() {
+    layoutFrame=0;
+    if (bar.hidden) return;
+    const origin=bar.getBoundingClientRect().left+bar.clientLeft;
+    const viewportLeft=viewport.getBoundingClientRect().left+viewport.clientLeft;
+    const left=Math.max(origin,viewportLeft);
+    const right=Math.min(origin+bar.clientWidth,viewportLeft+viewport.clientWidth);
+    const rowEnd=Math.max(left,rowHeading?.getBoundingClientRect().right??left);
+    let frozenEnd=rowEnd;
+    for (const header of frozen) {
+      if (!header.hidden) frozenEnd=Math.max(frozenEnd,header.getBoundingClientRect().right);
+    }
+    const active=groups.filter(({group})=>!group.hidden);
+    const layout=active.map(item=>{
+      if (item.header.hidden) return {item,hidden:true};
+      const pinned=item.header.hasAttribute('data-frozen-column');
+      const rect=item.header.getBoundingClientRect();
+      const start=Math.max(pinned ? rowEnd : frozenEnd,rect.left);
+      return {item,start,width:Math.max(0,Math.min(right,rect.right)-start)};
+    });
+    layout.sort((a,b)=>a.item.header.cellIndex-b.item.header.cellIndex);
+    const order=layout.map(({item,hidden})=>item.column+(hidden?'h':'v')).join(',');
+    const focused=order===groupOrder ? null : document.activeElement;
+    hiddenGroups.hidden=!layout.some(entry=>entry.hidden);
+    hiddenGroups.style.inlineSize=Math.max(0,Math.min(right,rowEnd)-origin)+'px';
+    if (order!==groupOrder) {
+      for (const {item,hidden} of layout) {
+        (hidden ? hiddenGroups : bar).append(item.group);
+      }
+      groupOrder=order;
+    }
+    for (const {item,hidden,start,width} of layout) {
+      item.group.inert=!hidden && width<30;
+      item.group.classList.toggle('is-hidden-column',Boolean(hidden));
+      if (!hidden) {
+        item.group.style.setProperty('--vitrine-filter-left',(start-origin)+'px');
+        item.group.style.setProperty('--vitrine-filter-width',width+'px');
+      }
+    }
+    if (focused instanceof HTMLElement && focused!==document.activeElement && bar.contains(focused) && !focused.closest('[inert]')) {
+      focused.focus({preventScroll:true});
+    }
+  }
+
+  function scheduleGroups() {
+    if (!bar.hidden && !layoutFrame) layoutFrame=requestAnimationFrame(positionGroups);
+  }
+
+  function updateColumns() {
+    frozen=[...table.querySelectorAll('thead th[data-frozen-column]')];
+    scheduleGroups();
+  }
 
   function conditionChip(condition,removeCondition,compact=false) {
     const label=conditionLabel(condition);
@@ -46,7 +111,6 @@
     remove.setAttribute('aria-label','Убрать условие «'+label+'»');
     if (compact) {
       const symbol=document.createElement('span');
-      symbol.className='chip-remove';
       symbol.textContent='×';
       symbol.setAttribute('aria-hidden','true');
       remove.append(symbol);
@@ -56,18 +120,20 @@
     remove.addEventListener('click',removeCondition);
     if (compact) chip.append(remove,text);
     else chip.append(text,remove);
+    if (compact) chip.title=label;
     return chip;
   }
 
   function focusCondition(group,trigger,index) {
     const buttons=group.querySelectorAll('button');
     const button=buttons[Math.min(index,buttons.length-1)];
-    if (button) {
+    if (button && !group.inert) {
       button.focus({preventScroll:true});
-      const {left,right}=bar.getBoundingClientRect();
-      const chip=button.closest('.filter-chip').getBoundingClientRect();
-      if (chip.left<left) bar.scrollLeft+=chip.left-left;
-      else if (chip.right>right) bar.scrollLeft+=chip.right-right;
+      const lane=group.classList.contains('is-hidden-column') ? hiddenGroups : group;
+      const {left,right}=lane.getBoundingClientRect();
+      const rect=button.getBoundingClientRect();
+      if (rect.left<left) lane.scrollLeft+=rect.left-left;
+      else if (rect.right>right) lane.scrollLeft+=rect.right-right;
       return;
     }
     const target=visibleTrigger(trigger) ? trigger : (reset.hidden ? viewport : reset);
@@ -101,6 +167,7 @@
       if (focusIndex!==-1 && !saving) focus={group,trigger,index:focusIndex};
     }
     bar.hidden=!active;
+    scheduleGroups();
     if (focus) focusCondition(focus.group,focus.trigger,focus.index);
   }
 
@@ -296,8 +363,18 @@
     if (editor && !editor.panel.contains(event.target) && !editor.trigger.contains(event.target)) close();
   },true);
   document.addEventListener('scroll',position,true);
+  viewport.addEventListener('scroll',()=>{
+    if (scrollLeft===viewport.scrollLeft) return;
+    scrollLeft=viewport.scrollLeft;
+    scheduleGroups();
+  },{passive:true});
   window.addEventListener('resize',position);
   window.addEventListener('vitrine-columns-updated',position);
+  window.addEventListener('vitrine-columns-updated',updateColumns);
+  const resizeObserver=new ResizeObserver(scheduleGroups);
+  resizeObserver.observe(viewport);
+  resizeObserver.observe(table);
+  updateColumns();
   sync(filters);
   window.VitrineColumnFilters=Object.freeze({sync});
 })();
