@@ -133,6 +133,7 @@ function fixture(initial = address('')) {
     const current=activeMain.view;
     bindings.set(current,scope);
     window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){},
+      async refreshAfterViewRollback() {return this.refreshManifest({reloadRows:true,keepViewport:true});},
       async refreshManifest(options) {refreshes.push({current,options,rows:serverRows});},resolveCell:cell=>cell,
     };
     window.VitrineGrid={editing:()=>false,rangeBusy:()=>false,pasteText:(anchor,text)=>pasted.push({current,anchor,text})};
@@ -160,6 +161,45 @@ function fixture(initial = address('')) {
       return event;
     },
   };
+}
+
+async function rollbackRefreshAfterCancelledRequest() {
+  const rowsSource=read('vitrine-rows.js');
+  const start=rowsSource.indexOf('async function refreshAfterViewRollback()');
+  const end=rowsSource.indexOf('\n  let tripDateFrame',start);
+  assert.ok(start>=0 && end>start);
+  const window={fetch:(url,{signal}) => new Promise((resolve,reject) => signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))};
+  const calls=[];
+  const context=vm.createContext({window,URL,AbortController,AbortSignal,DOMException,calls});
+  vm.runInContext(read('vitrine-view-lifecycle.js'),context);
+  vm.runInContext(`
+    let restored, restart, rejectMount=true;
+    window.VitrineViewLifecycle.register(scope => {
+      if (scope.url) {
+        if (rejectMount) throw new Error('Synchronous mount failure');
+        return;
+      }
+      function refreshManifest(options) {
+        calls.push({options,coalesced:refreshTask!==null});
+      }
+      let refreshTask=scope.request('/api/workspace/manifest').finally(()=>{refreshTask=null;});
+      ${rowsSource.slice(start,end)}
+      restored=refreshAfterViewRollback;
+      restart=()=>{refreshTask=scope.request('/api/workspace/manifest').finally(()=>{refreshTask=null;});};
+    });
+  `,context);
+  const lifecycle=window.VitrineViewLifecycle;
+  assert.throws(()=>lifecycle.stage(address(expense),()=>{},()=>{}),/Synchronous mount failure/);
+  await vm.runInContext('restored()',context);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].coalesced,false);
+  assert.equal(calls[0].options.reloadRows,true);
+  assert.equal(calls[0].options.keepViewport,true);
+
+  const pending=vm.runInContext('rejectMount=false; restart(); restored()',context);
+  lifecycle.stage(address(expense),()=>{},()=>{}).commit();
+  await pending;
+  assert.equal(calls.length,1);
 }
 
 (async () => {
@@ -284,5 +324,6 @@ function fixture(initial = address('')) {
     assert.deepEqual(ui.documentLoads,[address(expense)]);
     assert.deepEqual(ui.entries(),['main']);
   }
+  await rollbackRefreshAfterCancelledRequest();
   console.log('OK: latest view, native links, history defaults, rollback tasks and account/session changes.');
 })().catch(error => {console.error(error);process.exitCode=1;});

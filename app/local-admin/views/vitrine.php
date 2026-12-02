@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane&view-mount=1'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane&view-mount=2'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (!empty($diagnosticsReportView)) {
@@ -203,7 +203,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-day-jump&history-flash=1&view-mount=1')) ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-day-jump&history-flash=1&view-mount=2')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
   <?php endif; ?>
@@ -249,7 +249,7 @@ if ($tripViewFragment) ob_start();
   <script defer src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=5')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=2')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=3')) ?>"></script>
   <?php endif; ?>
 </head>
 <?php if ($tripViewFragment): $tripViewHead=ob_get_clean(); ob_start(); else: ?>

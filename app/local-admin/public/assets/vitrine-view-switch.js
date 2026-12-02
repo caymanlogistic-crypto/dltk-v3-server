@@ -121,7 +121,7 @@
         if (!job.fromHistory) history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
       } catch (failure) {
         stage?.rollback();
-        window.VitrineRows?.refreshManifest({reloadRows:true, keepViewport:true}).catch(() => {});
+        window.VitrineRows?.refreshAfterViewRollback().catch(() => {});
         throw failure;
       }
       index = targetIndex;
