@@ -360,11 +360,48 @@ function workspace_undo_markup_totals(array $rows): array {
     return $totals;
 }
 
-function workspace_undo_changed_cells(string $scope,array $previous,array $actual,array $markupBefore): array {
+function workspace_undo_trip_flash_slots(int $tableId,array $removed,array $actual,array $origin): array {
+    if (!$removed || !workspace_can('field','F','view',$tableId)) return [];
+    require_once __DIR__.'/WorkspaceTripDates.php';
+    $positions = [];
+    foreach ($removed as $id=>$row) {
+        $key = wjson(['workspace_meta',["trip-vacated-slot-$tableId-$id"]]);
+        $vacated = json_decode($actual[$key]['value']??'null',true);
+        if (isset($vacated['day'],$vacated['slot'])) $positions[$row] = $vacated;
+    }
+    if (count($positions)<count($removed) && ($origin['request_id']??null)!==null) {
+        // A new trip claimed a specific draft before it existed as a saved row.
+        $audits = wquery("SELECT after_value FROM change_history WHERE id<=? AND table_id=? AND actor_id=?
+            AND request_id=? AND category='row' AND action='reorder' AND record_id IS NULL",
+            [$origin['id'],$tableId,$origin['actor_id'],$origin['request_id']]);
+        $removedNumbers = array_fill_keys($removed,true);
+        foreach ($audits as $audit) {
+            $claim = json_decode($audit['after_value'],true);
+            if (!is_string($claim['day']??null) || !is_array($claim['slots']??null)) continue;
+            foreach ($claim['slots'] as $slot=>$row) {
+                if (is_int($row) && isset($removedNumbers[$row])) $positions[$row]??=['day'=>$claim['day'],'slot'=>$slot];
+            }
+        }
+    }
+    $slots = [];
+    foreach ($positions as $row=>['day'=>$day,'slot'=>$slot]) {
+        if (!workspace_trip_move_date_valid($day) || !is_int($slot) || $slot<1 || $slot>9999999) continue;
+        $draft = -(int)(str_replace('-','',$day).str_pad((string)$slot,$slot<=10 ? 2 : 4,'0',STR_PAD_LEFT));
+        if (workspace_trip_day_draft_date($draft)===$day) $slots[] = ['row'=>$row,'draft'=>$draft];
+    }
+    return $slots;
+}
+
+function workspace_undo_flash_targets(string $scope,array $previous,array $actual,array $markupBefore,array $batch): array {
+    $targets = ['restoredCells'=>[],'restoredSlots'=>[]];
     $tableId = (int)wquery('SELECT id FROM table_definitions WHERE slug=?',[$scope])->fetchColumn();
-    if ($tableId<1 || !workspace_can('table',(string)$tableId,'view',$tableId)) return [];
+    if ($tableId<1 || !workspace_can('table',(string)$tableId,'view',$tableId)) return $targets;
+    $origin = $scope==='vyvoz' ? (wquery('SELECT id,actor_id,record_id,request_id,category,action FROM change_history
+        WHERE id=? AND actor_id=? AND table_id=?',[$batch['audit_cursor'],$batch['actor_id'],$tableId])->fetch() ?: []) : [];
+    // The final audit of an explicit move names the moved trip, including same-day reordering.
+    $moved = ($origin['category']??null)==='row' && $origin['action']==='reorder' ? (int)$origin['record_id'] : 0;
     $markupAfter = workspace_undo_markup_totals(array_keys($markupBefore));
-    $changed = $restoredRows = [];
+    $changed = $restoredRows = $removedRows = [];
     foreach ($previous['records']??[] as $key=>$before) {
         $after = $actual[$key]??null;
         if ($after===null || (int)$after['table_id']!==$tableId) continue;
@@ -386,6 +423,7 @@ function workspace_undo_changed_cells(string $scope,array $previous,array $actua
             if (($markupBefore[$number][$column]??'')!==$value) $changed[$id][$column] = true;
         }
         if ($before===null || (bool)$before['archived']!==(bool)$after['archived']) $restoredRows[$id] = true;
+        if ($before!==null && !(bool)$before['archived'] && (bool)$after['archived']) $removedRows[$id] = $number;
     }
     foreach ($previous['cell_versions']??[] as $key=>$before) {
         $after = $actual[$key]??null;
@@ -395,10 +433,10 @@ function workspace_undo_changed_cells(string $scope,array $previous,array $actua
         $cell = $after??$before;
         $changed[(int)$cell['record_id']][$cell['field_key']] = true;
     }
-    $targets = [];
+    if ($scope==='vyvoz') $targets['restoredSlots'] = workspace_undo_trip_flash_slots($tableId,$removedRows,$actual,$origin);
     $visible = [];
-    $ids = array_keys($changed+$restoredRows);
-    if (!$ids) return [];
+    $ids = array_keys($changed+$restoredRows+($moved ? [$moved=>true] : []));
+    if (!$ids) return $targets;
     $definition = array_column(workspace_table($scope)['columns'],null,'letter');
     $listed = workspace_archive_row_visible();
     foreach (array_chunk($ids,100) as $chunk) {
@@ -412,9 +450,12 @@ function workspace_undo_changed_cells(string $scope,array $previous,array $actua
                     && workspace_vitrine_field_visible($definition[$column],$tableId)
                     && ($column!=='R' || workspace_fleet_trip_documents_can_view($tableId)))) $columns[] = $column;
             }
-            if ($columns || isset($restoredRows[(int)$record['id']])) {
-                $targets[] = ['row'=>(int)$record['row_num'],'columns'=>$columns,
-                    'restored'=>isset($restoredRows[(int)$record['id']])];
+            $id = (int)$record['id'];
+            $restored = isset($restoredRows[$id]);
+            $fullRow = $scope==='vyvoz' && ($restored || $id===$moved);
+            if ($columns || $restored || $fullRow) {
+                $targets['restoredCells'][] = ['row'=>(int)$record['row_num'],'columns'=>$columns,
+                    'restored'=>$restored,'fullRow'=>$fullRow];
             }
         }
     }
@@ -469,8 +510,9 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null): 
             }
             workspace_audit($audit);
             workspace_event('workspace.undo',['actorId'=>$actor['id'],'reload'=>$reload]);
-            $targets = $previous===null ? [] : workspace_undo_changed_cells($scope,$previous,$actual,$markupBefore);
-            return [$redo ? 'redone' : 'undone'=>true,'reload'=>$reload,'restoredCells'=>$targets]+workspace_undo_status($actor);
+            $targets = $previous===null ? ['restoredCells'=>[],'restoredSlots'=>[]]
+                : workspace_undo_flash_targets($scope,$previous,$actual,$markupBefore,$batch);
+            return [$redo ? 'redone' : 'undone'=>true,'reload'=>$reload]+$targets+workspace_undo_status($actor);
         });
     } catch (PDOException $error) {
         if ($error->getCode()==='23000') workspace_undo_conflict();

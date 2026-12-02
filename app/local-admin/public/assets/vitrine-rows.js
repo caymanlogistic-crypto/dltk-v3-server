@@ -485,41 +485,49 @@
   }
   function flashRestoredCells() {
     if (!pendingRestoration || pendingRestoration.generation>mountedReloadGeneration) return;
-    const now=performance.now();
-    pendingRestoration.expires ??= now+5000;
-    if (pendingRestoration.expires<=now) {pendingRestoration=null;return;}
-    const {values,targets}=pendingRestoration;
-    const mountedRows=new Set();
-    if (targets?.size) {
-      const top=table.tHead.getBoundingClientRect().bottom;
-      const bottom=scroll.getBoundingClientRect().bottom;
-      for (const [key] of targets) {
-        if (!positions.has(key)) {targets.delete(key);continue;}
-        const row=cache.get(Number(key));
-        if (!row?.isConnected) continue;
-        const bounds=row.getBoundingClientRect();
-        if (bounds.top<bottom && bounds.bottom>top) mountedRows.add(key);
-      }
+    const {values,targets,slots}=pendingRestoration;
+    pendingRestoration=null;
+    const viewport=rowViewport();
+    const flashes=new Set();
+    const visibleCells=row=>row.querySelectorAll('td[data-edit-cell]:not([hidden]),th.vitrine-row-number:not([hidden])');
+    function visibleRow(row) {
+      return row?.isConnected && visibleRowRect(row,viewport);
     }
-    const flashedRows=new Set(), flashes=[];
-    if (values || mountedRows.size) {
-      for (const cell of restorationCells()) {
-        const row=cell.dataset.row;
-        const target=mountedRows.has(row) ? targets.get(row) : null;
-        const key=restorationKey(cell);
-        if (target?.columns.has(cell.dataset.column) ||
-            ((!targets || target) && values?.has(key) && values.get(key)!==restorationValue(cell))) {
-          flashes.push(cell);
-          flashedRows.add(row);
+    function flashRow(row) {
+      for (const cell of visibleCells(row)) flashes.add(cell);
+    }
+    function changed(cell,target) {
+      const key=restorationKey(cell);
+      return target?.columns.has(cell.dataset.column) ||
+        (values?.has(key) && values.get(key)!==restorationValue(cell));
+    }
+    if (targets) {
+      for (const [key,target] of targets) {
+        const row=positions.has(key) ? cache.get(Number(key)) : null;
+        if (!visibleRow(row)) continue;
+        if (target.fullRow) {
+          flashRow(row);
+          continue;
+        }
+        let flashed=false;
+        for (const cell of row.querySelectorAll('td[data-edit-cell]:not([hidden])')) {
+          if (!changed(cell,target)) continue;
+          flashes.add(cell);
+          flashed=true;
+        }
+        if (target.restored && !flashed) {
+          const header=row.querySelector('th.vitrine-row-number');
+          if (header) flashes.add(header);
         }
       }
-    }
-    for (const key of mountedRows) {
-      if (targets.get(key).restored && !flashedRows.has(key)) {
-        const header=cache.get(Number(key))?.querySelector('th.vitrine-row-number');
-        if (header) flashes.push(header);
+    } else if (values) {
+      for (const cell of restorationCells()) {
+        if (visibleRow(cell.parentElement) && changed(cell)) flashes.add(cell);
       }
-      targets.delete(key);
+    }
+    for (const draft of slots) {
+      const row=inlineDraftRows.get(String(draft));
+      if (visibleRow(row)) flashRow(row);
     }
     let restart=false;
     for (const cell of flashes) {
@@ -527,8 +535,6 @@
     }
     if (restart) void body.offsetWidth;
     for (const cell of flashes) cell.classList.add('just-restored');
-    if (targets?.size) pendingRestoration.values=null;
-    else pendingRestoration=null;
   }
   body.addEventListener('animationend',event=>{
     if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored');
@@ -867,9 +873,9 @@
     keepAbsoluteTop ||= keepViewport;
     if (reloadRows) rowsReloadGeneration++;
     if (restoration!==undefined) pendingRestoration=restoration ? {
-      values:restoration.values,generation:rowsReloadGeneration,
+      values:restoration.values,generation:rowsReloadGeneration,slots:restoration.slots??[],
       targets:restoration.targets && new Map(restoration.targets.map(target=>[String(target.row),{
-        columns:new Set(target.columns),restored:target.restored
+        columns:new Set(target.columns),restored:target.restored,fullRow:target.fullRow
       }]))
     } : null;
     if (filledDrafts.length || filtersChanged) manifestWriteEpoch++;
