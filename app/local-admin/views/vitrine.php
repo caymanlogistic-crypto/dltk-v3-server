@@ -138,7 +138,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
   <meta name="workspace-date-restrictions" content="<?= WORKSPACE_ENFORCE_DATE_RESTRICTIONS ? 'on' : 'off' ?>">
   <title><?= $escape($currentTable['title']) ?> — ЛК ДЛТК</title>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-alignment-lane'),ENT_QUOTES,'UTF-8') ?>">
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
@@ -155,7 +155,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=column-filters')) ?>"></script>
   <?php if ($filterColumns): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=column-alignment-motion')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=column-alignment-lane')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>

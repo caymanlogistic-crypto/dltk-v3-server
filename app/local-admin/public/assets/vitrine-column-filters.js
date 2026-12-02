@@ -68,7 +68,7 @@
     const order=layout.map(({item,hidden})=>item.column+(hidden?'h':'v')).join(',');
     const focused=order===groupOrder ? null : document.activeElement;
     hiddenGroups.hidden=!layout.some(entry=>entry.hidden);
-    hiddenGroups.style.inlineSize=Math.max(0,Math.min(right,rowEnd)-origin)+'px';
+    hiddenGroups.style.setProperty('--vitrine-hidden-filters-width',Math.max(0,Math.min(right,rowEnd)-origin)+'px');
     if (order!==groupOrder) {
       for (const {item,hidden} of layout) {
         (hidden ? hiddenGroups : bar).append(item.group);
