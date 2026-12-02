@@ -716,9 +716,10 @@
     panel.setAttribute('role', password ? 'group' : 'dialog');
     const isStatus = cell.dataset.kind === 'status';
     const isSlot = cell.dataset.kind === 'slot';
-    const mask = isSlot ? window.VitrineSlot : window.VitrineCompactInput[cell.dataset.compactInput];
+    const decimalMoney = cell.dataset.compactInput === 'decimalMoney';
+    const mask = isSlot ? window.VitrineSlot : decimalMoney ? null : window.VitrineCompactInput[cell.dataset.compactInput];
     const isContainer = cell.dataset.kind === 'container';
-    const isSingleLine = isContainer || cell.hasAttribute('data-single-line');
+    const isSingleLine = isContainer || decimalMoney || cell.hasAttribute('data-single-line');
     const pickupEditor = cell.dataset.column === 'E' && Number(cell.dataset.catalogId) > 0 &&
       document.body.dataset.workspaceTable === 'vyvoz';
     const dropoffEditor = isDropoffCell(cell);
@@ -784,9 +785,9 @@
     const clientFreeDays=clientTerms && ['F','G'].includes(cell.dataset.column);
     if (clientFreeDays) field.inputMode='numeric';
     field.classList.add('vitrine-editor-field');
-    if (clientTerms && cell.dataset.column==='H') {
+    if (decimalMoney || (clientTerms && cell.dataset.column==='H')) {
       field.classList.add('vitrine-money-input');
-      window.VitrineCompactInput.decimalMoney.bind(field);
+      window.VitrineCompactInput.decimalMoney.bind(field,{allowSign:decimalMoney});
     }
     if (['money','cargo-value'].includes(cell.dataset.compactInput)) field.classList.add('vitrine-money-input');
     field.id = 'vitrine-editor-field';
@@ -1304,7 +1305,8 @@
       return;
     }
     if ((cell.dataset.kind === 'slot' || window.VitrineCompactInput[cell.dataset.compactInput])
-      && (/^[0-9]$/.test(event.key) || (event.key==='=' && cell.hasAttribute('data-formula-input'))) && !cell.hasAttribute('data-readonly-cell')
+      && (/^[0-9]$/.test(event.key) || (event.key==='-' && cell.dataset.compactInput==='decimalMoney') ||
+        (event.key==='=' && cell.hasAttribute('data-formula-input'))) && !cell.hasAttribute('data-readonly-cell')
       && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
       event.preventDefault();
       const start = target=>open(target,event.key);
