@@ -11,9 +11,10 @@
   const session = document.getElementById('workspace-view-session')?.content;
 
   let navigation, transition, commits = Promise.resolve();
-  let index = 0, restoring = false;
+  let index = 0, restoringIndex = null;
   let current = {index, href: location.href};
   history.replaceState({...history.state, vitrineViewIndex: index}, '', location.href);
+  lifecycle.bindHistory(index);
 
   const info = message => window.PlanexNotifications.show({tone: 'info', message});
   const error = message => window.PlanexNotifications.show({tone: 'danger', message});
@@ -21,9 +22,20 @@
     document.querySelector('dialog[open],#vitrine-column-filter-editor,[data-quick-order-saving],[data-vitrine-export]:disabled') ||
     window.VitrineClipboardHistory?.busy?.() || lifecycle.busy;
 
+  function withSearch(href, root) {
+    const url = new URL(href);
+    const field = root.querySelector('.vitrine-catalog-search input[type="search"]');
+    if (field) {
+      const query = field.value.trim();
+      if (query) url.searchParams.set('q',query);
+      else url.searchParams.delete('q');
+    }
+    return url;
+  }
+
   function linkTarget(link) {
     if (history.state?.vitrineViewIndex === index) current.href = location.href;
-    const target = window.VitrineGridScope.viewUrl(link.href,current.href);
+    const target = window.VitrineGridScope.viewUrl(link.href,withSearch(current.href,document));
     link.href = target.href;
     return target;
   }
@@ -35,8 +47,13 @@
   }
 
   function capturePage() {
+    const main = document.getElementById('workspace');
+    const scroll = main.querySelector('.vitrine-table-scroll');
+    const focused = document.activeElement;
     return {
-      main: document.getElementById('workspace'),
+      main, scroll, x:scroll?.scrollLeft, y:scroll?.scrollTop,
+      href:history.state?.vitrineViewIndex === index ? withSearch(location.href,main).href : null,
+      focus:main.contains(focused) ? focused : null,
       preset: document.documentElement.dataset.colorPreset,
       meta: [...document.head.querySelectorAll(metadata)],
     };
@@ -60,14 +77,29 @@
     if (page.preset) window.VitrineTheme?.apply(page.preset);
   }
 
+  function restorePage(page) {
+    replacePage(page);
+    if (page.scroll) {
+      page.scroll.scrollLeft = page.x;
+      page.scroll.scrollTop = page.y;
+    }
+    page.focus?.focus({preventScroll:true});
+  }
+
   function restoreHistory(job) {
     if (job.destinationIndex === null || history.state?.vitrineViewIndex !== job.destinationIndex) return;
     if (job.destinationIndex === index) {
       history.replaceState(history.state, '', current.href);
+      syncRestoredHistory();
       return;
     }
-    restoring = true;
+    restoringIndex = index;
     history.go(index - job.destinationIndex);
+  }
+
+  function syncRestoredHistory() {
+    window.VitrineRows?.syncSearchHistory();
+    current.href = location.href;
   }
 
   function ensureCurrent(job) {
@@ -102,15 +134,15 @@
       return;
     }
     window.VitrineClipboardMenu?.close();
-    const previous = capturePage();
     const targetIndex = job.destinationIndex ?? (history.state?.vitrineViewIndex ?? index) + 1;
-    const moveFocus = !job.fromHistory || previous.main.contains(document.activeElement);
     const apply = async () => {
       ensureCurrent(job);
       if (guards()) throw Error('Завершите редактирование перед сменой вида.');
+      const previous = capturePage();
+      const moveFocus = !job.fromHistory || previous.focus !== null;
       let stage;
       try {
-        stage = lifecycle.stage(job.target, () => replacePage(page), () => replacePage(previous));
+        stage = lifecycle.stage(job.target, () => replacePage(page), () => restorePage(previous), targetIndex);
         const rows = window.VitrineRows;
         await untilCurrent(job,rows.ready());
         if ((window.WorkspaceLive?.cursor ?? 0) > page.cursor) {
@@ -118,7 +150,10 @@
           await untilCurrent(job,rows.ready());
         }
         ensureCurrent(job);
-        if (!job.fromHistory) history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
+        if (!job.fromHistory) {
+          if (previous.href && previous.href !== location.href) history.replaceState(history.state,'',previous.href);
+          history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
+        }
       } catch (failure) {
         stage?.rollback();
         window.VitrineRows?.refreshAfterViewRollback().catch(() => {});
@@ -243,13 +278,14 @@
 
   for (const type of ['pointerdown', 'contextmenu', 'click']) document.addEventListener(type, fromLink);
   window.addEventListener('popstate', event => {
-    if (restoring) {
-      restoring = false;
-      current.href = location.href;
+    const targetIndex = event.state?.vitrineViewIndex;
+    const restored = restoringIndex === index && targetIndex === index;
+    restoringIndex = null;
+    if (restored) {
+      syncRestoredHistory();
       return;
     }
     const target = new URL(location.href);
-    const targetIndex = event.state?.vitrineViewIndex;
     if (!Number.isInteger(targetIndex) || !belongsToVitrine(target)) return;
     const view = target.searchParams.get('tripView');
     navigate(target, view === 'main' || view === null ? '' : view, targetIndex);

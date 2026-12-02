@@ -1025,9 +1025,7 @@
         loadedReloadGeneration=reloadGeneration;
         if(searchChanged){
           appliedSearch=query;
-          const url=new URL(location.href);
-          if(query)url.searchParams.set('q',query);else url.searchParams.delete('q');
-          if (!preparingView) history.replaceState(history.state,'',url);
+          syncSearchHistory();
         }
         appliedTripFilter=tripFilter;
         appliedColumnFilters=columnFilters;
@@ -1042,6 +1040,14 @@
       if (!manifestDeferred && requestedEpoch===manifestWriteEpoch) dayRefills.clear();
     });
     return refreshTask;
+  }
+  function syncSearchHistory() {
+    if (preparingView || (scope && !scope.ownsHistory())) return;
+    const url=new URL(location.href);
+    if ((url.searchParams.get('q') ?? '')===appliedSearch) return;
+    if (appliedSearch) url.searchParams.set('q',appliedSearch);
+    else url.searchParams.delete('q');
+    history.replaceState(history.state,'',url);
   }
   async function refreshAfterViewRollback() {
     if (refreshTask) await refreshTask.catch(() => {});
@@ -1164,6 +1170,7 @@
   window.VitrineRows=Object.freeze({
     captureRestoration,
     refreshManifest,
+    syncSearchHistory,
     refreshAfterViewRollback,
     refreshActiveColumnFilters,
     trackRowWrite,

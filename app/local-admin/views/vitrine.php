@@ -166,7 +166,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=session-recheck')) ?>"></script>
   <template id="vitrine-startup-scripts">
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=3')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2&view-mount=1')) ?>"></script>
   <?php endif; ?>
@@ -209,7 +209,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar&view-mount=2&tab-recovery=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar&view-mount=4&tab-recovery=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
   <?php endif; ?>
@@ -255,7 +255,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=tab-ownership')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=3')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=7')) ?>"></script>
   <?php endif; ?>
   </template>
 </head>

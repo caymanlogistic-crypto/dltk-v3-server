@@ -11,6 +11,28 @@ const address = (view, search = 'QAZU73510') =>
   origin+'/vitrine?table=vyvoz&tripView='+(view || 'main')+'&q='+search;
 const read = name => fs.readFileSync(path.join(assets,name),'utf8');
 
+function manifestForScope(window, location, history, document, scope, fieldValue, initialQuery) {
+  // Run the production response handler while the next view's server fragment is held.
+  const rowsSource=read('vitrine-rows.js');
+  const start=rowsSource.indexOf('async function refreshManifest(');
+  const end=rowsSource.indexOf('\n  async function refreshAfterViewRollback(',start);
+  assert.ok(start>=0 && end>start);
+  const search={get value(){return fieldValue();}};
+  const fetch=async()=>({ok:true,json:async()=>({rowIds:[],columnFilters:{}})});
+  const pending=new Map(),loaded=new Map(),positions=new Map(),cache=new Map(),dayRefills=new Map(),localDateEdits=new Set();
+  const dateLayout=null,tripFilterKey=()=>'',captureViewport=()=>({top:0}),rememberLiveViewport=()=>null;
+  const viewportTop=()=>0,setCounts=()=>{},render=async()=>{},preparingView=false;
+  let requestedSearch=initialQuery,appliedSearch=requestedSearch,appliedTripFilter='',appliedColumnFilters='{}';
+  let noTripFilter='',ids=[],manifestToday,refreshTask,manifestDeferred,manifestWriteEpoch=0;
+  let rowsReloadGeneration=0,loadedReloadGeneration=0,refreshAgain=false,keepAbsoluteTop=false;
+  let manifestVersion=0,generation=0,navigationGeneration=0,navigation,first,last,viewportPlan;
+  return eval(rowsSource.slice(start,end)+`\n({
+    apply(query){requestedSearch=query;return refreshManifest();},
+    applied:()=>appliedSearch,
+    syncSearchHistory:typeof syncSearchHistory==='function' ? syncSearchHistory : ()=>{},
+  })`);
+}
+
 function deferred() {
   let resolve,reject;
   const promise = new Promise((ok,fail) => {resolve=ok;reject=fail;});
@@ -30,10 +52,12 @@ function fixture(initial = address('')) {
   const pathName = selector => selector.startsWith('[data-trip-view-link]');
   const documentEvents = new Map(), windowEvents = new Map(), meta = [];
   const documentLoads = [], tasks = new Map(), requests = [], bindings = new Map(), refreshes = [];
+  const searchSelector='.vitrine-catalog-search input[type="search"]';
   const clipboardRead = deferred(), pasted = [];
   const initialSession='fixture-session';
   let identity={userId:1,session:initialSession};
-  let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1];
+  let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1], application, transitions=0;
+  let holdNextGo=false;
   let entries = [{url:initial,state:null}];
   function schedule(callback) { tasks.set(++sequence,callback);return sequence; }
   function clear(id) {tasks.delete(id);}
@@ -64,25 +88,31 @@ function fixture(initial = address('')) {
       focus:() => {focused=view;focus.push(view);},
     };
   }
-  function page(view) {
-    return {
-      view, replaceWith:other => {activeMain=other;},
-      contains:() => false,
-      querySelector:selector => pathName(selector) ? link(view,true) : selector==='.vitrine-table' ? {} : null,
+  function page(view, query) {
+    const scroll={scrollLeft:0,scrollTop:0};
+    const root={
+      view, query, replaceWith:other => {activeMain=other;scroll.scrollLeft=0;scroll.scrollTop=0;},
+      contains:element => Boolean(element && view===''),
+      querySelector:selector => pathName(selector) ? link(view,true)
+        : selector==='.vitrine-table-scroll' ? scroll : selector==='.vitrine-table' ? {} :
+          selector===searchSelector ? root.field : null,
     };
+    return root;
   }
-  activeMain=page(new URL(initial).searchParams.get('tripView')?.replace(/^main$/,'') ?? '');
+  const initialParams=new URL(initial).searchParams;
+  activeMain=page(initialParams.get('tripView')?.replace(/^main$/,'') ?? '',initialParams.get('q') ?? '');
   const nav = {setAttribute(){},removeAttribute(){}};
   const document = {
     activeElement:null, documentElement:{dataset:{},classList:{add(){},remove(){}}},
-    body:{dataset:{workspaceTable:'vyvoz',workspaceUser:'1'}},
+    body:{dataset:{workspaceTable:'vyvoz',workspaceUser:'1'},hasAttribute:()=>false},
     getElementById:id => id==='workspace-view-session' ? {content:initialSession} : activeMain,
     head:{querySelectorAll:() => meta,append(){}},
     querySelector:selector => pathName(selector) ? {closest:() => nav}
-      : selector==='.vitrine-table-scroll' ? {clientHeight:620} : null,
+      : selector==='.vitrine-table-scroll' ? {clientHeight:620} : activeMain.querySelector(selector),
     addEventListener:(type,fn) => listen(documentEvents,type,fn),
     startViewTransition(apply) {
-      const updated=Promise.resolve().then(apply);
+      transitions++;
+      const updated=Promise.resolve(application?.promise).then(apply);
       return {ready:updated,updateCallbackDone:updated,finished:updated,skipTransition(){}};
     },
   };
@@ -97,24 +127,30 @@ function fixture(initial = address('')) {
   };
   class Parser {
     parseFromString(text) {
-      const [,view]=text.match(/SSR:([^<]*)/);
-      return {getElementById:() => page(view),head:{querySelector:() => ({}),querySelectorAll:() => []}};
+      const [,view,query]=text.match(/SSR:([^<]*)<q>([^<]*)/);
+      return {getElementById:() => page(view,query),head:{querySelector:() => ({}),querySelectorAll:() => []}};
     }
   }
   const history = {
     get state() {return entries[pointer].state;},
     replaceState(state,unused,url) {entries[pointer]={state,url:String(url)};},
     pushState(state,unused,url) {entries=entries.slice(0,pointer+1);entries.push({state,url:String(url)});pointer++;},
-    go(delta) {pointer+=delta;window.dispatchEvent({type:'popstate',state:this.state});},
+    go(delta) {
+      if (holdNextGo) {holdNextGo=false;return;}
+      pointer+=delta;
+      window.dispatchEvent({type:'popstate',state:this.state});
+    },
   };
   async function fetch(url) {
     requests.push(String(url));
-    const view=new URL(url).searchParams.get('tripView');
+    const params=new URL(url).searchParams;
+    const view=params.get('tripView');
     calls.set(view,(calls.get(view) ?? 0)+1);
     if (pendingFragments.has(view)) await pendingFragments.get(view).promise;
     return {
       ok:true,headers:{get:() => 'application/json'},
-      json:async () => ({version:1,view:view==='main' ? '' : view,cursor:0,...identity,head:'<head></head>',workspace:'SSR:'+(view==='main' ? '' : view)}),
+      json:async () => ({version:1,view:view==='main' ? '' : view,cursor:0,...identity,head:'<head></head>',
+        workspace:'SSR:'+(view==='main' ? '' : view)+'<q>'+(params.get('q') ?? '')+'</q>'}),
     };
   }
   const context=vm.createContext({
@@ -125,14 +161,22 @@ function fixture(initial = address('')) {
   });
   vm.runInContext(read('vitrine-view-lifecycle.js'),context);
   window.VitrineViewLifecycle.register(scope => {
-    window.VitrineGridScope={viewUrl(href,from) {
+    window.VitrineGridScope={url(path,{search}) {
+      const url=new URL(path,location.href);
+      url.searchParams.set('q',search);
+      return url.href;
+    },viewUrl(href,from) {
       const url=new URL(href);
-      url.searchParams.set('q',new URL(from).searchParams.get('q'));
+      const query=new URL(from).searchParams.get('q');
+      if (query) url.searchParams.set('q',query); else url.searchParams.delete('q');
       return url;
     }};
-    const current=activeMain.view;
+    const mounted=activeMain;
+    const current=mounted.view;
+    const manifest=manifestForScope(window,location,history,document,scope,()=>mounted.field?.value ?? mounted.query,mounted.query);
     bindings.set(current,scope);
-    window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){},
+    window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){},manifest,
+      syncSearchHistory:manifest.syncSearchHistory,
       async refreshAfterViewRollback() {return this.refreshManifest({reloadRows:true,keepViewport:true});},
       async refreshManifest(options) {refreshes.push({current,options,rows:serverRows});},resolveCell:cell=>cell,
     };
@@ -146,6 +190,13 @@ function fixture(initial = address('')) {
     location,history,calls,notices,focus,focused:() => focused,
     entries:() => entries.map(({url}) => new URL(url).searchParams.get('tripView')),
     pendingWindows,pendingFragments,requests,documentLoads,bindings,refreshes,tick,clipboardRead,pasted,
+    focusOriginal(name = 'original cell') {document.activeElement={focus:()=>focus.push(name)};},
+    typeSearch(value) {activeMain.field={value};},
+    applySearch(value) {return window.VitrineRows.manifest.apply(value);},
+    appliedSearch() {return window.VitrineRows.manifest.applied();},
+    holdApplication() {return application=deferred();},
+    holdNextHistoryGo() {holdNextGo=true;},
+    get transitions() {return transitions;},
     paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
     peerRows(rows) {serverRows=rows;window.WorkspaceLive.cursor++;},
     get busy() {return window.VitrineViewLifecycle.busy;},
@@ -254,6 +305,10 @@ async function rollbackRefreshAfterCancelledRequest() {
     const ui=fixture();
     const window=deferred();
     ui.pendingWindows.set(expense,window);
+    const scroll=ui.original.querySelector('.vitrine-table-scroll');
+    scroll.scrollLeft=213;
+    scroll.scrollTop=1855;
+    ui.focusOriginal();
     const scope=ui.bindings.get('');
     let rendered=0,saved=0;
     scope.frame(() => rendered++);
@@ -270,7 +325,8 @@ async function rollbackRefreshAfterCancelledRequest() {
     assert.equal(ui.main(),ui.original);
     assert.equal(ui.location.href,address(''));
     assert.deepEqual(ui.entries(),['main']);
-    assert.deepEqual(ui.focus,[]);
+    assert.deepEqual(ui.focus,['original cell']);
+    assert.deepEqual([scroll.scrollLeft,scroll.scrollTop],[213,1855]);
     ui.tick();
     ui.tick();
     assert.equal(rendered,1);
@@ -290,6 +346,121 @@ async function rollbackRefreshAfterCancelledRequest() {
     assert.equal(ui.busy,false);
     ui.click(expense);
     await waitFor(() => ui.location.href===address(expense));
+  }
+  {
+    const ui=fixture();
+    const gate=ui.holdApplication();
+    const failed=deferred();
+    ui.pendingWindows.set(expense,failed);
+    const scroll=ui.original.querySelector('.vitrine-table-scroll');
+    scroll.scrollLeft=213;
+    scroll.scrollTop=1855;
+    ui.focusOriginal('before animation');
+    ui.click(expense);
+    await waitFor(() => ui.transitions===1);
+    scroll.scrollLeft=291;
+    scroll.scrollTop=2111;
+    ui.focusOriginal('latest selected cell');
+    gate.resolve();
+    await waitFor(() => ui.active()===expense);
+    failed.reject(Error('Late view failed'));
+    await waitFor(() => ui.notices.includes('Late view failed'));
+    assert.deepEqual([scroll.scrollLeft,scroll.scrollTop],[291,2111]);
+    assert.deepEqual(ui.focus,['latest selected cell']);
+  }
+  {
+    const ui=fixture();
+    ui.typeSearch('PENDING');
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense,'PENDING'));
+    ui.history.go(-1);
+    await waitFor(() => ui.active()==='');
+    assert.equal(ui.location.href,address('','PENDING'));
+    assert.equal(new URL(ui.requests.at(-1)).searchParams.get('q'),'PENDING');
+  }
+  for (const outgoingView of [expense,'']) {
+    const ui=fixture();
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+    if (outgoingView==='') {
+      ui.click('');
+      await waitFor(() => ui.location.href===address(''));
+    }
+    const outgoing=ui.main();
+    const depth=ui.history.state.vitrineViewIndex;
+    ui.typeSearch('MOUNTED');
+    await ui.applySearch('MOUNTED');
+    assert.equal(ui.location.href,address(outgoingView,'MOUNTED'));
+
+    ui.typeSearch('OUTGOING');
+    const incoming=deferred();
+    ui.pendingFragments.set('main',incoming);
+    ui.history.go(-depth);
+    assert.equal(ui.main(),outgoing);
+    await ui.applySearch('OUTGOING');
+    assert.equal(ui.location.href,address(''));
+    incoming.resolve();
+    await waitFor(() => ui.main()!==outgoing);
+    assert.equal(ui.main().query,new URL(ui.location.href).searchParams.get('q'));
+
+    ui.history.go(depth);
+    await waitFor(() => ui.main().query==='MOUNTED');
+    assert.equal(ui.location.href,address(outgoingView,'MOUNTED'));
+  }
+  {
+    const ui=fixture();
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+    ui.typeSearch('OUTGOING');
+    const incoming=deferred();
+    ui.pendingFragments.set('main',incoming);
+    ui.history.go(-1);
+    ui.click(settlement);
+    await waitFor(() => ui.location.href===address(settlement,'OUTGOING'));
+    incoming.resolve();
+    ui.history.go(-1);
+    await waitFor(() => ui.active()==='');
+    assert.equal(ui.location.href,address(''));
+    assert.equal(ui.main().query,'QAZU73510');
+  }
+  {
+    const ui=fixture();
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+    const outgoing=ui.main();
+    ui.history.replaceState({...ui.history.state,marker:'keep'},'',address(expense)+'&extra=keep');
+    const incoming=deferred();
+    ui.pendingFragments.set('main',incoming);
+    ui.typeSearch('OUTGOING');
+    ui.history.go(-1);
+    await ui.applySearch('OUTGOING');
+    assert.equal(ui.appliedSearch(),'OUTGOING');
+    assert.equal(ui.location.href,address(''));
+    ui.typeSearch('UNAPPLIED');
+    incoming.reject(Error('Main fragment failed'));
+    await waitFor(() => ui.notices.includes('Main fragment failed'));
+    assert.equal(ui.main(),outgoing);
+    assert.equal(ui.main().field.value,'UNAPPLIED');
+    assert.equal(ui.location.href,address(expense,'OUTGOING')+'&extra=keep');
+    assert.equal(ui.history.state.marker,'keep');
+    const reloaded=fixture(ui.location.href);
+    assert.equal(reloaded.main().query,'OUTGOING');
+  }
+  {
+    const ui=fixture();
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+    ui.click(settlement);
+    await waitFor(() => ui.location.href===address(settlement));
+    const failed=deferred();
+    ui.pendingFragments.set(expense,failed);
+    ui.history.go(-1);
+    ui.holdNextHistoryGo();
+    failed.reject(Error('Expenses fragment failed'));
+    await waitFor(() => ui.notices.includes('Expenses fragment failed'));
+    ui.history.go(-1);
+    await waitFor(() => ui.active()==='');
+    assert.equal(ui.location.href,address(''));
   }
   {
     const ui=fixture();

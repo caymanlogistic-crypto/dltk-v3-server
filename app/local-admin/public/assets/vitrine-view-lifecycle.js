@@ -3,7 +3,7 @@
   const starts = [], carry = Object.create(null);
   let active = createScope();
 
-  function createScope(url = null) {
+  function createScope(url = null, historyIndex = null) {
     const controller = new AbortController();
     const {signal} = controller;
     const timeouts = new Map(), intervals = new Set(), frames = new Map();
@@ -95,6 +95,10 @@
     const scope = {
       url, carry, signal, on, delay, clearDelay, repeat, frame, cancelFrame, observe, request, perform,
       get inactive() { return paused || signal.aborted; },
+      ownsHistory() {
+        const ownsEntry = historyIndex === null || history.state?.vitrineViewIndex === historyIndex;
+        return !paused && !signal.aborted && ownsEntry;
+      },
       cleanup: callback => cleanups.push(callback),
       beforeLeave: callback => beforeLeave.push(callback),
     };
@@ -102,6 +106,7 @@
     return {
       scope,
       get busy() { return writes > 0; },
+      bindHistory(index) { historyIndex = index; },
       async prepareLeave() {
         for (const callback of beforeLeave) {
           if (await callback() === false) return false;
@@ -138,14 +143,15 @@
       start(active.scope);
     },
     prepareLeave: () => active.prepareLeave(),
+    bindHistory: index => active.bindHistory(index),
     get busy() { return active.busy; },
-    stage(url, replace, restore) {
+    stage(url, replace, restore, historyIndex = null) {
       const previous = active;
       const keys = new Set(starts.flatMap(({globals}) => globals));
       const saved = new Map([...keys].filter(key=>Object.hasOwn(window,key)).map(key=>[key,window[key]]));
       previous.pause();
       for (const key of keys) delete window[key];
-      active = createScope(new URL(url));
+      active = createScope(new URL(url), historyIndex);
       const provisional = active;
       function rollback() {
         provisional.dispose();
