@@ -21,9 +21,20 @@
     document.querySelector('dialog[open],#vitrine-column-filter-editor,[data-quick-order-saving],[data-vitrine-export]:disabled') ||
     window.VitrineClipboardHistory?.busy?.() || lifecycle.busy;
 
+  function withSearch(href, root) {
+    const url = new URL(href);
+    const field = root.querySelector('.vitrine-catalog-search input[type="search"]');
+    if (field) {
+      const query = field.value.trim();
+      if (query) url.searchParams.set('q',query);
+      else url.searchParams.delete('q');
+    }
+    return url;
+  }
+
   function linkTarget(link) {
     if (history.state?.vitrineViewIndex === index) current.href = location.href;
-    const target = window.VitrineGridScope.viewUrl(link.href,current.href);
+    const target = window.VitrineGridScope.viewUrl(link.href,withSearch(current.href,document));
     link.href = target.href;
     return target;
   }
@@ -40,6 +51,7 @@
     const focused = document.activeElement;
     return {
       main, scroll, x:scroll?.scrollLeft, y:scroll?.scrollTop,
+      href:withSearch(location.href,main).href,
       focus:main.contains(focused) ? focused : null,
       preset: document.documentElement.dataset.colorPreset,
       meta: [...document.head.querySelectorAll(metadata)],
@@ -115,12 +127,12 @@
       return;
     }
     window.VitrineClipboardMenu?.close();
-    const previous = capturePage();
     const targetIndex = job.destinationIndex ?? (history.state?.vitrineViewIndex ?? index) + 1;
-    const moveFocus = !job.fromHistory || previous.main.contains(document.activeElement);
     const apply = async () => {
       ensureCurrent(job);
       if (guards()) throw Error('Завершите редактирование перед сменой вида.');
+      const previous = capturePage();
+      const moveFocus = !job.fromHistory || previous.focus !== null;
       let stage;
       try {
         stage = lifecycle.stage(job.target, () => replacePage(page), () => restorePage(previous));
@@ -131,7 +143,10 @@
           await untilCurrent(job,rows.ready());
         }
         ensureCurrent(job);
-        if (!job.fromHistory) history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
+        if (!job.fromHistory) {
+          if (previous.href !== location.href) history.replaceState(history.state,'',previous.href);
+          history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
+        }
       } catch (failure) {
         stage?.rollback();
         window.VitrineRows?.refreshAfterViewRollback().catch(() => {});

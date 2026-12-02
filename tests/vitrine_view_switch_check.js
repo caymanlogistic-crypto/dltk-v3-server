@@ -30,10 +30,11 @@ function fixture(initial = address('')) {
   const pathName = selector => selector.startsWith('[data-trip-view-link]');
   const documentEvents = new Map(), windowEvents = new Map(), meta = [];
   const documentLoads = [], tasks = new Map(), requests = [], bindings = new Map(), refreshes = [];
+  const searchFields = new Map(), searchSelector='.vitrine-catalog-search input[type="search"]';
   const clipboardRead = deferred(), pasted = [];
   const initialSession='fixture-session';
   let identity={userId:1,session:initialSession};
-  let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1];
+  let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1], application, transitions=0;
   let entries = [{url:initial,state:null}];
   function schedule(callback) { tasks.set(++sequence,callback);return sequence; }
   function clear(id) {tasks.delete(id);}
@@ -70,7 +71,8 @@ function fixture(initial = address('')) {
       view, replaceWith:other => {activeMain=other;scroll.scrollLeft=0;scroll.scrollTop=0;},
       contains:element => Boolean(element && view===''),
       querySelector:selector => pathName(selector) ? link(view,true)
-        : selector==='.vitrine-table-scroll' ? scroll : selector==='.vitrine-table' ? {} : null,
+        : selector==='.vitrine-table-scroll' ? scroll : selector==='.vitrine-table' ? {} :
+          selector===searchSelector ? searchFields.get(view) : null,
     };
   }
   activeMain=page(new URL(initial).searchParams.get('tripView')?.replace(/^main$/,'') ?? '');
@@ -81,10 +83,11 @@ function fixture(initial = address('')) {
     getElementById:id => id==='workspace-view-session' ? {content:initialSession} : activeMain,
     head:{querySelectorAll:() => meta,append(){}},
     querySelector:selector => pathName(selector) ? {closest:() => nav}
-      : selector==='.vitrine-table-scroll' ? {clientHeight:620} : null,
+      : selector==='.vitrine-table-scroll' ? {clientHeight:620} : activeMain.querySelector(selector),
     addEventListener:(type,fn) => listen(documentEvents,type,fn),
     startViewTransition(apply) {
-      const updated=Promise.resolve().then(apply);
+      transitions++;
+      const updated=Promise.resolve(application?.promise).then(apply);
       return {ready:updated,updateCallbackDone:updated,finished:updated,skipTransition(){}};
     },
   };
@@ -129,7 +132,8 @@ function fixture(initial = address('')) {
   window.VitrineViewLifecycle.register(scope => {
     window.VitrineGridScope={viewUrl(href,from) {
       const url=new URL(href);
-      url.searchParams.set('q',new URL(from).searchParams.get('q'));
+      const query=new URL(from).searchParams.get('q');
+      if (query) url.searchParams.set('q',query); else url.searchParams.delete('q');
       return url;
     }};
     const current=activeMain.view;
@@ -148,7 +152,10 @@ function fixture(initial = address('')) {
     location,history,calls,notices,focus,focused:() => focused,
     entries:() => entries.map(({url}) => new URL(url).searchParams.get('tripView')),
     pendingWindows,pendingFragments,requests,documentLoads,bindings,refreshes,tick,clipboardRead,pasted,
-    focusOriginal() {document.activeElement={focus:()=>focus.push('original cell')};},
+    focusOriginal(name = 'original cell') {document.activeElement={focus:()=>focus.push(name)};},
+    typeSearch(value) {searchFields.set(activeMain.view,{value});},
+    holdApplication() {return application=deferred();},
+    get transitions() {return transitions;},
     paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
     peerRows(rows) {serverRows=rows;window.WorkspaceLive.cursor++;},
     get busy() {return window.VitrineViewLifecycle.busy;},
@@ -298,6 +305,37 @@ async function rollbackRefreshAfterCancelledRequest() {
     assert.equal(ui.busy,false);
     ui.click(expense);
     await waitFor(() => ui.location.href===address(expense));
+  }
+  {
+    const ui=fixture();
+    const gate=ui.holdApplication();
+    const failed=deferred();
+    ui.pendingWindows.set(expense,failed);
+    const scroll=ui.original.querySelector('.vitrine-table-scroll');
+    scroll.scrollLeft=213;
+    scroll.scrollTop=1855;
+    ui.focusOriginal('before animation');
+    ui.click(expense);
+    await waitFor(() => ui.transitions===1);
+    scroll.scrollLeft=291;
+    scroll.scrollTop=2111;
+    ui.focusOriginal('latest selected cell');
+    gate.resolve();
+    await waitFor(() => ui.active()===expense);
+    failed.reject(Error('Late view failed'));
+    await waitFor(() => ui.notices.includes('Late view failed'));
+    assert.deepEqual([scroll.scrollLeft,scroll.scrollTop],[291,2111]);
+    assert.deepEqual(ui.focus,['latest selected cell']);
+  }
+  {
+    const ui=fixture();
+    ui.typeSearch('PENDING');
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense,'PENDING'));
+    ui.history.go(-1);
+    await waitFor(() => ui.active()==='');
+    assert.equal(ui.location.href,address('','PENDING'));
+    assert.equal(new URL(ui.requests.at(-1)).searchParams.get('q'),'PENDING');
   }
   {
     const ui=fixture();
