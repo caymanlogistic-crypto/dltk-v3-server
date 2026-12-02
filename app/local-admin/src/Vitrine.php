@@ -159,7 +159,7 @@ function vitrine_require_compact_integer_range(string $value,string $kind): void
 }
 
 function vitrine_require_slot_date_limit(string $normalized): void {
-    if (!vitrine_slot_date_in_window($normalized)) {
+    if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS && !vitrine_slot_date_in_window($normalized)) {
         throw new ApiError('slot_date_out_of_range','Укажите дату слота от сегодняшней до 30 календарных дней вперёд включительно.');
     }
 }
@@ -169,7 +169,7 @@ function vitrine_require_trip_date_limit(string $value): void {
     if ($normalized === null) {
         throw new ApiError('invalid_date','Введите действительную дату в формате ДДММГГ.');
     }
-    if (!vitrine_date_in_window($normalized,10,60)) {
+    if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS && !vitrine_date_in_window($normalized,10,60)) {
         throw new ApiError('trip_date_out_of_range','Дата рейса может быть не раньше чем 10 дней назад и не позже чем через 60 дней от сегодня.');
     }
 }

@@ -132,6 +132,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta name="workspace-user" content="<?= (int)$currentUser['id'] ?>">
   <meta name="workspace-table" content="<?= $escape($currentTable['slug']) ?>">
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
+  <meta name="workspace-date-restrictions" content="<?= WORKSPACE_ENFORCE_DATE_RESTRICTIONS ? 'on' : 'off' ?>">
   <title><?= $escape($currentTable['title']) ?> — ЛК ДЛТК</title>
   <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=terminal-price-actions'),ENT_QUOTES,'UTF-8') ?>">
   <?php if ($loginArrival): ?>
@@ -151,7 +152,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-select.js?v=trip-assignment'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=quick-catalog-2'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=terminal-price-actions')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=date-policy')) ?>"></script>
   <?php if ($isAvtovyvoz): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>

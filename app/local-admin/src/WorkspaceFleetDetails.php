@@ -192,8 +192,10 @@ function workspace_fleet_document_date(string $value,bool $fullYear=false): ?str
         $year=strlen($parts[3])===2 ? '20'.$parts[3] : $parts[3];
         $value=$year.'-'.$parts[2].'-'.$parts[1];
     }
+    // The full-year document fields are stored in MySQL DATE columns.
+    $minimumYear=WORKSPACE_ENFORCE_DATE_RESTRICTIONS ? 1900 : 1000;
     if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D',$value,$parts)
-        || !checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1]) || (int)$parts[1]<1900) {
+        || !checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1]) || (int)$parts[1]<$minimumYear) {
         throw new ApiError('invalid_document_date','Проверьте дату. Формат ДД.ММ.ГГГГ.');
     }
     return $value;
@@ -235,7 +237,8 @@ function workspace_fleet_validate_documents(array $previous,array $values): arra
         $limit=$limits[$field]??null;
         if ($limit===null) {
             $next[$field]=workspace_fleet_document_date($value,$field==='birth_date');
-            if (in_array($field,['passport_issued','birth_date'],true) && $next[$field]!==null && $next[$field]>date('Y-m-d')) {
+            if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS && in_array($field,['passport_issued','birth_date'],true)
+                && $next[$field]!==null && $next[$field]>date('Y-m-d')) {
                 throw new ApiError('invalid_document_date','Дата не может быть позже сегодняшнего дня.');
             }
         } else {
@@ -252,7 +255,8 @@ function workspace_fleet_validate_documents(array $previous,array $values): arra
             $next[$field]=$value;
         }
     }
-    if ($next['license_issued']!==null && $next['license_expires']!==null && $next['license_expires']<$next['license_issued']) {
+    if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS && $next['license_issued']!==null && $next['license_expires']!==null
+        && $next['license_expires']<$next['license_issued']) {
         throw new ApiError('invalid_document_date','Дата окончания ВУ должна быть после даты выдачи.');
     }
     return $next;

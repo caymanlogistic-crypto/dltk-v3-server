@@ -282,6 +282,7 @@ function workspace_trip_services_date_changes(mixed $input,array $values,array $
         if ($date===null) throw new ApiError('invalid_storage_dates','Введите действительную дату в формате ДДММГГ.');
         if ($date!==workspace_string($values[$field]??'')) $changes[$field]=$date;
     }
+    if (!WORKSPACE_ENFORCE_DATE_RESTRICTIONS) return $changes;
     $proposed=array_replace($values,$changes);
     foreach ([
         ['BA','BB','Дата закрытия должна быть не позже даты выпуска.'],

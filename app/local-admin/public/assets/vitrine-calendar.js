@@ -3,6 +3,7 @@
 // Calendar markup and controls follow UIDatePicker in the Vitrine design demo.
 (() => {
   const examples = JSON.parse(document.getElementById('vitrine-preview-calendars')?.content || '{}');
+  const restrictDates = document.querySelector('meta[name="workspace-date-restrictions"]')?.content !== 'off';
   const moscowDate = new Intl.DateTimeFormat('sv-SE', {
     timeZone:'Europe/Moscow', year:'numeric', month:'2-digit', day:'2-digit',
   });
@@ -216,7 +217,7 @@
       dismiss?.close();
       window.dispatchEvent(new Event('vitrine-date-opening'));
       bounds = config;
-      if (config.kind==='license-issued' || config.kind==='license-date') {
+      if (restrictDates && (config.kind==='license-issued' || config.kind==='license-date')) {
         const expires=config.kind==='license-date';
         const peer=panel.querySelector('[data-calendar-kind="'+(expires ? 'license-issued' : 'license-date')+'"]');
         const boundary=peer && read(peer);
@@ -281,8 +282,8 @@
     if (!field) return;
     for (const input of panel.querySelectorAll('[data-calendar-kind]')) {
       const kind=input.dataset.calendarKind;
-      const max=['birth-date','passport-issued'].includes(kind) ? today : '9999-12-31';
-      attach(panel,input,{kind,min:'1900-01-01',max});
+      const max=restrictDates && ['birth-date','passport-issued'].includes(kind) ? today : '9999-12-31';
+      attach(panel,input,{kind,min:restrictDates ? '1900-01-01' : '1000-01-01',max});
     }
     const shiftToday = days => {
       const day = parse(today);
@@ -290,9 +291,10 @@
       return iso(day);
     };
     let config = examples[row];
-    if (!config && cell.dataset.kind==='slot') config={kind:'slot',min:today,max:shiftToday(30)};
+    if (!config && cell.dataset.kind==='slot') config={kind:'slot',
+      min:restrictDates ? today : '2000-01-01',max:restrictDates ? shiftToday(30) : '2099-12-31'};
     if (!config && cell.dataset.compactInput==='date') {
-      config = !document.body.dataset.vitrineCatalog && cell.dataset.column==='F'
+      config = restrictDates && !document.body.dataset.vitrineCatalog && cell.dataset.column==='F'
         ? {kind:'date',min:shiftToday(-10),max:shiftToday(60)}
         : {kind:'date',min:'2000-01-01',max:'2099-12-31',required:document.body.dataset.vitrineCatalogKind==='margin-rules'};
     }
