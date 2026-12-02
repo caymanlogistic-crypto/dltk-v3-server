@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 $layoutUserId=(int)workspace_current_user()['id'];
 $canViewEmployees=workspace_employee_view_scope()!==null;
-$showUndo=($_GET['section']??null)==='catalogs';
+$showUndo=$workspaceSection==='catalogs';
 $scriptSource = $showUndo ? 'data-src' : 'defer src';
 $asset = static fn(string $name): string => $escape(app_url_path('/assets/'.$name));
 $personalPreset=workspace_edits_layout_defaults($layoutUserId) ? null : workspace_read_color_preset($layoutUserId);
@@ -16,11 +16,11 @@ $colorPreset=$personalPreset['value']??workspace_read_default_color_preset()['va
 <?php if ($showUndo): ?>
 <meta name="workspace-user" content="<?= $layoutUserId ?>">
 <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($layoutUserId)) ?>">
-<script defer src="<?= $asset('vitrine-tab-gate.js?v=retire-startup') ?>"></script>
+<script defer src="<?= $asset('vitrine-tab-gate.js?v=session-recheck') ?>"></script>
 <template id="vitrine-startup-scripts">
 <?php endif; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=deduplicate-notices', 'vitrine-select.js',
-    'workspace-catalogs.js', 'workspace.js?v=catalog-workspace', 'workspace-live.js?v=tab-ownership',
+    'workspace-catalogs.js', 'workspace.js?v=catalog-tab-recovery', 'workspace-live.js?v=read-only-polling',
     'vitrine-clipboard-menu.js'] as $name): ?>
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
@@ -29,7 +29,7 @@ $colorPreset=$personalPreset['value']??workspace_read_default_color_preset()['va
 </template>
 <?php endif; ?>
 </head>
-<body class="vitrine workspace">
+<body class="vitrine workspace" data-workspace-section="<?= $escape($workspaceSection) ?>">
 <?php if ($showUndo): ?>
 <?php require __DIR__.'/vitrine-tab-message.php'; ?>
 <div data-vitrine-tab-workspace hidden inert>

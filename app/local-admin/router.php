@@ -5,6 +5,8 @@ try {
     $diagnosticsStart = (runtime_config()['DIAGNOSTICS_ENABLED'] ?? '') === '1' ? hrtime(true) : null;
     secure_request();
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
+    $workspaceSection = $_GET['section'] ?? 'history';
+    if (!in_array($workspaceSection, ['history','reports','catalogs','users'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
     $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
@@ -39,7 +41,7 @@ try {
     $tabIssue = $_GET['tabIssue'] ?? null;
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
         && (in_array($path, ['/vitrine', '/vitrine/'], true)
-            || ($path === '/workspace' && ($_GET['section'] ?? null) === 'catalogs'))) {
+            || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
         $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
         if ($tabMessageEmbedded) {
             require_once __DIR__.'/src/Vitrine.php';
@@ -52,7 +54,7 @@ try {
         require __DIR__.'/views/vitrine.php';
         return;
     }
-    if ($path === '/workspace' && ($_GET['section'] ?? null) === 'users') {
+    if ($path === '/workspace' && $workspaceSection === 'users') {
         workspace_employee_require_view_scope();
         $url = '/vitrine?catalog=employees';
         header('Location: '.(function_exists('app_url_path') ? app_url_path($url) : $url),true,302);

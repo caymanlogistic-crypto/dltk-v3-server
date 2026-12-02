@@ -13,6 +13,7 @@
   }) : Promise.resolve();
   const table=document.querySelector('.vitrine-table'),body=document.getElementById('vitrine-rows'),scroll=document.querySelector('.vitrine-table-scroll');
   if(!table||!body||!scroll)return;
+  const usable=()=>!scope?.inactive && (!window.VitrineTabGate || window.VitrineTabGate.active());
   const pageParams=new URLSearchParams(scope?.url?.search ?? location.search);
   const tripGrid=document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const archive=pageParams.get('archive')==='1';
@@ -56,7 +57,7 @@
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
-      if (window.VitrineTabGate && !window.VitrineTabGate.active()) return;
+      if (!usable()) return;
       const today=dateLayout.refreshToday(body);
       if (manifestToday && today!==manifestToday) refreshManifest({keepViewport:true}).catch(report);
     };
@@ -135,7 +136,7 @@
   setCounts();
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
   function report(error){
-    if (scope?.inactive || error.name==='AbortError') return;
+    if (!usable() || error.name==='AbortError') return;
     if (preparingView) {
       viewError=error;
       failed(error);
@@ -307,6 +308,7 @@
     return selectedIds.map(id=>values.get(id));
   }
   async function page(number){
+    if(!usable())return;
     if(loaded.has(number)){loaded.delete(number);loaded.set(number,true);return;}
     if(pending.has(number))return pending.get(number);
     const wanted=ids.slice(number*pageSize,(number+1)*pageSize);
@@ -319,6 +321,7 @@
       const version=manifestVersion;
       const statusVersion=statusCatalogVersion;
       const result=await fetchRows(requested,appliedSearch);
+      if(!usable())return;
       if(version!==manifestVersion){queue();return;}
       if(statusVersion!==statusCatalogVersion)return page(number);
       const received=new Set(result.rowIds);
@@ -562,14 +565,14 @@
     if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored');
   });
   async function render(){
-    if(scope?.inactive || window.VitrineGrid?.editing())return;
+    if(!usable()||window.VitrineGrid?.editing())return;
     const plan=viewportPlan;
     const reloadGeneration=loadedReloadGeneration;
     if(!windowLength()){
       if (removedRows.size) {
         const ticket=generation;
         await animateRemovedRows();
-        if (scope?.inactive || generation!==ticket || window.VitrineGrid?.editing()) return;
+        if (!usable() || generation!==ticket || window.VitrineGrid?.editing()) return;
       }
       clearRemovedRows();
       viewportPlan=null;body.replaceChildren(top,bottom);stamp(top,0);stamp(bottom,0);first=last=0;windowStartPage=0;windowEndPage=-1;prune();table.removeAttribute('aria-busy');
@@ -600,10 +603,10 @@
     const statusVersion=statusCatalogVersion;
     try{
       const needed=[];for(let p=windowStartPage;p<=windowEndPage;p++)needed.push(page(p));
-      await Promise.all(needed);if(scope?.inactive || ticket!==generation||window.VitrineGrid?.editing())return;
+      await Promise.all(needed);if(!usable()||ticket!==generation||window.VitrineGrid?.editing())return;
       if (removedRows.size) {
         await animateRemovedRows();
-        if (scope?.inactive || ticket!==generation || window.VitrineGrid?.editing()) return;
+        if (!usable() || ticket!==generation || window.VitrineGrid?.editing()) return;
         clearRemovedRows();
       }
       if(statusVersion!==statusCatalogVersion)return render();

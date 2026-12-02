@@ -12,10 +12,12 @@
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const channelName = 'dltk-vitrine-session:' + base;
   const framed = window.parent !== window;
+  message.hidden = true;
   let phase = 'waiting';
   let release = null;
   let reloadOnReturn = false;
   let sessionCheck = null;
+  let sessionGeneration = 0;
   let retirementUrl = null;
 
   function closeDiscardedDialogs() {
@@ -57,12 +59,15 @@
   }
 
   function checkSession() {
-    sessionCheck ??= fetch(base + '/api/vitrine/tab-session', {
-      credentials: 'same-origin', cache: 'no-store', headers: {'X-CSRF-Token': csrf}
-    }).then(response => response.status === 204 ? 'current'
-      : [401, 403].includes(response.status) ? 'changed' : 'unavailable',
-    () => 'unavailable').finally(() => { sessionCheck = null; });
-    return sessionCheck;
+    if (!sessionCheck) {
+      const generation = sessionGeneration;
+      sessionCheck = fetch(base + '/api/vitrine/tab-session', {
+        credentials: 'same-origin', cache: 'no-store', headers: {'X-CSRF-Token': csrf}
+      }).then(response => response.status === 204 ? 'current'
+        : [401, 403].includes(response.status) ? 'changed' : 'unavailable',
+      () => 'unavailable').then(status => ({status, generation})).finally(() => { sessionCheck = null; });
+    }
+    return sessionCheck.then(({status, generation}) => generation !== sessionGeneration && active() ? checkSession() : status);
   }
 
   function retireDocument(issue, heading, detail) {
@@ -141,7 +146,7 @@
     usesParentLive: () => framed && ownerValid(),
     announceSessionChange
   });
-  retry.addEventListener('click', () => location.reload());
+  retry.addEventListener('click', event => { event.preventDefault(); location.reload(); });
   for (const type of ['keydown', 'copy', 'cut', 'paste']) {
     window.addEventListener(type, event => {
       if (phase !== 'ready') event.stopImmediatePropagation();
@@ -173,7 +178,10 @@
   window.addEventListener('focus', recheckSession);
   try {
     const channel = new BroadcastChannel(channelName);
-    channel.addEventListener('message', recheckSession);
+    channel.addEventListener('message', () => {
+      sessionGeneration++;
+      void recheckSession();
+    });
     window.addEventListener('pagehide', () => channel.close(), {once: true});
   } catch { /* The next focus still verifies the active session. */ }
   try {

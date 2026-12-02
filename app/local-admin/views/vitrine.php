@@ -164,7 +164,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=retire-startup')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=session-recheck')) ?>"></script>
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=2')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
@@ -209,14 +209,14 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-tail')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar&view-mount=2&tab-ownership=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=trip-window-history-calendar&view-mount=2&tab-recovery=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=drop-in-day-slot&view-mount=1')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=tab-ownership'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=read-only-polling'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=keyboard-cell-clears-rows&view-mount=1')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=remember-trip-selection&view-mount=1')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard-tab-ownership')) ?>"></script>

@@ -96,7 +96,7 @@ function page(locks, settings = {}) {
       assert.equal(url, '/dltk-v3/api/vitrine/tab-session');
       assert.equal(options.headers['X-CSRF-Token'], settings.csrf ?? 'csrf');
       state.requests++;
-      return settings.pendingSession || Promise.resolve({status:state.status});
+      return state.pendingSession || settings.pendingSession || Promise.resolve({status:state.status});
     },
     BroadcastChannel:class {
       addEventListener(name, callback) { sessionListener = callback; }
@@ -109,12 +109,13 @@ function page(locks, settings = {}) {
 }
 
 function live(settings = {}) {
-  const state = {active:true, tickets:0, sockets:0};
+  const state = {active:true, tickets:0, sockets:0, polls:0};
   const parent = {};
-  const window = events({parent, DltkPaths:{path: path => path}, VitrineTabGate:{
+  const window = events({parent, DltkPaths:{path: path => path}, VitrineTabGate:settings.section ? undefined : {
     active: () => state.active, usesParentLive: () => Boolean(settings.embedded)
   }});
-  const document = events({querySelector: () => ({content:'csrf'}),
+  const document = events({hidden:settings.hidden, body:{dataset:{workspaceSection:settings.section}},
+    querySelector: name => ({content:name.includes('event-cursor') ? '123' : 'csrf'}),
     querySelectorAll: () => [], documentElement:{dataset:{}}});
   parent.WorkspaceLive = {cursor:123, subscribe(fn) {
     state.relay = fn;
@@ -126,13 +127,97 @@ function live(settings = {}) {
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     WebSocket: class { static OPEN = 1; static CONNECTING = 0; constructor() { state.sockets++; } },
     fetch: async path => {
+      if (settings.section) {
+        assert.equal(path, '/api/workspace/events?after=123');
+        state.polls++;
+        return {ok:true, json:async () => ({events:[], cursor:123})};
+      }
       assert.equal(path, '/api/workspace/ws-ticket');
       state.tickets++;
       return {ok:true, json: () => settings.pendingTicket};
     }
   };
   vm.runInNewContext(assets('workspace-live.js'), context);
-  return {state, window};
+  return {state, window, document};
+}
+
+async function checkPendingWorkspace(retire) {
+  const state = {active:true, requests:[], notices:0};
+  const window = events({
+    VitrineTabGate:{active: () => state.active},
+    DltkPaths:{path: path => path},
+    PlanexNotifications:{show: () => { state.notices++; }}
+  });
+  const node = () => ({append() {}, replaceChildren() {}});
+  const document = {
+    body:{dataset:{workspaceSection:'catalogs'}},
+    getElementById:node,
+    createElement:node,
+    querySelector: name => name.includes('csrf-token') ? {content:'csrf'} : null,
+    querySelectorAll:() => []
+  };
+  let answerBootstrap;
+  const first = new Promise(resolve => { answerBootstrap = resolve; });
+  const payload = {tables:[], catalogs:[], user:{name:'QA', roles:[]}};
+  const context = vm.createContext({window, document, URL, URLSearchParams, DOMException,
+    location:{search:'?section=history&section=catalogs'},
+    fetch: async path => {
+      state.requests.push(path);
+      return {ok:true, json: state.requests.length===1 ? () => first : async () => payload};
+    }
+  });
+  vm.runInContext(assets('workspace-catalogs.js'), context);
+  vm.runInContext(assets('workspace.js'), context);
+  await flush();
+  assert.deepEqual(state.requests, ['/api/workspace/bootstrap']);
+  state.active = !retire;
+  answerBootstrap(payload);
+  await flush();
+  assert.deepEqual(state.requests, retire ? ['/api/workspace/bootstrap']
+    : ['/api/workspace/bootstrap','/api/workspace/bootstrap']);
+  assert.equal(state.notices, 0);
+}
+
+async function checkPendingGrid(retire, pause = false) {
+  const rowsSource = assets('vitrine-rows.js');
+  const renderStart = rowsSource.indexOf('  async function render(){');
+  const renderEnd = rowsSource.indexOf('  function queue(){', renderStart);
+  assert.ok(renderStart>=0 && renderEnd>renderStart);
+  const [usable] = rowsSource.match(/^  const usable=.*;$/m);
+  const renderSource = rowsSource.slice(renderStart, renderEnd);
+  const state = {active:true, paused:false, pages:[], mounted:0, errors:[]};
+  let answerFirstPage;
+  const firstPage = new Promise(resolve => { answerFirstPage = resolve; });
+  const ids = Array.from({length:24}, (_, index) => index+1);
+  const cache = new Map(ids.map(id => [id, {dataset:{rowNumber:id}, setAttribute() {}}]));
+  const body = {querySelectorAll: () => [], insertBefore() { state.mounted++; }};
+  const context = {
+    scope:{get inactive(){return state.paused;}},
+    window:{dispatchEvent() {}, VitrineTabGate:{active:() => state.active}},
+    CustomEvent:class {},
+    table:{dataset:{}, setAttribute() {}, removeAttribute() {}},
+    viewportPlan:null, loadedReloadGeneration:0, mountedReloadGeneration:0,
+    windowLength:() => ids.length, windowCovers:() => false, prepared:undefined,
+    availableHeight:() => 60, scroll:{scrollTop:0}, height:10,
+    first:-1, last:-1, refillMargin:0, bufferBefore:0, bufferAfter:0, compactWindow:false,
+    dateLayout:null, generation:0, pageSize:6, windowStartPage:0, windowEndPage:0,
+    statusCatalogVersion:0, ids, cache, body, removedRows:new Set(),
+    top:{parentElement:body}, bottom:{parentElement:body},
+    page:async number => { state.pages.push(number); if (number===0) await firstPage; },
+    loaded:new Set(), performance:{now: () => 1}, mounts:0, lastScrollTop:0,
+    stamp() {}, stampEnd() {}, flashRestoredCells() {}, paintInsertedTrips() {},
+    animateDayRefills() {}, animateTripDateMoves() {}, prune() {},
+    report:error => state.errors.push(error)
+  };
+  const render = vm.runInNewContext(usable + '\n' + renderSource + '\nrender();', context);
+  assert.deepEqual(state.pages, [0]);
+  state.active = !retire;
+  state.paused = pause;
+  answerFirstPage();
+  await render;
+  assert.deepEqual(state.errors, []);
+  assert.deepEqual(state.pages, retire || pause ? [0] : [0,1]);
+  assert.equal(state.mounted, retire || pause ? 0 : 6);
 }
 
 async function check() {
@@ -165,7 +250,7 @@ async function check() {
   assert.equal(stopped, 1);
   assert.equal(embedded.window.VitrineTabGate.active(), false);
   assert.equal(duplicate.state.loaded.length, 0);
-  duplicate.retry.emit('click');
+  duplicate.retry.emit('click', {preventDefault() {}});
   assert.equal(duplicate.state.reloads, 1);
   primary.window.emit('pageshow', {persisted:true});
   assert.equal(primary.state.reloads, 1);
@@ -198,7 +283,7 @@ async function check() {
     assert.match(second.heading.textContent, /другой вкладке/);
     first.window.emit('pagehide');
     await flush();
-    second.retry.emit('click');
+    second.retry.emit('click', {preventDefault() {}});
     const retried = page(shared, {legacy:!legacy});
     await flush();
     assert.equal(second.state.reloads, 1);
@@ -237,6 +322,21 @@ async function check() {
   failedStart.window.emit('pagehide');
   await flush();
   assert.equal(locks.held.has('dltk-vitrine:' + key), false);
+
+  const coalesced = page(lockManager(), {initialLive:true});
+  await flush();
+  let answerOldProbe;
+  coalesced.state.pendingSession = new Promise(resolve => { answerOldProbe = resolve; });
+  coalesced.window.emit('focus');
+  coalesced.receiveSessionChange();
+  assert.equal(coalesced.state.requests, 2);
+  coalesced.state.pendingSession = null;
+  coalesced.state.status = 403;
+  answerOldProbe({status:204});
+  await flush();
+  assert.equal(coalesced.state.requests, 3);
+  assert.match(coalesced.state.replacement, /tabIssue=session-changed$/);
+  assert.equal(coalesced.state.stopped, 1);
 
   for (const disabled of [page(undefined), page(locks,{insecure:true}),
     page({request:() => Promise.reject(new Error('denied'))}), page(locks,{key:''})]) {
@@ -283,6 +383,22 @@ async function check() {
   assert.deepEqual([borrowerLive.state.tickets, borrowerLive.state.sockets], [0,0]);
   borrowerLive.window.emit('pagehide');
   assert.equal(borrowerLive.state.relay, null);
+
+  for (const section of ['history','reports']) {
+    const readOnly = live({section, hidden:true});
+    await flush();
+    assert.deepEqual([readOnly.state.polls, readOnly.state.tickets, readOnly.state.sockets], [0,0,0]);
+    readOnly.document.hidden = false;
+    readOnly.document.emit('visibilitychange');
+    await flush();
+    assert.deepEqual([readOnly.state.polls, readOnly.state.tickets, readOnly.state.sockets], [1,0,0]);
+  }
+
+  for (const retiring of [false,true]) {
+    await checkPendingGrid(retiring);
+    await checkPendingWorkspace(retiring);
+  }
+  await checkPendingGrid(false,true);
 
   console.log('Vitrine tab gate checks passed.');
 }

@@ -3,6 +3,7 @@
  'use strict';
  const root=document.getElementById('ws-content');if(!root)return;
  const csrf=document.querySelector('meta[name="csrf-token"]').content;
+ const usable=()=>!window.VitrineTabGate || window.VitrineTabGate.active();
  document.querySelector('form[action$="/logout"]')?.addEventListener('submit',async event=>{
    event.preventDefault();
    try {
@@ -20,10 +21,17 @@
      location.href=window.DltkPaths.path(result.redirect||'/login');
    } catch(e) { error(e); }
  });
- const params=new URLSearchParams(location.search),section=params.get('section')||'history';let boot,liveRefresh=null,liveTimer=0;
+ const params=new URLSearchParams(location.search),section=document.body.dataset.workspaceSection;let boot,liveRefresh=null,liveTimer=0;
  function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text??'');return n;}
- function error(e){window.PlanexNotifications.show({tone:'danger',message:e.message||'Не удалось выполнить действие.'});}
- async function api(path,body){const r=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});const d=await r.json();if(!r.ok||d.error)throw Error(d.error?.message||'Ошибка запроса.');return d;}
+ function error(e){if(usable())window.PlanexNotifications.show({tone:'danger',message:e.message||'Не удалось выполнить действие.'});}
+ async function api(path,body) {
+   if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
+   const response=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
+   const data=await response.json();
+   if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
+   if (!response.ok||data.error) throw Error(data.error?.message||'Ошибка запроса.');
+   return data;
+ }
  function button(text,fn,primary=false){const b=el('button','btn'+(primary?' btn-primary':''),text);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(error);return b;}
  function input(label,type='text',value=''){const wrap=el('label','ws-field',label),field=el('input','ws-input');field.type=type;field.value=value;wrap.append(field);return{wrap,field};}
  function select(label,options,value=''){const wrap=el('label','ws-field',label),selected=options.find(o=>String(o.value)===String(value)),s=window.VitrineSelect.create(options.map(o=>({value:o.label,label:o.label})),selected?.label||'');wrap.append(s.element);return{wrap,field:{get value(){return String(options.find(o=>o.label===s.field.value)?.value??'');}}};}
@@ -41,7 +49,23 @@
  const renderCatalogs = window.WorkspaceCatalogs.create({root,api,el,button,input,check,table,modal});
  async function catalogs() { liveRefresh = catalogs; await renderCatalogs(); }
  async function reports(){liveRefresh=reports;const d=await api('reports'),cards=el('div','ws-cards');for(const [title,count] of [['Таблиц',d.totals.tables],['Строк',d.totals.rows],['Изменений',d.totals.changes]]){const c=el('div','ws-card',title);c.append(el('strong','',count));cards.append(c);}root.replaceChildren(cards,el('h2','','Наборы данных'),table(['Таблица','Строк',''],d.tables.map(t=>{const a=el('a','','Открыть');a.href=window.DltkPaths.path('/vitrine?table='+encodeURIComponent(t.slug));return[t.title,t.rowCount,a];})),el('h2','','Изменения по сотрудникам'),table(['Сотрудник','Изменений'],d.byUser.map(u=>[u.name,u.count])),el('h2','','Изменения по таблицам'),table(['Таблица','Изменений'],d.byTable.map(t=>[t.title,t.count])));}
- async function start(){boot=await api('bootstrap');const nav=document.getElementById('ws-tables');boot.tables.forEach(t=>{const a=el('a','',t.title);a.href=window.DltkPaths.path('/vitrine?table='+encodeURIComponent(t.slug));nav.append(a);});document.getElementById('ws-user').textContent=boot.user.name+' · '+boot.user.roles.map(roleName).join(', ');const titles={history:'Журнал изменений',catalogs:'Справочники',reports:'Сводные'};document.getElementById('ws-title').textContent=titles[section]||titles.history;document.querySelectorAll('.ws-sections a').forEach(a=>{if(new URL(a.href).searchParams.get('section')===section)a.setAttribute('aria-current','page');});await({history,catalogs,reports}[section]||history)();}
+ async function start() {
+   boot=await api('bootstrap');
+   if (!usable()) return;
+   const nav=document.getElementById('ws-tables');
+   for (const t of boot.tables) {
+     const a=el('a','',t.title);
+     a.href=window.DltkPaths.path('/vitrine?table='+encodeURIComponent(t.slug));
+     nav.append(a);
+   }
+   document.getElementById('ws-user').textContent=boot.user.name+' · '+boot.user.roles.map(roleName).join(', ');
+   const titles={history:'Журнал изменений',catalogs:'Справочники',reports:'Сводные'};
+   document.getElementById('ws-title').textContent=titles[section]||titles.history;
+   for (const a of document.querySelectorAll('.ws-sections a')) {
+     if (new URL(a.href).searchParams.get('section')===section) a.setAttribute('aria-current','page');
+   }
+   await({history,catalogs,reports}[section]||history)();
+ }
  window.addEventListener('workspace:event',event=>{if(['preferences.changed','grid.layout.changed','grid.color_default.changed','undo.available'].includes(event.detail?.event))return;clearTimeout(liveTimer);liveTimer=setTimeout(()=>{if(!document.querySelector('dialog[open]'))Promise.resolve(liveRefresh?.()).catch(error);},200);});
  start().catch(error);
 })();

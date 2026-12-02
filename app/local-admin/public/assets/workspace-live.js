@@ -5,6 +5,7 @@
   const gate = window.VitrineTabGate;
   const allowed = () => !gate || gate.active();
   if (!allowed()) return;
+  const pollOnly = ['history','reports'].includes(document.body?.dataset.workspaceSection);
   const initialCursor = document.querySelector('meta[name="workspace-event-cursor"]')?.content;
   let socket = null, stopped = false, cursor = initialCursor != null && /^\d+$/.test(initialCursor) ? Number(initialCursor) : null, retry = 0, timer = null, fallbackTimer = null, polling = false;
   const listeners = new Set();
@@ -41,7 +42,8 @@
     measure?.visible('live_apply', started, item.performanceId);
   }
   async function fallback() {
-    if (!allowed() || polling || stopped || cursor === null || socket?.readyState === WebSocket.OPEN) return;
+    if (!allowed() || polling || stopped || (pollOnly && document.hidden)
+      || cursor === null || socket?.readyState === WebSocket.OPEN) return;
     polling = true;
     try {
       const response = await fetch(window.DltkPaths.path('/api/workspace/events?after=' + cursor), {credentials:'same-origin',cache:'no-store',headers:{'X-CSRF-Token':csrf}});
@@ -61,7 +63,7 @@
     if (!fallbackTimer) fallbackTimer = setInterval(fallback, 2500);
   }
   async function connect() {
-    if (stopped || !allowed() || connecting || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
+    if (pollOnly || stopped || !allowed() || connecting || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
     connecting = true;
     try {
       const response = await fetch(window.DltkPaths.path('/api/workspace/ws-ticket'), {method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},credentials:'same-origin',body:'{}'});
@@ -87,12 +89,22 @@
     } catch (_) {if(allowed()){status('connecting');schedule();}}
     finally { connecting = false; }
   }
-  function stop() {if(stopped)return;stopped=true;clearTimeout(timer);clearInterval(fallbackTimer);if(socket){if(authenticated&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'editing',cell:null}));socket.onclose=null;socket.close();socket=null;}authenticated=false;window.dispatchEvent(new CustomEvent('workspace:presence',{detail:{editors:[]}}));}
+  function stop() {if(stopped)return;stopped=true;clearTimeout(timer);clearInterval(fallbackTimer);fallbackTimer=null;if(socket){if(authenticated&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'editing',cell:null}));socket.onclose=null;socket.close();socket=null;}authenticated=false;window.dispatchEvent(new CustomEvent('workspace:presence',{detail:{editors:[]}}));}
   window.WorkspaceLive = {subscribe,setEditing(cell){editing=cell;sendEditing();},stop,get cursor(){return cursor;}};
-  setInterval(()=>{if(editing)sendEditing();},5000);
+  if (!pollOnly) setInterval(()=>{if(editing)sendEditing();},5000);
+  function startLive() {
+    if (pollOnly) {
+      status('polling');
+      fallbackTimer = setInterval(fallback, 2500);
+      fallback();
+    } else {
+      status('connecting');
+      connect();
+    }
+  }
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!stopped){fallback();connect();sendEditing();}});
-  window.addEventListener('online',()=>{if(!stopped)connect();});
+  window.addEventListener('online',()=>{if(!stopped)(pollOnly ? fallback : connect)();});
   window.addEventListener('pagehide',stop);
-  window.addEventListener('pageshow',event=>{if(event.persisted&&!gate){stopped=false;status('connecting');connect();}});
-  status('connecting');connect();
+  window.addEventListener('pageshow',event=>{if(event.persisted&&!gate){stopped=false;startLive();}});
+  startLive();
 })();
