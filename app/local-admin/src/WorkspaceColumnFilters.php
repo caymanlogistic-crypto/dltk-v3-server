@@ -111,8 +111,56 @@ function workspace_column_filter_matches(array $grid,array $values,array $filter
     return true;
 }
 
+function workspace_direct_trip_filter_values(array $table,array $ids,array $columns): Generator {
+    $fields=['r.row_num'];
+    $joins=['FROM records r'];
+    $needsMetadata=[];
+    $indexes=[];
+    // These are direct catalog labels. Calculated, dependent and protected fields use vitrine_data().
+    foreach (array_keys($columns) as $field) {
+        $edit='v_'.$field;
+        $ref='rr_'.$field;
+        $entry='e_'.$field;
+        $needs="($entry.id IS NULL AND ($edit.record_id IS NULL OR $edit.active=0))";
+        $needsMetadata[]=$needs;
+        $fields[]="COALESCE($entry.name,IF($edit.active=1,$edit.value,NULL)) AS live_$field";
+        $fields[]="IF($needs,JSON_EXTRACT(IF($edit.record_id IS NULL,r.values_json,r.baseline_json),'$.$field'),NULL) AS saved_$field";
+        $joins[]="LEFT JOIN cell_versions $edit ON $edit.record_id=r.id AND $edit.field_key='$field'";
+        $joins[]="LEFT JOIN record_references $ref ON $ref.record_id=r.id AND $ref.field_key='$field'";
+        $joins[]="LEFT JOIN catalog_entries $entry ON $entry.id=$ref.entry_id";
+        $indexes[$field]=column_number($field);
+    }
+    $metadataIndexes=array_fill_keys($indexes,true);
+    $fieldSql=implode(',', $fields);
+    $fromSql=implode("\n", $joins);
+    $metadataSql=implode(' OR ', $needsMetadata);
+    foreach (array_chunk($ids,192) as $batch) {
+        $slots=implode(',',array_fill(0,count($batch),'?'));
+        $rows=vitrine_import_display_read($fieldSql,$fromSql,
+            "WHERE r.table_id=? AND r.archived=0 AND r.row_num>1 AND r.row_num IN ($slots) ORDER BY r.row_num",
+            [$table['id'],...$batch],true,$metadataSql);
+        while ($row=$rows->fetch()) {
+            $import=isset($row['import_display']) ? json_decode($row['import_display'],true,512,JSON_THROW_ON_ERROR) : null;
+            $raw=$import===null ? vitrine_filter_cell_metadata($row['metadata_zlib'],$metadataIndexes) : [];
+            $values=[];
+            foreach ($indexes as $field=>$index) {
+                $display=$import===null ? display_cell($raw[$index]??[]) : ($import[$index]??null);
+                $values[$field]=workspace_string($row['live_'.$field]??$display??json_decode($row['saved_'.$field]??'null',true));
+            }
+            yield (int)$row['row_num']=>$values;
+        }
+    }
+}
+
 function workspace_column_filter_table_values(array $table,array $ids,bool $archive,array $columns): Generator {
     require_once __DIR__.'/Vitrine.php';
+    if ($table['slug']==='vyvoz' && !$archive && isset($columns['E']) && count($columns)>1
+        && !array_diff_key($columns,['B'=>true,'E'=>true,'I'=>true])
+        && !array_diff_key($columns,workspace_column_filter_columns($table))
+        && (vitrine_catalog_links($table)['E']['kind']??null)==='terminals-main') {
+        yield from workspace_direct_trip_filter_values($table,$ids,$columns);
+        return;
+    }
     if ($table['slug']==='vyvoz' && array_keys($columns)===['E'] &&
         isset(workspace_column_filter_columns($table)['E']) &&
         (vitrine_catalog_links($table)['E']['kind']??null)==='terminals-main') {
