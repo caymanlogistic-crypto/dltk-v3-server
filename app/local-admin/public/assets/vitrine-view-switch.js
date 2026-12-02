@@ -11,7 +11,7 @@
   const session = document.getElementById('workspace-view-session')?.content;
 
   let navigation, transition, commits = Promise.resolve();
-  let index = 0, restoring = false;
+  let index = 0, restoringIndex = null;
   let current = {index, href: location.href};
   history.replaceState({...history.state, vitrineViewIndex: index}, '', location.href);
   lifecycle.bindHistory(index);
@@ -93,7 +93,7 @@
       syncRestoredHistory();
       return;
     }
-    restoring = true;
+    restoringIndex = index;
     history.go(index - job.destinationIndex);
   }
 
@@ -278,13 +278,14 @@
 
   for (const type of ['pointerdown', 'contextmenu', 'click']) document.addEventListener(type, fromLink);
   window.addEventListener('popstate', event => {
-    if (restoring) {
-      restoring = false;
+    const targetIndex = event.state?.vitrineViewIndex;
+    const restored = restoringIndex === index && targetIndex === index;
+    restoringIndex = null;
+    if (restored) {
       syncRestoredHistory();
       return;
     }
     const target = new URL(location.href);
-    const targetIndex = event.state?.vitrineViewIndex;
     if (!Number.isInteger(targetIndex) || !belongsToVitrine(target)) return;
     const view = target.searchParams.get('tripView');
     navigate(target, view === 'main' || view === null ? '' : view, targetIndex);

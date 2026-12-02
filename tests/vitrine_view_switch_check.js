@@ -57,6 +57,7 @@ function fixture(initial = address('')) {
   const initialSession='fixture-session';
   let identity={userId:1,session:initialSession};
   let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1], application, transitions=0;
+  let holdNextGo=false;
   let entries = [{url:initial,state:null}];
   function schedule(callback) { tasks.set(++sequence,callback);return sequence; }
   function clear(id) {tasks.delete(id);}
@@ -134,7 +135,11 @@ function fixture(initial = address('')) {
     get state() {return entries[pointer].state;},
     replaceState(state,unused,url) {entries[pointer]={state,url:String(url)};},
     pushState(state,unused,url) {entries=entries.slice(0,pointer+1);entries.push({state,url:String(url)});pointer++;},
-    go(delta) {pointer+=delta;window.dispatchEvent({type:'popstate',state:this.state});},
+    go(delta) {
+      if (holdNextGo) {holdNextGo=false;return;}
+      pointer+=delta;
+      window.dispatchEvent({type:'popstate',state:this.state});
+    },
   };
   async function fetch(url) {
     requests.push(String(url));
@@ -190,6 +195,7 @@ function fixture(initial = address('')) {
     applySearch(value) {return window.VitrineRows.manifest.apply(value);},
     appliedSearch() {return window.VitrineRows.manifest.applied();},
     holdApplication() {return application=deferred();},
+    holdNextHistoryGo() {holdNextGo=true;},
     get transitions() {return transitions;},
     paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
     peerRows(rows) {serverRows=rows;window.WorkspaceLive.cursor++;},
@@ -422,6 +428,7 @@ async function rollbackRefreshAfterCancelledRequest() {
     ui.click(expense);
     await waitFor(() => ui.location.href===address(expense));
     const outgoing=ui.main();
+    ui.history.replaceState({...ui.history.state,marker:'keep'},'',address(expense)+'&extra=keep');
     const incoming=deferred();
     ui.pendingFragments.set('main',incoming);
     ui.typeSearch('OUTGOING');
@@ -434,9 +441,26 @@ async function rollbackRefreshAfterCancelledRequest() {
     await waitFor(() => ui.notices.includes('Main fragment failed'));
     assert.equal(ui.main(),outgoing);
     assert.equal(ui.main().field.value,'UNAPPLIED');
-    assert.equal(ui.location.href,address(expense,'OUTGOING'));
+    assert.equal(ui.location.href,address(expense,'OUTGOING')+'&extra=keep');
+    assert.equal(ui.history.state.marker,'keep');
     const reloaded=fixture(ui.location.href);
     assert.equal(reloaded.main().query,'OUTGOING');
+  }
+  {
+    const ui=fixture();
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+    ui.click(settlement);
+    await waitFor(() => ui.location.href===address(settlement));
+    const failed=deferred();
+    ui.pendingFragments.set(expense,failed);
+    ui.history.go(-1);
+    ui.holdNextHistoryGo();
+    failed.reject(Error('Expenses fragment failed'));
+    await waitFor(() => ui.notices.includes('Expenses fragment failed'));
+    ui.history.go(-1);
+    await waitFor(() => ui.active()==='');
+    assert.equal(ui.location.href,address(''));
   }
   {
     const ui=fixture();
