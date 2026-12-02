@@ -41,8 +41,8 @@ function workspace_trip_delivered_record(array $record,array $version,array $sta
 }
 
 function workspace_trip_delivered_error(array $table): never {
-    throw new ApiError('trip_delivered',workspace_can('field','A','view',$table['id'])
-        ? WORKSPACE_TRIP_DELIVERED_MESSAGE : 'Рейс доступен только для просмотра.',409);
+    workspace_require('field','A','view',$table['id']);
+    throw new ApiError('trip_delivered',WORKSPACE_TRIP_DELIVERED_MESSAGE,409);
 }
 
 function workspace_trip_require_open_records(array $table,array $records): void {

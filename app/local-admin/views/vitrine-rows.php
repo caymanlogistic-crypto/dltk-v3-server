@@ -1,6 +1,7 @@
 <?php
 $compactTripRows = ($data['table']['slug'] ?? null)==='vyvoz' && empty($catalogGrid);
 $exportTripValues = $compactTripRows && !empty($exportTripValues);
+$canViewTripStatus = $compactTripRows && !$exportTripValues && workspace_can('field','A','view',$data['table']['id']);
 ?>
           <?php foreach ($initialTripRows ?? $rows as $row): ?>
             <?php if (isset($row['divider'])): $divider=$row['divider']; $today=$divider['key']===($data['tripDateToday']??null); ?>
@@ -11,8 +12,8 @@ $exportTripValues = $compactTripRows && !empty($exportTripValues);
             <tr data-vitrine-row data-row-number="<?= (int)$row['rowIndex'] ?>">
             <?php else: ?>
             <tr data-vitrine-row
-                <?php if ($compactTripRows): ?>data-trip-status-revision="<?= (int)($row['edits']['A']['revision']??0) ?>"<?php endif; ?>
-                <?= !empty($row['tripDelivered']) ? 'data-trip-delivered' : '' ?>
+                <?php if ($canViewTripStatus): ?>data-trip-status-revision="<?= (int)($row['edits']['A']['revision']??0) ?>"<?php endif; ?>
+                <?= $canViewTripStatus && !empty($row['tripDelivered']) ? 'data-trip-delivered' : '' ?>
                 <?= !empty($row['archived']) ? 'data-directory-archived' : '' ?>
                 <?php if (isset($row['actionLabel'])): ?>data-directory-action-label="<?= $escape($row['actionLabel']) ?>"<?php endif; ?>
                 <?php if (isset($row['rowToken'])): ?>data-row-token="<?= $escape($row['rowToken']) ?>"<?php endif; ?>
@@ -81,7 +82,7 @@ $exportTripValues = $compactTripRows && !empty($exportTripValues);
               $readOnlyMessage = $column['readOnly'] ?? $row['readOnly'][$letter] ?? (!empty($row['archived']) ? 'Запись в архиве.' : ($catalogReadOnly ? 'Запись доступна только для просмотра.' : ''));
               $expenseCarrierControlled = $letter==='Y' && isset($row['expenseCarrierSelected']) && $readOnlyMessage==='';
               if ($expenseCarrierControlled && !$row['expenseCarrierSelected']) $readOnlyMessage=VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED;
-              $deliveredAria=!empty($row['tripDelivered']) && $letter!=='A' && $readOnlyMessage==='' && $derivedSource===null;
+              $deliveredAria=$canViewTripStatus && !empty($row['tripDelivered']) && $letter!=='A' && $readOnlyMessage==='' && $derivedSource===null;
               $passwordCellAction = $kind==='password' && empty($row['draftSlot']) && !empty($catalogGrid['passwordEdit']) && $readOnlyMessage==='';
               $requiredChoice = !empty($row['requiredChoices'][$letter]);
               $statusColor = $letter === 'A' ? (string)($row['statusColor'] ?? '') : '';

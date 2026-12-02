@@ -513,7 +513,7 @@ function workspace_trip_services_date_fields(array $row,array $access): array {
 
 function workspace_trip_services_read(int $number,bool $archive): array {
     [$table,$row,$access,$columns]=workspace_trip_services_row($number,$archive);
-    $readOnly=$archive || !empty($row['tripDelivered']);
+    $readOnly=$archive || (!empty($row['tripDelivered']) && workspace_can('field','A','view',$table['id']));
     if ($readOnly) $access=array_fill_keys(array_keys($access),false);
     $services=workspace_trip_services_state($row);
     $quotes=workspace_trip_services_rates($row,$table,$access);

@@ -207,7 +207,7 @@
       : 'Рейс доступен только для просмотра.';
   }
   function updateTripDelivery(row,result) {
-    if (!isTripGrid || !row || !Object.hasOwn(result,'tripDelivered')
+    if (!isTripGrid || !row?.hasAttribute('data-trip-status-revision') || !Object.hasOwn(result,'tripDelivered')
       || Number(row.dataset.tripStatusRevision||0)>Number(result.revision)) return;
     row.dataset.tripStatusRevision=String(result.revision);
     if (result.rowToken && row.hasAttribute('data-row-token')) row.dataset.rowToken=result.rowToken;
