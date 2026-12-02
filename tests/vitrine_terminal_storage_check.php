@@ -400,13 +400,19 @@ storage_check(workspace_trip_services_days(['values'=>$existingDates],['BA'=>tru
     ['BC'=>'4'],'The form only discloses days that can be read from visible dates');
 storage_check(workspace_trip_services_date_changes(['BA'=>'041126','BB'=>'','BD'=>'10.11.26'],$existingDates,$storageAccess),
     ['BA'=>'04.11.26','BB'=>''],'Normalize edits and preserve optional dates');
-foreach ([
-    [['BD'=>'081126'],$storageAccess,'invalid_storage_dates'],
-    [['BD'=>'081126'],['BA'=>false,'BB'=>false,'BD'=>true],'invalid_storage_dates'],
+$invalidDateEdits=[
     [['BD'=>'081126'],['BD'=>true],'forbidden'],
     [['BB'=>'311126'],$storageAccess,'invalid_storage_dates'],
     [['BB'=>'101126'],['BA'=>true,'BB'=>false,'BD'=>true],'forbidden'],
-] as [$dates,$access,$error]) {
+];
+if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS) {
+    $invalidDateEdits[]=[['BD'=>'081126'],$storageAccess,'invalid_storage_dates'];
+    $invalidDateEdits[]=[['BD'=>'081126'],['BA'=>false,'BB'=>false,'BD'=>true],'invalid_storage_dates'];
+} else {
+    storage_check(workspace_trip_services_date_changes(['BD'=>'081126'],$existingDates,$storageAccess),
+        ['BD'=>'08.11.26'],'An out-of-order departure can be saved while date restrictions are paused');
+}
+foreach ($invalidDateEdits as [$dates,$access,$error]) {
     try {
         workspace_trip_services_date_changes($dates,$existingDates,$access);
         throw new RuntimeException('Expected storage date validation to fail.');
