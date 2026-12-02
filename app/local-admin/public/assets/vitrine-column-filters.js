@@ -4,6 +4,7 @@
   const reset=document.querySelector('[data-vitrine-column-filter-reset]');
   const bar=document.querySelector('[data-column-filter-bar]');
   if (!table || !reset || !bar) return;
+  const viewport=table.closest('.vitrine-table-scroll');
   const triggers=[...table.querySelectorAll('[data-column-filter-trigger]')];
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const endpoint=column=>window.VitrineGridScope.url('/api/workspace/column-filters',{rowFilters:true,column});
@@ -67,9 +68,18 @@
       const chip=button.closest('.filter-chip').getBoundingClientRect();
       if (chip.left<left) bar.scrollLeft+=chip.left-left;
       else if (chip.right>right) bar.scrollLeft+=chip.right-right;
-    } else if (!trigger.closest('th').hidden) trigger.focus();
-    else if (!reset.hidden) reset.focus({preventScroll:true});
-    else triggers.find(item=>!item.closest('th').hidden)?.focus();
+      return;
+    }
+    const target=visibleTrigger(trigger) ? trigger : (reset.hidden ? viewport : reset);
+    target.focus({preventScroll:true});
+  }
+
+  function visibleTrigger(trigger) {
+    if (trigger.closest('th').hidden) return false;
+    const label=trigger.getBoundingClientRect(), grid=viewport.getBoundingClientRect();
+    const left=Math.max(0,label.left,grid.left), right=Math.min(innerWidth,label.right,grid.right);
+    const top=Math.max(0,label.top,grid.top), bottom=Math.min(innerHeight,label.bottom,grid.bottom);
+    return left<right && top<bottom && trigger.contains(document.elementFromPoint((left+right)/2,(top+bottom)/2));
   }
 
   function sync(next) {
