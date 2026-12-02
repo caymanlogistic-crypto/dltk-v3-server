@@ -23,7 +23,7 @@ $moscow=new DateTimeZone('Europe/Moscow');
   <script defer src="<?= $url('/assets/vitrine-tab-gate.js?v=session-recheck') ?>"></script>
   <template id="vitrine-startup-scripts">
     <script data-src="<?= $url('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
-    <script data-src="<?= $url('/assets/vitrine-integrations.js?v=1') ?>"></script>
+    <script data-src="<?= $url('/assets/vitrine-integrations.js?v=key-entry-focus') ?>"></script>
   </template>
 </head>
 <body class="vitrine">

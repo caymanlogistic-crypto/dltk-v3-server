@@ -40,7 +40,8 @@
       busy=true;
       update();
       enabled.disabled=true;
-      for (const field of keys) field.disabled=true;
+      // Keep password fields focusable while preserving the submitted draft.
+      for (const field of keys) field.readOnly=true;
       form.setAttribute('aria-busy','true');
       try {
         const response=await fetch(base+'/api/system/integrations',{
@@ -63,7 +64,7 @@
       } finally {
         busy=false;
         enabled.disabled=false;
-        for (const field of keys) field.disabled=false;
+        for (const field of keys) field.readOnly=false;
         form.removeAttribute('aria-busy');
         update();
       }
