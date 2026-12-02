@@ -7,7 +7,8 @@ try {
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
-    $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client'], true);
+    $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
+        '/api/diagnostics/live', '/api/diagnostics/live/authorize'], true);
     if ($diagnosticsRoute || $diagnosticsStart !== null) {
         require_once __DIR__.'/src/Diagnostics.php';
         if ($diagnosticsStart !== null && diagnostics_enabled()) DiagnosticsRequest::begin($path, $diagnosticsStart);

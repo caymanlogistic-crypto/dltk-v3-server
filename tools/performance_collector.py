@@ -15,7 +15,8 @@ import socket
 import sqlite3
 import time
 
-from performance_sources import ApacheSampler, DatabaseSampler, HostSampler
+from performance_overview import Overview, SECTIONS, actor_id
+from performance_sources import ApacheSampler, DatabaseSampler, HostSampler, LiveHostSampler
 
 OPERATIONS = json.loads((Path(__file__).resolve().parents[1] / 'config/diagnostics-operations.json').read_text(encoding='utf-8'))
 ID = re.compile(r'[0-9a-f]{24}\Z')
@@ -106,6 +107,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS releases(
                 release TEXT PRIMARY KEY, last_seen INTEGER NOT NULL);
         """)
+        self.overview = Overview(self.db)
         self.hist = defaultdict(Counter)
         self.details = {}
         self.recent = OrderedDict()
@@ -143,14 +145,20 @@ class Store:
         self._remember(self.limits, session, (window, count + len(items)))
         for item in items:
             if isinstance(item, dict) and item.get('source') in ('browser', 'resource'):
-                self.record(item, now, release)
+                self.record(item, now, release, actor=actor_id(packet.get('actor')))
 
-    def record(self, packet, now, release):
+    def record(self, packet, now, release, actor=None):
         event = clean(packet)
         if event is None:
             self.counters['invalid'] += 1
             return
         source, request_id = event['source'], event['id']
+        if source == 'server':
+            section = packet.get('section')
+            if isinstance(section, str) and section in SECTIONS and (server_actor := actor_id(packet.get('actor'))):
+                event.update(section=section, actor=server_actor)
+        if source == 'resource' and actor:
+            event['actor'] = actor
         if source in ('browser', 'resource'):
             seen = (source, request_id)
             if seen in self.browser_seen:
@@ -181,6 +189,9 @@ class Store:
             self.link(waiting[1], event, now, release)
 
     def link(self, event, server, now, release):
+        actor = event.pop('actor', None)
+        if actor is not None and actor == server.get('actor'):
+            event.update(actor=actor, section=server.get('section'))
         event.update(op=server['op'], outcome=server['outcome'])
         retain = self.aggregate(event, now, release)
         first_paint = event['stages'].get('paint')
@@ -197,6 +208,7 @@ class Store:
         bad = event['outcome'] in ('error', 'timeout')
         key = (now // 900 * 900, release, source, operation, ceiling)
         self.hist[key].update(hits=1, errors=int(bad), slow=int(excess > 0), excess=excess, total=elapsed)
+        self.overview.record(event, now, release, ceiling, excess > 0)
         self.counters['received'] += 1
         sampled = int(event['id'][-4:], 16) < 655
         return (bad or excess > 0 or sampled) and self.remember_detail(event, now, release, priority=bad or excess > 0)
@@ -211,7 +223,8 @@ class Store:
         if self.detail_budget >= (150 if priority else 30):
             self.counters['details_limited'] += 1
             return False
-        self.details[key] = (now, release, json.dumps(event, separators=(',', ':')))
+        detail = {name: value for name, value in event.items() if name not in ('actor', 'section')}
+        self.details[key] = (now, release, json.dumps(detail, separators=(',', ':')))
         self.detail_budget += 1
         return True
 
@@ -226,6 +239,7 @@ class Store:
 
     def expire(self, now):
         with self.db:
+            self.overview.expire(now)
             self.db.execute('DELETE FROM histogram WHERE minute < ?', (now - HISTORY_DAYS * 86400,))
             self.db.execute('DELETE FROM releases WHERE last_seen < ?', (now - HISTORY_DAYS * 86400,))
             self.db.execute('DELETE FROM host WHERE recorded < ?', (now - 86400,))
@@ -239,6 +253,7 @@ class Store:
                 (SELECT id,source FROM detail ORDER BY recorded LIMIT 512)""").rowcount
             self.counters['details_purged'] += trimmed
             if trimmed == 0:
+                self.overview.trim()
                 deleted = self.db.execute("""DELETE FROM histogram WHERE minute IN
                     (SELECT DISTINCT minute FROM histogram ORDER BY minute LIMIT 4)""").rowcount
                 self.counters['histogram_buckets_purged'] += deleted
@@ -258,6 +273,7 @@ class Store:
                     slow=slow+excluded.slow, excess=excess+excluded.excess, total=total+excluded.total
                 """, ((*key, *(values[name] for name in ('hits','errors','slow','excess','total')))
                       for key, values in self.hist.items()))
+                self.overview.flush()
                 self.db.executemany('INSERT OR IGNORE INTO detail VALUES(?,?,?,?,?)',
                                     ((*key, *row) for key, row in self.details.items()))
                 releases = {key[1] for key in self.hist}
@@ -277,6 +293,7 @@ class Store:
         finally:
             self.hist.clear()
             self.details.clear()
+            self.overview.pending.clear()
 
     def summary(self, since, release):
         grouped = {}
@@ -317,6 +334,8 @@ class Store:
             'version': 1, 'release': release, 'timestamp': now, 'healthy': health, 'counts': dict(self.counters),
             'summary': self.summary(now // 900 * 900 - 3600, release),
             'day': self.summary(now // 900 * 900 - 86400, release),
+            'overview': {period: self.overview.report(now // 900 * 900 - seconds, release, OPERATIONS)
+                         for period, seconds in (('hour', 3600), ('day', 86400))},
             'details': sorted(details.values(), key=lambda detail: detail['recorded'], reverse=True),
             'system': system, 'comparison':comparison,
             'history': [[stamp, json.loads(raw)] for stamp, raw in system_history],
@@ -356,6 +375,7 @@ def collect(config, database_file, release, fpm_socket=None, apache_log=None):
     store = Store(folder / 'metrics.sqlite3')
     host, db = HostSampler(fpm_socket, folder), DatabaseSampler(config, database_file)
     edge = ApacheSampler(apache_log, set(OPERATIONS))
+    live = LiveHostSampler(lambda sample: write_report(folder / 'live.json', sample))
     host_data, db_data = {}, {}
     future = None
     next_flush = next_host = next_db = next_cleanup = 0.0
@@ -367,6 +387,7 @@ def collect(config, database_file, release, fpm_socket=None, apache_log=None):
         while True:
             tick = time.monotonic()
             now = int(time.time())
+            live.update(tick, now)
             if future is not None and future.done():
                 db_data = future.result()
                 future = None
@@ -393,13 +414,16 @@ def collect(config, database_file, release, fpm_socket=None, apache_log=None):
                         store.counters['report_errors'] += 1
                 except sqlite3.Error:
                     store.counters['storage_errors'] += 1
-            receiver.settimeout(min(0.5, max(0.001, next_flush - time.monotonic())))
+            elapsed = time.monotonic()
+            receiver.settimeout(min(0.5, max(0.001, live.deadline(elapsed, next_flush) - elapsed)))
             try:
                 raw = receiver.recv(MAX_DATAGRAM + 1)
             except (TimeoutError, ConnectionResetError):
                 continue
             packet = packet_from_wire(raw, key)
-            if packet is not None:
+            if packet == {'source':'live_watch'}:
+                live.watch(time.monotonic())
+            elif packet is not None:
                 store.accept(packet, now, release)
 
 
