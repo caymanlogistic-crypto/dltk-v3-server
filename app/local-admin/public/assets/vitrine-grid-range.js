@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   const grid = window.VitrineGrid;
+  const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const rows = window.VitrineRows;
   const table = document.querySelector('.vitrine-table');
   if (!grid || !rows || !table) return;
@@ -51,9 +52,15 @@
     }
     lastHeader=key;
     range=singleSelection=null;
-    const cell=header.closest('tr').querySelector(cellSelector);
-    if (cell) grid.select(cell);
     draw();
+  }
+
+  function rowTarget() {
+    if (!selectedRows.size) return null;
+    const records=Array.from(table.querySelectorAll('tr[data-row-number]'));
+    const record=records.find(row=>row.dataset.rowNumber===lastHeader && selectedRows.has(lastHeader))
+      ?? records.find(row=>selectedRows.has(row.dataset.rowNumber));
+    return record?.querySelector(cellSelector)??null;
   }
 
   function clearRows() {
@@ -258,8 +265,10 @@
     const area=bounds(), location=point(cell);
     if (area?.rowKeys.includes(location.row) && area.columns.includes(location.column)) return table.querySelector('.is-current-cell')??cell;
     clearSelection();
-    grid.select(cell);
-    if (document.body.dataset.workspaceTable!=='vyvoz' || document.body.dataset.vitrineCatalog) cell.focus({preventScroll:true});
+    if (!isTripGrid) {
+      grid.select(cell);
+      cell.focus({preventScroll:true});
+    }
     return cell;
   }
 
@@ -420,7 +429,7 @@
     if (event.inputType==='insertFromPaste') window.VitrineRange.pasted();
   });
   window.VitrineRange=Object.freeze({
-    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, selectHeader, rowSelection, clearRows,
+    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, selectHeader, rowSelection, rowTarget, clearRows,
     copy, parse, cellText, destination, rowsForPaste:cell=>addresses(cell).rowKeys,
     clipboardText:()=>clipboard?.text,
     copiedRowColumns:text=>matchesClipboard(text) ? clipboard.rowColumns : null,

@@ -3,6 +3,7 @@
   const actions = document.querySelector('[data-directory-row-actions]');
   const draftBody = document.getElementById('vitrine-draft-rows');
   const isEmployeeDirectory = document.body.dataset.vitrineCatalog === 'employees';
+  const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   if (!actions && !draftBody && !isEmployeeDirectory) return;
   const remove = actions?.querySelector('[data-directory-delete]');
   const archiveToggle = actions?.querySelector('[data-directory-archive-toggle]');
@@ -35,9 +36,9 @@
     if (!actions || pending || window.VitrineGrid.editing()) return;
     if (trigger === button) { closeMenu(true); return; }
     closeMenu();
-    window.VitrineGrid.select(cell);
+    if (!isTripGrid) window.VitrineGrid.select(cell);
     trigger = button;
-    returnFocus = cell;
+    returnFocus = isTripGrid && document.activeElement!==cell ? button : cell;
     if (archiveToggle) {
       archiveToggle.textContent = archiveActionFor(cell.parentElement)==='restore' ? 'Восстановить строку' : 'Переместить в архив';
     }
@@ -68,7 +69,7 @@
     if (!cell || window.VitrineGrid.editing()) return;
     const button = event.target.closest(triggerSelector);
     if (button) openMenu(button,cell);
-    else window.VitrineGrid.select(cell);
+    else if (!isTripGrid) window.VitrineGrid.select(cell);
   });
   table.addEventListener('keydown', event => {
     if (!(event.altKey && event.shiftKey && event.key === 'F10')) return;

@@ -1416,14 +1416,22 @@
     }
     if (['Enter','F2'].includes(event.key)) { event.preventDefault(); const action=next=>{if(event.key==='Enter'&&next.dataset.kind==='time'&&!next.dataset.compactInput)editTime(next);else open(next);};if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,action);else action(cell); }
   });
+  function clipboardRowContext(event) {
+    return isTripGrid && (event.target===document.body || event.target.matches('.vitrine-table-scroll') ||
+      event.target.closest('[data-trip-row-selector]'));
+  }
   document.addEventListener('copy', event => {
-    const cell = eventCell(event);
-    if (active || !cell || !event.clipboardData || !window.VitrineRange) return;
-    window.VitrineRange.copy(cell,event).catch(error=>report(error.message || 'Не удалось скопировать диапазон.','danger'));
+    const range=window.VitrineRange;
+    if (active || !event.clipboardData || !range) return;
+    const wholeRows=Boolean(clipboardRowContext(event) && range.rowSelection().length);
+    const cell=eventCell(event);
+    if (!cell && !wholeRows) return;
+    range.copy(cell,event,wholeRows).catch(error=>report(error.message || 'Не удалось скопировать диапазон.','danger'));
   });
   document.addEventListener('paste', event => {
     if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
-    const cell = eventCell(event);
+    const rowTarget=clipboardRowContext(event) ? window.VitrineRange?.rowTarget() : null;
+    const cell=rowTarget??eventCell(event);
     const inEditor = active && event.target === active.field;
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
