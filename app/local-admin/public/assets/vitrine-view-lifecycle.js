@@ -168,7 +168,10 @@
         rollback();
         throw error;
       }
-      return {commit: () => previous.dispose(), rollback};
+      return {commit: () => previous.dispose(), rollback, discard() {
+        provisional.dispose();
+        previous.dispose();
+      }};
     },
   });
 })();

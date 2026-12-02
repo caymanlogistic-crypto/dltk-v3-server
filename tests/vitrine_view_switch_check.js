@@ -80,6 +80,7 @@ function fixture(initial = address('')) {
   const initialSession='fixture-session';
   let identity={userId:1,session:initialSession};
   let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1], application, transitions=0;
+  let tabActive = true, mounts = 0;
   let holdNextGo=false;
   let entries = [{url:initial,state:null}];
   function schedule(callback) { tasks.set(++sequence,callback);return sequence; }
@@ -141,10 +142,14 @@ function fixture(initial = address('')) {
   };
   const window = {
     addEventListener:(type,fn) => listen(windowEvents,type,fn),
-    dispatchEvent:event => fire(windowEvents,event.type,event),
+    dispatchEvent(event) {
+      if (event.type==='vitrine:view-mounted') mounts++;
+      fire(windowEvents,event.type,event);
+    },
     matchMedia:() => ({matches:false}),
     PlanexNotifications:{show:notice => notices.push(notice.message)},
     WorkspaceLive:{cursor:0},
+    VitrineTabGate:{active: () => tabActive},
     fetch:(url,{signal}) => new Promise((resolve,reject) => signal.addEventListener('abort',()=>reject(signal.reason),{once:true})),
     requestAnimationFrame:schedule,cancelAnimationFrame:clear,setTimeout:schedule,clearTimeout:clear,
   };
@@ -220,6 +225,8 @@ function fixture(initial = address('')) {
     holdApplication() {return application=deferred();},
     holdNextHistoryGo() {holdNextGo=true;},
     get transitions() {return transitions;},
+    get mounts() {return mounts;},
+    retireTab() {tabActive=false;},
     paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
     peerRows(rows) {serverRows=rows;window.WorkspaceLive.cursor++;},
     get busy() {return window.VitrineViewLifecycle.busy;},
@@ -235,6 +242,41 @@ function fixture(initial = address('')) {
       return event;
     },
   };
+}
+
+async function checkRetiredTab() {
+  const delayed = fixture();
+  const fragment = deferred();
+  delayed.pendingFragments.set(expense,fragment);
+  delayed.click(expense);
+  await waitFor(() => delayed.requests.length===1);
+  delayed.retireTab();
+  fragment.resolve();
+  await beat();
+  delayed.click(settlement);
+  await beat();
+  assert.equal(delayed.main(),delayed.original);
+  assert.equal(delayed.location.href,address(''));
+  assert.equal(delayed.mounts,0);
+  assert.equal(delayed.requests.length,1);
+  assert.equal(delayed.transitions,0);
+  assert.deepEqual(delayed.notices,[]);
+  assert.deepEqual(delayed.refreshes,[]);
+
+  const preparing = fixture();
+  const windowReady = deferred();
+  preparing.pendingWindows.set(expense,windowReady);
+  preparing.click(expense);
+  await waitFor(() => preparing.active()===expense);
+  preparing.retireTab();
+  windowReady.resolve();
+  await waitFor(() => preparing.bindings.get(expense).signal.aborted);
+  assert.ok(preparing.bindings.get('').signal.aborted);
+  assert.equal(preparing.location.href,address(''));
+  assert.equal(preparing.mounts,0);
+  assert.equal(preparing.requests.length,1);
+  assert.deepEqual(preparing.notices,[]);
+  assert.deepEqual(preparing.refreshes,[]);
 }
 
 async function rollbackRefreshAfterCancelledRequest() {
@@ -520,5 +562,6 @@ async function rollbackRefreshAfterCancelledRequest() {
   }
   await rollbackRefreshAfterCancelledRequest();
   checkDayJumpLifecycle();
+  await checkRetiredTab();
   console.log('OK: latest view, native links, history defaults, rollback tasks and account/session changes.');
 })().catch(error => {console.error(error);process.exitCode=1;});

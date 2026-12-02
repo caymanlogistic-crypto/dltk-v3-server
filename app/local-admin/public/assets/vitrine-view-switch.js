@@ -5,7 +5,8 @@
   const fragments = 'application/vnd.dltk.trip-view+json';
   const metadata = 'meta[id^="vitrine-"],meta#workspace-preferences';
   const path = location.pathname;
-  if (!lifecycle || document.body.dataset.workspaceTable !== 'vyvoz' || document.body.dataset.vitrineCatalog
+  const ownsTab = () => !window.VitrineTabGate || window.VitrineTabGate.active();
+  if (!ownsTab() || !lifecycle || document.body.dataset.workspaceTable !== 'vyvoz' || document.body.dataset.vitrineCatalog
       || !document.querySelector(viewLink)) return;
   const userId = Number(document.body.dataset.workspaceUser);
   const session = document.getElementById('workspace-view-session')?.content;
@@ -104,7 +105,7 @@
 
   function ensureCurrent(job) {
     job.abort.signal.throwIfAborted();
-    if (navigation !== job) throw new DOMException('Переход отменён.', 'AbortError');
+    if (!ownsTab() || navigation !== job) throw new DOMException('Переход отменён.', 'AbortError');
   }
 
   async function untilCurrent(job, work) {
@@ -155,8 +156,12 @@
           history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
         }
       } catch (failure) {
-        stage?.rollback();
-        window.VitrineRows?.refreshAfterViewRollback().catch(() => {});
+        if (ownsTab()) {
+          stage?.rollback();
+          window.VitrineRows?.refreshAfterViewRollback().catch(() => {});
+        } else {
+          stage?.discard();
+        }
         throw failure;
       }
       index = targetIndex;
@@ -208,6 +213,7 @@
   }
 
   async function navigate(target, expected, destinationIndex = null) {
+    if (!ownsTab()) return;
     const fromHistory = destinationIndex !== null;
     navigation?.abort.abort();
     const job = {target,destinationIndex,fromHistory,abort:new AbortController()};
@@ -233,7 +239,7 @@
         credentials:'same-origin', cache:'no-store', signal:job.abort.signal,
         headers:{Accept:fragments},
       });
-      if (navigation !== job) return;
+      ensureCurrent(job);
       if (response.redirected) {
         loadDocument(job);
         return;
@@ -251,7 +257,7 @@
       if (!page) throw Error('Не удалось открыть выбранный вид. Повторите попытку.');
       await queueCommit(job,page);
     } catch (failure) {
-      if (navigation === job && !job.abort.signal.aborted) {
+      if (ownsTab() && navigation === job && !job.abort.signal.aborted) {
         restoreHistory(job);
         error(failure.message || 'Не удалось открыть выбранный вид. Повторите попытку.');
       }
@@ -267,6 +273,10 @@
   function fromLink(event) {
     const link = event.target.closest?.(viewLink);
     if (!link || link.closest('#workspace') === null) return;
+    if (!ownsTab()) {
+      if (event.type === 'click') event.preventDefault();
+      return;
+    }
     const target = linkTarget(link);
     if (event.type !== 'click' || event.defaultPrevented || event.button !== 0 || event.metaKey
         || event.ctrlKey || event.shiftKey || event.altKey || link.target || link.hasAttribute('download')
@@ -278,6 +288,7 @@
 
   for (const type of ['pointerdown', 'contextmenu', 'click']) document.addEventListener(type, fromLink);
   window.addEventListener('popstate', event => {
+    if (!ownsTab()) return;
     const targetIndex = event.state?.vitrineViewIndex;
     const restored = restoringIndex === index && targetIndex === index;
     restoringIndex = null;

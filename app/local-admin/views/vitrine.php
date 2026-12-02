@@ -166,7 +166,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=session-recheck')) ?>"></script>
   <template id="vitrine-startup-scripts">
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=3')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2&view-mount=1')) ?>"></script>
   <?php endif; ?>
@@ -255,7 +255,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/workspace-auth.js?v=tab-ownership')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && empty($error)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=7')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-switch.js?v=tab-ownership')) ?>"></script>
   <?php endif; ?>
   </template>
 </head>
