@@ -88,6 +88,8 @@ $arrivalBlocking = $loginArrival ? ' blocking="render"' : '';
 $defaultGridWidth = $currentTable['defaultGridWidth'] ?? 'full';
 $gridWidth = $preferences['settings']['layoutWidth'] ?? $defaultGridWidth;
 $columns = $data['columns'] ?? [];
+$columnFilters = (array)($data['columnFilters'] ?? []);
+$filterColumns = $columns ? workspace_column_filter_columns($currentTable) : [];
 $rows = $data['rows'] ?? [];
 $tripDraft = $data['tripDraft'] ?? null;
 $columnClass = static fn(array $column): string => mb_strtolower(trim($column['label'])) === 'время' ? ' vitrine-time-column' : '';
@@ -120,6 +122,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta id="vitrine-shared-options" data-catalogs="<?= $escape(wjson($data['sharedOptionCatalogs']??[])) ?>" content="<?= $escape(wjson($data['sharedOptions'])) ?>">
   <?php endif; ?>
   <meta id="vitrine-row-manifest" name="vitrine-row-manifest" content="<?= $escape(json_encode($data['rowIds'] ?? [])) ?>">
+  <meta id="vitrine-column-filters" content="<?= $escape(wjson((object)$columnFilters)) ?>">
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <meta id="vitrine-trip-date-groups" data-today="<?= $escape($data['tripDateToday']??'') ?>" content="<?= $escape(wjson($data['tripDateGroups']??[])) ?>">
   <?php endif; ?>
@@ -137,7 +140,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=counterparty-settlements')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=column-filters')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=account-password-1')) ?>"></script>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
@@ -148,7 +151,10 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-statuses.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-select.js?v=trip-assignment'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=column-filters')) ?>"></script>
+  <?php if ($filterColumns): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js')) ?>"></script>
+  <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=client-terminal-terms'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=terminal-price-actions')) ?>"></script>
@@ -156,7 +162,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=undo-redo')) ?>"></script>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-editor.js?v=client-terminal-terms'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=column-filters')) ?>"></script>
   <?php if (in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-copy-preview')) ?>"></script>
   <?php endif; ?>
@@ -169,14 +175,14 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=trip-day-grid')) ?>"></script>
   <?php endif; ?>
-  <script defer<?= $arrivalBlocking ?> src="<?= htmlspecialchars(app_url_path('/assets/vitrine-rows.js?v=trip-day-grid'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer<?= $arrivalBlocking ?> src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=column-filters')) ?>"></script>
   <?php if ($canReorderCatalogRows || $showTripRowOrder): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=trip-day-grid')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=terminal-totals-pair')) ?>"></script>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=trip-day-grid')) ?>"></script>
-  <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-grid.js?v=fast-trip-date-entry'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=column-filters')) ?>"></script>
   <?php if (!$directory): ?>
   <script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
@@ -184,7 +190,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php if ($terminalTariffs !== null): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog')) ?>"></script>
   <?php endif; ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=tariff-price-dialog')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters')) ?>"></script>
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels')) ?>"></script>
   <?php endif; ?>
@@ -359,12 +365,14 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
             <span class="vitrine-sr-only">Поиск рейсов…</span>
           </span>
         </div>
+        <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
         <?php require __DIR__.'/vitrine-export-button.php'; ?>
       </form>
       <?php else: ?>
       <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
       <div class="vitrine-grid-tools">
         <?php require __DIR__.'/vitrine-archive-filter.php'; ?>
+        <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
         <?php require __DIR__.'/vitrine-export-button.php'; ?>
       </div>
       <?php endif; ?>

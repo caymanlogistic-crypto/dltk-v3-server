@@ -5,7 +5,7 @@ require_once __DIR__.'/VitrineClipboard.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
 
-function workspace_trip_search_ids(array $table,PDOStatement $records,string $query): array {
+function workspace_trip_search_ids(array $table,PDOStatement $records,string $query,?int $limit=WORKSPACE_MANIFEST_LIMIT): array {
     $columns=array_filter($table['columns'],static fn(array $column): bool=>
         workspace_vitrine_field_visible($column,$table['id']) &&
         ($column['letter']!=='R' || workspace_fleet_trip_documents_can_view($table['id'])));
@@ -129,7 +129,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                 }
             }
         }
-        if (count($matches)===WORKSPACE_MANIFEST_LIMIT) break;
+        if ($limit!==null && count($matches)===$limit) break;
     }
     return $matches;
 }

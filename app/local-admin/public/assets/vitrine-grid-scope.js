@@ -5,7 +5,7 @@
   const pageFilters = new URLSearchParams(location.search);
   const tripFilters = ['tripStatus','tripClient'];
   const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
-  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView} = {}) {
+  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     if (!catalog && tableSlug==='vyvoz' && tripView
         && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) {
@@ -36,6 +36,7 @@
     if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-client-requisites]')) {
       params.set('clientRequisites','3');
     }
+    if (column) params.set('column',column);
     if (fleetDocuments) params.set('fleetDocuments','1');
     if (tripDriver) params.set('tripDriver','1');
     if (Number.isInteger(tripTransportRow)) params.set('tripTransportRow',String(tripTransportRow));

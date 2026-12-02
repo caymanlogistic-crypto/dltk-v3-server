@@ -103,7 +103,7 @@
   if (!button || !table) return;
   button.addEventListener('click', async () => {
     const columns = Array.from(table.querySelectorAll('thead th[data-column]:not([hidden]):not([data-no-export])'));
-    const heading = ['Строка', ...columns.map(column => column.querySelector('.vitrine-column-label').textContent)];
+    const heading = ['Строка', ...columns.map(column => column.querySelector('.vitrine-column-label').textContent.trim())];
     button.disabled = true;
     try {
       const rows = await window.VitrineRows.exportRows(columns.map(column => column.dataset.column));

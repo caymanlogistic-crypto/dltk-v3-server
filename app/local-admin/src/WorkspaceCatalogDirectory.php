@@ -67,12 +67,12 @@ function workspace_catalog_directory_model(): array {
         });
 }
 
-function workspace_catalog_directory_data(?array $requestedRows): array {
+function workspace_catalog_directory_data(?array $requestedRows,bool $complete=false,bool $ignoreToolbar=false): array {
     $model = workspace_catalog_directory_model();
     $id = $model['catalogId'];
     $kind = $model['catalogKind'];
     $archive = ($_GET['archive'] ?? '') === '1';
-    $search = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
+    $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
     $canEdit = workspace_can('catalog',(string)$id,'edit');
     $choices = workspace_directory_palette_options();
     $clientManagers=$kind==='clients' ? workspace_client_manager_values($id) : [];
@@ -90,7 +90,7 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
     $canEditDocuments=$showDocuments && $canEdit && workspace_can('catalog',(string)$driverCatalog,'edit');
     $partyRoles=$kind==='edo-counterparties' ? workspace_edo_party_roles() : [];
     $partyProfiles=$partyRoles ? workspace_edo_party_profiles($id) : [];
-    $roleFilter=is_string($_GET['partyRole']??null) && isset($partyRoles[$_GET['partyRole']]) ? $_GET['partyRole'] : '';
+    $roleFilter=!$ignoreToolbar && is_string($_GET['partyRole']??null) && isset($partyRoles[$_GET['partyRole']]) ? $_GET['partyRole'] : '';
     $marginRules=$kind==='margin-rules' ? workspace_margin_rule_profiles($id) : [];
     $dropoffProfiles=$kind==='dropoff-points' ? workspace_dropoff_profiles($id) : [];
     $containerRules=$kind==='container-types' ? workspace_container_type_rules($id) : [];
@@ -151,7 +151,7 @@ function workspace_catalog_directory_data(?array $requestedRows): array {
                 && !str_contains(workspace_fleet_plate_key($values['H']),$plateQuery))) continue;
         }
         $rowIds[] = $entryId;
-        if ($requested === null ? count($rows)>=100 : !isset($requested[$entryId])) continue;
+        if (!$complete && ($requested === null ? count($rows)>=100 : !isset($requested[$entryId]))) continue;
         $row = ['rowIndex'=>$entryId,'rowLabel'=>count($rowIds),'values'=>$values,'rowActions'=>$canEdit,
             'singleLine'=>array_fill_keys(array_keys($values),true),'baseHash'=>workspace_catalog_directory_hash($id,$entryId),
             'edits'=>array_fill_keys(array_keys($values),['revision'=>(int)$entry['revision']])];

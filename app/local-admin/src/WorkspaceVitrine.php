@@ -13,17 +13,20 @@ const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
 const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
 const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = WORKSPACE_AVTOVYVOZ_DRAFT_ROWS;
 
-function vitrine_requested_records(array $table, array $wanted, bool $archive, bool $checkArchiveWindow): array {
+function vitrine_requested_records(array $table,array $wanted,bool $archive,bool $fullArchive=false): array {
     if (!$wanted) return [];
     $args=[$table['id'],(int)$archive,...$wanted];
     $slots=implode(',',array_fill(0,count($wanted),'?'));
     $where="r.table_id=? AND r.archived=? AND r.row_num IN ($slots)";
-    if ($checkArchiveWindow) {
+    if ($archive) {
         $visible=workspace_archive_row_visible();
-        $archiveOffset=WORKSPACE_MANIFEST_LIMIT-1;
-        $where.=" AND $visible AND r.row_num>=COALESCE((SELECT r.row_num FROM records r
-            WHERE r.table_id=? AND r.archived=1 AND $visible ORDER BY r.row_num DESC LIMIT 1 OFFSET $archiveOffset),0)";
-        $args[]=$table['id'];
+        $where.=' AND '.$visible;
+        if (!$fullArchive) {
+            $archiveOffset=WORKSPACE_MANIFEST_LIMIT-1;
+            $where.=" AND r.row_num>=COALESCE((SELECT r.row_num FROM records r
+                WHERE r.table_id=? AND r.archived=1 AND $visible ORDER BY r.row_num DESC LIMIT 1 OFFSET $archiveOffset),0)";
+            $args[]=$table['id'];
+        }
     }
     $order=!$archive && $table['slug']==='vyvoz' ? 'ASC' : 'DESC';
     return wquery("SELECT r.* FROM records r WHERE $where ORDER BY r.row_num $order",$args)->fetchAll();
@@ -98,8 +101,35 @@ function vitrine_trip_compact_inputs(array $columns): array {
     return $compactInputs;
 }
 
-function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
-    $t=workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
+function vitrine_filter_cell_metadata(?string $blob,array $indexes): array {
+    if (!$blob) return [];
+    $json=@gzuncompress($blob);
+    if ($json===false) return blob_json($blob);
+    // Imported snapshots contain a top-level map of column numbers to cell objects.
+    // Skip nested objects and strings so only the requested cells need to be decoded.
+    $pattern=<<<'REGEX'
+~(?:\A\s*\{|\G,)\s*"(?<index>\d+)"\s*:\s*(?<cell>(?&object))\s*
+(?(DEFINE)
+    (?<string>"(?:[^"\\]++|\\.)*+")
+    (?<object>\{(?:[^"{}]++|(?&string)|(?&object))*+\})
+)~xs
+REGEX;
+    if (!preg_match_all($pattern,$json,$matches,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)) {
+        return json_decode($json,true,512,JSON_THROW_ON_ERROR);
+    }
+    [$last,$offset]=end($matches)[0];
+    if (trim(substr($json,$offset+strlen($last)))!=='}') return json_decode($json,true,512,JSON_THROW_ON_ERROR);
+    $cells=[];
+    foreach ($matches as $match) {
+        $index=(int)$match['index'][0];
+        if (isset($indexes[$index])) $cells[$index]=json_decode($match['cell'][0],true,512,JSON_THROW_ON_ERROR);
+    }
+    return $cells;
+}
+
+function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null): array {
+    $t=$table??workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
+    $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
     $compactInputs=$isAvtovyvoz ? vitrine_trip_compact_inputs($columns) : [];
     $slots=array_column(array_filter($columns,static fn(array $column): bool=>mb_strtolower(trim($column['label']))==='слот'),null,'letter');
@@ -109,31 +139,41 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $storageCatalog=workspace_trip_storage_catalog($t,$columns,$links);
     $storageEnabled=workspace_trip_storage_enabled($t);
     $servicesEnabled=workspace_trip_services_enabled($t);
-    $servicesAccess=$servicesEnabled ? workspace_trip_services_access($t,$archive) : [];
+    $servicesAccess=$servicesEnabled && (!$projecting || isset($filterColumns['BL'])) ? workspace_trip_services_access($t,$archive) : [];
     $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
     $serviceExtras=in_array(true,array_column($columns,'tripServiceSubtotal'),true);
     $calculated=$storageEnabled ? workspace_trip_calculation_columns($storageCatalog,array_column($columns,'letter'),$servicesEnabled,$serviceExtras) : [];
+    $calculateProjection=$projecting && array_intersect_key($calculated,$filterColumns)!==[];
+    if ($projecting) {
+        $operations=array_intersect_key($operations,$filterColumns);
+        if (!$calculateProjection) {
+            $storageCatalog=null;
+            $calculated=[];
+        }
+    }
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $numericInputs=$storageEnabled ? WORKSPACE_TRIP_CALC_INPUTS : [];
     $singleLine+=array_fill_keys(array_keys($numericInputs),true);
-    $orderStatusEnabled=isset($links['B']) && workspace_client_order_status_can_view($t);
+    $orderStatusEnabled=!$projecting && isset($links['B']) && workspace_client_order_status_can_view($t);
     $fieldColorLists=[];
-    foreach (workspace_trip_field_status_directories() as $column=>$details) {
+    foreach ($projecting ? [] : workspace_trip_field_status_directories() as $column=>$details) {
         if (workspace_trip_field_status_can($t,$column,'view')) {
             $fieldColorLists[$column]=['label'=>$details['label'],
                 'statuses'=>workspace_active_client_order_statuses(false,$details['directory'])];
         }
     }
     $derivedByColumn=vitrine_derived_catalog_columns($links);
-    $showMargin=isset($compactInputs['Z']) && workspace_trip_margin_enabled($t);
+    $showMargin=(!$projecting || isset($filterColumns['X']) || isset($filterColumns['Y']) || isset($filterColumns['Z']))
+        && isset($compactInputs['Z']) && workspace_trip_margin_enabled($t);
     if ($showMargin) {
         $derivedByColumn['Z']=['source'=>'Доход минус расход','empty'=>'Укажите доход и расход','field'=>'X Y'];
     }
     $derivedByColumn+=$calculated;
     $documentsColumn=$links['P']['documentsTarget']??null;
-    $canViewDocuments=$documentsColumn!==null && workspace_fleet_trip_documents_can_view($t['id']);
-    $canEditTransport=!$archive && workspace_trip_transport_can_edit($t,$links);
-    foreach($columns as &$column){
+    $canViewDocuments=$documentsColumn!==null && (!$projecting || isset($filterColumns[$documentsColumn])) && workspace_fleet_trip_documents_can_view($t['id']);
+    $canEditTransport=!$projecting && !$archive && workspace_trip_transport_can_edit($t,$links);
+    foreach ($projecting ? [] : array_keys($columns) as $index) {
+        $column=&$columns[$index];
         if ($servicesEnabled && (in_array($column['letter'],WORKSPACE_TRIP_SERVICE_FIELDS,true) || isset($column['tripServiceOperation']))) {
             $column['tripServiceResult']=true;
             $column['derivedSource']='Услуги терминала';
@@ -166,7 +206,18 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         }
     }
     unset($column);
-    $needsManifest=$requestedRows===null || !$isAvtovyvoz;
+    $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'])&&
+        !in_array($link['kind'],['unload-points','fleet-vehicles'],true) && (!$projecting || isset($filterColumns[$link['target']])));
+    $valueFields=$filterColumns;
+    if ($projecting) {
+        $valueFields+=$dependentLinks;
+        if ($showMargin) $valueFields+=['X'=>true,'Y'=>true];
+    }
+    $valueColumns=$projecting && !$calculateProjection && !$operations
+        ? array_filter($columns,static fn(array $column): bool=>isset($valueFields[$column['letter']])) : $columns;
+    $metadataIndexes=$projecting
+        ? array_fill_keys(array_map('column_number',array_diff(array_column($valueColumns,'letter'),['U2'])),true) : [];
+    $needsManifest=$requestedRows===null || (!$isAvtovyvoz && $filterColumns===null);
     $preferences=$requestedRows===null && $isAvtovyvoz && !$archive
         ? workspace_preferences(workspace_trip_view_grid($t)) : null;
     $manifest=$needsManifest ? workspace_manifest_payload($t,$archive,$preferences['settings']['groupTripsByDate']??null) : ['rowIds'=>[]];
@@ -179,26 +230,31 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         $initialLimit=$pageSize*max(1,min(4,(int)ceil($height/(32*$pageSize))));
     }
     // Start on a virtual page boundary so the latest rows can be reused by the browser.
-    $initialStart=$isAvtovyvoz && !$archive
+    $hasFilters=(bool)(array)($manifest['columnFilters']??[]);
+    $loadTail=$isAvtovyvoz && !$archive && !$hasFilters;
+    $initialStart=$loadTail
         ? intdiv(max(0,count($rowIds)-$initialLimit),$pageSize)*$pageSize : 0;
-    $wanted=$requestedRows===null ? array_slice($rowIds,$initialStart,$isAvtovyvoz && !$archive ? null : $initialLimit)
+    $wanted=$requestedRows===null ? array_slice($rowIds,$initialStart,$loadTail ? null : $initialLimit)
         : ($archive && $needsManifest ? array_values(array_intersect($requestedRows,$rowIds))
             : array_values(array_unique(array_filter($requestedRows,static fn($id)=>is_int($id)&&($archive||$id>1)))));
-    $records=vitrine_requested_records($t,$wanted,$archive,$archive && !$needsManifest);
+    $fullArchive=$archive && ($needsManifest || $projecting || workspace_column_filters($t));
+    $records=vitrine_requested_records($t,$wanted,$archive,$fullArchive);
     if ($needsManifest && !empty($manifest['tripDateGroups'])) {
         $recordsByRow=array_column($records,null,'row_num');
         $records=array_values(array_filter(array_map(static fn(int $id)=>$recordsByRow[$id]??null,$wanted)));
     }
     $documentSnapshots=$canViewDocuments ? workspace_fleet_trip_documents_values(array_column($records,'id')) : [];
-    $canManageRows=workspace_can('table',(string)$t['id'],'edit',$t['id']);
+    $canManageRows=!$projecting && workspace_can('table',(string)$t['id'],'edit',$t['id']);
     $readOnly=[];
     foreach ($columns as $column) {
         if (!$canManageRows || !workspace_can('field',$column['letter'],'edit',$t['id'])) {
             $readOnly[$column['letter']]='Эта ячейка доступна только для просмотра.';
         }
     }
-    $catalog=workspace_status_catalog($t);$byId=[];$byName=[];foreach($catalog['statuses'] as &$status){$status['id']=(int)$status['id'];$status['revision']=(int)$status['revision'];$byId[$status['id']]=$status;$byName[vitrine_status_key($status['name'])]=$status;}unset($status);
-    [$boundChoices,$boundCatalogs,$entriesByName]=vitrine_catalog_options($t,$links);
+    $catalog=$projecting && !isset($filterColumns['A']) ? ['statuses'=>[],'palette'=>[]] : workspace_status_catalog($t);
+    $byId=[];$byName=[];foreach($catalog['statuses'] as &$status){$status['id']=(int)$status['id'];$status['revision']=(int)$status['revision'];$byId[$status['id']]=$status;$byName[vitrine_status_key($status['name'])]=$status;}unset($status);
+    $optionLinks=$projecting ? array_intersect_key($links,$dependentLinks+($calculateProjection ? ['B'=>true] : [])) : $links;
+    [$boundChoices,$boundCatalogs,$entriesByName]=$projecting && !$optionLinks ? [[],[],[]] : vitrine_catalog_options($t,$optionLinks);
     $clientCatalog=$servicesAccess && $fullStorageAccess && !empty($calculated['BL']['field'])
         && !array_diff(['BC','BE'],array_column($columns,'letter')) ? workspace_trip_storage_client_catalog($t['id']) : null;
     $clientProfiles=$clientCatalog===null ? [] : workspace_client_requisites($clientCatalog);
@@ -224,14 +280,13 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $dropoffOptions[$normalized]=$dropoffProfiles[$entryId]??[];
         }
     }
-    $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'])&&!in_array($link['kind'],['unload-points','fleet-vehicles'],true));
-    $unloadLink=$links['K']??null;
-    $canChooseUnload=$unloadLink && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']);
+    $unloadLink=!$projecting || isset($filterColumns['K']) || isset($filterColumns['L']) ? ($links['K']??null) : null;
+    $canChooseUnload=!$projecting && $unloadLink && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']);
     $unloadPoints=$unloadLink ? workspace_unload_points($unloadLink['id']) : [];
     $unloadOptions=$canChooseUnload ? workspace_unload_options_by_client($unloadPoints,$unloadLink['id']) : [];
     if ($canChooseUnload) $boundCatalogs['K']=$unloadLink['id'];
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
-    $colorLinks=array_filter(array_intersect_key($links,$boundCatalogs),
+    $colorLinks=$projecting ? [] : array_filter(array_intersect_key($links,$boundCatalogs),
         static fn(array $link): bool=>vitrine_catalog_uses_cell_fill($link['kind']));
     $colorCatalogIds=array_column($colorLinks,'id');
     $catalogColors=$colorCatalogIds
@@ -260,13 +315,15 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $edits=[];if($records){$ids=array_column($records,'id');foreach(wquery('SELECT * FROM cell_versions WHERE record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $e)$edits[(int)$e['record_id']][$e['field_key']]=$e;}
     $refs=[];if($records){$ids=array_column($records,'id');foreach(wquery('SELECT rr.record_id,rr.field_key,e.id,e.catalog_id,e.name FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id WHERE rr.record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $ref)$refs[(int)$ref['record_id']][$ref['field_key']]=['id'=>(int)$ref['id'],'catalogId'=>(int)$ref['catalog_id'],'name'=>$ref['name']];}
     $tripDraft=null;
-    if ($isAvtovyvoz && !$archive && $canManageRows &&
+    if ($filterColumns===null && $isAvtovyvoz && !$archive && $canManageRows &&
         ($requestedRows===null || min($requestedRows ?: [0])<0)) {
         $empty=wjson(array_fill_keys(array_column($t['columns'],'letter'),''));
         $records[]=['id'=>0,'row_num'=>-1,'values_json'=>$empty,'baseline_json'=>$empty,'metadata_zlib'=>null];
     }
     $rows=[];foreach($records as $r){
-        $values=json_decode($r['values_json'],true);$baseline=json_decode($r['baseline_json'],true);$raw=$r['metadata_zlib']?blob_json($r['metadata_zlib']):[];$kinds=[];$choices=[];
+        $values=json_decode($r['values_json'],true);$baseline=json_decode($r['baseline_json'],true);
+        $raw=$projecting ? vitrine_filter_cell_metadata($r['metadata_zlib'],$metadataIndexes) : blob_json($r['metadata_zlib']);
+        $kinds=[];$choices=[];
         $storageDates=array_intersect_key($values,WORKSPACE_TRIP_STORAGE_DATES);
         $tripFormulas=$isAvtovyvoz ? array_intersect_key($values['tripFormulas']??[],$compactInputs) : [];
         $tripChargeOptions=$isAvtovyvoz ? ($values['tripChargeOptions']??[]) : [];
@@ -288,7 +345,10 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $fieldColorFills[$column]=$fieldColorLists[$column]['statuses'][$code]['color']??'';
         }
         unset($values['clientOrderStatus'],$values['dropoffDetails'],$values['fieldColorStatuses']);
-        foreach($columns as $f){$key=$f['letter'];$cell=vitrine_cell_metadata($raw,$key);$kinds[$key]=$key==='A'?'status':(mb_strtolower(trim($f['label']))==='время'?'time':vitrine_clipboard_kind($cell,$key));
+        foreach($valueColumns as $f){$key=$f['letter'];$cell=vitrine_cell_metadata($raw,$key);
+            $display=display_cell($cell);if($display!==null){$baseline[$key]=$display;if(!isset($edits[(int)$r['id']][$key]))$values[$key]=$display;}
+            if ($projecting) continue;
+            $kinds[$key]=$key==='A'?'status':(mb_strtolower(trim($f['label']))==='время'?'time':vitrine_clipboard_kind($cell,$key));
             if(!$raw){$kinds[$key]=match(mb_strtolower($f['label'])){'дата'=>'date','время'=>'time',default=>$key==='A'?'status':'text'};}
             if (isset($compactInputs[$key])) $kinds[$key]=$compactInputs[$key];
             if (isset($calculated[$key])) $kinds[$key]=in_array($key,['BC','BE'],true) ? 'number' : 'money';
@@ -299,12 +359,15 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             if (isset($slots[$key])) $kinds[$key]='slot';
             if (isset($singleLine[$key])) $kinds[$key]='text';
             if ($t['slug']==='vyvoz' && $key==='AK') $kinds[$key]='text';
-            $display=display_cell($cell);if($display!==null){$baseline[$key]=$display;if(!isset($edits[(int)$r['id']][$key]))$values[$key]=$display;}
             if (($t['slug']!=='vyvoz' || $key!=='AK') && ($cell['dataValidation']['condition']['type']??'')==='ONE_OF_LIST') {
                 foreach ($cell['dataValidation']['condition']['values']??[] as $o) {
                     if (isset($o['userEnteredValue'])) $choices[$key][]=(string)$o['userEnteredValue'];
                 }
             }
+        }
+        if ($projecting && !$calculateProjection && !$operations) {
+            $values=array_intersect_key($values,$valueFields);
+            $baseline=array_intersect_key($baseline,$valueFields);
         }
         foreach($values as &$v)$v=workspace_string($v);unset($v);foreach($baseline as &$v)$v=workspace_string($v);unset($v);
         $rowEdits=[];foreach($edits[(int)$r['id']]??[] as $key=>$e){$values[$key]=$e['active']?$e['value']:($baseline[$key]??'');$rowEdits[$key]=['revision'=>(int)$e['revision'],'conflict'=>false,'value'=>$values[$key],'active'=>(bool)$e['active']];}
@@ -368,8 +431,10 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
             $values['Z']=workspace_trip_margin($values);
         }
         vitrine_apply_catalog_dependents($values,$refs[(int)$r['id']]??[],$dependentLinks,$entriesByName,$dependentValues);
-        $choices=array_diff_key(array_replace($choices,$boundChoices),$slots,$singleLine,$compactInputs);
-        if ($storageEnabled && !isset($links['AZ'])) $choices['AZ']=TERMINAL_STORAGE_MODES;
+        if (!$projecting) {
+            $choices=array_diff_key(array_replace($choices,$boundChoices),$slots,$singleLine,$compactInputs);
+            if ($storageEnabled && !isset($links['AZ'])) $choices['AZ']=TERMINAL_STORAGE_MODES;
+        }
         if ($unloadLink) {
             $point=$unloadPoints[$refs[(int)$r['id']]['K']['id']??0]??null;
             if ($point) {
@@ -382,8 +447,23 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
                 $choices['K']=workspace_unload_row_options($unloadOptions,$clientId,$clientName);
             }
         }
-        $statusId=$edits[(int)$r['id']]['A']['status_id']??null;$status=$byId[$statusId]??($byName[vitrine_status_key($values['A']??'')]??null);
-        if($status)$values['A']=$status['name'];$choices['A']=array_column($catalog['statuses'],'name');
+        $statusId=$edits[(int)$r['id']]['A']['status_id']??null;
+        $status=($statusId===null ? null : ($byId[$statusId]??null))??($byName[vitrine_status_key($values['A']??'')]??null);
+        if ($status) $values['A']=$status['name'];
+        $clientTotal=null;
+        if ($clientCatalog!==null && ($values['BL']??'')!=='' && (!$projecting || isset($filterColumns['BL']))) {
+            $clientTotal=workspace_trip_services_client_amount(
+                $values,$storage['clientBreakdown']??null,$storageOverrides,
+                $tripServices??workspace_trip_services_legacy($values,$tripChargeOptions),
+                workspace_trip_service_commission_rate($clientProfile),$commissionOverrides);
+        }
+        if ($projecting) {
+            $projection=array_intersect_key($values,$filterColumns);
+            if ($clientTotal!==null) $projection['BL'].=' / '.$clientTotal;
+            $rows[]=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
+            continue;
+        }
+        $choices['A']=array_column($catalog['statuses'],'name');
         $catalogFills=[];
         foreach ($colorLinks as $column=>$link) {
             $entryId=$refs[(int)$r['id']][$column]['id']??($entriesByName[$column][vitrine_catalog_key($values[$column]??'')]??0);
@@ -399,12 +479,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
         if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
         if ($commissionOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripServiceCommissionOverrides']=$commissionOverrides;
-        if ($clientCatalog!==null && ($values['BL']??'')!=='') {
-            $rows[array_key_last($rows)]['tripServicesClientTotal']=workspace_trip_services_client_amount(
-                $values,$storage['clientBreakdown']??null,$storageOverrides,
-                $tripServices??workspace_trip_services_legacy($values,$tripChargeOptions),
-                workspace_trip_service_commission_rate($clientProfile),$commissionOverrides);
-        }
+        if ($clientTotal!==null) $rows[array_key_last($rows)]['tripServicesClientTotal']=$clientTotal;
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;
         $derivedLabels=[];
@@ -437,7 +512,7 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
         if ($dropoffDetails!==null) $rows[array_key_last($rows)]['dropoffDetails']=$dropoffDetails;
         $rows[array_key_last($rows)]['sharedChoices']=$sharedChoices;
     }
-    return ['rowIds'=>$rowIds,'tripDateGroups'=>$manifest['tripDateGroups']??[],'tripDateToday'=>$manifest['tripDateToday']??null,'columns'=>$columns,'rows'=>$rows,'tripDraft'=>$tripDraft,'lastSuccess'=>null,'sheetTitle'=>$t['title'],'sourceKey'=>'workspace','sheetKey'=>$t['slug'],'table'=>$t,'statuses'=>$catalog['statuses'],'palette'=>$catalog['palette'],'sharedOptions'=>$sharedOptions,'sharedOptionCatalogs'=>$sharedCatalogs,'dropoffOptions'=>$dropoffOptions,'dropoffEnabled'=>(bool)$dropoffCatalog,
+    return ['rowIds'=>$rowIds,'columnFilters'=>$manifest['columnFilters']??(object)[],'tripDateGroups'=>$manifest['tripDateGroups']??[],'tripDateToday'=>$manifest['tripDateToday']??null,'columns'=>$columns,'rows'=>$rows,'tripDraft'=>$tripDraft,'lastSuccess'=>null,'sheetTitle'=>$t['title'],'sourceKey'=>'workspace','sheetKey'=>$t['slug'],'table'=>$t,'statuses'=>$catalog['statuses'],'palette'=>$catalog['palette'],'sharedOptions'=>$sharedOptions,'sharedOptionCatalogs'=>$sharedCatalogs,'dropoffOptions'=>$dropoffOptions,'dropoffEnabled'=>(bool)$dropoffCatalog,
         'unloadOptions'=>$unloadOptions,'unloadClients'=>$entriesByName['B']??[],'containerTypeRules'=>$containerTypeRules,
         'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences];
 }

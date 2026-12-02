@@ -87,24 +87,23 @@ function workspace_trip_date_group_label(string $key): string {
     return $date->format('j').' '.$months[(int)$date->format('n')-1].' '.$date->format('Y').' года ('.$weekdays[(int)$date->format('N')-1].')';
 }
 
-function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate): array {
+function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters): array {
     if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) return ['rowIds'=>$ids,'tripDateGroups'=>[]];
     $today=workspace_trip_today();
-    $rows=[];
-    if ($ids) {
-        $placeholders=implode(',',array_fill(0,count($ids),'?'));
-        $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS load_date FROM records
-            WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$ids]);
-    }
     $dates=[];
     $keys=[];
-    foreach ($rows as $row) {
-        $raw=$row['load_date']??'null';
-        $key=$keys[$raw]??=workspace_trip_date_group_key(json_decode($raw,true));
-        $dates[$key][]=(int)$row['row_num'];
+    foreach (array_chunk($ids,10000) as $batch) {
+        $placeholders=implode(',',array_fill(0,count($batch),'?'));
+        $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS load_date FROM records
+            WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$batch]);
+        foreach ($rows as $row) {
+            $raw=$row['load_date']??'null';
+            $key=$keys[$raw]??=workspace_trip_date_group_key(json_decode($raw,true));
+            $dates[$key][]=(int)$row['row_num'];
+        }
     }
     return workspace_trip_day_groups($table['id'],$dates,$today,
-        !array_filter(array_map('workspace_vyvoz_filter',['q','tripStatus','tripClient']),static fn(string $value): bool=>$value!==''));
+        !$hasColumnFilters && !array_filter(array_map('workspace_vyvoz_filter',['q','tripStatus','tripClient']),static fn(string $value): bool=>$value!==''));
 }
 
 function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous): array {

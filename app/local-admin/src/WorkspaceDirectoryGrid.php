@@ -54,13 +54,13 @@ function workspace_directory_grid_model(string $directory): array {
     ];
 }
 
-function workspace_directory_grid_data(string $directory, ?array $requestedRows = null): array {
-    if ($directory === 'entries') return workspace_catalog_directory_data($requestedRows);
-    if ($directory === 'clients') return workspace_client_grid_data($requestedRows);
+function workspace_directory_grid_data(string $directory,?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
+    if ($directory === 'entries') return workspace_catalog_directory_data($requestedRows,$complete,$ignoreToolbar);
+    if ($directory === 'clients') return workspace_client_grid_data($requestedRows,$complete,$ignoreToolbar);
     $model = workspace_directory_grid_model($directory);
     $employees = $directory === 'employees';
     $archive = ($_GET['archive'] ?? null) === '1';
-    $search = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
+    $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
     $flightStatuses = $directory === 'flight-statuses';
     $statusDirectory = workspace_order_status_directory($directory);
     $orderStatuses = $statusDirectory !== null || $flightStatuses;
@@ -111,7 +111,7 @@ function workspace_directory_grid_data(string $directory, ?array $requestedRows 
         if ($search !== '' && mb_stripos(implode(' ',array_diff_key($values,['C'=>true])),$search) === false) continue;
         $id = $entry['id'];
         $rowIds[] = $id;
-        if ($requested === null ? count($rows)>=100 : !isset($requested[$id])) continue;
+        if (!$complete && ($requested === null ? count($rows)>=100 : !isset($requested[$id]))) continue;
         $row = [
             'rowIndex'=>$id, 'rowLabel'=>count($rowIds), 'values'=>$values,
             'kinds'=>array_fill_keys(array_keys($values),'text'),
