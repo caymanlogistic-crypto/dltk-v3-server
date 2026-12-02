@@ -25,7 +25,8 @@ def main():
  if not tables or any(not re.fullmatch('[a-z_]+',t) for t in tables):raise SystemExit('Unexpected imported schema')
  statements=[f"REVOKE ALL PRIVILEGES ON `dltk_v3_test`.* FROM '{user}'@'%'"]
  for table in tables:
-  privileges='SELECT,INSERT' if table in ('change_history','outbox_events') else 'SELECT,INSERT,UPDATE,DELETE'
+  if table=='record_import_display':privileges='SELECT'
+  else:privileges='SELECT,INSERT' if table in ('change_history','outbox_events') else 'SELECT,INSERT,UPDATE,DELETE'
   statements.append(f"GRANT {privileges} ON `dltk_v3_test`.`{table}` TO '{user}'@'%'")
  sql(';'.join(statements))
  print(json.dumps({'status':'imported','tables':len(tables),'sha256':digest.hexdigest(),'appendOnlyAuditGrant':True}))
