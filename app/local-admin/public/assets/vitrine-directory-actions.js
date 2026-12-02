@@ -1,5 +1,7 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const actions = document.querySelector('[data-directory-row-actions]');
   const draftBody = document.getElementById('vitrine-draft-rows');
   const isEmployeeDirectory = document.body.dataset.vitrineCatalog === 'employees';
@@ -92,12 +94,12 @@
     event.stopPropagation();
     closeMenu(true);
   });
-  document.addEventListener('pointerdown',event=>{
+  on(document,'pointerdown',event=>{
     if (actions && !actions.contains(event.target) && !event.target.closest(triggerSelector)) closeMenu();
   });
   table.closest('.vitrine-table-scroll').addEventListener('scroll',()=>closeMenu());
-  window.addEventListener('resize',()=>closeMenu());
-  window.addEventListener('vitrine-rows-updated',()=>{ if (trigger && !trigger.isConnected) closeMenu(); });
+  on(window,'resize',()=>closeMenu());
+  on(window,'vitrine-rows-updated',()=>{ if (trigger && !trigger.isConnected) closeMenu(); });
 
   try {
     const feedback = sessionStorage.getItem(feedbackKey);
@@ -360,4 +362,4 @@
       deleteDialog.showModal();
     }
   });
-})();
+}, ['VitrineDirectoryActions', 'VitrineDirectoryDrafts']);

@@ -1,5 +1,7 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
+  const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
   const form = document.querySelector('.vitrine-catalog-search');
   const grid = window.VitrineRows;
   const field = form?.elements.q;
@@ -69,7 +71,7 @@
       }
       await request;
     } catch (error) {
-      if (sequence===updateSequence) {
+      if (!scope?.inactive && sequence===updateSequence) {
         window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось выполнить поиск.'});
       }
     } finally {
@@ -91,4 +93,4 @@
     event.preventDefault();
     update();
   });
-})();
+}, []);

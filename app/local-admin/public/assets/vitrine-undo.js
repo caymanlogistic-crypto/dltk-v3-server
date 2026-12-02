@@ -1,9 +1,10 @@
 (() => {
   'use strict';
-  const buttons = {
+  const viewButtons = () => ({
     undo:document.querySelector('[data-vitrine-undo]'),
     redo:document.querySelector('[data-vitrine-redo]')
-  };
+  });
+  let buttons = viewButtons();
   if (!buttons.undo || !buttons.redo) return;
   const url = window.DltkPaths.path('/api/workspace/undo');
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
@@ -56,7 +57,7 @@
 
   function updateButtons() {
     for (const [direction,button] of Object.entries(buttons)) {
-      button.disabled = saving || Boolean(pendingCopy || historyAfterWrite) || !(clipboardStep(direction) || savedStep(direction));
+      if (button) button.disabled = saving || Boolean(pendingCopy || historyAfterWrite) || !(clipboardStep(direction) || savedStep(direction));
     }
   }
 
@@ -128,7 +129,10 @@
     });
   }
 
-  window.VitrineClipboardHistory = Object.freeze({trackCopy,settled:()=>pendingCopy,refresh:readStatus,refreshAfterWrite});
+  window.VitrineClipboardHistory = Object.freeze({
+    trackCopy, settled:()=>pendingCopy, refresh:readStatus, refreshAfterWrite,
+    busy:()=>Boolean(saving || historyAfterWrite),
+  });
 
   function editorBusy() {
     return Boolean(document.querySelector('dialog[open]') || window.VitrineGrid?.editing()
@@ -222,7 +226,14 @@
     event.preventDefault();
     if (!event.repeat) void moveHistory(direction);
   });
-  for (const [direction,button] of Object.entries(buttons)) button.addEventListener('click',() => moveHistory(direction));
+  document.addEventListener('click',event => {
+    const button = event.target.closest?.('[data-vitrine-undo],[data-vitrine-redo]');
+    if (button && !button.disabled) void moveHistory(button.hasAttribute('data-vitrine-undo') ? 'undo' : 'redo');
+  });
+  window.addEventListener('vitrine:view-mounted',() => {
+    buttons = viewButtons();
+    updateButtons();
+  });
   document.addEventListener('close',() => {
     void readStatus();
     scheduleRemoteRefresh();

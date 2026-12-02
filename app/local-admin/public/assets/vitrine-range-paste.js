@@ -1,5 +1,6 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const grid=window.VitrineGrid, range=window.VitrineRange, rows=window.VitrineRows;
   if (!grid || !range || !rows) return;
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
@@ -241,4 +242,4 @@
     });
   }
   window.VitrineRangePaste=Object.freeze({busy:()=>busy,paste,undo,requiresForm});
-})();
+}, ['VitrineRangePaste']);

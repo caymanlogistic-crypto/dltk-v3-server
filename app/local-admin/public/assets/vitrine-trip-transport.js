@@ -1,5 +1,6 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const dialog=document.getElementById('trip-transport-dialog');
   if (!dialog) return;
   const form=dialog.querySelector('form');
@@ -217,4 +218,4 @@
       state.request.abort();
     }
   });
-})();
+}, ['VitrineTripTransport']);

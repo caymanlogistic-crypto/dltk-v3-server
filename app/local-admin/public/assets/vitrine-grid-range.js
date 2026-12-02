@@ -1,5 +1,9 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
+  const cancelAnimationFrame = scope?.cancelFrame ?? window.cancelAnimationFrame.bind(window);
   const grid = window.VitrineGrid;
   const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const rows = window.VitrineRows;
@@ -20,7 +24,8 @@
   const invalidCopies = new Set();
   let copiedSelection = null;
   let singleSelection = null;
-  let clipboard = null;
+  let clipboard = scope?.carry.clipboard ?? null;
+  const view=window.VitrineGridScope.currentTripView;
   let drag = null;
   let scrollFrame = 0;
   let swallowClick = false;
@@ -185,7 +190,7 @@
     }
   }
 
-  window.addEventListener('pointermove',event=>{
+  on(window,'pointermove',event=>{
     if (drag?.pointer!==event.pointerId || !(event.buttons&1)) return;
     drag.x=event.clientX;
     drag.y=event.clientY;
@@ -197,9 +202,9 @@
     cancelAnimationFrame(scrollFrame);
     scrollFrame=0;
   }
-  window.addEventListener('pointerup',event=>{if (drag?.pointer===event.pointerId) finishDrag();});
-  window.addEventListener('pointercancel',finishDrag);
-  window.addEventListener('blur',finishDrag);
+  on(window,'pointerup',event=>{if (drag?.pointer===event.pointerId) finishDrag();});
+  on(window,'pointercancel',finishDrag);
+  on(window,'blur',finishDrag);
   table.addEventListener('click',event=>{
     const header=event.target.closest(rowHeaders);
     if (header && !event.target.closest('button,a') && !grid.editing() && !grid.rangeBusy()) {
@@ -213,7 +218,7 @@
     event.preventDefault();
     event.stopImmediatePropagation();
   },true);
-  window.addEventListener('vitrine-cell-selected',()=>{
+  on(window,'vitrine-cell-selected',()=>{
     const active=table.querySelector('.is-current-cell');
     if (!active) return;
     const previousSingle=singleSelection;
@@ -223,10 +228,10 @@
     else if (!same(previousSingle,singleSelection)) draw();
   });
   for (const name of ['vitrine-rows-updated','vitrine-columns-updated']) {
-    window.addEventListener(name,()=>{if (painted.size || range || copiedRange || selectedRows.size) draw();});
+    on(window,name,()=>{if (painted.size || range || copiedRange || selectedRows.size) draw();});
   }
 
-  document.addEventListener('keydown',event=>{
+  on(document,'keydown',event=>{
     if (window.VitrineClipboardMenu?.opened()) return;
     const header=event.target.closest(rowHeaders);
     if (header && ['Enter',' ','Escape'].includes(event.key) && !grid.editing() && !grid.rangeBusy()) {
@@ -325,7 +330,10 @@
 
   function showClipboard(state) {
     resetCopyCheck();
-    ({clipboard,copiedRange,copiedSelection}=state);
+    clipboard=state.clipboard;
+    if (scope) scope.carry.clipboard=clipboard;
+    copiedRange=state.view===view ? state.copiedRange : null;
+    copiedSelection=state.view===view ? state.copiedSelection : null;
     singleSelection=null;
     draw();
     if (copiedRange && document.body.hasAttribute('data-copy-diagnostics')) checkCopiedFormats(copiedRange).catch(()=>{});
@@ -342,8 +350,8 @@
   }
 
   function copied(area,data,selection) {
-    const before={clipboard,copiedRange,copiedSelection};
-    const after={clipboard:{...data,rowColumns:area.wholeRows ? area.columns : null},copiedRange:area,copiedSelection:selection};
+    const before={clipboard,copiedRange,copiedSelection,view};
+    const after={clipboard:{...data,rowColumns:area.wholeRows ? area.columns : null},copiedRange:area,copiedSelection:selection,view};
     showClipboard(after);
     void window.VitrineClipboardHistory?.trackCopy(async direction=>{
       const state=direction==='undo' ? before : after;
@@ -352,8 +360,7 @@
       } catch {
         throw new Error('Разрешите сайту запись в буфер обмена и повторите действие.');
       }
-      showClipboard(state);
-      flashCopiedCells(state.copiedRange??area);
+      window.VitrineRange.restoreClipboard(state,area);
     });
   }
 
@@ -426,15 +433,19 @@
     return {rowKeys:rowKeys.slice(r,r+height),columns:columns.slice(c,c+width)};
   }
 
-  document.addEventListener('input',event=>{
+  on(document,'input',event=>{
     if (event.inputType==='insertFromPaste') window.VitrineRange.pasted();
   });
   window.VitrineRange=Object.freeze({
     blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, selectHeader, rowSelection, rowTarget, clearRows,
     copy, parse, cellText, destination, rowsForPaste:cell=>addresses(cell).rowKeys,
     clipboardText:()=>clipboard?.text,
+    restoreClipboard(state,area) {
+      showClipboard(state);
+      if (state.view===view) flashCopiedCells(state.copiedRange??area);
+    },
     copiedRowColumns:text=>matchesClipboard(text) ? clipboard.rowColumns : null,
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
     pasted(){if (removeCopyHighlight()) draw();}
   });
-})();
+}, ['VitrineRange']);

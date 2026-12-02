@@ -93,6 +93,7 @@
         if (measureNow) measure();
       },
       mark,
+      disconnect: () => size.disconnect(),
     };
     controllers.set(table,controller);
     return controller;
@@ -151,5 +152,10 @@
     parser.observe(document.documentElement,{childList:true,subtree:true});
     document.addEventListener('DOMContentLoaded',()=>parser.disconnect(),{once:true});
   }
-  window.VitrineGridLayout = Object.freeze({forTable,finishInitial,setWidth});
+  function release(table) {
+    controllers.get(table)?.disconnect();
+    controllers.delete(table);
+  }
+
+  window.VitrineGridLayout = Object.freeze({forTable,finishInitial,setWidth,release});
 })();

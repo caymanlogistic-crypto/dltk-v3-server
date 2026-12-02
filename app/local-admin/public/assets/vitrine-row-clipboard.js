@@ -1,5 +1,5 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   const range=window.VitrineRange, rows=window.VitrineRows, grid=window.VitrineGrid;
   if (!range || !rows || !grid) return;
   const ready=()=>!grid.editing() && !grid.rangeBusy();
@@ -43,4 +43,4 @@
   }
 
   window.VitrineRowClipboard=Object.freeze({rowActions,pasteOptions,paste});
-})();
+}, ['VitrineRowClipboard']);

@@ -1,5 +1,8 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   let active = null;
   let clearTarget = null;
   const clearDialog = document.querySelector('[data-clear-cell-dialog]');
@@ -1042,7 +1045,7 @@
       field.dispatchEvent(new InputEvent('input',{inputType:'insertText',bubbles:true}));
     }
   }
-  window.addEventListener('vitrine-statuses-updated', event => {
+  on(window,'vitrine-statuses-updated', event => {
     const statuses = event.detail.statuses;
     const key = text => text.trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
     document.querySelectorAll('td[data-column="A"]').forEach(cell => {
@@ -1083,7 +1086,7 @@
   table?.addEventListener('animationend', event => {
     if (event.animationName === 'vitrine-cell-saved') event.target.classList.remove('just-saved','just-remote');
   });
-  document.addEventListener('click', event => {
+  on(document,'click', event => {
     if (!active || active.panel.contains(event.target) || active.cell.contains(event.target)
         || event.target.closest('[data-vitrine-quick-catalog]')) return;
     if (!active.saving && !hasDraft(active)) {
@@ -1121,7 +1124,7 @@
   const account=document.body.dataset.workspaceUser;
   const selectionKey=isTripGrid && account ? JSON.stringify([
     'vitrine.selection',document.querySelector('meta[name="app-base-path"]')?.content??'',account,
-    window.VitrineGridScope.currentTripView,new URLSearchParams(location.search).get('archive')==='1'
+    window.VitrineGridScope.currentTripView,new URLSearchParams(scope?.url?.search ?? location.search).get('archive')==='1'
   ]) : null;
   let remembered=readTripSelection(), tripGridUsed=false, selectionFrame=0;
   let selected=isTripGrid ? null : cells.find(cell=>!cell.hidden)??null;
@@ -1222,12 +1225,12 @@
   }
 
   if (!isTripGrid) select(selected);
-  window.addEventListener('vitrine-columns-updated',()=>{
+  on(window,'vitrine-columns-updated',()=>{
     rowCells=visibleRows();
     if (isTripGrid) return restoreTripSelection();
     if (selected?.hidden) select(selected.parentElement.querySelector('td[data-edit-cell]:not([hidden])'));
   });
-  window.addEventListener('vitrine-rows-updated',()=>{
+  on(window,'vitrine-rows-updated',()=>{
     cells=Array.from(document.querySelectorAll('td[data-edit-cell]'));rowCells=visibleRows();
     if (isTripGrid) return restoreTripSelection();
     const replacement=selected && cells.find(cell=>cell.dataset.row===selected.dataset.row&&cell.dataset.column===selected.dataset.column);
@@ -1335,7 +1338,7 @@
     }
   });
 
-  document.addEventListener('keydown', event => {
+  on(document,'keydown', event => {
     if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
     if (event.key === 'F6' && !document.querySelector('dialog[open]')) {
       event.preventDefault();
@@ -1430,7 +1433,7 @@
     return event.target===document.body || event.target.matches('.vitrine-table-scroll') ||
       event.target.closest('td[data-edit-cell],[data-trip-row-selector]');
   }
-  document.addEventListener('copy', event => {
+  on(document,'copy', event => {
     const range=window.VitrineRange;
     if (active || !event.clipboardData || !range) return;
     const wholeRows=Boolean(clipboardRowContext(event) && range.rowSelection().length);
@@ -1438,7 +1441,7 @@
     if (!cell && !wholeRows) return;
     range.copy(cell,event,wholeRows).catch(error=>report(error.message || 'Не удалось скопировать диапазон.','danger'));
   });
-  document.addEventListener('paste', event => {
+  on(document,'paste', event => {
     if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
     const range=window.VitrineRange;
     const fromSelectedRows=clipboardRowContext(event) && range?.rowSelection().length;
@@ -1550,7 +1553,7 @@
       setTabStop(visibleTripTabStop());
     });
   },{passive:true});
-  window.addEventListener('resize', fitEditor);
+  on(window,'resize', fitEditor);
   window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clearUnavailableSelection,rememberCreatedTripRows,
     editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,
@@ -1562,4 +1565,4 @@
       if (cell.isConnected) flash(cell);
     }
   });
-})();
+}, ['VitrineGrid']);

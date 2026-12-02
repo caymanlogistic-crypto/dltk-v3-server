@@ -1,5 +1,8 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   const table=document.querySelector('.vitrine-table');
   const reset=document.querySelector('[data-vitrine-column-filter-reset]');
   const bar=document.querySelector('[data-column-filter-bar]');
@@ -372,10 +375,10 @@
     open(trigger);
   });
   reset.addEventListener('click',()=>save({clearAll:true}));
-  document.addEventListener('pointerdown',event=>{
+  on(document,'pointerdown',event=>{
     if (editor && !editor.panel.contains(event.target) && !editor.trigger.contains(event.target)) close();
   },true);
-  document.addEventListener('scroll',position,true);
+  on(document,'scroll',position,true);
   viewport.addEventListener('scroll',()=>{
     if (scrollLeft===viewport.scrollLeft) return;
     scrollLeft=viewport.scrollLeft;
@@ -384,13 +387,17 @@
   table.addEventListener('pointermove',()=>{
     if (draggingColumns()) scheduleGroups();
   },{passive:true});
-  window.addEventListener('resize',position);
-  window.addEventListener('vitrine-columns-updated',position);
-  window.addEventListener('vitrine-columns-updated',updateColumns);
-  const resizeObserver=new ResizeObserver(scheduleGroups);
+  on(window,'resize',position);
+  on(window,'vitrine-columns-updated',position);
+  on(window,'vitrine-columns-updated',updateColumns);
+  const resizeObserver=new ResizeObserver(() => {
+    if (!scope?.inactive) scheduleGroups();
+  });
+  scope?.observe(resizeObserver);
+  scope?.cleanup(() => close(false));
   resizeObserver.observe(viewport);
   resizeObserver.observe(table);
   updateColumns();
   sync(filters);
   window.VitrineColumnFilters=Object.freeze({sync});
-})();
+}, ['VitrineColumnFilters']);

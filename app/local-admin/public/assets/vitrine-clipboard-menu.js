@@ -237,7 +237,7 @@
   document.addEventListener('pointerdown',event=>{
     if (menu && !menu.contains(event.target)) close(true);
   },true);
-  window.VitrineClipboardMenu=Object.freeze({opened:()=>Boolean(menu?.isConnected)});
+  window.VitrineClipboardMenu=Object.freeze({opened:()=>Boolean(menu?.isConnected),close});
   document.addEventListener('scroll',()=>close(),{capture:true,passive:true});
   window.addEventListener('resize',()=>close());
 })();

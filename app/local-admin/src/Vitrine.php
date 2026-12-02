@@ -615,6 +615,16 @@ function render_vitrine(): void {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
+    $tripViewFragment=($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
+    if ($tripViewFragment) {
+        $requested=$_GET['tripView']??null;
+        if (($_GET['table']??null)!=='vyvoz' || isset($_GET['catalog']) || isset($_GET['quickCatalog'])
+            || !is_string($requested) || ($requested!=='main' && !isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]))) {
+            throw new ApiError('invalid_trip_view','Не найден выбранный вид Автовывоза.',404);
+        }
+        header('Cache-Control: no-store');
+    }
+    header('Vary: Accept',false);
     $eventCursor=(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
     $error = null;
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
@@ -654,6 +664,7 @@ function render_vitrine(): void {
         }
     }
     catch (Throwable $e) {
+        if ($tripViewFragment) throw $e;
         http_response_code($directory && $e instanceof ApiError ? $e->httpStatus : 503);
         $error = $e instanceof ApiError ? $e->publicMessage : 'Не удалось прочитать данные. Проверьте доступность локальной базы и обновите страницу.';
     }
