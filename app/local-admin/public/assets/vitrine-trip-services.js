@@ -136,7 +136,7 @@
   function updateServiceChoices() {
     const selected=new Map();
     for (const {item,factor} of active.lines.values()) {
-      if (!item.choiceGroup || !readQuantity(factor.value)?.units) continue;
+      if (!item.choiceGroup || readQuantity(factor.value)?.units===0n) continue;
       if (!selected.has(item.choiceGroup)) selected.set(item.choiceGroup,new Set());
       selected.get(item.choiceGroup).add(item.code);
     }
@@ -591,6 +591,7 @@
     active.trip=trip??{};
     active.commission=commission;
     commissionColumn.hidden=!commission;
+    serviceTable.toggleAttribute('data-service-commission',Boolean(commission));
     renderStorage(active,data);
     let section;
     for (const item of items) {
@@ -719,8 +720,12 @@
     const items={},commissionEdits={};
     for (const [id,line] of context.lines) {
       if (!line.item.editable) continue;
-      const base=line.base.value.trim(),factor=line.factor.value.trim()||'0';
+      let base=line.base.value.trim();
+      const factor=line.factor.value.trim()||'0';
       const quantity=readQuantity(factor);
+      if (line.item.choiceGroup && quantity?.units===0n && base!=='' && readRate(base)===null) {
+        base=line.entry?.base.trim()??line.quote?.amount??'';
+      }
       if (quantity?.units===0n && !line.entry && !line.base.hasAttribute('data-trip-manual')) continue;
       const rate=readRate(base);
       const legacy=rate===null && line.entry?.base.trim()===base && quantity &&

@@ -3611,10 +3611,21 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   .vitrine-services-rate { flex-direction:column; align-items:flex-start; }
   .vitrine-service-rates td.vitrine-services-amount { white-space:normal; overflow-wrap:anywhere; }
 }
-@media(max-width:420px) {
-  .vitrine-service-rates:has(.vitrine-service-commission-column:not([hidden])) .vitrine-service-rate-column { width:62px; }
-  .vitrine-service-rates:has(.vitrine-service-commission-column:not([hidden])) .vitrine-services-rate .field-input { inline-size:100%; }
-  .vitrine-service-rates:has(.vitrine-service-commission-column:not([hidden])) .vitrine-service-amount-column { width:52px; }
+@media(max-width:460px) {
+  .vitrine-service-rates[data-service-commission] > colgroup { display:none; }
+  .vitrine-service-rates[data-service-commission] > tbody { display:block; }
+  .vitrine-service-rates[data-service-commission] tr:not([hidden]) {
+    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) minmax(0,.9fr) minmax(0,1.1fr);
+    align-items:center; border-block-end:1px solid var(--line);
+  }
+  .vitrine-service-rates[data-service-commission] :is(th,td) { min-inline-size:0; border-block-end:0; }
+  .vitrine-service-rates[data-service-commission] :is(th[scope="row"],.vitrine-service-section th:first-child) {
+    grid-column:1 / -1;
+  }
+  .vitrine-service-rates[data-service-commission] .vitrine-service-section:has(.vitrine-services-commission) th:first-child {
+    grid-column:1 / -2;
+  }
+  .vitrine-service-rates[data-service-commission] .vitrine-services-rate .field-input { inline-size:100%; }
 }
 
 /* Выпадающие списки */
