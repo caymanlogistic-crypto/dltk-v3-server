@@ -116,6 +116,10 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false): array {
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $numericInputs=$storageEnabled ? WORKSPACE_TRIP_CALC_INPUTS : [];
     $singleLine+=array_fill_keys(array_keys($numericInputs),true);
+    if ($isAvtovyvoz) {
+        $singleLine+=array_fill_keys(array_keys(WORKSPACE_TRIP_INVOICE_NUMBERS),true);
+        $numericInputs+=array_fill_keys(array_keys(WORKSPACE_TRIP_INVOICE_AMOUNTS),'money');
+    }
     $orderStatusEnabled=isset($links['B']) && workspace_client_order_status_can_view($t);
     $fieldColorLists=[];
     foreach (workspace_trip_field_status_directories() as $column=>$details) {
