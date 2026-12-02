@@ -198,7 +198,7 @@
       if (!result.changed) {applied=true;return;}
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
       rememberMove(moved);
-      await window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,groups:result.groups});
+      await window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,groups:result.groups,searchGroups:result.searchGroups});
       if (!tripOrder && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
         findRow(moved)?.querySelector(dragButton)?.focus({preventScroll:true});
       }

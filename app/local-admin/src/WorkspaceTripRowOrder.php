@@ -5,6 +5,11 @@ function workspace_trip_row_order_prefix(int $tableId): string {
     return 'trip-row-order-'.$tableId.'-';
 }
 
+function workspace_trip_order_visible_groups(array $groups,array $matches): array {
+    return array_map(static fn(array $rows): array=>
+        array_values(array_filter($rows,static fn(int $row): bool=>isset($matches[$row]))),$groups);
+}
+
 function workspace_trip_order_records(array $table): PDOStatement {
     if ($table['carrier_column']==='S' && wquery("SELECT 1 FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records' AND INDEX_NAME='idx_vyvoz_order_scan'
@@ -139,6 +144,14 @@ function workspace_trip_row_reorder(): never {
         array_splice($next,$position,0,[$source]);
         $result=['saved'=>true,'changed'=>$crossesDay || $next!==$current];
         if (!$result['changed']) return $result;
+        $search=workspace_vyvoz_filter('q');
+        $searchGroups=null;
+        if ($search!=='' && workspace_vyvoz_filter('tripStatus')==='' && workspace_vyvoz_filter('tripClient')===''
+            && array_sum(array_map('count',$ordered))<=256 && !workspace_column_filters($table)) {
+            require_once __DIR__.'/WorkspaceTripSearch.php';
+            $searchMatches=workspace_trip_search_group_matches($table,array_merge(...array_values($ordered)),$search);
+            $searchGroups=workspace_trip_order_visible_groups($ordered,$searchMatches);
+        }
         $before=array_search($source,$ordered[$sourceDate],true)+1;
         $prefix=workspace_trip_row_order_prefix($table['id']);
         $nextGroups=[$date=>$next];
@@ -169,6 +182,15 @@ function workspace_trip_row_reorder(): never {
         workspace_event('trip.row.reordered',['tableSlug'=>'vyvoz','row'=>$source,'target'=>$target,
             'direction'=>$crossesDay ? ($date<=>$sourceDate) : ($position+1<=>$before),'requestId'=>$requestId]);
         $result['groups']=['before'=>$ordered,'after'=>$nextGroups];
+        if ($searchGroups!==null) {
+            // Only the moved record's searchable values can change within this write.
+            if ($crossesDay) {
+                unset($searchMatches[$source]);
+                $searchMatches+=workspace_trip_search_group_matches($table,[$source],$search);
+            }
+            $result['searchGroups']=['search'=>$search,'limit'=>WORKSPACE_MANIFEST_LIMIT,'before'=>$searchGroups,
+                'after'=>workspace_trip_order_visible_groups($nextGroups,$searchMatches)];
+        }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$requestId,wjson($result)]);
         return $result;
     },true);

@@ -312,29 +312,18 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
             $scope=$archive ? "FROM (SELECT id,row_num,values_json $visibleRows) AS r" : 'FROM records r';
             $where=$archive ? 'WHERE TRUE' : $baseFilter;
             $extra=$conditions ? ' AND '.implode(' AND ',$conditions) : '';
-            $canViewDocuments=workspace_fleet_trip_documents_can_view($t['id']);
-            $documents=$canViewDocuments ? 'd.document_text' : 'NULL';
-            $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id' : '';
-            $selectRecords=static fn(string $from,string $filter,array $parameters): PDOStatement=>wquery(
-                "SELECT r.row_num,r.values_json,$documents AS documents,
-                (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
-                 FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
-                 WHERE rr.record_id=r.id) AS cell_references, cv.status_id
-                $from
-                LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
-                $joinDocuments $filter $extra ORDER BY r.row_num DESC",$parameters);
             $records=null;
             if (!$archive && $t['carrier_column']==='S' && workspace_vyvoz_manifest_index_visible()) {
                 try {
                     $indexed="WHERE r.table_id=? AND r.archived=0 AND (r.vyvoz_manifest_visible OR EXISTS
                         (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
-                    $records=$selectRecords('FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)',
-                        $indexed,[$t['id'],...array_slice($args,4)]);
+                    $records=workspace_trip_search_records($t,'FROM records r FORCE INDEX (idx_vyvoz_manifest_scan)',
+                        $indexed.$extra,[$t['id'],...array_slice($args,4)]);
                 } catch (PDOException $error) {
                     if (($error->errorInfo[1]??null)!==1176) throw $error;
                 }
             }
-            $records??=$selectRecords($scope,$where,$args);
+            $records??=workspace_trip_search_records($t,$scope,$where.$extra,$args);
             $ids=workspace_trip_search_ids($t,$records,$query,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
             return $archive ? $ids : array_reverse($ids);
         }

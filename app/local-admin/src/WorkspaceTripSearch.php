@@ -5,6 +5,26 @@ require_once __DIR__.'/VitrineClipboard.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
 
+function workspace_trip_search_records(array $table,string $from,string $where,array $args): PDOStatement {
+    $canViewDocuments=workspace_fleet_trip_documents_can_view($table['id']);
+    $documents=$canViewDocuments ? 'd.document_text' : 'NULL';
+    $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id' : '';
+    return wquery("SELECT r.row_num,r.values_json,$documents AS documents,
+        (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
+         FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+         WHERE rr.record_id=r.id) AS cell_references, cv.status_id
+        $from
+        LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
+        $joinDocuments $where ORDER BY r.row_num DESC",$args);
+}
+
+function workspace_trip_search_group_matches(array $table,array $rows,string $search): array {
+    $slots=implode(',',array_fill(0,count($rows),'?'));
+    $records=workspace_trip_search_records($table,'FROM records r',
+        "WHERE r.table_id=? AND r.archived=0 AND r.row_num IN ($slots)",[$table['id'],...$rows]);
+    return array_fill_keys(workspace_trip_search_ids($table,$records,$search,null),true);
+}
+
 function workspace_trip_search_ids(array $table,PDOStatement $records,string $query,?int $limit=WORKSPACE_MANIFEST_LIMIT): array {
     $columns=array_filter($table['columns'],static fn(array $column): bool=>
         workspace_vitrine_field_visible($column,$table['id']) &&

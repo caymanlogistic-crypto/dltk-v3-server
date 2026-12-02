@@ -57,7 +57,7 @@
       replace(remaining,next);
     }
 
-    function reorderedManifest(ids,{before,after},today) {
+    function reorderedManifest(ids,{before,after},today,filtered=false) {
       if (!markers.length) return null;
       const nextIds=[],nextMarkers=[];
       let index=0, matched=0, recalculatesStart=false;
@@ -74,8 +74,8 @@
         if (group.join(',')!==before[marker.key].join(',')) return null;
         const moved=after[marker.key];
         matched++;
-        if (!moved.length && marker.key===firstDated && marker.key<today) recalculatesStart=true;
-        if (moved.length || marker.key<=lastDay) {
+        if (!filtered && !moved.length && marker.key===firstDated && marker.key<today) recalculatesStart=true;
+        if (moved.length || (!filtered && marker.key<=lastDay)) {
           nextMarkers.push({...marker,rowId:moved[0]??null,count:moved.length});
         }
         nextIds.push(...moved);
