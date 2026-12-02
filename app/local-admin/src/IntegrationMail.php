@@ -4,7 +4,7 @@ const INTEGRATION_MAIL_HOST='mail.dltkmsk.ru';
 
 function integration_mail_field_valid(string $field, string $value): bool {
     if ($value==='' || strlen($value)>256 || preg_match('/[\x00-\x1f\x7f]/',$value)) return false;
-    return $field==='password' || ($field==='login' && !preg_match('/\s/u',$value));
+    return $field==='password' || ($field==='login' && preg_match('/^\S+$/uD',$value)===1);
 }
 
 function integration_mail_check(string $login, string $password, ?callable $authenticate=null): void {
@@ -110,14 +110,18 @@ function integration_mail_conversation(string $protocol, string $login, string $
         $send('AUTH LOGIN');
         [$status]=integration_mail_smtp_response($read);
         foreach ([$login,$password] as $answer) {
-            if ($status!==334) break;
+            integration_mail_smtp_require($status,334);
             $send(base64_encode($answer));
             [$status]=integration_mail_smtp_response($read);
         }
     } else {
         integration_mail_unavailable();
     }
-    if ($status===235) return;
+    integration_mail_smtp_require($status,235);
+}
+
+function integration_mail_smtp_require(int $status, int $expected): void {
+    if ($status===$expected) return;
     if (in_array($status,[534,535],true)) {
         throw new IntegrationServiceError('credentials','Проверьте учётные данные почты.');
     }

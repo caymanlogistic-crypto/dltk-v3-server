@@ -100,6 +100,15 @@ try {
         ['220 greeting','250 AUTH LOGIN','334 login','334 password','235 accepted']);
     verify($commands===['EHLO dltk.local','AUTH LOGIN',base64_encode($fakeMailLogin),base64_encode($fakeMailPassword)],
         'SMTP LOGIN supports explicit challenge responses only');
+    foreach ([[],['334 login']] as $challenges) {
+        try {
+            mail_commands('SMTP',$fakeMailLogin,$fakeMailPassword,
+                array_merge(['220 greeting','250 AUTH LOGIN'],$challenges,['235 premature']));
+            throw new RuntimeException('Unexpected acceptance of premature SMTP success');
+        } catch (IntegrationServiceError $error) {
+            verify($error->kind==='unavailable','SMTP LOGIN requires both challenges before accepting success');
+        }
+    }
 
     $calls=[];
     $mock=static function(string $service,string $url,?array $payload,array $headers)
