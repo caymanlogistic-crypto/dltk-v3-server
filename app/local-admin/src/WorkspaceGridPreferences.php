@@ -301,6 +301,9 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             $subtotals=array_filter($grid['columns'],static fn(array $column): bool=>!empty($column['tripServiceSubtotal']));
             $optional=array_unique([...$optional,...array_column($subtotals,'letter')]);
         }
+        if (($grid['tripView']??null)==='counterparty-settlements' && ($_GET['tripInvoiceColumns']??null)!=='1') {
+            $optional=array_unique([...$optional,...array_intersect($columns,WORKSPACE_TRIP_INVOICE_COLUMNS)]);
+        }
         if ($optional) {
             // Pages with an old column list can only change that list.
             foreach (['order'=>$columns,'pinned'=>[]] as $key=>$baseline) {

@@ -201,6 +201,26 @@
     return groups.join(' ');
   }
 
+  function bindDecimalMoney(field,{allowSign=false}={}) {
+    field.inputMode='decimal';
+    field.addEventListener('input',()=>{
+      const {value,selectionStart}=field;
+      const spaces=/[ \u00a0\u202f]/g;
+      const compact=value.replace(spaces,'').replace('.',',');
+      const sign=allowSign && /^[+-]/.test(compact) ? compact[0] : '';
+      const unsigned=compact.slice(sign.length);
+      if (!/^[0-9]{0,12}(?:,[0-9]{0,2})?$/.test(unsigned)) return;
+      const [whole,fraction]=unsigned.split(',');
+      const formatted=sign+formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
+      if (formatted===value) return;
+      const cursor=value.slice(0,selectionStart).replace(spaces,'').length;
+      let end=0;
+      for (let count=0; count<cursor; end++) if (formatted[end]!==' ') count++;
+      field.value=formatted;
+      field.setSelectionRange(end,end);
+    });
+  }
+
   function mask(maxDigits,placeholder,format,read) {
     return {format,read,bind:(field,{digitsOnlyPaste=false,formula=false}={})=>bindDigits(field,
       {maxDigits,placeholder:formula ? '=' : placeholder,format,read,digitsOnlyPaste,formula})};

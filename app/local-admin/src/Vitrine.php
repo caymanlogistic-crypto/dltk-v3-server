@@ -30,8 +30,8 @@ function vitrine_edit_row_ids(array $body): array {
 
 function vitrine_apply_trip_view(array $data): array {
     $data['table']=workspace_trip_view_grid($data['table']);
-    if (isset($data['table']['tripView'])) {
-        $data['columns']=workspace_trip_view_columns($data['columns'],$data['table']['tripView']);
+    if ($data['table']['slug']==='vyvoz') {
+        $data['columns']=workspace_trip_view_columns($data['columns'],$data['table']['tripView']??'');
     }
     return $data;
 }
@@ -128,7 +128,7 @@ function vitrine_rows_endpoint(): never {
         // A tab opened before the expansion still has the old headers.
         $columns=workspace_trip_view_columns($columns,'terminal-expenses',false);
     }
-    if ($directory===null && $data['table']['slug']==='vyvoz') $columns=workspace_project_trip_service_columns($columns);
+    if ($directory===null && $data['table']['slug']==='vyvoz') $columns=workspace_project_trip_api_columns($columns);
     if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='2') {
         // Keep rows aligned with headers in tabs opened before the latest client column.
         $unsupported=($_GET['clientRequisites']??'')==='1'
@@ -201,6 +201,10 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     $column=$body['column'];
     $value=$body['value'];
     if (isset(WORKSPACE_TRIP_CALC_INPUTS[$column]) && workspace_trip_storage_enabled($data['table'])) {
+        workspace_trip_calc_input($value);
+        return [];
+    }
+    if ($data['table']['slug']==='vyvoz' && isset(WORKSPACE_TRIP_INVOICE_AMOUNTS[$column])) {
         workspace_trip_calc_input($value);
         return [];
     }
@@ -377,6 +381,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
     $submittedValue=$body['value'];
+    if ($data['table']['slug']==='vyvoz' && isset(WORKSPACE_TRIP_INVOICE_AMOUNTS[$body['column']]) && !$body['reset']) {
+        $body['value']=workspace_trip_calc_input($submittedValue);
+    }
     $formulaField=workspace_trip_supports_formula($data['table']['slug'],$body['column']);
     $formula=$formulaField && !$body['reset'] && !$clear && str_starts_with(ltrim($submittedValue),'=')
         ? trim($submittedValue) : null;
