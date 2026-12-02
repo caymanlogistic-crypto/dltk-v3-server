@@ -70,6 +70,17 @@
       return observer;
     }
 
+    async function perform(operation) {
+      signal.throwIfAborted();
+      if (paused) throw new DOMException('Вид больше не активен.', 'AbortError');
+      writes++;
+      try {
+        return await operation();
+      } finally {
+        writes--;
+      }
+    }
+
     async function request(url, options = {}) {
       const isRead = !options.method || /^(GET|HEAD)$/i.test(options.method);
       signal.throwIfAborted();
@@ -78,16 +89,11 @@
         const readSignal = options.signal ? AbortSignal.any([reads.signal, options.signal]) : reads.signal;
         return window.fetch(url, {...options, signal: readSignal});
       }
-      writes++;
-      try {
-        return await window.fetch(url, options);
-      } finally {
-        writes--;
-      }
+      return perform(() => window.fetch(url, options));
     }
 
     const scope = {
-      url, carry, signal, on, delay, clearDelay, repeat, frame, cancelFrame, observe, request,
+      url, carry, signal, on, delay, clearDelay, repeat, frame, cancelFrame, observe, request, perform,
       get inactive() { return paused || signal.aborted; },
       cleanup: callback => cleanups.push(callback),
       beforeLeave: callback => beforeLeave.push(callback),

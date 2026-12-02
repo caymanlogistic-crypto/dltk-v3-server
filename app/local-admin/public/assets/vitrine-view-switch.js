@@ -103,7 +103,6 @@
     }
     window.VitrineClipboardMenu?.close();
     const previous = capturePage();
-    const previousCursor = window.WorkspaceLive?.cursor ?? 0;
     const targetIndex = job.destinationIndex ?? (history.state?.vitrineViewIndex ?? index) + 1;
     const moveFocus = !job.fromHistory || previous.main.contains(document.activeElement);
     const apply = async () => {
@@ -122,9 +121,7 @@
         if (!job.fromHistory) history.pushState({vitrineViewIndex:targetIndex}, '', job.target);
       } catch (failure) {
         stage?.rollback();
-        if ((window.WorkspaceLive?.cursor ?? 0) > previousCursor) {
-          window.VitrineRows?.refreshManifest({reloadRows:true, keepViewport:true}).catch(() => {});
-        }
+        window.VitrineRows?.refreshManifest({reloadRows:true, keepViewport:true}).catch(() => {});
         throw failure;
       }
       index = targetIndex;

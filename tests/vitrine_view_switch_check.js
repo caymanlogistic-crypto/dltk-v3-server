@@ -29,10 +29,11 @@ function fixture(initial = address('')) {
   const calls = new Map(), pendingWindows = new Map(), pendingFragments = new Map(), notices = [], focus = [];
   const pathName = selector => selector.startsWith('[data-trip-view-link]');
   const documentEvents = new Map(), windowEvents = new Map(), meta = [];
-  const documentLoads = [], tasks = new Map(), requests = [], bindings = new Map();
+  const documentLoads = [], tasks = new Map(), requests = [], bindings = new Map(), refreshes = [];
+  const clipboardRead = deferred(), pasted = [];
   const initialSession='fixture-session';
   let identity={userId:1,session:initialSession};
-  let activeMain, focused, pointer = 0, sequence = 0;
+  let activeMain, focused, pointer = 0, sequence = 0, serverRows = [1];
   let entries = [{url:initial,state:null}];
   function schedule(callback) { tasks.set(++sequence,callback);return sequence; }
   function clear(id) {tasks.delete(id);}
@@ -90,6 +91,7 @@ function fixture(initial = address('')) {
     matchMedia:() => ({matches:false}),
     PlanexNotifications:{show:notice => notices.push(notice.message)},
     WorkspaceLive:{cursor:0},
+    fetch:(url,{signal}) => new Promise((resolve,reject) => signal.addEventListener('abort',()=>reject(signal.reason),{once:true})),
     requestAnimationFrame:schedule,cancelAnimationFrame:clear,setTimeout:schedule,clearTimeout:clear,
   };
   class Parser {
@@ -116,6 +118,7 @@ function fixture(initial = address('')) {
   }
   const context=vm.createContext({
     window,document,history,location,fetch,URL,AbortController,AbortSignal,DOMException,DOMParser:Parser,
+    navigator:{clipboard:{readText:() => clipboardRead.promise}},
     CustomEvent:class {constructor(type){this.type=type;}},
     Set,Map,Promise,Object,
   });
@@ -128,14 +131,22 @@ function fixture(initial = address('')) {
     }};
     const current=activeMain.view;
     bindings.set(current,scope);
-    window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){}};
+    window.VitrineRows={ready:() => pendingWindows.get(current)?.promise ?? Promise.resolve(),finishViewMount(){},
+      async refreshManifest(options) {refreshes.push({current,options,rows:serverRows});},resolveCell:cell=>cell,
+    };
+    window.VitrineGrid={editing:()=>false,rangeBusy:()=>false,pasteText:(anchor,text)=>pasted.push({current,anchor,text})};
+    window.VitrineRange={clipboardText:()=>''};
   },['VitrineGridScope','VitrineRows']);
+  vm.runInContext(read('vitrine-row-clipboard.js'),context);
   vm.runInContext(read('vitrine-view-switch.js'),context);
   return {
     active:() => activeMain.view, original:activeMain, main:() => activeMain,
     location,history,calls,notices,focus,focused:() => focused,
     entries:() => entries.map(({url}) => new URL(url).searchParams.get('tripView')),
-    pendingWindows,pendingFragments,requests,documentLoads,bindings,tick,
+    pendingWindows,pendingFragments,requests,documentLoads,bindings,refreshes,tick,clipboardRead,pasted,
+    paste(anchor) {return window.VitrineRowClipboard.paste(anchor,false);},
+    peerRows(rows) {serverRows=rows;window.WorkspaceLive.cursor++;},
+    get busy() {return window.VitrineViewLifecycle.busy;},
     authenticate(userId,session) {identity={userId,session};},
     click(view, options = {}) {
       const targetLink=link(view,activeMain.view===view);
@@ -206,6 +217,8 @@ function fixture(initial = address('')) {
     let rendered=0,saved=0;
     scope.frame(() => rendered++);
     scope.delay(() => saved++,100);
+    ui.peerRows([1,2]);
+    const priorRead=scope.request('/api/workspace/manifest').catch(error=>error.name);
     ui.click(expense);
     await waitFor(() => ui.active()===expense);
     ui.tick();
@@ -221,6 +234,32 @@ function fixture(initial = address('')) {
     ui.tick();
     assert.equal(rendered,1);
     assert.equal(saved,1);
+    assert.equal(await priorRead,'AbortError');
+    assert.deepEqual(ui.refreshes.map(result=>[result.current,...result.rows]),[['',1,2]]);
+  }
+  {
+    const ui=fixture();
+    const clipboard=deferred();
+    const writing=ui.bindings.get('').perform(() => clipboard.promise);
+    assert.equal(ui.busy,true);
+    ui.click(expense);
+    assert.deepEqual(ui.requests,[]);
+    clipboard.resolve();
+    await writing;
+    assert.equal(ui.busy,false);
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+  }
+  {
+    const ui=fixture();
+    const oldPaste=ui.paste('old cell');
+    ui.click(expense);
+    await waitFor(() => ui.location.href===address(expense));
+    ui.clipboardRead.resolve('synthetic text');
+    await oldPaste;
+    assert.deepEqual(ui.pasted,[]);
+    await ui.paste('current cell');
+    assert.deepEqual(ui.pasted,[{current:expense,anchor:'current cell',text:'synthetic text'}]);
   }
   for (const initial of [origin+'/vitrine',origin+'/vitrine?table=vyvoz&q=DEFAULT',origin+'/vitrine?tripView='+expense]) {
     const ui=fixture(initial);

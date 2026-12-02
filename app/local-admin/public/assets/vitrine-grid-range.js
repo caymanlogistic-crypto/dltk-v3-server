@@ -364,7 +364,12 @@
     });
   }
 
-  async function copy(cell,event=null,wholeRows=false) {
+  function copy(cell,event=null,wholeRows=false) {
+    if (scope) return scope.perform(() => copySelection(cell,event,wholeRows));
+    return copySelection(cell,event,wholeRows);
+  }
+
+  async function copySelection(cell,event,wholeRows) {
     const area=wholeRows || selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : addresses(cell);
     if (!area.rowKeys.length) return;
     const selection=range;
