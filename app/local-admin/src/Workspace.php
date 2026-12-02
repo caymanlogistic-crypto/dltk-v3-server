@@ -110,8 +110,18 @@ function workspace_table_display_title(string $slug,string $title): string {
 
 const WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
 const WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER=['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN,'BL'];
-const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=['B','E','F','H','I','AZ','BA','BB','BC','BD','BE','BF',
+const WORKSPACE_TRIP_VIEW_COMMON_COLUMNS=['B','E','F','H','I'];
+const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+const WORKSPACE_TRIP_VIEW_COLUMNS=[
+    'terminal-expenses'=>WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,
+    'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z'],
+];
+const WORKSPACE_TRIP_VIEW_LABELS=[
+    ''=>'Основное',
+    'terminal-expenses'=>'Терминальные расходы',
+    'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
+];
 
 function workspace_project_trip_service_columns(array $columns): array {
     $services=($_GET['tripServiceColumns']??null)==='1';
@@ -131,25 +141,27 @@ function workspace_vitrine_field_visible(array $column,int $tableId): bool {
         && (!isset($column['tripServiceParent']) || workspace_can('field',$column['tripServiceParent'],'view',$tableId));
 }
 
-function workspace_trip_expenses_columns(array $columns,bool $includeAdditional=true): array {
+function workspace_trip_view_columns(array $columns,string $view,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
-    $expenses=[];
-    foreach (WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS as $letter) {
-        if (isset($byLetter[$letter])) $expenses[$letter]=$byLetter[$letter];
+    $ordered=[];
+    foreach (WORKSPACE_TRIP_VIEW_COLUMNS[$view] as $letter) {
+        if (isset($byLetter[$letter])) $ordered[$letter]=$byLetter[$letter];
     }
-    return array_values($includeAdditional ? $expenses+$byLetter : $expenses);
+    return array_values($includeAdditional ? $ordered+$byLetter : $ordered);
 }
 
 function workspace_trip_view_grid(array $grid): array {
-    if ($grid['slug']==='vyvoz' && ($_GET['tripView']??null)==='terminal-expenses') {
-        unset($grid['columnVisibilityNewHidden']);
-        unset($grid['columnVisibilityAdditions']);
-        $grid['tripView']='terminal-expenses';
-        $grid['directoryKey']='vyvoz-terminal-expenses';
-        $grid['columns']=workspace_trip_expenses_columns($grid['columns']);
-        $grid['defaultHiddenColumns']=array_values(array_diff(
-            array_column($grid['columns'],'letter'),WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS
-        ));
+    $view=$_GET['tripView']??'';
+    if ($grid['slug']!=='vyvoz' || !is_string($view) || !isset(WORKSPACE_TRIP_VIEW_COLUMNS[$view])) return $grid;
+
+    unset($grid['columnVisibilityVersion'],$grid['columnVisibilityNewHidden'],$grid['columnVisibilityAdditions']);
+    $grid['tripView']=$view;
+    $grid['directoryKey']='vyvoz-'.$view;
+    $grid['columns']=workspace_trip_view_columns($grid['columns'],$view);
+    $grid['defaultHiddenColumns']=array_values(array_diff(
+        array_column($grid['columns'],'letter'),WORKSPACE_TRIP_VIEW_COLUMNS[$view]
+    ));
+    if ($view==='terminal-expenses') {
         $grid['columnOrderVersion']=2;
         $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;
         $grid['columnOrderBefore']=['BL'=>['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]];
@@ -340,8 +352,8 @@ function workspace_api(string $path): never {
         if ($body===null && !$directory && $model['slug']==='vyvoz') {
             $preferences['columns']=[];
             $columns=$model['columns'];
-            if (isset($model['tripView']) && ($_GET['tripExpensesAllColumns']??null)!=='1') {
-                $columns=workspace_trip_expenses_columns($columns,false);
+            if (($model['tripView']??null)==='terminal-expenses' && ($_GET['tripExpensesAllColumns']??null)!=='1') {
+                $columns=workspace_trip_view_columns($columns,'terminal-expenses',false);
             }
             foreach (workspace_project_trip_service_columns($columns) as $column) {
                 if (workspace_vitrine_field_visible($column,$model['id'])) {
