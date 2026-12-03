@@ -30,8 +30,4 @@ $compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGenera
 })($columns,$tripDraft,$compactTripDrafts ? array_slice($tripGeneralDrafts,0,1) : $tripGeneralDrafts,
     $catalogGrid['draftFields']??[],$catalogGrid['draftRowCount']??3,$escape,$columnClass,$initialColumnHidden);
 ?>
-<?php if ($compactTripDrafts): ?>
-    <tr data-virtual-spacer aria-hidden="true"><td colspan="<?= count($columns)-count($initialColumnHidden)+1 ?>"
-        style="--spacer-height:<?= (count($tripGeneralDrafts)-1)*WORKSPACE_TRIP_INITIAL_ROW_HEIGHT ?>px"></td></tr>
-<?php endif; ?>
 </tbody>
