@@ -21,6 +21,7 @@ $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
     <input type="hidden" name="catalog" value="entries">
     <input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>">
     <input type="hidden" name="tariffs" value="1">
+    <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
     <?php if ($tariffs['scope']): ?><input type="hidden" name="tariffScope" value="<?= (int)$tariffs['scope'] ?>"><?php endif; ?>
     <?php if (!$tariffs['scope'] && $tariffs['terminal']!==''): ?><input type="hidden" name="tariffTerminal" value="<?= $escape($tariffs['terminal']) ?>"><?php endif; ?>
     <?php if ($tariffs['sheet']!==''): ?><input type="hidden" name="tariffSheet" value="<?= $escape($tariffs['sheet']) ?>"><?php endif; ?>

@@ -8,8 +8,6 @@ function workspace_table_row_token(array $record): string {
 function workspace_write_table_row_state(array $table,array $record,string $action,?string $reason,
     ?string $request=null,?array $deleteMarker=null,bool $publish=true,bool $slotsReleased=false,bool $keepVacancy=true): void {
     $archived=$action!=='restore';
-    // Bulk callers check every locked row before releasing its placement.
-    if ($archived && !$slotsReleased) workspace_trip_require_open_records($table,[$record]);
     if ($table['slug']==='vyvoz' && $archived!==(bool)$record['archived']) {
         require_once __DIR__.'/WorkspaceTripDates.php';
         if (!$archived) workspace_trip_restore_record_slot($table,$record);
@@ -59,7 +57,6 @@ function workspace_delete_trip_rows(array $body): array {
         foreach ($records as $record) {
             if (!hash_equals(workspace_table_row_token($record),$expected[$record['row_num']])) workspace_directory_conflict();
         }
-        workspace_trip_require_open_records($table,$records);
         require_once __DIR__.'/WorkspaceTripDates.php';
         workspace_trip_release_record_slots($table,$records,keepVacancy:false);
         foreach ($records as $record) {
@@ -106,7 +103,6 @@ function workspace_remove_empty_trips_after_paste(array $table,array $records,st
     $removable=array_filter($records,static fn(array $record): bool=>workspace_can_remove_empty_trip(
         $table,$record,json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR)));
     if (!$removable) return [];
-    workspace_trip_require_open_records($table,$removable);
     require_once __DIR__.'/WorkspaceTripDates.php';
     workspace_trip_release_record_slots($table,$removable);
     $marker=['pasteRequestId'=>$request,'userId'=>$undoUser];
@@ -148,7 +144,6 @@ function workspace_table_row_action(array $body): array {
         $name='Строка '.$row;
         $wasArchived=(bool)$record['archived'];
         if ($action==='check_delete') {
-            workspace_trip_require_open_records($table,[$record]);
             workspace_commit();
             return ['name'=>$name];
         }

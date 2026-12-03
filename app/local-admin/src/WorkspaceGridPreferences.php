@@ -297,8 +297,11 @@ function workspace_edits_layout_defaults(int $userId): bool {
 function workspace_preferences(array $grid, ?array $body = null): array {
     $userId = (int)workspace_current_user()['id'];
     $editsColorDefaults=workspace_edits_layout_defaults($userId);
-    $personalLayoutForAdmin=!empty($grid['personalLayoutForAdmin']);
-    $editsDefaults=$editsColorDefaults && (!$personalLayoutForAdmin || ($_GET['layoutScope']??null)==='system');
+    $systemLayout=($_GET['layoutScope']??null)==='system';
+    if ($body!==null && $systemLayout && !$editsColorDefaults) {
+        throw new ApiError('forbidden','Системные настройки столбцов меняет суперадминистратор.',403);
+    }
+    $editsDefaults=$editsColorDefaults && $systemLayout;
     $layoutKey=str_replace('_width_defaults_', '_layout_defaults_',workspace_width_defaults_key($grid));
     if ($body === null) {
         return workspace_effective_preferences($grid,workspace_read_preferences($grid,$userId),
@@ -394,11 +397,16 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if (($colorPreset['version']??null)===0 && isset($previous['settings']['preset'])) {
             $settings['preset']=$previous['settings']['preset'];
         }
-        if ($personalLayoutForAdmin && $editsDefaults) {
+        if ($editsDefaults) {
             $result=workspace_effective_preferences($grid,$previous,$defaults,true)+
                 ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];
             workspace_commit();
             return $result;
+        }
+        if ($editsColorDefaults && $defaults['version']===0) {
+            // Freeze inherited legacy admin settings before the first separate personal write.
+            wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=value',
+                [$layoutKey,wjson($defaults)]);
         }
         $result = ['settings'=>$settings, 'version'=>$version+1];
         if ($orderVersion!==null) $result['columnOrderVersion']=$orderVersion;

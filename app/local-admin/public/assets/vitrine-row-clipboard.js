@@ -17,8 +17,6 @@
         if (records.length!==keys.length || records.some(row=>!row.dataset.rowToken)) {
           throw new Error('Выбранные строки изменились. Выберите их снова.');
         }
-        const delivered=records.find(row=>row.hasAttribute('data-trip-delivered'));
-        if (delivered) throw new Error(grid.tripDeliveryMessage(delivered));
         window.VitrineDirectoryActions.confirmRows(records.map(row=>({
           row:Number(row.dataset.rowNumber),rowToken:row.dataset.rowToken
         })));

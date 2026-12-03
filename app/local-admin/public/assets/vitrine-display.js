@@ -229,11 +229,7 @@
   function paintAll() {
     window.VitrineTheme.apply(state.preset);
     if (red) table.style.setProperty('--vitrine-preset-red',color(red));
-    if (gray) {
-      const fill=color(gray);
-      table.style.setProperty('--vitrine-preset-gray',fill);
-      table.style.setProperty('--vitrine-preset-gray-ink',ink(fill));
-    }
+    if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));
   }
@@ -300,20 +296,23 @@
     return true;
   }
   let columnAnimations=[];
-  function animateColumnChange(letters,apply,button) {
+  function animateColumnChange(letters,apply,button,preview) {
     columnAnimations.forEach(cell=>cell.classList.remove('vitrine-column-moving'));
     columnAnimations=[];
     const previousPositions = new Map();
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const bounds=scrollContainer.getBoundingClientRect();
       const selector=letters.map(letter=>':is(th,td)[data-column="'+letter+'"]:not([hidden])').join(',');
-      for (const cell of table.querySelectorAll(selector)) {
+      const cells=preview ? letters.flatMap(letter=>preview.visibleCells.get(letter)??[]) : table.querySelectorAll(selector);
+      for (const cell of cells) {
         const rect=cell.getBoundingClientRect();
-        if (rect.bottom>bounds.top && rect.top<bounds.bottom && rect.right>bounds.left && rect.left<bounds.right) {
-          previousPositions.set(cell,rect.left);
+        const left=cell.dataset.column===preview?.letter ? preview.left : rect.left;
+        if (rect.bottom>bounds.top && rect.top<bounds.bottom && left+rect.width>bounds.left && left<bounds.right) {
+          previousPositions.set(cell,left);
         }
       }
     }
+    preview?.clear();
     apply();
     applyColumns();
     button.focus({preventScroll:true});
@@ -341,7 +340,7 @@
     if (!button) return;
     togglePin(button.closest('th').dataset.column,button);
   });
-  function moveColumn(button,target,side) {
+  function moveColumn(button,target,side,preview) {
     const letter=button.closest('th').dataset.column;
     const pinned=state.pinned.includes(letter);
     if (target===letter || state.pinned.includes(target)!==pinned) return;
@@ -352,7 +351,8 @@
     const displayed=displayOrder();
     const indexes=[displayed.indexOf(letter),displayed.indexOf(target)];
     const affected=displayed.slice(Math.min(...indexes),Math.max(...indexes)+1);
-    animateColumnChange(affected,()=>{state[key]=order;},button);
+    animateColumnChange(affected,()=>{state[key]=order;},button,preview);
+    return true;
   }
   if (freezeColumns) {
     const hideDialog=document.querySelector('[data-column-hide-dialog]');
@@ -387,75 +387,243 @@
       hideDialog.returnValue='';
       applyBuffered();
     });
-    let drag=null,drop=null,frame=0;
-    function showDrop(next) {
-      if (drop?.header===next?.header && drop?.side===next?.side) return;
-      drop?.header.removeAttribute('data-column-drop');
-      drop=next;
-      if (drop) drop.header.dataset.columnDrop=drop.side;
+    let drag=null,frame=0;
+    const rowNumberHeader=table.tHead.querySelector('.vitrine-row-number');
+    const px=(value)=>value+'px';
+    const previewProperty=(node,name,value)=>node.style.setProperty('--vitrine-column-drag-'+name,value);
+    const columnGroup=pinned=>displayOrder().filter(letter=>state.pinned.includes(letter)===pinned && !state.hidden.includes(letter));
+    function queueColumnPreview() {
+      if (drag?.preview && !frame) frame=requestAnimationFrame(paintColumnPreview);
     }
-    function updateDrop() {
-      const header=document.elementFromPoint(drag.x,drag.y)?.closest('thead th[data-column]');
-      if (!header || header===drag.header || !table.contains(header) ||
-          state.pinned.includes(header.dataset.column)!==drag.pinned) {
-        showDrop(null);
-        return;
+    function beginColumnPreview(gesture) {
+      for (const cell of columnAnimations) cell.classList.remove('vitrine-column-moving');
+      columnAnimations=[];
+      const {header,startX,pinned}=gesture;
+      const edge=scrollContainer.getBoundingClientRect().left;
+      // These positions never include preview transforms, so moving a neighbor cannot change its own drop threshold.
+      const headers=displayOrder().filter(letter=>!state.hidden.includes(letter)).map(letter=>{
+        const node=headersByColumn.get(letter);
+        const rect=node.getBoundingClientRect();
+        return {letter,left:rect.left-edge,right:rect.right-edge,frozen:node.hasAttribute('data-frozen-column')};
+      });
+      const group=headers.filter(item=>state.pinned.includes(item.letter)===pinned);
+      const origin=group.findIndex(item=>item.letter===header.dataset.column);
+      const source=group[origin];
+      if (!source || group.length<2) return null;
+      const layer=document.createElement('div'), gap=document.createElement('div'), copy=document.createElement('div');
+      layer.className='vitrine-column-drag-preview';
+      gap.className='vitrine-column-drag-gap';
+      copy.className='vitrine-column-drag-copy';
+      layer.setAttribute('aria-hidden','true');
+      layer.inert=true;
+      layer.append(gap,copy);
+      previewProperty(layer,'size',px(source.right-source.left));
+      document.body.append(layer);
+      table.dataset.columnDragging='';
+      document.body.classList.add('display-column-dragging');
+      return {layer,gap,copy,group,origin,width:source.right-source.left,grab:startX-edge-source.left,
+        startScroll:scrollContainer.scrollLeft,visibleCells:new Map(),affected:new Set(),
+        frozenEnd:headers.findLast(item=>item.frozen)?.right??(rowNumberHeader.getBoundingClientRect().right-edge),
+        destination:origin,visibleTop:null};
+    }
+    function copyColumnCell(cell,top,height) {
+      const sample=document.createElement('div');
+      const style=getComputedStyle(cell);
+      previewProperty(sample,'top',px(top));
+      previewProperty(sample,'height',px(height));
+      previewProperty(sample,'background',style.background);
+      previewProperty(sample,'color',style.color);
+      previewProperty(sample,'font',style.font);
+      previewProperty(sample,'align',style.textAlign);
+      previewProperty(sample,'padding',style.paddingInline);
+      if (cell.tagName==='TH') {
+        sample.className='vitrine-column-drag-heading';
+        for (const part of cell.querySelectorAll('.vitrine-column-letter,.vitrine-column-label')) {
+          const text=document.createElement('span');
+          text.className=part.className;
+          text.textContent=part.textContent;
+          sample.append(text);
+        }
+      } else {
+        const text=document.createElement('span');
+        if (cell.dataset.kind!=='password' && !cell.hasAttribute('data-no-copy')) text.textContent=cell.innerText.trim();
+        sample.append(text);
       }
-      const bounds=header.getBoundingClientRect();
-      showDrop({header,side:drag.x<(bounds.left+bounds.right)/2 ? 'before' : 'after'});
+      return sample;
     }
-    function scrollAtEdge() {
+    function updateColumnPreviewCells(gesture,top,bottom) {
+      const {header,preview}=gesture;
+      const source=header.dataset.column;
+      const visibleCells=new Map(preview.group.map(({letter})=>[letter,[headersByColumn.get(letter)]]));
+      const head=header.getBoundingClientRect();
+      const samples=[copyColumnCell(header,head.top-top,head.height)];
+      const bodyTop=Math.max(top,head.bottom);
+      for (const body of table.tBodies) {
+        for (const row of body.rows) {
+          const rect=row.getBoundingClientRect();
+          if (rect.top>=bottom) break;
+          if (rect.bottom<=bodyTop || !row.hasAttribute('data-vitrine-row')) continue;
+          for (const cell of row.cells) {
+            const letter=cell.dataset.column;
+            visibleCells.get(letter)?.push(cell);
+            if (letter===source) samples.push(copyColumnCell(cell,rect.top-top,rect.height));
+          }
+        }
+      }
+      preview.visibleCells=visibleCells;
+      preview.copy.replaceChildren(...samples);
+      preview.visibleTop=top;
+      preview.visibleBottom=bottom;
+      preview.visibleScrollTop=scrollContainer.scrollTop;
+      preview.dirty=true;
+    }
+    function shiftColumnPreview(preview,destination,inside) {
+      if (!preview.dirty && destination===preview.destination && inside===preview.inside) return;
+      const affected=new Set();
+      const {origin,width,group}=preview;
+      if (inside) {
+        const step=Math.sign(destination-origin);
+        const previousStep=Math.sign(preview.destination-origin);
+        const start=Math.min(origin,destination), end=Math.max(origin,destination);
+        for (let index=start; index<=end; index++) {
+          for (const cell of preview.visibleCells.get(group[index].letter)) {
+            if (!preview.affected.has(cell) || step!==previousStep) {
+              if (index===origin) cell.dataset.columnDragOrigin='';
+              else cell.style.setProperty('--vitrine-column-drag-offset',px(-step*width));
+            }
+            affected.add(cell);
+          }
+        }
+      }
+      for (const cell of preview.affected) {
+        if (affected.has(cell)) continue;
+        cell.style.removeProperty('--vitrine-column-drag-offset');
+        delete cell.dataset.columnDragOrigin;
+      }
+      Object.assign(preview,{affected,destination,inside,dirty:false});
+    }
+    function paintColumnPreview(time,allowScroll=true) {
       frame=0;
+      const {preview,pinned,x,y}=drag;
+      const {layer,gap,copy,group,origin,width}=preview;
       const rect=scrollContainer.getBoundingClientRect();
-      const start=frozenHeaders[frozenColumns.length-1] ?? rowNumberHeader;
-      const left=start.getBoundingClientRect().right;
-      if (drag.x<rect.left || drag.x>rect.right || drag.y<rect.top || drag.y>rect.bottom) return;
-      const step=drag.x>rect.right-36 ? 14 : drag.x<left+36 ? -14 : 0;
+      const viewport=window.visualViewport;
+      const rowEnd=rowNumberHeader.getBoundingClientRect().right;
+      const left=Math.max(viewport?.offsetLeft??0,pinned ? rowEnd : rect.left+preview.frozenEnd);
+      const right=Math.min(rect.left+scrollContainer.clientLeft+scrollContainer.clientWidth,(viewport?.offsetLeft??0)+(viewport?.width??innerWidth));
+      const top=Math.max(rect.top+scrollContainer.clientTop,viewport?.offsetTop??0);
+      const bottom=Math.min(rect.top+scrollContainer.clientTop+scrollContainer.clientHeight,(viewport?.offsetTop??0)+(viewport?.height??innerHeight));
+      const insideGrid=x>=left && x<right && y>=top && y<bottom;
       const previous=scrollContainer.scrollLeft;
-      scrollContainer.scrollLeft+=step;
-      if (scrollContainer.scrollLeft!==previous) {
-        updateDrop();
-        frame=requestAnimationFrame(scrollAtEdge);
+      if (allowScroll && insideGrid && !pinned) {
+        const elapsed=Math.min(32,time-(preview.lastTime??time-16));
+        const edge=Math.min(36,(right-left)/3);
+        const depth=x<left+edge ? x-left-edge : Math.max(0,x-right+edge);
+        if (depth) scrollContainer.scrollLeft+=depth*elapsed/22;
       }
+      preview.lastTime=time;
+      const scroll=scrollContainer.scrollLeft-preview.startScroll;
+      const positions=group.map(item=>{
+        const shift=rect.left-(item.frozen ? 0 : scroll);
+        return {left:item.left+shift,right:item.right+shift};
+      });
+      const inside=insideGrid && (!pinned || x<Math.max(...positions.map(part=>part.right)));
+      // Compare against the original column midpoints, with a small dead band for mouse jitter.
+      let destination=origin;
+      if (inside) {
+        const crosses=(index,step)=>{
+          const part=positions[index];
+          const threshold=(part.left+part.right)/2;
+          const jitter=Math.min(3,(part.right-part.left)/6);
+          const passed=(preview.destination-index)*step>=0;
+          return (x-threshold)*step>(passed ? -jitter : jitter);
+        };
+        while (destination<group.length-1 && crosses(destination+1,1)) destination++;
+        if (destination===origin) while (destination>0 && crosses(destination-1,-1)) destination--;
+      }
+      if (preview.visibleTop!==top || preview.visibleBottom!==bottom || preview.visibleScrollTop!==scrollContainer.scrollTop) {
+        updateColumnPreviewCells(drag,top,bottom);
+      }
+      shiftColumnPreview(preview,inside ? destination : origin,inside);
+      const slot=positions[preview.destination];
+      const gapLeft=preview.destination>origin ? slot.right-width : slot.left;
+      const copyLeft=x-preview.grab;
+      layer.hidden=!inside;
+      if (inside) {
+        previewProperty(layer,'left',px(left));
+        previewProperty(layer,'top',px(top));
+        previewProperty(layer,'width',px(right-left));
+        previewProperty(layer,'height',px(bottom-top));
+        previewProperty(gap,'x',px(gapLeft-left));
+        previewProperty(copy,'x',px(copyLeft-left));
+      }
+      preview.copyLeft=copyLeft;
+      if (previous!==scrollContainer.scrollLeft) queueColumnPreview();
     }
-    function finishDrag(apply) {
+    function finishDrag(apply,refresh=true) {
       if (!drag) return;
-      const {button,header,pointerId}=drag, destination=drop;
-      drag=null;
-      showDrop(null);
       if (frame) cancelAnimationFrame(frame);
       frame=0;
-      header.classList.remove('display-column-source');
-      document.body.classList.remove('display-column-dragging');
+      const {button,header,pointerId,preview}=drag;
+      drag=null;
+      function clear() {
+        if (!preview) return;
+        shiftColumnPreview(preview,preview.origin,false);
+        delete table.dataset.columnDragging;
+        document.body.classList.remove('display-column-dragging');
+        preview.layer.remove();
+      }
       if (button.hasPointerCapture(pointerId)) button.releasePointerCapture(pointerId);
-      if (apply && destination) moveColumn(button,destination.header.dataset.column,destination.side);
-      applyBuffered();
+      if (!apply || !preview?.inside || preview.destination===preview.origin ||
+          !moveColumn(button,preview.group[preview.destination].letter,preview.destination<preview.origin ? 'before' : 'after',
+            {letter:header.dataset.column,left:preview.copyLeft,visibleCells:preview.visibleCells,clear})) clear();
+      if (refresh) applyBuffered();
     }
+    scope?.cleanup(()=>finishDrag(false,false));
+    on(window,'blur',()=>finishDrag(false));
+    on(window,'resize',()=>finishDrag(false));
+    on(window,'pagehide',()=>finishDrag(false));
+    on(window,'keydown',event=>{
+      if (event.key!=='Escape' || !drag) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finishDrag(false);
+    },{capture:true});
+    on(scrollContainer,'scroll',queueColumnPreview,{passive:true});
+    on(window,'vitrine-rows-updated',()=>{
+      if (!drag?.preview) return;
+      drag.preview.visibleTop=null;
+      queueColumnPreview();
+    });
     table.addEventListener('pointerdown',event=>{
       const button=event.target.closest('[data-column-drag]');
-      if (!button || event.button!==0 || drag) return;
+      if (!button || event.button!==0 || !event.isPrimary || drag) return;
       event.preventDefault();
       if (!canMoveColumns()) return;
       const header=button.closest('th');
       button.focus({preventScroll:true});
       button.setPointerCapture(event.pointerId);
       drag={button,header,pointerId:event.pointerId,pinned:state.pinned.includes(header.dataset.column),
-        startX:event.clientX,x:event.clientX,y:event.clientY,started:false};
+        startX:event.clientX,x:event.clientX,y:event.clientY,preview:null};
     });
     table.addEventListener('pointermove',event=>{
       if (event.pointerId!==drag?.pointerId) return;
       drag.x=event.clientX;drag.y=event.clientY;
-      if (!drag.started) {
+      if (!drag.preview) {
         if (Math.abs(drag.x-drag.startX)<4) return;
-        drag.started=true;
-        drag.header.classList.add('display-column-source');
-        document.body.classList.add('display-column-dragging');
+        drag.preview=beginColumnPreview(drag);
+        if (!drag.preview) finishDrag(false);
       }
-      updateDrop();
-      if (!drag.pinned && !frame) frame=requestAnimationFrame(scrollAtEdge);
+      queueColumnPreview();
     });
     table.addEventListener('pointerup',event=>{
-      if (event.pointerId===drag?.pointerId) finishDrag(true);
+      if (event.pointerId!==drag?.pointerId) return;
+      if (drag.preview) {
+        if (frame) cancelAnimationFrame(frame);
+        drag.x=event.clientX;drag.y=event.clientY;
+        paintColumnPreview(performance.now(),false);
+      }
+      finishDrag(true);
     });
     for (const type of ['pointercancel','lostpointercapture']) table.addEventListener(type,event=>{
       if (event.pointerId===drag?.pointerId) finishDrag(false);
@@ -463,12 +631,11 @@
     table.addEventListener('keydown',event=>{
       const button=event.target.closest('[data-column-drag]');
       if (!button) return;
-      if (event.key==='Escape' && drag) { event.preventDefault(); finishDrag(false); return; }
       if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
       event.preventDefault();
       if (drag || !canMoveColumns()) return;
       const letter=button.closest('th').dataset.column, pinned=state.pinned.includes(letter);
-      const group=displayOrder().filter(item=>state.pinned.includes(item)===pinned && !state.hidden.includes(item));
+      const group=columnGroup(pinned);
       const step=event.key==='ArrowLeft' ? -1 : 1;
       const target=group[group.indexOf(letter)+step];
       if (target) moveColumn(button,target,step<0 ? 'before' : 'after');

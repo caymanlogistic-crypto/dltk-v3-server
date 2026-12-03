@@ -321,7 +321,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $catalog=$projecting && !isset($filterColumns['A']) ? ['statuses'=>[],'palette'=>[]] : workspace_status_catalog($t);
     $byId=[];$byName=[];foreach($catalog['statuses'] as &$status){$status['id']=(int)$status['id'];$status['revision']=(int)$status['revision'];$byId[$status['id']]=$status;$byName[vitrine_status_key($status['name'])]=$status;}unset($status);
-    $statusNames=$isAvtovyvoz && !$projecting ? array_column($byId,'name','id') : [];
     $optionLinks=$projecting ? array_intersect_key($links,$dependentLinks+($calculateProjection ? ['B'=>true] : [])) : $links;
     [$boundChoices,$boundCatalogs,$entriesByName]=$projecting && !$optionLinks ? [[],[],[]] : vitrine_catalog_options($t,$optionLinks);
     $clientCatalog=$servicesAccess && $fullStorageAccess && !empty($calculated['BL']['field'])
@@ -394,8 +393,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $imported=isset($r['import_display']) ? json_decode($r['import_display'],true,512,JSON_THROW_ON_ERROR) : null;
         if ($imported!==null) $raw=[];
         else $raw=$projecting ? vitrine_filter_cell_metadata($r['metadata_zlib'],$metadataIndexes) : blob_json($r['metadata_zlib']);
-        $tripDelivered=!$projecting && $isAvtovyvoz && (int)$r['id']>0
-            && workspace_trip_delivered_record($r,$edits[(int)$r['id']]['A']??[],$statusNames,$raw,$values,$baseline);
         $kinds=[];$choices=[];
         $storageDates=array_intersect_key($values,WORKSPACE_TRIP_STORAGE_DATES);
         $tripFormulas=$isAvtovyvoz ? array_intersect_key($values['tripFormulas']??[],$compactInputs) : [];
@@ -552,7 +549,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $catalogFills[$column]=$catalogColors[$entryId]??'';
         }
         $rows[]=['catalogFills'=>$catalogFills,'references'=>$refs[(int)$r['id']]??[],'catalogBindings'=>$boundCatalogs,'recordId'=>(int)$r['id'],'rowIndex'=>(int)$r['row_num'],'values'=>$values,'originalValues'=>$baseline,'baseHash'=>hash('sha256',$r['baseline_json']),'choices'=>$choices,'kinds'=>$kinds,'compactInputs'=>$compactInputs,'singleLine'=>$singleLine,'edits'=>$rowEdits,'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,'orderStatus'=>$orderStatus,'tripDate'=>$tripDate,
-            'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills,'tripDelivered'=>$tripDelivered];
+            'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills];
         if (isset($links['S'])) {
             $rows[array_key_last($rows)]['expenseCarrierSelected']=(bool)vitrine_trip_people_source_id(
                 $links['S'],$refs[(int)$r['id']]['S']??null,$entriesByName['S']??[],$values['S']??'');
@@ -632,20 +629,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 workspace_trip_claim_draft_slots($t,[$draft=>['row'=>$body['row'],'slot'=>!empty($body['draftDaySlot'])]],$request);
             }
         }
-        $r=wquery("SELECT r.*,a.record_id AS status_record_id,a.value AS status_value,a.active AS status_active,a.status_id
-            FROM records r LEFT JOIN cell_versions a ON r.id=a.record_id AND a.field_key='A'
-            WHERE r.table_id=? AND r.row_num=? AND r.archived=FALSE FOR UPDATE",[$t['id'],$body['row']])->fetch();if(!$r)throw new ApiError('not_found','Строка не найдена.',404);
+        $r=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$t['id'],$body['row']])->fetch();if(!$r)throw new ApiError('not_found','Строка не найдена.',404);
         $old=wquery('SELECT * FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$r['id'],$body['column']])->fetch();$revision=$old?(int)$old['revision']:0;
         if($revision!==$body['revision'])throw new ApiError('revision_conflict','Коллега уже изменил эту ячейку. Ваш ввод сохранён; откройте актуальное значение перед повторным сохранением.',409);
         $values=json_decode($r['values_json'],true);$key=$body['column'];$before=$body['currentValue']??($old?$old['value']:workspace_string($values[$key]??''));
-        if ($t['slug']==='vyvoz' && empty($body['tripDeliveredStatusEdit'])) {
-            $statusVersion=$r['status_record_id']===null ? [] :
-                ['value'=>$r['status_value'],'active'=>$r['status_active'],'status_id'=>$r['status_id']];
-            $statusNames=$r['status_id'] ? workspace_trip_delivery_statuses($t) : [];
-            if (workspace_trip_delivered_record($r,$statusVersion,$statusNames,values:$values)) {
-                workspace_trip_delivered_error($t);
-            }
-        }
         if($key==='A'&&!empty($old['status_id'])){$latestName=wquery('SELECT name FROM catalog_entries WHERE id=?',[$old['status_id']])->fetchColumn();if($latestName!==false)$before=$latestName;}
         if (!empty($body['fieldColorOnly'])) {
             $result=workspace_save_trip_field_color_only($body,$t,$r,$u,$request,$old,$values);
@@ -948,15 +935,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             'after'=>array_diff_key($nextDropoff,['legacy'=>true]),'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         if ($key==='M' && !$clear && $value===$before && !$reference && !empty($priorPoint)) $reference=$priorPoint;
         $status=$statusId?wquery('SELECT color FROM catalog_entries WHERE id=?',[$statusId])->fetch():null;
-        $deliveryState=[];
+        $rowActionPatch=[];
         if ($t['slug']==='vyvoz' && $key==='A') {
             $savedRow=wquery('SELECT id,updated_at,archived,values_json FROM records WHERE id=?',[$r['id']])->fetch();
-            $deliveryState=['tripDelivered'=>workspace_trip_delivered_name($value),
-                'rowToken'=>workspace_table_row_token($savedRow)];
+            $rowActionPatch=['rowToken'=>workspace_table_row_token($savedRow)];
         }
-        $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$deliveryState;
+        $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
-        workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$deliveryState);
+        workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch);
         if ($t['slug']==='vyvoz' && !$created && !$fromTripTransport && $action!=='undo'
             && !workspace_trip_values_have_content($values)
             && workspace_trip_values_have_content(json_decode($r['values_json'],true,512,JSON_THROW_ON_ERROR))) {

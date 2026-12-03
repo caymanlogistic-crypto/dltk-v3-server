@@ -513,8 +513,6 @@ function workspace_trip_services_date_fields(array $row,array $access): array {
 
 function workspace_trip_services_read(int $number,bool $archive): array {
     [$table,$row,$access,$columns]=workspace_trip_services_row($number,$archive);
-    $readOnly=$archive || (!empty($row['tripDelivered']) && workspace_can('field','A','view',$table['id']));
-    if ($readOnly) $access=array_fill_keys(array_keys($access),false);
     $services=workspace_trip_services_state($row);
     $quotes=workspace_trip_services_rates($row,$table,$access);
     $items=[];
@@ -533,7 +531,7 @@ function workspace_trip_services_read(int $number,bool $archive): array {
         }
     }
     $dates=workspace_trip_services_date_fields($row,$access);
-    $storage=workspace_trip_services_storage_quote($row,$table,$columns,$readOnly);
+    $storage=workspace_trip_services_storage_quote($row,$table,$columns,$archive);
     $clientCatalog=array_key_exists('BK',$access) ? workspace_trip_storage_client_catalog($table['id']) : null;
     $profile=$clientCatalog===null ? null : workspace_trip_services_client_profile($row,$clientCatalog);
     $commission=$profile===null ? null : ['rate'=>workspace_trip_service_commission_rate($profile),
@@ -600,7 +598,6 @@ function workspace_trip_services_save(array $body): array {
         if (!in_array(true,$access,true) && !$storageEdits) throw new ApiError('forbidden','Терминальные услуги доступны только для просмотра.',403);
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user['id'],$request])->fetchColumn();
         if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
-        if (!empty($row['tripDelivered'])) workspace_trip_delivered_error($table);
         $before=workspace_trip_services_state($row);
         if (!hash_equals(workspace_trip_services_version($row,$before),$version)) {
             throw new ApiError('revision_conflict','Рейс изменился. Откройте окно заново, чтобы сохранить услуги по актуальным данным.',409);

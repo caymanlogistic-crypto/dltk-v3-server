@@ -319,11 +319,6 @@
     if (!cell || pending) return;
     const tr = cell.closest('tr');
     const action = forcedAction || archiveActionFor(tr);
-    if (action!=='restore' && tr.hasAttribute('data-trip-delivered')) {
-      closeMenu(true);
-      notice(window.VitrineGrid.tripDeliveryMessage(tr),'info');
-      return;
-    }
     const row = {row:Number(cell.dataset.row),revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,rowToken:tr.dataset.rowToken};
     const label = tr.dataset.rowToken ? 'Строка '+row.row : tr.dataset.directoryActionLabel || tr.querySelector('[data-column="A"]').textContent ||
       tr.querySelector('[data-column="B"]')?.textContent || '';

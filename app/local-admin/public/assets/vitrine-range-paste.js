@@ -138,8 +138,6 @@
       }
       const {rowKeys,columns}=destination;
       const loaded=await rows.readRangeRows(rowKeys,scope?.extra);
-      const delivered=loaded.find(row=>row.hasAttribute('data-trip-delivered'));
-      if (delivered) throw new Error(grid.tripDeliveryMessage(delivered));
       const changes=[];
       const addressSnapshots=new Map();
       const priorOrderStatus=new Map();

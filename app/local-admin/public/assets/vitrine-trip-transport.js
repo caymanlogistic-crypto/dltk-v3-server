@@ -80,11 +80,6 @@
 
   async function open(origin,firstCharacter=null) {
     if (!origin || active || window.VitrineGrid.editing()) return;
-    const delivered=origin.closest('tr[data-trip-delivered]');
-    if (delivered) {
-      window.PlanexNotifications.show({tone:'info',message:window.VitrineGrid.tripDeliveryMessage(delivered)});
-      return;
-    }
     const state={origin,request:new AbortController(),saving:false};
     const signal=state.request.signal;
     const number=Number(origin.dataset.row);

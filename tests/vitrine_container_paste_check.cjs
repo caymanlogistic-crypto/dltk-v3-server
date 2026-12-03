@@ -76,7 +76,7 @@ async function checkSeries() {
   const window={
     VitrineGrid:{
       rangeBusy:()=>false,editing:()=>false,fieldColorStatus:()=>'',
-      tripDeliveryMessage:()=> 'Сдан',applyRangeSave:()=>{},rememberCreatedTripRows:()=>{},
+      applyRangeSave:()=>{},rememberCreatedTripRows:()=>{},
       rememberRange:entry=>history.push(entry),
     },
     VitrineGridScope:{url:()=>'/api/vitrine/cell',currentTripView:'main'},
@@ -118,8 +118,10 @@ async function checkSeries() {
   assert.ok(writes[1].cells.every(cell=>cell.column==='H'));
   assert.deepEqual(refreshes[1],[gap]);
   assert.deepEqual(Array.from(history[1].cells,cell=>cell.row),[8000,8001]);
-  await assert.rejects(paste('7715'),/Сдан/);
-  assert.equal(writes.length,2);
+  await paste('7715');
+  assert.equal(writes.length,3);
+  assert.equal(writes[2].insertAfter,7715);
+  assert.deepEqual(writes[2].cells.map(cell=>cell.row),[7715,Number(gap)]);
 }
 
 checkClipboardIntent();
