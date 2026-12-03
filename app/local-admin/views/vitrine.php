@@ -247,7 +247,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=shared-grid')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=check-result-reconcile')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['unloadPoints'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-unload-contacts.js')) ?>"></script>

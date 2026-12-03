@@ -33,15 +33,10 @@ function workspace_integration_grid_data(?array $requestedRows, bool $complete, 
     $model=workspace_integration_grid_model();
     $states=integrations_read();
     $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
-    $moscow=new DateTimeZone('Europe/Moscow');
     $rowIds=$rows=[];
     foreach (WORKSPACE_INTEGRATION_ROWS as $id=>$rowType) {
         $state=integrations_status($rowType['provider'],$states[$rowType['provider']]);
-        $check=$state['lastCheck'];
-        $description=$check ? $check['message'].' '
-            .(new DateTimeImmutable($check['checkedAt']))->setTimezone($moscow)->format('d.m.Y H:i').' МСК'
-            : 'Проверка ещё не проводилась.';
-        $values=['A'=>$rowType['title'],'D'=>$description];
+        $values=['A'=>$rowType['title'],'D'=>$state['checkText']];
         if ($search!=='' && mb_stripos(implode(' ',$values),$search)===false) continue;
         $rowIds[]=$id;
         if (!$complete && $requestedRows!==null && !in_array($id,$requestedRows,true)) continue;
