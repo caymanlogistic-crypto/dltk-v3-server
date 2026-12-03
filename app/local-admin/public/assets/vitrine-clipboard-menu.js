@@ -30,7 +30,7 @@
 
   function copyValue(target) {
     if (target.matches('select')) return target.selectedOptions[0]?.label ?? '';
-    if (!target.matches(textField)) return target.textContent.trim();
+    if (!target.matches(textField)) return target.dataset.unloadValue ?? target.textContent.trim();
     return target.value.slice(target.selectionStart,target.selectionEnd) || target.value;
   }
 

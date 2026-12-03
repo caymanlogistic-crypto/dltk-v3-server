@@ -229,7 +229,11 @@
   }
   function paintAll() {
     window.VitrineTheme.apply(state.preset);
-    if (red) table.style.setProperty('--vitrine-preset-red',color(red));
+    if (red) {
+      const shown=color(red);
+      table.style.setProperty('--vitrine-preset-red',shown);
+      table.style.setProperty('--vitrine-preset-red-ink',ink(shown));
+    }
     if (green) table.style.setProperty('--vitrine-preset-green',color(green));
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"]').forEach(paintCell);

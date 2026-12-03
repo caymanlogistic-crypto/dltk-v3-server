@@ -295,6 +295,9 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     }
     if ($value!=='' && $data['table']['slug']==='vyvoz' && isset($target['catalogBindings'][$column]) && in_array($column,['E','K'],true)) {
         $verified=$sourceRow!==null && vitrine_copied_value_matches($sourceRow,$source,$column,$value);
+        if ($column==='K' && $verified && !empty($sourceRow['tripUnload']['details'])) {
+            return ['unloadPoints'=>$sourceRow['tripUnload']['details']];
+        }
         if ($column==='K' && $verified && workspace_can('field','L','view',$data['table']['id'])) {
             return ['copiedUnload'=>['client'=>$sourceRow['values']['B']??'','clientId'=>$sourceRow['references']['B']['id']??0,
                 'pointId'=>$sourceRow['references']['K']['id']??0,'contact'=>$sourceRow['values']['L']??'']];
@@ -480,7 +483,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $dayDraft=workspace_trip_day_draft_date($body['row'])!==null;
     $clear=($body['editAction']??null)==='clear';
     if ($clear && ($body['value']!=='' || $body['reset'] || isset($body['paste']) ||
-        array_key_exists('dropoffDetails',$body) || array_key_exists('orderStatus',$body) || array_key_exists('fieldColorStatus',$body))) {
+        array_key_exists('dropoffDetails',$body) || array_key_exists('unloadPoints',$body) || array_key_exists('orderStatus',$body) || array_key_exists('fieldColorStatus',$body))) {
         throw new ApiError('invalid_edit','Проверьте запрос на очистку ячейки.');
     }
     vitrine_require_manual_field($data['table'],$body['column']);
@@ -493,7 +496,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     }
     if (array_key_exists('fieldColorOnly',$body)) {
         if ($body['fieldColorOnly']!==true || !$fieldColorEdit || $body['row']<=0 || $body['reset'] || $clear ||
-            isset($body['paste']) || array_key_exists('dropoffDetails',$body)) {
+            isset($body['paste']) || array_key_exists('dropoffDetails',$body) || array_key_exists('unloadPoints',$body)) {
             throw new ApiError('invalid_order_status','Проверьте данные статуса поля.');
         }
         $result=vitrine_store(['action'=>'save','row'=>$body['row'],'column'=>$body['column'],'revision'=>$body['revision'],
@@ -599,6 +602,13 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             throw new ApiError('invalid_dropoff','Выберите точку сдачи.');
         }
         $comparison['dropoffDetails']=workspace_dropoff_flight_details($body['dropoffDetails']);
+    }
+    if (array_key_exists('unloadPoints',$body)) {
+        if ($data['table']['slug']!=='vyvoz' || $body['column']!=='K' || $body['reset'] ||
+            isset($body['paste']) || empty($current['catalogBindings']['K'])) {
+            throw new ApiError('invalid_unload_points','Откройте поле «Выгрузка» и выберите точки.');
+        }
+        $comparison['unloadPoints']=workspace_trip_unload_input($body['unloadPoints']);
     }
     if ($compactInteger) $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);

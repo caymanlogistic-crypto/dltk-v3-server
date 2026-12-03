@@ -102,7 +102,11 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             if ($status!==null) $values['A']=$status;
             $pointId=$references['K']['id']??0;
             $point=$unloadPoints[$pointId]??null;
-            if ($point!==null) {
+            if (!empty($values['tripUnloadPoints'])) {
+                $view=workspace_trip_unload_view($values['tripUnloadPoints'],$unloadPoints);
+                $values['K']=$view['value'];
+                $values['L']=$view['contact'];
+            } elseif ($point!==null) {
                 $values['K']=$point['address'];
                 $values['L']=$pointContacts[$pointId]??=workspace_unload_primary($point);
             }
