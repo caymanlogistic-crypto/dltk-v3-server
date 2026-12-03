@@ -12,23 +12,33 @@ function workspace_trip_order_visible_groups(array $groups,array $matches): arra
         array_values(array_filter($rows,static fn(int $row): bool=>isset($matches[$row]))),$groups);
 }
 
-function workspace_trip_order_records(array $table): PDOStatement {
-    if ($table['carrier_column']==='S' && wquery("SELECT 1 FROM information_schema.STATISTICS
+function workspace_trip_order_index_visible(): bool {
+    static $visible;
+    return $visible ??= (bool)wquery("SELECT 1 FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records' AND INDEX_NAME='idx_vyvoz_order_scan'
-            AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn()) {
+            AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn();
+}
+
+function workspace_trip_projected_order_records(string $from,array $args): PDOStatement {
+    return wquery("SELECT r.id,r.row_num,r.vyvoz_order_trip_date AS trip_date,r.vyvoz_order_placement AS placement
+        $from AND r.vyvoz_order_date_overflow=FALSE
+        UNION ALL SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F'),r.vyvoz_order_placement
+        $from AND r.vyvoz_order_date_overflow=TRUE ORDER BY row_num",[...$args,...$args]);
+}
+
+function workspace_trip_order_records(array $table): PDOStatement {
+    if ($table['carrier_column']==='S' && workspace_trip_order_index_visible()) {
         // Cover the ordered scan. Rare long date cells still go through the full PHP date parser.
         $visible="(r.vyvoz_manifest_visible OR EXISTS (SELECT 1 FROM cell_versions v
             WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
         $from="FROM records r FORCE INDEX (idx_vyvoz_order_scan) WHERE r.table_id=? AND r.archived=FALSE AND $visible";
         try {
-            return wquery("SELECT r.id,r.row_num,r.vyvoz_order_trip_date AS trip_date,r.vyvoz_order_placement AS placement
-                $from AND r.vyvoz_order_date_overflow=FALSE
-                UNION ALL SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F'),r.vyvoz_order_placement
-                $from AND r.vyvoz_order_date_overflow=TRUE ORDER BY row_num",[$table['id'],$table['id']]);
+            return workspace_trip_projected_order_records($from,[$table['id']]);
         } catch (PDOException $error) {
             if (($error->errorInfo[1]??null)!==1176) throw $error;
         }
     }
+
     return wquery("SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement
         FROM records r WHERE r.table_id=? AND r.archived=FALSE

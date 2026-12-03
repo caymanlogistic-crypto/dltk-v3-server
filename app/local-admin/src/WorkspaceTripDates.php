@@ -122,6 +122,24 @@ function workspace_trip_date_group_label(string $key): string {
     return $date->format('j').' '.$months[(int)$date->format('n')-1].' '.$date->format('Y').' года ('.$weekdays[(int)$date->format('N')-1].')';
 }
 
+function workspace_trip_manifest_date_rows(array $table,array $ids): PDOStatement {
+    $placeholders=implode(',',array_fill(0,count($ids),'?'));
+    $args=[$table['id'],...$ids];
+    if ($table['carrier_column']==='S' && workspace_trip_order_index_visible()) {
+        // The manifest has already applied archive, visibility and search rules to these row numbers.
+        $from="FROM records r FORCE INDEX (idx_vyvoz_order_scan)
+            WHERE r.table_id=? AND r.archived=FALSE AND r.row_num IN ($placeholders)";
+        try {
+            return workspace_trip_projected_order_records($from,$args);
+        } catch (PDOException $error) {
+            if (($error->errorInfo[1]??null)!==1176) throw $error;
+        }
+    }
+    return wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS trip_date,
+        JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement FROM records
+        WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",$args);
+}
+
 function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters,bool $generalDrafts): array {
     if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) {
         return ['rowIds'=>workspace_trip_row_order_apply(['flat'=>$ids],$table['id'])['flat'],'tripDateGroups'=>[]];
@@ -130,10 +148,7 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
     $dates=[];
     $keys=[];
     foreach (array_chunk($ids,10000) as $batch) {
-        $placeholders=implode(',',array_fill(0,count($batch),'?'));
-        $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS trip_date,
-            JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement FROM records
-            WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$batch]);
+        $rows=workspace_trip_manifest_date_rows($table,$batch);
         foreach ($rows as $row) {
             $raw=($row['placement']??'').'|'.($row['trip_date']??'null');
             $key=$keys[$raw]??=workspace_trip_record_group($row);
