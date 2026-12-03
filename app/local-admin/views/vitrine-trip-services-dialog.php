@@ -21,6 +21,21 @@
     <div class="modal-body">
       <p data-services-message role="status" hidden></p>
       <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Хранение" hidden></div>
+      <section class="vitrine-terminal-summaries" data-terminal-summaries aria-label="Итоги расчёта" hidden>
+        <?php foreach (['storage'=>'Хранение', 'services'=>'Услуги'] as $group=>$caption): ?>
+        <table class="vitrine-terminal-summary" data-terminal-summary="<?= $escape($group) ?>" hidden>
+          <caption><?= $escape($caption) ?></caption>
+          <thead>
+            <tr>
+              <th scope="col"><span class="vitrine-sr-only"><?= $group==='storage' ? 'Период' : 'Раздел' ?></span></th>
+              <th scope="col" data-summary-side="terminal">Терминалу</th>
+              <th scope="col" data-summary-side="client" hidden>Клиенту</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <?php endforeach; ?>
+      </section>
       <p class="cell-muted" data-storage-notice role="status" hidden></p>
       <div data-services-items hidden>
         <table class="vitrine-service-rates vitrine-storage-table" aria-label="Хранение" hidden>
