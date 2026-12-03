@@ -49,7 +49,9 @@ function workspace_undo_authority(array $actor): string {
     $roles = workspace_current_role_codes();
     sort($rules);
     sort($roles);
-    return hash('sha256',wjson([$roles,$rules]));
+    $authority=[$roles,$rules];
+    if ($delta=workspace_role_matrix_undo_delta($roles)) $authority[]=$delta;
+    return hash('sha256',wjson($authority));
 }
 
 function workspace_undo_begin(): void {
@@ -854,6 +856,14 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             $markupBefore = $scope==='vyvoz' ? workspace_undo_markup_totals(workspace_undo_markup_rows($batch['id'])) : [];
             $capture = workspace_undo_capture($actor['id'],$batch['authority']);
             $changes = wquery('SELECT * FROM workspace_undo_changes WHERE batch_id=? ORDER BY id DESC',[$batch['id']]);
+            foreach ($changes->fetchAll() as $change) {
+                if ($change['table_name']!=='workspace_meta') continue;
+                $row=json_decode($change['after_row']??$change['before_row'],true,512,JSON_THROW_ON_ERROR);
+                if (($row['key']??null)===WORKSPACE_ROLE_MATRIX_KEY) {
+                    throw new ApiError('undo_unavailable','Измените права в разделе «Права доступа».',409);
+                }
+            }
+            $changes->execute();
             $versions = $records = $linkTargets = $restored = $viewImpact = [];
             $previous = $scope!==null ? [] : null;
             $reload = false;

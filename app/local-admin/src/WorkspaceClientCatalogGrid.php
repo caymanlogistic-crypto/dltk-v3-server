@@ -61,10 +61,12 @@ function workspace_client_grid_catalog(): ?array {
 }
 
 function workspace_client_grid_model(): array {
+    workspace_role_matrix_require('catalog.clients');
     $catalog = workspace_client_grid_catalog();
     if (!$catalog) throw new ApiError('not_found', 'Справочник «Клиенты» не найден.', 404);
     $unloadCatalog=workspace_unload_catalog_id();
-    $canViewUnload=$unloadCatalog && workspace_can('catalog',(string)$unloadCatalog,'view');
+    $canViewUnload=$unloadCatalog && workspace_role_matrix_can('catalog.unload') &&
+        workspace_can('catalog',(string)$unloadCatalog,'view');
     $columns=[['letter'=>'A','label'=>'Клиент'],['letter'=>'B','label'=>'Менеджер']];
     $canViewManagers=workspace_client_manager_card_available();
     if ($canViewManagers) $columns[1]['kind']='client-managers';
@@ -88,7 +90,7 @@ function workspace_directory_client_filter(int $catalogId): ?array {
 function workspace_client_grid_data(?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
     $table = workspace_client_grid_model();
     $catalogId = $table['catalogId'];
-    $canEdit = workspace_can('catalog', (string)$catalogId, 'edit');
+    $canEdit = workspace_role_matrix_can('catalog.edit') && workspace_can('catalog', (string)$catalogId, 'edit');
     $archive = ($_GET['archive'] ?? null) === '1';
     $showAll = ($_GET['archive'] ?? null) === 'all';
     $clientFilter=workspace_directory_client_filter($catalogId);

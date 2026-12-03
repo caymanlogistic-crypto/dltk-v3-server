@@ -41,7 +41,7 @@ function workspace_trip_invoice_sides_comparison(array $sides): array {
 function workspace_trip_invoice_state(array $table,int $number,string $group,array $record,bool $archive): array {
     $definitions=WORKSPACE_TRIP_INVOICE_GROUPS[$group];
     $columns=array_column($table['columns'],null,'letter');
-    $canEdit=!$archive && workspace_can('table',(string)$table['id'],'edit',$table['id']);
+    $canEdit=!$archive && workspace_role_matrix_can('trip.invoices') && workspace_can('table',(string)$table['id'],'edit',$table['id']);
     $fields=$visible=[];
     foreach ($definitions as $side=>$definition) {
         $visible[$side]=[];
@@ -128,6 +128,7 @@ function workspace_trip_invoice_derived_cells(array $state,array $record,int $ta
 }
 
 function workspace_trip_invoices_save(array $body): array {
+    workspace_role_matrix_require('trip.invoices');
     if (in_array($_GET['archive']??null,['1','all'],true)) throw new ApiError('forbidden','Счета архивного рейса доступны только для просмотра.',403);
     $version=$body['version']??null;
     $request=$body['requestId']??null;

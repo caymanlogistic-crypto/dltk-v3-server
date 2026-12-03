@@ -27,6 +27,7 @@ function workspace_write_table_row_state(array $table,array $record,string $acti
 }
 
 function workspace_delete_trip_rows(array $body): array {
+    workspace_role_matrix_require('trip.delete');
     $table=workspace_table();
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $selection=$body['rows']??null;
@@ -199,6 +200,10 @@ function workspace_table_row_action(array $body): array {
     $table=workspace_table();
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $action=$body['action'];
+    if ($table['slug']==='vyvoz') {
+        $permission=['archive'=>'trip.archive','restore'=>'trip.restore','delete'=>'trip.delete','check_delete'=>'trip.delete'][$action]??null;
+        if ($permission!==null) workspace_role_matrix_require($permission);
+    }
     $row=$body['row']??null;
     if (!in_array($action,['check_delete','delete','archive','restore'],true) || !is_int($row) ||
         $row<1 || !is_string($body['rowToken']??null)) {

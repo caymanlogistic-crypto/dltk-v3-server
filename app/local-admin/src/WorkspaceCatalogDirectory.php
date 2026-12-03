@@ -34,6 +34,13 @@ function workspace_catalog_directory_model(): array {
         throw new ApiError('not_found','Справочник не найден.',404);
     }
     workspace_require_catalog_directory($catalog['kind']);
+    if ($catalog['kind']==='terminals-main') {
+        workspace_role_matrix_require(match (true) {
+            ($_GET['catalog']??null)==='terminal-discounts'=>'terminal.discounts',
+            ($_GET['tariffs']??null)==='1'=>'terminal.tariffs',
+            default=>'terminal.main',
+        });
+    }
     workspace_require('catalog',(string)$id,'view');
     $labels = match ($catalog['kind']) {
         'clients'=>['A'=>'Клиент','B'=>'Менеджер']+WORKSPACE_CLIENT_REQUISITE_LABELS,
@@ -117,7 +124,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     $kind = $model['catalogKind'];
     $archive = ($_GET['archive'] ?? '') === '1';
     $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
-    $canEdit = workspace_can('catalog',(string)$id,'edit');
+    $canEdit = workspace_catalog_matrix_can_edit($kind) && workspace_can('catalog',(string)$id,'edit');
     $choices = workspace_directory_palette_options();
     $clientManagers=$kind==='clients' ? workspace_client_manager_values($id) : [];
     $clientManagerCard=$kind==='clients' && workspace_client_account_managers_enabled() &&
@@ -326,6 +333,9 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $model = workspace_catalog_directory_model();
     $id = $model['catalogId'];
     workspace_require('catalog',(string)$id,'edit');
+    if (!workspace_catalog_matrix_can_edit($model['catalogKind'])) {
+        throw new ApiError('forbidden','Справочник доступен только для просмотра.',403);
+    }
     $column = $body['column'] ?? '';
     if (!is_int($body['row'] ?? null) || !is_string($body['value'] ?? null)
         || !in_array($column,array_column($model['columns'],'letter'),true)) {

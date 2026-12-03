@@ -27,14 +27,20 @@ function workspace_client_unload_points(int $clientId,?array $body=null): array 
     $clientCatalog=(int)(workspace_client_grid_catalog()['id']??0);
     $catalogId=workspace_unload_catalog_id();
     if (!$clientCatalog || !$catalogId) throw new ApiError('not_found','Справочник не найден.',404);
+    workspace_role_matrix_require('catalog.clients');
+    workspace_role_matrix_require('catalog.unload');
     workspace_require('catalog',(string)$catalogId,$body===null?'view':'edit');
     $client=wquery('SELECT name,active FROM catalog_entries WHERE catalog_id=? AND id=?',[$clientCatalog,$clientId])->fetch();
     if (!$client) throw new ApiError('not_found','Клиент не найден.',404);
-    $canEdit=$client['active'] && workspace_can('catalog',(string)$catalogId,'edit');
+    $canEdit=$client['active'] && workspace_role_matrix_can('catalog.edit') && workspace_can('catalog',(string)$catalogId,'edit');
+    $canSave=$canEdit && workspace_role_matrix_can('client-unload.edit');
+    $canDelete=$canEdit && workspace_role_matrix_can('client-unload.delete');
     $list=static fn(): array=>array_filter(workspace_unload_points($catalogId,$clientId),
         static fn(array $point): bool=>(bool)$point['active'] && !$point['review_required']);
     if ($body!==null) {
         if (!$canEdit) throw new ApiError('forbidden','Точки этого клиента доступны только для просмотра.',403);
+        workspace_role_matrix_require(($body['action']??null)==='delete_client_unload_point'
+            ? 'client-unload.delete' : 'client-unload.edit');
         $entryId=$body['entryId']??null;
         $revision=$body['revision']??null;
         if ($entryId!==null && (!is_int($entryId) || !is_int($revision))) {
@@ -60,6 +66,6 @@ function workspace_client_unload_points(int $clientId,?array $body=null): array 
         $points[]=['id'=>(int)$point['id'],'address'=>$point['address'],'revision'=>(int)$point['revision'],
             'contact'=>workspace_unload_contact_line(workspace_unload_primary($point))];
     }
-    return ['name'=>$client['name'],'canEdit'=>$canEdit,'points'=>$points,
+    return ['name'=>$client['name'],'canEdit'=>$canSave,'canDelete'=>$canDelete,'points'=>$points,
         'summary'=>workspace_client_unload_count_label(count($points))];
 }

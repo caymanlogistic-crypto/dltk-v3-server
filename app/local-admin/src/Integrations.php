@@ -196,7 +196,7 @@ function integrations_check(string $provider, int $version, ?callable $transport
 }
 
 function integrations_route(string $path, ?callable $transport=null, ?callable $mailAuthenticate=null): void {
-    if (!integrations_superadmin()) throw new ApiError('forbidden','Для этого действия нет доступа.',403);
+    workspace_role_matrix_require('integrations.view');
     $method=$_SERVER['REQUEST_METHOD'];
     if ($path==='/system/integrations' && $method==='GET') {
         $tabIssue=$_GET['tabIssue']??null;
@@ -217,6 +217,7 @@ function integrations_route(string $path, ?callable $transport=null, ?callable $
     if ($method!=='POST' || !in_array($path,['/api/system/integrations','/api/system/integrations/reveal'],true)) {
         throw new ApiError('method_not_allowed','Метод не поддерживается.',405);
     }
+    workspace_role_matrix_require('integrations.edit');
     $body=wbody();
     $provider=$body['provider']??null;
     $version=$body['version']??null;
@@ -224,6 +225,7 @@ function integrations_route(string $path, ?callable $transport=null, ?callable $
         throw new ApiError('integration_input','Выберите сервис и обновите его настройки.',422);
     }
     if ($path==='/api/system/integrations/reveal') {
+        if (!integrations_superadmin()) throw new ApiError('forbidden','Показ секретов доступен суперадмину.',403);
         $field=$body['field']??null;
         if (($_SERVER['QUERY_STRING']??'')!=='' || count($body)!==3 || !is_string($field)) {
             throw new ApiError('integration_input','Выберите одно поле интеграции.',422);

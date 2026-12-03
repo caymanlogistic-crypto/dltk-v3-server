@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-attachments=1&trip-driver-full-form=1&activity-day-chart=1'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-attachments=1&trip-driver-full-form=1&activity-day-chart=1&role-access=1'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -29,7 +29,8 @@ $canManageRows = $canManageDirectory || (!$directory && !empty($data['table']['i
     workspace_can('table',(string)$data['table']['id'],'edit',$data['table']['id']));
 $canDeleteRows = $canManageRows || !empty($catalogGrid['canDelete']);
 $rowArchive = $catalogGrid['archive'] ?? (($_GET['archive']??null)==='1');
-$rowRelatedLabel = $directory ? ($catalogGrid['relatedLabel']??null) : 'История строки';
+$rowRelatedLabel = $directory ? ($catalogGrid['relatedLabel']??null)
+    : (workspace_role_matrix_can('journal.history')?'История строки':null);
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
@@ -44,7 +45,7 @@ if ($isIntegrationDirectory) $directoryUrl='/system/integrations';
 $workspaceTables=workspace_tables();
 $catalogFolders = [
     'Контрагенты' => [
-        'clients' => workspace_client_grid_catalog()
+        'clients' => workspace_role_matrix_can('catalog.clients') && workspace_client_grid_catalog()
             ? ['title'=>'Клиенты','url'=>'/vitrine?catalog=clients','current'=>$clientCatalog] : null,
         'carriers' => null,
         'fleet-drivers' => null,
@@ -72,6 +73,11 @@ foreach (vitrine_bound_catalog_menu($workspaceTables) as $item) {
         $isGroupedCatalog = $isGroupedCatalog || $current;
         continue 2;
     }
+    if ($kind==='terminals-main' && !workspace_role_matrix_can('terminal.main')) {
+        $item['url']=workspace_role_matrix_can('terminal.tariffs')
+            ? '/vitrine?catalog=entries&id='.$item['id'].'&tariffs=1'
+            : '/vitrine?catalog=terminal-discounts&id='.$item['id'];
+    }
     $boundCatalogMenu[] = $item;
 }
 $catalogKind = $currentTable['catalogKind'] ?? '';
@@ -82,17 +88,20 @@ $terminalViewLabels = ['main'=>'Основное','tariffs'=>'Тарифы','dis
 $systemDirectoryLinks = array_filter(
     ['employees'=>'Учётные записи', 'roles'=>'Роли', 'integrations'=>'Интеграции'],
     static fn(string $key): bool => match ($key) {
-        'employees'=>workspace_employee_view_scope()!==null,
-        'integrations'=>in_array('superadmin',workspace_current_role_codes(),true),
+        'employees'=>workspace_role_matrix_can('users.view') && workspace_employee_view_scope()!==null,
+        'integrations'=>workspace_role_matrix_can('integrations.view'),
         default=>workspace_can('system','roles','view'),
     },
     ARRAY_FILTER_USE_KEY
 );
-$isSystemDirectory = isset($systemDirectoryLinks[$directory]);
+$roleMatrixView=$roleMatrixView??false;
+$showRoleMatrix=workspace_role_matrix_is_admin();
+$isSystemDirectory = $roleMatrixView || isset($systemDirectoryLinks[$directory]);
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
-$showActivityMenu = workspace_activity_can_report();
-$canOpenStatuses = !$directory || in_array('vyvoz',array_column($workspaceTables,'slug'),true);
+$showActivityMenu = workspace_role_matrix_can('activity.top');
+$canOpenStatuses = workspace_role_matrix_can('status.trips') &&
+    (!$directory || in_array('vyvoz',array_column($workspaceTables,'slug'),true));
 $canViewClientColors = workspace_can('system','client-order-statuses','view');
 $tripTable = null;
 foreach ($workspaceTables as $availableTable) if ($availableTable['slug']==='vyvoz') { $tripTable=$availableTable; break; }
@@ -218,6 +227,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1&unload-row-menu=1&carrier-fleet=1')) ?>"></script>
+  <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
@@ -295,7 +305,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-relations-keyboard.js')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientUnloadCatalog'])): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-unload-points.js?v=unload-row-menu-position')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-unload-points.js?v=unload-row-menu-role')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientManagers'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-managers.js?v=row-deletion-1')) ?>"></script>
@@ -328,13 +338,14 @@ if ($tripViewFragment) ob_start();
         <a class="nav-item <?= $currentTable['id']===$table['id']?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
       <?php endforeach; ?>
       </div>
-      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu): ?>
+      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showRoleMatrix): ?>
       <details class="vitrine-folder">
         <summary class="nav-item is-parent<?= $isSystemDirectory ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Система</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Система">
           <?php foreach ($systemDirectoryLinks as $key => $label): ?>
           <a class="nav-sub-item<?= $directory === $key ? ' is-active' : '' ?>" href="<?= $escape($viewUrl($key==='integrations' ? '/system/integrations' : '/vitrine?catalog='.$key)) ?>"<?= $directory === $key ? ' aria-current="page"' : '' ?>><?= $escape($label) ?></a>
           <?php endforeach; ?>
+          <?php if ($showRoleMatrix): ?><a class="nav-sub-item<?= $roleMatrixView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/role-access')) ?>"<?= $roleMatrixView ? ' aria-current="page"' : '' ?>>Права доступа</a><?php endif; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
           <?php if ($showActivityMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
           <?php if (workspace_tickets_can_manage()): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
@@ -344,10 +355,10 @@ if ($tripViewFragment) ob_start();
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">
-          <a class="nav-sub-item" href="#color-presets" data-display-open="colors">Цветовые пресеты</a>
-          <a class="nav-sub-item" href="#table-lines" data-display-open="lines">Линии таблицы</a>
-          <a class="nav-sub-item" href="#grid-width" data-display-open="width">Ширина блока</a>
-          <?php if ($preferences && in_array('superadmin',workspace_current_role_codes(),true)):
+          <?php if (workspace_role_matrix_can('display.colors')): ?><a class="nav-sub-item" href="#color-presets" data-display-open="colors">Цветовые пресеты</a><?php endif; ?>
+          <?php if (workspace_role_matrix_can('display.lines')): ?><a class="nav-sub-item" href="#table-lines" data-display-open="lines">Линии таблицы</a><?php endif; ?>
+          <?php if (workspace_role_matrix_can('display.width')): ?><a class="nav-sub-item" href="#grid-width" data-display-open="width">Ширина блока</a><?php endif; ?>
+          <?php if (!$roleMatrixView && $preferences && workspace_role_matrix_can('display.system')):
               $layoutQuery=$_GET;
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
               if (!$systemLayout) $layoutQuery['layoutScope']='system';
@@ -388,7 +399,7 @@ if ($tripViewFragment) ob_start();
           <?php foreach ($boundCatalogMenu as $item):
             $current=$currentCatalogId===(int)$item['id'];
           ?>
-          <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'])) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
+          <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl($item['url']??('/vitrine?catalog=entries&id='.$item['id']))) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
           <?php endforeach; ?>
         </div>
       </details>
@@ -424,7 +435,9 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php endif; ?>
   <main class="content ui-detail-card" id="workspace" tabindex="-1">
-    <?php if (!empty($error)): ?>
+    <?php if ($roleMatrixView && empty($error)): ?>
+    <?php require __DIR__.'/vitrine-role-access.php'; ?>
+    <?php elseif (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
     <?php else: ?>
     <?php if ($terminalTariffs !== null): ?>
@@ -444,12 +457,13 @@ if ($tripViewFragment) ob_start();
           }
       ?>
       <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
-        <?php foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
+        <?php $firstView=true; foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
+          if (!workspace_role_matrix_can(workspace_role_matrix_trip_view($view))) continue;
           $selected=$tripView===$view;
           $query=$tripViewQuery+['tripView'=>$view==='' ? 'main' : $view];
           $settingsViewLabel=$label;
         ?>
-        <?php if ($view!==''): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
+        <?php if (!$firstView): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; $firstView=false; ?>
         <span class="vitrine-catalog-actions">
           <a class="vitrine-tariff-back" data-trip-view-link="<?= $escape($view) ?>"
              href="<?= $escape($viewUrl('/vitrine?'.http_build_query($query))) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
