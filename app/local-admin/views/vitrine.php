@@ -446,7 +446,12 @@ if ($tripViewFragment) ob_start();
         <?php if (!$rowArchive): ?>
         <div class="vitrine-catalog-actions" role="group" aria-label="Действия с рейсами">
           <?php if ($canEditActiveTripRows): ?>
-          <button class="btn btn-danger" type="button" data-trip-delete-selection aria-haspopup="dialog" hidden>Удалить строки</button>
+          <div class="vitrine-trip-delete-slot">
+            <button class="btn btn-danger" type="button" data-trip-delete-selection aria-haspopup="dialog" hidden>
+              <span data-trip-delete-label>Удалить строки</span>
+              <span class="vitrine-trip-delete-short" aria-hidden="true">Удалить <span data-trip-delete-count></span></span>
+            </button>
+          </div>
           <?php endif; ?>
           <?php require __DIR__.'/vitrine-undo-button.php'; ?>
           <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-trip-day-calendar

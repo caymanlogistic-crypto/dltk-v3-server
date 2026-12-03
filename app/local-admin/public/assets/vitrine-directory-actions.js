@@ -371,9 +371,15 @@
   remove?.addEventListener('click',()=>confirmRow('delete').catch(onError));
   greyToggle?.addEventListener('click',()=>setRowGrey().catch(onError));
   if (deleteSelection) {
+    const fullLabel=deleteSelection.querySelector('[data-trip-delete-label]');
+    const shortCount=deleteSelection.querySelector('[data-trip-delete-count]');
     on(window,'vitrine-row-selection-count',event=>{
       deleteSelection.hidden=event.detail<2;
-      if (!deleteSelection.hidden) deleteSelection.textContent=deleteLabel(event.detail);
+      if (deleteSelection.hidden) return;
+      const label=deleteLabel(event.detail);
+      fullLabel.textContent=label;
+      shortCount.textContent=String(event.detail);
+      deleteSelection.setAttribute('aria-label',label);
     });
     on(deleteSelection,'click',()=>deleteRows(window.VitrineRange?.rowSelection()??[]).catch(onError));
   }
