@@ -12,9 +12,9 @@ document.fonts.ready.then(fitTimeColumn);
 window.addEventListener('vitrine-columns-updated',fitTimeColumn);
 const folders = Array.from(document.querySelectorAll('.vitrine-folder'));
 function placeMenu(folder, trigger) {
-  const {bottom, right} = trigger.getBoundingClientRect();
+  const {bottom, left} = trigger.getBoundingClientRect();
   folder.style.setProperty('--vitrine-menu-top', bottom + 'px');
-  folder.style.setProperty('--vitrine-menu-end', (document.documentElement.clientWidth - right) + 'px');
+  folder.style.setProperty('--vitrine-menu-left', left + 'px');
 }
 folders.forEach(folder => {
   const trigger = folder.querySelector('summary');

@@ -3406,8 +3406,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-dropdown {
   --vitrine-menu-width:184px;
   position:fixed; inset-block-start:var(--vitrine-menu-top,var(--vitrine-topbar-height));
-  inset-inline-end:clamp(0px,var(--vitrine-menu-end,0px),max(0px,100vw - var(--vitrine-menu-width)));
-  box-sizing:border-box; inline-size:var(--vitrine-menu-width); max-inline-size:100vw;
+  inset-inline-start:clamp(0px,var(--vitrine-menu-left,0px),max(0px,100% - var(--vitrine-menu-width)));
+  box-sizing:border-box; inline-size:var(--vitrine-menu-width); max-inline-size:100%;
   padding-block:4px; background:var(--p-surface); border:1px solid var(--vitrine-menu-border);
   border-radius:0 0 3px 3px; box-shadow:0 4px 10px rgb(0 0 0 / .15);
 }
