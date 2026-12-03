@@ -11,9 +11,24 @@ fitTimeColumn();
 document.fonts.ready.then(fitTimeColumn);
 window.addEventListener('vitrine-columns-updated',fitTimeColumn);
 const folders = Array.from(document.querySelectorAll('.vitrine-folder'));
-folders.forEach(folder => folder.addEventListener('toggle', () => {
-  if (folder.open) folders.forEach(other => { if (other !== folder) other.open = false; });
-}));
+function placeMenu(folder, trigger) {
+  const {bottom, left} = trigger.getBoundingClientRect();
+  folder.style.setProperty('--vitrine-menu-top', bottom + 'px');
+  folder.style.setProperty('--vitrine-menu-left', left + 'px');
+}
+folders.forEach(folder => {
+  const trigger = folder.querySelector('summary');
+  trigger.addEventListener('click', () => placeMenu(folder, trigger));
+  folder.addEventListener('toggle', () => {
+    if (!folder.open) return;
+    folders.forEach(other => { if (other !== folder) other.open = false; });
+    placeMenu(folder, trigger);
+  });
+});
+document.querySelector('.vitrine-topnav')?.addEventListener('scroll', () => {
+  const openFolder = folders.find(folder => folder.open);
+  if (openFolder) placeMenu(openFolder, openFolder.querySelector('summary'));
+});
 document.addEventListener('click', event => {
   folders.forEach(folder => { if (folder.open && !folder.contains(event.target)) folder.open = false; });
 });

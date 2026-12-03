@@ -5,11 +5,40 @@ require_once __DIR__.'/VitrineClipboard.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
 
-function workspace_trip_search_ids(array $table,PDOStatement $records,string $query): array {
+function workspace_trip_search_records(array $table,string $from,string $where,array $args): PDOStatement {
+    $canViewDocuments=workspace_fleet_trip_documents_can_view($table['id']);
+    $documents=$canViewDocuments ? 'd.document_text' : 'NULL';
+    $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id' : '';
+    return wquery("SELECT r.row_num,r.values_json,$documents AS documents,
+        (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
+         FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+         WHERE rr.record_id=r.id) AS cell_references, cv.status_id
+        $from
+        LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
+        $joinDocuments $where ORDER BY r.row_num DESC",$args);
+}
+
+function workspace_trip_search_group_matches(array $table,array $rows,string $search,bool $checkFilters=false): ?array {
+    try {
+        if ($checkFilters && workspace_column_filters($table)) return null;
+        $slots=implode(',',array_fill(0,count($rows),'?'));
+        $records=workspace_trip_search_records($table,'FROM records r',
+            "WHERE r.table_id=? AND r.archived=0 AND r.row_num IN ($slots)",[$table['id'],...$rows]);
+        return array_fill_keys(workspace_trip_search_ids($table,$records,$search,null),true);
+    } catch (Throwable $error) {
+        // A failed preview must not cancel the reorder while its write transaction is intact.
+        if (!workspace_db()->inTransaction()) throw $error;
+        return null;
+    }
+}
+
+function workspace_trip_search_ids(array $table,PDOStatement $records,string $query,?int $limit=WORKSPACE_MANIFEST_LIMIT): array {
     $columns=array_filter($table['columns'],static fn(array $column): bool=>
         workspace_vitrine_field_visible($column,$table['id']) &&
         ($column['letter']!=='R' || workspace_fleet_trip_documents_can_view($table['id'])));
     $visible=array_fill_keys(array_column($columns,'letter'),true);
+    $invoiceMargins=($_GET['tripView']??null)==='counterparty-settlements'
+        ? array_intersect_key(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS,$visible) : [];
     $compact=vitrine_trip_compact_inputs($columns);
     $slots=array_fill_keys(array_column(array_filter($columns,static fn(array $column): bool=>
         mb_strtolower(trim($column['label']))==='слот'),'letter'),true);
@@ -54,6 +83,10 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
         } else {
             $values=json_decode($record['values_json'],true);
             $references=json_decode($record['cell_references']??'{}',true);
+            if ($numeric) foreach ($invoiceMargins as $field=>$margin) {
+                [$income,$cost]=$margin['input'];
+                $values[$field]=isset($visible[$income],$visible[$cost]) ? workspace_trip_invoice_margin($values,$margin['input']) : '';
+            }
             if ($numeric && $margin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
             if ($numeric && $storageCatalog!==null && !empty($values['BB'])) {
                 $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess,
@@ -69,7 +102,11 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             if ($status!==null) $values['A']=$status;
             $pointId=$references['K']['id']??0;
             $point=$unloadPoints[$pointId]??null;
-            if ($point!==null) {
+            if (!empty($values['tripUnloadPoints'])) {
+                $view=workspace_trip_unload_view($values['tripUnloadPoints'],$unloadPoints);
+                $values['K']=$view['value'];
+                $values['L']=$view['contact'];
+            } elseif ($point!==null) {
                 $values['K']=$point['address'];
                 $values['L']=$pointContacts[$pointId]??=workspace_unload_primary($point);
             }
@@ -129,7 +166,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                 }
             }
         }
-        if (count($matches)===WORKSPACE_MANIFEST_LIMIT) break;
+        if ($limit!==null && count($matches)===$limit) break;
     }
     return $matches;
 }

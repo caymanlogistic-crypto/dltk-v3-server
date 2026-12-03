@@ -47,6 +47,51 @@ function workspace_unload_primary(array $point): string {
     return (string)($point['original'] ?: implode(' · ',array_filter([$point['contact_name'],workspace_phone_display((string)$point['phone']),$point['email']])));
 }
 
+function workspace_trip_unload_input(mixed $input): array {
+    if (!is_array($input) || !array_is_list($input) || count($input)>50) {
+        throw new ApiError('invalid_unload_points','Проверьте список точек выгрузки. Можно добавить до 50 адресов.');
+    }
+    foreach ($input as $point) {
+        if (!is_array($point) || !is_string($point['address']??null) || trim($point['address'])==='' ||
+            mb_strlen($point['address'])>6000 || !is_bool($point['redirected']??null)) {
+            throw new ApiError('invalid_unload_points','Выберите адрес для каждой точки выгрузки.');
+        }
+    }
+    return $input;
+}
+
+function workspace_trip_unload_view(array $selections,array $points): array {
+    $details=[];$contactLines=[];$addressLines=[];
+    $redirected=false;$hasContact=false;
+    foreach ($selections as $selection) {
+        $point=$points[$selection['pointId']]??null;
+        if (!$point) continue;
+        $mark=$selection['redirected'];
+        $address=$point['address'];
+        $details[]=['address'=>$address,'redirected'=>$mark];
+        $addressLines[]=($mark ? 'ПЕРАДР ' : '').$address;
+        $contact=workspace_unload_primary($point);
+        $contactLines[]=$contact;
+        $hasContact=$hasContact || $contact!=='';
+        $redirected=$redirected || $mark;
+    }
+    $count=count($details);
+    $label=$addressLines[0]??'';
+    $address=$label;
+    $contact=$contactLines[0]??'';
+    if ($count>1) {
+        $ending=$count%100>=11 && $count%100<=14 ? 'адресов' : match($count%10) {
+            1=>'адрес',2,3,4=>'адреса',default=>'адресов',
+        };
+        $label=$count.' '.$ending;
+        $numbered=static fn(array $lines): string=>implode("\n",array_map(
+            static fn(int $i,string $text): string=>($i+1).'. '.($text==='' ? '—' : $text),array_keys($lines),$lines));
+        $address=$numbered($addressLines);
+        $contact=$hasContact ? $numbered($contactLines) : '';
+    }
+    return ['details'=>$details,'label'=>$label,'value'=>$address,'contact'=>$contact,'redirected'=>$redirected];
+}
+
 function workspace_unload_contact_line(string $value): string {
     return implode(' · ',array_filter(array_map('trim',preg_split('/\R/u',$value)),'strlen'));
 }
@@ -168,7 +213,8 @@ function workspace_assert_unload_point_unused(int $id,string $name): void {
     $count=(int)wquery("SELECT COUNT(*) FROM (
         SELECT record_id FROM unload_point_origins WHERE entry_id=?
         UNION SELECT record_id FROM record_references WHERE entry_id=?
-    ) linked",[$id,$id])->fetchColumn();
+        UNION SELECT id FROM records WHERE JSON_CONTAINS(values_json,JSON_OBJECT('pointId',CAST(? AS UNSIGNED)),'$.tripUnloadPoints')
+    ) linked",[$id,$id,$id])->fetchColumn();
     if ($count) throw new ApiError('entry_in_use','Запись «'.$name.'» используется. Связанных строк — '.$count.'. Удалить её нельзя.',409);
 }
 
@@ -214,7 +260,7 @@ function workspace_unload_contacts(int $catalogId,int $entryId,?array $body=null
             'after'=>['id'=>$entryId,'contacts'=>$normalized],'action'=>'edit']);
         $saved=$read();
         $primary=$saved ? workspace_unload_primary(['contact_name'=>$saved[0]['name']]+$saved[0]) : '';
-        workspace_db()->commit();
+        workspace_commit();
         return ['revision'=>(int)$entry['revision']+1,'summary'=>workspace_unload_contact_summary($primary,count($saved))];
     } catch (Throwable $error) {
         if ($body!==null && workspace_db()->inTransaction()) workspace_db()->rollBack();

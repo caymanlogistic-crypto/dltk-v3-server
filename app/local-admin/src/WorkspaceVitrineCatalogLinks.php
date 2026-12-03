@@ -61,7 +61,7 @@ function vitrine_bound_catalog_menu(array $tables): array {
             if (!$link || !workspace_catalog_directory_available($link['kind'])
                 || !workspace_can('catalog',(string)$link['id'],'view',$table['id'])) continue;
             $title=wquery('SELECT title FROM catalogs WHERE id=?',[$link['id']])->fetchColumn();
-            $items[]=['id'=>$link['id'],'title'=>$title,'kind'=>$link['kind']];
+            $items[]=['id'=>$link['id'],'title'=>workspace_catalog_display_title($link['kind'],(string)$title),'kind'=>$link['kind']];
         }
         $additional=wquery("SELECT c.id,c.title,c.kind FROM catalogs c JOIN catalog_bindings b ON c.id=b.catalog_id
             WHERE b.table_id=? AND b.field_key='' AND c.kind IN ('transport','drivers-detailed','drivers-legacy',
@@ -187,7 +187,8 @@ function vitrine_find_unload_point(array $table,array $record,array $values,int 
     $clientRef=(int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='B'",[$record['id']])->fetchColumn();
     $clientKey=vitrine_unload_client_key($table,workspace_string($values['B']??''),$clientRef);
     $input=vitrine_catalog_key($value);
-    foreach (workspace_unload_points($catalogId) as $point) {
+    $clientId=str_starts_with($clientKey,'id:') ? (int)substr($clientKey,3) : null;
+    foreach (workspace_unload_points($catalogId,$clientId) as $point) {
         if ($pointId && (int)$point['id']!==$pointId) continue;
         if (!$point['active'] || $point['review_required'] || $point['client']==='') continue;
         if ($input!==vitrine_catalog_key($point['address'])) continue;
@@ -195,6 +196,23 @@ function vitrine_find_unload_point(array $table,array $record,array $values,int 
         if ($key===$clientKey && wquery('SELECT active FROM catalog_entries WHERE id=? FOR SHARE',[$point['id']])->fetchColumn()) return $point;
     }
     return null;
+}
+
+function vitrine_trip_unload_selection(array $table,array $record,array $values,int $catalogId,array $input): array {
+    $selections=[];$points=[];
+    foreach ($input as $item) {
+        $point=vitrine_find_unload_point($table,$record,$values,$catalogId,$item['address']);
+        if (!$point || isset($points[$point['id']])) {
+            throw new ApiError('invalid_unload_points',$point
+                ? 'Этот адрес уже добавлен в рейс.' : 'Выберите адрес выгрузки выбранного клиента.');
+        }
+        $id=(int)$point['id'];
+        $points[$id]=$point;
+        $selections[]=['pointId'=>$id,'redirected'=>$item['redirected']];
+    }
+    $view=workspace_trip_unload_view($selections,$points);
+    if (mb_strlen($view['value'])>20000) throw new ApiError('invalid_unload_points','Суммарная длина адресов превышает 20 000 символов.');
+    return [$selections,$view];
 }
 
 function vitrine_cell_metadata(array $metadata,string $column): array {
@@ -219,6 +237,9 @@ function vitrine_derived_catalog_columns(array $links): array {
 }
 
 function vitrine_require_manual_field(array $table,string $column): void {
+    if ($table['slug']==='vyvoz' && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {
+        throw new ApiError('readonly',WORKSPACE_TRIP_INVOICE_EDIT_NOTE,403);
+    }
     if ($column==='P' && isset(vitrine_catalog_links($table)['P'])) {
         throw new ApiError('derived_field',VITRINE_TRIP_DRIVER_READ_ONLY,403);
     }
@@ -227,6 +248,9 @@ function vitrine_require_manual_field(array $table,string $column): void {
     }
     if ($column==='Z' && workspace_trip_margin_enabled($table)) {
         throw new ApiError('derived_field','Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.',403);
+    }
+    if ($table['slug']==='vyvoz' && isset(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS[$column])) {
+        throw new ApiError('derived_field','Сумма рассчитывается по «Итогу ТО». Эту ячейку нельзя редактировать.',403);
     }
     if (workspace_trip_storage_enabled($table) &&
         (in_array($column,WORKSPACE_TRIP_STORAGE_FIELDS,true) || isset(WORKSPACE_TRIP_TOTAL_FIELDS[$column]))) {

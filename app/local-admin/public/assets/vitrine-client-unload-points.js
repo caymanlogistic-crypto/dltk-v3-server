@@ -27,7 +27,7 @@
   function action(text,run,cls='vitrine-client-relations-cell') {
     const button=node('button',text,cls);
     button.type='button';
-    const activate=()=>run(button);
+    const activate=event=>run(button,event);
     if (cls==='vitrine-client-relations-cell') window.VitrineClientRelationsKeyboard.bindCellActivation(button,activate);
     else button.addEventListener('click',activate);
     return button;
@@ -58,7 +58,7 @@
     menu.hidden=true;
     menuTrigger=null;
   }
-  function rowMenu(point,button) {
+  function rowMenu(point,button,event) {
     if (menuTrigger===button) { closeMenu(true);return; }
     closeMenu();
     menuTrigger=button;
@@ -66,7 +66,12 @@
     menuPoint=point;
     button.setAttribute('aria-expanded','true');
     menu.hidden=false;
-    window.VitrineGrid.positionPanel(menu,button);
+    const bounds=button.getBoundingClientRect();
+    const byPointer=event.detail>0;
+    const x=byPointer ? event.clientX : bounds.left;
+    const y=byPointer ? event.clientY : bounds.bottom;
+    menu.style.setProperty('--vitrine-menu-left',Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px');
+    menu.style.setProperty('--vitrine-menu-top',Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px');
     menu.querySelector('button').focus({preventScroll:true});
   }
   function edit(point,button) {
@@ -100,7 +105,7 @@
       row.dataset.relationId=String(point.id);
       const actions=node('td');
       if (data.canEdit) {
-        const more=action('⋯',button=>rowMenu(point,button),'vitrine-row-menu-trigger');
+        const more=action('⋯',(button,event)=>rowMenu(point,button,event),'vitrine-row-menu-trigger');
         more.setAttribute('aria-label','Действия со строкой');
         more.setAttribute('aria-haspopup','menu');
         more.setAttribute('aria-expanded','false');

@@ -1,0 +1,166 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../app/local-admin/src/bootstrap.php';
+require __DIR__.'/../app/local-admin/src/Integrations.php';
+
+function verify(bool $condition, string $test): void {
+    if (!$condition) throw new RuntimeException($test);
+}
+
+function mail_commands(string $protocol, string $login, string $password, array $replies): array {
+    $commands=[];
+    $read=static function() use (&$replies): string {
+        return array_shift($replies)??throw new RuntimeException('Unexpected mail read');
+    };
+    $send=static function(string $command) use (&$commands): void {
+        $commands[]=$command;
+    };
+    integration_mail_conversation($protocol,$login,$password,$read,$send);
+    verify($replies===[],'Mail conversation consumed expected replies');
+    return $commands;
+}
+
+$directory=sys_get_temp_dir().'/dltk-integrations-'.bin2hex(random_bytes(6));
+mkdir($directory,0700);
+$config=$directory.'/runtime.ini';
+$settings=[
+    'APP_URL'=>'http://127.0.0.1:10080','WS_URL'=>'ws://127.0.0.1:10081',
+    'DB_NAME'=>'unused','DB_USER'=>'unused','DB_PASSWORD'=>'','PRIVATE_DIR'=>str_replace('\\','/',$directory),
+];
+file_put_contents($config,"[workspace]\n".implode("\n",array_map(
+    static fn(string $name,string $value): string=>$name.'="'.$value.'"',array_keys($settings),array_values($settings))));
+putenv('DLTK_CONFIG_FILE='.$config);
+
+try {
+    $fakeToken='1000000000:'.str_repeat('t',30);
+    $fakeApiKey=str_repeat('a',32);
+    $fakeSecret=str_repeat('s',32);
+    verify(integrations_status('telegram',integrations_read()['telegram'])['saved']['token']===false,'Fresh configuration exposes no credential');
+    $tg=integrations_save('telegram',0,true,['token'=>$fakeToken]);
+    $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
+    verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
+    $legacy=integrations_read();
+    unset($legacy['mail']);
+    $iv=random_bytes(12);
+    $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
+        OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
+    $legacyEnvelope=base64_encode($iv.$tag.$cipher);
+    file_put_contents($directory.'/integrations.enc',$legacyEnvelope);
+    verify(integrations_status('mail',integrations_read()['mail'])['canCheck']===false,'Legacy store adds empty mail on read');
+    verify(file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,'Legacy envelope is unmodified by read');
+    $stored=file_get_contents($directory.'/integrations.enc');
+    foreach ([$fakeToken,$fakeApiKey,$fakeSecret] as $credential) {
+        verify(!str_contains($stored,$credential),'Stored configuration is encrypted');
+        verify(!str_contains(json_encode(integrations_status('dadata',$dd)),$credential),'Public DaData settings are redacted');
+        verify(!str_contains(json_encode(integrations_status('telegram',$tg)),$credential),'Public Telegram settings are redacted');
+    }
+    verify(integrations_reveal('dadata','apiKey',1)===$fakeApiKey,'Only explicitly selected field is returned');
+    foreach ([['telegram','apiKey',1,422],['dadata','apiKey',0,409],['mail','password',0,404]] as [$provider,$field,$version,$http]) {
+        try { integrations_reveal($provider,$field,$version); throw new RuntimeException('Unexpected reveal'); }
+        catch(ApiError $error) { verify($error->httpStatus===$http,'Reveal rejects wrong provider field, stale revision, or missing key'); }
+    }
+
+    $fakeMailLogin='mailbox.qa@example.test';
+    $fakeMailPassword=' QA mock "value" ';
+    $mailLoginOnly=integrations_save('mail',0,false,['login'=>$fakeMailLogin]);
+    verify(!integrations_status('mail',$mailLoginOnly)['canCheck'],'Mail check requires both credentials');
+    try { integrations_save('mail',1,true,[]); throw new RuntimeException('Mail enabled while missing password'); }
+    catch(ApiError $error) { verify($error->httpStatus===422,'Enabling incomplete mail is rejected'); }
+    $mail=integrations_save('mail',1,true,['password'=>$fakeMailPassword]);
+    verify(integrations_status('mail',$mail)['canCheck'],'Saved login and password enable mail check');
+    verify(integrations_reveal('mail','password',2)===$fakeMailPassword,'Mail password whitespace is preserved');
+    verify(!str_contains(json_encode(integrations_status('mail',$mail)),$fakeMailLogin),'Mail login is also hidden in settings');
+    $mailProtocols=[];
+    $mailProbe=static function(string $protocol,string $host,string $login,string $password)
+        use (&$mailProtocols,$fakeMailLogin,$fakeMailPassword): void {
+        verify($host===INTEGRATION_MAIL_HOST && $login===$fakeMailLogin && $password===$fakeMailPassword,
+            'Mail uses the approved host and saved AUTH credentials');
+        $mailProtocols[]=$protocol;
+    };
+    verify(integrations_check('mail',2,null,$mailProbe)['lastCheck']['outcome']==='ok','Mock mail authorization succeeds');
+    verify($mailProtocols===['IMAP','SMTP'],'Mail check authenticates to both protocols');
+    $partial=integrations_check('mail',2,null,static function(string $protocol): void {
+        if ($protocol==='SMTP') throw new IntegrationServiceError('credentials','upstream-secret-placeholder');
+    });
+    verify($partial['lastCheck']['outcome']==='credentials'
+        && str_contains($partial['lastCheck']['message'],'IMAP: вход подтверждён.')
+        && str_contains($partial['lastCheck']['message'],'SMTP: не приняты учётные данные.')
+        && !str_contains($partial['lastCheck']['message'],'upstream-secret-placeholder'),'Partial mail failure is sanitized');
+    $mailDisabled=integrations_save('mail',2,false,[]);
+    verify($mailDisabled['keys']===$mail['keys'] && $mailDisabled['lastCheck']===$partial['lastCheck'],
+        'Turning mail off keeps credentials and status');
+
+    $commands=mail_commands('IMAP',$fakeMailLogin,$fakeMailPassword,['* OK greeting','* CAPABILITY IMAP4rev1','A001 OK authenticated']);
+    verify(count($commands)===1 && preg_match('/^A001 LOGIN "/',$commands[0])===1,'IMAP authenticates without selecting a mailbox');
+    $commands=mail_commands('SMTP',$fakeMailLogin,$fakeMailPassword,
+        ['220 greeting','250-mail.example.test','250 AUTH PLAIN LOGIN','235 accepted']);
+    verify($commands===['EHLO dltk.local','AUTH PLAIN '.base64_encode("\0".$fakeMailLogin."\0".$fakeMailPassword)],
+        'SMTP PLAIN sends no mail commands');
+    $commands=mail_commands('SMTP',$fakeMailLogin,$fakeMailPassword,
+        ['220 greeting','250 AUTH LOGIN','334 login','334 password','235 accepted']);
+    verify($commands===['EHLO dltk.local','AUTH LOGIN',base64_encode($fakeMailLogin),base64_encode($fakeMailPassword)],
+        'SMTP LOGIN supports explicit challenge responses only');
+    foreach ([[],['334 login']] as $challenges) {
+        try {
+            mail_commands('SMTP',$fakeMailLogin,$fakeMailPassword,
+                array_merge(['220 greeting','250 AUTH LOGIN'],$challenges,['235 premature']));
+            throw new RuntimeException('Unexpected acceptance of premature SMTP success');
+        } catch (IntegrationServiceError $error) {
+            verify($error->kind==='unavailable','SMTP LOGIN requires both challenges before accepting success');
+        }
+    }
+
+    $calls=[];
+    $mock=static function(string $service,string $url,?array $payload,array $headers)
+        use (&$calls,$fakeToken,$fakeApiKey): array {
+        if ($service==='Telegram') {
+            verify($headers===[],'Telegram sends no provider authorization header');
+            if ($url==='https://api.telegram.org/bot'.$fakeToken.'/getMe') {
+                verify($payload===null,'getMe has no message payload');
+                $calls[]='getMe';
+                return ['ok'=>true,'result'=>['id'=>100,'is_bot'=>true,'username'=>'qa_bot']];
+            }
+            verify($url==='https://api.telegram.org/bot'.$fakeToken.'/sendMessage','Unexpected Telegram path');
+            verify($payload===['chat_id'=>-123,'text'=>'QA payload'],'Only an explicit test chat receives the payload');
+            $calls[]='sendMessage';
+            return ['ok'=>true,'result'=>['message_id'=>10]];
+        }
+        verify($headers===['Authorization: Token '.$fakeApiKey],'Suggest uses only the API key');
+        if (str_ends_with($url,'/findById/party')) {
+            $calls[]='find';
+            return ['suggestions'=>[
+                ['value'=>'Another branch','data'=>['inn'=>$payload['query'],'kpp'=>'240153001']],
+                ['value'=>'QA company','data'=>['inn'=>$payload['query'],'kpp'=>'240101001']],
+            ]];
+        }
+        verify(str_ends_with($url,'/suggest/address') && $payload===['query'=>'Synthetic address','count'=>3],
+            'Address route and bounded query');
+        $calls[]='suggest';
+        return ['suggestions'=>[['unrestricted_value'=>'QA address','data'=>['postal_code'=>'123456','fias_id'=>'qa']]]];
+    };
+    verify(integrations_check('telegram',1,$mock)['lastCheck']['outcome']==='ok','Telegram probe succeeds by repeating getMe only');
+    verify(integrations_check('dadata',1,$mock)['lastCheck']['outcome']==='ok','DaData probe succeeds');
+    verify($calls===['getMe','find'],'Settings probes never send or query Telegram updates');
+    verify(integration_telegram_send_message(integrations_enabled_keys('telegram')['token'],-123,'QA payload',$mock)===10,
+        'Mock transport confirms sendMessage without network');
+    $companies=integration_dadata_find_company($fakeApiKey,'7707083893','240101001',$mock);
+    verify(count($companies)===1 && $companies[0]['name']==='QA company','Optional KPP narrows normalized results');
+    $address=integration_dadata_suggest_addresses($fakeApiKey,'Synthetic address',3,$mock);
+    verify(count($address)===1 && $address[0]['fias_id']==='qa','Addresses use normalized fields');
+    $disabled=integrations_save('telegram',1,false,['token'=>'  ']);
+    verify($disabled['keys']['token']===$fakeToken && $disabled['lastCheck']['outcome']==='ok','Blank save preserves keys and check result');
+    try { integrations_enabled_keys('telegram'); throw new RuntimeException('Disabled integration was returned'); }
+    catch(IntegrationServiceError $error) { verify($error->kind==='disabled','Disabled service yields explicit status'); }
+    try { integrations_save('telegram',1,true,[]); throw new RuntimeException('Stale save accepted'); }
+    catch(ApiError $error) { verify($error->httpStatus===409,'Stale save is rejected'); }
+    $errorProbe=integrations_check('dadata',1,static fn()=>throw new IntegrationServiceError('rate_limit','DaData занята.'));
+    verify(integrations_status('dadata',$errorProbe)['lastCheck']['outcome']==='rate_limit','Provider failure remains distinct from saved key');
+    $changed=integrations_save('dadata',1,true,['apiKey'=>str_repeat('b',32)]);
+    verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
+    echo "Integration checks passed.\n";
+} finally {
+    foreach (['runtime.ini','integrations.enc','integrations.key','integrations.lock'] as $name) {
+        if(is_file($directory.'/'.$name)) unlink($directory.'/'.$name);
+    }
+    rmdir($directory);
+}

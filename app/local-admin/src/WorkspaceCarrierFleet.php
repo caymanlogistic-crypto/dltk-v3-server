@@ -95,7 +95,7 @@ function workspace_carrier_fleet_save(array $body): array {
             workspace_audit(['category'=>'catalog','label'=>'Транспорт перевозчика','action'=>'edit',
                 'before'=>['carrierId'=>$entryId]+$previous,'after'=>['carrierId'=>$entryId]+$lists]);
         }
-        workspace_db()->commit();
+        workspace_commit();
         return workspace_carrier_fleet_card($catalogId,$entryId);
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();

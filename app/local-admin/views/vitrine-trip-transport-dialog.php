@@ -7,6 +7,7 @@
       <p data-transport-status role="status"></p>
       <div data-transport-fields hidden>
         <div class="vitrine-editor-field-group" data-transport-carrier></div>
+        <p data-transport-carrier-delivered hidden>Рейс в статусе «Сдан». Перевозчик доступен только для просмотра.</p>
         <div class="vitrine-transport-pair">
           <div class="vitrine-editor-field-group" data-transport-tractor></div>
           <div class="vitrine-editor-field-group" data-transport-trailer></div>

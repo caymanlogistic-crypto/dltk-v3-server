@@ -1,0 +1,184 @@
+<?php
+declare(strict_types=1);
+
+function workspace_trip_invoice_target(array $body): array {
+    $number=$body['row']??null;
+    $group=$body['group']??null;
+    if (!is_int($number) || $number<2 || !is_string($group) || !isset(WORKSPACE_TRIP_INVOICE_GROUPS[$group])) {
+        throw new ApiError('invalid_trip_invoice','Выберите рейс и группу счетов.');
+    }
+    $table=workspace_table();
+    if ($table['slug']!=='vyvoz') throw new ApiError('not_found','Счета рейса не найдены.',404);
+    return [$table,$number,$group];
+}
+
+function workspace_trip_invoice_version(array $record,string $group,array $sides): string {
+    return hash('sha256',wjson([workspace_table_row_token($record),$group,$sides]));
+}
+
+function workspace_trip_invoice_comparison(?int $clientActual,?int $clientExpected,?int $providerActual,?int $providerExpected): array {
+    if ($clientActual===null || $clientExpected===null || $providerActual===null || $providerExpected===null) {
+        return ['state'=>'pending','label'=>'Для сверки пока не хватает данных'];
+    }
+    return $clientActual===$clientExpected && $providerActual===$providerExpected
+        ? ['state'=>'matched','label'=>'Обе суммы совпадают с расчётом']
+        : ['state'=>'mismatch','label'=>'Есть расхождение с расчётом'];
+}
+
+function workspace_trip_invoice_sides_comparison(array $sides): array {
+    return workspace_trip_invoice_comparison($sides['client']['amountMinor'],$sides['client']['expectedMinor'],
+        $sides['provider']['amountMinor'],$sides['provider']['expectedMinor']);
+}
+
+function workspace_trip_invoice_state(array $table,int $number,string $group,array $record,bool $archive): array {
+    $definitions=WORKSPACE_TRIP_INVOICE_GROUPS[$group];
+    $columns=array_column($table['columns'],null,'letter');
+    $canEdit=!$archive && workspace_can('table',(string)$table['id'],'edit',$table['id']);
+    $fields=$visible=[];
+    foreach ($definitions as $side=>$definition) {
+        $visible[$side]=[];
+        foreach ($definition as $kind=>$column) {
+            if (isset($columns[$column]) && workspace_vitrine_field_visible($columns[$column],$table['id'])) {
+                $fields[$column]=$visible[$side][$kind]=true;
+            }
+        }
+    }
+    if (!array_filter($visible,static fn(array $side): bool=>isset($side['number']) || isset($side['amount']))) {
+        throw new ApiError('forbidden','Счета этого рейса недоступны.',403);
+    }
+    $row=vitrine_data([$number],$archive,$fields,$table)['rows'][0]??null;
+    if (!$row || $row['rowIndex']!==$number) throw new ApiError('not_found','Рейс не найден.',404);
+
+    $sides=[];
+    foreach ($definitions as $side=>$definition) {
+        $visibility=$visible[$side];
+        $numberValue=isset($visibility['number']) ? ($row['values'][$definition['number']]??'') : '';
+        $amountValue=isset($visibility['amount']) ? ($row['values'][$definition['amount']]??'') : '';
+        $expected=isset($visibility['expected']) ? workspace_trip_amount_minor($row['values'][$definition['expected']]??null) : null;
+        $amount=workspace_trip_amount_minor($amountValue);
+        $sides[$side]=[
+            'number'=>$numberValue==='' ? null : $numberValue,
+            'amountMinor'=>$amount,
+            'amountText'=>$amount===null && $amountValue!=='' ? $amountValue : null,
+            'expectedMinor'=>$expected,
+            'differenceMinor'=>$amount===null || $expected===null ? null : $amount-$expected,
+            'canViewNumber'=>isset($visibility['number']),
+            'canViewAmount'=>isset($visibility['amount']),
+            'canViewExpected'=>isset($visibility['expected']),
+            'canEditNumber'=>$canEdit && isset($visibility['number']) && workspace_can('field',$definition['number'],'edit',$table['id']),
+            'canEditAmount'=>$canEdit && isset($visibility['amount']) && workspace_can('field',$definition['amount'],'edit',$table['id']),
+        ];
+    }
+    return ['row'=>$number,'group'=>$group,'version'=>workspace_trip_invoice_version($record,$group,$sides),'sides'=>$sides,
+        'comparison'=>workspace_trip_invoice_sides_comparison($sides),'rowVersion'=>$record['updated_at']];
+}
+
+function workspace_trip_invoices_read(array $body): array {
+    return workspace_with_access_snapshot(static function() use ($body): array {
+        [$table,$number,$group]=workspace_trip_invoice_target($body);
+        $archive=($_GET['archive']??null)==='1';
+        $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=?',[$table['id'],$number,(int)$archive])->fetch();
+        if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
+        return workspace_trip_invoice_state($table,$number,$group,$record,$archive);
+    });
+}
+
+function workspace_trip_invoice_edits(string $group,array $state,array $submitted): array {
+    $writes=[];
+    foreach ($submitted as $side=>$fields) {
+        $definition=WORKSPACE_TRIP_INVOICE_GROUPS[$group][$side]??null;
+        if ($definition===null || !is_array($fields) || !$fields || array_diff_key($fields,['number'=>true,'amount'=>true])) {
+            throw new ApiError('invalid_trip_invoice','Проверьте поля счета.');
+        }
+        foreach ($fields as $kind=>$value) {
+            if (!$state[$side][$kind==='number' ? 'canEditNumber' : 'canEditAmount']) {
+                throw new ApiError('forbidden','Для изменения этого поля счета нет доступа.',403);
+            }
+            $value ??= '';
+            if (!is_string($value) || mb_strlen($value)>20000) throw new ApiError('invalid_trip_invoice','Проверьте длину значения счета.');
+            if ($kind==='number') vitrine_validate_single_line($value,['singleLine'=>WORKSPACE_TRIP_INVOICE_NUMBERS],$definition[$kind]);
+            else $value=workspace_trip_calc_input($value);
+            $previous=$kind==='number' ? ($state[$side]['number']??'') :
+                ($state[$side]['amountText']??($state[$side]['amountMinor']===null ? '' : workspace_trip_amount_label($state[$side]['amountMinor'])));
+            $writes[$definition[$kind]]=['value'=>$value,'previous'=>$previous,'side'=>$side,'kind'=>$kind];
+        }
+    }
+    return $writes;
+}
+
+function workspace_trip_invoice_derived_cells(array $state,array $record,int $tableId): array {
+    $cells=[];
+    foreach (WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS as $column=>$definition) {
+        if ($definition['group']!==$state['group'] || !workspace_can('field',$column,'view',$tableId)) continue;
+        $sides=$state['sides'];
+        $cells[]=['row'=>$state['row'],'column'=>$column,'rowVersion'=>$record['updated_at'],
+            'value'=>workspace_trip_invoice_margin_value($sides['client']['amountMinor'],$sides['provider']['amountMinor'])];
+    }
+    return $cells;
+}
+
+function workspace_trip_invoices_save(array $body): array {
+    if (in_array($_GET['archive']??null,['1','all'],true)) throw new ApiError('forbidden','Счета архивного рейса доступны только для просмотра.',403);
+    $version=$body['version']??null;
+    $request=$body['requestId']??null;
+    $submitted=$body['sides']??null;
+    if (!is_string($version) || !preg_match('/^[0-9a-f]{64}$/D',$version) || !is_string($request) ||
+        !preg_match('/^[a-z0-9-]{8,48}$/Di',$request) || !is_array($submitted) || !$submitted) {
+        throw new ApiError('invalid_trip_invoice','Проверьте данные для сохранения счетов.');
+    }
+    return workspace_transaction(static function() use ($body,$version,$request,$submitted): array {
+        [$table,$number,$group]=workspace_trip_invoice_target($body);
+        $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$table['id'],$number])->fetch();
+        if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
+        $state=workspace_trip_invoice_state($table,$number,$group,$record,false);
+        $writes=workspace_trip_invoice_edits($group,$state['sides'],$submitted);
+        $user=workspace_current_user();
+        $dedup='trip-invoices:'.hash('sha256',wjson([$table['id'],$number,$group,$request]));
+        $payload=hash('sha256',wjson([$version,$submitted]));
+        $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user['id'],$dedup])->fetchColumn();
+        if ($cached) {
+            $saved=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
+            if (($saved['tripInvoicePayload']??null)!==$payload) throw new ApiError('revision_conflict','Запрос на сохранение уже использован.',409);
+            return $state+['changed'=>(bool)$saved['changedCells'],'changedCells'=>$saved['changedCells'],
+                'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
+        }
+        if (!hash_equals($state['version'],$version)) {
+            throw new ApiError('revision_conflict','Рейс или суммы изменились. Проверьте обновлённый расчёт и сохраните ещё раз.',409);
+        }
+
+        $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+        $operation=bin2hex(random_bytes(12));
+        $patches=[];
+        foreach ($writes as $column=>$write) {
+            if ($write['value']===$write['previous']) continue;
+            $patch=vitrine_update_catalog_value($table,$record,$values,$column,$write['value'],$write['previous'],
+                $user,$write['value']==='' ? 'clear' : 'edit',$request,$operation,false,publish:false);
+            if (!$patch) continue;
+            $patches[]=$patch;
+            $side=&$state['sides'][$write['side']];
+            if ($write['kind']==='number') $side['number']=$write['value']==='' ? null : $write['value'];
+            else {
+                $side['amountMinor']=workspace_trip_amount_minor($write['value']);
+                $side['amountText']=null;
+                $side['differenceMinor']=$side['amountMinor']===null || $side['expectedMinor']===null
+                    ? null : $side['amountMinor']-$side['expectedMinor'];
+            }
+            unset($side);
+        }
+        if ($patches) {
+            wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
+            $record=wquery('SELECT * FROM records WHERE id=?',[$record['id']])->fetch();
+            $state['version']=workspace_trip_invoice_version($record,$group,$state['sides']);
+            $state['comparison']=workspace_trip_invoice_sides_comparison($state['sides']);
+            $state['rowVersion']=$record['updated_at'];
+            $rowToken=workspace_table_row_token($record);
+            foreach ($patches as &$patch) $patch+=['rowToken'=>$rowToken,'rowVersion'=>$record['updated_at']];
+            unset($patch);
+            // The realtime relay broadcasts this signal without field-level access filtering.
+            workspace_event('row.changed',['tableSlug'=>'vyvoz','row'=>$number,'action'=>'saveTripInvoices','requestId'=>$request]);
+        }
+        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$dedup,wjson(['tripInvoicePayload'=>$payload,'changedCells'=>$patches])]);
+        return $state+['changed'=>(bool)$patches,'changedCells'=>$patches,
+            'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
+    },true);
+}

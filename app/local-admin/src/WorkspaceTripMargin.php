@@ -29,6 +29,26 @@ function workspace_trip_margin(array $values): string {
     return workspace_trip_amount_label($income-$cost);
 }
 
+function workspace_trip_invoice_margin_value(?int $income,?int $cost): string {
+    return $income===null || $cost===null ? '' : workspace_trip_amount_label($income-$cost);
+}
+
+function workspace_trip_invoice_margin(array $values,array $inputs): string {
+    [$income,$cost]=$inputs;
+    return workspace_trip_invoice_margin_value(
+        workspace_trip_amount_minor($values[$income]??null),workspace_trip_amount_minor($values[$cost]??null));
+}
+
+function workspace_trip_terminal_total_values(?string $clientTotal,mixed $terminalTotal): array {
+    $income=workspace_trip_amount_minor($clientTotal);
+    $expense=workspace_trip_amount_minor($terminalTotal);
+    return [
+        'DC'=>$income===null ? '' : workspace_trip_amount_label($income),
+        'DD'=>$expense===null ? '' : workspace_trip_amount_label($expense),
+        'DE'=>$income===null || $expense===null ? '' : workspace_trip_amount_label($income-$expense),
+    ];
+}
+
 function workspace_trip_amount_label(int $minor): string {
     $absolute=abs($minor);
     $whole=vitrine_compact_input((string)intdiv($absolute,100),'money');

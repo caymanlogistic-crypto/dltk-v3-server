@@ -117,7 +117,7 @@ function workspace_employee_roster_endpoint(string $method): never {
         }
         $result=workspace_write_employee_roster($body['employees']??null,createOnly:true);
         wquery('INSERT INTO workspace_meta VALUES(?,?)',[WORKSPACE_EMPLOYEE_ROSTER_RECEIPT,wjson($result)]);
-        $db->commit();
+        workspace_commit();
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
         throw $error;

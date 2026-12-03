@@ -9,39 +9,54 @@ $visibilityAria = $staffDirectory ? 'Фильтр сотрудников' : ($di
 $searchPlaceholder = match ($directory) {
     'clients'=>'Клиент или менеджер',
     'employees'=>'ФИО, логин или роль',
+    'integrations'=>'Интеграция или результат проверки',
     'roles'=>'Название роли',
-    'entries'=>'Поиск по справочнику',
+    'entries','terminal-discounts'=>'Поиск по справочнику',
     default=>'Название статуса',
 };
 $searchLabel = $directory === 'clients' ? 'Поиск по клиенту, ИНН или менеджеру' : 'Поиск в справочнике';
 $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['clientFilter']['name']??null) : null;
+$hasImportedDetails = $directory==='entries' && !empty($catalogGrid['hasDetails']);
+$showImportedDetails = $hasImportedDetails && ($currentTable['catalogKind']??null)!=='terminals-main';
+$showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']);
 ?>
-<section class="vitrine-catalog-toolbar" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
-  <?php if ($unloadClientName!==null): ?>
+<section class="vitrine-catalog-toolbar<?= $showTerminalViews ? ' vitrine-terminal-toolbar' : '' ?>" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
+  <?php if ($showTerminalViews): ?>
+  <h1>Справочник: <strong><?= $escape(WORKSPACE_TERMINAL_DIRECTORY_TITLE) ?></strong></h1>
+  <?php require __DIR__.'/vitrine-terminal-views.php'; ?>
+  <?php elseif ($unloadClientName!==null): ?>
   <h1><strong>Точки выгрузки: <?= $escape($unloadClientName) ?></strong></h1>
   <?php else: ?>
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
   <?php endif; ?>
-  <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+  <?php if (!$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
   <?php if ($unloadClientName===null): ?><span>Клиент: <strong><?= $escape($catalogGrid['clientFilter']['name']) ?></strong></span><?php endif; ?>
-  <?php if (!$embeddedCatalog): ?><a href="<?= $escape($viewUrl($directoryUrl.($archive ? '&archive=1' : (!empty($catalogGrid['showAll']) ? '&archive=all' : '')))) ?>"><?= $directory==='clients' ? 'Сбросить выбор клиента' : 'Все точки выгрузки' ?></a><?php endif; ?>
+  <?php if (!$embeddedCatalog):
+      $directoryFilters=$archive ? '&archive=1' : (!empty($catalogGrid['showAll']) ? '&archive=all' : '');
+      if ($systemLayout) $directoryFilters.='&layoutScope=system';
+  ?>
+  <a href="<?= $escape($viewUrl($directoryUrl.$directoryFilters)) ?>"><?= $directory==='clients' ? 'Сбросить выбор клиента' : 'Все точки выгрузки' ?></a>
   <?php endif; ?>
-  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>">
-    <input type="hidden" name="catalog" value="<?= $escape($directory) ?>">
-    <?php if ($directory === 'entries'): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
+  <?php endif; ?>
+  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($isIntegrationDirectory ? $directoryUrl : '/vitrine')) ?>">
+    <?php if (!$isIntegrationDirectory): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
+    <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
+    <?php if (in_array($directory,['entries','terminal-discounts'],true)): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
+    <?php if ($embeddedCatalog): ?><input type="hidden" name="quickCatalog" value="<?= $escape($_GET['quickCatalog']) ?>"><?php endif; ?>
     <?php if ($directory === 'flight-statuses'): ?><input type="hidden" name="table" value="<?= $escape($managementTable) ?>"><?php endif; ?>
     <?php if ($archive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
     <?php if (!empty($catalogGrid['showAll'])): ?><input type="hidden" name="archive" value="all"><?php endif; ?>
     <?php if (!empty($catalogGrid['clientFilter'])): ?><input type="hidden" name="client" value="<?= (int)$catalogGrid['clientFilter']['id'] ?>"><?php endif; ?>
-    <?php require __DIR__.'/vitrine-archive-filter.php'; ?>
+    <?php if (!$isIntegrationDirectory) require __DIR__.'/vitrine-archive-filter.php'; ?>
     <?php if (!empty($catalogGrid['partyRoles'])): ?>
     <div class="vitrine-directory-visibility" data-party-role="<?= $escape($catalogGrid['partyRole']) ?>"
          data-party-roles="<?= $escape(wjson($catalogGrid['partyRoles'])) ?>"></div>
     <?php endif; ?>
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
-    <?php if (!$embeddedCatalog) require __DIR__.'/vitrine-export-button.php'; ?>
+    <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
+    <?php require __DIR__.($embeddedCatalog ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import
             aria-label="Загрузить Excel">
@@ -57,13 +72,20 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
   <?php if (!empty($catalogGrid['standaloneCard'])): ?>
   <button class="btn" type="button" data-standalone-card-open>Транспорт перевозчика</button>
   <?php endif; ?>
-  <?php if ($directory === 'entries' && !empty($catalogGrid['hasDetails'])): ?>
+  <?php if ($showImportedDetails): ?>
   <button class="btn" type="button" data-directory-details>Реквизиты</button>
-  <?php if (!empty($catalogGrid['unkeyedCount'])): ?>
+  <?php endif; ?>
+  <?php if ($showUnkeyedDetails): ?>
   <button class="btn" type="button" data-directory-details data-unkeyed>Строки без названия (<?= (int)$catalogGrid['unkeyedCount'] ?>)</button>
   <?php endif; ?>
-  <?php endif; ?>
 </section>
+<?php
+if ($terminalDiscountDirectory['canEdit']??false) {
+    $discountEditor=['catalogId'=>$terminalDiscountDirectory['catalogId'],'today'=>$terminalDiscountDirectory['today'],
+        'directory'=>true,'options'=>$terminalDiscountDirectory['options']];
+    require __DIR__.'/vitrine-terminal-discount-dialog.php';
+}
+?>
 <?php if ($canUploadExcel) require __DIR__.'/vitrine-directory-import.php'; ?>
 <?php if (($currentTable['catalogKind']??'')==='terminals-main' && $catalogGrid['canEdit'] && !$archive): ?>
 <?php $terminalPriceDialog=true; require __DIR__.'/vitrine-directory-import.php'; unset($terminalPriceDialog); ?>
@@ -80,7 +102,7 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
 </template>
 <?php endif; ?>
 
-<?php if ($directory === 'entries' && !empty($catalogGrid['hasDetails'])): ?>
+<?php if ($showImportedDetails || $showUnkeyedDetails): ?>
 <dialog class="vitrine-catalog-dialog" data-directory-details-dialog aria-labelledby="directory-details-title">
   <header class="modal-head"><h2 class="modal-title" id="directory-details-title">Реквизиты записи</h2></header>
   <div class="modal-body"></div>

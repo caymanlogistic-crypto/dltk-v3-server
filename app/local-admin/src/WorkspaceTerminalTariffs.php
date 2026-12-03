@@ -1,10 +1,13 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTerminalTariffDiscounts.php';
+
 const TERMINAL_TARIFF_SIZES = [20,40,45];
 const TERMINAL_TARIFF_COLUMN_WIDTH = 60;
 const TERMINAL_TARIFF_MODES = ['Общий','ВТТ','ГТД'];
 const TERMINAL_TARIFF_SCHEMES = ['Единый','Раздельный'];
+const TERMINAL_TARIFF_MAX_FREE_DAYS = 9_999;
 
 function workspace_terminal_tariff_grid(array $catalog,?array $options=null): array {
     $key='terminal-rates-'.(int)$catalog['catalogId'];
@@ -45,6 +48,12 @@ function workspace_terminal_tariff_today(): string {
     return (new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
 }
 
+function workspace_terminal_tariff_directory_query(int $catalogId): array {
+    $query=['catalog'=>'entries','id'=>$catalogId];
+    if (($_GET['quickCatalog']??null)==='E') $query+=['table'=>'vyvoz','quickCatalog'=>'E'];
+    return $query;
+}
+
 function workspace_terminal_tariff_has_rates(array $terminal): bool {
     foreach ($terminal['rows']??[] as $row) {
         if (array_filter($row['rates']??[],static fn($price): bool=>$price!==null) ||
@@ -67,13 +76,15 @@ function workspace_terminal_tariff_directory_dates(int $catalogId): array {
             if (!isset($dates[$id]) && workspace_terminal_tariff_has_rates($terminal)) $dates[$id]=$date;
         }
     }
-    return ['ids'=>$data['catalog']['ids'],'labels'=>$data['catalog']['labels'],'dates'=>$dates,'today'=>$today];
+    return ['owners'=>$data['catalog']['owners'],'dates'=>$dates,'today'=>$today,
+        'discounts'=>workspace_terminal_tariff_discount_summaries($catalogId,$data,$today)];
 }
 
 function workspace_terminal_tariff_meta(string $prefix): array {
+    $pattern=strtr($prefix,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
     return array_map(static fn(string $value): array => json_decode($value,true,512,JSON_THROW_ON_ERROR),
-        wquery('SELECT value FROM workspace_meta WHERE LEFT(`key`,?)=?',
-            [strlen($prefix),$prefix])->fetchAll(PDO::FETCH_COLUMN));
+        wquery("SELECT value FROM workspace_meta WHERE `key` LIKE ? ESCAPE '!' ORDER BY `key`",
+            [$pattern])->fetchAll(PDO::FETCH_COLUMN));
 }
 
 function workspace_terminal_tariff_catalog(int $catalogId): array {
@@ -93,20 +104,40 @@ function workspace_terminal_tariff_catalog(int $catalogId): array {
         if (isset($labels[$id])) $names[$norm($name)]??=(int)$id;
     }
     $aliases=workspace_client_catalog_metadata('terminal_tariff_aliases_'.$catalogId);
-    $ids=[];
+    $owners=$ownersByBase=[];
     foreach ($labels as $id=>$label) {
-        $base=preg_replace('/\s*\([дД]\)$/u','',$norm($label));
+        $name=$norm($label);
+        $base=preg_replace('/\s*\(д\)$/u','',$name);
+        if ($base===$name) continue;
+        $owners[$id]=$label;
+        $ownersByBase[$base]??=$id;
+    }
+    $ids=$legacyOwners=[];
+    foreach (array_keys($owners) as $id) {
+        $ids[$id]=$id;
+        // Older revisions saved the alias in the opposite direction.
+        $legacy=(int)($aliases[$id]??0);
+        if (isset($labels[$legacy]) && !isset($owners[$legacy])) $legacyOwners[$legacy]??=$id;
+    }
+    foreach ($names as $name=>$id) {
+        if (!isset($owners[$id])) continue;
+        $base=preg_replace('/\s*\(д\)$/u','',$name);
+        if ($base!==$name) $ownersByBase[$base]??=$id;
+    }
+    foreach ($names as $name=>$id) {
+        if (isset($ids[$id])) continue;
         $saved=(int)($aliases[$id]??0);
-        $ids[$id]=isset($labels[$saved]) ? $saved : ($names[$base]??$id);
+        $owner=isset($owners[$saved]) ? $saved : ($legacyOwners[$id]??$ownersByBase[$name]??null);
+        if ($owner!==null) $ids[$id]=$owner;
     }
-    foreach ($ids as $id=>$canonical) {
-        // A persisted alias keeps its original tariff identity after a rename.
-        $ids[$id]=$ids[$canonical]??$canonical;
-    }
-    $options=[];
-    foreach (array_keys($active) as $id) $options[$ids[$id]]=$labels[$ids[$id]];
+    $options=array_intersect_key($owners,$active);
     asort($options,SORT_NATURAL | SORT_FLAG_CASE);
-    return compact('labels','names','ids','options','active');
+    return compact('labels','names','ids','owners','options','active');
+}
+
+function workspace_terminal_tariff_revision_terminal(int|string $terminal,array $catalog): int|string {
+    return $catalog['ids'][$terminal]??(isset($catalog['labels'][$terminal])
+        ? 'КП: '.$catalog['labels'][$terminal] : $terminal);
 }
 
 function workspace_terminal_tariff_offer_terminal(array $group,array $catalog): int|string {
@@ -116,7 +147,7 @@ function workspace_terminal_tariff_offer_terminal(array $group,array $catalog): 
     $name=mb_strtolower($base);
     $mapped=['силикатная'=>'силикатная ппжт','люберцы'=>'тлц люберцы','тлк чехов'=>'тлц чехов',
         'кт усады'=>'усады','орехво-зуево'=>'орехово-зуево'][$name]??$name;
-    return $catalog['ids'][$catalog['names'][$mapped]??0]??('КП: '.$base);
+    return workspace_terminal_tariff_revision_terminal($catalog['names'][$mapped]??('КП: '.$base),$catalog);
 }
 
 function workspace_terminal_tariff_offer_base(string $label): string {
@@ -139,7 +170,10 @@ function workspace_terminal_tariff_previous_rows(array $group, array $rows): arr
         $fromMatrix=array_key_exists('sourceSection',$row);
         $unit=!$fromMatrix && $row['unit']==='сутки' && $row['kind']==='rate' ? '₽/сутки' : $row['unit'];
         $fields=['section'=>$group['sheet'],'service'=>$row['service'],'condition'=>$condition,'unit'=>$unit,'mode'=>$mode];
-        if ($fromMatrix) $fields['sourceSection']=$row['sourceSection'];
+        if ($fromMatrix) {
+            $fields['sourceSection']=$row['sourceSection'];
+            if (preg_match('/^[A-Z]+([1-9][0-9]*)$/D',$row['cell']??'',$cell)) $fields['sourceRow']=(int)$cell[1];
+        }
         if (is_array($row['storage']??null)) $fields['storage']=$row['storage'];
         if (!$fromMatrix && $group['sheet']==='Терминалы') {
             $stage=match ($row['stage']) {
@@ -237,11 +271,11 @@ function workspace_terminal_tariff_edition_dates(array $offers,array $revisions,
         }
     }
     foreach ($revisions as $revision) {
-        $id=$catalog['ids'][$revision['terminalId']]??$revision['terminalId'];
-        if (!$revision['rows'] || ($terminal!=='' && $terminal!==$id)) continue;
+        $id=workspace_terminal_tariff_revision_terminal($revision['terminalId'],$catalog);
+        if (empty($revision['rows']) || ($terminal!=='' && $terminal!==$id)) continue;
         $complete=workspace_terminal_tariff_complete_at($offers,$revision['from']);
         if (!workspace_terminal_tariff_revision_applies($revision,$complete)) continue;
-        if (!isset($catalog['labels'][$id]) && !array_filter($complete['groups']??[],
+        if (!isset($catalog['labels'][$revision['terminalId']]) && !array_filter($complete['groups']??[],
             static fn(array $group): bool=>workspace_terminal_tariff_offer_terminal($group,$catalog)===$id)) continue;
         $dates[$revision['from']]=true;
     }
@@ -257,7 +291,26 @@ function workspace_terminal_tariff_source(int $catalogId): array {
     return compact('catalog','offers','savedRevisions');
 }
 
-function workspace_terminal_tariff_data(int $catalogId,string $date,?string $editionScope=null,?array $source=null): array {
+function workspace_terminal_tariff_project_row(array $row,array $origin,int $index,array $patches,bool $withRateKey): array {
+    if (!$patches && !$withRateKey) return $row;
+    $key=hash('sha256',wjson([$origin,$index]));
+    foreach ($patches[$key]??[] as $size=>$value) {
+        $row['rawRates'][$size]=$value;
+        $row['rates'][$size]=$value>0 ? $value : null;
+        $row['patchedRates'][$size]=true;
+    }
+    if ($withRateKey) $row['rateKey']=$key;
+    return $row;
+}
+
+function workspace_terminal_tariff_write_revision(int $catalogId,int|string $terminal,array $revision,string $from,int $sequence): void {
+    $key=is_int($terminal) ? $terminal : substr(hash('sha256',$terminal),0,20);
+    $suffix=isset($revision['patches']) ? '_'.str_replace('-','',$from) : '';
+    $record=$revision+['terminalId'=>$terminal,'from'=>$from,'sequence'=>$sequence];
+    wquery('INSERT INTO workspace_meta VALUES(?,?)',["terminal_tariff_revision_{$catalogId}_{$key}_{$sequence}$suffix",wjson($record)]);
+}
+
+function workspace_terminal_tariff_data(int $catalogId,string $date,?string $editionScope=null,?array $source=null,bool $withRateKeys=false): array {
     ['catalog'=>$catalog,'offers'=>$offers,'savedRevisions'=>$savedRevisions]=$source??workspace_terminal_tariff_source($catalogId);
     $legacy=$sourceOrder=[];
     $editionDates=$editionScope===null ? [] : workspace_terminal_tariff_edition_dates($offers,$savedRevisions,$catalog,$editionScope);
@@ -272,21 +325,33 @@ function workspace_terminal_tariff_data(int $catalogId,string $date,?string $edi
                 workspace_terminal_tariff_offer_base($group['label']).($complete ? '' : ' (из КП)');
             if ($group['sheet']==='Терминалы') $sourceOrder[$terminal]=true;
             $legacy[$terminal][$group['key']][]=$group+['sequence'=>$offer['sequence'],
+                'offerIdentity'=>$offer['hash']??$offer['sequence'],
                 'vat'=>$offer['vat']??null,'vatIncluded'=>$offer['vatIncluded']??false];
         }
     }
-    $revisions=[];
+    $revisions=$adjustments=[];
     foreach ($savedRevisions as $revision) {
         if (!workspace_terminal_tariff_revision_applies($revision,$complete)) continue;
-        $terminal=$catalog['ids'][$revision['terminalId']]??$revision['terminalId'];
-        if (isset($catalog['labels'][$terminal]) || isset($options[$terminal])) {
+        $terminal=workspace_terminal_tariff_revision_terminal($revision['terminalId'],$catalog);
+        if (isset($revision['patches'])) {
+            if ($revision['from']<=$date) $adjustments[$terminal][]=$revision;
+            continue;
+        }
+        $label=$catalog['owners'][$terminal]??$catalog['labels'][$revision['terminalId']]??null;
+        if ($label!==null || isset($options[$terminal])) {
             $revisions[$terminal][]=$revision;
-            if ($revision['from']<=$date) $options[$terminal]??=$catalog['labels'][$terminal];
+            if ($revision['from']<=$date) $options[$terminal]??=$label;
         }
     }
 
     $result=[];
     foreach ($options as $terminal=>$name) {
+        $patches=[];
+        $orderedPatches=$adjustments[$terminal]??[];
+        usort($orderedPatches,static fn(array $a,array $b): int=>$a['sequence']<=>$b['sequence']);
+        foreach ($orderedPatches as $patch) {
+            foreach ($patch['patches'] as $key=>$rates) $patches[$key]=array_replace($patches[$key]??[],$rates);
+        }
         $versions=$revisions[$terminal]??[];
         usort($versions,static fn(array $a,array $b): int => [$b['from'],$b['sequence']] <=> [$a['from'],$a['sequence']]);
         $next=null;
@@ -297,9 +362,13 @@ function workspace_terminal_tariff_data(int $catalogId,string $date,?string $edi
         $applied=isset($version) && $version['from']<=$date ? $version : null;
         unset($version);
         if ($applied) {
-            $result[$terminal]=['scheme'=>$applied['scheme'],'modeOrder'=>$applied['modeOrder']??null,'revised'=>true,'rows'=>array_map(
-                static fn(array $row): array => $row+['from'=>$applied['from'],'through'=>workspace_terminal_tariff_end($next)],
-                $applied['rows'])];
+            $rows=[];
+            foreach ($applied['rows'] as $index=>$row) {
+                $rows[]=workspace_terminal_tariff_project_row(
+                    $row+['from'=>$applied['from'],'through'=>workspace_terminal_tariff_end($next)],
+                    ['revision',$applied['sequence']],$index,$patches,$withRateKeys);
+            }
+            $result[$terminal]=['scheme'=>$applied['scheme'],'modeOrder'=>$applied['modeOrder']??null,'revised'=>true,'rows'=>$rows];
             continue;
         }
         $items=$modes=[];
@@ -315,8 +384,10 @@ function workspace_terminal_tariff_data(int $catalogId,string $date,?string $edi
                 $blockMode=workspace_terminal_tariff_offer_mode($group['label']);
                 $hasModeBlocks=$hasModeBlocks || $blockMode!==null;
                 if ($blockMode!==null) $modes[$blockMode]=true;
-                foreach (workspace_terminal_tariff_previous_rows($group,$group['rows']) as $item) {
-                    $items[]=$item+['from'=>$group['effectiveFrom'],'through'=>workspace_terminal_tariff_end($nextGroup)];
+                foreach (workspace_terminal_tariff_previous_rows($group,$group['rows']) as $index=>$item) {
+                    $items[]=workspace_terminal_tariff_project_row(
+                        $item+['from'=>$group['effectiveFrom'],'through'=>workspace_terminal_tariff_end($nextGroup)],
+                        ['offer',$group['offerIdentity'],$group['key'],$group['effectiveFrom']],$index,$patches,$withRateKeys);
                 }
                 break;
             }
@@ -455,7 +526,8 @@ function workspace_terminal_tariffs(int $catalogId, array $filters): array {
     $data=workspace_terminal_tariff_data($catalogId,$date,$scope ? (string)$scope : $selected);
     $terminalOptions=$data['options'];
     if ($scope && !isset($data['catalog']['ids'][$scope])) throw new ApiError('not_found','Терминал не найден.',404);
-    $terminal=$scope ? $data['catalog']['ids'][$scope] : ($data['catalog']['ids'][$selected]??$selected);
+    if ($scope) $scope=$data['catalog']['ids'][$scope];
+    $terminal=$scope ?: ($data['catalog']['ids'][$selected]??$selected);
     if ($scope && !isset($data['options'][$terminal])) {
         $terminalOptions[$terminal]=$data['options'][$terminal]=$data['catalog']['labels'][$terminal];
         $data['terminals'][$terminal]=['scheme'=>'Единый','rows'=>[]];
@@ -463,6 +535,8 @@ function workspace_terminal_tariffs(int $catalogId, array $filters): array {
     ['matrixTerminals'=>$matrixTerminals,'rows'=>$rows,'sheetOptions'=>$sheetOptions]=
         workspace_terminal_tariff_matrix($data,$terminal,$sheet,$query);
     $canEdit=workspace_can('catalog',(string)$catalogId,'edit');
+    $canEditDiscount=$canEdit && isset($data['catalog']['options'][$terminal]);
+    $discountHistory=workspace_terminal_tariff_discount_history($catalogId);
     $canDownload=$terminal==='' || isset($data['catalog']['options'][$terminal]) ||
         (isset($data['complete']['matrix']) && isset($data['options'][$terminal]));
     $needsPrice=$scope && $canEdit && isset($data['catalog']['active'][$scope]) && isset($data['complete']['matrix']) &&
@@ -471,10 +545,16 @@ function workspace_terminal_tariffs(int $catalogId, array $filters): array {
     $priceSince=$priceDates && workspace_terminal_tariff_has_rates($data['terminals'][$terminal]) ? max($priceDates) : null;
     $editionOptions=[];
     $editionDate='';
-    foreach ($data['editionDates'] as $start) {
+    $effectiveDates=array_fill_keys($data['editionDates'],true);
+    $discounts=$terminal==='' ? $discountHistory : array_intersect_key($discountHistory,[$terminal=>true]);
+    foreach ($discounts as $cells) {
+        foreach ($cells as $versions) $effectiveDates+=array_fill_keys(array_keys($versions),true);
+    }
+    krsort($effectiveDates,SORT_STRING);
+    foreach (array_keys($effectiveDates) as $start) {
         $editionOptions[]=['value'=>$start,'label'=>'с '.(new DateTimeImmutable($start))->format('d.m.Y')];
         if ($editionDate==='' && $start<=$date) $editionDate=$start;
     }
     return compact('date','editionDate','editionOptions','sheet','terminal','scope','query','rows','matrixTerminals',
-        'terminalOptions','canEdit','canDownload','needsPrice','priceSince');
+        'terminalOptions','canEdit','canEditDiscount','discountHistory','canDownload','needsPrice','priceSince');
 }

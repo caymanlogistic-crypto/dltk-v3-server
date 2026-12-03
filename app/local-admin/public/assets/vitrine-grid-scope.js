@@ -1,24 +1,35 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,type,listener) => target.addEventListener(type,listener));
   const catalog = document.body.dataset.vitrineCatalog;
   const tableSlug = document.body.dataset.workspaceTable || 'vyvoz';
-  const pageFilters = new URLSearchParams(location.search);
+  const pageFilters = new URLSearchParams(scope?.url?.search ?? location.search);
   const tripFilters = ['tripStatus','tripClient'];
-  const currentTripView = pageFilters.get('tripView')==='terminal-expenses' ? 'terminal-expenses' : '';
-  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView} = {}) {
+  const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
+  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
-    if (!catalog && tableSlug==='vyvoz' && tripView==='terminal-expenses'
-        && ['/api/workspace/preferences','/api/workspace/manifest','/api/vitrine/rows'].includes(path)) {
-      params.set('tripView','terminal-expenses');
-      if (path!=='/api/workspace/manifest') params.set('tripExpensesAllColumns','1');
+    const tripLayoutEndpoint = !catalog && tableSlug==='vyvoz'
+        && ['/api/workspace/manifest','/api/vitrine/cell'].includes(path);
+    if (!catalog && tableSlug==='vyvoz' && tripView
+        && (tripLayoutEndpoint || ['/api/workspace/preferences','/api/vitrine/rows'].includes(path))) {
+      params.set('tripView',tripView);
+      if (tripView==='terminal-expenses' && !tripLayoutEndpoint) params.set('tripExpensesAllColumns','1');
+      if (tripView==='counterparty-settlements' && !tripLayoutEndpoint) params.set('tripInvoiceColumns','5');
     }
     if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {
       params.set('tripServiceColumns','1');
       params.set('tripOperationColumns','1');
       params.set('tripServiceSubtotals','1');
     }
-    if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
+    if (['entries','terminal-discounts'].includes(catalog) && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
+    if (path === '/api/vitrine/rows' && catalog === 'entries' && pageFilters.get('quickCatalog') === 'E') {
+      params.set('table','vyvoz');
+      params.set('quickCatalog','E');
+    }
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
+    if ((path === '/api/workspace/preferences' || tripLayoutEndpoint) && pageFilters.get('layoutScope') === 'system') {
+      params.set('layoutScope','system');
+    }
     if ((catalog === 'entries' || catalog === 'clients') && pageFilters.has('client')) params.set('client',pageFilters.get('client'));
     if (catalog === 'flight-statuses') params.set('table',pageFilters.get('table') || 'vyvoz');
     if (rowFilters) {
@@ -34,8 +45,12 @@
     }
     if (ids) params.set('ids', ids.join(','));
     if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-client-requisites]')) {
-      params.set('clientRequisites','2');
+      params.set('clientRequisites','3');
     }
+    if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-terminal-requisites]')) {
+      params.set('terminalRequisites','1');
+    }
+    if (column) params.set('column',column);
     if (fleetDocuments) params.set('fleetDocuments','1');
     if (tripDriver) params.set('tripDriver','1');
     if (Number.isInteger(tripTransportRow)) params.set('tripTransportRow',String(tripTransportRow));
@@ -43,15 +58,26 @@
     const endpoint = path + '?' + params;
     return window.DltkPaths?.path(endpoint) ?? endpoint;
   }
-  document.querySelectorAll('[data-trip-view-link]').forEach(link=>link.addEventListener('click',()=>{
-    const current=new URL(location.href);
-    const target=new URL(link.href);
-    for (const key of ['archive','q',...tripFilters]) {
+  function viewUrl(href, from = location.href) {
+    const current=new URL(from,location.href);
+    const target=new URL(href,location.href);
+    for (const key of ['archive','q','layoutScope',...tripFilters]) {
       const value=current.searchParams.get(key);
       if (value) target.searchParams.set(key,value);
       else target.searchParams.delete(key);
     }
-    link.href=target.href;
-  }));
-  window.VitrineGridScope = Object.freeze({tableSlug,url,currentTripView});
-})();
+    return target;
+  }
+  const layoutSwitch = document.querySelector('[data-grid-layout-switch]');
+  if (layoutSwitch) {
+    function updateLayoutLink() {
+      const target = new URL(location.href);
+      for (const key of ['layoutScope','from','viewport','columnSettings']) target.searchParams.delete(key);
+      if (layoutSwitch.dataset.gridLayoutSwitch === 'system') target.searchParams.set('layoutScope','system');
+      layoutSwitch.href = target.href;
+    }
+    on(window,'vitrine:view-mounted',updateLayoutLink);
+    for (const type of ['pointerdown','contextmenu','click']) on(layoutSwitch,type,updateLayoutLink);
+  }
+  window.VitrineGridScope = Object.freeze({tableSlug,url,currentTripView,viewUrl});
+}, ['VitrineGridScope']);

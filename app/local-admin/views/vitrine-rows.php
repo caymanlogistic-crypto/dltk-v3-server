@@ -1,29 +1,72 @@
-<?php $compactTripRows = ($data['table']['slug'] ?? null)==='vyvoz' && empty($catalogGrid); ?>
-          <?php foreach ($rows as $row): ?>
+<?php
+$compactTripRows = ($data['table']['slug'] ?? null)==='vyvoz' && empty($catalogGrid);
+$exportTripValues = $compactTripRows && !empty($exportTripValues);
+$deliveredOverride = !empty($data['tripDeliveredOverride']);
+$settlementView = $compactTripRows && !$exportTripValues && ($data['table']['tripView']??null)==='counterparty-settlements';
+$settlementAmountAttributes = static fn(mixed $value): string => ' data-settlement-amount'.
+    ((workspace_trip_amount_minor($value)??0)<0 ? ' data-settlement-negative' : '');
+$legacyInvoiceLayout=$compactTripRows && !$exportTripValues && ($_GET['tripInvoiceColumns']??null)==='3'
+    && !in_array(true,array_column($columns,'tripInvoiceResult'),true);
+$invoiceFacts=$compactTripRows && !$exportTripValues ? array_filter($columns,
+    static fn(array $column): bool=>isset($column['tripInvoiceGroup']) && empty($column['tripInvoiceResult'])) : [];
+$invoiceGroupAccess=array_fill_keys(array_column($invoiceFacts,'tripInvoiceGroup'),true);
+$legacyInvoiceAnchors=$legacyInvoicePriorities=[];
+if ($legacyInvoiceLayout) foreach ($columns as $column) {
+    $group=$column['tripInvoiceGroup']??null;
+    if ($group===null) continue;
+    $letter=$column['letter'];
+    $priority=(isset($initialColumnHidden[$letter]) ? 0 : 2)+(int)isset(WORKSPACE_TRIP_INVOICE_NUMBERS[$letter]);
+    if ($priority>($legacyInvoicePriorities[$group]??-1)) {
+        $legacyInvoiceAnchors[$group]=$letter;
+        $legacyInvoicePriorities[$group]=$priority;
+    }
+}
+?>
+          <?php foreach ($initialTripRows ?? $rows as $row): ?>
+            <?php if (isset($row['divider'])): $divider=$row['divider']; $today=$divider['key']===($data['tripDateToday']??null); ?>
+            <tr data-trip-date-divider="<?= $escape($divider['key']) ?>" data-trip-date-key="<?= $escape($divider['key']) ?>"
+                data-trip-date-label="<?= $escape($divider['label']) ?>"<?= $today ? ' data-trip-today' : '' ?> aria-hidden="true"><td colspan="<?= $visibleColspan ?>"><span><?= $escape($divider['label'].($today ? ' — СЕГОДНЯ' : '')) ?></span></td></tr>
+            <?php continue; endif; ?>
+            <?php if ($exportTripValues): ?>
+            <tr data-vitrine-row data-row-number="<?= (int)$row['rowIndex'] ?>">
+            <?php else: ?>
             <tr data-vitrine-row
                 <?= !empty($row['archived']) ? 'data-directory-archived' : '' ?>
+                <?= !empty($row['tripManualGrey']) ? 'data-trip-row-grey' : '' ?>
+                <?= !empty($row['tripDelivered']) ? 'data-trip-delivered' : '' ?>
+                <?php if (isset($row['tripRowVersion'])): ?>data-trip-row-version="<?= $escape($row['tripRowVersion']) ?>"<?php endif; ?>
+                <?php if (isset($row['integration'])): ?>data-integration-provider="<?= $escape($row['integration']['provider']) ?>"
+                data-integration-title="<?= $escape($row['integration']['title']) ?>" data-integration-version="<?= (int)$row['integration']['version'] ?>"<?php endif; ?>
                 <?php if (isset($row['actionLabel'])): ?>data-directory-action-label="<?= $escape($row['actionLabel']) ?>"<?php endif; ?>
                 <?php if (isset($row['rowToken'])): ?>data-row-token="<?= $escape($row['rowToken']) ?>"<?php endif; ?>
+                <?php if (isset($row['discountStop'])): ?>data-discount-stop="<?= $escape(wjson($row['discountStop'])) ?>"<?php endif; ?>
                 <?php if (isset($row['dropoffDetails'])): ?>data-dropoff-details="<?= $escape(wjson($row['dropoffDetails'])) ?>"<?php endif; ?>
                 <?php if (!empty($row['fieldColorStatuses'])): ?>data-field-color-statuses="<?= $escape(wjson($row['fieldColorStatuses'])) ?>"<?php endif; ?>
                 <?php if (!empty($row['relatedUrl'])): ?>data-related-url="<?= $escape(function_exists('app_url_path') ? app_url_path($row['relatedUrl']) : $row['relatedUrl']) ?>"<?php endif; ?>
                 <?= !empty($row['draftSlot']) ? 'data-draft-slot' : '' ?>
                 <?= !empty($row['tripDraft']) ? 'data-trip-draft' : '' ?>
                 <?php if (!empty($row['tripDate'])): ?>data-trip-date="<?= $escape($row['tripDate']) ?>"<?php endif; ?>
-                data-row-number="<?= (int)$row['rowIndex'] ?>"><th scope="row" class="vitrine-row-number cell-mono"><?= $escape($row['rowLabel'] ?? $row['rowIndex']) ?><?php if (!empty($row['rowActions'])): ?><button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu aria-label="Действия со строкой <?= $escape($row['rowLabel']) ?>" aria-haspopup="menu" aria-expanded="false" aria-controls="directory-row-menu" tabindex="-1">⋯</button><?php endif; ?></th>
+                <?php if (isset($row['ariaRow'])): ?>aria-rowindex="<?= (int)$row['ariaRow'] ?>"<?php endif; ?>
+                <?php if (isset($row['tripDraftDate'])): ?>data-trip-day-slot data-trip-draft-date="<?= $escape($row['tripDraftDate']) ?>"
+                    aria-label="<?= $escape('Новая строка на '.$row['tripDraftDate']) ?>"<?php if (isset($row['tripDraftAnchor'])): ?> data-trip-draft-anchor="<?= (int)$row['tripDraftAnchor'] ?>"<?php endif; ?><?php endif; ?>
+                data-row-number="<?= (int)$row['rowIndex'] ?>">
+            <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && (($compactTripRows && $row['rowIndex']>0) || !empty($row['tripDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($row['rowLabel'] ?? $row['rowIndex']) ?><?php if (!$exportTripValues && !empty($row['rowActions'])): ?><button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu aria-label="Действия со строкой <?= $escape($row['rowLabel']) ?>" aria-haspopup="menu" aria-expanded="false" aria-controls="directory-row-menu" tabindex="-1">⋯</button><?php endif; ?></th>
             <?php foreach ($columns as $column): ?>
             <?php
               $letter = $column['letter'];
+              $discountEdit = in_array($letter,['E','F'],true) ? ($row['discountEdit']??null) : null;
               $kind = $row['kinds'][$letter] ?? $column['kind'] ?? 'text';
+              if (isset($row['integration'])) {
+                  require __DIR__.'/vitrine-integration-cell.php';
+                  continue;
+              }
               if ($kind==='terminal-price-action'):
             ?>
             <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"
                 data-kind="terminal-price-action" data-label="Тарифы" aria-readonly="true"
-                data-readonly-cell="<?= isset($row['terminalPriceLabel']) ? '' : 'Тарифы доступны из карточки терминала.' ?>"
-                class="<?= trim($columnClass($column)) ?>" tabindex="-1">
-              <?php if (isset($row['terminalPriceLabel'])): ?>
-              <?= $escape($row['terminalPriceLabel']) ?>
-              <?php elseif (isset($row['terminalPriceAction'])): ?>
+                data-readonly-cell=""
+                class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?> tabindex="-1">
+              <?php if (isset($row['terminalPriceAction'])): ?>
               <a data-terminal-price-link href="<?= $escape(app_url_path($row['relatedUrl'])) ?>"
                 <?php if (isset($row['terminalPriceExcelUrl'])): ?>
                  data-terminal-price-open data-price-excel="<?= $escape(app_url_path($row['terminalPriceExcelUrl'])) ?>"
@@ -35,10 +78,31 @@
             </td>
             <?php continue; endif;
               $compactInput = $row['compactInputs'][$letter] ?? $column['compactInput'] ?? null;
-              $opensCard = in_array($kind,['unload-contacts','client-unload-points','client-managers'],true);
+              $deliveredField=$compactTripRows && !$exportTripValues && array_key_exists('tripDelivered',$row)
+                  && $row['rowIndex']>0 && in_array($letter,['A','B','S','X','Y'],true);
+              $deliveredLocked=$deliveredField && !empty($row['tripDelivered']);
               $tripTransportCard = !empty($column['tripTransportCard']);
               $tripDriverCard = !empty($column['tripDriverCard']) || !empty($row['tripDriverCards'][$letter]);
               $tripServicesCard = !empty($column['tripServicesCard']) && $row['rowIndex']>0;
+              $settlementMoney = $settlementView && ($tripServicesCard || in_array($compactInput,['money','decimalMoney','cargo-value'],true)
+                  || in_array($kind,['money','cargo-value'],true) || (WORKSPACE_TRIP_CALC_INPUTS[$letter]??null)==='money');
+              $invoiceGroup = $compactTripRows && !$exportTripValues && $row['rowIndex']>0 ? ($column['tripInvoiceGroup']??null) : null;
+              $invoiceResult = $invoiceGroup!==null && !empty($column['tripInvoiceResult']);
+              $invoiceInteractive = $invoiceGroup!==null && isset($invoiceGroupAccess[$invoiceGroup]) && ($invoiceResult || $legacyInvoiceLayout);
+              $invoiceFact = $invoiceGroup!==null && !$invoiceResult && !$legacyInvoiceLayout;
+              $invoiceButton = $invoiceInteractive && ($invoiceResult || ($legacyInvoiceAnchors[$invoiceGroup]??null)===$letter);
+              $value = $row['values'][$letter] ?? '';
+              if (is_bool($value)) $value = $value ? 'TRUE' : 'FALSE';
+              $tripPersonName = $compactTripRows && in_array($letter,['AL','AM'],true);
+              $displayValue = $tripPersonName ? workspace_account_short_names((string)$value) : $value;
+              $tripUnload = $letter==='K' && !$exportTripValues ? ($row['tripUnload']??null) : null;
+              if ($tripUnload) $displayValue=$tripUnload['label'];
+              $passwordCell = $kind==='password' || ($row['draftTypes'][$letter] ?? '')==='password';
+              $passwordCellAction = false;
+              if ($exportTripValues):
+            ?>
+            <td data-column="<?= $escape($letter) ?>"<?php if ($compactInput!==null): ?> data-compact-input="<?= $escape($compactInput) ?>"<?php endif; ?><?php if ($tripPersonName): ?> data-trip-person-name="<?= $escape($value) ?>"<?php endif; ?>><?php else:
+              $opensCard = in_array($kind,['unload-contacts','client-unload-points','client-managers'],true);
               $orderStatus = $row['orderStatuses'][$letter] ?? ($letter==='B' && !isset($catalogGrid) ? ($row['orderStatus'] ?? null) : null);
               $orderFill = $letter==='B' ? ($row['orderFill'] ?? ($orderStatus ? workspace_client_order_status($orderStatus)['color'] : '')) : '';
               $orderFill = $row['fieldColorFills'][$letter] ?? $orderFill;
@@ -46,12 +110,8 @@
               $catalogFill = $row['catalogFills'][$letter] ?? '';
               if (preg_match('/^#[0-9a-fA-F]{6}$/D', $catalogFill)) $cellStyle = '--catalog-fill: '.$catalogFill;
               $catalogReadOnly = !empty($row['archived']) || (isset($catalogGrid) && ($catalogGrid['archive'] || !$catalogGrid['canEdit']));
-              $value = $row['values'][$letter] ?? '';
               $derivedSource = $row['derivedSources'][$letter] ?? $column['derivedSource'] ?? null;
               $emptyLabel = $row['derivedLabels'][$letter] ?? $column['derivedEmptyLabel'] ?? '';
-              if (is_bool($value)) $value = $value ? 'TRUE' : 'FALSE';
-              $tripPersonName = $compactTripRows && in_array($letter,['AL','AM'],true);
-              $displayValue = $tripPersonName ? workspace_account_short_names((string)$value) : $value;
               $original = $row['originalValues'][$letter] ?? $value;
               if (is_bool($original)) $original = $original ? 'TRUE' : 'FALSE';
               $edit = $row['edits'][$letter] ?? [];
@@ -60,7 +120,6 @@
               $readOnlyMessage = $column['readOnly'] ?? $row['readOnly'][$letter] ?? (!empty($row['archived']) ? 'Запись в архиве.' : ($catalogReadOnly ? 'Запись доступна только для просмотра.' : ''));
               $expenseCarrierControlled = $letter==='Y' && isset($row['expenseCarrierSelected']) && $readOnlyMessage==='';
               if ($expenseCarrierControlled && !$row['expenseCarrierSelected']) $readOnlyMessage=VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED;
-              $passwordCell = $kind==='password' || ($row['draftTypes'][$letter] ?? '')==='password';
               $passwordCellAction = $kind==='password' && empty($row['draftSlot']) && !empty($catalogGrid['passwordEdit']) && $readOnlyMessage==='';
               $requiredChoice = !empty($row['requiredChoices'][$letter]);
               $statusColor = $letter === 'A' ? (string)($row['statusColor'] ?? '') : '';
@@ -70,7 +129,7 @@
               $sharedChoice = $row['sharedChoices'][$letter] ?? null;
               $choices = json_encode($sharedChoice ? [] : ($row['choices'][$letter] ?? []), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE);
             ?>
-            <td data-edit-cell<?php if ($tripPersonName): ?> data-trip-person-name="<?= $escape($value) ?>"<?php endif; ?><?php if (($compactTripRows || !empty($row['tripDraft'])) && workspace_trip_supports_formula('vyvoz',$letter)): ?> data-formula-input<?php if (isset($row['tripFormulas'][$letter])): ?> data-formula="<?= $escape($row['tripFormulas'][$letter]) ?>"<?php endif; ?><?php endif; ?><?php if (isset($column['derivedFrom'])): ?> data-derived-from="<?= $escape($column['derivedFrom']) ?>"<?php endif; ?><?php if ($tripTransportCard): ?> data-trip-transport-cell<?php endif; ?><?php if (!empty($column['tripTransportEditor'])): ?> data-trip-transport-editor<?php endif; ?><?php if ($tripDriverCard): ?> data-trip-driver-cell<?php endif; ?><?php if ($tripServicesCard): ?> data-trip-services-cell<?php endif; ?><?php if (!empty($column['tripServiceResult'])): ?> data-trip-service-result<?php endif; ?><?php if (!empty($column['tripStorageDate'])): ?> data-trip-storage-date<?php endif; ?><?php if (!empty($column['fleetDocumentsVisible'])): ?> data-fleet-documents-visible<?php endif; ?><?php if ($opensCard && empty($row['draftSlot'])): ?> aria-haspopup="dialog"<?php endif; ?><?php if ($compactInput!==null): ?> data-compact-input="<?= $escape($compactInput) ?>"<?php endif; ?><?php if (($row['kinds'][$letter] ?? '') === 'slot' && $value === 'Слот?' && !$orderFill): ?> data-slot-request<?php endif; ?><?php if (isset($row['draftTypes'][$letter])): ?> data-draft-type="<?= $escape($row['draftTypes'][$letter]) ?>"<?php endif; ?><?php if (!empty($row['singleLine'][$letter])): ?> data-single-line<?php endif; ?><?php if ($orderStatus !== null): ?> data-order-status="<?= $escape($orderStatus) ?>"<?php endif; ?><?php if ($requiredChoice): ?> data-required-choice<?php endif; ?><?php if ($expenseCarrierControlled): ?> data-expense-carrier-message="<?= $escape(VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED) ?>"<?php endif; ?><?php if ($readOnlyMessage !== ''): ?> aria-readonly="true" data-readonly-cell="<?= $escape($readOnlyMessage) ?>"<?php endif; ?><?php if ($derivedSource !== null): ?> aria-readonly="true" data-derived-source="<?= $escape($derivedSource) ?>" data-empty-label="<?= $escape($emptyLabel) ?>"<?php if ($value === ''): ?> aria-label="<?= $escape($emptyLabel) ?>"<?php endif; ?><?php endif; ?><?php if (!$compactTripRows || !empty($row['references'][$letter]['id'])): ?> data-reference-id="<?= (int)($row['references'][$letter]['id']??0) ?>"<?php endif; ?> data-catalog-id="<?= (int)($row['catalogBindings'][$letter]??0) ?>" data-kind="<?= $escape($kind) ?>" data-row="<?= $escape($row['rowIndex']) ?>" data-column="<?= $escape($letter) ?>" data-label="<?= $escape($column['label']) ?>" data-revision="<?= (int)($edit['revision'] ?? 0) ?>" data-base="<?= $escape($edit['baseHash'] ?? $row['baseHash'] ?? '') ?>" data-original="<?= $escape($original) ?>"<?php if ($sharedChoice): ?> data-shared-choices="<?= $escape($sharedChoice) ?>"<?php endif; ?><?php if (!$compactTripRows || (!$sharedChoice && $choices!=='[]')): ?> data-choices="<?= $escape($choices) ?>"<?php endif; ?><?php if (!$compactTripRows || $letter==='A'): ?> data-status-id="<?= $escape($statusId) ?>" data-status-color="<?= $escape($hasStatusColor ? $statusColor : '') ?>"<?php endif; ?> class="<?= trim($columnClass($column)) ?> <?= $edited ? 'local-edited' : '' ?><?= $conflict ? ' conflict' : '' ?><?= $hasStatusColor ? ' has-status-color' : '' ?>"<?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?> tabindex="-1"><?php if ($tripTransportCard || $tripDriverCard): ?><?php require __DIR__.'/vitrine-trip-transport-cell.php'; ?><?php elseif ($tripServicesCard): ?><div class="vitrine-cell-with-action"><span data-trip-services-display><span data-trip-services-value><?= $escape($displayValue) ?></span><wbr><span data-trip-services-client-total<?= isset($row['tripServicesClientTotal']) ? '' : ' hidden' ?>><?= isset($row['tripServicesClientTotal']) ? $escape(' / '.$row['tripServicesClientTotal']) : '' ?></span></span><button class="vitrine-cell-icon" type="button" data-trip-services-button tabindex="-1" aria-haspopup="dialog" aria-controls="trip-services-dialog" aria-label="Услуги терминала" aria-keyshortcuts="Alt+Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 7h6m-6 4h6m-6 4h3"/></svg></button></div><?php elseif ($letter === 'A' && isset($row['employeeAccess'])): ?><?php require __DIR__.'/vitrine-employee-access.php'; ?><?php elseif ($passwordCell): ?><span data-password-cell-value><?= $escape($displayValue) ?></span><?php if ($passwordCellAction): ?><button class="vitrine-cell-icon" type="button" data-password-cell-action aria-label="Задать новый пароль" aria-keyshortcuts="Alt+Enter" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M5 19l4-1L20 7l-3-3L6 15l-1 4Z"/></svg></button><?php endif; ?><?php else: ?><?= $escape($displayValue) ?><?php endif; ?></td>
+            <td data-edit-cell<?php if ($tripUnload): ?> data-unload-points="<?= $escape(wjson($tripUnload['details'])) ?>" data-unload-value="<?= $escape($tripUnload['value']) ?>"<?= $tripUnload['redirected'] ? ' data-unload-redirected' : '' ?><?php endif; ?><?= $deliveredField ? ' data-trip-delivered-field' : '' ?><?php if (!empty($column['multiline'])): ?> data-multiline<?php endif; ?><?php if ($tripPersonName): ?> data-trip-person-name="<?= $escape($value) ?>"<?php endif; ?><?php if (($compactTripRows || !empty($row['tripDraft'])) && workspace_trip_supports_formula('vyvoz',$letter)): ?> data-formula-input<?php if (isset($row['tripFormulas'][$letter])): ?> data-formula="<?= $escape($row['tripFormulas'][$letter]) ?>"<?php endif; ?><?php endif; ?><?php if (isset($column['derivedFrom'])): ?> data-derived-from="<?= $escape($column['derivedFrom']) ?>"<?php endif; ?><?php if ($tripTransportCard): ?> data-trip-transport-cell<?php endif; ?><?php if (!empty($column['tripTransportEditor'])): ?> data-trip-transport-editor<?php endif; ?><?php if ($tripDriverCard): ?> data-trip-driver-cell<?php endif; ?><?php if ($tripServicesCard): ?> data-trip-services-cell<?php endif; ?><?php if ($invoiceInteractive): ?> data-trip-invoice-group="<?= $escape($invoiceGroup) ?>"<?= $legacyInvoiceLayout && isset(WORKSPACE_TRIP_INVOICE_NUMBERS[$letter]) ? ' data-trip-invoice-number-cell' : '' ?><?php elseif ($invoiceFact): ?> data-trip-invoice-fact<?php endif; ?><?php if (!empty($column['tripServiceResult'])): ?> data-trip-service-result<?php endif; ?><?php if (!empty($column['tripStorageDate'])): ?> data-trip-storage-date<?php endif; ?><?php if (!empty($column['fleetDocumentsVisible'])): ?> data-fleet-documents-visible<?php endif; ?><?php if ($invoiceInteractive || $discountEdit || ($opensCard && empty($row['draftSlot']))): ?> aria-haspopup="dialog"<?php endif; ?><?php if ($compactInput!==null): ?> data-compact-input="<?= $escape($compactInput) ?>"<?php endif; ?><?php if (($row['kinds'][$letter] ?? '') === 'slot' && $value === 'Слот?' && !$orderFill): ?> data-slot-request<?php endif; ?><?php if (isset($row['draftTypes'][$letter])): ?> data-draft-type="<?= $escape($row['draftTypes'][$letter]) ?>"<?php endif; ?><?php if (!empty($row['singleLine'][$letter])): ?> data-single-line<?php endif; ?><?php if ($orderStatus !== null): ?> data-order-status="<?= $escape($orderStatus) ?>"<?php endif; ?><?php if ($requiredChoice): ?> data-required-choice<?php endif; ?><?php if ($expenseCarrierControlled): ?> data-expense-carrier-message="<?= $escape(VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED) ?>"<?php endif; ?><?php if ($readOnlyMessage !== ''): ?> aria-readonly="true" data-readonly-cell="<?= $escape($readOnlyMessage) ?>"<?php elseif ($deliveredLocked && !$deliveredOverride): ?> aria-readonly="true"<?php endif; ?><?php if ($derivedSource !== null): ?> aria-readonly="true" data-derived-source="<?= $escape($derivedSource) ?>" data-empty-label="<?= $escape($emptyLabel) ?>"<?php if ($value === ''): ?> aria-label="<?= $escape($emptyLabel) ?>"<?php endif; ?><?php endif; ?><?php if (!$compactTripRows || !empty($row['references'][$letter]['id'])): ?> data-reference-id="<?= (int)($row['references'][$letter]['id']??0) ?>"<?php endif; ?> data-catalog-id="<?= (int)($row['catalogBindings'][$letter]??0) ?>" data-kind="<?= $escape($kind) ?>" data-row="<?= $escape($row['rowIndex']) ?>" data-column="<?= $escape($letter) ?>" data-label="<?= $escape($column['label']) ?>" data-revision="<?= (int)($edit['revision'] ?? 0) ?>" data-base="<?= $escape($edit['baseHash'] ?? $row['baseHash'] ?? '') ?>" data-original="<?= $escape($original) ?>"<?php if ($sharedChoice): ?> data-shared-choices="<?= $escape($sharedChoice) ?>"<?php endif; ?><?php if (!$compactTripRows || (!$sharedChoice && $choices!=='[]')): ?> data-choices="<?= $escape($choices) ?>"<?php endif; ?><?php if (!$compactTripRows || $letter==='A'): ?> data-status-id="<?= $escape($statusId) ?>" data-status-color="<?= $escape($hasStatusColor ? $statusColor : '') ?>"<?php endif; ?> class="<?= trim($columnClass($column)) ?> <?= $edited ? 'local-edited' : '' ?><?= $conflict ? ' conflict' : '' ?><?= $hasStatusColor ? ' has-status-color' : '' ?>"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?> tabindex="-1"><?php endif; ?><?php if ($tripTransportCard || $tripDriverCard): ?><?php require __DIR__.'/vitrine-trip-transport-cell.php'; ?><?php elseif ($tripServicesCard): ?><div class="vitrine-cell-with-action"><span data-trip-services-display><span data-trip-services-value<?= $settlementMoney ? $settlementAmountAttributes($displayValue) : '' ?>><?= $escape($displayValue) ?></span><wbr><span data-trip-services-client-total<?= $settlementMoney ? $settlementAmountAttributes($row['tripServicesClientTotal']??null) : '' ?><?= isset($row['tripServicesClientTotal']) ? '' : ' hidden' ?>><?= isset($row['tripServicesClientTotal']) ? $escape(' / '.$row['tripServicesClientTotal']) : '' ?></span></span><button class="vitrine-cell-icon" type="button" data-trip-services-button tabindex="-1" aria-haspopup="dialog" aria-controls="trip-services-dialog" aria-label="Услуги терминала" aria-keyshortcuts="Alt+Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 7h6m-6 4h6m-6 4h3"/></svg></button></div><?php elseif ($invoiceResult || $invoiceInteractive): ?><?php require __DIR__.'/vitrine-trip-invoice-cell.php'; ?><?php elseif ($letter === 'A' && isset($row['employeeAccess'])): ?><?php require __DIR__.'/vitrine-employee-access.php'; ?><?php elseif ($passwordCell): ?><span data-password-cell-value><?= $escape($displayValue) ?></span><?php if ($passwordCellAction): ?><button class="vitrine-cell-icon" type="button" data-password-cell-action aria-label="Задать новый пароль" aria-keyshortcuts="Alt+Enter" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M5 19l4-1L20 7l-3-3L6 15l-1 4Z"/></svg></button><?php endif; ?><?php elseif ($discountEdit): ?><span data-discount-edit="<?= $escape(wjson($discountEdit)) ?>" data-directory-command-target="edit-discount"><?= $escape($displayValue) ?></span><?php elseif ($settlementMoney || $deliveredField): ?><span<?= $settlementMoney ? $settlementAmountAttributes($displayValue) : '' ?><?= $deliveredField ? ' data-trip-delivered-value' : '' ?>><?= $escape($displayValue) ?></span><?php else: ?><?= $escape($displayValue) ?><?php endif; ?><?php if ($deliveredField) require __DIR__.'/vitrine-trip-delivered-lock.php'; ?></td>
             <?php endforeach; ?>
             <?php if (!empty($row['draftSlot']) && empty($row['tripDraft'])): ?><td class="vitrine-draft-note" hidden role="status">Черновик. Не добавлено в справочник</td><?php endif; ?>
             </tr>

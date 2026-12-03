@@ -3,11 +3,12 @@
 // Calendar markup and controls follow UIDatePicker in the Vitrine design demo.
 (() => {
   const examples = JSON.parse(document.getElementById('vitrine-preview-calendars')?.content || '{}');
+  const restrictDates = document.querySelector('meta[name="workspace-date-restrictions"]')?.content !== 'off';
   const moscowDate = new Intl.DateTimeFormat('sv-SE', {
     timeZone:'Europe/Moscow', year:'numeric', month:'2-digit', day:'2-digit',
   });
   const todayKey = () => moscowDate.format(new Date());
-  window.VitrineCalendar = Object.freeze({todayKey,attach});
+  window.VitrineCalendar = Object.freeze({todayKey,attach,attachTrigger});
   const today = todayKey();
   const months = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
   const weekdays = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
@@ -73,14 +74,23 @@
     }
     if (slotWrapper) wrapper.append(toggle);
     else wrapper.append(field,toggle);
+    return attachPicker(panel,wrapper,toggle,field,config);
+  }
 
+  function attachTrigger(toggle,config) {
+    return attachPicker(document.body,toggle,toggle,null,config);
+  }
+
+  function attachPicker(panel,wrapper,toggle,field,config) {
     const isSlot = config.kind==='slot';
-    const originalPlaceholder = field.placeholder;
+    const originalPlaceholder = field?.placeholder;
     const slotHours = () => field.value.replace(/[^0-9]/g,'').slice(0,4);
     let pendingDay = '';
     let popup = null;
     let view;
     let bounds = config;
+    const todayForPicker = () => field ? today : todayKey();
+    const pickerValue = () => field ? read(field,config.fullYear) : config.value?.() || '';
 
     function update(value, inputType='insertReplacementText') {
       field.value = value;
@@ -120,10 +130,11 @@
           const suffix = value ? format(value).replaceAll('.','') : '';
           update(window.VitrineSlot.format(hours+suffix),value ? 'insertReplacementText' : 'deleteContent');
         }
-      } else {
+      } else if (field) {
         update(value ? format(value,config.fullYear || fullYear.has(config.kind)) : '');
       }
       close(true);
+      if (!field && value) config.onSelect(value);
     }
 
     function close(refocus=false) {
@@ -133,7 +144,8 @@
       dismiss = null;
       toggle.setAttribute('aria-expanded','false');
       toggle.removeAttribute('aria-controls');
-      if (refocus && field.isConnected) field.focus({preventScroll:true});
+      const target = field ?? toggle;
+      if (refocus && target.isConnected) target.focus({preventScroll:true});
     }
 
     function position() {
@@ -147,7 +159,8 @@
     function draw(focusDay=false) {
       const year = view.getFullYear();
       const month = view.getMonth();
-      const selected = pendingDay || read(field);
+      const selected = pendingDay || (field ? read(field) : pickerValue());
+      const today = todayForPicker();
       const first = makeDate(year,month,1);
       const start = makeDate(year,month,1-((first.getDay()+6)%7));
       popup.querySelector('select').value = String(month);
@@ -212,27 +225,29 @@
 
     function open() {
       if (popup) { close(true); return; }
-      if (field.disabled) return;
+      if ((field ?? toggle).disabled || config.canOpen?.()===false) return;
       dismiss?.close();
       window.dispatchEvent(new Event('vitrine-date-opening'));
       bounds = config;
-      if (config.kind==='license-issued' || config.kind==='license-date') {
+      if (restrictDates && (config.kind==='license-issued' || config.kind==='license-date')) {
         const expires=config.kind==='license-date';
         const peer=panel.querySelector('[data-calendar-kind="'+(expires ? 'license-issued' : 'license-date')+'"]');
         const boundary=peer && read(peer);
         if (boundary) bounds={...config,[expires ? 'min' : 'max']:boundary};
       }
-      view = bounded(parse(pendingDay || read(field,config.fullYear)) || parse(today));
+      const today = todayForPicker();
+      view = bounded(parse(pendingDay || pickerValue()) || parse(today));
       popup = document.createElement('div');
       popup.id = 'vitrine-date-menu';
       popup.className = 'ui-calendar';
       popup.setAttribute('role','dialog');
-      popup.setAttribute('aria-label','Выбор даты');
+      popup.setAttribute('aria-label',config.label || 'Выбор даты');
       popup.setAttribute('popover','manual');
       popup.innerHTML = '<div class="ui-calendar-head"><button class="ui-calendar-nav" type="button" data-month-step="-1" aria-label="Предыдущий месяц">‹</button><select class="field-select" aria-label="Месяц"></select><input class="field-input" type="number" min="1" max="9999" aria-label="Год"><button class="ui-calendar-nav" type="button" data-month-step="1" aria-label="Следующий месяц">›</button></div><div class="ui-calendar-grid" role="group" aria-label="Дни месяца"></div><div class="ui-calendar-foot"><button type="button" data-date-clear>Очистить</button><button type="button" data-date-today>Сегодня</button><button type="button" data-date-close>Закрыть</button></div>';
       for (const [index,month] of months.entries()) popup.querySelector('select').add(new Option(month,String(index)));
       popup.querySelector('[data-date-today]').disabled = !allowed(today);
       popup.querySelector('[data-date-clear]').disabled = config.required===true;
+      if (!field) popup.querySelector('[data-date-clear]').hidden = true;
       panel.append(popup);
       toggle.setAttribute('aria-expanded','true');
       toggle.setAttribute('aria-controls',popup.id);
@@ -266,14 +281,14 @@
     }
 
     toggle.addEventListener('click',open);
-    field.addEventListener('keydown',event => {
+    field?.addEventListener('keydown',event => {
       if (event.altKey && event.key==='ArrowDown') {
         event.preventDefault();
         event.stopPropagation();
         open();
       }
     });
-    return {close,toggle,value:()=>read(field,config.fullYear)};
+    return {close,toggle,value:pickerValue};
   }
 
   window.addEventListener('vitrine-editor-opened',event => {
@@ -281,8 +296,8 @@
     if (!field) return;
     for (const input of panel.querySelectorAll('[data-calendar-kind]')) {
       const kind=input.dataset.calendarKind;
-      const max=['birth-date','passport-issued'].includes(kind) ? today : '9999-12-31';
-      attach(panel,input,{kind,min:'1900-01-01',max});
+      const max=restrictDates && ['birth-date','passport-issued'].includes(kind) ? today : '9999-12-31';
+      attach(panel,input,{kind,min:restrictDates ? '1900-01-01' : '1000-01-01',max});
     }
     const shiftToday = days => {
       const day = parse(today);
@@ -290,9 +305,10 @@
       return iso(day);
     };
     let config = examples[row];
-    if (!config && cell.dataset.kind==='slot') config={kind:'slot',min:today,max:shiftToday(30)};
+    if (!config && cell.dataset.kind==='slot') config={kind:'slot',
+      min:restrictDates ? today : '2000-01-01',max:restrictDates ? shiftToday(30) : '2099-12-31'};
     if (!config && cell.dataset.compactInput==='date') {
-      config = !document.body.dataset.vitrineCatalog && cell.dataset.column==='F'
+      config = restrictDates && !document.body.dataset.vitrineCatalog && cell.dataset.column==='F'
         ? {kind:'date',min:shiftToday(-10),max:shiftToday(60)}
         : {kind:'date',min:'2000-01-01',max:'2099-12-31',required:document.body.dataset.vitrineCatalogKind==='margin-rules'};
     }

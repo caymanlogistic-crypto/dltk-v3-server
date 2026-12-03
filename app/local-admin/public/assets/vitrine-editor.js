@@ -1,10 +1,14 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   let active = null;
   let clearTarget = null;
   const clearDialog = document.querySelector('[data-clear-cell-dialog]');
   const catalog = document.body.dataset.vitrineCatalog;
   const isTripGrid = !catalog && document.body.dataset.workspaceTable==='vyvoz';
+  const isActiveTripGrid = isTripGrid && !['1','all'].includes(new URLSearchParams(location.search).get('archive'));
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
   const orderStatuses = JSON.parse(document.getElementById('vitrine-order-statuses')?.content || '{}');
   const fieldColorLists = JSON.parse(document.getElementById('vitrine-field-color-statuses')?.content || '{}');
@@ -45,6 +49,28 @@
     }
   }
   const normalizeContainer = value => value.replace(/[ \t\u00a0\u202f-]+/g,'').toUpperCase();
+  function containersInText(text) {
+    const pattern=/(?<![\p{L}\p{N}])(?:[A-Za-z][ \t\u00a0\u202f-]*){3}[Uu](?:[ \t\u00a0\u202f-]*[0-9]){7}(?![\p{L}\p{N}])/gu;
+    return Array.from(text.matchAll(pattern),match=>normalizeContainer(match[0])).filter(number=>{
+      let sum=0;
+      for (let position=0;position<10;position++) {
+        const code=number.charCodeAt(position);
+        // ISO 6346 assigns letter values starting at 10 and skips multiples of 11.
+        const value=position<4 ? code-55+Math.floor((code-56)/10) : code-48;
+        sum+=value*(1<<position);
+      }
+      return sum%11%10===Number(number[10]);
+    });
+  }
+  function clipboardCellOptions(cell,html='',explicitRange=false) {
+    const containerCell=isActiveTripGrid && cell?.dataset.column==='H';
+    const tables=containerCell && !explicitRange && html
+      ? new DOMParser().parseFromString(html,'text/html').querySelectorAll('table') : [];
+    const copiedRange=containerCell && (explicitRange || Array.from(tables).some(table=>
+      table.classList.contains('dltk-clipboard-range') ||
+      Array.from(table.rows).reduce((count,row)=>count+row.cells.length,0)>1));
+    return {containerCell,copiedRange};
+  }
   function isUnloadingCell(cell) {
     return cell.dataset.column==='K' && Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
   }
@@ -59,6 +85,7 @@
       || editor.tripChargeOption!==editor.initialTripChargeOption
       || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
+      || editor.unload?.dirty()
       || editor.fleetDriver?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
       || (editor.requestField && editor.requestField.checked !== editor.initialRequest);
@@ -91,7 +118,7 @@
     active = null;
     table?.classList.remove('has-editor');
     table?.classList.add('keyboard-navigation');
-    if (restoreFocus) cell.focus({ preventScroll:true });
+    if (restoreFocus && !isTripGrid) cell.focus({ preventScroll:true });
     window.dispatchEvent(new CustomEvent('vitrine-editor-closed'));
   }
   function position() {
@@ -184,8 +211,12 @@
       applyResult(cell,result); pasteUndo.pop();
       updatePreviousUndo({row:Number(cell.dataset.row),column:cell.dataset.column,
         beforeRevision:entry.beforeRevision,beforeHash:entry.beforeHash,revision:result.revision,baseHash:result.baseHash});
-      const shown=window.VitrineRows&&!cell.isConnected?await window.VitrineRows.activate(cell):cell;
-      if(shown){flash(shown);table?.classList.add('keyboard-navigation');select(shown);shown.focus({preventScroll:true});reveal(shown);}
+      if (isTripGrid) {
+        if (cell.isConnected) flash(cell);
+      } else {
+        const shown=window.VitrineRows&&!cell.isConnected?await window.VitrineRows.activate(cell):cell;
+        if(shown){flash(shown);table?.classList.add('keyboard-navigation');select(shown);shown.focus({preventScroll:true});reveal(shown);}
+      }
     } catch(error) {
       report(error instanceof TypeError ? 'Нет связи с сервером. Отмена не выполнена.' : error.message,'danger');
     } finally { undoing = false; pendingCells.delete(cell); cell.removeAttribute('aria-busy'); }
@@ -196,23 +227,31 @@
   }
   function applyResult(cell, result) {
     if (Number(cell.dataset.revision || 0) > result.revision) return;
+    if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
+    window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
     if ('formula' in result) {
       if (result.formula===null) delete cell.dataset.formula;
       else cell.dataset.formula=result.formula;
     }
     window.VitrineDropoff?.update(cell,result);
+    window.VitrineTripUnload?.update(cell,result);
+    const unloadLabel = result.tripUnload?.label ?? (result.fieldColorOnly && cell.dataset.unloadPoints ? cell.textContent : null);
     const slotRequested = cell.dataset.kind === 'slot' && window.VitrineSlot.isRequest(result.value);
     const integerMask = ['weight','distance','money','cargo-value','cargo-places'].includes(cell.dataset.kind)
       ? window.VitrineCompactInput[cell.dataset.kind] : null;
     const integerDigits = integerMask?.read(result.value);
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
-      : integerDigits ? integerMask.format(integerDigits) : result.value;
+      : integerDigits ? integerMask.format(integerDigits) : (unloadLabel ?? result.value);
     const tripValue = cell.querySelector('[data-trip-vehicle-value]');
     if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
-    } else (tripValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
+    } else {
+      const output=tripValue ?? cell.querySelector('[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]') ?? cell;
+      output.textContent=displayValue;
+      window.VitrineRows?.updateSettlementAmount?.(output,displayValue);
+    }
     const driverCard=cell.querySelector('[data-trip-driver-button]');
     if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
     if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
@@ -237,9 +276,10 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const output=sibling.querySelector('[data-trip-services-value]')||sibling;
+      const output=sibling.querySelector('[data-trip-services-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]')||sibling;
       const changed=output.textContent!==value;
       output.textContent=value;
+      window.VitrineRows?.updateSettlementAmount?.(output,value);
       if (sibling.dataset.derivedSource) {
         updateDerivedLabel(sibling,value);
         if (changed) flash(sibling);
@@ -309,6 +349,8 @@
   }
   const tripDraftRequests=new WeakMap();
   async function writeCell(cell, value, reset = false, paste = null, editAction = null, orderStatus = undefined, dropoffDetails = undefined, fleetGroup = undefined, birthRevision = undefined, editFields = undefined) {
+    const pendingCopy=window.VitrineClipboardHistory?.settled();
+    if (pendingCopy) await pendingCopy;
     const draft=cell.closest('[data-trip-draft]');
     if (!draft && cell.closest('[data-draft-slot]')) return window.VitrineDirectoryDrafts.write(cell,value,fleetGroup);
     if (!fleetGroup && fleetGroups.length && cell.dataset.column==='P') {
@@ -318,16 +360,19 @@
     const payload={row:Number(cell.dataset.row),column:cell.dataset.column,value,
       revision:Number(cell.dataset.revision || 0),baseHash:cell.dataset.base,reset,editAction:editAction||(reset?'reset':paste?'paste':'edit'),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
+      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {}),
       ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...editFields};
     const signature=draft ? JSON.stringify(payload) : null;
     const previous=tripDraftRequests.get(cell);
     const requestId=previous?.signature===signature ? previous.requestId : crypto.randomUUID();
     if(draft)tripDraftRequests.set(cell,{signature,requestId});
-    const save = fetch(window.VitrineGridScope.url('/api/vitrine/cell'), {
+    const url=window.VitrineGridScope.url('/api/vitrine/cell');
+    const options={
       method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body:JSON.stringify({...payload,requestId})
-    }).then(async response => {
+    };
+    const save = (window.VitrineTripDelivered?.write(fetch,url,options) ?? fetch(url,options)).then(async response => {
       const result = await response.json();
       if (!response.ok || result.error) {
         throw Object.assign(new Error(result.error?.message || 'Не удалось сохранить ячейку.'),{code:result.error?.code});
@@ -342,41 +387,44 @@
     }
     const result = await save;
     if(draft)tripDraftRequests.delete(cell);
-    applySavedEffects(cell,result,editAction,true);
+    applySavedEffects(cell,result,editAction);
     return result;
   }
-  function applySavedEffects(cell,result,editAction,followDate=false) {
+  function applySavedEffects(cell,result,editAction) {
     if (result.removedRow) {
       window.VitrineRows?.refreshManifest({keepViewport:true,removedRow:result.removedRow})
         .catch(error=>report(error.message || 'Не удалось обновить список строк.','danger'));
       return;
     }
     if (!result.createdRow) window.VitrineRows?.refreshTripStorage(cell.dataset.row,cell.dataset.column);
-    if (cell.dataset.column==='F' && !result.createdRow && !result.fieldColorOnly) window.VitrineRows?.refreshTripDates(cell,followDate);
+    if (cell.dataset.column==='F' && !result.createdRow && !result.fieldColorOnly) window.VitrineRows?.refreshTripDates(cell);
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
     for (const patch of result.dependentCells ?? []) window.VitrineRows?.patch(patch);
     for (const patch of result.unloadCells ?? []) window.VitrineRows?.patch(patch);
     if (typeof result.fleetDocumentValue==='string') {
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
+    if (!result.createdRow && !result.fieldColorOnly && cell.dataset.column!=='F') window.VitrineRows?.refreshActiveColumnFilters();
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
-  async function showCreatedTrip(cell,row) {
+  async function showCreatedTrip(cell,row,pasted=false) {
+    rememberCreatedTripRows({[cell.dataset.row]:row});
     try {
       await window.VitrineRows.refreshManifest({
-        focus:{row:Number(row),column:cell.dataset.column,origin:cell,action:flash},filledDrafts:[cell.dataset.row]
+        keepViewport:true,filledDrafts:[cell.dataset.row]
       });
+      if (pasted) window.VitrineRows.reportHiddenPastedRows([row]);
     } catch(error) {
       report(error.message || 'Рейс сохранён. Обновите таблицу.','danger');
     }
   }
   function flash(cell, remote = false, cleared = false) {
-    cell.classList.remove('just-saved','just-remote','just-cleared'); void cell.offsetWidth;
+    cell.classList.remove('just-saved','just-remote','just-cleared','just-restored'); void cell.offsetWidth;
     cell.classList.add(cleared ? 'just-cleared' : remote ? 'just-remote' : 'just-saved');
   }
   function applyRemote(cell, result) {
     const changed = Number(result.revision) > Number(cell.dataset.revision || 0);
-    const valueChanged = cell.textContent !== result.value;
+    const valueChanged = (cell.dataset.unloadValue ?? cell.textContent) !== result.value;
     applyResult(cell,result);
     if (!changed || !cell.isConnected) return;
     if (result.action==='clear' && !result.value) {
@@ -423,7 +471,7 @@
       editor.error.textContent=multiplier.validationMessage;
       editor.error.hidden=false;
       multiplier.setAttribute('aria-invalid','true');
-      multiplier.focus();
+      if (!isTripGrid) multiplier.focus();
       fitEditor();
       return;
     }
@@ -436,14 +484,24 @@
     const selectedStatus = !reset && editor.orderControl ? editor.orderControl.resolveValue() : undefined;
     const colorChanged = colorList && selectedStatus!==undefined && selectedStatus!==editor.initialOrder;
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
-      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.paste &&
+      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.unload?.dirty() && !editor.paste &&
       (!editor.requestField || editor.requestField.checked===editor.initialRequest);
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
-    const value = clear ? '' : colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
+    if (editor.unload && !reset && !clear && !colorChanged && !editor.unload.dirty() && !editor.paste) {
+      close();
+      return;
+    }
+    const unloadPoints = !reset && !clear && !colorOnly && !editor.paste && editor.unload ? editor.unload.values() : undefined;
+    if (unloadPoints===null) {
+      report('Выберите адрес для каждой точки выгрузки.','danger');
+      return;
+    }
+    const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
+      : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.dropoff && !colorOnly && !value) {
       report('Выберите точку сдачи из списка.','info');
-      editor.field.focus();
+      if (!isTripGrid) editor.field.focus();
       return;
     }
     if (!reset && value === null) {
@@ -451,12 +509,12 @@
         ? 'Выберите тип контейнера из подсказок.'
         : isUnloadingCell(editor.cell) ? 'Выберите точку выгрузки из подсказок.'
           : editor.cell.dataset.column === 'O' ? 'Выберите машину из подсказок.' : 'Выберите клиента из подсказок.','danger');
-      editor.field.focus();
+      if (!isTripGrid) editor.field.focus();
       return;
     }
     if (!reset && editor.clientFreeDays && value.trim()!=='' && !/^[0-9]+$/.test(value.trim())) {
       report('Введите целое неотрицательное число бесплатных дней.','danger');
-      editor.field.focus();
+      if (!isTripGrid) editor.field.focus();
       return;
     }
     editor.saving = true;
@@ -469,6 +527,7 @@
     if (editor.orderField) editor.orderField.disabled = true;
     if (editor.requestField) editor.requestField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
+    editor.unload?.disable(true);
     editor.fleetDriver?.fields.forEach(field=>field.disabled=true);
     if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохраняю…';
     editor.panel.setAttribute('aria-busy', 'true');
@@ -478,7 +537,7 @@
       const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
         colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
-        {...fieldColorEdit,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
+        {...fieldColorEdit,unloadPoints,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
       if(result.createdRow){
         editor.saving=false;
         close(false);
@@ -503,14 +562,15 @@
       if (editor.orderField) editor.orderField.disabled = false;
       if (editor.requestField) editor.requestField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
+      editor.unload?.disable(false);
       editor.fleetDriver?.fields.forEach(field=>field.disabled=false);
       if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохранить';
       editor.panel.removeAttribute('aria-busy');
       editor.error.textContent = error instanceof TypeError ? 'Нет связи с сервером. Текст сохранён в поле — повторите попытку.' : error.message;
       if (error.code?.startsWith('margin_rule_')) editor.error.hidden = false;
-      else report(editor.error.textContent, 'danger');
+      else if (!window.VitrineTripDelivered?.cancelled(error)) report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       position();
-      editor.field.focus();
+      if (!isTripGrid || window.VitrineTripDelivered?.cancelled(error)) editor.field.focus({preventScroll:true});
     }
   }
   function fleetGroupFields(panel, cell, field, group) {
@@ -671,6 +731,11 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    if (window.VitrineTripDelivered?.blocked(cell)) return;
+    if (cell.dataset.tripInvoiceGroup && window.VitrineTripInvoices) {
+      window.VitrineTripInvoices.open(cell);
+      return;
+    }
     if (cell.hasAttribute('data-trip-transport-editor') && window.VitrineTripTransport) {
       window.VitrineTripTransport.open(cell,firstCharacter);
       return;
@@ -716,13 +781,15 @@
     panel.setAttribute('role', password ? 'group' : 'dialog');
     const isStatus = cell.dataset.kind === 'status';
     const isSlot = cell.dataset.kind === 'slot';
-    const mask = isSlot ? window.VitrineSlot : window.VitrineCompactInput[cell.dataset.compactInput];
+    const decimalMoney = cell.dataset.compactInput === 'decimalMoney';
+    const mask = isSlot ? window.VitrineSlot : decimalMoney ? null : window.VitrineCompactInput[cell.dataset.compactInput];
     const isContainer = cell.dataset.kind === 'container';
-    const isSingleLine = isContainer || cell.hasAttribute('data-single-line');
+    const isSingleLine = isContainer || decimalMoney || cell.hasAttribute('data-single-line');
     const pickupEditor = cell.dataset.column === 'E' && Number(cell.dataset.catalogId) > 0 &&
       document.body.dataset.workspaceTable === 'vyvoz';
     const dropoffEditor = isDropoffCell(cell);
     const unloadEditor = isUnloadingCell(cell);
+    if (unloadEditor) panel.classList.add('vitrine-unload-editor');
     const fleetEditor = !catalog && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
     const documentStatusEditor = !catalog && ['T','U','U2'].includes(cell.dataset.column) &&
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
@@ -765,7 +832,7 @@
       const required = cell.hasAttribute('data-required-choice');
       const options = required ? [] : [{value:'',label:'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
-        if (!option || typeof option !== 'object') return {value:String(option),label:String(option)};
+        if (!option || typeof option !== 'object') return {value:String(option),label:unloadEditor ? window.VitrineTripUnload.addressLabel(String(option)) : String(option)};
         return option;
       });
       const current=cell.textContent;
@@ -773,22 +840,30 @@
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
-    const initialChoice = tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
+    const initialChoice = unloadEditor ? window.VitrineTripUnload.initialAddress(cell,choices)
+      : tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
+        floating:unloadEditor,showLabels:unloadEditor || fleetEditor,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
-        ...(fleetEditor ? {searchKey:fleetSearchKey,showLabels:true} : {})})
+        ...(fleetEditor ? {searchKey:fleetSearchKey} : {})})
       : null;
     const field = control?.field || element(mask || isSingleLine ? 'input' : 'textarea', 'field-input');
-    const clientFreeDays=cell.dataset.column==='F' && Boolean(cell.closest('[data-client-requisites]'));
+    const clientTerms=Boolean(cell.closest('[data-client-requisites]'));
+    const clientFreeDays=clientTerms && ['F','G'].includes(cell.dataset.column);
     if (clientFreeDays) field.inputMode='numeric';
     field.classList.add('vitrine-editor-field');
+    if (decimalMoney || (clientTerms && cell.dataset.column==='H')) {
+      field.classList.add('vitrine-money-input');
+      window.VitrineCompactInput.decimalMoney.bind(field,{allowSign:decimalMoney});
+    }
     if (['money','cargo-value'].includes(cell.dataset.compactInput)) field.classList.add('vitrine-money-input');
     field.id = 'vitrine-editor-field';
     field.setAttribute('aria-label', 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
     if (tripModeEditor) initialValue=initialChoice;
+    if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     if (mask) {
@@ -849,12 +924,15 @@
     let requestField = null;
     const initialRequest = isSlot && window.VitrineSlot.isRequest(cell.textContent);
     let dropoff=null;
+    let unload=null;
     let fleetDriver=null;
     const fleetGroup = fleetGroups.find(([,columns]) => columns.includes(cell.dataset.column));
     if (fleetGroup) {
       fleetDriver=fleetGroupFields(panel,cell,field,fleetGroup);
     } else if (dropoffEditor) {
       dropoff=window.VitrineDropoff.attach(panel,control,cell);
+    } else if (unloadEditor) {
+      unload=window.VitrineTripUnload.attach(panel,control,cell,catalogOptions,initialChoice,fitEditor);
     } else if (cell.hasAttribute('data-order-status')) {
       field.setAttribute('aria-label','Клиент');
       const clientGroup = element('div','vitrine-editor-field-group');
@@ -940,7 +1018,8 @@
       if (data.unloadOptions) window.VitrineRows?.replaceUnloadChoices(data.unloadOptions,data.unloadClients);
       if (data.containerTypeRules) window.VitrineContainerRules?.replace(data.containerTypeRules);
       if (field.isConnected) {
-        control.replaceOptions(catalogOptions());
+        if (unload) unload.refresh();
+        else control.replaceOptions(catalogOptions());
         if (dropoff) field.dispatchEvent(new Event('change'));
       }
     });
@@ -992,20 +1071,20 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
       if (!directions[event.key] || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || active?.saving) return;
       if (field.dataset.customSelect && (field.getAttribute('aria-expanded') === 'true' || event.key === 'ArrowDown' || event.key === 'ArrowUp')) return;
-      if (event.target!==field || dropoff || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
+      if (event.target!==field || dropoff || unload || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
       event.preventDefault(); event.stopImmediatePropagation();
       close(); move(cell,...directions[event.key],false);
     }, true);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField
+      if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || event.target === orderField || event.target === requestField
           || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target))
           && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
@@ -1026,12 +1105,12 @@
       field.dispatchEvent(new InputEvent('input',{inputType:'insertText',bubbles:true}));
     }
   }
-  window.addEventListener('vitrine-statuses-updated', event => {
+  on(window,'vitrine-statuses-updated', event => {
     const statuses = event.detail.statuses;
     const key = text => text.trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
     document.querySelectorAll('td[data-column="A"]').forEach(cell => {
       let status = cell.classList.contains('local-edited') ? statuses.find(item => String(item.id) === cell.dataset.statusId) : null;
-      if (status) cell.textContent = status.name;
+      if (status) (cell.querySelector('[data-trip-delivered-value]') ?? cell).textContent=status.name;
       else status = statuses.find(item => key(item.name) === key(cell.textContent));
       cell.dataset.statusId = status?.id ?? '';
       cell.dataset.statusColor = status?.color ?? '';
@@ -1043,7 +1122,7 @@
   });
   const table = document.querySelector('.vitrine-table');
   table?.addEventListener('pointermove', event => {
-    if (event.pointerType === 'touch' || (!event.movementX && !event.movementY) || active ||
+    if (isTripGrid || event.pointerType === 'touch' || (!event.movementX && !event.movementY) || active ||
         window.VitrineClipboardMenu?.opened() || window.VitrineRange?.blocksHover() || window.VitrineRangePaste?.busy()) return;
     const cell = event.target.closest('td[data-edit-cell]');
     if (table.classList.contains('keyboard-navigation')) table.classList.remove('keyboard-navigation');
@@ -1054,12 +1133,12 @@
     const cell = event.target.closest('td[data-edit-cell]');
     if (!cell) return;
     if (event.button === 2) { event.preventDefault(); return; }
-    if (event.button !== 0 || event.target.closest('.vitrine-password-inline')) return;
+    if (event.button !== 0 || event.target.closest('.vitrine-password-inline, [data-vitrine-embedded-field]')) return;
     event.preventDefault();
     if (!active) cell.focus({ preventScroll:true });
   });
   table?.addEventListener('selectstart', event => {
-    if (!event.target.closest('.vitrine-password-inline')) event.preventDefault();
+    if (!event.target.closest('.vitrine-password-inline, [data-vitrine-embedded-field]')) event.preventDefault();
   });
   table?.addEventListener('dragstart', event => {
     if (!event.target.closest('[data-quick-row-drag]')) event.preventDefault();
@@ -1067,9 +1146,9 @@
   table?.addEventListener('animationend', event => {
     if (event.animationName === 'vitrine-cell-saved') event.target.classList.remove('just-saved','just-remote');
   });
-  document.addEventListener('click', event => {
+  on(document,'click', event => {
     if (!active || active.panel.contains(event.target) || active.cell.contains(event.target)
-        || event.target.closest('[data-vitrine-quick-catalog]')) return;
+        || event.target.closest('[data-vitrine-quick-catalog],dialog[data-trip-delivered-dialog][open]')) return;
     if (!active.saving && !hasDraft(active)) {
       close();
       return;
@@ -1079,7 +1158,7 @@
     const derived=event.target.closest('td[data-derived-source]');
     if (derived) notifyDerivedCell(derived);
     else report(active.saving ? 'Дождитесь сохранения ячейки.' : 'Сначала сохраните правку или нажмите «Отмена»');
-    (active.field.disabled && active.requestField ? active.requestField : active.field).focus();
+    if (!isTripGrid) (active.field.disabled && active.requestField ? active.requestField : active.field).focus();
   }, true);
   const clickedCell = event => event.target.closest('button, a[href], input, select, textarea')
     ? null : event.target.closest('td[data-edit-cell]');
@@ -1102,48 +1181,123 @@
   let cells = Array.from(document.querySelectorAll('td[data-edit-cell]'));
   const visibleRows = () => Array.from(document.querySelectorAll('[data-vitrine-row]')).map(row => Array.from(row.querySelectorAll('td[data-edit-cell]:not([hidden])')));
   let rowCells = visibleRows();
-  window.addEventListener('vitrine-columns-updated', () => {
-    rowCells = visibleRows();
-    if (!selected?.hidden) return;
-    const replacement=Array.from(selected.parentElement.querySelectorAll('td[data-edit-cell]')).find(cell=>!cell.hidden);
-    if (isTripGrid && !selected.classList.contains('is-current-cell')) setTabStop(replacement);
-    else select(replacement);
-  });
-  let selected = cells.find(cell=>!cell.hidden) || null;
+  const account=document.body.dataset.workspaceUser;
+  const selectionKey=isTripGrid && account ? JSON.stringify([
+    'vitrine.selection',document.querySelector('meta[name="app-base-path"]')?.content??'',account,
+    window.VitrineGridScope.currentTripView,new URLSearchParams(scope?.url?.search ?? location.search).get('archive')==='1'
+  ]) : null;
+  let remembered=readTripSelection(), tripGridUsed=false, selectionFrame=0;
+  let selected=isTripGrid ? null : cells.find(cell=>!cell.hidden)??null;
+  let tabStop=selected;
   table?.setAttribute('role','grid');
-  cells.forEach(cell => { cell.tabIndex = cell === selected ? 0 : -1; });
-  function setTabStop(cell) {
-    if (selected) selected.tabIndex=-1;
-    selected=cell;
-    if (selected) selected.tabIndex=0;
+  cells.forEach(cell=>{cell.tabIndex=cell===tabStop ? 0 : -1;});
+
+  function readTripSelection() {
+    if (!selectionKey) return null;
+    try {
+      const address=JSON.parse(localStorage.getItem(selectionKey));
+      return typeof address?.row==='string' && /^-?[1-9][0-9]*$/.test(address.row) &&
+        Number.isSafeInteger(Number(address.row)) && /^(?:[A-Z]{1,3}|U2)$/.test(address.column) ? address : null;
+    } catch { return null; }
   }
+
+  function rememberTripCell(row,column) {
+    if (remembered?.row===row && remembered.column===column) return;
+    remembered={row,column};
+    if (selectionKey) {
+      try { localStorage.setItem(selectionKey,JSON.stringify(remembered)); } catch {}
+    }
+  }
+
+  function rememberCreatedTripRows(created) {
+    if (!isTripGrid || !remembered || !Object.hasOwn(created,remembered.row)) return;
+    rememberTripCell(String(created[remembered.row]),remembered.column);
+    restoreTripSelection();
+  }
+
+  function setTabStop(cell) {
+    if (tabStop && tabStop!==cell) tabStop.tabIndex=-1;
+    tabStop=cell;
+    if (tabStop) tabStop.tabIndex=0;
+  }
+
+  function paintSelection(cell) {
+    if (selected===cell && (!cell || cell.classList.contains('is-current-cell'))) return;
+    const previousRow=selected?.parentElement;
+    const nextRow=cell?.parentElement;
+    if (selected && selected!==cell) {
+      selected.setAttribute('aria-selected','false');
+      selected.classList.remove('is-current-cell');
+      if (previousRow!==nextRow) previousRow?.classList.remove('is-current-row');
+    }
+    selected=cell;
+    if (cell) {
+      cell.setAttribute('aria-selected','true');
+      cell.classList.add('is-current-cell');
+      nextRow.classList.add('is-current-row');
+    }
+  }
+
   function select(cell) {
     if (!cell) return;
-    if (selected === cell && cell.classList.contains('is-current-cell')) return;
-    const previousRow = selected?.parentElement;
-    const nextRow = cell.parentElement;
-    if (selected && selected !== cell) {
-      selected.tabIndex = -1; selected.setAttribute('aria-selected','false');
-      selected.classList.remove('is-current-cell');
-      if (previousRow !== nextRow) previousRow?.classList.remove('is-current-row');
+    if (isTripGrid) {
+      tripGridUsed=true;
+      rememberTripCell(cell.dataset.row,cell.dataset.column);
     }
-    selected = cell; cell.tabIndex = 0; cell.setAttribute('aria-selected','true');
-    cell.classList.add('is-current-cell');
-    if (previousRow !== nextRow || !nextRow.classList.contains('is-current-row')) nextRow.classList.add('is-current-row');
-    window.dispatchEvent(new CustomEvent('vitrine-cell-selected'));
+    const changed=selected!==cell || !cell.classList.contains('is-current-cell');
+    paintSelection(cell);
+    setTabStop(cell);
+    if (changed) window.dispatchEvent(new CustomEvent('vitrine-cell-selected'));
   }
+
+  function visibleTripTabStop() {
+    const rows=window.VitrineRows;
+    if (!rows) return null;
+    const viewport=rows.rowViewport();
+    if (selected && rows.visibleRowRect(selected.parentElement,viewport)) return selected;
+    for (const row of table.querySelectorAll('tr[data-vitrine-row]')) {
+      if (!rows.visibleRowRect(row,viewport)) continue;
+      const cell=row.querySelector('td[data-edit-cell]:not([hidden])');
+      if (cell) return cell;
+    }
+    return null;
+  }
+
+  function restoreTripSelection() {
+    const cell=remembered && cells.find(cell=>!cell.hidden && cell.isConnected &&
+      cell.dataset.row===remembered.row && cell.dataset.column===remembered.column);
+    paintSelection(cell || null);
+    setTabStop(visibleTripTabStop());
+  }
+
+  function clearUnavailableSelection(rowIds) {
+    if (!selected || Number(selected.dataset.row)<=0 || rowIds.has(Number(selected.dataset.row))) return;
+    paintSelection(null);
+    setTabStop(null);
+  }
+
   function eventCell(event) {
     if (event.target.closest('.vitrine-derived-icon, .display-column-controls, [data-quick-row-drag], [data-employee-access-indicator], [data-terminal-price-link], .vitrine-clipboard-menu, input, textarea, select')) return null;
-    return event.target === document.body || event.target.closest('.vitrine-table-scroll') ? selected : null;
+    if (!selected?.classList.contains('is-current-cell')) return null;
+    const gridTarget=event.target.closest('.vitrine-table-scroll');
+    const canUseBody=event.target===document.body && (!isTripGrid || tripGridUsed);
+    return gridTarget || canUseBody ? selected : null;
   }
+
   if (!isTripGrid) select(selected);
-  window.addEventListener('vitrine-rows-updated',()=>{
+  on(window,'vitrine-columns-updated',()=>{
+    rowCells=visibleRows();
+    if (isTripGrid) return restoreTripSelection();
+    if (selected?.hidden) select(selected.parentElement.querySelector('td[data-edit-cell]:not([hidden])'));
+  });
+  on(window,'vitrine-rows-updated',()=>{
     cells=Array.from(document.querySelectorAll('td[data-edit-cell]'));rowCells=visibleRows();
-    const replacement=selected?cells.find(cell=>cell.dataset.row===selected.dataset.row&&cell.dataset.column===selected.dataset.column):cells.find(cell=>!cell.hidden);
-    if (replacement && (!isTripGrid || selected?.classList.contains('is-current-cell'))) {
-      select(replacement);
-    } else if (isTripGrid && !selected?.isConnected) {
-      setTabStop(cells.find(cell=>!cell.hidden));
+    if (isTripGrid) return restoreTripSelection();
+    const replacement=selected && cells.find(cell=>cell.dataset.row===selected.dataset.row&&cell.dataset.column===selected.dataset.column);
+    if (replacement) select(replacement);
+    else if (!selected) {
+      selected=cells.find(cell=>!cell.hidden)??null;
+      setTabStop(selected);
     }
   });
   table?.addEventListener('focusin', event => { const cell = event.target.closest('td[data-edit-cell]'); if (cell) select(cell); });
@@ -1167,7 +1321,11 @@
   }
   function move(cell, rowOffset, columnOffset, wrap = true) {
     table?.classList.add('keyboard-navigation');
-    if(window.VitrineRows)return window.VitrineRows.move(cell,rowOffset,columnOffset,wrap);
+    if (window.VitrineRows) {
+      const moved=window.VitrineRows.move(cell,rowOffset,columnOffset,wrap);
+      if (moved && isTripGrid) window.VitrineRange?.clearRows();
+      return moved;
+    }
     const rowIndex = rowCells.findIndex(row => row.includes(cell));
     if (rowIndex < 0) return false;
     let r = rowIndex + rowOffset, c = rowCells[rowIndex].indexOf(cell) + columnOffset;
@@ -1179,6 +1337,7 @@
     select(next); next.focus({preventScroll:true}); reveal(next); return true;
   }
   function askClear(cell) {
+    if (window.VitrineTripDelivered?.blocked(cell)) return;
     if (cell.dataset.kind === 'password') {
       report('Откройте редактор ячейки для смены пароля.', 'info');
       return;
@@ -1208,7 +1367,7 @@
   clearDialog?.addEventListener('close',()=>{
     const cell=clearTarget;
     clearTarget=null;
-    if (cell?.isConnected) cell.focus({preventScroll:true});
+    if (!isTripGrid && cell?.isConnected) cell.focus({preventScroll:true});
     window.dispatchEvent(new CustomEvent('vitrine-editor-closed'));
   });
   clearDialog?.querySelector('form').addEventListener('submit',async event=>{
@@ -1222,6 +1381,7 @@
     pendingCells.add(cell);
     cell.setAttribute('aria-busy','true');
     let succeeded=false;
+    let cancelled=false;
     try {
       if (cell.closest('[data-draft-slot]')) window.VitrineDirectoryDrafts.clear(cell);
       else applyResult(cell,await writeCell(cell,'',false,null,'clear'));
@@ -1230,31 +1390,47 @@
       }
       succeeded=true;
     } catch (error) {
-      report(error.message || 'Не удалось очистить ячейку.','danger');
+      cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
+      if (!cancelled) report(error.message || 'Не удалось очистить ячейку.',error.code==='trip_delivered_locked' ? 'info' : 'danger');
     } finally {
       pendingCells.delete(cell);
       cell.removeAttribute('aria-busy');
       buttons.forEach(button=>button.disabled=false);
       if (succeeded) clearDialog.close();
-      else buttons.at(-1)?.focus();
+      else if (!isTripGrid || cancelled) buttons.at(-1)?.focus();
     }
   });
 
-  document.addEventListener('keydown', event => {
-    if (window.VitrineRangePaste?.busy()) return;
+  on(document,'keydown', event => {
+    if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
     if (event.key === 'F6' && !document.querySelector('dialog[open]')) {
       event.preventDefault();
       table?.classList.add('keyboard-navigation');
       if (active) { (active.field.disabled && active.requestField ? active.requestField : active.field).focus(); return; }
-      if(window.VitrineRows&&selected){window.VitrineRows.activate(selected);return;}
-      selected?.focus({preventScroll:true}); if (selected) reveal(selected); return;
+      const target=selected??tabStop;
+      if (target && isTripGrid) window.VitrineRange?.clearRows();
+      if(window.VitrineRows&&target){window.VitrineRows.activate(target);return;}
+      target?.focus({preventScroll:true}); if (target) reveal(target); return;
     }
     if (active) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyZ' && !event.target.closest('input, textarea, [contenteditable="true"], dialog')) {
-      event.preventDefault(); undoPaste(); return;
+      event.preventDefault();
+      undoPaste();
+      return;
     }
     const cell = eventCell(event);
     if (!cell) return;
+    if (event.key.length===1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
+        && window.VitrineTripDelivered?.blocked(cell)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.key==='Enter' && event.altKey && cell.closest('[data-trip-delivered]') && cell.hasAttribute('data-trip-delivered-field')) {
+      event.preventDefault();
+      if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,open);
+      else open(cell);
+      return;
+    }
     if (event.key==='Enter' && event.altKey) {
       const access=cell.querySelector('button[data-employee-access-indicator]');
       if (access) {
@@ -1263,7 +1439,7 @@
         return;
       }
     }
-    if (event.key === 'Enter' && event.altKey && cell.querySelector('[data-password-cell-action]')) {
+    if (event.key === 'Enter' && event.altKey && (cell.dataset.tripInvoiceGroup || cell.querySelector('[data-password-cell-action]'))) {
       event.preventDefault();
       open(cell);
       return;
@@ -1297,7 +1473,8 @@
       return;
     }
     if ((cell.dataset.kind === 'slot' || window.VitrineCompactInput[cell.dataset.compactInput])
-      && (/^[0-9]$/.test(event.key) || (event.key==='=' && cell.hasAttribute('data-formula-input'))) && !cell.hasAttribute('data-readonly-cell')
+      && (/^[0-9]$/.test(event.key) || (event.key==='-' && cell.dataset.compactInput==='decimalMoney') ||
+        (event.key==='=' && cell.hasAttribute('data-formula-input'))) && !cell.hasAttribute('data-readonly-cell')
       && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
       event.preventDefault();
       const start = target=>open(target,event.key);
@@ -1313,7 +1490,11 @@
     if (event.key === 'Tab' && move(cell,0,event.shiftKey ? -1 : 1)) { event.preventDefault(); return; }
     if (event.key === 'Home' || event.key === 'End') {
       table?.classList.add('keyboard-navigation');
-      if(window.VitrineRows){event.preventDefault();window.VitrineRows.edge(cell,event.key==='End',event.ctrlKey);return;}
+      if (window.VitrineRows) {
+        event.preventDefault();
+        if (window.VitrineRows.edge(cell,event.key==='End',event.ctrlKey) && isTripGrid) window.VitrineRange?.clearRows();
+        return;
+      }
       event.preventDefault(); const r = rowCells.findIndex(row => row.includes(cell));
       const targetRow = event.ctrlKey ? (event.key === 'Home' ? 0 : rowCells.length-1) : r;
       const next = rowCells[targetRow][event.key === 'Home' ? 0 : rowCells[targetRow].length-1];
@@ -1321,42 +1502,95 @@
     }
     if (['Enter','F2'].includes(event.key)) { event.preventDefault(); const action=next=>{if(event.key==='Enter'&&next.dataset.kind==='time'&&!next.dataset.compactInput)editTime(next);else open(next);};if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,action);else action(cell); }
   });
-  document.addEventListener('copy', event => {
-    const cell = eventCell(event);
-    if (active || !cell || !event.clipboardData || !window.VitrineRange) return;
-    window.VitrineRange.copy(cell,event).catch(error=>report(error.message || 'Не удалось скопировать диапазон.','danger'));
+  function clipboardRowContext(event) {
+    if (!isTripGrid || event.target.closest('input,textarea,select,[contenteditable="true"]')) return false;
+    return event.target===document.body || event.target.matches('.vitrine-table-scroll') ||
+      event.target.closest('td[data-edit-cell],[data-trip-row-selector]');
+  }
+  on(document,'copy', event => {
+    const range=window.VitrineRange;
+    if (active || !event.clipboardData || !range) return;
+    const wholeRows=Boolean(clipboardRowContext(event) && range.rowSelection().length);
+    const cell=eventCell(event);
+    if (!cell && !wholeRows) return;
+    range.copy(cell,event,wholeRows).catch(error=>report(error.message || 'Не удалось скопировать диапазон.','danger'));
   });
-  document.addEventListener('paste', async event => {
+  on(document,'paste', event => {
     if (event.defaultPrevented || window.VitrineRangePaste?.busy()) return;
-    let cell = eventCell(event);
+    const range=window.VitrineRange;
+    const fromSelectedRows=clipboardRowContext(event) && range?.rowSelection().length;
+    const cell=fromSelectedRows ? range.rowTarget() : eventCell(event);
+    if (fromSelectedRows && !cell && event.clipboardData) {
+      event.preventDefault();
+      report('Прокрутите таблицу к выбранной строке перед вставкой.','info');
+      return;
+    }
     const inEditor = active && event.target === active.field;
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
+    if (isActiveTripGrid && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
+      event.preventDefault();
+      window.VitrineRowClipboard.paste(cell).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
+      return;
+    }
+    const value = event.clipboardData.getData('text/plain');
+    const copiedCell = event.clipboardData.getData('application/x-dltk-cell');
+    const html=event.clipboardData.getData('text/html');
+    const rowCopy=event.clipboardData.getData('application/x-dltk-rows');
+    const options=clipboardCellOptions(cell,html,event.clipboardData.types.includes('application/x-dltk-range'));
     event.preventDefault();
-    if(cell&&!cell.isConnected&&window.VitrineRows){cell=await window.VitrineRows.activate(cell);if(!cell)return;}
+    pasteText(cell,value,{inEditor,copiedCell,html,rowCopy,...options}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
+  });
+  async function pasteText(cell,value,{inEditor=false,copiedCell='',containerCell=false,copiedRange=false,html='',rowCopy='',fromGrid=false}={}) {
+    if (cell && !cell.isConnected && window.VitrineRows) {
+      cell=await (isTripGrid ? window.VitrineRows.resolvePasteCell(cell) : window.VitrineRows.activate(cell));
+      if (!cell) return;
+    }
     const target = cell || active.cell;
-    let value = event.clipboardData.getData('text/plain');
     let source = null;
-    if (!inEditor && !active && window.VitrineRange) {
-      if (!value && !window.VitrineRange.containsMany(target)) {
-        report('В буфере обмена нет текста.','info'); return;
-      }
+    const range=window.VitrineRange;
+    if (!inEditor && !active && range) {
+      const selectedRange=range.containsMany(target);
       try {
-        const data = window.VitrineRange.parse(value);
-        if (data.length>1 || data[0].length>1 || window.VitrineRange.containsMany(target)) {
-          if (value === '' && !data[0][0].source) {
-            report('В буфере обмена нет текста.','info'); return;
-          }
-          await window.VitrineRangePaste.paste(target,data);
+        const rowOptions=isActiveTripGrid ? window.VitrineRowClipboard?.pasteOptions(value,{html,rowCopy,fromGrid}) : null;
+        if (rowOptions) {
+          await window.VitrineRangePaste.paste(target,range.parse(value,true),rowOptions);
           return;
         }
-        value=data[0][0].value;
-        source=data[0][0].source??null;
+        if (window.VitrineTripDelivered?.blocked(target)) return;
+        if (!value && !selectedRange) {
+          report('В буфере обмена нет текста.','info'); return;
+        }
+        if (containerCell && !selectedRange && !copiedRange && !value.includes('\t') && !range.isCopiedRange(value)) {
+          const containers=containersInText(value);
+          if (!containers.length) {
+            report('Введите номер ISO 6346: три латинские буквы, U и семь цифр. Проверьте последнюю цифру.','danger');
+            return;
+          }
+          if (containers.length>1) {
+            await window.VitrineRangePaste.paste(target,containers.map(value=>[{value}]));
+            return;
+          }
+          value=containers[0];
+        } else {
+          const data=range.parse(value);
+          if (data.length>1 || data[0].length>1 || selectedRange) {
+            if (value === '' && !data[0][0].source) {
+              report('В буфере обмена нет текста.','info'); return;
+            }
+            await window.VitrineRangePaste.paste(target,data);
+            return;
+          }
+          value=data[0][0].value;
+          source=data[0][0].source??null;
+        }
       } catch (error) {
-        report(error.message || 'Не удалось вставить диапазон.','danger');return;
+        if (!window.VitrineTripDelivered?.cancelled(error)) report(error.message || 'Не удалось вставить диапазон.',error.code==='trip_delivered_locked' ? 'info' : 'danger');
+        return;
       }
     }
+    if (window.VitrineTripDelivered?.blocked(target)) return;
     if (target.dataset.kind==='client-managers') { report('Откройте список менеджеров из ячейки.','info'); return; }
     if (target.dataset.kind==='client-unload-points') { report('Откройте точки выгрузки из ячейки.','info'); return; }
     if (target.dataset.kind==='unload-contacts') { report('Откройте редактор контактов из ячейки.','info'); return; }
@@ -1368,7 +1602,7 @@
     if (target.hasAttribute('data-readonly-cell')) { report(target.dataset.readonlyCell, 'info'); return; }
     if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
     if (!source) {
-      try { source = JSON.parse(event.clipboardData.getData('application/x-dltk-cell') || 'null'); } catch {}
+      try { source = JSON.parse(copiedCell || 'null'); } catch {}
     }
     if (value.length > 20000) { report('Вставляйте одну ячейку размером до 20 000 символов.','danger'); return; }
     const paste = {source};
@@ -1395,23 +1629,39 @@
     pendingCells.add(target); target.setAttribute('aria-busy','true');
     const before = snapshot(target);
     let created=false;
+    let historyRefresh;
     try {
       const result = await writeCell(target,value,false,paste);
+      historyRefresh=window.VitrineClipboardHistory?.refresh();
       window.VitrineRange?.pasted();
       if(result.createdRow){
         created=true;
-        await showCreatedTrip(target,result.createdRow);
+        await showCreatedTrip(target,result.createdRow,true);
         return;
       }
       applyResult(target,result);
       if (result.draftSaved) await window.VitrineDirectoryDrafts.finish(target);
       if (!result.draft) { flash(target); rememberPaste(before,result); }
-    } catch(error) { report(error instanceof TypeError ? 'Нет связи с сервером. Вставка не выполнена.' : error.message,'danger'); }
-    finally { pendingCells.delete(target); target.removeAttribute('aria-busy'); if(!created)target.focus({preventScroll:true}); }
-  });
-  document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll', position);
-  window.addEventListener('resize', fitEditor);
-  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,editing:()=>Boolean(active || clearTarget),
+    } catch(error) {
+      if (!window.VitrineTripDelivered?.cancelled(error)) report(error instanceof TypeError ? 'Нет связи с сервером. Вставка не выполнена.' : error.message,error.code==='trip_delivered_locked' ? 'info' : 'danger');
+    }
+    finally {
+      await historyRefresh;
+      pendingCells.delete(target); target.removeAttribute('aria-busy'); if(!created && !isTripGrid)target.focus({preventScroll:true});
+    }
+  }
+  document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll',()=>{
+    position();
+    if (!isTripGrid || selectionFrame) return;
+    selectionFrame=requestAnimationFrame(()=>{
+      selectionFrame=0;
+      setTabStop(visibleTripTabStop());
+    });
+  },{passive:true});
+  on(window,'resize', fitEditor);
+  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
+    openDeliveredField:open,
+    editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),
@@ -1421,4 +1671,4 @@
       if (cell.isConnected) flash(cell);
     }
   });
-})();
+}, ['VitrineGrid']);

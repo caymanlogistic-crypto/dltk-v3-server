@@ -105,12 +105,15 @@ function vitrine_quick_catalog_reorder(): never {
             if ($employeeOrder) {
                 workspace_audit(['label'=>'Сотрудник','before'=>['id'=>$source,'position'=>$previousPosition],
                     'after'=>['id'=>$source,'position'=>$position+1],'row'=>$source,'action'=>'reorder','category'=>'management']);
+            } elseif ($directory==='terminal-discounts') {
+                workspace_audit(['label'=>'Порядок строк скидок','before'=>['discountRow'=>$source,'position'=>$previousPosition],
+                    'after'=>['discountRow'=>$source,'position'=>$position+1],'action'=>'reorder','category'=>'catalog-order']);
             } else {
                 workspace_audit(['label'=>'Порядок строк справочника','before'=>$previousPosition,
                     'after'=>$position+1,'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
             }
         }
-        workspace_db()->commit();
+        workspace_commit();
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();
         throw $error;

@@ -1,5 +1,6 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const button = document.querySelector('[data-vitrine-export]');
   const table = document.querySelector('.vitrine-table');
 
@@ -103,7 +104,7 @@
   if (!button || !table) return;
   button.addEventListener('click', async () => {
     const columns = Array.from(table.querySelectorAll('thead th[data-column]:not([hidden]):not([data-no-export])'));
-    const heading = ['Строка', ...columns.map(column => column.querySelector('.vitrine-column-label').textContent)];
+    const heading = ['Строка', ...columns.map(column => column.querySelector('.vitrine-column-label').textContent.trim())];
     button.disabled = true;
     try {
       const rows = await window.VitrineRows.exportRows(columns.map(column => column.dataset.column));
@@ -114,4 +115,4 @@
       button.disabled = false;
     }
   });
-})();
+}, ['VitrineTableExport']);

@@ -1,9 +1,10 @@
 <?php
 declare(strict_types=1);
 const APP_MARKER = 'dltk-v3-server-v1';
+const WORKSPACE_ENFORCE_DATE_RESTRICTIONS = true;
 function project_root(): string { return dirname(__DIR__,3); }
 final class ApiError extends RuntimeException {
-    public function __construct(public string $publicCode,public string $publicMessage,public int $httpStatus=400) { parent::__construct($publicCode); }
+    public function __construct(public string $publicCode,public string $publicMessage,public int $httpStatus=400,public array $details=[]) { parent::__construct($publicCode); }
 }
 function runtime_config(): array {
     static $config;
@@ -37,6 +38,35 @@ function configured_origin(string $url): string {
     return $scheme.'://'.$host.($port&&$port!==$default?':'.$port:'');
 }
 function private_dir(): string { return runtime_config()['PRIVATE_DIR']; }
+function vitrine_tab_lock_secret(): string {
+    $path = private_dir().'/vitrine-tab-lock.key';
+    $secret = @file_get_contents($path, false, null, 0, 65);
+    if ($secret === false || strlen($secret) !== 64 || !ctype_xdigit($secret)) {
+        $file = @fopen($path, 'c+b');
+        if ($file === false) return '';
+        try {
+            if (!@flock($file, LOCK_EX)) return '';
+            $secret = stream_get_contents($file, 65);
+            if ($secret === '') {
+                $secret = bin2hex(random_bytes(32));
+                @chmod($path, 0600);
+                if (@fwrite($file, $secret) !== 64 || !@fflush($file)) {
+                    @ftruncate($file, 0);
+                    return '';
+                }
+            }
+        } finally {
+            fclose($file);
+        }
+    }
+    if (!is_string($secret) || strlen($secret) !== 64 || !ctype_xdigit($secret)) return '';
+    return $secret;
+}
+function vitrine_tab_account_key(int $userId): string {
+    $secret=vitrine_tab_lock_secret();
+    return $secret==='' ? '' : hash_hmac('sha256', "dltk-vitrine-tab\0".app_url_path('/')."\0".$userId, $secret);
+}
+
 function app_url_path(string $path='/'): string {
     if(!str_starts_with($path,'/')||str_starts_with($path,'//'))throw new InvalidArgumentException('Expected application-relative absolute path');
     return runtime_config()['APP_BASE_PATH'].$path;
@@ -50,7 +80,11 @@ function app_route_path(string $path): string {
 }
 function json_response(array $body,int $status=200): never {
     http_response_code($status);header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($body,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);exit;
+    $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    $encodingStart = $diagnostics ? hrtime(true) : null;
+    $output = json_encode($body,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+    $diagnostics?->add('encode', $encodingStart);
+    echo $output;exit;
 }
 function app_frame_headers(bool $embeddedCatalog=false): void {
     $ancestors=$embeddedCatalog ? "'self'" : "'none'";

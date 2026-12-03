@@ -55,7 +55,7 @@ function workspace_import_pickup_directory(array $body): array {
     try {
         $previous = workspace_client_catalog_metadata(PICKUP_DIRECTORY_IMPORT_KEY);
         if ($previous && hash_equals($previous['fingerprint'],$fingerprint)) {
-            workspace_db()->commit();
+            workspace_commit();
             return $previous + ['status'=>'unchanged'];
         }
         if ($previous || wquery("SELECT 1 FROM catalogs WHERE kind='terminals-main' LIMIT 1")->fetchColumn()) {
@@ -84,7 +84,7 @@ function workspace_import_pickup_directory(array $body): array {
             'action'=>'import','after'=>$receipt]);
         workspace_event('catalog.changed',['catalogId'=>$id,'action'=>'import',
             'bindings'=>[['tableId'=>$table['id'],'tableSlug'=>$table['slug'],'fieldKey'=>'E']]]);
-        workspace_db()->commit();
+        workspace_commit();
         return $receipt+['status'=>'imported'];
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();

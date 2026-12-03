@@ -4,11 +4,14 @@ declare(strict_types=1);
 function workspace_terminal_tariff_archive_excel(array $data,int|string $selected): array {
     $matrix=workspace_terminal_tariff_matrix($data,$selected ?: '','','');
     $structure=[1=>[1=>'Вид услуги',2=>'Ед.изм.'],3=>[1=>'Тип контейнера']];
-    $columns=$services=$values=$merges=$rateRows=$prototypes=[];
+    $columns=$services=$values=$merges=$rateRows=$prototypes=$previousHeadings=[];
     $column=3;
     foreach ($matrix['matrixTerminals'] as $terminal=>$entry) {
         $start=$column;
         $structure[1][$start]=$entry['name'];
+        if (isset($data['catalog']['owners'][$terminal])) {
+            $previousHeadings[$start]=preg_replace('/\s*\(д\)$/iu','',$entry['name']);
+        }
         foreach ($entry['modes'] as $mode=>$sizes) {
             $modeStart=$column;
             if ($mode!=='Общий') $structure[2][$modeStart]=$mode;
@@ -67,7 +70,7 @@ function workspace_terminal_tariff_archive_excel(array $data,int|string $selecte
         }
     }
     ksort($structure,SORT_NUMERIC);
-    return compact('structure','services','columns','values','merges','rateRows','prototypes');
+    return compact('structure','services','columns','values','merges','rateRows','prototypes','previousHeadings');
 }
 
 function workspace_terminal_tariff_archive_plan(array $sheet,array $archive): array {

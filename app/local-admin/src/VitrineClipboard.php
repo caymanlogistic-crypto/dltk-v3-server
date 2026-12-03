@@ -100,6 +100,11 @@ function vitrine_slot_input(string $value): ?string {
     return "с $from до $to - $day.$month.$year";
 }
 
+function vitrine_legacy_slot_interval(string $value): bool {
+    return preg_match('/^([0-9]{1,2})-([0-9]{1,2}) ([0-9]{1,2})\.([0-9]{1,2})$/D',$value,$parts)===1
+        && (int)$parts[1]<=23 && (int)$parts[2]<=23 && checkdate((int)$parts[4],(int)$parts[3],2000);
+}
+
 function vitrine_slot_date_in_window(string $normalized, ?DateTimeImmutable $now = null): bool {
     return vitrine_date_in_window($normalized,0,30,$now);
 }
