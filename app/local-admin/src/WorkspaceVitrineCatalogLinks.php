@@ -198,6 +198,23 @@ function vitrine_find_unload_point(array $table,array $record,array $values,int 
     return null;
 }
 
+function vitrine_trip_unload_selection(array $table,array $record,array $values,int $catalogId,array $input): array {
+    $selections=[];$points=[];
+    foreach ($input as $item) {
+        $point=vitrine_find_unload_point($table,$record,$values,$catalogId,$item['address']);
+        if (!$point || isset($points[$point['id']])) {
+            throw new ApiError('invalid_unload_points',$point
+                ? 'Этот адрес уже добавлен в рейс.' : 'Выберите адрес выгрузки выбранного клиента.');
+        }
+        $id=(int)$point['id'];
+        $points[$id]=$point;
+        $selections[]=['pointId'=>$id,'redirected'=>$item['redirected']];
+    }
+    $view=workspace_trip_unload_view($selections,$points);
+    if (mb_strlen($view['value'])>20000) throw new ApiError('invalid_unload_points','Суммарная длина адресов превышает 20 000 символов.');
+    return [$selections,$view];
+}
+
 function vitrine_cell_metadata(array $metadata,string $column): array {
     return $column==='U2' ? [] : ($metadata[column_number($column)]??[]);
 }

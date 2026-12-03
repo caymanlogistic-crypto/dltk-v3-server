@@ -85,6 +85,7 @@
       || editor.tripChargeOption!==editor.initialTripChargeOption
       || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
+      || editor.unload?.dirty()
       || editor.fleetDriver?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
       || (editor.requestField && editor.requestField.checked !== editor.initialRequest);
@@ -233,12 +234,14 @@
       else cell.dataset.formula=result.formula;
     }
     window.VitrineDropoff?.update(cell,result);
+    window.VitrineTripUnload?.update(cell,result);
+    const unloadLabel = result.tripUnload?.label ?? (result.fieldColorOnly && cell.dataset.unloadPoints ? cell.textContent : null);
     const slotRequested = cell.dataset.kind === 'slot' && window.VitrineSlot.isRequest(result.value);
     const integerMask = ['weight','distance','money','cargo-value','cargo-places'].includes(cell.dataset.kind)
       ? window.VitrineCompactInput[cell.dataset.kind] : null;
     const integerDigits = integerMask?.read(result.value);
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
-      : integerDigits ? integerMask.format(integerDigits) : result.value;
+      : integerDigits ? integerMask.format(integerDigits) : (unloadLabel ?? result.value);
     const tripValue = cell.querySelector('[data-trip-vehicle-value]');
     if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
@@ -421,7 +424,7 @@
   }
   function applyRemote(cell, result) {
     const changed = Number(result.revision) > Number(cell.dataset.revision || 0);
-    const valueChanged = cell.textContent !== result.value;
+    const valueChanged = (cell.dataset.unloadValue ?? cell.textContent) !== result.value;
     applyResult(cell,result);
     if (!changed || !cell.isConnected) return;
     if (result.action==='clear' && !result.value) {
@@ -481,10 +484,20 @@
     const selectedStatus = !reset && editor.orderControl ? editor.orderControl.resolveValue() : undefined;
     const colorChanged = colorList && selectedStatus!==undefined && selectedStatus!==editor.initialOrder;
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
-      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.paste &&
+      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.unload?.dirty() && !editor.paste &&
       (!editor.requestField || editor.requestField.checked===editor.initialRequest);
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
-    const value = clear ? '' : colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
+    if (editor.unload && !reset && !clear && !colorChanged && !editor.unload.dirty() && !editor.paste) {
+      close();
+      return;
+    }
+    const unloadPoints = !reset && !clear && !colorOnly && !editor.paste && editor.unload ? editor.unload.values() : undefined;
+    if (unloadPoints===null) {
+      report('Выберите адрес для каждой точки выгрузки.','danger');
+      return;
+    }
+    const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
+      : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.dropoff && !colorOnly && !value) {
       report('Выберите точку сдачи из списка.','info');
@@ -514,6 +527,7 @@
     if (editor.orderField) editor.orderField.disabled = true;
     if (editor.requestField) editor.requestField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
+    editor.unload?.disable(true);
     editor.fleetDriver?.fields.forEach(field=>field.disabled=true);
     if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохраняю…';
     editor.panel.setAttribute('aria-busy', 'true');
@@ -523,7 +537,7 @@
       const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
         colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
-        {...fieldColorEdit,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
+        {...fieldColorEdit,unloadPoints,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
       if(result.createdRow){
         editor.saving=false;
         close(false);
@@ -548,6 +562,7 @@
       if (editor.orderField) editor.orderField.disabled = false;
       if (editor.requestField) editor.requestField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
+      editor.unload?.disable(false);
       editor.fleetDriver?.fields.forEach(field=>field.disabled=false);
       if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохранить';
       editor.panel.removeAttribute('aria-busy');
@@ -774,6 +789,7 @@
       document.body.dataset.workspaceTable === 'vyvoz';
     const dropoffEditor = isDropoffCell(cell);
     const unloadEditor = isUnloadingCell(cell);
+    if (unloadEditor) panel.classList.add('vitrine-unload-editor');
     const fleetEditor = !catalog && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
     const documentStatusEditor = !catalog && ['T','U','U2'].includes(cell.dataset.column) &&
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
@@ -816,7 +832,7 @@
       const required = cell.hasAttribute('data-required-choice');
       const options = required ? [] : [{value:'',label:'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
-        if (!option || typeof option !== 'object') return {value:String(option),label:String(option)};
+        if (!option || typeof option !== 'object') return {value:String(option),label:unloadEditor ? window.VitrineTripUnload.addressLabel(String(option)) : String(option)};
         return option;
       });
       const current=cell.textContent;
@@ -824,11 +840,13 @@
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
-    const initialChoice = tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
+    const initialChoice = unloadEditor ? window.VitrineTripUnload.initialAddress(cell,choices)
+      : tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
+        floating:unloadEditor,showLabels:unloadEditor || fleetEditor,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
-        ...(fleetEditor ? {searchKey:fleetSearchKey,showLabels:true} : {})})
+        ...(fleetEditor ? {searchKey:fleetSearchKey} : {})})
       : null;
     const field = control?.field || element(mask || isSingleLine ? 'input' : 'textarea', 'field-input');
     const clientTerms=Boolean(cell.closest('[data-client-requisites]'));
@@ -845,6 +863,7 @@
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
     if (tripModeEditor) initialValue=initialChoice;
+    if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     if (mask) {
@@ -905,12 +924,15 @@
     let requestField = null;
     const initialRequest = isSlot && window.VitrineSlot.isRequest(cell.textContent);
     let dropoff=null;
+    let unload=null;
     let fleetDriver=null;
     const fleetGroup = fleetGroups.find(([,columns]) => columns.includes(cell.dataset.column));
     if (fleetGroup) {
       fleetDriver=fleetGroupFields(panel,cell,field,fleetGroup);
     } else if (dropoffEditor) {
       dropoff=window.VitrineDropoff.attach(panel,control,cell);
+    } else if (unloadEditor) {
+      unload=window.VitrineTripUnload.attach(panel,control,cell,catalogOptions,initialChoice,fitEditor);
     } else if (cell.hasAttribute('data-order-status')) {
       field.setAttribute('aria-label','Клиент');
       const clientGroup = element('div','vitrine-editor-field-group');
@@ -996,7 +1018,8 @@
       if (data.unloadOptions) window.VitrineRows?.replaceUnloadChoices(data.unloadOptions,data.unloadClients);
       if (data.containerTypeRules) window.VitrineContainerRules?.replace(data.containerTypeRules);
       if (field.isConnected) {
-        control.replaceOptions(catalogOptions());
+        if (unload) unload.refresh();
+        else control.replaceOptions(catalogOptions());
         if (dropoff) field.dispatchEvent(new Event('change'));
       }
     });
@@ -1048,20 +1071,20 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
       if (!directions[event.key] || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || active?.saving) return;
       if (field.dataset.customSelect && (field.getAttribute('aria-expanded') === 'true' || event.key === 'ArrowDown' || event.key === 'ArrowUp')) return;
-      if (event.target!==field || dropoff || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
+      if (event.target!==field || dropoff || unload || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
       event.preventDefault(); event.stopImmediatePropagation();
       close(); move(cell,...directions[event.key],false);
     }, true);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField
+      if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || event.target === orderField || event.target === requestField
           || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target))
           && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {

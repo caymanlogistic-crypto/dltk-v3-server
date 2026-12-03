@@ -161,6 +161,10 @@ function workspace_undo_link_targets(string $table,?array $before,?array $after,
     if ($table==='records' && isset($before['values_json'],$after['values_json']) && $before['values_json']!==$after['values_json']) {
         $previousValues = json_decode($before['values_json'],true,512,JSON_THROW_ON_ERROR);
         $currentValues = json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
+        $previousPoints=array_column($previousValues['tripUnloadPoints']??[],'pointId');
+        $currentPoints=array_column($currentValues['tripUnloadPoints']??[],'pointId');
+        foreach (array_diff($currentPoints,$previousPoints) as $id) unset($targets['entries']['unload:'.$before['id'].':'.$id]);
+        foreach (array_diff($previousPoints,$currentPoints) as $id) $targets['entries']['unload:'.$before['id'].':'.$id]=$id;
         $directories = ['B'=>'client-order-statuses']+array_map(
             static fn(array $details): string=>$details['directory'],workspace_trip_field_status_directories());
         foreach ($directories as $column=>$directory) {
