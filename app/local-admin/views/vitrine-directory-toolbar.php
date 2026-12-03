@@ -41,6 +41,7 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
     <?php if (!$isIntegrationDirectory): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
     <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
     <?php if (in_array($directory,['entries','terminal-discounts'],true)): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
+    <?php if ($embeddedCatalog): ?><input type="hidden" name="quickCatalog" value="<?= $escape($_GET['quickCatalog']) ?>"><?php endif; ?>
     <?php if ($directory === 'flight-statuses'): ?><input type="hidden" name="table" value="<?= $escape($managementTable) ?>"><?php endif; ?>
     <?php if ($archive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
     <?php if (!empty($catalogGrid['showAll'])): ?><input type="hidden" name="archive" value="all"><?php endif; ?>

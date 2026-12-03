@@ -49,6 +49,7 @@ function vitrine_rows_endpoint(): never {
     if (!is_string($value) || !preg_match('/^\d+(?:,\d+){0,99}$/D',$value)) throw new ApiError('invalid_rows','Запрашивайте от 1 до 100 строк.');
     $ids = array_map('intval',explode(',',$value));
     $directory = vitrine_directory_requested();
+    if (isset($_GET['quickCatalog'])) vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
     if (($_GET['tripServices']??null)==='1' && $directory===null && count($ids)===1 && $ids[0]>0) {
         header('Cache-Control: no-store');
         json_response(workspace_trip_services_read($ids[0],($_GET['archive']??null)==='1'));

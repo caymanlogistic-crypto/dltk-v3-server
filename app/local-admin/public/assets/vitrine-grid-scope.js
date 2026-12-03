@@ -22,6 +22,10 @@
       params.set('tripServiceSubtotals','1');
     }
     if (['entries','terminal-discounts'].includes(catalog) && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
+    if (path === '/api/vitrine/rows' && catalog === 'entries' && pageFilters.get('quickCatalog') === 'E') {
+      params.set('table','vyvoz');
+      params.set('quickCatalog','E');
+    }
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
     if ((path === '/api/workspace/preferences' || tripLayoutEndpoint) && pageFilters.get('layoutScope') === 'system') {
       params.set('layoutScope','system');

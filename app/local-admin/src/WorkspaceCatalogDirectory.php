@@ -102,6 +102,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     if ($kind==='terminals-main' && ($_GET['tariffs']??null)!=='1' && ($_GET['discounts']??null)!=='1') {
         require_once __DIR__.'/WorkspaceTerminalTariffs.php';
         $terminalPrices=workspace_terminal_tariff_directory_dates($id);
+        $terminalPriceQuery=workspace_terminal_tariff_directory_query($id);
     }
     $showAll=$managers && ($_GET['archive'] ?? '')==='all';
     $managerRoles=$managers ? array_keys(workspace_manager_roles()) : [];
@@ -213,8 +214,9 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         if (isset($terminalPrices['owners'][$entryId])) {
             $priceDate=$terminalPrices['dates'][$entryId]??null;
             if ($priceDate!==null || ($canEdit && !$archive)) {
-                $row['relatedUrl']='/vitrine?catalog=entries&id='.$id.'&tariffs=1&tariffScope='.$entryId;
-                if ($priceDate!==null && $priceDate!==$terminalPrices['today']) $row['relatedUrl'].='&tariffDate='.$priceDate;
+                $query=$terminalPriceQuery+['tariffs'=>1,'tariffScope'=>$entryId];
+                if ($priceDate!==null && $priceDate!==$terminalPrices['today']) $query['tariffDate']=$priceDate;
+                $row['relatedUrl']='/vitrine?'.http_build_query($query);
                 $row['terminalPriceAction']=$priceDate!==null ? 'Посмотреть тарифы' : 'Добавить тарифы';
                 if ($priceDate===null) {
                     $row['terminalPriceExcelUrl']='/api/vitrine/terminal-tariff-excel?'.http_build_query([
