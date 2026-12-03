@@ -188,6 +188,7 @@
       if (!stillActive(context)) return;
       for (const patch of result.changedCells ?? []) window.VitrineRows?.patch(patch);
       window.VitrineRows?.patchInvoiceResults(result.derivedCells);
+      window.VitrineRows?.patchInvoiceComparison(context.row,context.group,result.comparison,result.rowVersion);
       context.dialog.close();
       if (result.changed) {
         notify('Счета сохранены.', 'success');

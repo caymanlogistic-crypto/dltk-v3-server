@@ -3636,6 +3636,15 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-transport-actions { display:flex; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
 @media (max-width:440px) { .vitrine-transport-pair { grid-template-columns:minmax(0,1fr); } }
 .vitrine-invoice-cell:not(:has(> [data-trip-invoice-open])) { padding-inline-end:0; }
+.vitrine [data-invoice-comparison="matched"] { --invoice-comparison-ink:var(--p-success); --invoice-comparison-fill:var(--p-success-fill); }
+.vitrine [data-invoice-comparison="mismatch"] { --invoice-comparison-ink:var(--p-error); --invoice-comparison-fill:var(--p-error-fill); }
+.vitrine .vitrine-cell-icon:is([data-invoice-comparison="matched"],[data-invoice-comparison="mismatch"]) {
+  color:var(--invoice-comparison-ink);
+  background-color:var(--invoice-comparison-fill);
+}
+.vitrine .vitrine-cell-icon:is([data-invoice-comparison="matched"],[data-invoice-comparison="mismatch"]):is(:hover,[aria-expanded="true"]) {
+  background-color:color-mix(in srgb,var(--invoice-comparison-fill) 86%,var(--invoice-comparison-ink));
+}
 .vitrine [data-trip-invoice-value]:empty::before { content:"—"; color:var(--text-muted); }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-invoice-dialog { width:min(640px,calc(100vw - 24px)); overflow:hidden; }
 .vitrine-trip-invoice-dialog form { display:flex; flex-direction:column; max-block-size:calc(100dvh - 26px); }

@@ -902,7 +902,7 @@
       const version=row?.dataset.rowTokenVersion ?? row?.dataset.tripRowVersion;
       if (!row || (version && patch.rowVersion<version)) continue;
       const cell=row.querySelector(`td[data-column="${patch.column}"]`);
-      const value=cell?.querySelector('[data-trip-invoice-value]');
+      const value=cell?.querySelector('[data-trip-invoice-value]') ?? cell;
       if (!value) continue;
       value.textContent=patch.value;
       if (patch.value) cell.removeAttribute('aria-label');
@@ -911,6 +911,16 @@
     if (patches.length && (requestedSearch || appliedSearch || appliedColumnFilters!=='{}')) {
       refreshManifest({keepViewport:true,filtersChanged:true}).catch(report);
     }
+  }
+  function patchInvoiceComparison(rowNumber,group,comparison,rowVersion) {
+    if (!comparison) return;
+    const row=cache.get(Number(rowNumber));
+    const version=row?.dataset.rowTokenVersion ?? row?.dataset.tripRowVersion;
+    if (!row || (version && rowVersion && rowVersion<version)) return;
+    const button=row.querySelector(`[data-trip-invoice-open="${group}"][data-invoice-comparison]`);
+    if (!button) return;
+    button.dataset.invoiceComparison=comparison.state;
+    button.setAttribute('aria-label',`${button.dataset.invoiceName} — ${comparison.label}`);
   }
   function paintTripRowGrey(row,patch) {
     const version=row?.dataset.tripRowVersion;
@@ -1208,8 +1218,10 @@
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
     const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
     calculated.push(...element.querySelectorAll(serviceFields));
+    const invoiceComparison=element.querySelector('[data-invoice-comparison]') &&
+        ['X','Y','B','E','I','AZ','BA','BB','BD','BL','CV','CX','CZ','DB'].includes(column);
     if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column)
-      || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields))))) return;
+      || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields)))) && !invoiceComparison) return;
     storageRequests.set(row,{element,calculated});
     if (storageFrame) return;
     storageFrame=requestAnimationFrame(async()=>{
@@ -1225,6 +1237,10 @@
           if (!response.ok) throw new Error(data.error?.message || 'Не удалось обновить сумму хранения.');
           for (const [id,request] of batch) {
             if (storageRequests.get(id)!==request || cache.get(id)!==request.element) continue;
+            const comparison=data.invoiceComparisons?.[id];
+            for (const [group,state] of Object.entries(comparison?.groups??{})) {
+              patchInvoiceComparison(id,group,state,comparison.rowVersion);
+            }
             for (const cell of request.calculated) {
               const result=data.calculations?.[id]?.[cell.dataset.column];
               if (!result || (result.revision!==undefined && Number(cell.dataset.revision)>result.revision)) continue;
@@ -1274,6 +1290,7 @@
     refreshActiveColumnFilters,
     trackRowWrite,
     patchInvoiceResults,
+    patchInvoiceComparison,
     applyRowToken,
     applyTripRowGrey,
     refreshAfterRowChange,

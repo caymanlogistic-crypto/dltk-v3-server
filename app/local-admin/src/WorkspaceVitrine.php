@@ -8,6 +8,7 @@ require_once __DIR__.'/WorkspaceTripInitialWindow.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
 require_once __DIR__.'/WorkspaceTripChargeRates.php';
 require_once __DIR__.'/WorkspaceTripServices.php';
+require_once __DIR__.'/WorkspaceTripInvoices.php';
 require_once __DIR__.'/WorkspaceTripTransport.php';
 require_once __DIR__.'/WorkspaceVitrineImportDisplay.php';
 
@@ -184,6 +185,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $visibleFields=array_fill_keys(array_column($columns,'letter'),true);
     $invoiceMargins=$isAvtovyvoz && ($projecting || ($_GET['tripView']??null)==='counterparty-settlements')
         ? array_intersect_key(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS,$visibleFields,$filterColumns??$visibleFields) : [];
+    $invoiceComparisons=$isAvtovyvoz && !$projecting && ($_GET['tripView']??null)==='counterparty-settlements'
+        ? WORKSPACE_TRIP_INVOICE_GROUPS : [];
     $invoiceMarginInputs=[];
     foreach ($invoiceMargins as $field=>$margin) {
         $inputs=array_fill_keys($margin['input'],true);
@@ -566,6 +569,17 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
         $rows[]=['catalogFills'=>$catalogFills,'references'=>$refs[(int)$r['id']]??[],'catalogBindings'=>$boundCatalogs,'recordId'=>(int)$r['id'],'rowIndex'=>(int)$r['row_num'],'values'=>$values,'originalValues'=>$baseline,'baseHash'=>hash('sha256',$r['baseline_json']),'choices'=>$choices,'kinds'=>$kinds,'compactInputs'=>$compactInputs,'singleLine'=>$singleLine,'edits'=>$rowEdits,'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,'orderStatus'=>$orderStatus,'tripDate'=>$tripDate,
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills];
+        if ($invoiceComparisons && $r['id']!==0) {
+            foreach ($invoiceComparisons as $group=>$definitions) {
+                $sides=array_map(static fn(array $definition): array=>[
+                    'amountMinor'=>isset($visibleFields[$definition['amount']])
+                        ? workspace_trip_amount_minor($values[$definition['amount']]??null) : null,
+                    'expectedMinor'=>isset($visibleFields[$definition['expected']])
+                        ? workspace_trip_amount_minor($values[$definition['expected']]??null) : null,
+                ],$definitions);
+                $rows[array_key_last($rows)]['tripInvoiceComparisons'][$group]=workspace_trip_invoice_sides_comparison($sides);
+            }
+        }
         if (isset($links['S'])) {
             $rows[array_key_last($rows)]['expenseCarrierSelected']=(bool)vitrine_trip_people_source_id(
                 $links['S'],$refs[(int)$r['id']]['S']??null,$entriesByName['S']??[],$values['S']??'');

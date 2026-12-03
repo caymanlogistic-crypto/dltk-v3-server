@@ -9,7 +9,6 @@ require_once __DIR__.'/VitrineRange.php';
 require_once __DIR__.'/WorkspaceVitrineQuickCatalog.php';
 require_once __DIR__.'/WorkspaceDirectoryExcel.php';
 require_once __DIR__.'/WorkspaceClientCatalogGrid.php';
-require_once __DIR__.'/WorkspaceTripInvoices.php';
 
 function vitrine_statuses_endpoint(): never {
     $key = 'workspace';
@@ -98,10 +97,13 @@ function vitrine_rows_endpoint(): never {
         if ($directory!==null || !workspace_trip_storage_enabled($data['table'])) {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
         }
-        $amounts=$storage=[];
+        $amounts=$storage=$invoiceComparisons=[];
         $datesManaged=workspace_trip_services_enabled($data['table']);
         foreach ($data['rows'] as $row) {
             $rowId=$row['rowIndex'];
+            if (isset($row['tripInvoiceComparisons'])) {
+                $invoiceComparisons[$rowId]=['groups'=>$row['tripInvoiceComparisons'],'rowVersion'=>$row['tripRowVersion']??null];
+            }
             foreach ($row['derivedLabels']??[] as $field=>$label) {
                 $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'','label'=>$label];
                 if ($label===WORKSPACE_TRIP_SERVICE_RESULT_NOTE) {
@@ -120,7 +122,7 @@ function vitrine_rows_endpoint(): never {
             }
             if (isset($amounts[$rowId]['BF'])) $storage[$rowId]=$amounts[$rowId]['BF'];
         }
-        json_response(['storage'=>(object)$storage,'calculations'=>(object)$amounts]);
+        json_response(['storage'=>(object)$storage,'calculations'=>(object)$amounts,'invoiceComparisons'=>(object)$invoiceComparisons]);
     }
     $catalogGrid = $data['catalogGrid'] ?? null;
     $columns=$data['columns']; $rows=$data['rows'];

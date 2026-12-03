@@ -171,6 +171,19 @@ function workspace_layout_overrides(array $grid, array $preferences): array {
     return $settings;
 }
 
+function workspace_upgrade_settlement_default_visibility(array $grid,array $saved): array {
+    $hidden=$saved['settings']['hidden']??null;
+    if (($grid['tripView']??null)!=='counterparty-settlements' || ($saved['columnOrderVersion']??0)>=3 || !is_array($hidden)) {
+        return $saved;
+    }
+    $previousHidden=array_diff($grid['defaultHiddenColumns'],WORKSPACE_TRIP_SETTLEMENT_COLUMNS);
+    $hidden=array_intersect($hidden,array_column($grid['columns'],'letter'));
+    if (!array_diff($previousHidden,$hidden) && !array_diff($hidden,$previousHidden)) {
+        $saved['settings']['hidden']=$grid['defaultHiddenColumns'];
+    }
+    return $saved;
+}
+
 function workspace_read_layout_defaults(array $grid, string $key): array {
     $saved=wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn();
     $orderVersion=$grid['columnOrderVersion']??null;
@@ -179,7 +192,8 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         ? ['hidden'=>array_values(array_intersect($grid['defaultHiddenColumns'],$columns))]
         : [];
     if ($saved!==false) {
-        $defaults=workspace_upgrade_grid_preferences($grid,json_decode($saved,true));
+        $defaults=workspace_upgrade_settlement_default_visibility($grid,json_decode($saved,true));
+        $defaults=workspace_upgrade_grid_preferences($grid,$defaults);
         $defaults=workspace_upgrade_grid_order($grid,$defaults);
         $defaults['settings']=workspace_prune_preference_columns($defaults['settings'],$columns)+$baseline;
         return $defaults;
