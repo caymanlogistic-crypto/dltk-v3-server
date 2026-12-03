@@ -629,9 +629,7 @@
           window.VitrineCompactInput.decimalMoney.bind(commission);
           commission.maxLength=22;
           commission.setAttribute('aria-label','Наценка ТО — '+label);
-          const field=node('label','vitrine-service-commission-field');
-          field.append(node('small','','Наценка ТО'),commission);
-          cell.append(field);
+          cell.append(commission);
         }
         row.append(cell);
       }
