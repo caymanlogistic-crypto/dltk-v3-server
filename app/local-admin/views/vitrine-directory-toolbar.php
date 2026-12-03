@@ -16,18 +16,20 @@ $searchPlaceholder = match ($directory) {
 };
 $searchLabel = $directory === 'clients' ? 'Поиск по клиенту, ИНН или менеджеру' : 'Поиск в справочнике';
 $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['clientFilter']['name']??null) : null;
+$hasImportedDetails = $directory==='entries' && !empty($catalogGrid['hasDetails']);
+$showImportedDetails = $hasImportedDetails && ($currentTable['catalogKind']??null)!=='terminals-main';
+$showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']);
 ?>
-<section class="vitrine-catalog-toolbar" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
-  <?php if ($unloadClientName!==null): ?>
+<section class="vitrine-catalog-toolbar<?= $showTerminalViews ? ' vitrine-terminal-toolbar' : '' ?>" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
+  <?php if ($showTerminalViews): ?>
+  <h1>Справочник: <strong><?= $escape(WORKSPACE_TERMINAL_DIRECTORY_TITLE) ?></strong></h1>
+  <?php require __DIR__.'/vitrine-terminal-views.php'; ?>
+  <?php elseif ($unloadClientName!==null): ?>
   <h1><strong>Точки выгрузки: <?= $escape($unloadClientName) ?></strong></h1>
   <?php else: ?>
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
   <?php endif; ?>
-  <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
-  <?php if (($terminalDiscountDirectory['canEdit']??false) && $terminalDiscountDirectory['options']): ?>
-  <button class="btn btn-primary" type="button" data-discount-add
-          aria-haspopup="dialog" aria-controls="tariff-discount-editor">Добавить скидку</button>
-  <?php endif; ?>
+  <?php if (!$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
   <?php if ($unloadClientName===null): ?><span>Клиент: <strong><?= $escape($catalogGrid['clientFilter']['name']) ?></strong></span><?php endif; ?>
   <?php if (!$embeddedCatalog):
@@ -70,11 +72,11 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
   <?php if (!empty($catalogGrid['standaloneCard'])): ?>
   <button class="btn" type="button" data-standalone-card-open>Транспорт перевозчика</button>
   <?php endif; ?>
-  <?php if ($directory === 'entries' && !empty($catalogGrid['hasDetails'])): ?>
+  <?php if ($showImportedDetails): ?>
   <button class="btn" type="button" data-directory-details>Реквизиты</button>
-  <?php if (!empty($catalogGrid['unkeyedCount'])): ?>
-  <button class="btn" type="button" data-directory-details data-unkeyed>Строки без названия (<?= (int)$catalogGrid['unkeyedCount'] ?>)</button>
   <?php endif; ?>
+  <?php if ($showUnkeyedDetails): ?>
+  <button class="btn" type="button" data-directory-details data-unkeyed>Строки без названия (<?= (int)$catalogGrid['unkeyedCount'] ?>)</button>
   <?php endif; ?>
 </section>
 <?php
@@ -100,7 +102,7 @@ if ($terminalDiscountDirectory['canEdit']??false) {
 </template>
 <?php endif; ?>
 
-<?php if ($directory === 'entries' && !empty($catalogGrid['hasDetails'])): ?>
+<?php if ($showImportedDetails || $showUnkeyedDetails): ?>
 <dialog class="vitrine-catalog-dialog" data-directory-details-dialog aria-labelledby="directory-details-title">
   <header class="modal-head"><h2 class="modal-title" id="directory-details-title">Реквизиты записи</h2></header>
   <div class="modal-body"></div>

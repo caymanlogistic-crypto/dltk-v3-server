@@ -15,6 +15,7 @@
   }
   window.addEventListener('pageswap', event => {
     if (!event.viewTransition || !event.activation) return;
+    if (window.VitrinePageNavigation?.prepareTerminalTransition?.(event.activation)) return;
     const next = new URL(event.activation.entry.url);
     const current = new URL(location.href);
     const login = (window.DltkPaths?.path('/login') ?? '/login');

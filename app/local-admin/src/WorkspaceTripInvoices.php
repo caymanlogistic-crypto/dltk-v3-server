@@ -16,6 +16,20 @@ function workspace_trip_invoice_version(array $record,string $group,array $sides
     return hash('sha256',wjson([workspace_table_row_token($record),$group,$sides]));
 }
 
+function workspace_trip_invoice_comparison(?int $clientActual,?int $clientExpected,?int $providerActual,?int $providerExpected): array {
+    if ($clientActual===null || $clientExpected===null || $providerActual===null || $providerExpected===null) {
+        return ['state'=>'pending','label'=>'Для сверки пока не хватает данных'];
+    }
+    return $clientActual===$clientExpected && $providerActual===$providerExpected
+        ? ['state'=>'matched','label'=>'Обе суммы совпадают с расчётом']
+        : ['state'=>'mismatch','label'=>'Есть расхождение с расчётом'];
+}
+
+function workspace_trip_invoice_sides_comparison(array $sides): array {
+    return workspace_trip_invoice_comparison($sides['client']['amountMinor'],$sides['client']['expectedMinor'],
+        $sides['provider']['amountMinor'],$sides['provider']['expectedMinor']);
+}
+
 function workspace_trip_invoice_state(array $table,int $number,string $group,array $record,bool $archive): array {
     $definitions=WORKSPACE_TRIP_INVOICE_GROUPS[$group];
     $columns=array_column($table['columns'],null,'letter');
@@ -55,7 +69,8 @@ function workspace_trip_invoice_state(array $table,int $number,string $group,arr
             'canEditAmount'=>$canEdit && isset($visibility['amount']) && workspace_can('field',$definition['amount'],'edit',$table['id']),
         ];
     }
-    return ['row'=>$number,'group'=>$group,'version'=>workspace_trip_invoice_version($record,$group,$sides),'sides'=>$sides];
+    return ['row'=>$number,'group'=>$group,'version'=>workspace_trip_invoice_version($record,$group,$sides),'sides'=>$sides,
+        'comparison'=>workspace_trip_invoice_sides_comparison($sides),'rowVersion'=>$record['updated_at']];
 }
 
 function workspace_trip_invoices_read(array $body): array {
@@ -91,6 +106,17 @@ function workspace_trip_invoice_edits(string $group,array $state,array $submitte
     return $writes;
 }
 
+function workspace_trip_invoice_derived_cells(array $state,array $record,int $tableId): array {
+    $cells=[];
+    foreach (WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS as $column=>$definition) {
+        if ($definition['group']!==$state['group'] || !workspace_can('field',$column,'view',$tableId)) continue;
+        $sides=$state['sides'];
+        $cells[]=['row'=>$state['row'],'column'=>$column,'rowVersion'=>$record['updated_at'],
+            'value'=>workspace_trip_invoice_margin_value($sides['client']['amountMinor'],$sides['provider']['amountMinor'])];
+    }
+    return $cells;
+}
+
 function workspace_trip_invoices_save(array $body): array {
     if (in_array($_GET['archive']??null,['1','all'],true)) throw new ApiError('forbidden','Счета архивного рейса доступны только для просмотра.',403);
     $version=$body['version']??null;
@@ -113,7 +139,8 @@ function workspace_trip_invoices_save(array $body): array {
         if ($cached) {
             $saved=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
             if (($saved['tripInvoicePayload']??null)!==$payload) throw new ApiError('revision_conflict','Запрос на сохранение уже использован.',409);
-            return $state+['changed'=>(bool)$saved['changedCells'],'changedCells'=>$saved['changedCells']];
+            return $state+['changed'=>(bool)$saved['changedCells'],'changedCells'=>$saved['changedCells'],
+                'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
         }
         if (!hash_equals($state['version'],$version)) {
             throw new ApiError('revision_conflict','Рейс или суммы изменились. Проверьте обновлённый расчёт и сохраните ещё раз.',409);
@@ -142,6 +169,8 @@ function workspace_trip_invoices_save(array $body): array {
             wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
             $record=wquery('SELECT * FROM records WHERE id=?',[$record['id']])->fetch();
             $state['version']=workspace_trip_invoice_version($record,$group,$state['sides']);
+            $state['comparison']=workspace_trip_invoice_sides_comparison($state['sides']);
+            $state['rowVersion']=$record['updated_at'];
             $rowToken=workspace_table_row_token($record);
             foreach ($patches as &$patch) $patch+=['rowToken'=>$rowToken,'rowVersion'=>$record['updated_at']];
             unset($patch);
@@ -149,6 +178,7 @@ function workspace_trip_invoices_save(array $body): array {
             workspace_event('row.changed',['tableSlug'=>'vyvoz','row'=>$number,'action'=>'saveTripInvoices','requestId'=>$request]);
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$dedup,wjson(['tripInvoicePayload'=>$payload,'changedCells'=>$patches])]);
-        return $state+['changed'=>(bool)$patches,'changedCells'=>$patches];
+        return $state+['changed'=>(bool)$patches,'changedCells'=>$patches,
+            'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
     },true);
 }

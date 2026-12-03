@@ -75,7 +75,10 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
             break;
         }
     }
-    foreach ($grid['columnOrderBefore']??[] as $anchor=>$columns) {
+    $previousVersion=$saved['columnOrderVersion']??0;
+    $beforeGroups=$previousVersion<($grid['columnOrderBeforeVersion']??$version) ? ($grid['columnOrderBefore']??[]) : [];
+    $afterFields=array_merge([], ...array_values($grid['columnOrderAfter']??[]));
+    foreach ($beforeGroups as $anchor=>$columns) {
         if (!in_array($anchor,$letters,true)) continue;
         $before=array_values(array_intersect($columns,$letters));
         if (is_array($order)) {
@@ -83,7 +86,7 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
             $position=array_search($anchor,$order,true);
             if ($position===false && ($grid['tripView']??null)==='counterparty-settlements') {
                 // A saved order may predate the invoice columns as well as the new totals.
-                $order=[...$order,...array_diff($letters,$before,$order)];
+                $order=[...$order,...array_diff($letters,$before,$afterFields,$order)];
                 $position=array_search($anchor,$order,true);
             }
             if ($position===false) $order=[...$order,...$before,$anchor];
@@ -93,7 +96,17 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
             $saved['settings']['hidden']=array_values(array_diff($saved['settings']['hidden'],$before));
         }
     }
-    if (is_array($order) && (isset($grid['columnOrderBlock']) || isset($grid['columnOrderBefore']))) {
+    if (is_array($order)) foreach ($grid['columnOrderAfter']??[] as $anchor=>$columns) {
+        $after=array_values(array_diff(array_intersect($columns,$letters),$order));
+        if (!$after) continue;
+        $position=array_search($anchor,$order,true);
+        if ($position===false && in_array($anchor,$letters,true)) {
+            $order=[...$order,...array_diff($letters,$afterFields,$order)];
+            $position=array_search($anchor,$order,true);
+        }
+        array_splice($order,$position===false ? count($order) : $position+1,0,$after);
+    }
+    if (is_array($order) && (isset($grid['columnOrderBlock']) || isset($grid['columnOrderBefore']) || isset($grid['columnOrderAfter']))) {
         $saved['settings']['order']=$order;
     } else {
         unset($saved['settings']['order']);
@@ -158,6 +171,19 @@ function workspace_layout_overrides(array $grid, array $preferences): array {
     return $settings;
 }
 
+function workspace_upgrade_settlement_default_visibility(array $grid,array $saved): array {
+    $hidden=$saved['settings']['hidden']??null;
+    if (($grid['tripView']??null)!=='counterparty-settlements' || ($saved['columnOrderVersion']??0)>=3 || !is_array($hidden)) {
+        return $saved;
+    }
+    $previousHidden=array_diff($grid['defaultHiddenColumns'],WORKSPACE_TRIP_SETTLEMENT_COLUMNS);
+    $hidden=array_intersect($hidden,array_column($grid['columns'],'letter'));
+    if (!array_diff($previousHidden,$hidden) && !array_diff($hidden,$previousHidden)) {
+        $saved['settings']['hidden']=$grid['defaultHiddenColumns'];
+    }
+    return $saved;
+}
+
 function workspace_read_layout_defaults(array $grid, string $key): array {
     $saved=wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn();
     $orderVersion=$grid['columnOrderVersion']??null;
@@ -166,7 +192,8 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         ? ['hidden'=>array_values(array_intersect($grid['defaultHiddenColumns'],$columns))]
         : [];
     if ($saved!==false) {
-        $defaults=workspace_upgrade_grid_preferences($grid,json_decode($saved,true));
+        $defaults=workspace_upgrade_settlement_default_visibility($grid,json_decode($saved,true));
+        $defaults=workspace_upgrade_grid_preferences($grid,$defaults);
         $defaults=workspace_upgrade_grid_order($grid,$defaults);
         $defaults['settings']=workspace_prune_preference_columns($defaults['settings'],$columns)+$baseline;
         return $defaults;
@@ -316,7 +343,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
     $legacySettlementColumns=($grid['tripView']??null)==='counterparty-settlements'
         ? workspace_trip_settlement_columns_unavailable_to_tab() : [];
     $staleOrder=$orderVersion!==null && ($body['columnOrderVersion']??null)!==$orderVersion
-        && !($orderVersion===1 && $legacySettlementColumns);
+        && !$legacySettlementColumns;
     $visibilityVersion=$grid['columnVisibilityVersion']??null;
     workspace_begin();
     try {

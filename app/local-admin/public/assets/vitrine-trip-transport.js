@@ -10,6 +10,7 @@
   const status=dialog.querySelector('[data-transport-status]');
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
   const fields=dialog.querySelector('[data-transport-fields]');
+  const carrierLock=dialog.querySelector('[data-transport-carrier-delivered]');
   const driverGroup=dialog.querySelector('[data-transport-driver]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const text=(label,value='')=>({value,label});
@@ -21,7 +22,7 @@
   }
   async function readResult(response) {
     const result=await response.json();
-    if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось получить данные рейса.');
+    if (!response.ok || result.error) throw Object.assign(new Error(result.error?.message || 'Не удалось получить данные рейса.'),{code:result.error?.code});
     return result;
   }
   function picker(key,label,options,initial,vehicle=false) {
@@ -36,6 +37,9 @@
     return control;
   }
   function update(state) {
+    const carrierLocked=window.VitrineTripDelivered?.lockedRow(state.origin.closest('tr'));
+    state.carrier.field.disabled=state.saving || Boolean(carrierLocked);
+    carrierLock.hidden=!carrierLocked;
     const carrierKey=state.carrier.resolveValue();
     const tractorKey=state.tractor.resolveValue();
     const trailerKey=state.trailer.resolveValue();
@@ -80,6 +84,7 @@
 
   async function open(origin,firstCharacter=null) {
     if (!origin || active || window.VitrineGrid.editing()) return;
+    if (window.VitrineTripDelivered?.blocked(origin)) return;
     const state={origin,request:new AbortController(),saving:false};
     const signal=state.request.signal;
     const number=Number(origin.dataset.row);
@@ -129,9 +134,9 @@
       state.initial={transport:[initial,state.tractor.resolveValue(),state.trailer.resolveValue()],
         driver:state.driver?.resolveValue() ?? ''};
       update(state);
-      const first=state.carrier;
-      first.field.focus();
-      if (firstCharacter!==null) {
+      const first=[state.carrier,state.tractor,state.trailer,state.driver].find(control=>control && !control.field.disabled);
+      (first?.field ?? cancel).focus();
+      if (firstCharacter!==null && first===state.carrier) {
         first.field.value=firstCharacter;
         first.field.dispatchEvent(new Event('input',{bubbles:true}));
       }
@@ -143,6 +148,9 @@
   }
 
   window.VitrineTripTransport=Object.freeze({open});
+  scope?.on(window,'vitrine-trip-delivered-changed',event=>{
+    if (active?.carrier && active.origin.dataset.row===event.detail.row) update(active);
+  });
 
   copyData.addEventListener('click',()=>{
     active.showDetails=true;
@@ -167,15 +175,19 @@
       state.signature=signature;
       state.requestId=crypto.randomUUID();
     }
+    const returnFocus=document.activeElement;
     state.saving=true;
     state.carrier.field.disabled=cancel.disabled=true;
     update(state);
     form.setAttribute('aria-busy','true');
     let result;
+    let cancelled=false;
     try {
-      const write=fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{method:'POST',credentials:'same-origin',
+      const url=window.VitrineGridScope.url('/api/vitrine/cell');
+      const options={method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-        body:JSON.stringify({...payload,requestId:state.requestId})}).then(readResult);
+        body:JSON.stringify({...payload,requestId:state.requestId})};
+      const write=(window.VitrineTripDelivered?.write(fetch,url,options) ?? fetch(url,options)).then(readResult);
       const rowChange=write.then(value=>Boolean(value.createdRow || value.carrierChanged),()=>false);
       for (const field of ['o','s','p']) window.VitrineRows.trackRowWrite(state.requestId+'.'+field,rowChange);
       result=await write;
@@ -191,12 +203,19 @@
         await window.VitrineRows.refreshManifest({keepViewport:true,filledDrafts:[origin.dataset.row]});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
-      notify(result ? 'Рейс сохранён. Обновите таблицу.' : error.message);
+      cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
+      if (!cancelled) {
+        if (error.code==='trip_delivered_locked') window.PlanexNotifications.show({tone:'info',message:error.message});
+        else notify(result ? 'Рейс сохранён. Обновите таблицу.' : error.message);
+      }
     } finally {
       state.saving=false;
       state.carrier.field.disabled=cancel.disabled=false;
       form.removeAttribute('aria-busy');
-      if (dialog.open) update(state);
+      if (dialog.open) {
+        update(state);
+        if (cancelled && returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus({preventScroll:true});
+      }
     }
   });
   cancel.addEventListener('click',()=>dialog.close());

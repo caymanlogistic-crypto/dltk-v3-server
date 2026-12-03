@@ -923,12 +923,16 @@
             && entry.discount?.key===rate.discount.key && entry.discount.percent===rate.discount.percent
             && entry.discount.baseMinor===rate.discount.baseMinor;
         });
+        const discounted=node('strong','vitrine-trip-tariff-discount',rate.discountedValue);
+        const note=node('small','vitrine-trip-tariff-source');
+        note.append(node('strong','vitrine-trip-tariff-discount',discountLabel(rate.discount)));
         if (used) {
-          value.textContent=rate.discountedValue;
-          value.setAttribute('data-service-discount','');
+          value.replaceChildren(discounted);
+          note.append(' · без скидки '+rate.value);
+        } else {
+          note.append(' · ',discounted);
         }
-        const note=discountLabel(rate.discount)+' · '+(used ? 'без скидки '+rate.value : rate.discountedValue);
-        value.append(node('small','vitrine-trip-tariff-source',note));
+        value.append(note);
       }
       row.append(label,value);
       body.append(row);

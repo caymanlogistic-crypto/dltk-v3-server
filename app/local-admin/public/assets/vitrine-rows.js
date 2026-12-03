@@ -294,7 +294,7 @@
     const selectedIds=[...ids], search=appliedSearch, values=new Map(), missing=[];
     function capture(row){
       const cells=new Map(Array.from(row.querySelectorAll('td[data-column]:not([data-no-export])'),cell=>{
-        const value=cell.dataset.tripPersonName
+        const value=cell.dataset.unloadValue ?? cell.dataset.tripPersonName
           ?? cell.querySelector('[data-trip-vehicle-value],[data-integration-public-value]')?.textContent ?? cell.textContent;
         if (cell.dataset.compactInput==='decimalMoney' && value.trim()!=='') {
           const amount=Number(value.replace(/[ \u00a0\u202f]/g,'').replace(',','.'));
@@ -896,6 +896,40 @@
     row.dataset.rowToken=patch.rowToken;
     if (patch.rowVersion) row.dataset.rowTokenVersion=patch.rowVersion;
   }
+  function updateSettlementAmount(element,value) {
+    if (!element.hasAttribute('data-settlement-amount')) return;
+    const amount=String(value??'').trim();
+    const negative=/^-(?:[0-9]{1,12}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,3})(?:[.,][0-9]{1,2})?$/.test(amount)
+      && /[1-9]/.test(amount);
+    element.toggleAttribute('data-settlement-negative',negative);
+  }
+  function patchInvoiceResults(patches=[]) {
+    for (const patch of patches) {
+      const row=cache.get(Number(patch.row));
+      const version=row?.dataset.rowTokenVersion ?? row?.dataset.tripRowVersion;
+      if (!row || (version && patch.rowVersion<version)) continue;
+      const cell=row.querySelector(`td[data-column="${patch.column}"]`);
+      const value=cell?.querySelector('[data-trip-invoice-value],[data-settlement-amount]') ?? cell;
+      if (!value) continue;
+      value.textContent=patch.value;
+      updateSettlementAmount(value,patch.value);
+      if (patch.value) cell.removeAttribute('aria-label');
+      else if (cell.dataset.emptyLabel) cell.setAttribute('aria-label',cell.dataset.emptyLabel);
+    }
+    if (patches.length && (requestedSearch || appliedSearch || appliedColumnFilters!=='{}')) {
+      refreshManifest({keepViewport:true,filtersChanged:true}).catch(report);
+    }
+  }
+  function patchInvoiceComparison(rowNumber,group,comparison,rowVersion) {
+    if (!comparison) return;
+    const row=cache.get(Number(rowNumber));
+    const version=row?.dataset.rowTokenVersion ?? row?.dataset.tripRowVersion;
+    if (!row || (version && rowVersion && rowVersion<version)) return;
+    const button=row.querySelector(`[data-trip-invoice-open="${group}"][data-invoice-comparison]`);
+    if (!button) return;
+    button.dataset.invoiceComparison=comparison.state;
+    button.setAttribute('aria-label',`${button.dataset.invoiceName} — ${comparison.label}`);
+  }
   function paintTripRowGrey(row,patch) {
     const version=row?.dataset.tripRowVersion;
     if (!version || version>=patch.rowVersion) return;
@@ -960,7 +994,8 @@
       if(matchesReference){
         const key='catalogRevision'+patch.id;
         if(Number(cell.dataset[key]||0)>Number(patch.revision||0))continue;
-        cell.dataset[key]=String(patch.revision||0);cell.textContent=patch.name;
+        cell.dataset[key]=String(patch.revision||0);
+        (cell.querySelector('[data-trip-delivered-value]')||cell).textContent=patch.name;
         const saved=remotePatches.get(cell.dataset.row+':'+cell.dataset.column);
         if(saved&&String(saved.referenceId??cell.dataset.referenceId)===String(patch.id))saved.value=patch.name;
       }
@@ -1192,8 +1227,10 @@
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
     const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
     calculated.push(...element.querySelectorAll(serviceFields));
+    const invoiceComparison=element.querySelector('[data-invoice-comparison]') &&
+        ['X','Y','B','E','I','AZ','BA','BB','BD','BL','CV','CX','CZ','DB'].includes(column);
     if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column)
-      || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields))))) return;
+      || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields)))) && !invoiceComparison) return;
     storageRequests.set(row,{element,calculated});
     if (storageFrame) return;
     storageFrame=requestAnimationFrame(async()=>{
@@ -1209,6 +1246,10 @@
           if (!response.ok) throw new Error(data.error?.message || 'Не удалось обновить сумму хранения.');
           for (const [id,request] of batch) {
             if (storageRequests.get(id)!==request || cache.get(id)!==request.element) continue;
+            const comparison=data.invoiceComparisons?.[id];
+            for (const [group,state] of Object.entries(comparison?.groups??{})) {
+              patchInvoiceComparison(id,group,state,comparison.rowVersion);
+            }
             for (const cell of request.calculated) {
               const result=data.calculations?.[id]?.[cell.dataset.column];
               if (!result || (result.revision!==undefined && Number(cell.dataset.revision)>result.revision)) continue;
@@ -1216,12 +1257,14 @@
                 cell.dataset.revision=String(result.revision);
                 cell.classList.toggle('local-edited',result.edited);
               }
-              const output=cell.querySelector('[data-trip-services-value]')||cell;
+              const output=cell.querySelector('[data-trip-services-value],[data-settlement-amount],[data-trip-delivered-value]')||cell;
               output.textContent=result.value;
+              updateSettlementAmount(output,result.value);
               const clientTotal=cell.querySelector('[data-trip-services-client-total]');
               if (clientTotal) {
                 clientTotal.hidden=result.clientTotal==null;
                 clientTotal.textContent=clientTotal.hidden ? '' : ' / '+result.clientTotal;
+                updateSettlementAmount(clientTotal,result.clientTotal);
               }
               if (typeof result.label==='string') {
                 cell.dataset.emptyLabel=result.label;
@@ -1257,6 +1300,9 @@
     refreshAfterViewRollback,
     refreshActiveColumnFilters,
     trackRowWrite,
+    updateSettlementAmount,
+    patchInvoiceResults,
+    patchInvoiceComparison,
     applyRowToken,
     applyTripRowGrey,
     refreshAfterRowChange,

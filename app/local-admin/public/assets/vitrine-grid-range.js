@@ -58,6 +58,14 @@
     return selectedRows.has(key) ? rowSelection() : [key];
   }
 
+  function deletionRows(header=null) {
+    const key=header?.closest('tr').dataset.rowNumber;
+    if (key && !selectedRows.has(key)) return [key];
+    const visible=rowSelection();
+    const visibleKeys=new Set(visible);
+    return [...visible,...Array.from(selectedRows).filter(row=>!visibleKeys.has(row))];
+  }
+
   function selectHeader(header,extendRows=false) {
     const key=header.closest('tr').dataset.rowNumber;
     const added=[];
@@ -271,7 +279,19 @@
 
   on(document,'keydown',event=>{
     if (window.VitrineClipboardMenu?.opened()) return;
-    const header=event.target.closest(rowHeaders);
+    const control=event.target.closest('button,a,input,select,textarea,[contenteditable="true"],dialog,[role="menu"]');
+    const header=control && event.key!=='Escape' ? null : event.target.closest(rowHeaders);
+    const cell=event.target.closest(cellSelector);
+    const focusLeftViewport=(range || copiedRange || selectedRows.size) && (event.target===document.body || event.target===scroll);
+    if (event.key==='Delete' && selectedRows.size && !control && (header || cell || focusLeftViewport) &&
+      !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+      !grid.editing() && !grid.rangeBusy() && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const actions=window.VitrineDirectoryActions;
+      if (!event.repeat && actions?.canDeleteTripRows) actions.deleteRows(deletionRows()).catch(report);
+      return;
+    }
     if (header && ['Enter',' ','Escape'].includes(event.key) && !grid.editing() && !grid.rangeBusy()) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -281,8 +301,6 @@
       } else selectHeader(header,event.shiftKey);
       return;
     }
-    const cell=event.target.closest(cellSelector);
-    const focusLeftViewport=(range || copiedRange || selectedRows.size) && (event.target===document.body || event.target===scroll);
     if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy()) return;
     if (event.key==='Escape') {
       const clearedCopy=removeCopyHighlight();
@@ -318,7 +336,7 @@
 
   function cellText(cell) {
     if (cell.hasAttribute('data-no-copy')) return '';
-    return cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value],[data-trip-invoice-value],[data-integration-public-value]')?.textContent ?? cell.textContent;
+    return cell.dataset.unloadValue ?? cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value],[data-trip-invoice-value],[data-integration-public-value],[data-trip-delivered-value]')?.textContent ?? cell.textContent;
   }
 
   function copyData(area,mountedRows) {
@@ -566,7 +584,7 @@
     if (event.inputType==='insertFromPaste') window.VitrineRange.pasted();
   });
   window.VitrineRange=Object.freeze({
-    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, headerRows, rowSelection, rowTarget, clearRows,
+    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, headerRows, rowSelection, deletionRows, rowTarget, clearRows,
     copy, copyHeader, parse, cellText, destination,
     pendingRowCopy:()=>rowCopyInFlight,
     clipboardText:()=>clipboard?.text,

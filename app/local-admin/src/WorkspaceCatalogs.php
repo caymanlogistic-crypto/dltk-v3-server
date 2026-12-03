@@ -16,6 +16,11 @@ require_once __DIR__.'/WorkspaceContainerTypeRules.php';
 require_once __DIR__.'/WorkspaceTerminalStorage.php';
 
 const WORKSPACE_TECHNICAL_CATALOG_KINDS = ['edo-operators','container-types','trip-customs-modes'];
+const WORKSPACE_TERMINAL_DIRECTORY_TITLE = 'Терминалы';
+
+function workspace_catalog_display_title(string $kind,string $title): string {
+    return $kind==='terminals-main' ? WORKSPACE_TERMINAL_DIRECTORY_TITLE : $title;
+}
 
 function workspace_catalog_directory_available(string $kind): bool {
     return !in_array($kind,WORKSPACE_TECHNICAL_CATALOG_KINDS,true) || !workspace_has_restricted_directory_role();
@@ -45,6 +50,7 @@ function workspace_catalogs(): array {
         if (workspace_catalog_kind_retired($catalog['kind']) || !workspace_catalog_directory_available($catalog['kind'])
             || !workspace_can('catalog',(string)$catalog['id'],'view')) continue;
         $catalog['id']=(int)$catalog['id'];
+        $catalog['title']=workspace_catalog_display_title($catalog['kind'],$catalog['title']);
         $catalog['tableIds']=array_map('intval',wquery('SELECT DISTINCT table_id FROM catalog_bindings WHERE catalog_id=?',
             [$catalog['id']])->fetchAll(PDO::FETCH_COLUMN));
         $out[]=$catalog;
@@ -129,6 +135,9 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
             throw new ApiError('invalid_action','Откройте справочник для редактирования записи.');
         }
         $active=array_key_exists('active',$b)?(bool)$b['active']:true;
+        if ($old && $catalog['kind']==='status') {
+            workspace_trip_require_delivered_status_entry($old,['name'=>$name,'active'=>$active]);
+        }
         $edoOperator=$catalog['kind']==='edo-operators';
         $norm=$edoOperator ? strtolower(workspace_edo_operator_code($b['operatorCode']??$old['normalized']??''))
             : ($profileCatalog ? $old['normalized'] : mb_strtolower($name));

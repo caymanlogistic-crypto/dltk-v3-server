@@ -16,7 +16,7 @@ $sectionTitle=match ($workspaceSection) {
 <!doctype html><html lang="ru" data-color-preset="<?= $colorPreset==='night' ? 'night' : 'light' ?>"><head><meta name="app-base-path" content="<?= htmlspecialchars(runtime_config()['APP_BASE_PATH'],ENT_QUOTES,'UTF-8') ?>"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= $escape(csrf_token()) ?>"><meta name="workspace-event-cursor" content="<?= (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn() ?>"><title><?= $escape($sectionTitle) ?> — ЛК ДЛТК</title>
   <meta name="vitrine-navigation-account" content="<?= $layoutUserId ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
   <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>" data-session="<?= workspace_activity_session_key() ?>">
-  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=invoice-forms')) ?>">
+  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=unload-client-menu-position')) ?>">
 
 <script src="<?= $asset('vitrine-page-navigation.js?v=1') ?>" <?= $showUndo ? 'data-await-tab' : 'data-await-page' ?>></script>
 <script src="<?= $asset('vitrine-theme.js') ?>"></script>
@@ -35,7 +35,8 @@ $sectionTitle=match ($workspaceSection) {
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
 <?php if ($showUndo): ?>
-<script data-src="<?= $asset('vitrine-undo.js?v=undo-redo') ?>"></script>
+<script data-src="<?= $asset('vitrine-trip-delivered.js?v=delivered-trip-lock&view-mount=2') ?>"></script>
+<script data-src="<?= $asset('vitrine-undo.js?v=undo-redo&delivered-trip-lock=1') ?>"></script>
 </template>
 <?php endif; ?>
 </head>
@@ -53,5 +54,5 @@ $sectionTitle=match ($workspaceSection) {
   <?php if ($canViewEmployees): ?><a href="<?= $escape(app_url_path('/vitrine?catalog=employees')) ?>">Учётные записи</a><?php endif; ?>
 </nav>
 <main class="ws-main"><div class="ws-caption"><h1 id="ws-title"><?= $escape($sectionTitle) ?></h1><?php if ($showUndo) require __DIR__.'/vitrine-undo-button.php'; ?><span id="ws-connection" data-live-status>Серверный стенд · БД</span></div><div id="ws-content" aria-live="polite"<?= $canViewEmployees ? ' data-employee-filter' : '' ?>></div></main>
-<?php if ($showUndo): ?></div><?php endif; ?>
+<?php if ($showUndo): ?><?php require __DIR__.'/vitrine-trip-delivered-dialog.php'; ?></div><?php endif; ?>
 </body></html>

@@ -85,6 +85,7 @@
       || editor.tripChargeOption!==editor.initialTripChargeOption
       || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
+      || editor.unload?.dirty()
       || editor.fleetDriver?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
       || (editor.requestField && editor.requestField.checked !== editor.initialRequest);
@@ -227,23 +228,30 @@
   function applyResult(cell, result) {
     if (Number(cell.dataset.revision || 0) > result.revision) return;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
+    window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
     if ('formula' in result) {
       if (result.formula===null) delete cell.dataset.formula;
       else cell.dataset.formula=result.formula;
     }
     window.VitrineDropoff?.update(cell,result);
+    window.VitrineTripUnload?.update(cell,result);
+    const unloadLabel = result.tripUnload?.label ?? (result.fieldColorOnly && cell.dataset.unloadPoints ? cell.textContent : null);
     const slotRequested = cell.dataset.kind === 'slot' && window.VitrineSlot.isRequest(result.value);
     const integerMask = ['weight','distance','money','cargo-value','cargo-places'].includes(cell.dataset.kind)
       ? window.VitrineCompactInput[cell.dataset.kind] : null;
     const integerDigits = integerMask?.read(result.value);
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
-      : integerDigits ? integerMask.format(integerDigits) : result.value;
+      : integerDigits ? integerMask.format(integerDigits) : (unloadLabel ?? result.value);
     const tripValue = cell.querySelector('[data-trip-vehicle-value]');
     if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
-    } else (tripValue ?? cell.querySelector('[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value]') ?? cell).textContent = displayValue;
+    } else {
+      const output=tripValue ?? cell.querySelector('[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]') ?? cell;
+      output.textContent=displayValue;
+      window.VitrineRows?.updateSettlementAmount?.(output,displayValue);
+    }
     const driverCard=cell.querySelector('[data-trip-driver-button]');
     if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
     if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
@@ -268,9 +276,10 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const output=sibling.querySelector('[data-trip-services-value],[data-trip-invoice-value]')||sibling;
+      const output=sibling.querySelector('[data-trip-services-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]')||sibling;
       const changed=output.textContent!==value;
       output.textContent=value;
+      window.VitrineRows?.updateSettlementAmount?.(output,value);
       if (sibling.dataset.derivedSource) {
         updateDerivedLabel(sibling,value);
         if (changed) flash(sibling);
@@ -357,11 +366,13 @@
     const previous=tripDraftRequests.get(cell);
     const requestId=previous?.signature===signature ? previous.requestId : crypto.randomUUID();
     if(draft)tripDraftRequests.set(cell,{signature,requestId});
-    const save = fetch(window.VitrineGridScope.url('/api/vitrine/cell'), {
+    const url=window.VitrineGridScope.url('/api/vitrine/cell');
+    const options={
       method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body:JSON.stringify({...payload,requestId})
-    }).then(async response => {
+    };
+    const save = (window.VitrineTripDelivered?.write(fetch,url,options) ?? fetch(url,options)).then(async response => {
       const result = await response.json();
       if (!response.ok || result.error) {
         throw Object.assign(new Error(result.error?.message || 'Не удалось сохранить ячейку.'),{code:result.error?.code});
@@ -413,7 +424,7 @@
   }
   function applyRemote(cell, result) {
     const changed = Number(result.revision) > Number(cell.dataset.revision || 0);
-    const valueChanged = cell.textContent !== result.value;
+    const valueChanged = (cell.dataset.unloadValue ?? cell.textContent) !== result.value;
     applyResult(cell,result);
     if (!changed || !cell.isConnected) return;
     if (result.action==='clear' && !result.value) {
@@ -473,10 +484,20 @@
     const selectedStatus = !reset && editor.orderControl ? editor.orderControl.resolveValue() : undefined;
     const colorChanged = colorList && selectedStatus!==undefined && selectedStatus!==editor.initialOrder;
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
-      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.paste &&
+      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.unload?.dirty() && !editor.paste &&
       (!editor.requestField || editor.requestField.checked===editor.initialRequest);
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
-    const value = clear ? '' : colorOnly ? editor.cell.textContent : editor.requestField?.checked ? window.VitrineSlot.requestLabel
+    if (editor.unload && !reset && !clear && !colorChanged && !editor.unload.dirty() && !editor.paste) {
+      close();
+      return;
+    }
+    const unloadPoints = !reset && !clear && !colorOnly && !editor.paste && editor.unload ? editor.unload.values() : undefined;
+    if (unloadPoints===null) {
+      report('Выберите адрес для каждой точки выгрузки.','danger');
+      return;
+    }
+    const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
+      : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.dropoff && !colorOnly && !value) {
       report('Выберите точку сдачи из списка.','info');
@@ -506,6 +527,7 @@
     if (editor.orderField) editor.orderField.disabled = true;
     if (editor.requestField) editor.requestField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
+    editor.unload?.disable(true);
     editor.fleetDriver?.fields.forEach(field=>field.disabled=true);
     if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохраняю…';
     editor.panel.setAttribute('aria-busy', 'true');
@@ -515,7 +537,7 @@
       const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
         colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
-        {...fieldColorEdit,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
+        {...fieldColorEdit,unloadPoints,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
       if(result.createdRow){
         editor.saving=false;
         close(false);
@@ -540,14 +562,15 @@
       if (editor.orderField) editor.orderField.disabled = false;
       if (editor.requestField) editor.requestField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
+      editor.unload?.disable(false);
       editor.fleetDriver?.fields.forEach(field=>field.disabled=false);
       if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохранить';
       editor.panel.removeAttribute('aria-busy');
       editor.error.textContent = error instanceof TypeError ? 'Нет связи с сервером. Текст сохранён в поле — повторите попытку.' : error.message;
       if (error.code?.startsWith('margin_rule_')) editor.error.hidden = false;
-      else report(editor.error.textContent, 'danger');
+      else if (!window.VitrineTripDelivered?.cancelled(error)) report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       position();
-      if (!isTripGrid) editor.field.focus();
+      if (!isTripGrid || window.VitrineTripDelivered?.cancelled(error)) editor.field.focus({preventScroll:true});
     }
   }
   function fleetGroupFields(panel, cell, field, group) {
@@ -708,6 +731,7 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    if (window.VitrineTripDelivered?.blocked(cell)) return;
     if (cell.dataset.tripInvoiceGroup && window.VitrineTripInvoices) {
       window.VitrineTripInvoices.open(cell);
       return;
@@ -765,6 +789,7 @@
       document.body.dataset.workspaceTable === 'vyvoz';
     const dropoffEditor = isDropoffCell(cell);
     const unloadEditor = isUnloadingCell(cell);
+    if (unloadEditor) panel.classList.add('vitrine-unload-editor');
     const fleetEditor = !catalog && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
     const documentStatusEditor = !catalog && ['T','U','U2'].includes(cell.dataset.column) &&
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
@@ -807,7 +832,7 @@
       const required = cell.hasAttribute('data-required-choice');
       const options = required ? [] : [{value:'',label:'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
-        if (!option || typeof option !== 'object') return {value:String(option),label:String(option)};
+        if (!option || typeof option !== 'object') return {value:String(option),label:unloadEditor ? window.VitrineTripUnload.addressLabel(String(option)) : String(option)};
         return option;
       });
       const current=cell.textContent;
@@ -815,11 +840,13 @@
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
-    const initialChoice = tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
+    const initialChoice = unloadEditor ? window.VitrineTripUnload.initialAddress(cell,choices)
+      : tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
+        floating:unloadEditor,showLabels:unloadEditor || fleetEditor,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
-        ...(fleetEditor ? {searchKey:fleetSearchKey,showLabels:true} : {})})
+        ...(fleetEditor ? {searchKey:fleetSearchKey} : {})})
       : null;
     const field = control?.field || element(mask || isSingleLine ? 'input' : 'textarea', 'field-input');
     const clientTerms=Boolean(cell.closest('[data-client-requisites]'));
@@ -836,6 +863,7 @@
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
     if (tripModeEditor) initialValue=initialChoice;
+    if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     if (mask) {
@@ -896,12 +924,15 @@
     let requestField = null;
     const initialRequest = isSlot && window.VitrineSlot.isRequest(cell.textContent);
     let dropoff=null;
+    let unload=null;
     let fleetDriver=null;
     const fleetGroup = fleetGroups.find(([,columns]) => columns.includes(cell.dataset.column));
     if (fleetGroup) {
       fleetDriver=fleetGroupFields(panel,cell,field,fleetGroup);
     } else if (dropoffEditor) {
       dropoff=window.VitrineDropoff.attach(panel,control,cell);
+    } else if (unloadEditor) {
+      unload=window.VitrineTripUnload.attach(panel,control,cell,catalogOptions,initialChoice,fitEditor);
     } else if (cell.hasAttribute('data-order-status')) {
       field.setAttribute('aria-label','Клиент');
       const clientGroup = element('div','vitrine-editor-field-group');
@@ -987,7 +1018,8 @@
       if (data.unloadOptions) window.VitrineRows?.replaceUnloadChoices(data.unloadOptions,data.unloadClients);
       if (data.containerTypeRules) window.VitrineContainerRules?.replace(data.containerTypeRules);
       if (field.isConnected) {
-        control.replaceOptions(catalogOptions());
+        if (unload) unload.refresh();
+        else control.replaceOptions(catalogOptions());
         if (dropoff) field.dispatchEvent(new Event('change'));
       }
     });
@@ -1039,20 +1071,20 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
       if (!directions[event.key] || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || active?.saving) return;
       if (field.dataset.customSelect && (field.getAttribute('aria-expanded') === 'true' || event.key === 'ArrowDown' || event.key === 'ArrowUp')) return;
-      if (event.target!==field || dropoff || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
+      if (event.target!==field || dropoff || unload || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
       event.preventDefault(); event.stopImmediatePropagation();
       close(); move(cell,...directions[event.key],false);
     }, true);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === 'Enter' && (event.target === field || event.target === orderField || event.target === requestField
+      if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || event.target === orderField || event.target === requestField
           || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target))
           && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
@@ -1078,7 +1110,7 @@
     const key = text => text.trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
     document.querySelectorAll('td[data-column="A"]').forEach(cell => {
       let status = cell.classList.contains('local-edited') ? statuses.find(item => String(item.id) === cell.dataset.statusId) : null;
-      if (status) cell.textContent = status.name;
+      if (status) (cell.querySelector('[data-trip-delivered-value]') ?? cell).textContent=status.name;
       else status = statuses.find(item => key(item.name) === key(cell.textContent));
       cell.dataset.statusId = status?.id ?? '';
       cell.dataset.statusColor = status?.color ?? '';
@@ -1116,7 +1148,7 @@
   });
   on(document,'click', event => {
     if (!active || active.panel.contains(event.target) || active.cell.contains(event.target)
-        || event.target.closest('[data-vitrine-quick-catalog]')) return;
+        || event.target.closest('[data-vitrine-quick-catalog],dialog[data-trip-delivered-dialog][open]')) return;
     if (!active.saving && !hasDraft(active)) {
       close();
       return;
@@ -1305,6 +1337,7 @@
     select(next); next.focus({preventScroll:true}); reveal(next); return true;
   }
   function askClear(cell) {
+    if (window.VitrineTripDelivered?.blocked(cell)) return;
     if (cell.dataset.kind === 'password') {
       report('Откройте редактор ячейки для смены пароля.', 'info');
       return;
@@ -1348,6 +1381,7 @@
     pendingCells.add(cell);
     cell.setAttribute('aria-busy','true');
     let succeeded=false;
+    let cancelled=false;
     try {
       if (cell.closest('[data-draft-slot]')) window.VitrineDirectoryDrafts.clear(cell);
       else applyResult(cell,await writeCell(cell,'',false,null,'clear'));
@@ -1356,13 +1390,14 @@
       }
       succeeded=true;
     } catch (error) {
-      report(error.message || 'Не удалось очистить ячейку.','danger');
+      cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
+      if (!cancelled) report(error.message || 'Не удалось очистить ячейку.',error.code==='trip_delivered_locked' ? 'info' : 'danger');
     } finally {
       pendingCells.delete(cell);
       cell.removeAttribute('aria-busy');
       buttons.forEach(button=>button.disabled=false);
       if (succeeded) clearDialog.close();
-      else if (!isTripGrid) buttons.at(-1)?.focus();
+      else if (!isTripGrid || cancelled) buttons.at(-1)?.focus();
     }
   });
 
@@ -1385,6 +1420,17 @@
     }
     const cell = eventCell(event);
     if (!cell) return;
+    if (event.key.length===1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
+        && window.VitrineTripDelivered?.blocked(cell)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.key==='Enter' && event.altKey && cell.closest('[data-trip-delivered]') && cell.hasAttribute('data-trip-delivered-field')) {
+      event.preventDefault();
+      if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,open);
+      else open(cell);
+      return;
+    }
     if (event.key==='Enter' && event.altKey) {
       const access=cell.querySelector('button[data-employee-access-indicator]');
       if (access) {
@@ -1512,6 +1558,7 @@
           await window.VitrineRangePaste.paste(target,range.parse(value,true),rowOptions);
           return;
         }
+        if (window.VitrineTripDelivered?.blocked(target)) return;
         if (!value && !selectedRange) {
           report('В буфере обмена нет текста.','info'); return;
         }
@@ -1539,9 +1586,11 @@
           source=data[0][0].source??null;
         }
       } catch (error) {
-        report(error.message || 'Не удалось вставить диапазон.','danger');return;
+        if (!window.VitrineTripDelivered?.cancelled(error)) report(error.message || 'Не удалось вставить диапазон.',error.code==='trip_delivered_locked' ? 'info' : 'danger');
+        return;
       }
     }
+    if (window.VitrineTripDelivered?.blocked(target)) return;
     if (target.dataset.kind==='client-managers') { report('Откройте список менеджеров из ячейки.','info'); return; }
     if (target.dataset.kind==='client-unload-points') { report('Откройте точки выгрузки из ячейки.','info'); return; }
     if (target.dataset.kind==='unload-contacts') { report('Откройте редактор контактов из ячейки.','info'); return; }
@@ -1593,7 +1642,9 @@
       applyResult(target,result);
       if (result.draftSaved) await window.VitrineDirectoryDrafts.finish(target);
       if (!result.draft) { flash(target); rememberPaste(before,result); }
-    } catch(error) { report(error instanceof TypeError ? 'Нет связи с сервером. Вставка не выполнена.' : error.message,'danger'); }
+    } catch(error) {
+      if (!window.VitrineTripDelivered?.cancelled(error)) report(error instanceof TypeError ? 'Нет связи с сервером. Вставка не выполнена.' : error.message,error.code==='trip_delivered_locked' ? 'info' : 'danger');
+    }
     finally {
       await historyRefresh;
       pendingCells.delete(target); target.removeAttribute('aria-busy'); if(!created && !isTripGrid)target.focus({preventScroll:true});
@@ -1609,6 +1660,7 @@
   },{passive:true});
   on(window,'resize', fitEditor);
   window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
+    openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),

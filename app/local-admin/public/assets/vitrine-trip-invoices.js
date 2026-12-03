@@ -115,31 +115,18 @@
     return active === context && context.dialog.open && !scope?.inactive;
   }
 
-  function rowButton(cell) {
-    return cell.closest('tr')?.querySelector(`[data-trip-invoice-open="${cell.dataset.tripInvoiceGroup}"]`);
-  }
-
-  function relocateButtons() {
-    for (const button of document.querySelectorAll('[data-trip-invoice-open]')) {
-      const row = button.closest('tr');
-      const group = button.dataset.tripInvoiceOpen;
-      const match = `td[data-trip-invoice-group="${group}"]:not([hidden])`;
-      const anchor = row.querySelector(`${match}[data-trip-invoice-number-cell]`) ?? row.querySelector(match);
-      if (anchor && anchor !== button.closest('td')) anchor.querySelector('.vitrine-invoice-cell')?.append(button);
-    }
-  }
-
   async function open(cell) {
     const group = cell.dataset.tripInvoiceGroup;
     const row = Number(cell.dataset.row);
     const dialog = dialogs.find(node => node.dataset.tripInvoicesDialog === group);
-    if (!dialog || !Number.isSafeInteger(row) || row < 1 || active || !rowButton(cell)) return;
+    const button = cell.querySelector('[data-trip-invoice-open]');
+    if (!dialog || !Number.isSafeInteger(row) || row < 1 || active || !button) return;
     if (window.VitrineGrid?.editing()) {
       notify('Сначала сохраните правку в таблице или нажмите «Отмена».', 'warning');
       return;
     }
     const context = {
-      dialog, group, row, cell, button:rowButton(cell), controller:new AbortController(),
+      dialog, group, row, cell, button, controller:new AbortController(),
       parties:[...dialog.querySelectorAll('[data-trip-invoice-party]')].map(party => [party.dataset.tripInvoiceParty, party]),
       status:dialog.querySelector('[data-trip-invoices-status]'),
       save:dialog.querySelector('[data-trip-invoices-save]'), close:dialog.querySelector('[data-trip-invoices-close]'), busy:false
@@ -200,10 +187,12 @@
       const result = await sending;
       if (!stillActive(context)) return;
       for (const patch of result.changedCells ?? []) window.VitrineRows?.patch(patch);
+      window.VitrineRows?.patchInvoiceResults(result.derivedCells);
+      window.VitrineRows?.patchInvoiceComparison(context.row,context.group,result.comparison,result.rowVersion);
       context.dialog.close();
       if (result.changed) {
         notify('Счета сохранены.', 'success');
-        window.VitrineRows?.refreshManifest({keepViewport:true, reloadRows:true}).catch(error => notify(error.message));
+        window.VitrineClipboardHistory?.refreshAfterWrite();
       }
     } catch (error) {
       if (!stillActive(context)) return;
@@ -256,8 +245,5 @@
     event.preventDefault();
     open(button.closest('td'));
   });
-  on(window, 'vitrine-columns-updated', relocateButtons);
-  on(window, 'vitrine-rows-updated', relocateButtons);
-  relocateButtons();
   window.VitrineTripInvoices = {open};
 }, ['VitrineTripInvoices']);

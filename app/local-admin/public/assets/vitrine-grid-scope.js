@@ -14,7 +14,7 @@
         && (tripLayoutEndpoint || ['/api/workspace/preferences','/api/vitrine/rows'].includes(path))) {
       params.set('tripView',tripView);
       if (tripView==='terminal-expenses' && !tripLayoutEndpoint) params.set('tripExpensesAllColumns','1');
-      if (tripView==='counterparty-settlements' && !tripLayoutEndpoint) params.set('tripInvoiceColumns','3');
+      if (tripView==='counterparty-settlements' && !tripLayoutEndpoint) params.set('tripInvoiceColumns','5');
     }
     if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {
       params.set('tripServiceColumns','1');
@@ -46,6 +46,9 @@
     if (ids) params.set('ids', ids.join(','));
     if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-client-requisites]')) {
       params.set('clientRequisites','3');
+    }
+    if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-terminal-requisites]')) {
+      params.set('terminalRequisites','1');
     }
     if (column) params.set('column',column);
     if (fleetDocuments) params.set('fleetDocuments','1');

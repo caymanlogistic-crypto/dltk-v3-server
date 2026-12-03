@@ -31,7 +31,7 @@ function workspace_delete_trip_rows(array $body): array {
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $selection=$body['rows']??null;
     $request=$body['requestId']??null;
-    if ($table['slug']!=='vyvoz' || ($_GET['archive']??null)==='1' || !is_array($selection)
+    if ($table['slug']!=='vyvoz' || in_array($_GET['archive']??null,['1','all'],true) || !is_array($selection)
         || !array_is_list($selection) || !$selection || count($selection)>100
         || !is_string($request) || !preg_match('/^[a-f0-9-]{36}$/D',$request)) {
         throw new ApiError('invalid_row','Выберите до 100 строк в активной таблице.');

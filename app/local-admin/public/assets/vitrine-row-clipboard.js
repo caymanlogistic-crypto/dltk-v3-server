@@ -5,13 +5,13 @@
   const ready=()=>!grid.editing() && !grid.rangeBusy();
 
   function rowActions(header,anchor) {
-    const keys=range.headerRows(header);
     const rowActions=window.VitrineDirectoryActions;
     const choices=[
       {label:'Копировать',enabled:true,run:()=>range.copyHeader(header)},
       {label:'Вставить',enabled:Boolean(anchor),run:()=>paste(anchor)},
     ];
-    if (rowActions && header.parentElement.dataset.rowToken) {
+    if (rowActions?.canDeleteTripRows && header.parentElement.dataset.rowToken) {
+      const keys=range.deletionRows(header);
       choices.push({label:keys.length>1 ? rowActions.deleteLabel(keys.length) : 'Удалить',
         enabled:true,run:()=>rowActions.deleteRows(keys)});
     }

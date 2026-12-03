@@ -56,7 +56,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             throw new ApiError('invalid_range','Выберите вставку в новые строки.');
         }
         $column = $cell['column'];
-        if ($directory===null && in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true)) {
+        if ($directory===null && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {
             $invoiceFieldsLocked ??= workspace_table()['slug']==='vyvoz';
             if ($invoiceFieldsLocked) {
                 if ($wholeRows===null) throw new ApiError('readonly',WORKSPACE_TRIP_INVOICE_EDIT_NOTE,403);
@@ -77,12 +77,22 @@ function vitrine_save_range(?string $directory, array $body): array {
 
     $user = workspace_current_user()['id'];
     $pasteRequest=$body['pasteRequestId']??null;
-    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user,$pasteRequest,$insertAnchor,$insertAfter,$pasteDay,$wholeRows,$draftAnchor) {
+    $deliveryRequest=$directory===null ? workspace_trip_delivered_request($body['action'],$body) : null;
+    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user,$pasteRequest,$insertAnchor,$insertAfter,$pasteDay,$wholeRows,$draftAnchor,$deliveryRequest) {
         $cached = wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached) {
             $result=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
             $result['createdRows']=(object)($result['createdRows']??[]);
             return $result;
+        }
+        if ($directory===null) {
+            $protectedTargets=[];
+            foreach ($targets as $row=>$changes) {
+                if ($row>0 && ($protected=array_intersect_key($changes,WORKSPACE_TRIP_DELIVERED_FIELDS))) {
+                    $protectedTargets[$row]=$protected;
+                }
+            }
+            if ($protectedTargets) workspace_trip_require_delivered_confirmation(workspace_table(),$protectedTargets,$deliveryRequest);
         }
         $activity = WorkspaceActivityOperation::$current;
         if ($activity !== null) $activity->range = $paste ? 'paste' : 'undo';

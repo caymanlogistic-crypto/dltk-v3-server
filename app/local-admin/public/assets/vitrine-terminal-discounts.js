@@ -16,7 +16,6 @@
   const number = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
   const focusKey = 'vitrine-tariff-discount-focus';
   const editSelector = '[data-discount-edit]';
-  const addSelector = '[data-discount-add]';
   let trigger = null;
   let selection = null;
   let adding = false;
@@ -77,7 +76,7 @@
     total.hidden = false;
   }
 
-  function open(button, isAdd=button.matches(addSelector)) {
+  function open(button, isAdd=false) {
     trigger = button;
     adding = isAdd;
     selection = adding ? null : JSON.parse(button.dataset.discountEdit);
@@ -103,7 +102,7 @@
   }
 
   document.addEventListener('click',event => {
-    const button = event.target.closest(editSelector+', '+addSelector);
+    const button = event.target.closest(editSelector);
     if (button?.matches('button') && !dialog.open) open(button);
   });
   function editGridCell(event) {
@@ -133,7 +132,7 @@
     window.WorkspaceLive?.subscribe(({event,data}) => {
       if (event!=='terminal-tariffs.changed' || String(data.catalogId)!==dialog.dataset.catalogId) return;
       if (dialog.open) refreshAfterClose = true;
-      else location.reload();
+      else if (!document.querySelector('[data-directory-delete-dialog][open]')) location.reload();
     });
   }
   try {
@@ -144,7 +143,7 @@
         const {terminal,value,date} = JSON.parse(button.dataset.discountEdit);
         return value===saved.value && String(terminal)===String(saved.terminal) && (!date || date===saved.date);
       });
-      (last?.closest('td[data-edit-cell]') ?? last ?? document.querySelector(addSelector))?.focus();
+      (last?.closest('td[data-edit-cell]') ?? last ?? document.querySelector('.vitrine-catalog-search input[type="search"]'))?.focus();
     }
   } catch {}
 
