@@ -129,6 +129,9 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
             throw new ApiError('invalid_action','Откройте справочник для редактирования записи.');
         }
         $active=array_key_exists('active',$b)?(bool)$b['active']:true;
+        if ($old && $catalog['kind']==='status') {
+            workspace_trip_require_delivered_status_entry($old,['name'=>$name,'active'=>$active]);
+        }
         $edoOperator=$catalog['kind']==='edo-operators';
         $norm=$edoOperator ? strtolower(workspace_edo_operator_code($b['operatorCode']??$old['normalized']??''))
             : ($profileCatalog ? $old['normalized'] : mb_strtolower($name));

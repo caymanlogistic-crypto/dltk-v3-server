@@ -88,5 +88,9 @@ try {
         match($path){'/api/vitrine/rows'=>vitrine_rows_endpoint(),'/api/vitrine/paste-check'=>vitrine_paste_check(),'/api/vitrine/statuses'=>vitrine_statuses_endpoint(),'/api/vitrine/cell'=>vitrine_save_cell(),default=>render_vitrine()};return;
     }
     throw new ApiError('not_found','Страница не найдена.',404);
-}catch(ApiError $e){json_response(['error'=>['code'=>$e->publicCode,'message'=>$e->publicMessage]],$e->httpStatus);}
+}catch(ApiError $e){
+    $public=['code'=>$e->publicCode,'message'=>$e->publicMessage];
+    if ($e->details) $public['details']=$e->details;
+    json_response(['error'=>$public],$e->httpStatus);
+}
 catch(Throwable $e){json_response(['error'=>['code'=>'server_error','message'=>'Не удалось выполнить запрос. Проверьте рабочую БД сервера.']],503);}

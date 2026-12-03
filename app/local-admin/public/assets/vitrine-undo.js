@@ -155,7 +155,9 @@
 
   async function moveHistory(direction) {
     if (saving || pendingCopy || historyAfterWrite || editorBusy()) return;
+    const origin=document.activeElement;
     saving = true;
+    let cancelled=false;
     const copy = clipboardStep(direction);
     const expected = savedStep(direction);
     updateButtons();
@@ -176,13 +178,15 @@
       const table = !document.body.hasAttribute('data-vitrine-catalog')
         ? document.body.dataset.workspaceTable : undefined;
       const values = window.VitrineRows?.captureRestoration?.();
-      const response = await fetch(url,{
+      const options={
         method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
         body:JSON.stringify({action:target,direction,table})
-      });
+      };
+      const request=window.fetch.bind(window);
+      const response=await (window.VitrineTripDelivered?.write(request,url,options) ?? request(url,options));
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error?.message || messages[direction].error);
+      if (!response.ok) throw Object.assign(new Error(result.error?.message || messages[direction].error),{code:result.error?.code});
       setActions(result);
       const restoration = values ? {values,targets:table ? result.restoredCells : undefined,
         slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined} : null;
@@ -194,10 +198,12 @@
         await updateView(result.reload,direction,restoration);
       }
     } catch (error) {
-      notice(error.message,'warning');
+      cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
+      if (!cancelled) notice(error.message,error.code==='trip_delivered_locked' ? 'info' : 'warning');
     } finally {
       saving = false;
       updateButtons();
+      if (cancelled && origin?.isConnected && !origin.disabled) origin.focus({preventScroll:true});
       await readStatus();
     }
   }

@@ -39,6 +39,8 @@
   }
 
   function check(cell) {
+    const delivered=window.VitrineTripDelivered;
+    if (delivered?.blocked(cell,false)) throw Object.assign(new Error(delivered.message),{code:'trip_delivered_locked'});
     if (!writable(cell)) {
       const address=cell ? cell.dataset.column+(cell.closest('tr').querySelector('th')?.firstChild?.textContent??'') : '';
       throw new Error([address,'Ячейка недоступна для вставки.'].filter(Boolean).join(' · '));
@@ -63,13 +65,14 @@
     retry={signature,id:requestId};
     const scope=window.VitrineGridScope;
     const endpoint=scope.url('/api/vitrine/cell');
-    const write=fetch(endpoint,{
+    const options={
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body
-    }).then(async response=>{
+    };
+    const write=(window.VitrineTripDelivered?.write(fetch,endpoint,options) ?? fetch(endpoint,options)).then(async response=>{
       const data=await response.json();
-      if (!response.ok || data.error) throw new Error(data.error?.message || 'Не удалось сохранить диапазон.');
+      if (!response.ok || data.error) throw Object.assign(new Error(data.error?.message || 'Не удалось сохранить диапазон.'),{code:data.error?.code});
       if (!Array.isArray(data.cells) || data.cells.length!==changes.length) throw new Error('Не удалось подтвердить сохранение диапазона. Обновите таблицу.');
       return data;
     });

@@ -3647,6 +3647,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine [data-trip-invoice-value]:empty::before { content:"—"; color:var(--text-muted); }
 .vitrine .vitrine-table [data-settlement-negative] { color:var(--p-error); font-weight:700; }
+.vitrine .vitrine-table td[data-trip-delivered-field] { padding-inline-end:24px; }
+.vitrine .vitrine-table td[data-trip-delivered-field]:not([data-frozen-column]) { position:relative; }
+.vitrine .vitrine-cell-icon[data-trip-delivered-lock] { inline-size:23px; cursor:pointer; }
+.vitrine .vitrine-cell-icon[data-trip-delivered-lock] svg { inline-size:14px; block-size:14px; }
 .vitrine .vitrine-table tr:not([data-trip-draft]) > td[data-derived-source] > [data-settlement-amount]:empty::before {
   content:"—";
   color:var(--text-muted);

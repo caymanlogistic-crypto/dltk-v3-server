@@ -147,7 +147,8 @@ function workspace_trip_transport_save(array $body): array {
         if (!is_int($revision) || $revision<0) throw new ApiError('invalid_edit','Обновите данные рейса.');
     }
     $user=workspace_current_user()['id'];
-    $result=workspace_transaction(static function() use ($body,$table,$links,$number,$request,$base,$draftAnchor,$user,$revisions,$transportChanged,$driverChanged) {
+    $deliveryRequest=workspace_trip_delivered_request('transport',$body);
+    $result=workspace_transaction(static function() use ($body,$table,$links,$number,$request,$base,$draftAnchor,$user,$revisions,$transportChanged,$driverChanged,$deliveryRequest) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached!==false) return json_decode($cached,true);
         $row=workspace_trip_transport_row($number);
@@ -173,7 +174,8 @@ function workspace_trip_transport_save(array $body): array {
             $original=$row['originalValues'][$field]??'';
             $saved=vitrine_store($write+['row'=>$target,'column'=>$field,'revision'=>$revisions[$field],'value'=>$value,
                 'original'=>$original,'currentValue'=>$row['values'][$field]??'','requestId'=>$request.'.'.strtolower($field),
-                'editAction'=>$value==='' ? 'clear' : 'edit','transportSelection'=>$field==='O'],fromTripTransport:true);
+                'editAction'=>$value==='' ? 'clear' : 'edit','transportSelection'=>$field==='O'],fromTripTransport:true,
+                deliveryRequest:$deliveryRequest);
             $result['patches'][]=array_diff_key($saved,array_flip(['dependentCell','dependentCells']))+
                 ['column'=>$field,'row'=>$saved['createdRow']??$target,'tableSlug'=>$table['slug'],'original'=>$original,'baseHash'=>$base];
             if (isset($saved['dependentCell'])) $result['patches'][]=$saved['dependentCell'];

@@ -217,6 +217,7 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
     $current = workspace_undo_snapshot($table,$shape);
     $expected = $change['expected_row']===null ? $after : workspace_undo_image($change['expected_row']);
     if ($current !== $expected) workspace_undo_conflict();
+    if ($table==='catalog_entries' && $current!==null) workspace_trip_require_delivered_status_entry($current,$before);
     $key = wjson([$table,$args]);
     $restored[$table][$key] = $before;
     if ($previous!==null && in_array($table,['records','cell_versions'],true)
@@ -485,10 +486,60 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
     return $targets;
 }
 
-function workspace_undo_apply(string $expected,bool $redo,?string $scope=null): array {
+/** Fields genuinely affected by reversing the action. Active/archive transitions are row actions. */
+function workspace_undo_delivered_targets(iterable $changes): array {
+    $records=$images=[];
+    $recordState=static function(?array $entry): ?array {
+        if ($entry===null) return null;
+        $values=json_decode($entry['values_json'],true,512,JSON_THROW_ON_ERROR);
+        return ['archived'=>(bool)$entry['archived'],'values'=>array_intersect_key($values,WORKSPACE_TRIP_DELIVERED_FIELDS),
+            'formulas'=>array_intersect_key($values['tripFormulas']??[],WORKSPACE_TRIP_DELIVERED_FIELDS),
+            'orderStatus'=>$values['clientOrderStatus']??null];
+    };
+    foreach ($changes as $change) {
+        $table=$change['table_name'];
+        $before=workspace_undo_image($change['before_row']);
+        $after=workspace_undo_image($change['after_row']);
+        $shape=$after??$before;
+        if ($table==='records') {
+            $rowId=(int)$shape['id'];
+            if (!isset($records[$rowId])) $records[$rowId]=['after'=>$recordState($after)];
+            $records[$rowId]['before']=$recordState($before);
+            continue;
+        }
+        $column=$shape['field_key']??null;
+        if (!isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$column])) continue;
+        $rowId=(int)$shape['record_id'];
+        $keys=$table==='cell_versions' ? ['value'=>true,'active'=>true,'status_id'=>true] : ['entry_id'=>true];
+        if (!isset($images[$rowId][$column][$table])) {
+            $images[$rowId][$column][$table]=['after'=>array_intersect_key($after??[],$keys)];
+        }
+        $images[$rowId][$column][$table]['before']=array_intersect_key($before??[],$keys);
+    }
+    $targets=[];
+    foreach ($images as $rowId=>$columns) foreach ($columns as $column=>$tables) {
+        foreach ($tables as $states) {
+            if ($states['before']!=$states['after']) $targets[$rowId][$column]=true;
+        }
+    }
+    foreach ($records as $rowId=>['before'=>$before,'after'=>$after]) {
+        if ($before===null || $after===null || $before['archived']!==$after['archived']) {
+            unset($targets[$rowId]);
+            continue;
+        }
+        foreach (array_keys(WORKSPACE_TRIP_DELIVERED_FIELDS) as $column) {
+            if (($before['values'][$column]??null)!==($after['values'][$column]??null) ||
+                ($before['formulas'][$column]??null)!==($after['formulas'][$column]??null)) $targets[$rowId][$column]=true;
+        }
+        if ($before['orderStatus']!==$after['orderStatus']) $targets[$rowId]['B']=true;
+    }
+    return $targets;
+}
+
+function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?array $deliveryRequest=null): array {
     $_SERVER['DLTK_UNDO_REQUEST'] = true;
     try {
-        return workspace_transaction(static function () use ($expected,$redo,$scope): array {
+        return workspace_transaction(static function () use ($expected,$redo,$scope,$deliveryRequest): array {
             $actor = workspace_current_user();
             $current = workspace_user($actor['id']);
             if (!$current || !$current['active'] || $current['access_paused']
@@ -508,6 +559,15 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null): 
             $later = workspace_undo_has_later_writes($batch);
             if ((int)$batch['check_dependencies'] && $later) {
                 workspace_undo_conflict();
+            }
+            $deliveryChanges=wquery("SELECT table_name,before_row,after_row FROM workspace_undo_changes
+                WHERE batch_id=? AND table_name IN ('records','cell_versions','record_references') ORDER BY id DESC",[$batch['id']]);
+            $deliveryTargets=workspace_undo_delivered_targets($deliveryChanges);
+            if ($deliveryTargets) {
+                $tripTableId=wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn();
+                // The batch's unchanged authority already covers the original operation, including derived cells.
+                if ($tripTableId!==false) workspace_trip_require_delivered_confirmation(
+                    ['id'=>(int)$tripTableId,'slug'=>'vyvoz'],$deliveryTargets,$deliveryRequest,byId:true,fieldRights:false);
             }
             $markupBefore = $scope==='vyvoz' ? workspace_undo_markup_totals(workspace_undo_markup_rows($batch['id'])) : [];
             $capture = workspace_undo_capture($actor['id'],$batch['authority']);
@@ -559,5 +619,6 @@ function workspace_undo_endpoint(string $method): never {
     }
     $scope = $body['table']??null;
     json_response(workspace_undo_apply($action,$direction==='redo',
-        is_string($scope) && preg_match('/^[a-z0-9-]{1,80}$/D',$scope) ? $scope : null));
+        is_string($scope) && preg_match('/^[a-z0-9-]{1,80}$/D',$scope) ? $scope : null,
+        workspace_trip_delivered_request('undo',$body)));
 }

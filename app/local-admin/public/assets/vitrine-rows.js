@@ -994,7 +994,8 @@
       if(matchesReference){
         const key='catalogRevision'+patch.id;
         if(Number(cell.dataset[key]||0)>Number(patch.revision||0))continue;
-        cell.dataset[key]=String(patch.revision||0);cell.textContent=patch.name;
+        cell.dataset[key]=String(patch.revision||0);
+        (cell.querySelector('[data-trip-delivered-value]')||cell).textContent=patch.name;
         const saved=remotePatches.get(cell.dataset.row+':'+cell.dataset.column);
         if(saved&&String(saved.referenceId??cell.dataset.referenceId)===String(patch.id))saved.value=patch.name;
       }
@@ -1256,7 +1257,7 @@
                 cell.dataset.revision=String(result.revision);
                 cell.classList.toggle('local-edited',result.edited);
               }
-              const output=cell.querySelector('[data-trip-services-value],[data-settlement-amount]')||cell;
+              const output=cell.querySelector('[data-trip-services-value],[data-settlement-amount],[data-trip-delivered-value]')||cell;
               output.textContent=result.value;
               updateSettlementAmount(output,result.value);
               const clientTotal=cell.querySelector('[data-trip-services-client-total]');

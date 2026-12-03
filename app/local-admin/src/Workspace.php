@@ -10,6 +10,7 @@ require_once __DIR__.'/WorkspaceEmployeeGrid.php';
 require_once __DIR__.'/WorkspaceDirectoryGrid.php';
 require_once __DIR__.'/WorkspaceDirectoryActions.php';
 require_once __DIR__.'/Format.php';
+require_once __DIR__.'/WorkspaceTripDelivered.php';
 require_once __DIR__.'/WorkspaceTableRowActions.php';
 require_once __DIR__.'/WorkspaceRoleDirectory.php';
 require_once __DIR__.'/WorkspaceCatalogDirectory.php';
