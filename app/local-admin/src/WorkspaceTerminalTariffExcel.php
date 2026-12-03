@@ -137,7 +137,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
         $signatures=[];
         $latest=[];
         foreach ($versions as $version) {
-            $key=$catalog['ids'][$version['terminalId']]??$version['terminalId'];
+            $key=workspace_terminal_tariff_revision_terminal($version['terminalId'],$catalog);
             if (!isset($plan[$key])) continue;
             if ($source && ($version['sequence']<($offer['auditVersion']??0) || $version['from']<$offer['effectiveFrom'])) continue;
             $signatures[]=$version['sequence'];

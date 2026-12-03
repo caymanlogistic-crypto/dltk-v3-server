@@ -203,14 +203,10 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             }
         }
         if ($kind==='dropoff-points') $row['singleLine']=['A'=>true];
-        if (isset($terminalPrices)) {
-            $canonical=$terminalPrices['ids'][$entryId]??$entryId;
-            $priceDate=$terminalPrices['dates'][$canonical]??null;
-            if ($priceDate!==null && $canonical!==$entryId && isset($terminalPrices['labels'][$canonical])) {
-                $row['terminalPriceLabel']='Тарифы «'.$terminalPrices['labels'][$canonical].'»';
-            } elseif ($priceDate!==null || ($canEdit && !$archive)) {
-                $scope=$priceDate===null ? $entryId : $canonical;
-                $row['relatedUrl']='/vitrine?catalog=entries&id='.$id.'&tariffs=1&tariffScope='.$scope;
+        if (isset($terminalPrices['owners'][$entryId])) {
+            $priceDate=$terminalPrices['dates'][$entryId]??null;
+            if ($priceDate!==null || ($canEdit && !$archive)) {
+                $row['relatedUrl']='/vitrine?catalog=entries&id='.$id.'&tariffs=1&tariffScope='.$entryId;
                 if ($priceDate!==null && $priceDate!==$terminalPrices['today']) $row['relatedUrl'].='&tariffDate='.$priceDate;
                 $row['terminalPriceAction']=$priceDate!==null ? 'Посмотреть тарифы' : 'Добавить тарифы';
                 if ($priceDate===null) {
