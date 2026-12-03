@@ -243,7 +243,7 @@
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
-    } else (tripValue ?? cell.querySelector('[data-password-cell-value], [data-employee-name-value]') ?? cell).textContent = displayValue;
+    } else (tripValue ?? cell.querySelector('[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value]') ?? cell).textContent = displayValue;
     const driverCard=cell.querySelector('[data-trip-driver-button]');
     if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
     if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
@@ -268,7 +268,7 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const output=sibling.querySelector('[data-trip-services-value]')||sibling;
+      const output=sibling.querySelector('[data-trip-services-value],[data-trip-invoice-value]')||sibling;
       const changed=output.textContent!==value;
       output.textContent=value;
       if (sibling.dataset.derivedSource) {
@@ -708,6 +708,10 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    if (cell.dataset.tripInvoiceGroup && window.VitrineTripInvoices) {
+      window.VitrineTripInvoices.open(cell);
+      return;
+    }
     if (cell.hasAttribute('data-trip-transport-editor') && window.VitrineTripTransport) {
       window.VitrineTripTransport.open(cell,firstCharacter);
       return;
@@ -1389,7 +1393,7 @@
         return;
       }
     }
-    if (event.key === 'Enter' && event.altKey && cell.querySelector('[data-password-cell-action]')) {
+    if (event.key === 'Enter' && event.altKey && (cell.dataset.tripInvoiceGroup || cell.querySelector('[data-password-cell-action]'))) {
       event.preventDefault();
       open(cell);
       return;

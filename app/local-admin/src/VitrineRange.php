@@ -41,7 +41,8 @@ function vitrine_save_range(?string $directory, array $body): array {
             $targets[$key]=[];
         }
     }
-    foreach ($cells as $cell) {
+    $invoiceFieldsLocked=null;
+    foreach ($cells as $index=>$cell) {
         if (!is_array($cell) || !is_int($cell['row']??null) || $cell['row']===0 ||
             ($cell['row']<0 && (!$paste || $directory!==null || !workspace_trip_draft_key($cell['row']))) ||
             !is_string($cell['column']??null) || !preg_match('/^(?:[A-Z]{1,3}|U2)$/D',$cell['column']) ||
@@ -55,6 +56,14 @@ function vitrine_save_range(?string $directory, array $body): array {
             throw new ApiError('invalid_range','Выберите вставку в новые строки.');
         }
         $column = $cell['column'];
+        if ($directory===null && in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true)) {
+            $invoiceFieldsLocked ??= workspace_table()['slug']==='vyvoz';
+            if ($invoiceFieldsLocked) {
+                if ($wholeRows===null) throw new ApiError('readonly',WORKSPACE_TRIP_INVOICE_EDIT_NOTE,403);
+                unset($cells[$index]);
+                continue;
+            }
+        }
         if ($insertAfter!==null && ($column!=='H' || ($row>0 && $row!==$insertAfter)
             || $row===1 || vitrine_container_input($cell['value'])===null)) {
             throw new ApiError('invalid_range','Вставьте номера КТК в текущую ячейку и новые строки.');

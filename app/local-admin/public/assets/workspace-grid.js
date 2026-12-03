@@ -49,6 +49,12 @@
     if(envelope.event==='terminal-tariffs.changed'&&slug==='vyvoz')window.VitrineRows?.refreshTripStorageTariffs(Number(patch.catalogId));
     if(envelope.event==='trip.services.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshTripStorage(patch.row,'BL');
     if (envelope.event==='row.changed' && patch.tableSlug===slug) {
+      if (patch.action==='saveTripInvoices') {
+        if (document.querySelector('.vitrine-table thead th[data-no-row-copy]')) {
+          window.VitrineRows?.refreshAfterRowChange(patch,{keepViewport:true,reloadRows:true}).catch(e=>error(e.message));
+        }
+        return;
+      }
       const options=patch.action==='delete' ? {keepViewport:true,deletedRows:patch.deletedRows??[patch.row]}
         : patch.action==='setRowGrey' ? {keepViewport:true,reloadRows:!patch.insertedRows?.length} : undefined;
       if (slug==='vyvoz' && Number.isSafeInteger(patch.actorId) && patch.actorId!==Number(document.body.dataset.workspaceUser)

@@ -152,6 +152,13 @@ const WORKSPACE_TRIP_INVOICE_AMOUNTS=[
 const WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS=['CY','CZ','DA','DB'];
 const WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS=['CU','CV','CW','CX'];
 const WORKSPACE_TRIP_INVOICE_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS];
+const WORKSPACE_TRIP_INVOICE_GROUPS=[
+    'transport'=>['client'=>['number'=>'CU','amount'=>'CV','expected'=>'X'],
+        'provider'=>['number'=>'CW','amount'=>'CX','expected'=>'Y']],
+    'terminal'=>['client'=>['number'=>'CY','amount'=>'CZ','expected'=>'DC'],
+        'provider'=>['number'=>'DA','amount'=>'DB','expected'=>'DD']],
+];
+const WORKSPACE_TRIP_INVOICE_EDIT_NOTE='Откройте ввод счетов по иконке в строке.';
 const WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS=['DC'=>'Доход ТО','DD'=>'Расход ТО','DE'=>'Маржа ТО'];
 const WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS=['DC','DD','DE'];
 const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS,
@@ -249,10 +256,16 @@ function workspace_table(?string $slug=null): array {
         }
         unset($column);
         $invoiceLabels=WORKSPACE_TRIP_INVOICE_NUMBERS+WORKSPACE_TRIP_INVOICE_AMOUNTS;
-        foreach (WORKSPACE_TRIP_INVOICE_COLUMNS as $letter) {
-            $column=['letter'=>$letter,'label'=>$invoiceLabels[$letter]];
-            if (isset(WORKSPACE_TRIP_INVOICE_AMOUNTS[$letter])) $column['compactInput']='decimalMoney';
-            $t['columns'][]=$column;
+        foreach (WORKSPACE_TRIP_INVOICE_GROUPS as $group=>$sides) {
+            foreach ($sides as $side=>$fields) {
+                foreach (['number','amount'] as $kind) {
+                    $letter=$fields[$kind];
+                    $column=['letter'=>$letter,'label'=>$invoiceLabels[$letter],
+                        'readOnly'=>WORKSPACE_TRIP_INVOICE_EDIT_NOTE,'tripInvoiceGroup'=>$group,'tripInvoiceSide'=>$side];
+                    if ($kind==='amount') $column['compactInput']='decimalMoney';
+                    $t['columns'][]=$column;
+                }
+            }
         }
         foreach (WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS as $letter=>$label) {
             $t['columns'][]=['letter'=>$letter,'label'=>$label,'tripServiceParent'=>'BL','compactInput'=>'decimalMoney'];
@@ -512,6 +525,8 @@ function workspace_api(string $path): never {
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
             if ($r['table_slug']==='vyvoz') {
                 if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) continue;
+                if (in_array($r['field_key'],[...WORKSPACE_TRIP_INVOICE_COLUMNS,'X','Y'],true) &&
+                    !workspace_can('field',$r['field_key'],'view',(int)$r['table_id'])) continue;
                 $serviceFields=match ($r['category']) {
                     'terminal-services'=>['BL',...WORKSPACE_TRIP_SERVICE_FIELDS],
                     'terminal-service-commission'=>['BL','BK'],
