@@ -9,13 +9,14 @@ foreach ($initialTripWindow['entries'] as $entry) {
         $initialTripRows[] = $entry;
     } elseif (isset($entry['draft'])) {
         $initialTripRows[] = array_replace($tripDraft,[
-            'rowIndex'=>$entry['draft'],'rowLabel'=>'','draftSlot'=>true,'tripDraft'=>true,
+            'rowIndex'=>$entry['draft'],'rowLabel'=>'П'.(int)substr((string)$entry['draft'],9),'draftSlot'=>true,'tripDraft'=>true,
+            'rowActions'=>true,'rowToken'=>$tripDraft['baseHash'],'tripDate'=>$entry['day'],
             'tripDraftDate'=>$entry['day'],'tripDraftAnchor'=>$entry['anchor'],'ariaRow'=>$entry['ariaRow'],
         ]);
     } elseif (isset($recordsByRow[$entry['row']])) {
         $day = $entry['day'] ?? null;
         $initialTripRows[] = array_replace($recordsByRow[$entry['row']],[
-            'tripDate'=>workspace_trip_move_date_valid($day) ? $day : null,'ariaRow'=>$entry['ariaRow'],
+            'tripDate'=>$day ?? 'flat','ariaRow'=>$entry['ariaRow'],
         ]);
     }
 }

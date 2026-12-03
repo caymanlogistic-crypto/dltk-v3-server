@@ -49,11 +49,35 @@ function checkClipboardIntent() {
   assert.equal(pasteValue(target,'QACU1411000\nQACU1411015',html),'queued');
 }
 
+function checkRowClipboardIdentity() {
+  const range=read('vitrine-grid-range.js');
+  const mimeId='a-copy-id';
+  const values=[[{value:'сдан',source:{row:7700}},{value:'QACU1411000'}]];
+  const clipboard={text:'сдан\tQACU1411000',rowCopyId:mimeId,rowColumns:['A','H'],values};
+  const helpers=range.slice(range.indexOf('  function matchesClipboard('),range.indexOf('  function isWholeRowText('));
+  const {copiedRowColumns,parse}=vm.runInNewContext(helpers+'\n({copiedRowColumns,parse})',{
+    clipboard,
+    rowClipboardClass:id=>'dltk-clipboard-rows-'+id,
+    DOMParser:class {
+      parseFromString(html) {
+        return {querySelector:selector=>html.includes(selector.slice(6))};
+      }
+    },
+  });
+  assert.equal(copiedRowColumns(clipboard.text),null);
+  assert.equal(copiedRowColumns(clipboard.text,{rowCopy:'another-copy-id'}),null);
+  assert.equal(copiedRowColumns('different',{rowCopy:mimeId}),null);
+  assert.equal(copiedRowColumns(clipboard.text,{rowCopy:mimeId}),clipboard.rowColumns);
+  assert.equal(copiedRowColumns(clipboard.text,{html:'<table class="dltk-clipboard-rows-a-copy-id"></table>'}),clipboard.rowColumns);
+  assert.equal(parse(clipboard.text)[0][0].source,undefined);
+  assert.equal(parse(clipboard.text,true)[0][0].source.row,7700);
+}
+
 async function checkSeries() {
-  const targetDay='2026-12-03', gap='-2026120301', tail='-2026120302';
+  const targetDay='2026-12-03', gap='-2026120301', tail='-2026120302', extra='-2026120303';
   const makeRow=(row,draft=false,delivered=false)=>{
     const element={
-      dataset:{rowNumber:row},
+      dataset:{rowNumber:row,...(draft ? {tripDraftAnchor:'7715'} : {})},
       hasAttribute:name=>name==='data-trip-draft' ? draft : name==='data-trip-day-slot' ? draft : name==='data-trip-delivered' && delivered,
       querySelector:()=>cell,
     };
@@ -71,6 +95,7 @@ async function checkSeries() {
     ['7715',makeRow('7715',false,true)],
     [gap,makeRow(gap,true)],
     [tail,makeRow(tail,true)],
+    [extra,makeRow(extra,true)],
   ]);
   const writes=[],refreshes=[],history=[];
   const window={
@@ -82,13 +107,14 @@ async function checkSeries() {
     VitrineGridScope:{url:()=>'/api/vitrine/cell',currentTripView:'main'},
     VitrineRange:{
       cellText:()=>'',pasted:()=>{},
-      destination(){assert.fail('Plain container series must not use a normal range destination');},
+      destination(anchor,source,keys) {
+        return {rowKeys:keys.slice(keys.indexOf(anchor.dataset.row),keys.indexOf(anchor.dataset.row)+source.length),columns:['H']};
+      },
     },
     VitrineRows:{
       dayPasteRows(anchor,count,insert) {
-        assert.equal(insert,true);
         assert.ok(count>=1);
-        return {day:targetDay,keys:[gap,tail]};
+        return {day:targetDay,keys:insert ? [gap,tail,extra] : Array.from(records.keys())};
       },
       readRangeRows:async keys=>keys.map(key=>records.get(key)),
       trackRowWrite:()=>{},resolveCell:cell=>cell,invalidateRangeRows:()=>{},reportHiddenPastedRows:()=>{},
@@ -97,7 +123,8 @@ async function checkSeries() {
     fetch:async (_url,request)=>{
       const body=JSON.parse(request.body);
       writes.push(body);
-      const createdRows=Object.fromEntries(body.cells.filter(cell=>cell.row<0).map((cell,index)=>[cell.row,8000+index]));
+      const newDrafts=body.insertRows??body.cells.filter(cell=>cell.row<0).map(cell=>cell.row);
+      const createdRows=Object.fromEntries(newDrafts.map((row,index)=>[row,8000+index]));
       return {ok:true,json:async()=>({createdRows,cells:body.cells.map(({row,column})=>({row,column,result:{revision:1,baseHash:'saved'}}))})};
     },
   };
@@ -106,25 +133,37 @@ async function checkSeries() {
     crypto:{randomUUID:()=>String(writes.length)},TextEncoder,
   });
   const values=[[{value:'QACU1411000'}],[{value:'QACU1411015'}]];
-  const paste=id=>window.VitrineRangePaste.paste(records.get(id).querySelector(),values,{containerSeries:true});
+  const paste=id=>window.VitrineRangePaste.paste(records.get(id).querySelector(),values);
   await paste('7713');
-  assert.equal(writes[0].insertAfter,7713);
-  assert.deepEqual(writes[0].cells.map(cell=>cell.row),[7713,Number(gap)]);
-  assert.deepEqual(refreshes[0],[]);
+  assert.equal(writes[0].insertAfter,undefined);
+  assert.deepEqual(writes[0].cells.map(cell=>cell.row),[7713,7714]);
+  assert.equal(refreshes.length,0);
   await paste(gap);
-  assert.equal(writes[1].insertAfter,Number(gap));
+  assert.equal(writes[1].insertAfter,undefined);
   assert.equal(writes[1].pasteDay,targetDay);
   assert.deepEqual(writes[1].cells.map(cell=>cell.row),[Number(gap),Number(tail)]);
   assert.ok(writes[1].cells.every(cell=>cell.column==='H'));
-  assert.deepEqual(refreshes[1],[gap]);
+  assert.deepEqual(refreshes[0],[gap,tail]);
   assert.deepEqual(Array.from(history[1].cells,cell=>cell.row),[8000,8001]);
   await paste('7715');
   assert.equal(writes.length,3);
-  assert.equal(writes[2].insertAfter,7715);
+  assert.equal(writes[2].insertAfter,undefined);
   assert.deepEqual(writes[2].cells.map(cell=>cell.row),[7715,Number(gap)]);
+  const rowOptions={columns:['H'],wholeRows:true};
+  await window.VitrineRangePaste.paste(records.get('7713').querySelector(),[values[0],[{value:''}]],rowOptions);
+  assert.equal(writes[3].insertBefore,7713);
+  assert.deepEqual(writes[3].insertRows,[Number(gap),Number(tail)]);
+  assert.deepEqual(writes[3].cells.map(cell=>cell.row),[Number(gap)]);
+  assert.deepEqual(refreshes[2],[]);
+  await window.VitrineRangePaste.paste(records.get(gap).querySelector(),[[{value:''}]],rowOptions);
+  assert.equal(writes[4].insertBefore,Number(gap));
+  assert.equal(writes[4].insertBeforeDraftAnchor,7715);
+  assert.deepEqual(writes[4].insertRows,[Number(tail)]);
+  assert.deepEqual(writes[4].cells,[]);
 }
 
 checkClipboardIntent();
+checkRowClipboardIdentity();
 checkSeries().then(()=>console.log('Container clipboard and series checks passed')).catch(error=>{
   console.error(error);
   process.exitCode=1;

@@ -109,20 +109,13 @@
       || draftRow?.querySelector('td[data-edit-cell]:not([hidden],[aria-readonly="true"])');
   }
 
-  function pasteModes(anchor) {
-    if (!anchor) return [];
-    return [
-      {label:'С замещением',enabled:true,run:()=>window.VitrineRowClipboard.paste(anchor,false)},
-      {label:'Со сдвигом строк',enabled:true,run:()=>window.VitrineRowClipboard.paste(anchor,true)},
-    ];
-  }
-
   function open(target,x,y,clickedCell) {
     close();
     let choices=null;
     if (target.matches('[data-trip-row-selector]')) {
-      const anchor=clickedCell ?? [...target.parentElement.querySelectorAll(gridCell+':not([hidden])')].find(cell=>actionsFor(cell).paste);
-      choices=window.VitrineRowClipboard?.rowActions(target,pasteModes(anchor && actionsFor(anchor).paste ? anchor : null));
+      const cells=[...target.parentElement.querySelectorAll(gridCell+':not([hidden])')];
+      const anchor=clickedCell ?? cells.find(cell=>actionsFor(cell).paste) ?? cells[0];
+      choices=window.VitrineRowClipboard?.rowActions(target,anchor);
       if (!choices) return;
     } else if (target.matches(gridCell)) {
       target=window.VitrineRange?.selectContext(target)??target;
@@ -154,18 +147,14 @@
         catch { report('Не удалось скопировать значение в буфер обмена.'); }
       }),item('Вставить',actions.paste,async ()=>{
         close(true);
-        let value,html;
+        if (tripGrid && target.matches(gridCell) && window.VitrineRowClipboard) {
+          try { await window.VitrineRowClipboard.paste(target); }
+          catch (error) { report(error.message); }
+          return;
+        }
+        let value;
         try {
           value = await navigator.clipboard.readText();
-          if (tripGrid && target.matches('td[data-edit-cell][data-column="H"]')) {
-            try {
-              const items=await navigator.clipboard.read();
-              const item=items.find(item=>item.types.includes('text/html') && item.types.includes('text/plain'));
-              if (item && await (await item.getType('text/plain')).text()===value) {
-                html=await (await item.getType('text/html')).text();
-              }
-            } catch {}
-          }
         }
         catch {
           value=target.closest('[data-trip-draft]') ? window.VitrineRange?.clipboardText() : undefined;
@@ -175,16 +164,11 @@
         if (value === '') { report('В буфере обмена нет текста.'); return; }
         try {
           const original = target.value;
-          await pasteValue(target,value,html);
+          await pasteValue(target,value);
           if (original!==undefined && original!==target.value) window.VitrineRange?.pasted();
         }
         catch (error) { report(error.message); }
       }));
-      const anchor=clickedCell ?? target;
-      if (tripGrid && window.VitrineRowClipboard && target.matches(gridCell) &&
-          Number(anchor.dataset.row)>0 && actionsFor(anchor).paste) {
-        appendChoices(pasteModes(anchor));
-      }
     }
     dropdown.append(options);
     menu.append(dropdown);

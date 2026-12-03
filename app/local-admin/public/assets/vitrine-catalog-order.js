@@ -15,7 +15,7 @@
 
   const activeRows='tr[data-row-number]:not([data-directory-archived])';
   const dragButton='button[data-quick-row-drag]';
-  const findRow=id=>body.querySelector('tr[data-row-number="'+id+'"]');
+  const findRow=id=>(tripOrder ? scroll : body).querySelector('tr[data-row-number="'+id+'"]');
   const ownMoves=new Map();
   const pendingMoves=new Map();
   const canChangeDay=scroll.hasAttribute('data-trip-row-change-day');
@@ -34,7 +34,7 @@
 
   function decorate() {
     if (!template) return;
-    for (const row of body.querySelectorAll(activeRows)) {
+    for (const row of (tripOrder ? scroll : body).querySelectorAll(activeRows)) {
       const number=row.querySelector('th.vitrine-row-number');
       const handle=number.querySelector(dragButton);
       if (tripOrder && !row.hasAttribute('data-trip-date')) {
@@ -146,6 +146,7 @@
     copyVisibleCells(preview);
     row.dataset.tripDragOrigin='';
     body.dataset.tripDragging='';
+    row.parentElement.dataset.tripDragging='';
     document.body.append(layer);
     return preview;
   }
@@ -153,7 +154,7 @@
     if (!tripPreview) return;
     const {layer,origin,shifts}=tripPreview;
     tripPreview=null;
-    delete body.dataset.tripDragging;
+    for (const group of scroll.querySelectorAll('tbody[data-trip-dragging]')) delete group.dataset.tripDragging;
     delete origin.dataset.tripDragOrigin;
     for (const row of shifts.keys()) shiftTripRow(row,0);
     layer.remove();
@@ -175,7 +176,7 @@
       const layout=grid.tripDragLayout(gesture.source,target);
       if (!layout) return;
       const shifts=new Map();
-      for (const row of body.rows) {
+      for (const row of scroll.querySelectorAll('tbody > tr')) {
         const unit=grid.tripDragUnit(row);
         if (unit===undefined || unit===preview.unit) continue;
         const offset=layout.offset(unit);
@@ -202,8 +203,11 @@
       if (y>=gapTop && y<gapTop+plane.height) return preview.target;
     }
     const target=plane.target;
-    if (!target || target.row===Number(gesture.source) || !/^20\d{2}-\d{2}-\d{2}$/.test(target.day) ||
+    if (!target?.day || target.row===Number(gesture.source) || target.slotKey===gesture.source ||
         (target.day!==gesture.date && !canChangeDay)) return null;
+    if (target.day==='general' && gesture.date!=='general') return null;
+    if (target.day!==gesture.date && Number(gesture.source)>0 &&
+        ![gesture.date,target.day].every(day=>/^20\d{2}-\d{2}-\d{2}$/.test(day))) return null;
     return target;
   }
   function tripDragPlane(x,y) {
@@ -242,7 +246,7 @@
     if (!keepPreview) clearTripPreview();
   }
   if (tripOrder) {
-    body.addEventListener('pointerdown',event=>{
+    scroll.addEventListener('pointerdown',event=>{
       const handle=event.target.closest(dragButton);
       if (!handle || event.button!==0 || !event.isPrimary || busy || pointer || window.VitrineGrid.editing()) return;
       const row=handle.closest('tr');
@@ -344,7 +348,7 @@
     clearMarker();
     saveMove(moved,{target:Number(target.row.dataset.rowNumber),after:target.after});
   });
-  body.addEventListener('keydown',event=>{
+  (tripOrder ? scroll : body).addEventListener('keydown',event=>{
     const button=event.target.closest(dragButton);
     if (!button || !['ArrowUp','ArrowDown'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
@@ -383,7 +387,7 @@
       const history=tripOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
       if (preview && tripPreview===preview) preview.confirmed=true;
-      else rememberMove(moved);
+      else rememberMove(result.row??moved);
       await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
         groups:result.groups,searchGroups:result.searchGroups})]);
       if (!current()) return;

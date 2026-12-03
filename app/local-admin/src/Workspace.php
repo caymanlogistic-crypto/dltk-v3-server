@@ -365,14 +365,17 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids]+$state;
     $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
     require_once __DIR__.'/WorkspaceTripDates.php';
-    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters)+$state;
+    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters)+$state+
+        (workspace_can('table',(string)$table['id'],'edit',$table['id'])
+            ? ['tripGeneralDrafts'=>workspace_trip_general_draft_keys($table['id'])] : []);
 }
 
-function workspace_create_record(array $table,?string $tripDate=null,?string $displayDay=null): int {
+function workspace_create_record(array $table,?string $tripDate=null,?string $displayDay=null,bool $intentionalBlank=false): int {
     $row=(int)wquery('SELECT COALESCE(MAX(row_num),1)+1 FROM records WHERE table_id=?',[$table['id']])->fetchColumn();
     $values=array_fill_keys(array_column($table['columns'],'letter'),'');
     if ($tripDate!==null) $values['F']=$tripDate;
     $current=$displayDay===null ? $values : $values+['tripClipboardDay'=>$displayDay];
+    if ($intentionalBlank) $current['tripIntentionalBlank']=true;
     wquery('INSERT INTO records(table_id,row_num,values_json,baseline_json) VALUES(?,?,?,?)',[$table['id'],$row,wjson($current),wjson($values)]);
     workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)workspace_db()->lastInsertId(),'row'=>$row,'action'=>'create','category'=>'row','after'=>$values]);
     return $row;

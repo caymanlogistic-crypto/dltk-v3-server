@@ -39,7 +39,7 @@
   let ids=[];try{ids=JSON.parse(document.getElementById('vitrine-row-manifest').content);}catch{}
   const drafts=Array.from(document.querySelectorAll('[data-draft-slot]:not([data-trip-day-slot])'));
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
-  const inlineDraftTemplate=tripDraftBody ? drafts[0].cloneNode(true) : null;
+  const inlineDraftTemplate=tripDraftBody ? drafts[0]?.cloneNode(true) : null;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'));
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
   let manifestToday=tripDateMeta?.dataset.today;
@@ -147,17 +147,37 @@
     }
     for(const [key,row] of inlineDraftRows) if(!row.isConnected) inlineDraftRows.delete(key);
   }
-  function buildInlineDraft(key,slot) {
-    const row=inlineDraftTemplate.cloneNode(true);
+  function setTripDraftKey(row,key,number) {
     row.dataset.rowNumber=key;
-    row.dataset.tripDraftDate=slot.key;
-    row.dataset.tripDaySlot='';
-    row.setAttribute('aria-label','Новая строка на '+slot.key);
+    const label='П'+number;
+    const header=row.querySelector('th');
+    header.firstChild.textContent=label;
+    header.querySelector('[data-directory-row-menu]').setAttribute('aria-label','Действия со строкой '+label);
     for (const cell of row.querySelectorAll('td[data-edit-cell]')) {
       cell.dataset.row=key;
       cell.tabIndex=-1;
     }
+  }
+  function buildInlineDraft(key,slot) {
+    const row=inlineDraftTemplate.cloneNode(true);
+    setTripDraftKey(row,key,slot.number??Number(key.slice(9)));
+    row.dataset.tripDate=row.dataset.tripDraftDate=slot.key;
+    row.dataset.tripDaySlot='';
+    row.setAttribute('aria-label','Новая строка на '+slot.key);
     return row;
+  }
+  function syncGeneralDrafts(keys) {
+    if (!tripDraftBody || !keys || keys.join(',')===drafts.map(row=>row.dataset.rowNumber).join(',')) return;
+    const previous=new Map(drafts.map(row=>[Number(row.dataset.rowNumber),row]));
+    const next=keys.map(key=>{
+      if (previous.has(key)) return previous.get(key);
+      const row=inlineDraftTemplate.cloneNode(true);
+      setTripDraftKey(row,String(key),Math.abs(key));
+      window.VitrineDisplay?.prepareRows([row]);
+      return row;
+    });
+    drafts.splice(0,drafts.length,...next);
+    tripDraftBody.replaceChildren(...next);
   }
   function mountedInlineDraft(key) {
     const slot=dateLayout.draft(key);
@@ -541,7 +561,7 @@
       }
     }
     for (const draft of slots) {
-      const row=inlineDraftRows.get(String(draft));
+      const row=inlineDraftRows.get(String(draft)) ?? drafts.find(row=>row.dataset.rowNumber===String(draft));
       if (visibleRow(row)) flashRow(row);
     }
     let restart=false;
@@ -609,9 +629,7 @@
       rows.forEach((row,index)=>{
         row.setAttribute('aria-rowindex',String((dateLayout?.rowIndex(row.dataset.rowNumber)??start+index)+2));
         if (dateLayout) {
-          const date=dateLayout.keyAt(startRecord+index);
-          if (/^\d{4}-\d{2}-\d{2}$/.test(date)) row.dataset.tripDate=date;
-          else delete row.dataset.tripDate;
+          row.dataset.tripDate=dateLayout.keyAt(startRecord+index)??'flat';
         }
       });
       stamp(top,start*height);stampEnd(end);
@@ -987,9 +1005,11 @@
         window.VitrineColumnFilters?.sync(result.columnFilters??{});
         const preserveViewport=keepAbsoluteTop;
         keepAbsoluteTop=false;
+        const generalDraftsChanged=tripDraftBody && result.tripGeneralDrafts &&
+          result.tripGeneralDrafts.join(',')!==drafts.map(row=>row.dataset.rowNumber).join(',');
         const structureChanged=next.join(',')!==ids.join(',') || (dateLayout && !dateLayout.agrees(nextDateGroups));
         const replaceRows=reloadGeneration!==loadedReloadGeneration;
-        if(!searchChanged && !filterChanged && !structureChanged && !replaceRows) {
+        if(!searchChanged && !filterChanged && !structureChanged && !replaceRows && !generalDraftsChanged) {
           localDateEdits.clear();
           animateDayRefills();
           continue;
@@ -1001,6 +1021,7 @@
         const dateMoves=dateLayout && !searchChanged && !filterChanged && structureChanged && !reordered
           ? tripDateOrigins() : null;
         dateLayout?.replace(next,nextDateGroups);
+        if (generalDraftsChanged) syncGeneralDrafts(result.tripGeneralDrafts);
         ids=next;positions.clear();ids.forEach((id,index)=>positions.set(String(id),index));
         if (dateMoves) {
           for (const [id,origin] of dateMoves) {
@@ -1174,22 +1195,48 @@
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>dateLayout?.pasteRows(anchor,count,insertBefore),
-    neighboringTripTarget:(row,down,canChangeDay)=>dateLayout?.neighboringTarget(row,down,canChangeDay),
+    neighboringTripTarget(row,down,canChangeDay) {
+      if (!dateLayout) return null;
+      const index=drafts.findIndex(draft=>draft.dataset.rowNumber===row);
+      if (index<0) return dateLayout.neighboringTarget(row,down,canChangeDay);
+      const adjacent=drafts[index+(down ? 1 : -1)];
+      if (adjacent) return {target:null,date:'general',draftSlot:Number(adjacent.dataset.rowNumber),after:down};
+      if (down || !canChangeDay) return null;
+      const target=dateLayout.dragTarget(dateLayout.length-1,false);
+      return target ? {target:target.row,date:target.day,after:false,
+        ...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {})} : null;
+    },
     tripDragUnit(row) {
       const {tripDateDivider,rowNumber}=row.dataset;
-      return tripDateDivider ? dateLayout?.dayUnits(tripDateDivider) : dateLayout?.rowUnit(rowNumber);
+      if (tripDateDivider) return dateLayout?.dayUnits(tripDateDivider);
+      const unit=dateLayout?.rowUnit(rowNumber);
+      const draft=drafts.indexOf(row);
+      return unit ?? (draft<0 ? undefined : dateLayout.length+draft);
     },
-    tripDragLayout:(source,target)=>dateLayout?.dragLayout(source,target,
-      Boolean(appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}'),manifestToday),
+    tripDragLayout(source,target) {
+      const draft=drafts.findIndex(row=>row.dataset.rowNumber===source);
+      if (draft<0) return dateLayout?.dragLayout(source,target,
+        Boolean(appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}'),manifestToday);
+      const sourceUnit=dateLayout.length+draft;
+      if (!target) return {destination:sourceUnit,offset:()=>0};
+      const boundary=target.boundary+Number(Boolean(target.slotKey && target.after));
+      return {destination:boundary-Number(sourceUnit<boundary),offset:unit=>Number(unit>=boundary)-Number(unit>sourceUnit)};
+    },
     tripDragPlane(x,y,previous) {
       // The row group stays in normal flow while preview transforms its children.
       const bounds=body.getBoundingClientRect();
       const offset=(y-bounds.top)/height, unit=Math.floor(offset);
-      const inside=x>=bounds.left && x<bounds.right && unit>=first && unit<last;
-      const cached=previous && dateLayout?.dragTarget(previous.unit,previous.after);
+      function hit(at,after) {
+        if (at>=first && at<last) return dateLayout?.dragTarget(at,after);
+        const draft=drafts[at-(dateLayout?.length??0)];
+        return draft ? {unit:at,day:'general',row:null,slotKey:draft.dataset.rowNumber,boundary:at,after} : null;
+      }
+      const target=hit(unit,offset-unit>.5);
+      const inside=x>=bounds.left && x<bounds.right && Boolean(target);
+      const cached=previous && hit(previous.unit,previous.after);
       const sameTarget=Boolean(cached && cached.day===previous.day && cached.boundary===previous.boundary &&
         cached.row===previous.row && cached.slotKey===previous.slotKey);
-      return {top:bounds.top,height,inside,sameTarget,target:inside ? dateLayout?.dragTarget(unit,offset-unit>.5) : null};
+      return {top:bounds.top,height,inside,sameTarget,target:inside ? target : null};
     },
     refreshTripStorage,
     refreshTripStorageTariffs,

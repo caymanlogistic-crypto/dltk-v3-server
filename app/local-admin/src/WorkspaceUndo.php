@@ -401,13 +401,14 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
     // The final audit of an explicit move names the moved trip, including same-day reordering.
     $moved = ($origin['category']??null)==='row' && $origin['action']==='reorder' ? (int)$origin['record_id'] : 0;
     $markupAfter = workspace_undo_markup_totals(array_keys($markupBefore));
-    $changed = $restoredRows = $removedRows = [];
+    $changed = $restoredRows = $removedRows = $manualGrey = [];
     foreach ($previous['records']??[] as $key=>$before) {
         $after = $actual[$key]??null;
         if ($after===null || (int)$after['table_id']!==$tableId) continue;
         $id = (int)$after['id'];
         $old = json_decode($before['values_json']??'{}',true,512,JSON_THROW_ON_ERROR);
         $new = json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
+        if (($old['tripManualGrey']??false)!==($new['tripManualGrey']??false)) $manualGrey[$id]=true;
         foreach (array_unique([...array_keys($old),...array_keys($new)]) as $column) {
             if (preg_match('/^(?:[A-Z]{1,3}|U2)$/D',(string)$column) &&
                 ($old[$column]??'')!==($new[$column]??'')) $changed[$id][$column] = true;
@@ -433,9 +434,23 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
         $cell = $after??$before;
         $changed[(int)$cell['record_id']][$cell['field_key']] = true;
     }
-    if ($scope==='vyvoz') $targets['restoredSlots'] = workspace_undo_trip_flash_slots($tableId,$removedRows,$actual,$origin);
+    if ($scope==='vyvoz') {
+        $targets['restoredSlots'] = workspace_undo_trip_flash_slots($tableId,$removedRows,$actual,$origin);
+        if (($origin['category']??null)==='row' && in_array($origin['action'],['delete','reorder'],true) &&
+            ($origin['request_id']??null)!==null) {
+            $virtual=wquery("SELECT before_value,after_value FROM change_history WHERE id<=? AND table_id=? AND actor_id=?
+                AND request_id=? AND record_id IS NULL AND category='row' AND action IN ('delete','reorder')",
+                [$origin['id'],$tableId,$origin['actor_id'],$origin['request_id']]);
+            foreach ($virtual as $audit) {
+                $before=json_decode($audit['before_value']??'null',true);
+                $after=json_decode($audit['after_value']??'null',true);
+                $draft=$before['draft']??$after['draft']??null;
+                if (is_int($draft) && $draft<0) $targets['restoredSlots'][]=['row'=>$draft,'draft'=>$draft];
+            }
+        }
+    }
     $visible = [];
-    $ids = array_keys($changed+$restoredRows+($moved ? [$moved=>true] : []));
+    $ids = array_keys($changed+$restoredRows+$manualGrey+($moved ? [$moved=>true] : []));
     if (!$ids) return $targets;
     $definition = array_column(workspace_table($scope)['columns'],null,'letter');
     $listed = workspace_archive_row_visible();
@@ -452,7 +467,7 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
             }
             $id = (int)$record['id'];
             $restored = isset($restoredRows[$id]);
-            $fullRow = $scope==='vyvoz' && ($restored || $id===$moved);
+            $fullRow = $scope==='vyvoz' && ($restored || isset($manualGrey[$id]) || $id===$moved);
             if ($columns || $restored || $fullRow) {
                 $targets['restoredCells'][] = ['row'=>(int)$record['row_num'],'columns'=>$columns,
                     'restored'=>$restored,'fullRow'=>$fullRow];

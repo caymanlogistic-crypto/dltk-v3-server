@@ -46,6 +46,164 @@ function workspace_trip_set_display_day(int $tableId,int $row,string $day): void
         [$day,$tableId,$row]);
 }
 
+function workspace_trip_whole_row_day(array $table,int $anchor,mixed $draftAnchor): string {
+    workspace_require('table',(string)$table['id'],'edit',$table['id']);
+    $grid=workspace_trip_view_grid($table);
+    $grouped=workspace_can('field','F','view',$table['id']) && workspace_preferences($grid)['settings']['groupTripsByDate'];
+    if ($anchor<0) {
+        if (workspace_trip_day_draft_date($anchor)!==null) {
+            if (!$grouped) workspace_trip_slot_conflict();
+            workspace_trip_day_draft_value($table,$anchor,$draftAnchor);
+            return workspace_trip_day_draft_date($anchor);
+        }
+        if (!in_array($anchor,workspace_trip_general_draft_keys($table['id']),true)) workspace_trip_slot_conflict();
+        return $grouped ? 'undated' : 'flat';
+    }
+    $record=wquery("SELECT JSON_EXTRACT(values_json,'$.F') AS trip_date,
+        JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement
+        FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE",[$table['id'],$anchor])->fetch();
+    if (!$record) workspace_trip_slot_conflict();
+    return $grouped ? workspace_trip_record_group($record) : 'flat';
+}
+
+function workspace_trip_order_members(array $table,array $days,array $excluded=[]): array {
+    $groups=array_fill_keys($days,[]);
+    $excluding=array_fill_keys($excluded,true);
+    $parsed=[];
+    $records=workspace_trip_order_records($table);
+    foreach ($records as $record) {
+        $row=(int)$record['row_num'];
+        if (isset($excluding[$row])) continue;
+        if (isset($groups['flat'])) {
+            $groups['flat'][]=$row;
+            continue;
+        }
+        $raw=($record['placement']??'').'|'.($record['trip_date']??'null');
+        $day=$parsed[$raw]??=workspace_trip_record_group($record);
+        if (isset($groups[$day])) $groups[$day][]=$row;
+    }
+    $records->closeCursor();
+    return $groups;
+}
+
+function workspace_trip_insert_whole_rows(array $table,string $day,int $anchor,array $rows,string $request): void {
+    $members=workspace_trip_order_members($table,[$day],$rows)[$day];
+    $ranks=workspace_trip_row_order_ranks([$day],$table['id'])[$day]??[];
+    $target=$anchor>0 ? $anchor : null;
+    if (workspace_trip_day_draft_date($anchor)!==null) {
+        $slot=(int)substr((string)$anchor,9);
+        $ranks=workspace_trip_pin_empty_slot($ranks,$members,$slot);
+        if ($ranks===null) workspace_trip_slot_conflict();
+        $target=-$slot;
+    }
+    if ($anchor>0 && !in_array($anchor,$members,true)) workspace_trip_slot_conflict();
+    workspace_trip_write_row_order($table['id'],$day,workspace_trip_slot_insert($ranks,$members,$rows,$target,false));
+    workspace_audit(['tableId'=>$table['id'],'row'=>$rows[0],'label'=>'Порядок рейсов',
+        'after'=>['day'=>$day,'rows'=>$rows],'action'=>'reorder','category'=>'row','requestId'=>$request]);
+}
+
+function workspace_trip_delete_virtual_rows(array $table,array $rows,string $request): void {
+    $days=$general=[];
+    foreach ($rows as $row) {
+        $day=workspace_trip_day_draft_date($row);
+        if ($day===null) $general[]=$row;
+        else $days[$day][]=$row;
+    }
+    if ($general) workspace_trip_retire_general_drafts($table['id'],$general);
+    if ($days) {
+        workspace_require('field','F','view',$table['id']);
+        workspace_require('field','F','edit',$table['id']);
+        $groups=workspace_trip_order_members($table,array_keys($days));
+        $ranks=workspace_trip_row_order_ranks(array_keys($days),$table['id']);
+        $horizon=workspace_trip_today()->modify('+7 days')->format('Y-m-d');
+        foreach ($days as $day=>$drafts) {
+            $current=$ranks[$day]??[];
+            $members=$groups[$day];
+            $slots=array_map(static fn(int $row): int=>(int)substr((string)$row,9),$drafts);
+            sort($slots,SORT_NUMERIC);
+            foreach ($slots as $slot) {
+                if ($day>$horizon && !$members && !in_array(-$slot,$current,true)) workspace_trip_slot_conflict();
+                $current=workspace_trip_pin_empty_slot($current,$members,$slot);
+                if ($current===null) workspace_trip_slot_conflict();
+                $current=workspace_trip_remove_positions($current,$members,[-$slot]);
+            }
+            workspace_trip_write_row_order($table['id'],$day,$current);
+        }
+    }
+    foreach ($rows as $row) workspace_audit(['tableId'=>$table['id'],'label'=>'Пустая строка',
+        'before'=>['draft'=>$row],'action'=>'delete','category'=>'row','requestId'=>$request]);
+}
+
+function workspace_trip_reorder_virtual_or_flat(array $table,int $source,string $sourceDate,?int $target,string $date,
+    ?int $draftTarget,bool $after,string $request): array {
+    if ($date==='general') {
+        if ($sourceDate!=='general' || $draftTarget===null) workspace_trip_slot_conflict();
+        $state=workspace_trip_general_draft_state($table['id']);
+        if ($source===$draftTarget) return ['saved'=>true,'changed'=>false];
+        if (!in_array($source,$state['keys'],true) || !in_array($draftTarget,$state['keys'],true)) workspace_trip_slot_conflict();
+        $keys=array_values(array_diff($state['keys'],[$source]));
+        array_splice($keys,array_search($draftTarget,$keys,true)+(int)$after,0,[$source]);
+        if ($keys===$state['keys']) return ['saved'=>true,'changed'=>false];
+        $state['keys']=$keys;
+        workspace_trip_write_general_drafts($table['id'],$state);
+        workspace_audit(['tableId'=>$table['id'],'label'=>'Порядок строк','after'=>['draft'=>$source],
+            'action'=>'reorder','category'=>'row','requestId'=>$request]);
+        workspace_event('trip.row.reordered',['tableSlug'=>'vyvoz','row'=>$source,'target'=>$draftTarget,'direction'=>0,'requestId'=>$request]);
+        return ['saved'=>true,'changed'=>true,'row'=>$source];
+    }
+    $grid=workspace_trip_view_grid($table);
+    $grouped=workspace_preferences($grid)['settings']['groupTripsByDate'];
+    if (($date==='flat')===$grouped || ($source>0 && $date!==$sourceDate)) workspace_trip_slot_conflict();
+    if ($source<0 && (workspace_trip_day_draft_date($source)??'general')!==$sourceDate) workspace_trip_slot_conflict();
+    if ($source===$draftTarget) return ['saved'=>true,'changed'=>false];
+    $members=workspace_trip_order_members($table,[$date])[$date];
+    $ranks=workspace_trip_row_order_ranks([$date],$table['id'])[$date]??[];
+    if ($target!==null && !in_array($target,$members,true)) workspace_trip_slot_conflict();
+    if ($date>workspace_trip_today()->modify('+7 days')->format('Y-m-d') && workspace_trip_move_date_valid($date) &&
+        !$members && ($draftTarget===null || !in_array(-(int)substr((string)$draftTarget,9),$ranks,true))) {
+        workspace_trip_slot_conflict();
+    }
+    if ($source<0 && $sourceDate===$date) {
+        workspace_require('field','F','edit',$table['id']);
+        $slot=(int)substr((string)$source,9);
+        $ranks=workspace_trip_pin_empty_slot($ranks,$members,$slot);
+        if ($ranks===null) workspace_trip_slot_conflict();
+        if ($draftTarget!==null) {
+            $targetSlot=(int)substr((string)$draftTarget,9);
+            $ranks=workspace_trip_pin_empty_slot($ranks,$members,$targetSlot);
+            if ($ranks===null) workspace_trip_slot_conflict();
+            $target=-$targetSlot;
+        }
+        $row=$source;
+        $updated=workspace_trip_slot_move($ranks,$members,-$slot,$target,$after);
+        if ($updated===$ranks) return ['saved'=>true,'changed'=>false];
+    } elseif ($source<0) {
+        workspace_trip_delete_virtual_rows($table,[$source],$request);
+        $ranks=workspace_trip_row_order_ranks([$date],$table['id'])[$date]??[];
+        $row=workspace_create_record($table,null,$date==='flat' ? null : $date,true);
+        if ($draftTarget!==null) {
+            $slot=(int)substr((string)$draftTarget,9);
+            $ranks=workspace_trip_pin_empty_slot($ranks,$members,$slot);
+            if ($ranks===null) workspace_trip_slot_conflict();
+            $target=-$slot;
+        }
+        $updated=workspace_trip_slot_insert($ranks,$members,[$row],$target,$after);
+        workspace_publish_inserted_rows($table,[$row],workspace_current_user()['id'],$request);
+    } else {
+        if (!in_array($source,$members,true)) workspace_trip_slot_conflict();
+        $row=$source;
+        $updated=workspace_trip_slot_move($ranks,$members,$source,$target,$after);
+        if ($updated===workspace_trip_remove_positions($ranks,$members,[])) return ['saved'=>true,'changed'=>false];
+    }
+    workspace_trip_write_row_order($table['id'],$date,$updated);
+    $recordId=$row>0 ? (int)wquery('SELECT id FROM records WHERE table_id=? AND row_num=?',[$table['id'],$row])->fetchColumn() : null;
+    workspace_audit(['tableId'=>$table['id'],'recordId'=>$recordId,'row'=>$row>0 ? $row : null,'label'=>'Порядок строк',
+        'after'=>['day'=>$date,'target'=>$target,'after'=>$after,'draft'=>$row<0 ? $row : null],
+        'action'=>'reorder','category'=>'row','requestId'=>$request]);
+    workspace_event('trip.row.reordered',['tableSlug'=>'vyvoz','row'=>$row,'target'=>$target,'direction'=>0,'requestId'=>$request]);
+    return ['saved'=>true,'changed'=>true,'row'=>$row];
+}
+
 function workspace_trip_insert_order(array $table,int $anchor,array $inserted,bool $after=false): void {
     $grid=workspace_trip_view_grid($table);
     $grouped=workspace_can('field','F','view',$table['id']) && workspace_preferences($grid)['settings']['groupTripsByDate'];
@@ -122,18 +280,28 @@ function workspace_trip_row_reorder(): never {
     $sourceDate=$move['sourceDate']??$date;
     $draftTarget=$move['draftSlot']??null;
     $requestId=$move['requestId']??null;
-    if (!is_int($source) || $source<=1 || ($target!==null && (!is_int($target) || $target<=1 || $source===$target)) ||
-        !is_bool($after) || !workspace_trip_move_date_valid($date) || !workspace_trip_move_date_valid($sourceDate) ||
-        ($draftTarget!==null && ($target!==null || !is_int($draftTarget) || workspace_trip_day_draft_date($draftTarget)!==$date)) ||
+    $specialDays=['flat','undated','ambiguous','general'];
+    if (!is_int($source) || ($source<=1 && !workspace_trip_draft_key($source)) ||
+        ($target!==null && (!is_int($target) || $target<=1 || $source===$target)) ||
+        !is_bool($after) ||
+        (!workspace_trip_move_date_valid($date) && !in_array($date,$specialDays,true)) ||
+        (!workspace_trip_move_date_valid($sourceDate) && !in_array($sourceDate,$specialDays,true)) ||
+        ($draftTarget!==null && ($target!==null || !is_int($draftTarget) ||
+            ($date==='general' ? !workspace_trip_is_general_draft($draftTarget) : workspace_trip_day_draft_date($draftTarget)!==$date))) ||
         !is_string($requestId) || !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/D',$requestId)) {
         throw new ApiError('invalid_order','Выберите строку и день для переноса.');
     }
     $crossesDay=$sourceDate!==$date;
-    if ($crossesDay || $draftTarget!==null) workspace_require('field','F','edit',$table['id']);
+    if ($crossesDay || ($draftTarget!==null && $date!=='general')) workspace_require('field','F','edit',$table['id']);
     $actor=workspace_current_user()['id'];
     $result=workspace_transaction(static function () use ($table,$source,$target,$after,$date,$sourceDate,$crossesDay,$draftTarget,$requestId,$actor): array {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$requestId])->fetchColumn();
         if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
+        if ($source<0 || !workspace_trip_move_date_valid($date) || !workspace_trip_move_date_valid($sourceDate)) {
+            $result=workspace_trip_reorder_virtual_or_flat($table,$source,$sourceDate,$target,$date,$draftTarget,$after,$requestId);
+            wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$requestId,wjson($result)]);
+            return $result;
+        }
         $records=workspace_trip_order_records($table);
         $groups=[$sourceDate=>[],$date=>[]];
         $parsed=[];
@@ -185,17 +353,22 @@ function workspace_trip_row_reorder(): never {
         if ($crossesDay) {
             $data=vitrine_data([$source]);
             $row=$data['rows'][0];
-            $original=$row['originalValues']['F']??'';
-            $saved=vitrine_store(['action'=>'save','row'=>$source,'column'=>'F',
+            $values=json_decode(wquery('SELECT values_json FROM records WHERE id=?',[$recordId])->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+            $blank=!workspace_trip_values_have_content($values);
+            if ($blank) workspace_trip_set_display_day($table['id'],$source,$date);
+            else {
+                $original=$row['originalValues']['F']??'';
+                $saved=vitrine_store(['action'=>'save','row'=>$source,'column'=>'F',
                 'value'=>workspace_trip_date_display($date),'revision'=>$row['edits']['F']['revision']??0,
                 'reset'=>false,'original'=>$original,'currentValue'=>$row['values']['F']??'',
                 'compactKind'=>'date','requestId'=>$requestId.'-date','tripMove'=>true]);
-            if ($sourcePlacement!==null) {
-                wquery("UPDATE records SET values_json=JSON_REMOVE(values_json,'$.tripClipboardDay'),updated_at=UTC_TIMESTAMP(6)
-                    WHERE id=? AND JSON_CONTAINS_PATH(values_json,'one','$.tripClipboardDay')",[$recordId]);
+                if ($sourcePlacement!==null) {
+                    wquery("UPDATE records SET values_json=JSON_REMOVE(values_json,'$.tripClipboardDay'),updated_at=UTC_TIMESTAMP(6)
+                        WHERE id=? AND JSON_CONTAINS_PATH(values_json,'one','$.tripClipboardDay')",[$recordId]);
+                }
+                $result['dateCell']=['row'=>$source,'column'=>'F','value'=>vitrine_compact_display($saved['value'],'date'),
+                    'revision'=>$saved['revision'],'edited'=>$saved['edited'],'original'=>$original,'baseHash'=>$row['baseHash']];
             }
-            $result['dateCell']=['row'=>$source,'column'=>'F','value'=>vitrine_compact_display($saved['value'],'date'),
-                'revision'=>$saved['revision'],'edited'=>$saved['edited'],'original'=>$original,'baseHash'=>$row['baseHash']];
             $oldOrder=array_values(array_diff($ordered[$sourceDate],[$source]));
             $nextGroups[$sourceDate]=$oldOrder;
             $nextRanks[$sourceDate]=workspace_trip_remove_positions($ranks[$sourceDate]??[],$ordered[$sourceDate],[$source]);
