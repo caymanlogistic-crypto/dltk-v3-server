@@ -183,7 +183,7 @@
     if (!output) return;
     output.days.textContent=days===null ? '—' : days+' платн. дн.';
     output.days.hidden=days===null && amount===null;
-    output.amount.textContent=amount===null ? '—' : money(amount)+' ₽';
+    output.amount.textContent=amount===null ? '—' : money(amount);
   }
 
   function previewStorage(context) {
@@ -198,7 +198,7 @@
         markLine(line);
         const lineDays=storageDays(line.factor.value);
         const cost=storageLineAmount(line);
-        line.amount.textContent=cost===null ? '—' : money(cost)+' ₽';
+        line.amount.textContent=cost===null ? '—' : money(cost);
         days=days===null || lineDays===null ? null : days+lineDays;
         amount=amount===null || cost===null ? null : amount+cost;
       }
@@ -229,10 +229,9 @@
 
   function showServiceSummary(row,amounts) {
     const {amount,complete,commission,commissionComplete}=amounts;
-    const format=value=>money(value)+' ₽';
-    row.amount.textContent=complete ? format(amount) : '—';
-    if (row.client) row.client.textContent=complete && commissionComplete ? format(amount+commission) : '—';
-    if (row.commission) row.commission.textContent=commissionComplete ? format(commission) : '—';
+    row.amount.textContent=complete ? money(amount) : '—';
+    if (row.client) row.client.textContent=complete && commissionComplete ? money(amount+commission) : '—';
+    if (row.commission) row.commission.textContent=commissionComplete ? money(commission) : '—';
   }
 
   function preview() {
@@ -266,13 +265,13 @@
     const storage=active.storage??{};
     const storageAmounts=previewStorage(active);
     subtotal.hidden=storage.showTotals && Boolean(storage.terminal || storage.client);
-    totalAmount.textContent=complete ? money(sum)+' ₽' : '—';
+    totalAmount.textContent=complete ? money(sum)+'\u00a0₽' : '—';
     for (const [scope,line] of Object.entries(storageTotals)) {
       const amount=storageAmounts.get(scope).amount;
       line.hidden=!storage.showTotals || (scope==='client' && !storage.clientVisible);
       const client=scope==='client';
       line.querySelector('strong').textContent=complete && amount!==null && (!client || commissionComplete)
-        ? money(sum+amount+(client ? commission : 0n))+' ₽' : '—';
+        ? money(sum+amount+(client ? commission : 0n))+'\u00a0₽' : '—';
     }
   }
 
@@ -324,9 +323,7 @@
     const row=node('tr',overall ? 'vitrine-storage-total' : 'vitrine-storage-period');
     const heading=node('th','',label);
     heading.scope='row';
-    if (overall) heading.colSpan=2;
-    row.append(heading);
-    if (!overall) row.append(node('td','',fact));
+    row.append(heading,node('td','',overall ? '' : fact));
     const outputs=new Map();
     for (const {scope} of sides) {
       const cell=storageSideCell(row,scope);
@@ -395,10 +392,10 @@
     preview();
   }
 
-  function serviceSummarySide(row,label) {
+  function serviceSummarySide(row) {
     const cell=node('td','vitrine-service-summary-side');
     const amount=node('strong','','—');
-    cell.append(node('small','',label),amount);
+    cell.append(amount);
     row.append(cell);
     return {cell,amount};
   }
@@ -409,10 +406,10 @@
     title.scope='row';
     title.colSpan=3;
     row.append(title);
-    const {amount}=serviceSummarySide(row,'Терминалу');
+    const {amount}=serviceSummarySide(row);
     let commission=null, client=null;
     if (active.commission) {
-      const side=serviceSummarySide(row,'Клиенту');
+      const side=serviceSummarySide(row);
       client=side.amount;
       if (includeCommission) {
         const markup=node('small','vitrine-service-summary-commission','Наценка ТО ');
@@ -609,7 +606,9 @@
           window.VitrineCompactInput.decimalMoney.bind(commission);
           commission.maxLength=22;
           commission.setAttribute('aria-label','Наценка ТО — '+label);
-          cell.append(commission);
+          const field=node('label','vitrine-service-commission-field');
+          field.append(node('small','','Наценка ТО'),commission);
+          cell.append(field);
         }
         row.append(cell);
       }

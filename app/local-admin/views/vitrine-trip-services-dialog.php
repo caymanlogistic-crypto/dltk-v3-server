@@ -60,8 +60,8 @@
               <th scope="col">Услуга</th>
               <th scope="col">Ставка</th>
               <th scope="col">Количество</th>
-              <th scope="col">Сумма</th>
-              <th scope="col" data-services-commission-heading hidden>Наценка ТО</th>
+              <th scope="col">Терминалу</th>
+              <th scope="col" data-services-commission-heading hidden>Клиенту</th>
             </tr>
           </thead>
           <tbody data-service-lines></tbody>
