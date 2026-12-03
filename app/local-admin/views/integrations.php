@@ -17,6 +17,7 @@ $moscow=new DateTimeZone('Europe/Moscow');
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="app-base-path" content="<?= $escape(runtime_config()['APP_BASE_PATH']) ?>">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
+  <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>" data-session="<?= workspace_activity_session_key() ?>">
   <meta name="vitrine-navigation-account" content="<?= $actor ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
   <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($actor)) ?>">
   <title>Интеграции — ЛК ДЛТК</title>
@@ -25,6 +26,7 @@ $moscow=new DateTimeZone('Europe/Moscow');
   <?php $vitrineStylesheet(); ?>
   <script defer blocking="render" data-vitrine-gate-script src="<?= $url('/assets/vitrine-tab-gate.js?v=document-ready-frame') ?>"></script>
   <template id="vitrine-startup-scripts">
+    <script data-src="<?= $url('/assets/workspace-activity.js?v=minute-queue') ?>"></script>
     <script data-src="<?= $url('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
     <script data-src="<?= $url('/assets/vitrine-integrations.js?v=integration-directory-2') ?>"></script>
   </template>

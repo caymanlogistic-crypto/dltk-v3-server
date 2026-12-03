@@ -49,6 +49,8 @@ function vitrine_save_range(?string $directory, array $body): array {
             $result['createdRows']=(object)($result['createdRows']??[]);
             return $result;
         }
+        $activity = WorkspaceActivityOperation::$current;
+        if ($activity !== null) $activity->range = $paste ? 'paste' : 'undo';
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
         $draftDays=$draftAssignments=[];
         if ($pasteDay!==null) {
@@ -175,6 +177,7 @@ function vitrine_save_range(?string $directory, array $body): array {
                         }
                     }
                 } else {
+                    $beforeAudit = $activity?->auditCount;
                     if ($directory === 'employees' && $column === 'C') {
                         throw new ApiError('readonly','Откройте редактор ячейки для смены пароля.',403);
                     }
@@ -199,6 +202,7 @@ function vitrine_save_range(?string $directory, array $body): array {
                     };
                     $versions[$row][$hash] = ['before'=>$version['before']??$cell['revision'],
                         'after'=>$result['revision'],'hash'=>$result['baseHash']];
+                    if ($activity !== null && $activity->auditCount > $beforeAudit) $activity->cell($cell['editAction'],true);
                 }
             } catch (ApiError $error) {
                 $day=workspace_trip_day_draft_date($row);

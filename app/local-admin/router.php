@@ -6,7 +6,7 @@ try {
     secure_request();
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
     $workspaceSection = $_GET['section'] ?? 'history';
-    if (!in_array($workspaceSection, ['history','reports','catalogs','users'], true)) $workspaceSection = 'history';
+    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
     $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
@@ -67,7 +67,12 @@ try {
         header('Location: '.(function_exists('app_url_path') ? app_url_path($url) : $url),true,302);
         return;
     }
-    if($path==='/workspace'){$currentUser=workspace_current_user();require __DIR__.'/views/workspace.php';return;}
+    if ($path==='/workspace') {
+        $currentUser=workspace_current_user();
+        if ($workspaceSection==='activity') workspace_activity_require_report();
+        require __DIR__.'/views/workspace.php';
+        return;
+    }
     if($path==='/'||$path==='/index.php'){header('Location: '.app_url_path('/vitrine?table=vyvoz'),true,302);return;}
     if($path==='/api/vitrine/directory-excel') { require __DIR__.'/src/Vitrine.php'; workspace_directory_excel_endpoint(); }
     if($path==='/api/vitrine/terminal-tariff-excel') {
