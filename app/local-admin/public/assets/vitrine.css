@@ -696,6 +696,7 @@ a.nav-item{text-decoration:none;outline:none;}
 .table th { height:var(--thead-h); padding:0 10px; background:linear-gradient(180deg,var(--tone-e0dbd2) 0%,var(--tone-d4cfc5) 100%); border-bottom:1px solid var(--tone-b0a89c); border-right:1px solid rgb(from var(--tone-a0988c) r g b / 0.28); color:var(--tone-343028); font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; text-align:left; user-select:none; }
 .table th:last-child { border-right:none; }
 .table td,
+.vitrine-trip-tariff-table tbody :is(th,td),
 .vitrine-trip-services-dialog .vitrine-service-lines-table tr[data-service-line] th { font-size:12px; font-weight:500; }
 .table td { height:var(--row-h); padding:0 10px; border-bottom:1px solid rgb(from var(--tone-dcd8d0) r g b / 0.7); border-right:1px solid rgb(from var(--tone-d8d4cc) r g b / 0.35); vertical-align:middle; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:var(--table-row); color:var(--text-main); transition:background 70ms; }
 .table td:last-child { border-right:none; }
@@ -3720,7 +3721,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-tariff-table caption { padding-block-end:6px; text-align:start; font-weight:700; }
 .vitrine-trip-tariff-table :is(th,td) { padding:5px 8px; border:1px solid var(--line-soft); }
 .vitrine-trip-tariff-table thead th { background:var(--surface-muted); text-align:start; }
-.vitrine-trip-tariff-table tbody th { font-weight:400; text-align:start; overflow-wrap:anywhere; }
+.vitrine-trip-tariff-table tbody th { text-align:start; overflow-wrap:anywhere; }
 .vitrine-trip-tariff-table tr > :last-child { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .vitrine-trip-tariff-reference { margin-inline-start:5px; color:var(--text-muted); white-space:nowrap; }
 .vitrine-trip-tariff-source { display:block; color:var(--text-muted); }

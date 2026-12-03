@@ -72,8 +72,14 @@ function workspace_trip_quick_tariff_storage(array $rates,array $stages,int $siz
             if ($rate['mode']!==$selected) continue;
             $tariff=$rate['storage'];
             $freeDays=$tariff['kind']==='free_days';
-            $interval=$freeDays ? 'Бесплатные дни' : (($tariff['dayTo']??null)===null
-                ? 'с '.$tariff['dayFrom'].'-го дня' : $tariff['dayFrom'].'–'.$tariff['dayTo'].' дн.');
+            $firstDay=$tariff['dayFrom']??null;
+            $lastDay=$tariff['dayTo']??null;
+            $interval=match (true) {
+                $freeDays => 'Бесплатные дни',
+                $lastDay===null => 'с '.$firstDay.'-го дня',
+                $firstDay===$lastDay => $firstDay.'-й день',
+                default => 'с '.$firstDay.'-го по '.$lastDay.'-й день',
+            };
             $rows[$rate['rateKey']]=workspace_trip_quick_tariff_row($rate,$label.' · '.$interval,$size,$selected,$freeDays);
         }
     }

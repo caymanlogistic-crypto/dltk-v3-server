@@ -54,6 +54,25 @@ try {
     ],['BG'=>true],40,workspace_trip_tariff_mode(''));
     quick_tariff_check(array_keys($split)===['vtt'] && $split['vtt']['mode']==='ВТТ','Split source uses the existing ВТТ fallback');
 
+    $storageCases=[
+        'free'=>['before_clearance','free_days',null,null,5.0,'СВХ · Бесплатные дни','5'],
+        'first'=>['after_clearance','daily_rate',1,1,145.5,'После выпуска · 1-й день','145,50'],
+        'second'=>['after_clearance','daily_rate',2,2,145.5,'После выпуска · 2-й день','145,50'],
+        'range'=>['before_clearance','daily_rate',15,20,145.5,'СВХ · с 15-го по 20-й день','145,50'],
+        'open'=>['after_clearance','daily_rate',30,null,145.5,'После выпуска · с 30-го дня','145,50'],
+    ];
+    $storageRates=[];
+    foreach ($storageCases as $key=>[$stage,$kind,$dayFrom,$dayTo,$amount]) {
+        $storageRates[]=['section'=>'Терминалы','mode'=>'Общий','rateKey'=>$key,'from'=>$date,
+            'storage'=>compact('stage','kind','dayFrom','dayTo'),'rates'=>[40=>$amount]];
+    }
+    $storage=workspace_trip_quick_tariff_storage($storageRates,['before_clearance'=>'СВХ',
+        'after_clearance'=>'После выпуска'],40,'Общий');
+    foreach ($storageCases as $key=>[,,,,,$label,$value]) {
+        quick_tariff_check($storage[$key]['label']===$label && $storage[$key]['value']===$value,
+            'Readable storage interval and original rate for '.$key);
+    }
+
     $source['savedRevisions'][]=['terminalId'=>42,'from'=>$date,'sequence'=>2,
         'patches'=>[$initial['rateKey']=>[40=>175.25]]];
     $data=workspace_terminal_tariff_data(12,$date,'42',$source);
