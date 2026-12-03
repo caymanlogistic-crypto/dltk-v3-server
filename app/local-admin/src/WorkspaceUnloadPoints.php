@@ -214,7 +214,7 @@ function workspace_unload_contacts(int $catalogId,int $entryId,?array $body=null
             'after'=>['id'=>$entryId,'contacts'=>$normalized],'action'=>'edit']);
         $saved=$read();
         $primary=$saved ? workspace_unload_primary(['contact_name'=>$saved[0]['name']]+$saved[0]) : '';
-        workspace_db()->commit();
+        workspace_commit();
         return ['revision'=>(int)$entry['revision']+1,'summary'=>workspace_unload_contact_summary($primary,count($saved))];
     } catch (Throwable $error) {
         if ($body!==null && workspace_db()->inTransaction()) workspace_db()->rollBack();

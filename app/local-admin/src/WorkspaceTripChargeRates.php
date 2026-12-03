@@ -24,7 +24,7 @@ function workspace_trip_charge_service(string $field,array $row): ?string {
     };
 }
 
-function workspace_trip_charge_options(array $rows,string $field,int $size,string $mode): array {
+function workspace_trip_charge_candidates(array $rows,string $field): array {
     $candidates=[];
     foreach ($rows as $row) {
         if ($row['section']!=='Терминалы') continue;
@@ -38,7 +38,11 @@ function workspace_trip_charge_options(array $rows,string $field,int $size,strin
         }
         $candidates[$label][$rowMode][]=$row;
     }
+    return $candidates;
+}
 
+function workspace_trip_charge_options(array $rows,string $field,int $size,string $mode,?callable $discountForRate=null): array {
+    $candidates=workspace_trip_charge_candidates($rows,$field);
     $prices=[];
     foreach ($candidates as $label=>$modes) {
         if ($mode==='' && (isset($modes['ГТД']) || isset($modes['ВТТ']))) {
@@ -47,32 +51,35 @@ function workspace_trip_charge_options(array $rows,string $field,int $size,strin
         foreach ($modes[$mode]??$modes['Общий']??[] as $row) {
             $rate=$row['rates'][$size]??null;
             if (!is_numeric($rate) || $rate<=0 || empty($row['from'])) continue;
-            $minor=(int)round((float)$rate*100);
-            $prices[wjson([$label,$minor,$row['from']])]=[
+            $discount=$discountForRate===null ? null : $discountForRate($row);
+            $minor=$discount['minor']??(int)round((float)$rate*100);
+            $prices[wjson([$label,$minor,$row['from'],$discount['discount']??null])]=[
                 'option'=>array_search($label,WORKSPACE_TRIP_CHARGE_VARIANTS[$field]??[],true) ?: '',
                 'label'=>$label,'amount'=>workspace_trip_amount_label($minor),'minor'=>$minor,'from'=>$row['from'],
-            ];
+            ]+($discount===null ? [] : ['discount'=>$discount['discount']]);
         }
     }
     return ['prices'=>array_values($prices)];
 }
 
-function workspace_trip_charge_context(array $row,int $catalogId,string $date): array {
+function workspace_trip_charge_context(array $row,int $catalogId,string $date,?array $source=null,bool $withRateKeys=false): array {
     $values=$row['values'];
     if (!preg_match('/^(20|40|45)(?:\s*(?:ф(?:ут(?:а|ов)?)?\.?|ft|\x27|DC|HC|DV|PW|OT|FR|RF))?$/iuD',
         trim(workspace_string($values['I']??'')),$size)) {
         return ['prices'=>[],'message'=>'Укажите размер контейнера.'];
     }
-    $source=workspace_terminal_tariff_source($catalogId);
+    $source??=workspace_terminal_tariff_source($catalogId);
     $catalog=$source['catalog'];
     $reference=$row['references']['E']??[];
     $id=($reference['catalogId']??null)===$catalogId ? $reference['id']
         : ($catalog['names'][vitrine_catalog_key(workspace_string($values['E']??''))]??null);
     $terminal=$catalog['ids'][$id]??null;
     if ($terminal===null) return ['prices'=>[],'message'=>'Укажите терминал постановки.'];
-    $data=workspace_terminal_tariff_data($catalogId,$date,(string)$terminal,$source);
+    $data=workspace_terminal_tariff_data($catalogId,$date,(string)$terminal,$source,$withRateKeys);
     $mode=workspace_trip_tariff_mode(workspace_string($values['AZ']??''));
-    return ['rows'=>$data['terminals'][$terminal]['rows']??[],'size'=>(int)$size[1],'mode'=>$mode];
+    return ['rows'=>$data['terminals'][$terminal]['rows']??[],'size'=>(int)$size[1],'mode'=>$mode,
+        'terminal'=>$terminal,'terminalName'=>$data['options'][$terminal]??$catalog['labels'][$terminal],
+        'editionDates'=>$data['editionDates'],'completeFrom'=>$data['complete']['effectiveFrom']??null];
 }
 
 function workspace_trip_charge_rates(array $row,int $catalogId,string $field,string $date): array {

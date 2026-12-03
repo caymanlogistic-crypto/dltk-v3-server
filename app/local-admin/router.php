@@ -2,30 +2,86 @@
 declare(strict_types=1);
 require_once __DIR__.'/src/bootstrap.php';
 try {
+    $diagnosticsStart = (runtime_config()['DIAGNOSTICS_ENABLED'] ?? '') === '1' ? hrtime(true) : null;
     secure_request();
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
+    $workspaceSection = $_GET['section'] ?? 'history';
+    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
+    $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
+        '/api/diagnostics/live', '/api/diagnostics/live/authorize'], true);
+    if ($diagnosticsRoute || $diagnosticsStart !== null) {
+        require_once __DIR__.'/src/Diagnostics.php';
+        if ($diagnosticsStart !== null && $path!=='/api/system/integrations/reveal' && diagnostics_enabled()) {
+            DiagnosticsRequest::begin($path, $diagnosticsStart);
+        }
+    }
     require_once __DIR__.'/src/Workspace.php';
+    if ($diagnosticsRoute) diagnostics_route($path);
     if($path==='/api/health'){
         if(!in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true))throw new ApiError('method','Метод не поддерживается.',405);
         workspace_db()->query('SELECT 1');
         json_response(['marker'=>APP_MARKER,'status'=>'ok','database'=>'ready','googleSyncEnabled'=>false]);
     }
+    $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    $authStart = $diagnostics ? hrtime(true) : null;
     workspace_auth_route($path);
+    if ($diagnostics) {
+        $diagnostics->authComplete($authStart);
+        $diagnostics->startHandler();
+    }
+    if (in_array($path,['/system/integrations','/api/system/integrations','/api/system/integrations/reveal'],true)) {
+        require_once __DIR__.'/src/Integrations.php';
+        integrations_route($path);
+        return;
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
-    if ($path === '/workspace' && ($_GET['section'] ?? null) === 'users') {
+    if ($path === '/api/vitrine/tab-session') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
+        if (!hash_equals(csrf_token(), $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
+            throw new ApiError('csrf','Сеанс Витрины изменился.',403);
+        }
+        http_response_code(204);
+        return;
+    }
+    $tabIssue = $_GET['tabIssue'] ?? null;
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
+        && (in_array($path, ['/vitrine', '/vitrine/'], true)
+            || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
+        $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
+        if ($tabMessageEmbedded) {
+            require_once __DIR__.'/src/Vitrine.php';
+            vitrine_quick_catalog_validate_directory($_GET['quickCatalog'], vitrine_directory_requested());
+            app_frame_headers(true);
+        }
+        $query = $_GET;
+        unset($query['tabIssue']);
+        $tabRetryUrl = app_url_path($path).($query ? '?'.http_build_query($query) : '');
+        require __DIR__.'/views/vitrine.php';
+        return;
+    }
+    if ($path === '/workspace' && $workspaceSection === 'users') {
         workspace_employee_require_view_scope();
         $url = '/vitrine?catalog=employees';
         header('Location: '.(function_exists('app_url_path') ? app_url_path($url) : $url),true,302);
         return;
     }
-    if($path==='/workspace'){$currentUser=workspace_current_user();require __DIR__.'/views/workspace.php';return;}
+    if ($path==='/workspace') {
+        $currentUser=workspace_current_user();
+        if ($workspaceSection==='activity') workspace_activity_require_report();
+        require __DIR__.'/views/workspace.php';
+        return;
+    }
     if($path==='/'||$path==='/index.php'){header('Location: '.app_url_path('/vitrine?table=vyvoz'),true,302);return;}
     if($path==='/api/vitrine/directory-excel') { require __DIR__.'/src/Vitrine.php'; workspace_directory_excel_endpoint(); }
     if($path==='/api/vitrine/terminal-tariff-excel') {
         require __DIR__.'/src/WorkspaceTerminalTariffExcel.php';
         workspace_terminal_tariff_excel_endpoint();
+    }
+    if($path==='/api/vitrine/terminal-tariff-discount') {
+        require_once __DIR__.'/src/WorkspaceTerminalTariffs.php';
+        workspace_terminal_tariff_discount_endpoint();
     }
     if(in_array($path,['/api/vitrine/rows','/api/vitrine/paste-check','/api/vitrine/statuses','/api/vitrine/cell','/vitrine','/vitrine/'],true)){
         require __DIR__.'/src/Vitrine.php';

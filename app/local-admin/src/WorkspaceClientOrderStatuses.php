@@ -160,7 +160,7 @@ function workspace_order_status_row_action(array $body,string $directory = 'clie
                 if ($count) throw new ApiError('entry_in_use','Статус «'.$before['label'].'» используется. Связанных заказов — '.$count.'. Удалить его нельзя.',409);
             } else workspace_assert_unique_order_status($statuses,$before['label'],$code);
             if ($action === 'check_delete') {
-                workspace_db()->commit();
+                workspace_commit();
                 return ['name'=>$before['label']];
             }
             $after = array_replace($before,['active'=>$restore,'revision'=>$before['revision']+1]);
@@ -171,7 +171,7 @@ function workspace_order_status_row_action(array $body,string $directory = 'clie
         workspace_audit(['category'=>'catalog','label'=>workspace_order_status_directory($directory)['title'],'before'=>$before,
             'after'=>$after+($action==='delete' ? ['reason'=>$body['reason']] : []),
             'action'=>match($action) {'add'=>'create','restore'=>'restore','delete'=>'delete',default=>'archive'}]);
-        workspace_db()->commit();
+        workspace_commit();
         return ['id'=>$after['id'],'revision'=>$after['revision']];
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();

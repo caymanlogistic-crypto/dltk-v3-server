@@ -187,7 +187,8 @@ function vitrine_find_unload_point(array $table,array $record,array $values,int 
     $clientRef=(int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='B'",[$record['id']])->fetchColumn();
     $clientKey=vitrine_unload_client_key($table,workspace_string($values['B']??''),$clientRef);
     $input=vitrine_catalog_key($value);
-    foreach (workspace_unload_points($catalogId) as $point) {
+    $clientId=str_starts_with($clientKey,'id:') ? (int)substr($clientKey,3) : null;
+    foreach (workspace_unload_points($catalogId,$clientId) as $point) {
         if ($pointId && (int)$point['id']!==$pointId) continue;
         if (!$point['active'] || $point['review_required'] || $point['client']==='') continue;
         if ($input!==vitrine_catalog_key($point['address'])) continue;
@@ -227,6 +228,9 @@ function vitrine_require_manual_field(array $table,string $column): void {
     }
     if ($column==='Z' && workspace_trip_margin_enabled($table)) {
         throw new ApiError('derived_field','Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.',403);
+    }
+    if ($table['slug']==='vyvoz' && isset(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS[$column])) {
+        throw new ApiError('derived_field','Сумма рассчитывается по «Итогу ТО». Эту ячейку нельзя редактировать.',403);
     }
     if (workspace_trip_storage_enabled($table) &&
         (in_array($column,WORKSPACE_TRIP_STORAGE_FIELDS,true) || isset(WORKSPACE_TRIP_TOTAL_FIELDS[$column]))) {

@@ -3,11 +3,35 @@
  'use strict';
  const root=document.getElementById('ws-content');if(!root)return;
  const csrf=document.querySelector('meta[name="csrf-token"]').content;
- document.querySelector('form[action$="/logout"]')?.addEventListener('submit',async event=>{event.preventDefault();try{const response=await fetch(window.DltkPaths.path('/logout'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:'{}'});const result=await response.json();if(!response.ok)throw Error(result.error?.message||'Не удалось выйти.');location.href=window.DltkPaths.path(result.redirect||'/login');}catch(e){error(e);}});
- const params=new URLSearchParams(location.search),section=params.get('section')||'history';let boot,liveRefresh=null,liveTimer=0;
+ const usable=()=>!window.VitrineTabGate || window.VitrineTabGate.active();
+ document.querySelector('form[action$="/logout"]')?.addEventListener('submit',async event=>{
+   event.preventDefault();
+   try {
+     const response=await fetch(window.DltkPaths.path('/logout'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:'{}'});
+     const result=await response.json();
+     if(!response.ok)throw Error(result.error?.message||'Не удалось выйти.');
+     if (window.VitrineTabGate) window.VitrineTabGate.announceSessionChange();
+     else {
+       try {
+         const channel = new BroadcastChannel('dltk-vitrine-session:' + window.DltkPaths.base);
+         channel.postMessage(null);
+         channel.close();
+       } catch { /* The other tab verifies the session when focused. */ }
+     }
+     location.href=window.DltkPaths.path(result.redirect||'/login');
+   } catch(e) { error(e); }
+ });
+ const params=new URLSearchParams(location.search),section=document.body.dataset.workspaceSection;let boot,liveRefresh=null,liveTimer=0;
  function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text??'');return n;}
- function error(e){window.PlanexNotifications.show({tone:'danger',message:e.message||'Не удалось выполнить действие.'});}
- async function api(path,body){const r=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});const d=await r.json();if(!r.ok||d.error)throw Error(d.error?.message||'Ошибка запроса.');return d;}
+ function error(e){if(usable())window.PlanexNotifications.show({tone:'danger',message:e.message||'Не удалось выполнить действие.'});}
+ async function api(path,body) {
+   if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
+   const response=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
+   const data=await response.json();
+   if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
+   if (!response.ok||data.error) throw Error(data.error?.message||'Ошибка запроса.');
+   return data;
+ }
  function button(text,fn,primary=false){const b=el('button','btn'+(primary?' btn-primary':''),text);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(error);return b;}
  function input(label,type='text',value=''){const wrap=el('label','ws-field',label),field=el('input','ws-input');field.type=type;field.value=value;wrap.append(field);return{wrap,field};}
  function select(label,options,value=''){const wrap=el('label','ws-field',label),selected=options.find(o=>String(o.value)===String(value)),s=window.VitrineSelect.create(options.map(o=>({value:o.label,label:o.label})),selected?.label||'');wrap.append(s.element);return{wrap,field:{get value(){return String(options.find(o=>o.label===s.field.value)?.value??'');}}};}
@@ -20,12 +44,102 @@
  toolbar.append(tab.wrap,row.wrap);if(person)toolbar.append(person.wrap);toolbar.append(button('Показать изменения',()=>load(),true));root.append(toolbar,el('p','ws-muted','Выберите таблицу и номер строки, чтобы увидеть всю её историю. Пустой номер — общий журнал.'),holder);liveRefresh=()=>load();await load();}
  function time(value){if(!value)return'—';const d=new Date(String(value).replace(' ','T')+(/Z$|[+]\d\d:\d\d$/.test(value)?'':'Z'));return Number.isNaN(+d)?value:d.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});}
  function format(value){return value===null?'∅':typeof value==='object'?JSON.stringify(value):String(value??'');}
- function action(v){return({edit:'Изменение',save:'Изменение',create:'Создание',reset:'Исходное',archive:'Архивация',restore:'Восстановление',delete:'Удаление',paste:'Вставка',undo:'Отмена',import:'Импорт'})[v]||v;}
+ function action(v){return({edit:'Изменение',save:'Изменение',create:'Создание',reset:'Исходное',archive:'Архивация',restore:'Восстановление',delete:'Удаление',paste:'Вставка',undo:'Отмена',redo:'Возврат',import:'Импорт'})[v]||v;}
  function check(label,checked){const wrap=el('label','checkbox-item'),field=el('input');field.type='checkbox';field.checked=checked;wrap.append(field,el('span','',label));return{wrap,field};}
  const renderCatalogs = window.WorkspaceCatalogs.create({root,api,el,button,input,check,table,modal});
  async function catalogs() { liveRefresh = catalogs; await renderCatalogs(); }
  async function reports(){liveRefresh=reports;const d=await api('reports'),cards=el('div','ws-cards');for(const [title,count] of [['Таблиц',d.totals.tables],['Строк',d.totals.rows],['Изменений',d.totals.changes]]){const c=el('div','ws-card',title);c.append(el('strong','',count));cards.append(c);}root.replaceChildren(cards,el('h2','','Наборы данных'),table(['Таблица','Строк',''],d.tables.map(t=>{const a=el('a','','Открыть');a.href=window.DltkPaths.path('/vitrine?table='+encodeURIComponent(t.slug));return[t.title,t.rowCount,a];})),el('h2','','Изменения по сотрудникам'),table(['Сотрудник','Изменений'],d.byUser.map(u=>[u.name,u.count])),el('h2','','Изменения по таблицам'),table(['Таблица','Изменений'],d.byTable.map(t=>[t.title,t.count])));}
- async function start(){boot=await api('bootstrap');const nav=document.getElementById('ws-tables');boot.tables.forEach(t=>{const a=el('a','',t.title);a.href=window.DltkPaths.path('/vitrine?table='+encodeURIComponent(t.slug));nav.append(a);});document.getElementById('ws-user').textContent=boot.user.name+' · '+boot.user.roles.map(roleName).join(', ');const titles={history:'Журнал изменений',catalogs:'Справочники',reports:'Сводные'};document.getElementById('ws-title').textContent=titles[section]||titles.history;document.querySelectorAll('.ws-sections a').forEach(a=>{if(new URL(a.href).searchParams.get('section')===section)a.setAttribute('aria-current','page');});await({history,catalogs,reports}[section]||history)();}
- window.addEventListener('workspace:event',event=>{if(['preferences.changed','grid.layout.changed','grid.color_default.changed'].includes(event.detail?.event))return;clearTimeout(liveTimer);liveTimer=setTimeout(()=>{if(!document.querySelector('dialog[open]'))Promise.resolve(liveRefresh?.()).catch(error);},200);});
- start().catch(error);
+ function activityDuration(seconds) {
+   const hours=Math.floor(seconds/3600),minutes=Math.floor(seconds/60)%60,remainder=seconds%60;
+   return [hours && hours+' ч',minutes && minutes+' мин',remainder && remainder+' с'].filter(Boolean).join(' ') || '0 с';
+ }
+ const activityKinds = {
+   edit:'Правка ячейки',paste:'Вставка',clear:'Очистка',create_row:'Создание строки',rows:'Действия со строками',
+   catalog:'Правка справочника',form:'Сохранение формы',management:'Управление',import:'Импорт',undo:'Отмена',redo:'Возврат',
+ };
+ function activityOperationButton(employee) {
+   if (!employee.operations) return '0';
+   const details=button(String(employee.operations),()=> {
+     const {b}=modal('Операции · '+employee.name);
+     b.append(table(['Действие','Операции','Изменено ячеек'],
+       Object.entries(activityKinds).filter(([key])=>employee.details[key]).map(([key,title])=> {
+         const {count,changedCells}=employee.details[key];
+         return [title,count,changedCells || '—'];
+       })));
+   });
+   details.setAttribute('aria-label','Операции сотрудника '+employee.name+', '+employee.operations);
+   return details;
+ }
+ async function activity() {
+   const toolbar=el('div','ws-toolbar');
+   const period=select('Период',[{value:'day',label:'День'},{value:'week',label:'Неделя'}],
+     params.get('period')==='week' ? 'week' : 'day');
+   const dateField=el('div','ws-field');
+   const date=el('button','btn','Выбрать дату');
+   date.type='button';
+   date.setAttribute('aria-haspopup','dialog');
+   date.setAttribute('aria-expanded','false');
+   dateField.append(el('span','','Дата, МСК'),date);
+   const holder=el('div');
+   let generation=0,selected=params.get('date')||'';
+   const calendar={
+     label:'Дата отчёта, МСК',min:'2000-01-01',max:window.VitrineCalendar.todayKey(),
+     value:()=>selected,
+     onSelect(value) {
+       selected=value;
+       load().catch(error);
+     },
+   };
+   window.VitrineCalendar.attachTrigger(date,calendar);
+   toolbar.append(period.wrap,dateField);
+   root.replaceChildren(toolbar,holder);
+   function localDate(value) {
+     return new Date(value+'T00:00:00Z').toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
+   }
+   async function load() {
+     const request=++generation;
+     const query=new URLSearchParams({period:period.field.value});
+     if (selected) query.set('date',selected);
+     const report=await api('employee-activity?'+query);
+     if (request!==generation) return;
+     calendar.max=report.today;
+     selected=report.date;
+     date.textContent=localDate(selected);
+     date.setAttribute('aria-label','Дата, МСК · '+date.textContent);
+     const dates=report.from===report.to ? localDate(report.from) : localDate(report.from)+' – '+localDate(report.to);
+     holder.replaceChildren(el('h2','',dates));
+     if (!report.hasCoverage) {
+       holder.append(el('p','ws-empty',report.startedAt
+         ? 'За этот период данных нет. Сбор начат '+time(report.startedAt)+'.'
+         : 'Сбор активности ещё не включён.'));
+       return;
+     }
+     if (report.startedAt.slice(0,10)>=report.from && report.startedAt.slice(0,10)<=report.to) {
+       holder.append(el('p','ws-empty','Сбор данных в этом периоде начат '+time(report.startedAt)+'.'));
+     }
+     holder.append(table(['Сотрудник','Итого работа в системе','Просмотр таблиц','Активное время','Операции'],
+       report.employees.map(employee=>[employee.name,activityDuration(employee.totalSeconds),
+         activityDuration(employee.readingSeconds),activityDuration(employee.activeSeconds),activityOperationButton(employee)])));
+   }
+   period.wrap.addEventListener('change',()=>load().catch(error));
+   await load();
+ }
+ async function start() {
+   boot=await api('bootstrap');
+   if (!usable()) return;
+   const nav=document.getElementById('ws-tables');
+   for (const t of boot.tables) {
+     const a=el('a','',t.title);
+     a.href=window.DltkPaths.path('/vitrine?table='+encodeURIComponent(t.slug));
+     nav.append(a);
+   }
+   document.getElementById('ws-user').textContent=boot.user.name+' · '+boot.user.roles.map(roleName).join(', ');
+   for (const a of document.querySelectorAll('.ws-sections a')) {
+     if (new URL(a.href).searchParams.get('section')===section) a.setAttribute('aria-current','page');
+   }
+   await({history,catalogs,reports,activity}[section]||history)();
+ }
+ window.addEventListener('workspace:event',event=>{if(['preferences.changed','grid.layout.changed','grid.color_default.changed','undo.available'].includes(event.detail?.event))return;clearTimeout(liveTimer);liveTimer=setTimeout(()=>{if(!document.querySelector('dialog[open]'))Promise.resolve(liveRefresh?.()).catch(error);},200);});
+ const ready = start().catch(error);
+ window.VitrinePageNavigation?.waitFor(ready);
 })();

@@ -3,9 +3,14 @@ declare(strict_types=1);
 
 function vitrine_directory_requested(): ?string {
     if (!isset($_GET['catalog'])) return null;
-    if (!is_string($_GET['catalog']) || (!in_array($_GET['catalog'],['clients','employees','roles','flight-statuses','entries'],true)
+    if (($_GET['catalog']==='entries' && ($_GET['discounts']??null)==='1')) return 'terminal-discounts';
+    if (!is_string($_GET['catalog']) || (!in_array($_GET['catalog'],['clients','employees','roles','flight-statuses','entries','integrations','terminal-discounts'],true)
         && workspace_order_status_directory($_GET['catalog'])===null)) {
         throw new ApiError('not_found','Страница справочника не найдена.',404);
+    }
+    if ($_GET['catalog']==='integrations') {
+        require_once __DIR__.'/WorkspaceIntegrationGrid.php';
+        workspace_integration_require();
     }
     return $_GET['catalog'];
 }
@@ -28,6 +33,14 @@ function workspace_directory_order_entries(array $entries,int|string $catalogId)
 }
 
 function workspace_directory_grid_model(string $directory): array {
+    if ($directory==='integrations') {
+        require_once __DIR__.'/WorkspaceIntegrationGrid.php';
+        return workspace_integration_grid_model();
+    }
+    if ($directory === 'terminal-discounts') {
+        require_once __DIR__.'/WorkspaceTerminalTariffs.php';
+        return workspace_terminal_tariff_discount_grid_model();
+    }
     if ($directory === 'entries') return workspace_catalog_directory_model();
     if ($directory === 'clients') return workspace_client_grid_model();
     if ($directory === 'flight-statuses') {
@@ -54,13 +67,21 @@ function workspace_directory_grid_model(string $directory): array {
     ];
 }
 
-function workspace_directory_grid_data(string $directory, ?array $requestedRows = null): array {
-    if ($directory === 'entries') return workspace_catalog_directory_data($requestedRows);
-    if ($directory === 'clients') return workspace_client_grid_data($requestedRows);
+function workspace_directory_grid_data(string $directory,?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
+    if ($directory==='integrations') {
+        require_once __DIR__.'/WorkspaceIntegrationGrid.php';
+        return workspace_integration_grid_data($requestedRows,$complete,$ignoreToolbar);
+    }
+    if ($directory === 'terminal-discounts') {
+        require_once __DIR__.'/WorkspaceTerminalTariffs.php';
+        return workspace_terminal_tariff_discount_grid_data($requestedRows,$complete,$ignoreToolbar);
+    }
+    if ($directory === 'entries') return workspace_catalog_directory_data($requestedRows,$complete,$ignoreToolbar);
+    if ($directory === 'clients') return workspace_client_grid_data($requestedRows,$complete,$ignoreToolbar);
     $model = workspace_directory_grid_model($directory);
     $employees = $directory === 'employees';
     $archive = ($_GET['archive'] ?? null) === '1';
-    $search = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
+    $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
     $flightStatuses = $directory === 'flight-statuses';
     $statusDirectory = workspace_order_status_directory($directory);
     $orderStatuses = $statusDirectory !== null || $flightStatuses;
@@ -111,7 +132,7 @@ function workspace_directory_grid_data(string $directory, ?array $requestedRows 
         if ($search !== '' && mb_stripos(implode(' ',array_diff_key($values,['C'=>true])),$search) === false) continue;
         $id = $entry['id'];
         $rowIds[] = $id;
-        if ($requested === null ? count($rows)>=100 : !isset($requested[$id])) continue;
+        if (!$complete && ($requested === null ? count($rows)>=100 : !isset($requested[$id]))) continue;
         $row = [
             'rowIndex'=>$id, 'rowLabel'=>count($rowIds), 'values'=>$values,
             'kinds'=>array_fill_keys(array_keys($values),'text'),

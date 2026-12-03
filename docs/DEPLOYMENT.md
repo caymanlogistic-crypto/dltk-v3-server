@@ -117,6 +117,35 @@ sudo docker compose --project-name dltk-v3-test -f compose.yaml -f deploy/compos
 
 Do not dump compose configuration/environment or arbitrary SQL row contents into a public report. Data backup/restore needs a separate approved procedure and actual restore verification; this initial deployment helper is not a backup scheduler.
 
+## Необязательная проекция исторических значений Витрины
+
+Сначала примените `deploy/vitrine_import_display.sql` на выбранной схеме MySQL 8.4 штатным администратором. Таблица `record_import_display` содержит производные строки с версией алгоритма и хэшем исходного импортного блока. SQL можно выполнить повторно. Веб-учётке достаточно `SELECT` на новой таблице. Для заполнения используйте отдельное приватное подключение с правами `SELECT` на источники и `SELECT`, `INSERT`, `UPDATE` на проекцию.
+
+Запустите `php tools/backfill_vitrine_import_display.php --apply` с `DLTK_CONFIG_FILE`, указывающим на это подключение. Команда обрабатывает записи порциями по 64 и сохраняет результат только при совпадении хэша считанного исходника. Её можно повторить после обновления импорта или для новой версии проекции. Сверьте подсказки D «Релиз», E «Постановка» и расчётных полей на одинаковых выборках, включая архив и ограниченные права.
+
+Проверьте покрытие перед включением. Запрос возвращает только количества по активным и архивным строкам с импортными данными.
+
+```sql
+SELECT r.archived, COUNT(*) AS imported_rows, COUNT(p.record_id) AS current_projection_rows
+FROM records r
+JOIN table_definitions t ON t.id=r.table_id AND t.slug='vyvoz'
+LEFT JOIN record_import_display p ON p.record_id=r.id AND p.projection_version=2
+    AND JSON_TYPE(p.payload)='OBJECT' AND p.source_sha=UNHEX(SHA2(r.metadata_zlib,256))
+WHERE r.metadata_zlib IS NOT NULL
+GROUP BY r.archived;
+```
+
+Порционное заполнение пишет только в производную таблицу. Оно сохраняет счётчики записей, Undo, журнала, outbox и идемпотентности. Запустите заполнение до установки флага, по возможности вне основной нагрузки. При частичном заполнении оставшиеся строки читаются через исходный блок.
+
+Включите чтение этой командой.
+
+```sql
+INSERT INTO workspace_meta (`key`,value) VALUES ('vitrine_import_display_projection',CAST('2' AS JSON))
+ON DUPLICATE KEY UPDATE value=CAST('2' AS JSON);
+```
+
+Редакции, справочные имена, тарифы и расчёты читаются из текущих источников. Версия 2 добавляет D «Релиз». При флаге `1` поля из прежней проекции читают строки версий 1 и 2. Для D используется исходный импортный блок. После установки флага `2` строки версии 1 по-прежнему пригодны для прежних полей. Для D они, как и отсутствующие строки или строки с другим хэшем, возвращают чтение к исходному блоку. Чтобы выключить ускорение D, верните флаг `1`. Удаление ключа `vitrine_import_display_projection` выключает всю проекцию. Если откатывается и само приложение, версия 1 приложения продолжит читать исходный импорт. Для восстановления её ускорения повторно заполните проекцию из той версии и установите флаг `1`.
+
 ## WebSocket/presence behavior
 
 The server copy reads the same private INI as PHP, accepts only the configured APP_URL origin, and binds0.0.0.0:33386 only inside its backend network. nginx `/ws` handles Upgrade. One reusable SQL connection/outbox poller serves all clients; single-use tickets, active/auth_version checks, per-user preferences, durable replay, presence leases and clipboard action events are preserved. Ephemeral editing markers do not write values/history/outbox. Any access_rules currently fail closed for event delivery; full restricted-data policies remain a future feature.

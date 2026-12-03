@@ -10,7 +10,7 @@ function workspace_role_row_action(array $body): array {
     workspace_begin();
     try {
         $result=workspace_role_row_write($body);
-        workspace_db()->commit();
+        workspace_commit();
         return $result;
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();

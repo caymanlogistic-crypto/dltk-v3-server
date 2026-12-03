@@ -80,6 +80,43 @@ storage_check(workspace_trip_services_client_amount(['BG'=>'125','CJ'=>'20,50'],
     '1 345,50','Client total uses customer storage and the same service amounts');
 storage_check(workspace_trip_services_client_amount([],null,$amended),'—','Unavailable client amounts are shown as a dash');
 storage_check(workspace_trip_storage_client_free_days(['F'=>'0']),0,'A zero-day client allowance remains valid');
+$termsTariff=static fn()=>[
+    ...storage_rows($before,2,[[3,null,100]]),...storage_rows($after,2,[[3,null,300]]),
+];
+$termsStorage=static fn(?int $svh,?int $terminal)=>workspace_terminal_storage_calculate(
+    '2026-11-02','2026-11-05','2026-11-08',40,[$first],$termsTariff,clientFreeDays:$terminal,clientSvhFreeDays:$svh
+);
+storage_check(array_column([$termsStorage(null,null),$termsStorage(0,2),$termsStorage(1,0)],'total'),
+    [50000,70000,120000],'SVH and post-release days use independent allowances');
+storage_check(workspace_client_validate_requisites(['G'=>'00','H'=>'1000.25']),['G'=>'0','H'=>'1 000,25'],
+    'Store an explicit zero for SVH and normalize commission in rubles');
+$clientTerms=['H'=>'1 000'];
+$processing=['train'=>['factor'=>'2']];
+$manualCommission=workspace_trip_service_commission_changes(['train'=>'1 500'],[],$processing,$clientTerms,true);
+storage_check($manualCommission,['train'=>150000],'Store the absolute commission as integer kopecks');
+storage_check(workspace_trip_services_client_amount(['BK'=>'200'],$termsStorage(0,2),[],$processing,100000,[]),
+    '2 900','Client pays the service commission per unit');
+storage_check(workspace_trip_services_client_amount(['BK'=>'200'],$termsStorage(0,2),[],$processing,100000,$manualCommission),
+    '2 400','Client total uses the overridden commission once');
+storage_check(workspace_trip_service_commission_changes(['train'=>''],$manualCommission,$processing,$clientTerms,true),
+    [],'Clearing commission restores the automatic amount');
+storage_check(workspace_trip_service_commission_changes([],$manualCommission,['train'=>['factor'=>'0']],null,false),
+    [],'Removing processing clears its saved commission');
+$inspection=['inspection-100'=>['factor'=>'1']];
+workspace_trip_service_validate_variants([], $processing+$inspection);
+workspace_trip_service_validate_variants([], $processing+['train:2'=>['factor'=>'1']]);
+foreach ([
+    $processing+['wagon'=>['factor'=>'1']],
+    $inspection+['inspection-10-50'=>['factor'=>'1']],
+] as $conflict) {
+    workspace_trip_service_validate_variants($conflict,$conflict);
+    try {
+        workspace_trip_service_validate_variants([],$conflict);
+        throw new RuntimeException('Expected conflicting service variants to be rejected.');
+    } catch (ApiError $error) {
+        storage_check($error->publicCode,'conflicting_terminal_services','Reject new conflicts and preserve existing ones');
+    }
+}
 $reset=workspace_trip_storage_override_changes(['terminal:BE'=>null],$amended,$storageQuote);
 storage_check(array_keys($reset),['client:BE'],'Restoring the terminal rate preserves the client entry');
 storage_check(workspace_trip_storage_adjusted_total($terminal,$reset),[30000,['BC'=>'0','BE'=>'1']],
@@ -301,10 +338,10 @@ storage_check(workspace_trip_service_operation_amounts([
 ],$operationColumns),['CO'=>'700','CP'=>'500','CQ'=>'110','CR'=>'440'],
     'Categories remain separate, repeated entries combine, and totals with unknown treatment are not allocated');
 $_GET=['tripServiceColumns'=>'1'];
-storage_check(workspace_project_trip_service_columns($operationColumns),[],
+storage_check(workspace_project_trip_api_columns($operationColumns),[],
     'Previously opened tabs receive only the columns they know');
 $_GET=['tripServiceColumns'=>'1','tripOperationColumns'=>'1'];
-storage_check(workspace_project_trip_service_columns($operationColumns),$operationColumns,
+storage_check(workspace_project_trip_api_columns($operationColumns),$operationColumns,
     'Current tabs receive all operation columns');
 $mainGrid=['columns'=>[...$tripColumns,...$operationColumns],'defaultHiddenColumns'=>['AN','CO','CP','CQ','CR','CS'],
     'columnVisibilityVersion'=>1,'columnVisibilityNewHidden'=>array_column($operationColumns,'letter')];
@@ -317,9 +354,33 @@ $mainGrid['columnVisibilityAdditions']=[2=>['CT']];
 storage_check(workspace_upgrade_grid_preferences($mainGrid,['settings'=>['hidden'=>['CP']],'columnVisibilityVersion'=>1])['settings']['hidden'],
     ['CP','CT'],'An existing main layout hides only the newly introduced subtotal');
 $subtotal=[['letter'=>'CT','tripService'=>true,'tripServiceSubtotal'=>true]];
-storage_check(workspace_project_trip_service_columns($subtotal),[],'Previously opened tabs omit the new subtotal column');
+storage_check(workspace_project_trip_api_columns($subtotal),[],'Previously opened tabs omit the new subtotal column');
 $_GET['tripServiceSubtotals']='1';
-storage_check(workspace_project_trip_service_columns($subtotal),$subtotal,'Current tabs receive the subtotal column');
+storage_check(workspace_project_trip_api_columns($subtotal),$subtotal,'Current tabs receive the subtotal column');
+$settlementColumns=array_map(static fn(string $letter): array=>['letter'=>$letter],WORKSPACE_TRIP_SETTLEMENT_COLUMNS);
+storage_check(workspace_project_trip_api_columns($settlementColumns),[],'Previously opened tabs omit settlement columns');
+$_GET['tripInvoiceColumns']='1';
+storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),['CU','CV','CW','CX'],
+    'Tabs from the first invoice release keep the transport columns');
+$_GET['tripInvoiceColumns']='2';
+storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
+    ['CU','CV','CW','CX','CY','CZ','DA','DB'],'Tabs from the terminal invoice release keep both invoice groups');
+$_GET['tripInvoiceColumns']='3';
+storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
+    ['CU','CV','CW','CX','DC','DD','DE','CY','CZ','DA','DB'],'Current tabs receive terminal totals before terminal invoices');
+$_GET['tripView']='counterparty-settlements';
+$settlementGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$settlementColumns]);
+$priorOrder=['CW','CX','CU','CV','CY','CZ','DA','DB'];
+storage_check(workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>$priorOrder]])['settings']['order'],
+    ['CW','CX','CU','CV','DC','DD','DE','CY','CZ','DA','DB'],'Add totals before the terminal block in saved column orders');
+storage_check(workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>[]]])['settings']['order'],
+    ['CU','CV','CW','CX','DC','DD','DE','CY','CZ','DA','DB'],'Supply both invoice groups to orders saved before invoices');
+storage_check(workspace_trip_terminal_total_values('9 876,54','9 999,01'),
+    ['DC'=>'9 876,54','DD'=>'9 999,01','DE'=>'-122,47'],'Terminal margin uses exact kopecks and can be negative');
+storage_check(workspace_trip_terminal_total_values('—','0'),
+    ['DC'=>'','DD'=>'0','DE'=>''],'Unavailable client amount leaves margin empty and preserves zero expense');
+storage_check(workspace_trip_terminal_total_values('0','0'),
+    ['DC'=>'0','DD'=>'0','DE'=>'0'],'Zero income and expense have a zero margin');
 $_GET=$previousQuery;
 $values=workspace_trip_services_amounts([
     'crane'=>$unit('3 721','1,5'),'crane:1'=>$unit('100','2'),
@@ -363,13 +424,19 @@ storage_check(workspace_trip_services_days(['values'=>$existingDates],['BA'=>tru
     ['BC'=>'4'],'The form only discloses days that can be read from visible dates');
 storage_check(workspace_trip_services_date_changes(['BA'=>'041126','BB'=>'','BD'=>'10.11.26'],$existingDates,$storageAccess),
     ['BA'=>'04.11.26','BB'=>''],'Normalize edits and preserve optional dates');
-foreach ([
-    [['BD'=>'081126'],$storageAccess,'invalid_storage_dates'],
-    [['BD'=>'081126'],['BA'=>false,'BB'=>false,'BD'=>true],'invalid_storage_dates'],
+$invalidDateEdits=[
     [['BD'=>'081126'],['BD'=>true],'forbidden'],
     [['BB'=>'311126'],$storageAccess,'invalid_storage_dates'],
     [['BB'=>'101126'],['BA'=>true,'BB'=>false,'BD'=>true],'forbidden'],
-] as [$dates,$access,$error]) {
+];
+if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS) {
+    $invalidDateEdits[]=[['BD'=>'081126'],$storageAccess,'invalid_storage_dates'];
+    $invalidDateEdits[]=[['BD'=>'081126'],['BA'=>false,'BB'=>false,'BD'=>true],'invalid_storage_dates'];
+} else {
+    storage_check(workspace_trip_services_date_changes(['BD'=>'081126'],$existingDates,$storageAccess),
+        ['BD'=>'08.11.26'],'An out-of-order departure can be saved while date restrictions are paused');
+}
+foreach ($invalidDateEdits as [$dates,$access,$error]) {
     try {
         workspace_trip_services_date_changes($dates,$existingDates,$access);
         throw new RuntimeException('Expected storage date validation to fail.');

@@ -3,13 +3,55 @@ declare(strict_types=1);
 $escape=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 $layoutUserId=(int)workspace_current_user()['id'];
 $canViewEmployees=workspace_employee_view_scope()!==null;
+$canViewActivity=workspace_activity_can_report();
+$showUndo=$workspaceSection==='catalogs';
+$scriptSource = $showUndo ? 'data-src' : 'defer src';
+$asset = static fn(string $name): string => $escape(app_url_path('/assets/'.$name));
 $personalPreset=workspace_edits_layout_defaults($layoutUserId) ? null : workspace_read_color_preset($layoutUserId);
 $colorPreset=$personalPreset['value']??workspace_read_default_color_preset()['value']??null;
+$sectionTitle=match ($workspaceSection) {
+    'catalogs'=>'Справочники', 'reports'=>'Сводные', 'activity'=>'Активность сотрудников', default=>'Журнал изменений',
+};
 ?>
-<!doctype html><html lang="ru" data-color-preset="<?= $colorPreset==='night' ? 'night' : 'light' ?>"><head><meta name="app-base-path" content="<?= htmlspecialchars(runtime_config()['APP_BASE_PATH'],ENT_QUOTES,'UTF-8') ?>"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= $escape(csrf_token()) ?>"><meta name="workspace-event-cursor" content="<?= (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn() ?>"><title>Рабочая система — ЛК ДЛТК</title>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unified-1'),ENT_QUOTES,'UTF-8') ?>">
+<!doctype html><html lang="ru" data-color-preset="<?= $colorPreset==='night' ? 'night' : 'light' ?>"><head><meta name="app-base-path" content="<?= htmlspecialchars(runtime_config()['APP_BASE_PATH'],ENT_QUOTES,'UTF-8') ?>"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= $escape(csrf_token()) ?>"><meta name="workspace-event-cursor" content="<?= (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn() ?>"><title><?= $escape($sectionTitle) ?> — ЛК ДЛТК</title>
+  <meta name="vitrine-navigation-account" content="<?= $layoutUserId ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
+  <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>" data-session="<?= workspace_activity_session_key() ?>">
+  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=terminal-discount-preview-3')) ?>">
 
-<script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-select.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-catalogs.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace.js?v=employee-access-1'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js'),ENT_QUOTES,'UTF-8') ?>"></script><script src="<?= htmlspecialchars(app_url_path('/assets/vitrine-theme.js'),ENT_QUOTES,'UTF-8') ?>"></script><script defer src="<?= htmlspecialchars(app_url_path('/assets/vitrine-clipboard-menu.js'),ENT_QUOTES,'UTF-8') ?>"></script></head>
-<body class="vitrine workspace"><header class="ws-header"><a class="ws-brand" href="<?= htmlspecialchars(app_url_path('/vitrine'),ENT_QUOTES,'UTF-8') ?>">ЛК ДЛТК</a><nav id="ws-tables" aria-label="Рабочие таблицы"></nav><span class="ws-user" id="ws-user"></span><form method="post" action="<?= htmlspecialchars(app_url_path('/logout'),ENT_QUOTES,'UTF-8') ?>"><input type="hidden" name="csrf" value="<?= $escape(csrf_token()) ?>"><button class="btn" type="submit">Выйти</button></form></header>
-<nav class="ws-sections" aria-label="Разделы"><a href="<?= htmlspecialchars(app_url_path('/workspace?section=history'),ENT_QUOTES,'UTF-8') ?>">Журнал изменений</a><a href="<?= htmlspecialchars(app_url_path('/workspace?section=catalogs'),ENT_QUOTES,'UTF-8') ?>">Справочники</a><a href="<?= htmlspecialchars(app_url_path('/workspace?section=reports'),ENT_QUOTES,'UTF-8') ?>">Сводные</a><?php if ($canViewEmployees): ?><a href="<?= htmlspecialchars(app_url_path('/vitrine?catalog=employees'),ENT_QUOTES,'UTF-8') ?>">Учётные записи</a><?php endif; ?></nav>
-<main class="ws-main"><div class="ws-caption"><h1 id="ws-title">Загрузка…</h1><span id="ws-connection" data-live-status>Серверный стенд · БД</span></div><div id="ws-content" aria-live="polite"<?= $canViewEmployees ? ' data-employee-filter' : '' ?>></div></main></body></html>
+<script src="<?= $asset('vitrine-page-navigation.js?v=1') ?>" <?= $showUndo ? 'data-await-tab' : 'data-await-page' ?>></script>
+<script src="<?= $asset('vitrine-theme.js') ?>"></script>
+<?php if ($showUndo): ?>
+<meta name="workspace-user" content="<?= $layoutUserId ?>">
+<meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($layoutUserId)) ?>">
+<script defer blocking="render" data-vitrine-gate-script src="<?= $asset('vitrine-tab-gate.js?v=document-ready-frame') ?>"></script>
+<template id="vitrine-startup-scripts">
+<?php endif; ?>
+<?php if ($workspaceSection==='activity'): ?>
+<script defer src="<?= $asset('vitrine-calendar.js?v=trip-day-jump') ?>"></script>
+<?php endif; ?>
+<?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=deduplicate-notices', 'vitrine-select.js',
+    'workspace-catalogs.js', 'workspace.js?v=employee-activity-calendar', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
+    'vitrine-clipboard-menu.js?v=trip-row-actions'] as $name): ?>
+<script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
+<?php endforeach; ?>
+<?php if ($showUndo): ?>
+<script data-src="<?= $asset('vitrine-undo.js?v=undo-redo') ?>"></script>
+</template>
+<?php endif; ?>
+</head>
+<body class="vitrine workspace" data-workspace-section="<?= $escape($workspaceSection) ?>">
+<?php if ($showUndo): ?>
+<?php require __DIR__.'/vitrine-tab-message.php'; ?>
+<div data-vitrine-tab-workspace hidden inert>
+<?php endif; ?>
+<header class="ws-header"><a class="ws-brand" href="<?= htmlspecialchars(app_url_path('/vitrine'),ENT_QUOTES,'UTF-8') ?>">ЛК ДЛТК</a><nav id="ws-tables" aria-label="Рабочие таблицы"></nav><span class="ws-user" id="ws-user"></span><form method="post" action="<?= htmlspecialchars(app_url_path('/logout'),ENT_QUOTES,'UTF-8') ?>"><input type="hidden" name="csrf" value="<?= $escape(csrf_token()) ?>"><button class="btn" type="submit">Выйти</button></form></header>
+<nav class="ws-sections" aria-label="Разделы">
+  <a href="<?= $escape(app_url_path('/workspace?section=history')) ?>">Журнал изменений</a>
+  <a href="<?= $escape(app_url_path('/workspace?section=catalogs')) ?>">Справочники</a>
+  <a href="<?= $escape(app_url_path('/workspace?section=reports')) ?>">Сводные</a>
+  <?php if ($canViewActivity): ?><a href="<?= $escape(app_url_path('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
+  <?php if ($canViewEmployees): ?><a href="<?= $escape(app_url_path('/vitrine?catalog=employees')) ?>">Учётные записи</a><?php endif; ?>
+</nav>
+<main class="ws-main"><div class="ws-caption"><h1 id="ws-title"><?= $escape($sectionTitle) ?></h1><?php if ($showUndo) require __DIR__.'/vitrine-undo-button.php'; ?><span id="ws-connection" data-live-status>Серверный стенд · БД</span></div><div id="ws-content" aria-live="polite"<?= $canViewEmployees ? ' data-employee-filter' : '' ?>></div></main>
+<?php if ($showUndo): ?></div><?php endif; ?>
+</body></html>

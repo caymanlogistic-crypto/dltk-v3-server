@@ -110,7 +110,7 @@ function vitrine_quick_catalog_reorder(): never {
                     'after'=>$position+1,'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
             }
         }
-        workspace_db()->commit();
+        workspace_commit();
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();
         throw $error;

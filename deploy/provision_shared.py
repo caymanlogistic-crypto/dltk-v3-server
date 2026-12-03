@@ -189,7 +189,8 @@ def main():
     sql("CREATE USER 'dltk_v3_app'@'localhost' IDENTIFIED BY '"+password+"';",admin)
     for table in sql('SHOW TABLES',admin,database=SCHEMA).splitlines():
         if not re.fullmatch('[a-z_]+',table):raise RuntimeError('Unexpected table name')
-        privileges='SELECT,INSERT' if table in ['change_history','outbox_events'] else 'SELECT,INSERT,UPDATE,DELETE'
+        if table=='record_import_display':privileges='SELECT'
+        else:privileges='SELECT,INSERT' if table in ['change_history','outbox_events'] else 'SELECT,INSERT,UPDATE,DELETE'
         sql(f"GRANT {privileges} ON `{SCHEMA}`.`{table}` TO 'dltk_v3_app'@'localhost';",admin)
     demo=secrets.token_urlsafe(15);salt=secrets.token_hex(16)
     hashed='pbkdf2_sha256$210000$'+salt+'$'+hashlib.pbkdf2_hmac('sha256',demo.encode(),salt.encode(),210000).hex()

@@ -36,6 +36,7 @@ $importId=$priceImport ? 'terminal-price-import' : 'directory-import';
       <?php endif; ?>
       <?php if ($directory==='employees'): ?><p>Пароль для входа задаётся в карточке сотрудника.</p><?php endif; ?>
       <p data-import-result role="status" hidden></p>
+      <?php if ($tariffImport): ?><ul class="tariff-discount-review" data-discount-review hidden></ul><?php endif; ?>
     </div>
     <footer class="modal-foot">
       <button class="btn btn-primary" type="submit" data-import-submit disabled>Проверить файл</button>

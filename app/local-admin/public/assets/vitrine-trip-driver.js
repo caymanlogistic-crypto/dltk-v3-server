@@ -1,5 +1,7 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const dialog = document.querySelector('.vitrine-trip-driver-dialog');
   if (!dialog) return;
   const content = dialog.querySelector('[data-trip-driver-content]');
@@ -90,7 +92,7 @@
     }
   }
 
-  document.addEventListener('click', event => {
+  on(document,'click', event => {
     const button = event.target.closest('[data-trip-driver-button]');
     if (button) open(button.closest('td'));
   });
@@ -111,4 +113,4 @@
     else if (edit) window.VitrineTripTransport?.open(cell);
     else cell?.focus({preventScroll:true});
   });
-})();
+}, ['VitrineTripDetails']);

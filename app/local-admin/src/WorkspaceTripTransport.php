@@ -164,7 +164,8 @@ function workspace_trip_transport_save(array $body): array {
             $values['P']=$driver['value']??'';
         }
 
-        $write=['action'=>'save','reset'=>false,'baseHash'=>$base,'draftAnchor'=>$draftAnchor];
+        $write=['action'=>'save','reset'=>false,'baseHash'=>$base,'draftAnchor'=>$draftAnchor,
+            'draftDaySlot'=>($body['draftDaySlot']??null)===true];
         $result=['patches'=>[],'carrierChanged'=>isset($values['S']) && $values['S']!==($row['values']['S']??'')];
         foreach ($values as $field=>$value) {
             $target=$result['createdRow']??$number;

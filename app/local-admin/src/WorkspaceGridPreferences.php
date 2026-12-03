@@ -81,6 +81,11 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
         if (is_array($order)) {
             $order=array_values(array_diff($order,$before));
             $position=array_search($anchor,$order,true);
+            if ($position===false && ($grid['tripView']??null)==='counterparty-settlements') {
+                // A saved order may predate the invoice columns as well as the new totals.
+                $order=[...$order,...array_diff($letters,$before,$order)];
+                $position=array_search($anchor,$order,true);
+            }
             if ($position===false) $order=[...$order,...$before,$anchor];
             else array_splice($order,$position,0,$before);
         }
@@ -167,8 +172,10 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         return $defaults;
     }
 
-    $admins=wquery("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id
-        JOIN roles r ON r.id=ur.role_id WHERE u.active=TRUE AND r.code='superadmin' ORDER BY u.id")->fetchAll(PDO::FETCH_COLUMN);
+    $admins=empty($grid['personalLayoutForAdmin'])
+        ? wquery("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id
+            JOIN roles r ON r.id=ur.role_id WHERE u.active=TRUE AND r.code='superadmin' ORDER BY u.id")->fetchAll(PDO::FETCH_COLUMN)
+        : [];
     $settings=[];
     foreach ($admins as $adminId) {
         $settings=workspace_layout_overrides($grid,workspace_read_preferences($grid,(int)$adminId));
@@ -187,6 +194,37 @@ function workspace_effective_preferences(array $grid, array $personal, array $de
     return ['settings'=>$settings,'layoutOverrides'=>$overrides,'layoutDefaults'=>$defaults,
         'version'=>$personal['version'],'columnOrderVersion'=>$grid['columnOrderVersion']??null,
         'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null,'editsLayoutDefaults'=>$editsDefaults];
+}
+
+/** Use the rendered grid's ACL-filtered schema and its effective preferences for the first paint. */
+function workspace_grid_initial_columns(array $columns, array $preferences): array {
+    $byLetter = array_column($columns, null, 'letter');
+    $known = array_keys($byLetter);
+    $columnList = static function (mixed $value) use ($known): array {
+        if (!is_array($value) || !array_is_list($value)) return [];
+        return array_values(array_unique(array_filter($value, static fn(mixed $letter): bool=>in_array($letter,$known,true))));
+    };
+    $settings = $preferences['settings'] ?? [];
+    $order = $columnList($settings['order'] ?? []);
+    $pinned = $columnList($settings['pinned'] ?? []);
+    $hidden = $columnList($settings['hidden'] ?? []);
+    if ($hidden && count($hidden) === count($known)) array_shift($hidden);
+    $readWidths = static function (mixed $value) use ($known): array {
+        $widths = [];
+        if (is_array($value)) foreach ($known as $letter) {
+            $width = $value[$letter] ?? null;
+            if ((is_int($width) || is_float($width)) && is_finite($width)) {
+                $widths[$letter] = (int)max(44,min(1200, floor($width+0.5)));
+            }
+        }
+        return $widths;
+    };
+    $defaults = $readWidths($preferences['layoutDefaults']['settings']['widths'] ?? []);
+    $widths = !empty($preferences['editsLayoutDefaults']) ? $defaults : $readWidths($settings['widths'] ?? []) + $defaults;
+    $displayOrder = array_values(array_unique([...$pinned, ...$order, ...$known]));
+    return ['schema'=>$known, 'columns'=>array_map(static fn(string $letter): array=>$byLetter[$letter], $displayOrder),
+        'widths'=>$widths, 'hidden'=>array_fill_keys($hidden,true), 'pinned'=>array_fill_keys($pinned,true),
+        'visiblePinned'=>array_values(array_diff($pinned,$hidden))];
 }
 
 function workspace_read_color_preset(int $userId): ?array {
@@ -258,19 +296,27 @@ function workspace_edits_layout_defaults(int $userId): bool {
 
 function workspace_preferences(array $grid, ?array $body = null): array {
     $userId = (int)workspace_current_user()['id'];
-    $editsDefaults=workspace_edits_layout_defaults($userId);
+    $editsColorDefaults=workspace_edits_layout_defaults($userId);
+    $systemLayout=($_GET['layoutScope']??null)==='system';
+    if ($body!==null && $systemLayout && !$editsColorDefaults) {
+        throw new ApiError('forbidden','Системные настройки столбцов меняет суперадминистратор.',403);
+    }
+    $editsDefaults=$editsColorDefaults && $systemLayout;
     $layoutKey=str_replace('_width_defaults_', '_layout_defaults_',workspace_width_defaults_key($grid));
     if ($body === null) {
         return workspace_effective_preferences($grid,workspace_read_preferences($grid,$userId),
             workspace_read_layout_defaults($grid,$layoutKey),$editsDefaults)+
-            ['colorPreset'=>$editsDefaults ? null : workspace_read_color_preset($userId),
+            ['colorPreset'=>$editsColorDefaults ? null : workspace_read_color_preset($userId),
                 'defaultColorPreset'=>workspace_read_default_color_preset(),'layoutDefaultsKey'=>$layoutKey];
     }
     $patch = $body['changes'] ?? null;
     if ($patch !== null && !is_array($patch)) throw new ApiError('invalid_preferences', 'Некорректные изменения настроек.');
     $columns = array_column($grid['columns'], 'letter');
     $orderVersion=$grid['columnOrderVersion']??null;
-    $staleOrder=$orderVersion!==null && ($body['columnOrderVersion']??null)!==$orderVersion;
+    $legacySettlementColumns=($grid['tripView']??null)==='counterparty-settlements'
+        ? workspace_trip_settlement_columns_unavailable_to_tab() : [];
+    $staleOrder=$orderVersion!==null && ($body['columnOrderVersion']??null)!==$orderVersion
+        && !($orderVersion===1 && $legacySettlementColumns);
     $visibilityVersion=$grid['columnVisibilityVersion']??null;
     workspace_begin();
     try {
@@ -301,6 +347,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             $subtotals=array_filter($grid['columns'],static fn(array $column): bool=>!empty($column['tripServiceSubtotal']));
             $optional=array_unique([...$optional,...array_column($subtotals,'letter')]);
         }
+        $optional=array_unique([...$optional,...array_intersect($columns,$legacySettlementColumns)]);
         if ($optional) {
             // Pages with an old column list can only change that list.
             foreach (['order'=>$columns,'pinned'=>[]] as $key=>$baseline) {
@@ -329,14 +376,14 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             workspace_event('grid.layout.changed',['layoutDefaultsKey'=>$layoutKey,'layoutDefaults'=>$defaults]);
         }
         $settings=($editsDefaults ? [] : $layout)+['_layoutOverrides'=>true];
-        $colorPreset=$editsDefaults ? null : workspace_read_color_preset($userId);
+        $colorPreset=$editsColorDefaults ? null : workspace_read_color_preset($userId);
         $defaultColorPreset=workspace_read_default_color_preset();
         if (array_key_exists('preset',$submitted)) {
             $chosen=$submitted['preset'];
             if (!in_array($chosen,['base','saturated','acid','night'],true)) {
                 throw new ApiError('invalid_preferences','Неизвестный цветовой пресет.');
             }
-            if ($editsDefaults) {
+            if ($editsColorDefaults) {
                 $defaultColorPreset=['value'=>$chosen,'version'=>($defaultColorPreset['version']??0)+1];
                 wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
                     ['grid_color_preset_default',wjson($defaultColorPreset)]);
@@ -350,6 +397,17 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if (($colorPreset['version']??null)===0 && isset($previous['settings']['preset'])) {
             $settings['preset']=$previous['settings']['preset'];
         }
+        if ($editsDefaults) {
+            $result=workspace_effective_preferences($grid,$previous,$defaults,true)+
+                ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];
+            workspace_commit();
+            return $result;
+        }
+        if ($editsColorDefaults && $defaults['version']===0) {
+            // Freeze inherited legacy admin settings before the first separate personal write.
+            wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=value',
+                [$layoutKey,wjson($defaults)]);
+        }
         $result = ['settings'=>$settings, 'version'=>$version+1];
         if ($orderVersion!==null) $result['columnOrderVersion']=$orderVersion;
         if ($visibilityVersion!==null) $result['columnVisibilityVersion']=$visibilityVersion;
@@ -362,7 +420,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         $result=workspace_effective_preferences($grid,$result,$defaults,$editsDefaults)+
             ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];
         workspace_event('preferences.changed', ['userId'=>$userId, 'tableSlug'=>$grid['slug']] + $result);
-        workspace_db()->commit();
+        workspace_commit();
         return $result;
     } catch (Throwable $error) {
         if (workspace_db()->inTransaction()) workspace_db()->rollBack();

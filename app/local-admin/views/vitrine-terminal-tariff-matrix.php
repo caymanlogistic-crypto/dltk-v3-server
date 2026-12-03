@@ -74,9 +74,30 @@ $printedSection=null;
             <?php foreach ($terminal['modes'] as $mode=>$sizes):
                 $rate=$row['prices'][$terminalId][$mode]??$row['prices'][$terminalId]['Общий']??null;
             ?>
-            <?php foreach ($sizes as $size): ?>
-            <td class="tariff-price<?= $size===end($sizes) && $mode===array_key_last($terminal['modes']) ? ' tariff-terminal-end' : '' ?>">
-              <?= $escape(workspace_terminal_tariff_amount($rate['rates'][$size]??null)) ?>
+            <?php foreach ($sizes as $size):
+                $base=$rate['rates'][$size]??null;
+                $cell=$rate && is_int($terminalId) ? workspace_terminal_tariff_discount_cell(
+                    $rate,$terminalId,$rate['mode'],$size,$tariffs['discountHistory'],$tariffs['date']) : null;
+                $discount=$cell['discount']??null;
+                $payment=$discount===null ? $base : workspace_terminal_tariff_discount_amount($base,$discount);
+                $editable=$cell!==null && $tariffs['canEditDiscount'];
+            ?>
+            <td class="tariff-price<?= $size===end($sizes) && $mode===array_key_last($terminal['modes']) ? ' tariff-terminal-end' : '' ?>"
+                <?= $discount===null ? '' : 'data-discount-column="'.$escape(workspace_terminal_tariff_column($terminalId,$mode,$size)).'"' ?>>
+              <?php if ($editable): ?>
+              <button type="button" class="tariff-discount-cell" data-tariff-discount-cell="<?= $escape($cell['key']) ?>"
+                      data-base="<?= $escape($base) ?>" data-discount="<?= $discount??'' ?>"
+                      data-discount-edit="<?= $escape(wjson(['value'=>$cell['key'],'base'=>$base,'discount'=>$discount,
+                          'terminal'=>$terminalId,'terminalLabel'=>$terminal['name'],'service'=>$row['service'],
+                          'size'=>$size,'mode'=>$mode,'viewDate'=>$tariffs['date']])) ?>"
+                      aria-haspopup="dialog" aria-controls="tariff-discount-editor"
+                      aria-label="<?= $escape($row['service'].' · '.$mode.' · '.$size.'ф · Скидка') ?>">
+              <?php endif; ?>
+              <span<?= $discount===null ? '' : ' class="tariff-discount-payment"' ?>><?= $escape(workspace_terminal_tariff_amount($payment)) ?></span>
+              <?php if ($discount!==null): ?>
+                <small class="tariff-discount-base">прайс <?= $escape(workspace_terminal_tariff_amount($base)) ?></small>
+              <?php endif; ?>
+              <?php if ($editable): ?></button><?php endif; ?>
             </td>
             <?php endforeach; ?>
             <?php endforeach; ?>

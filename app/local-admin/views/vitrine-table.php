@@ -1,16 +1,47 @@
 <?php
 declare(strict_types=1);
+$columns = $initialLayout['columns'];
+$initialColumnHidden = $initialLayout['hidden'];
+$filtered = $columnFilters || ($catalogGrid ? $catalogGrid['search']!==''
+    : ($initialTripWindow!==null ? workspace_vyvoz_filter('q')!=='' : count($rows)>0));
+$hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tripDraft && !$filtered))
+    : (count($rows) || (!$columnFilters && ($tripDraft || ($showDraftRows && $catalogGrid['search']===''))));
 $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 16"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>';
 ?>
+    <?php if ($filterColumns): ?>
+    <template id="vitrine-column-filter-form">
+      <form class="vitrine-editor" role="dialog" id="vitrine-column-filter-editor" aria-labelledby="vitrine-column-filter-title">
+        <h2 class="vitrine-editor-title" id="vitrine-column-filter-title"></h2>
+        <div>
+          <div class="filter-chips cs-options" data-column-filter-conditions role="group" aria-label="Условия фильтра" hidden></div>
+          <div data-column-filter-select></div>
+          <div class="vitrine-select-empty" role="status" data-column-filter-loading hidden>Загрузка значений…</div>
+          <div class="vitrine-editor-actions">
+            <button type="submit" class="btn btn-primary">Сохранить</button>
+            <button type="button" class="btn btn-secondary" data-column-filter-cancel>Отмена</button>
+            <button type="button" class="btn btn-secondary vitrine-editor-reset" data-column-filter-clear>Сбросить</button>
+          </div>
+        </div>
+      </form>
+    </template>
+    <?php endif; ?>
     <div class="vitrine-grid-region" data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
+    <?php if ($filterColumns): ?>
+      <div class="vitrine-active-column-filters" data-column-filter-layer role="group" aria-label="Активные фильтры столбцов" hidden></div>
+    <?php endif; ?>
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
-      <div class="table-scroll vitrine-table-scroll"<?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
-        <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns<?= ($currentTable['catalogKind']??null)==='clients' ? ' data-client-requisites' : '' ?><?= $isAvtovyvoz ? ' data-row-page-size="'.WORKSPACE_AVTOVYVOZ_PAGE_SIZE.'"'.(!$rowArchive ? ' data-open-at-last-row' : '') : '' ?><?= $loginArrival ? ' data-center-on-login' : '' ?>>
-          <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif ($tripView==='terminal-expenses'): ?>Автовывоз. Терминальные расходы.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
-          <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"><?php endforeach; ?></colgroup>
+      <div class="table-scroll vitrine-table-scroll"<?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?><?= !empty($canReorderTripRows) && workspace_can('field','F','edit',$currentTable['id']) ? " data-trip-row-change-day" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
+        <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns
+          data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
+          <?php if ($initialLayout['widths']): ?>data-initial-widths="<?= $escape(wjson($initialLayout['widths'])) ?>"<?php endif; ?>
+          <?php if ($initialLayout['visiblePinned']): ?>data-initial-pinned="<?= $escape(implode(',',$initialLayout['visiblePinned'])) ?>"<?php endif; ?>
+          <?php if ($initialTripWindow!==null): ?>data-initial-window="<?= $escape(wjson(array_diff_key($initialTripWindow,['entries'=>true]))) ?>"<?php endif; ?>
+          <?= ($currentTable['catalogKind']??null)==='clients' ? ' data-client-requisites' : '' ?><?= $isAvtovyvoz ? ' data-row-page-size="'.WORKSPACE_AVTOVYVOZ_PAGE_SIZE.'"' : '' ?><?= $loginArrival ? ' data-vitrine-login-arrival' : '' ?>>
+          <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif ($tripView!==''): ?>Автовывоз. <?= $escape(WORKSPACE_TRIP_VIEW_LABELS[$tripView]) ?>.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
+          <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): ?>
-              <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['export']??true) ? '' : ' data-no-export' ?> class="<?= trim($columnClass($column)) ?>">
+              <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['export']??true) ? '' : ' data-no-export' ?><?= ($column['copy']??true)===false ? ' data-no-copy' : '' ?> class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>>
                 <span class="vitrine-column-letter"><?= $escape($column['letter']) ?><?php if (!$isAvtovyvoz && isset($column['derivedSource'])): ?>
                   <span class="vitrine-derived-icon" role="img" tabindex="0" aria-label="<?= $escape($column['derivedSource']) ?>">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>
@@ -22,25 +53,25 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
                   <button type="button" class="display-column-drag" data-column-drag aria-label="<?= $escape('Переместить столбец '.$column['letter'].' '.$column['label']) ?>" aria-keyshortcuts="ArrowLeft ArrowRight">
                     <?= $dragGrip ?>
                   </button>
-                  <button type="button" class="display-column-pin" data-column-pin aria-pressed="false" aria-label="<?= $escape('Закрепление столбца '.$column['letter'].' '.$column['label']) ?>">
+                  <button type="button" class="display-column-pin" data-column-pin aria-pressed="<?= isset($initialLayout['pinned'][$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Закрепление столбца '.$column['letter'].' '.$column['label']) ?>">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5m-7-5v-1a2 2 0 0 1 1.1-1.8l1.8-.9A2 2 0 0 0 9 11.5V6H8a2 2 0 0 1 0-4h8a2 2 0 0 1 0 4h-1v5.5a2 2 0 0 0 1.1 1.8l1.8.9A2 2 0 0 1 19 16v1z"/></svg>
                   </button>
                   </div>
-                <span class="vitrine-column-label"><?= $escape($column['label']) ?></span>
+                <span class="vitrine-column-label"<?php if (array_key_exists($column['letter'],$filterColumns)): ?> data-column-filter-trigger role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-pressed="<?= isset($columnFilters[$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Фильтр столбца '.$column['letter'].' '.$column['label']) ?>"<?php endif; ?>><?= $escape($column['label']!=='' ? $column['label'] : "\u{00A0}") ?></span>
               </th>
             <?php endforeach; ?>
           </tr></thead>
           <tbody id="vitrine-rows">
-          <?php require __DIR__.'/vitrine-rows.php'; ?>
+          <?php require __DIR__.($initialTripWindow!==null ? '/vitrine-initial-trip-rows.php' : '/vitrine-rows.php'); ?>
           </tbody>
           <?php if ($showDraftRows || $tripDraft) require __DIR__.'/vitrine-drafts.php'; ?>
         </table>
         <?php if ($canReorderCatalogRows || !empty($canReorderTripRows)): ?>
         <template id="vitrine-row-drag-template">
-          <button type="button" class="vitrine-cell-icon" draggable="true" data-quick-row-drag aria-keyshortcuts="ArrowUp ArrowDown"><?= $dragGrip ?></button>
+          <button type="button" class="vitrine-cell-icon" draggable="<?= empty($canReorderTripRows) ? 'true' : 'false' ?>" data-quick-row-drag aria-keyshortcuts="ArrowUp ArrowDown"><?= $dragGrip ?></button>
         </template>
         <?php endif; ?>
-        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= count($rows) || $tripDraft || ($showDraftRows && $catalogGrid['search'] === '') ? 'hidden' : '' ?> role="status"><?= ($catalogGrid ? $catalogGrid['search'] !== '' : count($rows) > 0) ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
+        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= $hideEmpty ? 'hidden' : '' ?> role="status"><?= $filtered ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
       </div>
     </section>
     </div>

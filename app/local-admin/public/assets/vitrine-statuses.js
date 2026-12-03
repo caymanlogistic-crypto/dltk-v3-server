@@ -1,5 +1,7 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target?.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const trigger = document.getElementById('vitrine-open-statuses');
   const addOnly = trigger?.hasAttribute('data-add-only');
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
@@ -7,6 +9,7 @@
   try { initial = JSON.parse(document.getElementById('vitrine-status-data')?.content || '{}'); } catch {}
   window.vitrineStatusCatalog = { statuses:Array.isArray(initial.statuses) ? initial.statuses : [], palette:Array.isArray(initial.palette) ? initial.palette : [] };
   let dialog, body, footer, title, closeButton, opener, formActive = false, saving = false;
+  scope?.cleanup(() => dialog?.remove());
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -118,7 +121,7 @@
       }
     });
   }
-  trigger?.addEventListener('click',async event => {
+  on(trigger,'click',async event => {
     event.preventDefault();
     if (document.querySelector('.vitrine-editor,.vitrine-time-inline')) { notify('Сначала сохраните правку ячейки или нажмите «Отмена».'); return; }
     document.querySelectorAll('.vitrine-folder[open]').forEach(folder => { folder.open = false; });
@@ -127,8 +130,8 @@
     try { await request(); if (dialog.open) addOnly ? renderForm(null) : renderList(); }
     catch (failure) { if (dialog.open) { notify(failure.message,'danger'); body.replaceChildren(); body.append(button('Повторить','btn-secondary',() => { close(); trigger.click(); })); } }
   });
-  if (!trigger && location.hash === '#statuses') {
+  if (!scope?.url && !trigger && location.hash === '#statuses') {
     const link = document.querySelector('#vitrine-cell-colors a[href*="catalog=flight-statuses"]');
     if (link) location.replace(link.href);
   }
-})();
+}, ['vitrineStatusCatalog']);

@@ -1,5 +1,6 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const dialog=document.getElementById('trip-transport-dialog');
   if (!dialog) return;
   const form=dialog.querySelector('form');
@@ -159,7 +160,8 @@
       ...(state.transportChanged ? {vehicleRevision,carrierRevision,carrierId:Number(state.carrier.resolveValue()),
         tractor:state.tractor.resolveValue(),trailer:state.trailer.resolveValue()} : {}),
       ...(state.driverChanged ? {driverRevision,driverId:Number(state.driver.resolveValue())} : {}),
-      ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {})};
+      ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
+      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
     const signature=JSON.stringify(payload);
     if (state.signature!==signature) {
       state.signature=signature;
@@ -185,7 +187,8 @@
       }
       dialog.close();
       if (result.createdRow) {
-        await window.VitrineRows.refreshManifest({focus:{row:result.createdRow,column:origin.dataset.column,origin},filledDrafts:[origin.dataset.row]});
+        window.VitrineGrid.rememberCreatedTripRows({[origin.dataset.row]:result.createdRow});
+        await window.VitrineRows.refreshManifest({keepViewport:true,filledDrafts:[origin.dataset.row]});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       notify(result ? 'Рейс сохранён. Обновите таблицу.' : error.message);
@@ -193,10 +196,7 @@
       state.saving=false;
       state.carrier.field.disabled=cancel.disabled=false;
       form.removeAttribute('aria-busy');
-      if (dialog.open) {
-        update(state);
-        save.focus();
-      }
+      if (dialog.open) update(state);
     }
   });
   cancel.addEventListener('click',()=>dialog.close());
@@ -212,12 +212,10 @@
         onClose:()=>{
           active=state;
           dialog.showModal();
-          copyData.focus();
         },
       });
     } else {
       state.request.abort();
-      state.origin.focus({preventScroll:true});
     }
   });
-})();
+}, ['VitrineTripTransport']);

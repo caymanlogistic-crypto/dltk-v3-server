@@ -1,22 +1,37 @@
 'use strict';
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
+  const cancelAnimationFrame = scope?.cancelFrame ?? window.cancelAnimationFrame.bind(window);
   const grid = window.VitrineGrid;
+  const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const rows = window.VitrineRows;
   const table = document.querySelector('.vitrine-table');
   if (!grid || !rows || !table) return;
+  const tripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const scroll = table.closest('.vitrine-table-scroll');
   const cellSelector = 'td[data-edit-cell]:not([hidden])';
+  const pasteCellSelector = cellSelector+':not([data-readonly-cell],[data-derived-source],[aria-readonly="true"])';
   const rowKey = cell => cell.closest('tr').dataset.rowNumber;
   const point = cell => ({row:rowKey(cell),column:cell.dataset.column});
   const same = (a,b) => a?.row===b?.row && a?.column===b?.column;
   const report = error => window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обработать диапазон.'});
+  const rowHeaders = '[data-trip-row-selector]';
+  const selectedRows = new Set();
+  let lastHeader = null;
   let range = null;
   let copiedRange = null;
   let copyCheck = null;
   const invalidCopies = new Set();
   let copiedSelection = null;
   let singleSelection = null;
-  let clipboard = null;
+  let clipboard = scope?.carry.clipboard ?? null;
+  let copyVersion = 0;
+  let hiddenCopyVersion = 0;
+  let rowCopyInFlight = null;
+  const rowClipboardType = 'application/x-dltk-rows';
+  const view=window.VitrineGridScope.currentTripView;
   let drag = null;
   let scrollFrame = 0;
   let swallowClick = false;
@@ -32,6 +47,67 @@
     const rowKeys = span(rows.rangeRows(),range.anchor.row,range.end.row);
     const columns = span(rows.visibleColumns(),range.anchor.column,range.end.column);
     return rowKeys.length && columns.length ? {rowKeys,columns} : null;
+  }
+
+  function rowSelection() {
+    return rows.rangeRows().filter(key=>selectedRows.has(key));
+  }
+
+  function headerRows(header) {
+    const key=header.closest('tr').dataset.rowNumber;
+    return selectedRows.has(key) ? rowSelection() : [key];
+  }
+
+  function selectHeader(header,extendRows=false) {
+    const key=header.closest('tr').dataset.rowNumber;
+    const added=[];
+    if (selectedRows.has(key) && !extendRows) selectedRows.delete(key);
+    else {
+      const keys=extendRows && lastHeader ? span(rows.rangeRows(),lastHeader,key) : [key];
+      for (const id of keys) {
+        if (!Number(id) || selectedRows.has(id)) continue;
+        selectedRows.add(id);
+        added.push(id);
+      }
+    }
+    lastHeader=key;
+    range=singleSelection=null;
+    if (!selectedRows.size) {
+      copyVersion++;
+      removeCopyHighlight();
+    }
+    draw();
+    if (added.length) flashCopiedCells({rowKeys:added,columns:rows.visibleColumns(),wholeRows:true,selection:true});
+    if (selectedRows.size) copyRows(rowSelection()).catch(report);
+  }
+
+  function copyHeader(header) {
+    const key=header.closest('tr').dataset.rowNumber;
+    const keys=headerRows(header);
+    if (!selectedRows.has(key)) {
+      selectedRows.clear();
+      selectedRows.add(key);
+      lastHeader=key;
+      range=singleSelection=null;
+      draw();
+    }
+    return copyRows(keys);
+  }
+
+  function rowTarget() {
+    if (!selectedRows.size) return null;
+    const records=Array.from(table.querySelectorAll('tr[data-row-number]'));
+    const record=records.find(row=>row.dataset.rowNumber===lastHeader && selectedRows.has(lastHeader))
+      ?? records.find(row=>selectedRows.has(row.dataset.rowNumber));
+    return record?.querySelector(pasteCellSelector)??record?.querySelector(cellSelector)??null;
+  }
+
+  function clearRows() {
+    if (!selectedRows.size && lastHeader===null) return false;
+    selectedRows.clear();
+    lastHeader=null;
+    draw();
+    return true;
   }
 
   function addresses(cell) {
@@ -51,10 +127,10 @@
         for (const [c,column] of area.columns.entries()) {
           const cell = row.querySelector('td[data-column="'+column+'"]:not([hidden])');
           if (!cell) continue;
-          const edges = [r===0?'top':'',r===area.rowKeys.length-1?'bottom':'',
+          const edges = [area.wholeRows || r===0?'top':'',area.wholeRows || r===area.rowKeys.length-1?'bottom':'',
             c===0?'left':'',c===area.columns.length-1?'right':''].filter(Boolean).join(' ');
           marks.set(cell,{kind,edges});
-          if (kind==='selected') cell.setAttribute('aria-selected','true');
+          if (kind==='selected' || kind==='row-selected') cell.setAttribute('aria-selected','true');
         }
       }
     }
@@ -64,12 +140,24 @@
       cell.removeAttribute('data-vitrine-copy-error');
       if (!cell.classList.contains('is-current-cell')) cell.setAttribute('aria-selected','false');
     }
-    const selected = bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
+    const selected = selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true}
+      : bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
+    for (const row of visible.values()) {
+      const header=row.querySelector(rowHeaders);
+      if (header) {
+        const selected=selectedRows.has(row.dataset.rowNumber);
+        if (!selected && row.hasAttribute('data-vitrine-row-selected')) {
+          for (const cell of row.querySelectorAll('.just-row-selected')) cell.classList.remove('just-row-selected');
+        }
+        row.toggleAttribute('data-vitrine-row-selected',selected);
+        row.setAttribute('aria-selected',String(selected));
+      }
+    }
     if (copiedRange && (range!==copiedSelection || singleSelection)) {
       mark(copiedRange,'copied');
-      mark(selected,'selected');
+      mark(selected,selected?.wholeRows ? 'row-selected' : 'selected');
     } else {
-      mark(selected,'selected');
+      mark(selected,selected?.wholeRows ? 'row-selected' : 'selected');
       mark(copiedRange,'copied');
     }
     for (const [cell,{kind,edges}] of marks) {
@@ -111,6 +199,7 @@
       swallowClick=true;
       return;
     }
+    if (selectedRows.size) clearRows();
     clearSelection();
     drag={pointer:event.pointerId,anchor:point(cell),started:false,x:event.clientX,y:event.clientY};
     grid.select(cell);
@@ -139,7 +228,7 @@
     }
   }
 
-  window.addEventListener('pointermove',event=>{
+  on(window,'pointermove',event=>{
     if (drag?.pointer!==event.pointerId || !(event.buttons&1)) return;
     drag.x=event.clientX;
     drag.y=event.clientY;
@@ -151,16 +240,23 @@
     cancelAnimationFrame(scrollFrame);
     scrollFrame=0;
   }
-  window.addEventListener('pointerup',event=>{if (drag?.pointer===event.pointerId) finishDrag();});
-  window.addEventListener('pointercancel',finishDrag);
-  window.addEventListener('blur',finishDrag);
+  on(window,'pointerup',event=>{if (drag?.pointer===event.pointerId) finishDrag();});
+  on(window,'pointercancel',finishDrag);
+  on(window,'blur',finishDrag);
   table.addEventListener('click',event=>{
+    const header=event.target.closest(rowHeaders);
+    if (header && !event.target.closest('button,a') && !grid.editing() && !grid.rangeBusy()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      selectHeader(header,event.shiftKey);
+      return;
+    }
     if (!swallowClick) return;
     swallowClick=false;
     event.preventDefault();
     event.stopImmediatePropagation();
   },true);
-  window.addEventListener('vitrine-cell-selected',()=>{
+  on(window,'vitrine-cell-selected',()=>{
     const active=table.querySelector('.is-current-cell');
     if (!active) return;
     const previousSingle=singleSelection;
@@ -170,16 +266,30 @@
     else if (!same(previousSingle,singleSelection)) draw();
   });
   for (const name of ['vitrine-rows-updated','vitrine-columns-updated']) {
-    window.addEventListener(name,()=>{if (painted.size || range || copiedRange) draw();});
+    on(window,name,()=>{if (painted.size || range || copiedRange || selectedRows.size) draw();});
   }
 
-  document.addEventListener('keydown',event=>{
-    const cell=event.target.closest(cellSelector);
-    const focusLeftViewport=range && (event.target===document.body || event.target===scroll);
-    if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy() || window.VitrineClipboardMenu?.opened()) return;
-    if (event.key==='Escape' && range) {
+  on(document,'keydown',event=>{
+    if (window.VitrineClipboardMenu?.opened()) return;
+    const header=event.target.closest(rowHeaders);
+    if (header && ['Enter',' ','Escape'].includes(event.key) && !grid.editing() && !grid.rangeBusy()) {
       event.preventDefault();
-      clearSelection();
+      event.stopImmediatePropagation();
+      if (event.key==='Escape') {
+        const cleared=removeCopyHighlight();
+        if (!clearRows() && cleared) draw();
+      } else selectHeader(header,event.shiftKey);
+      return;
+    }
+    const cell=event.target.closest(cellSelector);
+    const focusLeftViewport=(range || copiedRange || selectedRows.size) && (event.target===document.body || event.target===scroll);
+    if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy()) return;
+    if (event.key==='Escape') {
+      const clearedCopy=removeCopyHighlight();
+      if (range) {
+        event.preventDefault();
+        clearSelection();
+      } else if (!clearRows() && clearedCopy) draw();
       return;
     }
     const movement = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]}[event.key];
@@ -195,23 +305,27 @@
   },true);
 
   function selectContext(cell) {
+    if (selectedRows.size) clearRows();
     const area=bounds(), location=point(cell);
     if (area?.rowKeys.includes(location.row) && area.columns.includes(location.column)) return table.querySelector('.is-current-cell')??cell;
     clearSelection();
-    grid.select(cell);
-    cell.focus({preventScroll:true});
+    if (!isTripGrid) {
+      grid.select(cell);
+      cell.focus({preventScroll:true});
+    }
     return cell;
   }
 
   function cellText(cell) {
-    return cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value]')?.textContent ?? cell.textContent;
+    if (cell.hasAttribute('data-no-copy')) return '';
+    return cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value],[data-integration-public-value]')?.textContent ?? cell.textContent;
   }
 
   function copyData(area,mountedRows) {
     const values = mountedRows.map(row=>area.columns.map(column=>{
       const cell=row.querySelector('td[data-column="'+column+'"]');
       const value=cellText(cell);
-      const ref=Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
+      const ref=!cell.hasAttribute('data-no-copy') && Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
         baseHash:cell.dataset.base,value} : null;
       return {value,source:ref};
     }));
@@ -221,9 +335,45 @@
     return {text,values};
   }
 
+  function isRangeData(data) {
+    return data.values.length>1 || data.values[0].length>1;
+  }
+
+  function rowClipboardClass(id) {
+    return 'dltk-clipboard-rows-'+id;
+  }
+
+  function rangeHtml({values,rowCopyId}) {
+    const table=document.createElement('table');
+    table.className='dltk-clipboard-range';
+    if (rowCopyId) table.classList.add(rowClipboardClass(rowCopyId));
+    for (const cells of values) {
+      const row=table.insertRow();
+      for (const {value} of cells) row.insertCell().textContent=value;
+    }
+    return table.outerHTML;
+  }
+
+  async function writeClipboard(data,structured) {
+    if ((structured || data instanceof Promise) && window.ClipboardItem && navigator.clipboard?.write) {
+      const ready=Promise.resolve(data);
+      const formats={'text/plain':ready.then(({text})=>new Blob([text],{type:'text/plain'}))};
+      if (structured) formats['text/html']=ready.then(item=>new Blob([rangeHtml(item)],{type:'text/html'}));
+      await navigator.clipboard.write([new ClipboardItem(formats)]);
+    } else await navigator.clipboard.writeText((await data)?.text??'');
+  }
+
   function resetCopyCheck() {
     copyCheck?.abort();
     invalidCopies.clear();
+  }
+
+  function removeCopyHighlight() {
+    hiddenCopyVersion=copyVersion;
+    if (!copiedRange) return false;
+    resetCopyCheck();
+    copiedRange=copiedSelection=singleSelection=null;
+    return true;
   }
 
   async function checkCopiedFormats(area) {
@@ -246,41 +396,125 @@
     }
   }
 
-  function copied(area,data,selection) {
+  function showClipboard(state) {
     resetCopyCheck();
-    clipboard=data;
-    copiedRange=area;
-    copiedSelection=selection;
+    clipboard=state.clipboard;
+    if (scope) scope.carry.clipboard=clipboard;
+    copiedRange=state.view===view ? state.copiedRange : null;
+    copiedSelection=state.view===view ? state.copiedSelection : null;
     singleSelection=null;
     draw();
-    if (document.body.hasAttribute('data-copy-diagnostics')) checkCopiedFormats(area).catch(()=>{});
+    if (copiedRange && document.body.hasAttribute('data-copy-diagnostics')) checkCopiedFormats(copiedRange).catch(()=>{});
   }
 
-  async function copy(cell,event=null) {
-    const area=addresses(cell);
+  function flashCopiedCells(area) {
+    const ids=new Set(area.rowKeys);
+    const columns=new Set(area.columns);
+    const cells=[];
+    const viewport=area.wholeRows ? rows.rowViewport() : null;
+    const selector='td[data-edit-cell][data-column]:not([hidden])'+(area.wholeRows ? ',th.vitrine-row-number' : '');
+    for (const row of table.querySelectorAll('tbody tr[data-row-number]')) {
+      if (!ids.has(row.dataset.rowNumber) || (viewport && !rows.visibleRowRect(row,viewport))) continue;
+      for (const cell of row.querySelectorAll(selector)) {
+        if (cell.matches('th') || columns.has(cell.dataset.column)) cells.push(cell);
+      }
+    }
+    const animations=['just-saved','just-remote','just-cleared','just-restored','just-row-selected'];
+    let restart=false;
+    for (const cell of cells) {
+      if (!animations.some(name=>cell.classList.contains(name))) continue;
+      cell.classList.remove(...animations);
+      restart=true;
+    }
+    if (restart) void table.offsetWidth;
+    for (const cell of cells) cell.classList.add(area.selection ? 'just-row-selected' : 'just-restored');
+  }
+
+  function copied(area,data,selection,highlight) {
+    const before={clipboard,copiedRange,copiedSelection,view};
+    const after={clipboard:{...data,rowColumns:area.wholeRows ? area.columns : null},
+      copiedRange:highlight ? area : null,copiedSelection:selection,view};
+    showClipboard(after);
+    void window.VitrineClipboardHistory?.trackCopy(async direction=>{
+      const state=direction==='undo' ? before : after;
+      try {
+        await writeClipboard(state.clipboard,Boolean(tripGrid && state.clipboard &&
+          (state.clipboard.rowColumns || isRangeData(state.clipboard))));
+      } catch {
+        throw new Error('Разрешите сайту запись в буфер обмена и повторите действие.');
+      }
+      window.VitrineRange.restoreClipboard(state,area);
+    });
+  }
+
+  function copyRows(keys) {
+    const operation=copy(null,null,true,keys);
+    rowCopyInFlight=operation;
+    const finish=()=>{if (rowCopyInFlight===operation) rowCopyInFlight=null;};
+    void operation.then(finish,finish);
+    return operation;
+  }
+
+  function copy(cell,event=null,wholeRows=false,keys) {
+    const work=()=>copySelection(cell,event,wholeRows,keys);
+    if (scope) return scope.perform(work);
+    return work();
+  }
+
+  async function copySelection(cell,event,wholeRows,keys) {
+    const area=wholeRows || selectedRows.size
+      ? {rowKeys:keys??rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : addresses(cell);
+    if (!area.rowKeys.length) return;
+    event?.preventDefault();
+    const protectedColumns=new Set(Array.from(table.querySelectorAll('thead th[data-no-copy]'),header=>header.dataset.column));
+    area.columns=area.columns.filter(column=>!protectedColumns.has(column));
+    if (!area.columns.length) return;
     const selection=range;
     const mountedRows=rows.cachedRangeRows(area.rowKeys);
-    event?.preventDefault();
-    if (mountedRows.every(Boolean)) {
-      const data=copyData(area,mountedRows);
-      if (event) {
+    const structured=tripGrid && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
+    const version=++copyVersion;
+    const rowCopyId=area.wholeRows ? crypto.randomUUID() : null;
+    const values=mounted=>({...copyData(area,mounted),rowCopyId});
+    const current=()=>version===copyVersion;
+    const data=mountedRows.every(Boolean) ? values(mountedRows) : rows.readRangeRows(area.rowKeys).then(complete=>{
+      if (!current()) throw new DOMException('Clipboard selection changed','AbortError');
+      return values(complete);
+    });
+    try {
+      if (event && !(data instanceof Promise)) {
         event.clipboardData.setData('text/plain',data.text);
         if (data.values.length===1 && data.values[0].length===1 && data.values[0][0].source) {
           event.clipboardData.setData('application/x-dltk-cell',JSON.stringify(data.values[0][0].source));
         }
-      } else await navigator.clipboard.writeText(data.text);
-      copied(area,data,selection);
-      return;
+        if (structured) {
+          event.clipboardData.setData('application/x-dltk-range','1');
+          if (rowCopyId) event.clipboardData.setData(rowClipboardType,rowCopyId);
+          event.clipboardData.setData('text/html',rangeHtml(data));
+        }
+      } else await writeClipboard(data,structured);
+      const completed=await data;
+      if (current()) copied(area,completed,selection,version!==hiddenCopyVersion);
+    } catch (error) {
+      if (current()) throw error;
     }
-    const data=rows.readRangeRows(area.rowKeys).then(complete=>copyData(area,complete));
-    if (window.ClipboardItem && navigator.clipboard?.write) {
-      await navigator.clipboard.write([new ClipboardItem({'text/plain':data.then(item=>new Blob([item.text],{type:'text/plain'}))})]);
-    } else await navigator.clipboard.writeText((await data).text);
-    copied(area,await data,selection);
   }
 
-  function parse(text) {
-    if (clipboard?.text.replace(/\r\n/g,'\n')===text.replace(/\r\n/g,'\n')) return clipboard.values;
+  function matchesClipboard(text) {
+    return clipboard?.text.replace(/\r\n/g,'\n')===text.replace(/\r\n/g,'\n');
+  }
+
+  function copiedRowColumns(text,{html='',rowCopy='',fromGrid=false}={}) {
+    const id=clipboard?.rowCopyId;
+    if (!id || !matchesClipboard(text)) return null;
+    if (fromGrid || rowCopy===id) return clipboard.rowColumns;
+    if (html && new DOMParser().parseFromString(html,'text/html').querySelector('table.'+rowClipboardClass(id))) {
+      return clipboard.rowColumns;
+    }
+    return null;
+  }
+
+  function parse(text,wholeRows=false) {
+    if (matchesClipboard(text) && (!clipboard.rowColumns || wholeRows)) return clipboard.values;
     if (!/[\t\r\n]/.test(text)) return [[{value:text}]];
     const input=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
     const result=[];
@@ -304,26 +538,46 @@
     return result;
   }
 
-  function destination(cell,source) {
+  function isWholeRowText(text) {
+    const width=rows.visibleColumns().length;
+    if (width<2 || !text.includes('\t')) return false;
+    try { return parse(text)[0].length===width; }
+    catch { return false; }
+  }
+
+  function destination(cell,source,allowedRows=null) {
     const selected=addresses(cell);
     const height=source.length, width=source[0].length;
     if (selected.rowKeys.length*selected.columns.length>1) {
+      if (allowedRows && selected.rowKeys.some(key=>!allowedRows.includes(key))) {
+        throw new Error('Для вставки выберите ячейки одного дня.');
+      }
       if (selected.rowKeys.length%height===0 && selected.columns.length%width===0) return selected;
       throw new Error('Размер вставляемого диапазона не совпадает с выделением.');
     }
-    const rowKeys=rows.rangeRows(), columns=rows.visibleColumns();
+    const rowKeys=allowedRows??rows.rangeRows(), columns=rows.visibleColumns();
     const r=rowKeys.indexOf(rowKey(cell)), c=columns.indexOf(cell.dataset.column);
     if (r<0 || c<0 || r+height>rowKeys.length || c+width>columns.length) throw new Error('Диапазон выходит за границы таблицы.');
     return {rowKeys:rowKeys.slice(r,r+height),columns:columns.slice(c,c+width)};
   }
 
-  document.addEventListener('input',event=>{
+  on(document,'input',event=>{
     if (event.inputType==='insertFromPaste') window.VitrineRange.pasted();
   });
   window.VitrineRange=Object.freeze({
-    blocksHover:()=>Boolean(drag || range), clearSelection, selectContext,
-    copy, parse, cellText, destination,
+    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, headerRows, rowSelection, rowTarget, clearRows,
+    copy, copyHeader, parse, cellText, destination,
+    pendingRowCopy:()=>rowCopyInFlight,
+    clipboardText:()=>clipboard?.text,
+    restoreClipboard(state,area) {
+      showClipboard(state);
+      if (state.view===view) flashCopiedCells(state.copiedRange??area);
+    },
+    copiedRowColumns,
+    isCopiedRange:text=>matchesClipboard(text)
+      ? Boolean(clipboard.rowColumns) || isRangeData(clipboard)
+      : isWholeRowText(text),
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
-    pasted(){if (copiedRange) {resetCopyCheck();copiedRange=null;copiedSelection=null;singleSelection=null;draw();}}
+    pasted(){const cleared=removeCopyHighlight(); if (!clearRows() && cleared) draw();}
   });
-})();
+}, ['VitrineRange']);

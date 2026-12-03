@@ -21,6 +21,7 @@ $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
     <input type="hidden" name="catalog" value="entries">
     <input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>">
     <input type="hidden" name="tariffs" value="1">
+    <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
     <?php if ($tariffs['scope']): ?><input type="hidden" name="tariffScope" value="<?= (int)$tariffs['scope'] ?>"><?php endif; ?>
     <?php if (!$tariffs['scope'] && $tariffs['terminal']!==''): ?><input type="hidden" name="tariffTerminal" value="<?= $escape($tariffs['terminal']) ?>"><?php endif; ?>
     <?php if ($tariffs['sheet']!==''): ?><input type="hidden" name="tariffSheet" value="<?= $escape($tariffs['sheet']) ?>"><?php endif; ?>
@@ -35,6 +36,7 @@ $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
     <button class="btn btn-primary" type="button" data-terminal-price-open data-terminal-name="<?= $escape($selectedTerminal) ?>"
             aria-haspopup="dialog" aria-controls="terminal-price-import">Добавить тарифы</button>
     <?php endif; ?>
+    <?php require __DIR__.'/vitrine-undo-button.php'; ?>
     <?php if ($canDownload && !$tariffs['needsPrice']): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-tariff-export="<?= $escape($excelUrl) ?>" aria-label="Скачать Excel">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -55,4 +57,9 @@ $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
 if (isset($tariffExcelUrl)) require __DIR__.'/vitrine-directory-import.php';
 $showDraftRows=false;
 require __DIR__.'/vitrine-terminal-tariff-matrix.php';
+if ($tariffs['canEditDiscount']) {
+    $discountEditor=['catalogId'=>(int)$catalogGrid['id'],'today'=>workspace_terminal_tariff_today(),
+        'directory'=>false,'options'=>[]];
+    require __DIR__.'/vitrine-terminal-discount-dialog.php';
+}
 ?>

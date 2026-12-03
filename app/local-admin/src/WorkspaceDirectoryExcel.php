@@ -4,7 +4,7 @@ require_once __DIR__.'/DirectoryXlsx.php';
 require_once __DIR__.'/WorkspaceAccessExcel.php';
 
 function workspace_directory_excel_supported(?string $directory): bool {
-    return $directory!==null;
+    return $directory!==null && !in_array($directory,['integrations','terminal-discounts'],true);
 }
 
 function workspace_directory_excel_schema(string $directory): array {
@@ -394,7 +394,7 @@ function workspace_directory_excel_endpoint(): never {
                 wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
                     [workspace_directory_row_order_key($schema['orderKey']),wjson($order)]);
             }
-            workspace_db()->commit();
+            workspace_commit();
         }
         json_response(['counts'=>$counts,'token'=>$token]);
     } catch (Throwable $error) {

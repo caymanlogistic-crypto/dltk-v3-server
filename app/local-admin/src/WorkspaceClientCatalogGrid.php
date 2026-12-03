@@ -1,9 +1,13 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const WORKSPACE_CLIENT_TERMINAL_FREE_DAYS = 'F';
+const WORKSPACE_CLIENT_SVH_FREE_DAYS = 'G';
+const WORKSPACE_CLIENT_TERMINAL_COMMISSION = 'H';
 const WORKSPACE_CLIENT_REQUISITE_LABELS = [
     'D'=>'ИНН','E'=>'Юридическое название',WORKSPACE_CLIENT_TERMINAL_FREE_DAYS=>'Бесплатные дни на терминале',
+    WORKSPACE_CLIENT_SVH_FREE_DAYS=>'Бесплатные дни СВХ',WORKSPACE_CLIENT_TERMINAL_COMMISSION=>'Комиссия ТО',
 ];
 
 function workspace_client_validate_requisites(array $values): array {
@@ -15,12 +19,19 @@ function workspace_client_validate_requisites(array $values): array {
         if ($column==='D' && $value!=='' && !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$value)) {
             throw new ApiError('invalid_inn','ИНН должен содержать 10 или 12 цифр.');
         }
-        if ($column===WORKSPACE_CLIENT_TERMINAL_FREE_DAYS && $value!=='') {
+        if (in_array($column,[WORKSPACE_CLIENT_TERMINAL_FREE_DAYS,WORKSPACE_CLIENT_SVH_FREE_DAYS],true) && $value!=='') {
             $days=filter_var(ltrim($value,'0') ?: '0',FILTER_VALIDATE_INT);
             if (!ctype_digit($value) || $days===false) {
                 throw new ApiError('invalid_free_days','Введите целое неотрицательное число бесплатных дней.');
             }
             $value=(string)$days;
+        }
+        if ($column===WORKSPACE_CLIENT_TERMINAL_COMMISSION && $value!=='') {
+            $amount=workspace_trip_amount_minor($value);
+            if ($amount===null || $amount<0) {
+                throw new ApiError('invalid_terminal_commission','Введите неотрицательную сумму комиссии ТО в рублях.');
+            }
+            $value=workspace_trip_amount_label($amount);
         }
         $requisites[$column]=$column==='E' && $value!=='' ? workspace_catalog_validate_name($value) : $value;
     }
@@ -74,7 +85,7 @@ function workspace_directory_client_filter(int $catalogId): ?array {
     return $client;
 }
 
-function workspace_client_grid_data(?array $requestedRows = null): array {
+function workspace_client_grid_data(?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
     $table = workspace_client_grid_model();
     $catalogId = $table['catalogId'];
     $canEdit = workspace_can('catalog', (string)$catalogId, 'edit');
@@ -84,7 +95,7 @@ function workspace_client_grid_data(?array $requestedRows = null): array {
     $unloadCatalog=$table['unloadCatalogId'];
     $canViewUnload=$unloadCatalog!==null;
     $pointCounts=$canViewUnload ? workspace_client_unload_counts($unloadCatalog) : [];
-    $search = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 160) : '';
+    $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 160) : '';
     $managers = workspace_client_manager_values($catalogId);
     $requisites = workspace_client_requisites($catalogId);
     $emptyRequisites = array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
@@ -107,7 +118,7 @@ function workspace_client_grid_data(?array $requestedRows = null): array {
         $values = ['A'=>$name, 'B'=>$manager] + $clientRequisites;
         if ($search !== '' && mb_stripos(implode(' ', $values), $search) === false) continue;
         $rowIds[] = $entryId;
-        if ($requested === null ? count($rows) >= 100 : !isset($requested[$entryId])) continue;
+        if (!$complete && ($requested === null ? count($rows) >= 100 : !isset($requested[$entryId]))) continue;
         if ($canViewUnload) $values['C']=workspace_client_unload_count_label($pointCounts[$entryId]??0);
         $kinds = ['A'=>'text','B'=>$table['hasManagerCard']?'client-managers':'text'];
         $version = ['revision'=>(int)$entry['revision']];

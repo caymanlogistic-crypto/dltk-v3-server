@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+
+function vitrine_status_key(string $name): string {
+    return mb_strtolower(trim(preg_replace('/[\s\p{Z}]+/u',' ',$name)), 'UTF-8');
+}
+
 /** Display archived formatting only. No source service, workbook, or formula execution. */
 function display_cell(array $cell): ?string {
     if(isset($cell['formattedValue']))return (string)$cell['formattedValue'];

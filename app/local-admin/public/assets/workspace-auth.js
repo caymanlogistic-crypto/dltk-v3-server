@@ -59,12 +59,21 @@
       if (!response.ok || typeof data.redirect !== 'string' || !data.redirect) {
         throw new Error(data.error?.message || 'Не удалось войти.');
       }
+      try {
+        const base = document.querySelector('meta[name="app-base-path"]').content;
+        const channel = new BroadcastChannel('dltk-vitrine-session:' + base);
+        channel.postMessage(null);
+        channel.close();
+      } catch { /* The other tab verifies the session when focused. */ }
       const destination = new URL(window.DltkPaths?.path(data.redirect) ?? data.redirect, location.href);
       const vitrine = window.DltkPaths?.path('/vitrine') ?? '/vitrine';
-      if (destination.origin === location.origin && destination.pathname === vitrine) {
+      if (destination.origin === location.origin && destination.pathname === vitrine &&
+          destination.searchParams.get('table') === 'vyvoz') {
         destination.searchParams.set('from', 'login');
         destination.searchParams.set('viewport', String(Math.ceil(window.innerHeight)));
+        window.VitrinePageNavigation?.prepareTrip(destination,data.account,data.viewportCookie);
       }
+      setPasswordVisible(false);
       location.assign(destination);
     } catch (error) {
       setPending(false);
