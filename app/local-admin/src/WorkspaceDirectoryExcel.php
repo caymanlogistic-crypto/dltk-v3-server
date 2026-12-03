@@ -67,6 +67,8 @@ function workspace_directory_excel_entries(array $schema): array {
     };
     $clientRequisites=$kind==='clients' ? workspace_client_requisites($id) : [];
     $emptyClientRequisites=array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
+    $terminalDetails=$kind==='terminals-main' && isset($schema['labels']['E'])
+        ? workspace_client_catalog_metadata('catalog_details_'.$id) : null;
     $palette=array_column(workspace_palette(),'name','fill');
     foreach ($entries as $entryId=>&$entry) {
         $detail=$secondary[$entryId]??null;
@@ -78,11 +80,13 @@ function workspace_directory_excel_entries(array $schema): array {
         $base=['A'=>$entry['name']];
         $entry['values']=match($kind) {
             'clients'=>$base+['B'=>$detail??'']+($clientRequisites[$entryId]??[])+$emptyClientRequisites,
+            'terminals-main'=>$base+['B'=>$palette[$entry['color']]??'']+($terminalDetails===null ? []
+                : workspace_terminal_requisite_values($terminalDetails,(int)$entryId)),
             'carriers'=>$base+($detail??workspace_carrier_values([])),
             'edo-operators'=>workspace_edo_operator_values($entry),
             'edo-counterparties'=>workspace_edo_party_values($entry['name'],$detail??[]),
             'margin-rules'=>workspace_margin_rule_values($entry['name'],$detail??[]),
-            'status','terminals-main','order-statuses','assignment-statuses','etrn-statuses','etrn-signing-statuses'=>$base+['B'=>$palette[$entry['color']]??''],
+            'status','order-statuses','assignment-statuses','etrn-statuses','etrn-signing-statuses'=>$base+['B'=>$palette[$entry['color']]??''],
             'dropoff-points'=>$base+($detail??workspace_dropoff_profile([])),
             'managers'=>workspace_manager_values($detail),
             'unload-points'=>workspace_unload_point_values($detail)+['C'=>workspace_unload_primary($detail)],
@@ -103,6 +107,7 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
     if ($kind==='employees') $allowed[]='Email';
     $required=array_diff($labels,['Пароль','Доп. телефон']);
     if ($kind==='clients') $required=array_diff_key($required,WORKSPACE_CLIENT_REQUISITE_LABELS);
+    if ($kind==='terminals-main') $required=array_diff_key($required,WORKSPACE_TERMINAL_REQUISITE_LABELS);
     if ($kind==='carriers') unset($required['D']);
     if ($kind==='edo-counterparties') unset($required['E']);
     if (count($header)!==count(array_unique($header)) || array_diff($header,$allowed) ||
@@ -225,6 +230,15 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
             if ($kind==='clients' && $old) {
                 foreach (WORKSPACE_CLIENT_REQUISITE_LABELS as $column=>$label) {
                     if (!isset($positions[$label])) $values[$column]=$old['values'][$column]??'';
+                }
+            }
+            if ($kind==='terminals-main') {
+                foreach (array_intersect_key(WORKSPACE_TERMINAL_REQUISITE_LABELS,$schema['labels']) as $column=>$label) {
+                    $saved=$old['values'][$column]??'';
+                    if (isset($positions[$label]) && workspace_terminal_requisite_text($cells[$positions[$label]]??'')!==$saved) {
+                        directory_xlsx_error('Реквизит «'.$label.'» доступен только для просмотра.');
+                    }
+                    $values[$column]=$saved;
                 }
             }
             if ($kind==='fleet-vehicles' && $old) {

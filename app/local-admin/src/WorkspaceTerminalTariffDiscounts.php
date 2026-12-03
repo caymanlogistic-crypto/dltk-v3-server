@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTripMargin.php';
+require_once __DIR__.'/WorkspaceTerminalTariffDiscountRows.php';
 
 function workspace_terminal_tariff_discount_key(array $row,string $mode,int $size): ?string {
     if (($row['section']??null)!=='Терминалы' || ($row['rates'][$size]??0)<=0) return null;
@@ -125,9 +126,13 @@ function workspace_terminal_tariff_discount_directory(int $catalogId,bool $archi
                         $rate=workspace_terminal_tariff_discount_rates($earlier[$terminal]??[])[$key]??null;
                     }
                     $description=$rate??$record['rates'][$key]??[];
-                    $rows[]=['key'=>$key,'terminal'=>$terminal,'label'=>$label,'date'=>$date,'discount'=>$discount,
+                    $plan=$canEdit ? workspace_terminal_tariff_discount_row_plan($versions,$date,$today) : null;
+                    $rows[]=['id'=>workspace_terminal_tariff_discount_row_number($terminal,$key,$date),
+                        'key'=>$key,'terminal'=>$terminal,'label'=>$label,'date'=>$date,'discount'=>$discount,
                         'service'=>$description['service']??'Терминальная обработка',
                         'size'=>$description['size']??null,'mode'=>$description['mode']??null,
+                        'stop'=>$plan ? ['terminal'=>$terminal,'cell'=>$key,'date'=>$date,'action'=>$plan['action'],
+                            'token'=>workspace_terminal_tariff_discount_row_token($catalogId,$terminal,$key,$date,$versions,$plan)] : null,
                         'edit'=>$canEdit && isset($catalog['options'][$terminal]) && $rate!==null
                             ? $rate+['terminal'=>$terminal,'terminalLabel'=>$label,'date'=>$date,
                                 'viewDate'=>$viewDate,'discount'=>$discount] : null];
@@ -164,7 +169,8 @@ function workspace_terminal_tariff_discount_grid_data(?array $requestedRows,bool
     $directory=workspace_terminal_tariff_discount_directory($model['catalogId'],$archive);
     $allowed=$requestedRows===null ? null : array_fill_keys($requestedRows,true);
     $rows=$rowIds=[];
-    foreach ($directory['rows'] as $entry) {
+    $entries=$archive ? $directory['rows'] : workspace_directory_order_entries($directory['rows'],$model['directoryKey']);
+    foreach ($entries as $entry) {
         $values=[
             'A'=>$entry['label'],'B'=>$entry['service'],'C'=>$entry['mode']??'—',
             'D'=>$entry['size']===null ? '—' : $entry['size'].'ф',
@@ -173,15 +179,17 @@ function workspace_terminal_tariff_discount_grid_data(?array $requestedRows,bool
         ];
         if ($search!=='' && mb_stripos(implode(' ',$values),$search)===false) continue;
         // Grid transport uses numeric IDs. Writes use the full rate key from discountEdit.
-        $id=(int)hexdec(substr(hash('sha256',wjson([$entry['terminal'],$entry['key'],$entry['date']])),0,12));
+        $id=$entry['id'];
         $rowIds[]=$id;
         if (!$complete && ($allowed===null ? count($rows)>=100 : !isset($allowed[$id]))) continue;
         $rows[]=['rowIndex'=>$id,'rowLabel'=>count($rowIds),'values'=>$values,'discountEdit'=>$entry['edit'],
+            'discountStop'=>$entry['stop'],'rowActions'=>$entry['edit']!==null || $entry['stop']!==null,'archived'=>$archive,
             'singleLine'=>array_fill_keys(array_keys($values),true)];
     }
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
         'terminalDiscountDirectory'=>$directory,'catalogGrid'=>['id'=>$model['catalogId'],'archive'=>$archive,
             'search'=>$search,'canEdit'=>false,'canAdd'=>$directory['canEdit'] && $directory['options']!==[],
+            'canReorder'=>$directory['canEdit'],'orderKey'=>$model['directoryKey'],
             'draftRowCount'=>3,'draftFields'=>[]]];
 }
 

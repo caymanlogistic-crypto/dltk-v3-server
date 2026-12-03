@@ -63,4 +63,22 @@ terminal_discount_check(workspace_trip_services_repriced($manual,['train'=>$full
 terminal_discount_check(workspace_trip_services_client_amount(['BK'=>'38 000'],['segments'=>[]],[],$manual,230000),
     '40 300','Manual amounts are treated exactly as entered');
 
+$versions=['2026-12-01'=>500,'2026-12-07'=>800];
+$stop=workspace_terminal_tariff_discount_row_plan($versions,'2026-12-01','2026-12-03');
+terminal_discount_check($stop,['action'=>'stop','date'=>'2026-12-04'],'A current discount stops on the next day');
+$stopped=workspace_terminal_tariff_discount_row_versions($versions,$stop);
+terminal_discount_check(array_map(static fn(string $date)=>workspace_terminal_tariff_discount_at($stopped,$date),
+    ['2026-12-02','2026-12-03','2026-12-04','2026-12-07']),[500,500,null,800],
+    'Stopping preserves historical and later scheduled prices');
+terminal_discount_check(workspace_terminal_tariff_discount_row_plan($stopped,'2026-12-01','2026-12-03'),null,
+    'A stop already scheduled for tomorrow cannot be repeated');
+terminal_discount_check(workspace_terminal_tariff_discount_row_plan($versions,'2026-12-01','2026-12-06'),null,
+    'A tomorrow replacement cannot be overwritten by a stop');
+$cancel=workspace_terminal_tariff_discount_row_plan($versions,'2026-12-07','2026-12-03');
+$cancelled=workspace_terminal_tariff_discount_row_versions($versions,$cancel);
+terminal_discount_check(workspace_terminal_tariff_discount_at($cancelled,'2026-12-07'),500,
+    'Cancelling a future edition leaves its predecessor in effect');
+terminal_discount_check(workspace_terminal_tariff_discount_row_plan($versions,'2026-12-01','2026-12-08'),null,
+    'A superseded historical edition is read-only');
+
 echo "Terminal discount calculation checks passed.\n";

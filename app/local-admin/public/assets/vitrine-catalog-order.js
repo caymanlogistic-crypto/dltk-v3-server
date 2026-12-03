@@ -9,6 +9,7 @@
   const template=document.getElementById('vitrine-row-drag-template');
   const scroll=body?.closest('.vitrine-table-scroll');
   const tripOrder=scroll?.hasAttribute('data-trip-row-order');
+  const discountOrder=document.body.dataset.vitrineCatalog==='terminal-discounts';
   if (!body || (!template && !tripOrder)) return;
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   let source=null, marker=null, busy=false;
@@ -384,7 +385,7 @@
       if (!current()) return;
       if (!response.ok) throw new Error(result.error?.message || 'Не удалось изменить порядок строк.');
       if (!result.changed) {applied=true;return;}
-      const history=tripOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
+      const history=tripOrder || discountOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
       if (preview && tripPreview===preview) preview.confirmed=true;
       else rememberMove(result.row??moved);
