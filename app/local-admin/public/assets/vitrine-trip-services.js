@@ -882,11 +882,7 @@
     else refreshClientCalculation(context);
   });
 
-  function tariffEditionKey(rate) {
-    return JSON.stringify([rate.date,rate.mode]);
-  }
-
-  function tariffTable(title,rateTitle,valueTitle,rates,editionRefs) {
+  function tariffTable(title,rateTitle,valueTitle,rates) {
     const table=node('table','vitrine-trip-tariff-table');
     const header=node('thead');
     const headerRow=node('tr');
@@ -898,23 +894,25 @@
     header.append(headerRow);
     const body=node('tbody');
     const matchingRates=new Map();
-    const labelKey=rate=>JSON.stringify([rate.label,rate.date,rate.mode]);
     for (const rate of rates) {
-      const key=labelKey(rate);
-      if (!matchingRates.has(key)) matchingRates.set(key,[]);
-      matchingRates.get(key).push(rate);
+      if (!matchingRates.has(rate.label)) matchingRates.set(rate.label,[]);
+      matchingRates.get(rate.label).push(rate);
     }
     for (const rate of rates) {
       const label=node('th','',rate.label);
       label.scope='row';
-      const reference=editionRefs.get(tariffEditionKey(rate));
-      if (editionRefs.size>1) label.append(node('small','vitrine-trip-tariff-reference','['+reference+']'));
-      const matching=matchingRates.get(labelKey(rate));
+      const matching=matchingRates.get(rate.label);
       if (matching.length>1) {
-        const sameSource=matching.filter(other=>other.source===rate.source);
-        const position=sameSource.length>1 ? 'позиция '+(sameSource.indexOf(rate)+1) : '';
-        const source=[rate.source,position].filter(Boolean).join(' · ');
-        if (source) label.append(node('small','vitrine-trip-tariff-source',source));
+        const sameDate=matching.filter(other=>other.date===rate.date);
+        const sameEdition=sameDate.filter(other=>other.mode===rate.mode);
+        const sameSource=sameEdition.filter(other=>other.source===rate.source);
+        const context=[
+          sameDate.length<matching.length ? 'с '+tariffDateLabel(rate.date) : '',
+          sameEdition.length<sameDate.length ? rate.mode : '',
+          sameEdition.length>1 ? rate.source : '',
+          sameSource.length>1 ? 'позиция '+(sameSource.indexOf(rate)+1) : '',
+        ].filter(Boolean).join(' · ');
+        if (context) label.append(node('small','vitrine-trip-tariff-source',context));
       }
       const row=node('tr');
       const value=node('td','',rate.value==='' || rate.value==null ? '—' : rate.value);
@@ -941,30 +939,15 @@
 
   function showTariffRates(data) {
     const rates=[...data.services,...data.storage];
-    const pricingModes=new Set(rates.map(rate=>rate.mode).filter(Boolean));
-    const dates=new Map();
-    for (const rate of rates) {
-      if (!dates.has(rate.date)) dates.set(rate.date,new Map());
-      dates.get(rate.date).set(tariffEditionKey(rate),rate.mode);
-    }
-    const editionRefs=new Map();
-    const variantCount=[...dates.values()].reduce((count,variants)=>count+variants.size,0);
-    const editionLabels=[...dates.keys()].sort().map(date=>{
-      const variants=[];
-      for (const [key,mode] of dates.get(date)) {
-        const ref=editionRefs.size+1;
-        editionRefs.set(key,ref);
-        if (variantCount>1) variants.push('['+ref+']'+(pricingModes.size>1 && mode ? ' '+mode : ''));
-      }
-      return 'с '+tariffDateLabel(date)+(variants.length ? ' '+variants.join(', ') : '');
-    });
+    const editionLabels=[...new Set(rates.map(rate=>rate.date))].sort().map(date=>'с '+tariffDateLabel(date));
     tariffContext.textContent=[data.name,data.size+' футов',data.mode].filter(Boolean).join(' · ');
     tariffContext.hidden=false;
-    tariffEditions.textContent=editionLabels.length ? (editionLabels.length===1 ? 'Тарифы ' : 'Редакции ')+editionLabels.join(' · ') : '';
+    tariffEditions.textContent=editionLabels.length
+      ? (editionLabels.length===1 ? 'Тарифы ' : 'Редакции тарифов ')+editionLabels.join(', ') : '';
     tariffEditions.hidden=!editionLabels.length;
     const tables=[];
-    if (data.services.length) tables.push(tariffTable('Услуги','Услуга','Ставка',data.services,editionRefs));
-    if (data.storage.length) tables.push(tariffTable('Хранение','Период','Значение',data.storage,editionRefs));
+    if (data.services.length) tables.push(tariffTable('Услуги','Услуга','Ставка',data.services));
+    if (data.storage.length) tables.push(tariffTable('Хранение','Период','Значение',data.storage));
     tariffRows.replaceChildren(...tables);
     tariffRows.hidden=!tables.length;
     tariffMessage.hidden=Boolean(tables.length);

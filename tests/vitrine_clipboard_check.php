@@ -286,4 +286,54 @@ verify(workspace_column_filter_matches($demoGrid,['B'=>'40'],$alternatives),
 verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$alternatives)
     && !workspace_column_filter_matches($demoGrid,['A'=>'Казань','B'=>'20'],$alternatives),
     'Every filtered column must have a matching condition');
+(static function (): void {
+    require_once dirname(__DIR__).'/app/local-admin/src/Workspace.php';
+    $currentTable=['id'=>1,'slug'=>'vyvoz','title'=>'Автовывоз'];
+    $data=['table'=>$currentTable,'tripDateToday'=>'2026-12-03','tripGeneralDrafts'=>[-1,-2]];
+    $columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],
+        ['E','H','BK','BL','CO','CP']);
+    $initialLayout=workspace_grid_initial_columns($columns,['settings'=>[
+        'order'=>['H','E','BK','CP','BL','CO','Z'],'hidden'=>['CO','CP','Z'],'pinned'=>['BL','CO','Z'],
+    ]]);
+    $rows=[['rowIndex'=>41,'values'=>['BL'=>'100','CO'=>'—','CP'=>'—']]];
+    $tripDraft=['baseHash'=>str_repeat('a',64)];
+    $initialTripWindow=['length'=>4,'entries'=>[
+        ['divider'=>['key'=>'2026-12-03','label'=>'3 декабря']],
+        ['row'=>41,'day'=>'2026-12-03','ariaRow'=>2],
+        ['draft'=>-2026120301,'day'=>'2026-12-03','anchor'=>41,'ariaRow'=>3],
+        ['divider'=>['key'=>'undated','label'=>workspace_trip_date_group_label('undated'),'generalDrafts'=>true]],
+    ]];
+    $catalogGrid=$directory=null;
+    $columnFilters=$filterColumns=[];
+    $showDraftRows=$canReorderCatalogRows=$loginArrival=false;
+    $isAvtovyvoz=true;
+    $gridWidth=$defaultGridWidth='full';
+    $tripView='terminal-expenses';
+    $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8');
+    $columnClass=static fn(array $column): string=>'';
+    ob_start();
+    require dirname(__DIR__).'/app/local-admin/views/vitrine-table.php';
+    $html=ob_get_clean();
+
+    $document=new DOMDocument();
+    $document->loadHTML('<meta charset="utf-8">'.$html,LIBXML_NOERROR|LIBXML_NOWARNING);
+    $xpath=new DOMXPath($document);
+    $letters=static fn(string $query): array=>array_map(
+        static fn(DOMAttr $column): string=>$column->value,iterator_to_array($xpath->query($query)));
+    $visible=['BL','H','E','BK'];
+    verify($letters('//thead//th[not(@hidden)]/@data-column')===$visible
+        && $letters('//colgroup/col[not(@hidden)]/@data-column')===$visible,
+        'The first terminal-expense frame filters and orders both headings and columns');
+    foreach ([41,-2026120301,-1,-2] as $row) {
+        $selector='//tr[@data-row-number="'.$row.'"]/td';
+        verify($letters($selector.'[not(@hidden)]/@data-column')===$visible
+            && $letters($selector.'[@hidden]/@data-column')===['CO','CP'],
+            'Initial rows and both kinds of drafts follow heading visibility and keep hidden cells available');
+    }
+    verify((int)$xpath->evaluate('count(//tbody/tr[@data-trip-date-divider or @data-virtual-spacer]/td[@colspan="5"])')===4,
+        'Day divider and virtual spacers span the visible columns including the row number');
+    verify((int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr)')===2
+        && (int)$xpath->evaluate('count(//tr[@data-trip-date-divider="undated"])')===1,
+        'The undated divider identifies the separate undated draft rows');
+})();
 echo 'PASS '.$checks." clipboard format, arithmetic and column filter checks\n";

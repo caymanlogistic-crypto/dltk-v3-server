@@ -1275,7 +1275,7 @@
       const adjacent=drafts[index+(down ? 1 : -1)];
       if (adjacent) return {target:null,date:'general',draftSlot:Number(adjacent.dataset.rowNumber),after:down};
       if (down || !canChangeDay) return null;
-      const target=dateLayout.dragTarget(dateLayout.length-1,false);
+      const target=dateLayout.dragTarget(dateLayout.length-1,false)??dateLayout.dragTarget(dateLayout.length-2,false);
       return target ? {target:target.row,date:target.day,after:false,
         ...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {})} : null;
     },

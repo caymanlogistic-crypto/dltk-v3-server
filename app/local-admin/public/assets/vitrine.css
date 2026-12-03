@@ -3748,7 +3748,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-tariff-table thead th { background:var(--surface-muted); text-align:start; }
 .vitrine-trip-tariff-table tbody th { text-align:start; overflow-wrap:anywhere; }
 .vitrine-trip-tariff-table tr > :last-child { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.vitrine-trip-tariff-reference { margin-inline-start:5px; color:var(--text-muted); white-space:nowrap; }
 .vitrine-trip-tariff-source { display:block; color:var(--text-muted); }
 .vitrine-trip-tariff-table [data-service-discount],
 .vitrine-trip-services-dialog [data-service-discount] { color:var(--p-success); }
