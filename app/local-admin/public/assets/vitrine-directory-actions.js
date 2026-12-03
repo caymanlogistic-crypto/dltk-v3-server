@@ -10,7 +10,6 @@
   const remove = actions?.querySelector('[data-directory-delete]');
   const archiveToggle = actions?.querySelector('[data-directory-archive-toggle]');
   const greyToggle = actions?.querySelector('[data-trip-row-grey-toggle]');
-  const deleteSelection = document.querySelector('[data-trip-delete-selection]');
   const related = actions?.querySelector('[data-directory-related]');
   const commands = Array.from(actions?.querySelectorAll('[data-directory-command]') ?? []);
   const commandControl = (row,command) => Array.from(row.querySelectorAll('[data-directory-command-target]'))
@@ -370,19 +369,6 @@
   archiveToggle?.addEventListener('click',()=>confirmRow());
   remove?.addEventListener('click',()=>confirmRow('delete').catch(onError));
   greyToggle?.addEventListener('click',()=>setRowGrey().catch(onError));
-  if (deleteSelection) {
-    const fullLabel=deleteSelection.querySelector('[data-trip-delete-label]');
-    const shortCount=deleteSelection.querySelector('[data-trip-delete-count]');
-    on(window,'vitrine-row-selection-count',event=>{
-      deleteSelection.hidden=event.detail<2;
-      if (deleteSelection.hidden) return;
-      const label=deleteLabel(event.detail);
-      fullLabel.textContent=label;
-      shortCount.textContent=String(event.detail);
-      deleteSelection.setAttribute('aria-label',label);
-    });
-    on(deleteSelection,'click',()=>deleteRows(window.VitrineRange?.rowSelection()??[]).catch(onError));
-  }
   if (deleteDialog) bindForm(deleteDialog, async fields => {
     if (target.action==='deleteRows') {
       if (window.VitrineGrid.rangeBusy()) throw new Error('Дождитесь сохранения таблицы.');
@@ -394,7 +380,7 @@
       const {deletedRows}=await write;
       deleteDialog.close();
       window.VitrineRange.clearRows();
-      await window.VitrineRows.refreshManifest({keepViewport:true,deletedRows});
+      await window.VitrineRows.refreshManifest({keepViewport:true,deletedRows,groupDeletion:deletedRows.length>1});
       notice(deletedRows.length===1 ? 'Строка удалена.' : 'Строки удалены.','success');
       return;
     }
@@ -454,14 +440,11 @@
       const write=request('setRowGrey',{row,rowToken,grey,requestId,draftAnchor});
       rows.trackRowWrite(requestId,write.then(result=>result.changed,()=>false));
       const saved=await write;
-      const visible=table.querySelector('tr[data-row-number="'+saved.row+'"]');
-      if (visible) {
-        visible.toggleAttribute('data-trip-row-grey',saved.grey);
-        visible.dataset.rowToken=saved.rowToken;
-      }
+      if (scope?.inactive) return;
+      if (!saved.draftRow) rows.applyTripRowGrey(saved);
       if (saved.changed) {
         await Promise.all([
-          rows.refreshManifest({keepViewport:true,reloadRows:true,filledDrafts:saved.draftRow ? [String(saved.draftRow)] : []}),
+          saved.draftRow && rows.refreshManifest({keepViewport:true,filledDrafts:[String(saved.draftRow)]}),
           window.VitrineClipboardHistory?.refreshAfterWrite(),
         ]);
       }

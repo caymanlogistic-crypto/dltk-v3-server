@@ -86,6 +86,7 @@
   }
   const positions=new Map(ids.map((id,index)=>[String(id),index]));
   const remotePatches=new Map(),catalogPatches=new Map();
+  const greyRowLoads=new Set();
   const pageSize=Number(table.dataset.rowPageSize)||100,cache=new Map(),loaded=new Map(),pending=new Map();
   const compactWindow=table.hasAttribute('data-row-page-size');
   const bufferBefore=compactWindow ? 6 : 20;
@@ -327,6 +328,8 @@
       if(wanted.length)loaded.set(number,true);
       return;
     }
+    const greyDuringLoad=new Map();
+    greyRowLoads.add(greyDuringLoad);
     const task=(async()=>{
       const version=manifestVersion;
       const statusVersion=statusCatalogVersion;
@@ -345,9 +348,20 @@
         setCounts();table.removeAttribute('aria-busy');
         queue();return;
       }
-      for(const row of result.rows){const id=Number(row.dataset.rowNumber);const old=cache.get(id);if(!old?.isConnected){for(const patch of remotePatches.values())if(Number(patch.row)===id)applyPatch(row,patch);for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);cache.set(id,row);}}
+      for (const row of result.rows) {
+        const id=Number(row.dataset.rowNumber);
+        if (cache.get(id)?.isConnected) continue;
+        for (const patch of remotePatches.values()) if (Number(patch.row)===id) applyPatch(row,patch);
+        for (const patch of catalogPatches.values()) applyCatalogPatch(row,patch);
+        const greyPatch=greyDuringLoad.get(id);
+        if (greyPatch) paintTripRowGrey(row,greyPatch);
+        cache.set(id,row);
+      }
       loaded.set(number,true);prune();
-    })().finally(()=>{if(pending.get(number)===task)pending.delete(number);});
+    })().finally(()=>{
+      greyRowLoads.delete(greyDuringLoad);
+      if (pending.get(number)===task) pending.delete(number);
+    });
     pending.set(number,task);return task;
   }
   let viewportPlan=null;
@@ -378,25 +392,32 @@
       for (const [id,until] of pendingInsertions) if (until<=expires) pendingInsertions.delete(id);
     },5000);
   }
-  const removedRows=new Set();
+  const removedRows=new Map();
+  function rowRemovalFinished(row) {
+    const animation=row.getAnimations().find(item=>item.animationName==='vitrine-trip-row-remove');
+    return animation?.finished;
+  }
   async function animateRowRemoval(row) {
     if (!row?.isConnected) return;
     row.dataset.tripRowRemoving='';
-    const animation=row.getAnimations().find(item=>item.animationName==='vitrine-trip-row-remove');
-    if (animation) await Promise.allSettled([animation.finished]);
+    await Promise.allSettled([rowRemovalFinished(row)]);
   }
-  async function animateRemovedRows() {
-    const animations=[];
-    for (const id of removedRows) {
-      if (positions.has(String(id))) continue;
-      const row=body.querySelector('tr[data-row-number="'+id+'"]');
-      if (row) animations.push(animateRowRemoval(row));
-      else removedRows.delete(id);
+  async function animateRemovedRows(remaining=positions) {
+    const rows=[];
+    for (const [id,selection] of removedRows) {
+      if (remaining.has(String(id))) continue;
+      const row=table.querySelector('tbody tr[data-row-number="'+id+'"]');
+      if (!row) {
+        removedRows.delete(id);
+        continue;
+      }
+      row.dataset.tripRowRemoving=selection ? 'selection' : '';
+      rows.push(row);
     }
-    await Promise.all(animations);
+    await Promise.allSettled(rows.map(rowRemovalFinished));
   }
   function clearRemovedRows() {
-    for (const id of removedRows) if (!positions.has(String(id))) removedRows.delete(id);
+    for (const id of removedRows.keys()) if (!positions.has(String(id))) removedRows.delete(id);
   }
   function stamp(spacer,size){spacer.hidden=size===0;spacer.firstElementChild.style.setProperty('--spacer-height',size+'px');}
   const availableHeight=()=>scroll.clientHeight-headHeight;
@@ -447,7 +468,7 @@
   const liveRowAttributes=new Set(['tabindex','aria-selected','aria-rowindex','aria-expanded',
     'data-vitrine-range','data-vitrine-range-edges','data-vitrine-copy-error','data-vitrine-row-selected',
     'data-vitrine-row-moving','data-trip-row-reordered','data-trip-row-removing','data-trip-row-inserted','data-quick-drop']);
-  const savedAnimations=['just-saved','just-remote','just-cleared','just-restored'];
+  const savedAnimations=['just-saved','just-remote','just-cleared','just-restored','just-row-selected'];
   const liveRowClasses=new Set(['is-current-row','is-current-cell','is-remotely-editing',
     'vitrine-column-moving',...savedAnimations]);
   function syncSavedAttributes(current,fresh) {
@@ -571,8 +592,8 @@
     if (restart) void body.offsetWidth;
     for (const cell of flashes) cell.classList.add('just-restored');
   }
-  body.addEventListener('animationend',event=>{
-    if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored');
+  table.addEventListener('animationend',event=>{
+    if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored','just-row-selected');
   });
   async function render(){
     if(!usable()||window.VitrineGrid?.editing())return;
@@ -866,7 +887,35 @@
   function applyPatch(row,patch){
     const cell=row?.querySelector('td[data-column="'+patch.column+'"]');
     if(cell && Number(cell.dataset.revision||0)<Number(patch.revision))window.VitrineGrid?.applyRemote(cell,patch);
-    else if (!cell && patch.rowToken && row?.hasAttribute('data-row-token')) row.dataset.rowToken=patch.rowToken;
+    else if (!cell) applyRowToken(row,patch);
+  }
+  function applyRowToken(row,patch) {
+    if (!patch.rowToken || !row?.hasAttribute('data-row-token')) return;
+    const version=row.dataset.rowTokenVersion??row.dataset.tripRowVersion;
+    if (patch.rowVersion && version && patch.rowVersion<=version) return;
+    row.dataset.rowToken=patch.rowToken;
+    if (patch.rowVersion) row.dataset.rowTokenVersion=patch.rowVersion;
+  }
+  function paintTripRowGrey(row,patch) {
+    const version=row?.dataset.tripRowVersion;
+    if (!version || version>=patch.rowVersion) return;
+    applyRowToken(row,patch);
+    row.toggleAttribute('data-trip-row-grey',patch.grey);
+    row.dataset.tripRowVersion=patch.rowVersion;
+  }
+  function applyTripRowGrey(patch) {
+    const id=patch.row;
+    if (!Number.isSafeInteger(id) || id<2 || typeof patch.grey!=='boolean' || typeof patch.rowToken!=='string' ||
+        typeof patch.rowVersion!=='string') return false;
+    const cached=cache.get(id);
+    paintTripRowGrey(cached,patch);
+    if (!cached?.isConnected) paintTripRowGrey(body.querySelector('tr[data-row-number="'+id+'"]'),patch);
+    // Keep an older in-flight page response from replacing the current flag.
+    for (const patches of greyRowLoads) {
+      const current=patches.get(id);
+      if (!current || current.rowVersion<patch.rowVersion) patches.set(id,patch);
+    }
+    return true;
   }
   async function refreshUnloadChoices(row,patch) {
     const client=row?.querySelector('td[data-column="B"]');
@@ -940,11 +989,15 @@
   }
   function refreshAfterRowChange(patch,options) {
     const local=localRowWrites.get(patch.requestId);
-    if(!local)return refreshManifest(options);
-    // Other tabs and failed responses still refresh from the event.
-    return local.then(confirmed=>{if(!confirmed)return refreshManifest(options);});
+    const apply=()=>{
+      if (patch.action==='setRowGrey' && !patch.insertedRows?.length && applyTripRowGrey(patch)) return;
+      return refreshManifest(options);
+    };
+    if (!local) return Promise.resolve(apply());
+    // Another session or a failed local response still receives the event.
+    return local.then(confirmed=>{if (!confirmed) return apply();});
   }
-  async function refreshManifest({keepViewport=false,removedRow=null,deletedRows=[],filledDrafts=[],reloadRows=false,reordered=false,groups=null,searchGroups=null,filtersChanged=false,restoration}={}){
+  async function refreshManifest({keepViewport=false,removedRow=null,deletedRows=[],groupDeletion=false,filledDrafts=[],reloadRows=false,reordered=false,groups=null,searchGroups=null,filtersChanged=false,restoration}={}){
     keepAbsoluteTop ||= keepViewport;
     if (reloadRows) rowsReloadGeneration++;
     if (restoration!==undefined) pendingRestoration=restoration ? {
@@ -962,8 +1015,10 @@
       filledByDay.set(slot.key,{spare:slot.free-3,used:(current?.used??0)+1});
     }
     for (const [day,{spare,used}] of filledByDay) if (used>spare) dayRefills.set(day,used-spare);
-    if (removedRow!==null && positions.has(String(removedRow))) removedRows.add(Number(removedRow));
-    for (const row of deletedRows) if (positions.has(String(row))) removedRows.add(Number(row));
+    if (removedRow!==null && positions.has(String(removedRow))) removedRows.set(Number(removedRow),false);
+    for (const row of deletedRows) {
+      if (positions.has(String(row)) || (groupDeletion && row<0)) removedRows.set(Number(row),groupDeletion);
+    }
     if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
     if(refreshTask){refreshAgain=true;return refreshTask;}
     const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
@@ -1013,6 +1068,15 @@
           localDateEdits.clear();
           animateDayRefills();
           continue;
+        }
+        if (generalDraftsChanged && drafts.some(row=>removedRows.get(Number(row.dataset.rowNumber)) &&
+            !result.tripGeneralDrafts.includes(Number(row.dataset.rowNumber)))) {
+          await animateRemovedRows(new Set(next.map(String)));
+          if (query!==requestedSearch || urlRequested!==manifestUrl() || requestedEpoch!==manifestWriteEpoch) {
+            refreshAgain=true;
+            continue;
+          }
+          if (window.VitrineGrid?.editing()) {manifestDeferred=true;return;}
         }
         const hadRows=ids.length>0;
         const physicalViewport=captureViewport();
@@ -1186,6 +1250,8 @@
     refreshAfterViewRollback,
     refreshActiveColumnFilters,
     trackRowWrite,
+    applyRowToken,
+    applyTripRowGrey,
     refreshAfterRowChange,
     animateRowRemoval,
     moveRow,
