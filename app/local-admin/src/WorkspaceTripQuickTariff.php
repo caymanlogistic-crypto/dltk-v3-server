@@ -13,10 +13,10 @@ function workspace_trip_quick_tariff_catalog(array $table,bool $archive): ?int {
     return $link['id'];
 }
 
-function workspace_trip_quick_tariff_row(array $rate,string $label,int $size,bool $freeDays=false): array {
+function workspace_trip_quick_tariff_row(array $rate,string $label,int $size,string $mode,bool $freeDays=false): array {
     $value=$rate['rawRates'][$size]??$rate['rates'][$size]??null;
     $amount=is_numeric($value) ? round((float)$value,2) : null;
-    return ['id'=>$rate['rateKey'],'label'=>$label,'date'=>$rate['from'],'days'=>$freeDays,
+    return ['id'=>$rate['rateKey'],'label'=>$label,'date'=>$rate['from'],'days'=>$freeDays,'mode'=>$mode,
         'amount'=>$amount,'value'=>$amount===null ? '' :
             ($freeDays ? (string)(int)$amount : workspace_trip_amount_label((int)round($amount*100)))];
 }
@@ -25,12 +25,17 @@ function workspace_trip_quick_tariff_services(array $rates,array $access,int $si
     $rows=[];
     foreach (WORKSPACE_TRIP_CHARGE_FIELDS as $field) {
         if (!array_key_exists($field,$access)) continue;
-        foreach (workspace_trip_charge_candidates($rates,$field) as $label=>$modes) {
-            $selected=$modes[$mode]??$modes['Общий']??[];
+        $candidates=workspace_trip_charge_candidates($rates,$field);
+        foreach ($candidates as $modes) {
+            if ($mode==='' && (isset($modes['ГТД']) || isset($modes['ВТТ']))) continue 2;
+        }
+        foreach ($candidates as $label=>$modes) {
+            $selectedMode=isset($modes[$mode]) ? $mode : 'Общий';
+            $selected=$modes[$selectedMode]??[];
             foreach ($selected as $rate) {
                 $condition=count($selected)>1 ? trim($rate['matrixCondition']??$rate['condition']??'') : '';
                 $rows[$rate['rateKey']]=workspace_trip_quick_tariff_row($rate,
-                    $condition==='' ? $label : $label.' · '.$condition,$size);
+                    $condition==='' ? $label : $label.' · '.$condition,$size,$selectedMode);
             }
         }
     }
@@ -45,11 +50,12 @@ function workspace_trip_quick_tariff_services(array $rates,array $access,int $si
                 $modes[$rate['mode']][]=$rate;
             }
         }
-        $selected=$modes[$mode]??$modes['Общий']??[];
+        $selectedMode=isset($modes[$mode]) ? $mode : 'Общий';
+        $selected=$modes[$selectedMode]??[];
         foreach ($selected as $rate) {
             $condition=count($selected)>1 ? trim($rate['matrixCondition']??$rate['condition']??'') : '';
             $rows[$rate['rateKey']]=workspace_trip_quick_tariff_row($rate,
-                $condition==='' ? $label : $label.' · '.$condition,$size);
+                $condition==='' ? $label : $label.' · '.$condition,$size,$selectedMode);
         }
     }
     return $rows;
@@ -68,7 +74,7 @@ function workspace_trip_quick_tariff_storage(array $rates,array $stages,int $siz
             $freeDays=$tariff['kind']==='free_days';
             $interval=$freeDays ? 'Бесплатные дни' : (($tariff['dayTo']??null)===null
                 ? 'с '.$tariff['dayFrom'].'-го дня' : $tariff['dayFrom'].'–'.$tariff['dayTo'].' дн.');
-            $rows[$rate['rateKey']]=workspace_trip_quick_tariff_row($rate,$label.' · '.$interval,$size,$freeDays);
+            $rows[$rate['rateKey']]=workspace_trip_quick_tariff_row($rate,$label.' · '.$interval,$size,$selected,$freeDays);
         }
     }
     return $rows;
@@ -86,7 +92,6 @@ function workspace_trip_quick_tariff_context(int $number,mixed $dates): array {
     $context=workspace_trip_charge_context($row,$catalogId,$released,$source,true);
     if (isset($context['message'])) throw new ApiError('invalid_tariff_context',$context['message']);
     ['size'=>$size,'mode'=>$mode,'terminal'=>$terminal,'terminalName'=>$name]=$context;
-    if ($mode==='') throw new ApiError('invalid_tariff_context','Выберите ГТД или ВТТ в рейсе.');
     $services=workspace_trip_quick_tariff_services($context['rows'],$access,$size,$mode);
     $stages=[];
     if (workspace_can('field','BC','view',$table['id'])) $stages['before_clearance']='СВХ';
@@ -107,9 +112,13 @@ function workspace_trip_quick_tariff_context(int $number,mixed $dates): array {
             $storage+=workspace_trip_quick_tariff_storage($rates,$stages,$size,$mode);
         }
     }
-    if (!$services && !$storage) throw new ApiError('not_found','В выбранной редакции нет подходящих ставок.',404);
     $rows=$services+$storage;
+    if (!$rows) {
+        if ($mode==='') throw new ApiError('invalid_tariff_context','Выберите ГТД или ВТТ в рейсе.');
+        throw new ApiError('not_found','В выбранной редакции нет подходящих ставок.',404);
+    }
     $revision=hash_hmac('sha256',wjson([$number,$catalogId,$terminal,$size,$mode,$rows]),csrf_token());
+    if (!array_diff(array_column($rows,'mode'),['Общий'])) $mode='Общий';
     return compact('catalogId','terminal','name','size','mode','services','storage','rows','revision');
 }
 
@@ -118,13 +127,14 @@ function workspace_trip_quick_tariff_read(array $body): array {
     if (!is_int($number) || $number<1) throw new ApiError('not_found','Рейс не найден.',404);
     $data=workspace_trip_quick_tariff_context($number,$body['dates']??[]);
     return ['name'=>$data['name'],'size'=>$data['size'],'mode'=>$data['mode'],'revision'=>$data['revision'],
+        'maxFreeDays'=>TERMINAL_TARIFF_MAX_FREE_DAYS,
         'services'=>array_values($data['services']),'storage'=>array_values($data['storage'])];
 }
 
 function workspace_trip_quick_tariff_value(mixed $value,array $row): ?float {
     if (is_string($value)) {
         $value=trim($value);
-        if ($row['days'] && preg_match('/^[0-9]{1,5}$/D',$value) && (int)$value<=WORKSPACE_TRIP_STORAGE_MAX_DAYS) {
+        if ($row['days'] && preg_match('/^[0-9]{1,5}$/D',$value) && (int)$value<=TERMINAL_TARIFF_MAX_FREE_DAYS) {
             return (float)(int)$value;
         }
         if (!$row['days']) {
@@ -133,7 +143,7 @@ function workspace_trip_quick_tariff_value(mixed $value,array $row): ?float {
             if ($amount!==null && $amount>0 && $amount<=99_999_999_999) return $amount/100;
         }
     }
-    throw new ApiError('invalid_tariff_rate',$row['label'].' · '.($row['days'] ? 'Укажите целое число дней.' :
+    throw new ApiError('invalid_tariff_rate',$row['label'].' · '.($row['days'] ? 'Укажите целое число дней от 0 до '.TERMINAL_TARIFF_MAX_FREE_DAYS.'.' :
         'Укажите положительную ставку с точностью до копеек.'));
 }
 

@@ -950,7 +950,7 @@
         input.type='text';
         input.value=rate.value;
         input.inputMode=rate.days ? 'numeric' : 'decimal';
-        input.maxLength=rate.days ? 5 : 22;
+        input.maxLength=rate.days ? String(data.maxFreeDays).length : 22;
         input.addEventListener('input',()=>input.removeAttribute('aria-invalid'));
         if (!rate.days) window.VitrineCompactInput.decimalMoney.bind(input);
         if (dates.size>1) caption.append(node('small','cell-muted','с '+rate.date.split('-').reverse().join('.')));
@@ -961,6 +961,7 @@
     }
     draft.inputs=inputs;
     draft.revision=data.revision;
+    draft.maxFreeDays=data.maxFreeDays;
     tariffMessage.hidden=!(dates.size===1);
     if (!tariffMessage.hidden) tariffMessage.textContent='с '+[...dates][0].split('-').reverse().join('.');
     tariffRows.hidden=false;
@@ -1005,13 +1006,13 @@
     if (!context || !draft?.revision || draft.saving) return;
     const edits=draft.inputs.filter(({input,rate})=>input.value.trim()!==rate.value);
     if (!edits.length) {tariffDialog.close();return;}
-    const bad=edits.find(({input,rate})=>rate.days ? storageDays(input.value.trim())===null
+    const bad=edits.find(({input,rate})=>rate.days ? storageDays(input.value.trim())===null || Number(input.value)>draft.maxFreeDays
       : input.value.trim()!=='' && (readRate(input.value)??0n)<=0n);
     if (bad) {
       bad.input.setAttribute('aria-invalid','true');
       bad.input.focus();
       window.PlanexNotifications.show({tone:'warning',message:bad.rate.days
-        ? 'Укажите целое число дней.' : 'Укажите положительную ставку с точностью до копеек.'});
+        ? 'Укажите целое число дней от 0 до '+draft.maxFreeDays+'.' : 'Укажите положительную ставку с точностью до копеек.'});
       return;
     }
     const values=Object.fromEntries(edits.map(({input})=>[input.name,input.value.trim()]));

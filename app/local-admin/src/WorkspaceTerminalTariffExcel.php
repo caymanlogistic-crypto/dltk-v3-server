@@ -154,7 +154,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
                 $effectiveAtDate??=$displayDate===$date ? $data : workspace_terminal_tariff_data($id,$date);
                 $current=$effectiveAtDate['terminals'][$terminal]??[];
                 $current['rows']=array_map(static function (array $row): array {
-                    unset($row['from'],$row['through']);
+                    unset($row['from'],$row['through'],$row['patchedRates']);
                     return $row;
                 },$current['rows']??[]);
             }

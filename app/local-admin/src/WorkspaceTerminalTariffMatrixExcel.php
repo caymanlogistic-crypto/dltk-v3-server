@@ -137,7 +137,7 @@ function workspace_terminal_tariff_matrix_value(string $raw,string $address,?arr
     if ($raw==='') return [null,null];
     if (in_array(mb_strtolower($raw),['—','–','-','по согласованию','запрос'],true)) return [$raw,null];
     if (($storage['kind']??null)==='free_days') {
-        if (is_numeric($raw) && (float)$raw>=0 && (float)$raw<=9999 && floor((float)$raw)===(float)$raw) {
+        if (is_numeric($raw) && (float)$raw>=0 && (float)$raw<=TERMINAL_TARIFF_MAX_FREE_DAYS && floor((float)$raw)===(float)$raw) {
             return [(int)$raw,(float)$raw>0 ? (float)$raw : null];
         }
         directory_xlsx_error('Ячейка '.$address.'. Укажите целое число суток от 0 до 9999 или прочерк.');
@@ -161,9 +161,9 @@ function workspace_terminal_tariff_matrix_workbook(array $offer,array $columns,a
     }
     foreach ($columns as $index=>$column) {
         $terminal=$terminals[$column['terminal']]??[];
-        if (empty($terminal['revised'])) continue;
-        foreach ($terminal['rows'] as $row) {
-            if (!isset($row['sourceRow']) || $row['mode']!==$column['mode']) continue;
+        foreach ($terminal['rows']??[] as $row) {
+            if (!isset($offer['matrix']['services'][$row['sourceRow']??0]) || $row['mode']!==$column['mode']
+                || (empty($terminal['revised']) && empty($row['patchedRates'][$column['size']]))) continue;
             $updates[$row['sourceRow']][$index]=$row['rawRates'][$column['size']]??null;
         }
     }

@@ -5,6 +5,7 @@ const TERMINAL_TARIFF_SIZES = [20,40,45];
 const TERMINAL_TARIFF_COLUMN_WIDTH = 60;
 const TERMINAL_TARIFF_MODES = ['Общий','ВТТ','ГТД'];
 const TERMINAL_TARIFF_SCHEMES = ['Единый','Раздельный'];
+const TERMINAL_TARIFF_MAX_FREE_DAYS = 9_999;
 
 function workspace_terminal_tariff_grid(array $catalog,?array $options=null): array {
     $key='terminal-rates-'.(int)$catalog['catalogId'];
@@ -140,7 +141,10 @@ function workspace_terminal_tariff_previous_rows(array $group, array $rows): arr
         $fromMatrix=array_key_exists('sourceSection',$row);
         $unit=!$fromMatrix && $row['unit']==='сутки' && $row['kind']==='rate' ? '₽/сутки' : $row['unit'];
         $fields=['section'=>$group['sheet'],'service'=>$row['service'],'condition'=>$condition,'unit'=>$unit,'mode'=>$mode];
-        if ($fromMatrix) $fields['sourceSection']=$row['sourceSection'];
+        if ($fromMatrix) {
+            $fields['sourceSection']=$row['sourceSection'];
+            if (preg_match('/^[A-Z]+([1-9][0-9]*)$/D',$row['cell']??'',$cell)) $fields['sourceRow']=(int)$cell[1];
+        }
         if (is_array($row['storage']??null)) $fields['storage']=$row['storage'];
         if (!$fromMatrix && $group['sheet']==='Терминалы') {
             $stage=match ($row['stage']) {
@@ -264,6 +268,7 @@ function workspace_terminal_tariff_project_row(array $row,array $origin,int $ind
     foreach ($patches[$key]??[] as $size=>$value) {
         $row['rawRates'][$size]=$value;
         $row['rates'][$size]=$value>0 ? $value : null;
+        $row['patchedRates'][$size]=true;
     }
     if ($withRateKey) $row['rateKey']=$key;
     return $row;
