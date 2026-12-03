@@ -9,9 +9,12 @@
         <div class="vitrine-services-terminal" data-services-context hidden>
           <span id="trip-services-title-terminal"></span>
           <button type="button" class="btn btn-secondary btn-icon" data-services-tariff-open
-                  aria-label="Настройки тарифов терминала" aria-haspopup="dialog"
+                  title="Посмотреть тарифы терминала" aria-label="Посмотреть тарифы терминала" aria-haspopup="dialog"
                   aria-controls="trip-services-tariff-dialog" aria-expanded="false" hidden>
-            <?php require __DIR__.'/vitrine-settings-icon.php'; ?>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none"
+                 stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.75"/>
+            </svg>
           </button>
           <span class="vitrine-services-tariff-edition" id="trip-services-title-details" hidden></span>
         </div>
@@ -82,18 +85,20 @@
   </form>
 </dialog>
 <dialog class="vitrine-catalog-dialog vitrine-trip-tariff-dialog" id="trip-services-tariff-dialog" aria-labelledby="trip-services-tariff-title">
-  <form novalidate>
-    <header class="modal-head"><h2 class="modal-title" id="trip-services-tariff-title">Тарифы терминала</h2></header>
-    <div class="modal-body">
-      <p data-trip-tariff-message role="status">Загрузка…</p>
+  <header class="modal-head">
+    <div class="vitrine-trip-tariff-heading">
+      <h2 class="modal-title" id="trip-services-tariff-title">Тарифы терминала</h2>
       <p data-trip-tariff-context hidden></p>
-      <div data-trip-tariff-rows hidden></div>
+      <p data-trip-tariff-editions hidden></p>
     </div>
-    <footer class="modal-foot">
-      <button type="button" class="btn btn-secondary" data-trip-tariff-cancel autofocus>Отмена</button>
-      <button type="submit" class="btn btn-primary" data-trip-tariff-save disabled>Сохранить</button>
-    </footer>
-  </form>
+  </header>
+  <div class="modal-body" role="region" aria-label="Ставки услуг и хранения" tabindex="0">
+    <p data-trip-tariff-message role="status">Загрузка…</p>
+    <div data-trip-tariff-rows hidden></div>
+  </div>
+  <footer class="modal-foot">
+    <button type="button" class="btn btn-secondary" data-trip-tariff-close autofocus>Закрыть</button>
+  </footer>
 </dialog>
 <dialog class="vitrine-catalog-dialog" id="trip-services-client-dialog" aria-labelledby="trip-services-client-title">
   <form data-services-client-form novalidate>

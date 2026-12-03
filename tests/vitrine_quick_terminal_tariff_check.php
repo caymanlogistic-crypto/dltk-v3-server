@@ -86,17 +86,12 @@ try {
     $source['offers'][]=$later;
     $future=workspace_terminal_tariff_data(12,$later['effectiveFrom'],'42',$source);
     quick_tariff_check($future['terminals'][42]['rows'][0]['rates'][40]===180.0,'A correction cannot leak to a future offer');
-    quick_tariff_check(workspace_trip_quick_tariff_value('9999',['days'=>true])===9999.0 &&
-        workspace_terminal_tariff_matrix_value('9999','D5',['kind'=>'free_days'])[0]===9999,'Same free-day upper limit');
-    foreach ([
-        static fn()=>workspace_trip_quick_tariff_value('10000',['days'=>true,'label'=>'Норматив']),
-        static fn()=>workspace_terminal_tariff_matrix_value('10000','D5',['kind'=>'free_days']),
-    ] as $invalid) {
-        try {
-            $invalid();
-            throw new RuntimeException('10000 free days must be rejected');
-        } catch (ApiError) {}
-    }
+    quick_tariff_check(workspace_terminal_tariff_matrix_value('9999','D5',['kind'=>'free_days'])[0]===9999,
+        'Excel accepts the free-day upper limit');
+    try {
+        workspace_terminal_tariff_matrix_value('10000','D5',['kind'=>'free_days']);
+        throw new RuntimeException('10000 free days must be rejected');
+    } catch (ApiError) {}
 } finally {
     unlink($file);
 }

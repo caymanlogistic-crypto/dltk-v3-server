@@ -14,12 +14,11 @@
   const titleDetails=dialog.querySelector('#trip-services-title-details');
   const tariffOpen=dialog.querySelector('[data-services-tariff-open]');
   const tariffDialog=document.getElementById('trip-services-tariff-dialog');
-  const tariffForm=tariffDialog.querySelector('form');
-  const tariffMessage=tariffForm.querySelector('[data-trip-tariff-message]');
-  const tariffContext=tariffForm.querySelector('[data-trip-tariff-context]');
-  const tariffRows=tariffForm.querySelector('[data-trip-tariff-rows]');
-  const tariffCancel=tariffForm.querySelector('[data-trip-tariff-cancel]');
-  const tariffSave=tariffForm.querySelector('[data-trip-tariff-save]');
+  const tariffMessage=tariffDialog.querySelector('[data-trip-tariff-message]');
+  const tariffContext=tariffDialog.querySelector('[data-trip-tariff-context]');
+  const tariffEditions=tariffDialog.querySelector('[data-trip-tariff-editions]');
+  const tariffRows=tariffDialog.querySelector('[data-trip-tariff-rows]');
+  const tariffClose=tariffDialog.querySelector('[data-trip-tariff-close]');
   const clientHeader=dialog.querySelector('[data-services-client]');
   const clientName=dialog.querySelector('[data-services-client-name]');
   const clientOpen=dialog.querySelector('[data-services-client-open]');
@@ -38,6 +37,8 @@
   ];
   const storageNotice=dialog.querySelector('[data-storage-notice]');
   const content=dialog.querySelector('[data-services-items]');
+  const contentScroll=content.closest('.modal-body');
+  const collapsedServiceSections=new Set(['Таможенный досмотр','Дополнительные услуги']);
   const tbody=content.querySelector('[data-service-lines]');
   const storageBody=content.querySelector('[data-storage-lines]');
   const storageTable=storageBody.closest('table');
@@ -58,7 +59,7 @@
   const storageDayLimit=36600;
   let active=null;
   let clientDraft=null;
-  let tariffDraft=null;
+  let tariffRead=null;
 
   function node(tag,className,text) {
     const el=document.createElement(tag);
@@ -139,13 +140,16 @@
     return (days ? amount : (rate??0n))<=limit ? amount : null;
   }
 
+  function tariffDateLabel(date) {
+    return date.split('-').reverse().join('.');
+  }
+
   function showTripHeading() {
     const lines=[...active.lines.values(),...Array.from(active.storageGroups.values()).flatMap(group=>group.lines)];
     const dates=[...new Set(lines.map(line=>line.tariffEdition()).filter(Boolean))].sort();
-    const format=date=>date.split('-').reverse().join('.');
-    const editions=dates.map((date,index)=>(dates.length>1 ? '['+(index+1)+'] ' : '')+'с '+format(date)).join(', ');
+    const editions=dates.map((date,index)=>(dates.length>1 ? '['+(index+1)+'] ' : '')+'с '+tariffDateLabel(date)).join(', ');
     const {terminal,container}=active.trip;
-    tariffOpen.hidden=!(terminal && active.canEditTariff);
+    tariffOpen.hidden=!(terminal && active.canViewTariff);
     titleFallback.hidden=Boolean(container);
     containerTitle.hidden=!container;
     containerTitle.textContent=container??'';
@@ -170,8 +174,20 @@
     }
     for (const {item,row} of active.lines.values()) {
       const options=selected.get(item.choiceGroup);
-      row.hidden=Boolean(options && !options.has(item.code));
+      row.hidden=!active.serviceSummaries.get(item.section).expanded || Boolean(options && !options.has(item.code));
     }
+  }
+
+  function setServiceSectionExpanded(section,expanded) {
+    section.expanded=expanded;
+    section.toggle.setAttribute('aria-expanded',String(expanded));
+    updateServiceChoices();
+  }
+
+  function focusServiceField(line,field) {
+    const section=active.serviceSummaries.get(line.item.section);
+    if (!section.expanded) setServiceSectionExpanded(section,true);
+    field.focus();
   }
 
   function automaticCommission(quantity) {
@@ -402,9 +418,16 @@
 
   function serviceSummaryRow(label,includeCommission,overall=false) {
     const row=node('tr',overall ? 'vitrine-service-total' : 'vitrine-service-section');
-    const title=node('th','',label);
+    const title=node('th');
     title.scope='row';
     title.colSpan=3;
+    const collapsed=!overall && collapsedServiceSections.has(label);
+    const toggle=collapsed ? node('button','vitrine-service-toggle',label) : null;
+    if (toggle) {
+      toggle.type='button';
+      toggle.setAttribute('aria-expanded','false');
+      title.append(toggle);
+    } else title.textContent=label;
     row.append(title);
     const {amount}=serviceSummarySide(row);
     let commission=null, client=null;
@@ -419,7 +442,13 @@
       }
     }
     tbody.append(row);
-    return {amount,commission,client};
+    const section={amount,commission,client,expanded:!collapsed,toggle};
+    toggle?.addEventListener('click',()=>{
+      const top=contentScroll.scrollTop;
+      setServiceSectionExpanded(section,!section.expanded);
+      contentScroll.scrollTop=top;
+    });
+    return section;
   }
 
   function applyServiceRates(context,rates) {
@@ -445,7 +474,7 @@
     if (context.storagePreview?.key===key) return context.storagePreview.promise;
     context.storagePreview?.controller.abort();
     context.storagePreview=null;
-    if (key==='{}' && !context.tariffQuotesChanged) {
+    if (key==='{}') {
       showStorageQuote(context,context.initialDays,context.initialStorage);
       applyServiceRates(context,context.initialRates);
       return Promise.resolve('');
@@ -457,12 +486,6 @@
     showStorageQuote(context,{},context.pendingStorage);
     request.promise=postServices({action:'previewTripStorage',row:context.row,dates},controller.signal).then(result=>{
       if (active===context && context.storagePreview===request && !controller.signal.aborted) {
-        if (key==='{}' && context.tariffQuotesChanged) {
-          context.initialDays=result.days;
-          setInitialStorage(context,result.storage);
-          context.initialRates=result.rates;
-          context.tariffQuotesChanged=false;
-        }
         showStorageQuote(context,result.days,result.storage??{});
         applyServiceRates(context,result.rates);
       }
@@ -677,7 +700,7 @@
     active.version=version;
     errorText.hidden=true;
     active.trip=trip??{};
-    active.canEditTariff=data.canEditTariff===true;
+    active.canViewTariff=data.canViewTariff===true;
     showClient(active,data.client);
     active.commission=commission;
     commissionColumn.hidden=commissionHeading.hidden=!commission;
@@ -720,7 +743,7 @@
     cancel.textContent='Отмена';
     origin.querySelector('[data-trip-services-button]').setAttribute('aria-expanded','true');
     dialog.showModal();
-    content.parentElement.scrollTop=0;
+    contentScroll.scrollTop=0;
     try {
       const data=await readServices(context,controller.signal);
       if (active===context) render(data);
@@ -815,132 +838,111 @@
     else refreshClientCalculation(context);
   });
 
-  function showTariffRates(draft,data) {
+  function tariffEditionKey(rate) {
+    return JSON.stringify([rate.date,rate.mode]);
+  }
+
+  function tariffTable(title,rateTitle,valueTitle,rates,editionRefs) {
+    const table=node('table','vitrine-trip-tariff-table');
+    const header=node('thead');
+    const headerRow=node('tr');
+    for (const text of [rateTitle,valueTitle]) {
+      const cell=node('th','',text);
+      cell.scope='col';
+      headerRow.append(cell);
+    }
+    header.append(headerRow);
+    const body=node('tbody');
+    const matchingRates=new Map();
+    const labelKey=rate=>JSON.stringify([rate.label,rate.date,rate.mode]);
+    for (const rate of rates) {
+      const key=labelKey(rate);
+      if (!matchingRates.has(key)) matchingRates.set(key,[]);
+      matchingRates.get(key).push(rate);
+    }
+    for (const rate of rates) {
+      const label=node('th','',rate.label);
+      label.scope='row';
+      const reference=editionRefs.get(tariffEditionKey(rate));
+      if (editionRefs.size>1) label.append(node('small','vitrine-trip-tariff-reference','['+reference+']'));
+      const matching=matchingRates.get(labelKey(rate));
+      if (matching.length>1) {
+        const sameSource=matching.filter(other=>other.source===rate.source);
+        const position=sameSource.length>1 ? 'позиция '+(sameSource.indexOf(rate)+1) : '';
+        const source=[rate.source,position].filter(Boolean).join(' · ');
+        if (source) label.append(node('small','vitrine-trip-tariff-source',source));
+      }
+      const row=node('tr');
+      row.append(label,node('td','',rate.value==='' || rate.value==null ? '—' : rate.value));
+      body.append(row);
+    }
+    table.append(node('caption','',title),header,body);
+    return table;
+  }
+
+  function showTariffRates(data) {
+    const rates=[...data.services,...data.storage];
+    const pricingModes=new Set(rates.map(rate=>rate.mode).filter(Boolean));
+    const dates=new Map();
+    for (const rate of rates) {
+      if (!dates.has(rate.date)) dates.set(rate.date,new Map());
+      dates.get(rate.date).set(tariffEditionKey(rate),rate.mode);
+    }
+    const editionRefs=new Map();
+    const variantCount=[...dates.values()].reduce((count,variants)=>count+variants.size,0);
+    const editionLabels=[...dates.keys()].sort().map(date=>{
+      const variants=[];
+      for (const [key,mode] of dates.get(date)) {
+        const ref=editionRefs.size+1;
+        editionRefs.set(key,ref);
+        if (variantCount>1) variants.push('['+ref+']'+(pricingModes.size>1 && mode ? ' '+mode : ''));
+      }
+      return 'с '+tariffDateLabel(date)+(variants.length ? ' '+variants.join(', ') : '');
+    });
     tariffContext.textContent=[data.name,data.size+' футов',data.mode].filter(Boolean).join(' · ');
     tariffContext.hidden=false;
-    tariffRows.replaceChildren();
-    const groups=new Map();
-    for (const rate of [...data.services,...data.storage]) {
-      const key=JSON.stringify([rate.label,rate.mode,rate.date]);
-      if (!groups.has(key)) groups.set(key,[]);
-      groups.get(key).push(rate);
-    }
-    const descriptions=new Map();
-    for (const group of groups.values()) {
-      const sources=new Map();
-      for (const rate of group) {
-        const source=group.length>1 ? rate.source??'' : '';
-        if (!sources.has(source)) sources.set(source,[]);
-        sources.get(source).push(rate);
-      }
-      for (const [source,rates] of sources) {
-        rates.forEach((rate,index)=>{
-          const date='с '+rate.date.split('-').reverse().join('.');
-          const position=rates.length>1 ? 'позиция '+(index+1) : '';
-          descriptions.set(rate.id,[rate.mode,date,source,position].filter(Boolean).join(' · '));
-        });
-      }
-    }
-    const inputs=[];
-    for (const [title,rates] of [['Услуги',data.services],['Хранение',data.storage]]) {
-      if (!rates.length) continue;
-      tariffRows.append(node('h3','field-label',title));
-      for (const rate of rates) {
-        const label=node('label','vitrine-trip-tariff-field');
-        const caption=node('span','field-label',rate.label);
-        const input=node('input','field-input');
-        input.name=rate.id;
-        input.type='text';
-        input.value=rate.value;
-        input.inputMode=rate.days ? 'numeric' : 'decimal';
-        input.maxLength=rate.days ? String(data.maxFreeDays).length : 22;
-        input.addEventListener('input',()=>input.removeAttribute('aria-invalid'));
-        if (!rate.days) window.VitrineCompactInput.decimalMoney.bind(input);
-        caption.append(node('small','cell-muted',descriptions.get(rate.id)));
-        label.append(caption,input);
-        tariffRows.append(label);
-        inputs.push({input,rate});
-      }
-    }
-    draft.inputs=inputs;
-    draft.revision=data.revision;
-    draft.maxFreeDays=data.maxFreeDays;
-    tariffMessage.hidden=true;
-    tariffRows.hidden=false;
-    tariffSave.disabled=!inputs.length;
-    inputs[0]?.input.focus({preventScroll:true});
+    tariffEditions.textContent=editionLabels.length ? (editionLabels.length===1 ? 'Тарифы ' : 'Редакции ')+editionLabels.join(' · ') : '';
+    tariffEditions.hidden=!editionLabels.length;
+    const tables=[];
+    if (data.services.length) tables.push(tariffTable('Услуги','Услуга','Ставка',data.services,editionRefs));
+    if (data.storage.length) tables.push(tariffTable('Хранение','Период','Значение',data.storage,editionRefs));
+    tariffRows.replaceChildren(...tables);
+    tariffRows.hidden=!tables.length;
+    tariffMessage.hidden=Boolean(tables.length);
+    if (!tables.length) tariffMessage.textContent='Для этого рейса нет доступных тарифов.';
   }
 
   tariffOpen.addEventListener('click',async()=>{
     const context=active;
-    if (!context?.canEditTariff || context.saving || tariffDialog.open) return;
+    if (!context?.canViewTariff || context.saving || tariffDialog.open) return;
     const quote=storageDraft(context);
     if (quote.invalid) {
       window.PlanexNotifications.show({tone:'warning',message:'Проверьте даты рейса.'});
       return;
     }
-    const draft={dates:quote.dates,controller:new AbortController(),inputs:[],saving:false};
-    tariffDraft=draft;
+    tariffRead?.abort();
+    const controller=new AbortController();
+    tariffRead=controller;
     tariffMessage.textContent='Загрузка…';
     tariffMessage.hidden=false;
-    tariffContext.hidden=tariffRows.hidden=tariffSave.disabled=true;
+    tariffContext.hidden=tariffEditions.hidden=tariffRows.hidden=true;
     tariffOpen.setAttribute('aria-expanded','true');
     tariffDialog.showModal();
     try {
-      const data=await postServices({action:'readTripServiceTariff',row:context.row,dates:draft.dates},draft.controller.signal);
-      if (active===context && tariffDraft===draft) showTariffRates(draft,data);
+      const data=await postServices({action:'readTripServiceTariff',row:context.row,dates:quote.dates},controller.signal);
+      if (active===context && tariffRead===controller && !controller.signal.aborted) showTariffRates(data);
     } catch (error) {
-      if (tariffDraft===draft && !draft.controller.signal.aborted) tariffMessage.textContent=error.message;
+      if (tariffRead===controller && !controller.signal.aborted) tariffMessage.textContent=error.message;
     }
   });
-  tariffCancel.addEventListener('click',()=>tariffDialog.close());
-  tariffDialog.addEventListener('cancel',event=>{if (tariffDraft?.saving) event.preventDefault();});
+  tariffClose.addEventListener('click',()=>tariffDialog.close());
   tariffDialog.addEventListener('close',()=>{
-    tariffDraft?.controller.abort();
-    tariffDraft=null;
+    if (tariffDialog.open) return;
+    tariffRead?.abort();
+    tariffRead=null;
     tariffRows.replaceChildren();
     tariffOpen.setAttribute('aria-expanded','false');
     if (dialog.open && !tariffOpen.hidden) tariffOpen.focus({preventScroll:true});
-  });
-  tariffForm.addEventListener('submit',async event=>{
-    event.preventDefault();
-    const context=active,draft=tariffDraft;
-    if (!context || !draft?.revision || draft.saving) return;
-    const edits=draft.inputs.filter(({input,rate})=>input.value.trim()!==rate.value);
-    if (!edits.length) {tariffDialog.close();return;}
-    const bad=edits.find(({input,rate})=>rate.days ? storageDays(input.value.trim())===null || Number(input.value)>draft.maxFreeDays
-      : input.value.trim()!=='' && (readRate(input.value)??0n)<=0n);
-    if (bad) {
-      bad.input.setAttribute('aria-invalid','true');
-      bad.input.focus();
-      window.PlanexNotifications.show({tone:'warning',message:bad.rate.days
-        ? 'Укажите целое число дней от 0 до '+draft.maxFreeDays+'.' : 'Укажите положительную ставку с точностью до копеек.'});
-      return;
-    }
-    const values=Object.fromEntries(edits.map(({input})=>[input.name,input.value.trim()]));
-    const signature=JSON.stringify(values);
-    if (draft.retry?.signature!==signature) draft.retry={signature,id:crypto.randomUUID()};
-    draft.saving=true;
-    const controls=[...draft.inputs.map(({input})=>input),tariffSave,tariffCancel];
-    controls.forEach(control=>{control.disabled=true;});
-    try {
-      const data=await postServices({action:'saveTripServiceTariff',row:context.row,dates:draft.dates,
-        values,revision:draft.revision,requestId:draft.retry.id},draft.controller.signal);
-      if (active!==context || tariffDraft!==draft) return;
-      tariffDialog.close();
-      if (!data.changed) return;
-      context.tariffQuotesChanged=true;
-      context.storagePreview?.controller.abort();
-      context.storagePreview=null;
-      const quote=storageDraft(context);
-      if (!quote.invalid) requestStorage(context,quote.dates);
-      window.VitrineRows?.refreshTripStorage(context.row,'BL');
-    } catch (error) {
-      if (tariffDraft===draft) window.PlanexNotifications.show({tone:'danger',message:error.message});
-    } finally {
-      draft.saving=false;
-      controls.forEach(control=>{control.disabled=false;});
-    }
   });
 
   function submittedStorage(context) {
@@ -1014,7 +1016,7 @@
       const invalid=!quantity ? line.factor : validAmount ? null : rate===null ? line.base : line.factor;
       if (invalid) {
         invalid.setAttribute('aria-invalid','true');
-        invalid.focus();
+        focusServiceField(line,invalid);
         const field=invalid===line.base ? 'ставку' : 'количество';
         window.PlanexNotifications.show({tone:'danger',message:'Проверьте '+field+' услуги «'+line.item.label+'».'});
         return;
@@ -1025,7 +1027,7 @@
         const amount=value===null ? 0n : readRate(value);
         if (amount===null || amount<0n) {
           line.commission.setAttribute('aria-invalid','true');
-          line.commission.focus();
+          focusServiceField(line,line.commission);
           window.PlanexNotifications.show({tone:'danger',message:'Введите неотрицательную наценку ТО в рублях.'});
           return;
         }

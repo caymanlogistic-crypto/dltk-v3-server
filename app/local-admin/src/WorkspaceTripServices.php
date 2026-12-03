@@ -603,7 +603,7 @@ function workspace_trip_services_read(int $number,bool $archive): array {
     $commission=$profile===null ? null : ['rate'=>workspace_trip_service_commission_rate($profile),
         'overrides'=>(object)($row['tripServiceCommissionOverrides']??[])];
     return ['items'=>$items,'trip'=>(object)$trip,'dates'=>(object)$dates,'commission'=>$commission,
-        'canEditTariff'=>($trip['terminal']??'')!=='' && workspace_trip_quick_tariff_catalog($table,$archive)!==null,
+        'canViewTariff'=>($trip['terminal']??'')!=='' && workspace_trip_quick_tariff_catalog($table,$archive)!==null,
         'client'=>(object)workspace_trip_services_client($table,$row,$archive),
         'days'=>(object)workspace_trip_services_days($row,$access,array_column($columns,null,'letter')),
         'storage'=>(object)$storage,'version'=>workspace_trip_services_version($row,$services),
