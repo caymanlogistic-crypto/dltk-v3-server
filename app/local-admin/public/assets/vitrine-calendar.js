@@ -305,8 +305,7 @@
       return iso(day);
     };
     let config = examples[row];
-    if (!config && cell.dataset.kind==='slot') config={kind:'slot',
-      min:restrictDates ? today : '2000-01-01',max:restrictDates ? shiftToday(30) : '2099-12-31'};
+    if (!config && cell.dataset.kind==='slot') config={kind:'slot',min:'2000-01-01',max:'2099-12-31'};
     if (!config && cell.dataset.compactInput==='date') {
       config = restrictDates && !document.body.dataset.vitrineCatalog && cell.dataset.column==='F'
         ? {kind:'date',min:shiftToday(-10),max:shiftToday(60)}

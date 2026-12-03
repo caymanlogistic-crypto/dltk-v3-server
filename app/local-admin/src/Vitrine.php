@@ -179,12 +179,6 @@ function vitrine_require_compact_integer_range(string $value,string $kind): void
     throw new ApiError($kind.'_out_of_range',$message);
 }
 
-function vitrine_require_slot_date_limit(string $normalized): void {
-    if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS && !vitrine_slot_date_in_window($normalized)) {
-        throw new ApiError('slot_date_out_of_range','Укажите дату слота от сегодняшней до 30 календарных дней вперёд включительно.');
-    }
-}
-
 function vitrine_require_trip_date_limit(string $value): void {
     $normalized = vitrine_compact_input($value,'date');
     if ($normalized === null) {
@@ -334,7 +328,6 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     $accepted = $compact ? $normalized !== null
         : vitrine_clipboard_accepts($body['value'],$kind,$target['choices'][$body['column']]??[]);
     if (!$accepted) throw new ApiError('clipboard_value_mismatch','Значение не подходит для формата «'.$labels[$kind].'» или заданного списка. Вставка отменена.');
-    if ($kind === 'slot') vitrine_require_slot_date_limit(vitrine_slot_input($body['value']));
     if ($compact && $kind === 'date' && $data['table']['slug']==='vyvoz' &&
         ($column==='F' || isset(WORKSPACE_TRIP_STORAGE_DATES[$column]))) {
         if ($paste['source']===null && !preg_match('/^[0-9]{6}$/D',$body['value'])) {
@@ -568,7 +561,6 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         } elseif ($normalized === null) {
             throw new ApiError('invalid_slot','Введите 10 цифр: часы начала и окончания от 00 до 23 и действительную дату ДДММГГ.');
         } else {
-            vitrine_require_slot_date_limit($normalized);
             $body['value'] = $normalized;
         }
     }

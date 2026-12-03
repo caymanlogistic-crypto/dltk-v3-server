@@ -166,13 +166,6 @@ foreach (['24-01 17.12','07-11 00.02','08-12 31.04','09-12 1.13','09-13 18.06.26
     verify(!vitrine_legacy_slot_interval($input),'Impossible or nonhistorical short slot rejected');
 }
 $moscowMidnight = new DateTimeImmutable('2026-11-24T21:00:00Z');
-verify(!vitrine_slot_date_in_window('с 01 до 02 - 24.11.26',$moscowMidnight),'Slot yesterday is rejected at Moscow midnight');
-verify(vitrine_slot_date_in_window('с 01 до 02 - 25.11.26',$moscowMidnight),'Slot today is allowed');
-verify(vitrine_slot_date_in_window('с 01 до 02 - 25.12.26',$moscowMidnight),'Slot exactly 30 days ahead is allowed');
-verify(!vitrine_slot_date_in_window('с 01 до 02 - 26.12.26',$moscowMidnight),'Slot 31 days ahead is rejected');
-verify(!vitrine_slot_date_in_window('с 02 до 06 - 12.12.62',$moscowMidnight),'Slot in 2062 is rejected');
-verify(vitrine_slot_date_in_window('Слот?',$moscowMidnight),'Slot request has no date');
-verify(vitrine_slot_date_in_window('',$moscowMidnight),'Clearing a slot has no date');
 verify(!vitrine_date_in_window('14.11.26',10,60,$moscowMidnight),'Trip date 11 days ago is rejected');
 verify(vitrine_date_in_window('15.11.26',10,60,$moscowMidnight),'Trip date 10 days ago is allowed');
 verify(vitrine_date_in_window('25.11.26',10,60,$moscowMidnight),'Trip date today is allowed');
