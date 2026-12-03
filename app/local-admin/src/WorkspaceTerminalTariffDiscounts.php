@@ -171,7 +171,8 @@ function workspace_terminal_tariff_discount_grid_data(?array $requestedRows,bool
     }
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
         'terminalDiscountDirectory'=>$directory,'catalogGrid'=>['id'=>$model['catalogId'],'archive'=>$archive,
-            'search'=>$search,'canEdit'=>false,'draftFields'=>[]]];
+            'search'=>$search,'canEdit'=>false,'canAdd'=>$directory['canEdit'] && $directory['options']!==[],
+            'draftRowCount'=>3,'draftFields'=>[]]];
 }
 
 function workspace_terminal_tariff_discount_preview(array $plan,array $history,string $date,array $labels): array {

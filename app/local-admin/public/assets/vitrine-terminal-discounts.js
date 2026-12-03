@@ -77,9 +77,9 @@
     total.hidden = false;
   }
 
-  function open(button) {
+  function open(button, isAdd=button.matches(addSelector)) {
     trigger = button;
-    adding = button.matches(addSelector);
+    adding = isAdd;
     selection = adding ? null : JSON.parse(button.dataset.discountEdit);
     context.hidden = adding;
     if (terminalHost) terminalHost.hidden = rateHost.hidden = !adding;
@@ -110,10 +110,12 @@
     if (dialog.open) return;
     const cell=event.target.closest('td[data-edit-cell]');
     const editor=cell?.querySelector(editSelector);
-    if (!editor) return;
+    const draft=terminalPicker && cell?.closest('#vitrine-draft-rows [data-draft-slot]');
+    if (!editor && !draft) return;
     event.preventDefault();
     event.stopPropagation();
-    open(editor);
+    if (draft) open(cell,true);
+    else open(editor);
   }
   document.addEventListener('dblclick',editGridCell,true);
   document.addEventListener('keydown',event => {

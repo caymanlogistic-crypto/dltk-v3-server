@@ -196,7 +196,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=discount-dialog')) ?>"></script>
   <?php endif; ?>
   <?php if (($terminalTariffs['canEditDiscount']??false) || ($terminalDiscountDirectory['canEdit']??false)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js?v=grid')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js?v=draft-rows')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters')) ?>"></script>
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
