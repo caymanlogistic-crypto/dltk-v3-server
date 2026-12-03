@@ -290,7 +290,7 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     ]]);
     $rows=[['rowIndex'=>41,'values'=>['BL'=>'100','CO'=>'—','CP'=>'—']]];
     $tripDraft=['baseHash'=>str_repeat('a',64)];
-    $initialTripWindow=['length'=>4,'entries'=>[
+    $initialTripWindow=['start'=>0,'end'=>4,'length'=>4,'entries'=>[
         ['divider'=>['key'=>'2026-12-03','label'=>'3 декабря']],
         ['row'=>41,'day'=>'2026-12-03','ariaRow'=>2],
         ['draft'=>-2026120301,'day'=>'2026-12-03','anchor'=>41,'ariaRow'=>3],
@@ -328,5 +328,26 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     verify((int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr)')===2
         && (int)$xpath->evaluate('count(//tr[@data-trip-date-divider="undated"])')===1,
         'The undated divider identifies the separate undated draft rows');
+    $initialTripWindow['end']=3;
+    $initialTripWindow['entries']=array_slice($initialTripWindow['entries'],0,3);
+    ob_start();
+    require dirname(__DIR__).'/app/local-admin/views/vitrine-table.php';
+    $html=ob_get_clean();
+    $document->loadHTML('<meta charset="utf-8">'.$html,LIBXML_NOERROR|LIBXML_NOWARNING);
+    $xpath=new DOMXPath($document);
+    verify($xpath->evaluate('string(//tbody[@data-trip-drafts]/@data-initial-draft-keys)')==='[-1,-2]'
+        && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr[@data-row-number])')===1
+        && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr[@data-virtual-spacer])')===1,
+        'A partial window sends all draft keys with one seed row and a spacer');
+
+    $tripViewFragment=true;
+    ob_start();
+    require dirname(__DIR__).'/app/local-admin/views/vitrine-table.php';
+    $html=ob_get_clean();
+    $document->loadHTML('<meta charset="utf-8">'.$html,LIBXML_NOERROR|LIBXML_NOWARNING);
+    $xpath=new DOMXPath($document);
+    verify((int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr[@data-row-number])')===2
+        && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/@data-initial-draft-keys)')===0,
+        'View fragments retain all draft rows for older open tabs');
 })();
 echo 'PASS '.$checks." clipboard format, arithmetic and column filter checks\n";
