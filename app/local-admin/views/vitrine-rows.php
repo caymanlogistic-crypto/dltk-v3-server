@@ -13,6 +13,7 @@ $exportTripValues = $compactTripRows && !empty($exportTripValues);
             <tr data-vitrine-row
                 <?= !empty($row['archived']) ? 'data-directory-archived' : '' ?>
                 <?= !empty($row['tripManualGrey']) ? 'data-trip-row-grey' : '' ?>
+                <?php if (isset($row['tripRowVersion'])): ?>data-trip-row-version="<?= $escape($row['tripRowVersion']) ?>"<?php endif; ?>
                 <?php if (isset($row['integration'])): ?>data-integration-provider="<?= $escape($row['integration']['provider']) ?>"
                 data-integration-title="<?= $escape($row['integration']['title']) ?>" data-integration-version="<?= (int)$row['integration']['version'] ?>"<?php endif; ?>
                 <?php if (isset($row['actionLabel'])): ?>data-directory-action-label="<?= $escape($row['actionLabel']) ?>"<?php endif; ?>

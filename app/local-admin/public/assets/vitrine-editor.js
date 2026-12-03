@@ -226,9 +226,7 @@
   }
   function applyResult(cell, result) {
     if (Number(cell.dataset.revision || 0) > result.revision) return;
-    if (result.rowToken && cell.parentElement.hasAttribute('data-row-token')) {
-      cell.parentElement.dataset.rowToken=result.rowToken;
-    }
+    if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     if ('formula' in result) {
       if (result.formula===null) delete cell.dataset.formula;
       else cell.dataset.formula=result.formula;

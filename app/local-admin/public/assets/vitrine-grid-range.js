@@ -36,7 +36,6 @@
   let scrollFrame = 0;
   let swallowClick = false;
   let painted = new Set();
-  let selectionCount = 0;
 
   function span(values,first,last) {
     const a=values.indexOf(first), b=values.indexOf(last);
@@ -61,10 +60,15 @@
 
   function selectHeader(header,extendRows=false) {
     const key=header.closest('tr').dataset.rowNumber;
+    const added=[];
     if (selectedRows.has(key) && !extendRows) selectedRows.delete(key);
     else {
       const keys=extendRows && lastHeader ? span(rows.rangeRows(),lastHeader,key) : [key];
-      for (const id of keys) if (Number(id)) selectedRows.add(id);
+      for (const id of keys) {
+        if (!Number(id) || selectedRows.has(id)) continue;
+        selectedRows.add(id);
+        added.push(id);
+      }
     }
     lastHeader=key;
     range=singleSelection=null;
@@ -73,6 +77,7 @@
       removeCopyHighlight();
     }
     draw();
+    if (added.length) flashCopiedCells({rowKeys:added,columns:rows.visibleColumns(),wholeRows:true,selection:true});
     if (selectedRows.size) copyRows(rowSelection()).catch(report);
   }
 
@@ -137,15 +142,13 @@
     }
     const selected = selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true}
       : bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
-    const count=selected?.wholeRows ? selected.rowKeys.length : 0;
-    if (count!==selectionCount) {
-      selectionCount=count;
-      window.dispatchEvent(new CustomEvent('vitrine-row-selection-count',{detail:count}));
-    }
     for (const row of visible.values()) {
       const header=row.querySelector(rowHeaders);
       if (header) {
         const selected=selectedRows.has(row.dataset.rowNumber);
+        if (!selected && row.hasAttribute('data-vitrine-row-selected')) {
+          for (const cell of row.querySelectorAll('.just-row-selected')) cell.classList.remove('just-row-selected');
+        }
         row.toggleAttribute('data-vitrine-row-selected',selected);
         row.setAttribute('aria-selected',String(selected));
       }
@@ -407,11 +410,24 @@
   function flashCopiedCells(area) {
     const ids=new Set(area.rowKeys);
     const columns=new Set(area.columns);
-    const cells=[...table.querySelectorAll('tbody td[data-column]:not([hidden])')]
-      .filter(cell=>ids.has(rowKey(cell)) && columns.has(cell.dataset.column));
-    for (const cell of cells) cell.classList.remove('just-saved','just-remote','just-cleared','just-restored');
-    if (cells.length) void table.offsetWidth;
-    for (const cell of cells) cell.classList.add('just-restored');
+    const cells=[];
+    const viewport=area.wholeRows ? rows.rowViewport() : null;
+    const selector='td[data-edit-cell][data-column]:not([hidden])'+(area.wholeRows ? ',th.vitrine-row-number' : '');
+    for (const row of table.querySelectorAll('tbody tr[data-row-number]')) {
+      if (!ids.has(row.dataset.rowNumber) || (viewport && !rows.visibleRowRect(row,viewport))) continue;
+      for (const cell of row.querySelectorAll(selector)) {
+        if (cell.matches('th') || columns.has(cell.dataset.column)) cells.push(cell);
+      }
+    }
+    const animations=['just-saved','just-remote','just-cleared','just-restored','just-row-selected'];
+    let restart=false;
+    for (const cell of cells) {
+      if (!animations.some(name=>cell.classList.contains(name))) continue;
+      cell.classList.remove(...animations);
+      restart=true;
+    }
+    if (restart) void table.offsetWidth;
+    for (const cell of cells) cell.classList.add(area.selection ? 'just-row-selected' : 'just-restored');
   }
 
   function copied(area,data,selection,highlight) {

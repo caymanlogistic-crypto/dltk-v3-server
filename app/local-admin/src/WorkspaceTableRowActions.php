@@ -139,11 +139,16 @@ function workspace_set_trip_row_grey(array $body): array {
             $record=wquery($rowQuery,[$table['id'],$row])->fetch();
             workspace_audit(['tableId'=>$table['id'],'row'=>$row,'recordId'=>(int)$record['id'],'label'=>'Серая отметка',
                 'before'=>$previous,'after'=>$grey,'action'=>'edit','category'=>'row','requestId'=>$request]);
-            workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'setRowGrey','row'=>$row,
-                'actorId'=>$actor,'requestId'=>$request]+($draft===null ? [] : ['insertedRows'=>[$row]]));
         }
-        $result=['row'=>$row,'rowToken'=>workspace_table_row_token($record),'grey'=>$grey,'changed'=>$changed]+
+        $result=['row'=>$row,'rowToken'=>workspace_table_row_token($record),'grey'=>$grey,
+            'rowVersion'=>$record['updated_at'],'changed'=>$changed]+
             ($draft===null ? [] : ['draftRow'=>$draft]);
+        if ($changed) {
+            workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'setRowGrey','actorId'=>$actor,
+                'requestId'=>$request,'row'=>$row,'grey'=>$grey,'rowToken'=>$result['rowToken'],
+                'rowVersion'=>$result['rowVersion']]
+                +($draft===null ? [] : ['insertedRows'=>[$row]]));
+        }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$request,wjson($result)]);
         return $result;
     },true);

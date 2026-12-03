@@ -50,7 +50,7 @@
     if(envelope.event==='trip.services.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshTripStorage(patch.row,'BL');
     if (envelope.event==='row.changed' && patch.tableSlug===slug) {
       const options=patch.action==='delete' ? {keepViewport:true,deletedRows:patch.deletedRows??[patch.row]}
-        : patch.action==='setRowGrey' ? {keepViewport:true,reloadRows:true} : undefined;
+        : patch.action==='setRowGrey' ? {keepViewport:true,reloadRows:!patch.insertedRows?.length} : undefined;
       if (slug==='vyvoz' && Number.isSafeInteger(patch.actorId) && patch.actorId!==Number(document.body.dataset.workspaceUser)
           && Array.isArray(patch.insertedRows)) {
         window.VitrineRows?.flashInsertedTrips(patch.insertedRows);
