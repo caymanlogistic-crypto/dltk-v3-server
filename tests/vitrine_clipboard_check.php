@@ -74,6 +74,12 @@ verify(workspace_trip_slot_claim($fullOrder,4,[1=>104],false)===['day-slots-v1:4
     'Filling a gap retains the slot of an archived record and every neighboring entry');
 verify(workspace_trip_slot_insert($slotOrder,$active,[104],103,false)===['day-slots-v1:4',101,102,-1,-2,104,103],
     'Shift paste inserts before its actual target without filling a day gap');
+verify(workspace_trip_slot_insert($slotOrder,$active,[104,105],102,true)===['day-slots-v1:4',101,102,104,105,-1,-2,103],
+    'A container series after a saved trip leaves the following gaps and trips in order');
+$containerClaim=workspace_trip_slot_claim($fullOrder,4,[1=>104],true);
+verify(workspace_trip_slot_insert($containerClaim,[102,104,103],[105,106],104,true)
+    ===['day-slots-v1:4',101,102,104,105,106,-2,103],
+    'A container series fills only the chosen gap and inserts immediately after it');
 verify(workspace_trip_release_positions($slotOrder,[101,102,103],[103])
     ===[['day-slots-v1:4',101,102,-1,-2,-10000,'vacated-slots-v1:10001'],[103=>10000]],
     'A sparse day releases the exact removed position without changing the existing tail');

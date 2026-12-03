@@ -8,6 +8,7 @@
   const clearDialog = document.querySelector('[data-clear-cell-dialog]');
   const catalog = document.body.dataset.vitrineCatalog;
   const isTripGrid = !catalog && document.body.dataset.workspaceTable==='vyvoz';
+  const isActiveTripGrid = isTripGrid && !['1','all'].includes(new URLSearchParams(location.search).get('archive'));
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
   const orderStatuses = JSON.parse(document.getElementById('vitrine-order-statuses')?.content || '{}');
   const fieldColorLists = JSON.parse(document.getElementById('vitrine-field-color-statuses')?.content || '{}');
@@ -48,6 +49,28 @@
     }
   }
   const normalizeContainer = value => value.replace(/[ \t\u00a0\u202f-]+/g,'').toUpperCase();
+  function containersInText(text) {
+    const pattern=/(?<![\p{L}\p{N}])(?:[A-Za-z][ \t\u00a0\u202f-]*){3}[Uu](?:[ \t\u00a0\u202f-]*[0-9]){7}(?![\p{L}\p{N}])/gu;
+    return Array.from(text.matchAll(pattern),match=>normalizeContainer(match[0])).filter(number=>{
+      let sum=0;
+      for (let position=0;position<10;position++) {
+        const code=number.charCodeAt(position);
+        // ISO 6346 assigns letter values starting at 10 and skips multiples of 11.
+        const value=position<4 ? code-55+Math.floor((code-56)/10) : code-48;
+        sum+=value*(1<<position);
+      }
+      return sum%11%10===Number(number[10]);
+    });
+  }
+  function clipboardCellOptions(cell,html='',explicitRange=false) {
+    const containerCell=isActiveTripGrid && cell?.dataset.column==='H';
+    const tables=containerCell && !explicitRange && html
+      ? new DOMParser().parseFromString(html,'text/html').querySelectorAll('table') : [];
+    const copiedRange=containerCell && (explicitRange || Array.from(tables).some(table=>
+      table.classList.contains('dltk-clipboard-range') ||
+      Array.from(table.rows).reduce((count,row)=>count+row.cells.length,0)>1));
+    return {containerCell,copiedRange};
+  }
   function isUnloadingCell(cell) {
     return cell.dataset.column==='K' && Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
   }
@@ -1488,33 +1511,51 @@
       || active.cell.closest('[data-draft-slot]'))) return;
     const value = event.clipboardData.getData('text/plain');
     const copiedCell = event.clipboardData.getData('application/x-dltk-cell');
+    const options=event.target.closest('td[data-edit-cell]')===cell
+      ? clipboardCellOptions(cell,event.clipboardData.getData('text/html'),
+        event.clipboardData.types.includes('application/x-dltk-range')) : {};
     event.preventDefault();
-    pasteText(cell,value,{inEditor,copiedCell}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
+    pasteText(cell,value,{inEditor,copiedCell,...options}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
   });
-  async function pasteText(cell,value,{inEditor=false,copiedCell='',shift=false,contextStart=false}={}) {
+  async function pasteText(cell,value,{inEditor=false,copiedCell='',containerCell=false,copiedRange=false,shift=false,contextStart=false}={}) {
     if (cell && !cell.isConnected && window.VitrineRows) {
       cell=await (isTripGrid ? window.VitrineRows.resolvePasteCell(cell) : window.VitrineRows.activate(cell));
       if (!cell) return;
     }
     const target = cell || active.cell;
     let source = null;
-    if (!inEditor && !active && window.VitrineRange) {
-      if (!value && !window.VitrineRange.containsMany(target)) {
+    const range=window.VitrineRange;
+    if (!inEditor && !active && range) {
+      const selectedRange=range.containsMany(target);
+      if (!value && !selectedRange) {
         report('В буфере обмена нет текста.','info'); return;
       }
       try {
-        const data = window.VitrineRange.parse(value);
         const rowOptions=window.VitrineRowClipboard?.pasteOptions(value,shift,contextStart ? target : null);
         const useRows=rowOptions && (shift || contextStart || rowOptions.columns || rowOptions.selected.length);
-        if (useRows || data.length>1 || data[0].length>1 || window.VitrineRange.containsMany(target)) {
-          if (value === '' && !data[0][0].source) {
-            report('В буфере обмена нет текста.','info'); return;
+        if (containerCell && !useRows && !selectedRange && !copiedRange && !range.isCopiedRange(value)) {
+          const containers=containersInText(value);
+          if (!containers.length) {
+            report('Введите номер ISO 6346: три латинские буквы, U и семь цифр. Проверьте последнюю цифру.','danger');
+            return;
           }
-          await window.VitrineRangePaste.paste(target,data,useRows ? rowOptions : null);
-          return;
+          if (containers.length>1) {
+            await window.VitrineRangePaste.paste(target,containers.map(value=>[{value}]),{containerSeries:true});
+            return;
+          }
+          value=containers[0];
+        } else {
+          const data=range.parse(value);
+          if (useRows || data.length>1 || data[0].length>1 || selectedRange) {
+            if (value === '' && !data[0][0].source) {
+              report('В буфере обмена нет текста.','info'); return;
+            }
+            await window.VitrineRangePaste.paste(target,data,useRows ? rowOptions : null);
+            return;
+          }
+          value=data[0][0].value;
+          source=data[0][0].source??null;
         }
-        value=data[0][0].value;
-        source=data[0][0].source??null;
       } catch (error) {
         report(error.message || 'Не удалось вставить диапазон.','danger');return;
       }
@@ -1587,7 +1628,7 @@
     });
   },{passive:true});
   on(window,'resize', fitEditor);
-  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clearUnavailableSelection,rememberCreatedTripRows,
+  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
     editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,updateTripDelivery,tripDeliveryMessage,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),

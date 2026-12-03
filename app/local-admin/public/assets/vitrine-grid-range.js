@@ -9,6 +9,7 @@
   const rows = window.VitrineRows;
   const table = document.querySelector('.vitrine-table');
   if (!grid || !rows || !table) return;
+  const tripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const scroll = table.closest('.vitrine-table-scroll');
   const cellSelector = 'td[data-edit-cell]:not([hidden])';
   const rowKey = cell => cell.closest('tr').dataset.rowNumber;
@@ -297,6 +298,29 @@
     return {text,values};
   }
 
+  function isRangeData(data) {
+    return data.values.length>1 || data.values[0].length>1;
+  }
+
+  function rangeHtml({values}) {
+    const table=document.createElement('table');
+    table.className='dltk-clipboard-range';
+    for (const cells of values) {
+      const row=table.insertRow();
+      for (const {value} of cells) row.insertCell().textContent=value;
+    }
+    return table.outerHTML;
+  }
+
+  async function writeClipboard(data,structured) {
+    if ((structured || data instanceof Promise) && window.ClipboardItem && navigator.clipboard?.write) {
+      const ready=Promise.resolve(data);
+      const formats={'text/plain':ready.then(({text})=>new Blob([text],{type:'text/plain'}))};
+      if (structured) formats['text/html']=ready.then(item=>new Blob([rangeHtml(item)],{type:'text/html'}));
+      await navigator.clipboard.write([new ClipboardItem(formats)]);
+    } else await navigator.clipboard.writeText((await data)?.text??'');
+  }
+
   function resetCopyCheck() {
     copyCheck?.abort();
     invalidCopies.clear();
@@ -357,7 +381,8 @@
     void window.VitrineClipboardHistory?.trackCopy(async direction=>{
       const state=direction==='undo' ? before : after;
       try {
-        await navigator.clipboard.writeText(state.clipboard?.text??'');
+        await writeClipboard(state.clipboard,Boolean(tripGrid && state.clipboard &&
+          (state.clipboard.rowColumns || isRangeData(state.clipboard))));
       } catch {
         throw new Error('Разрешите сайту запись в буфер обмена и повторите действие.');
       }
@@ -379,6 +404,7 @@
     if (!area.columns.length) return;
     const selection=range;
     const mountedRows=rows.cachedRangeRows(area.rowKeys);
+    const structured=tripGrid && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
     if (mountedRows.every(Boolean)) {
       const data=copyData(area,mountedRows);
       if (event) {
@@ -386,14 +412,16 @@
         if (data.values.length===1 && data.values[0].length===1 && data.values[0][0].source) {
           event.clipboardData.setData('application/x-dltk-cell',JSON.stringify(data.values[0][0].source));
         }
-      } else await navigator.clipboard.writeText(data.text);
+        if (structured) {
+          event.clipboardData.setData('application/x-dltk-range','1');
+          event.clipboardData.setData('text/html',rangeHtml(data));
+        }
+      } else await writeClipboard(data,structured);
       copied(area,data,selection);
       return;
     }
     const data=rows.readRangeRows(area.rowKeys).then(complete=>copyData(area,complete));
-    if (window.ClipboardItem && navigator.clipboard?.write) {
-      await navigator.clipboard.write([new ClipboardItem({'text/plain':data.then(item=>new Blob([item.text],{type:'text/plain'}))})]);
-    } else await navigator.clipboard.writeText((await data).text);
+    await writeClipboard(data,structured);
     copied(area,await data,selection);
   }
 
@@ -426,6 +454,13 @@
     return result;
   }
 
+  function isWholeRowText(text) {
+    const width=rows.visibleColumns().length;
+    if (width<2 || !text.includes('\t')) return false;
+    try { return parse(text)[0].length===width; }
+    catch { return false; }
+  }
+
   function destination(cell,source,allowedRows=null) {
     const selected=addresses(cell);
     const height=source.length, width=source[0].length;
@@ -454,6 +489,9 @@
       if (state.view===view) flashCopiedCells(state.copiedRange??area);
     },
     copiedRowColumns:text=>matchesClipboard(text) ? clipboard.rowColumns : null,
+    isCopiedRange:text=>matchesClipboard(text)
+      ? Boolean(clipboard.rowColumns) || isRangeData(clipboard)
+      : isWholeRowText(text),
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
     pasted(){if (removeCopyHighlight()) draw();}
   });

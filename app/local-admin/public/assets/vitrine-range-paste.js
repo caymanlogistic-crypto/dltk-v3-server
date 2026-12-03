@@ -53,16 +53,16 @@
       fieldColorStatus:grid.fieldColorStatus(cell),initial:payload(cell,'')};
   }
 
-  async function send(action,changes,pasteRequestId,insertBefore,pasteDay) {
+  async function send(action,changes,pasteRequestId,{insertBefore,insertAfter,pasteDay}={}) {
     const cells=changes.map(item=>item.payload);
-    const signature=JSON.stringify({action,cells,pasteRequestId,insertBefore,pasteDay});
+    const signature=JSON.stringify({action,cells,pasteRequestId,insertBefore,insertAfter,pasteDay});
     const requestId=retry?.signature===signature ? retry.id : crypto.randomUUID();
-    const body=JSON.stringify({action,cells,requestId,pasteRequestId,insertBefore,pasteDay});
+    const body=JSON.stringify({action,cells,requestId,pasteRequestId,insertBefore,insertAfter,pasteDay});
     if (new TextEncoder().encode(body).length>99000) throw new Error('Диапазон слишком большой. Вставьте его частями.');
     retry={signature,id:requestId};
     const scope=window.VitrineGridScope;
     const endpoint=scope.url('/api/vitrine/cell');
-    const view=insertBefore && scope.currentTripView ? '&tripView='+encodeURIComponent(scope.currentTripView) : '';
+    const view=(insertBefore || insertAfter) && scope.currentTripView ? '&tripView='+encodeURIComponent(scope.currentTripView) : '';
     const write=fetch(endpoint+view,{
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
@@ -121,11 +121,22 @@
   async function paste(anchor,source,options=null) {
     if (grid.rangeBusy() || grid.editing()) throw new Error('Завершите текущую правку перед вставкой.');
     return transaction(async ()=>{
-      const insertBefore=options?.shift && Number(anchor.dataset.row)>0 ? Number(anchor.dataset.row) : undefined;
-      const scope=rows.dayPasteRows(anchor.dataset.row,source.length,Boolean(insertBefore));
-      const {rowKeys,columns}=options
-        ? tripDestination(anchor,source,options,insertBefore,scope?.keys)
-        : range.destination(anchor,source,scope?.keys);
+      const anchorRow=Number(anchor.dataset.row);
+      const insertBefore=options?.shift && anchorRow>0 ? anchorRow : undefined;
+      const insertAfter=options?.containerSeries ? anchorRow : undefined;
+      const scope=rows.dayPasteRows(anchor.dataset.row,source.length-(insertAfter>0 ? 1 : 0),Boolean(insertBefore || insertAfter));
+      let destination;
+      if (insertAfter) {
+        const drafts=(scope?.keys ?? rows.tripDraftKeys()).filter(key=>Number(key)<0 && key!==anchor.dataset.row)
+          .slice(0,source.length-1);
+        if (drafts.length!==source.length-1) throw new Error('Вставьте строки частями.');
+        destination={rowKeys:[anchor.dataset.row,...drafts],columns:[anchor.dataset.column]};
+      } else {
+        destination=options
+          ? tripDestination(anchor,source,options,insertBefore,scope?.keys)
+          : range.destination(anchor,source,scope?.keys);
+      }
+      const {rowKeys,columns}=destination;
       const loaded=await rows.readRangeRows(rowKeys,scope?.extra);
       const delivered=loaded.find(row=>row.hasAttribute('data-trip-delivered'));
       if (delivered) throw new Error(grid.tripDeliveryMessage(delivered));
@@ -170,7 +181,8 @@
       }
       const pendingCopy=window.VitrineClipboardHistory?.settled();
       if (pendingCopy) await pendingCopy;
-      const {saved,requestId,createdRows,removedRows}=await send('pasteRange',changes,undefined,insertBefore,scope?.day);
+      const {saved,requestId,createdRows,removedRows}=await send('pasteRange',changes,undefined,
+        {insertBefore,insertAfter,pasteDay:scope?.day});
       const historyRefresh=window.VitrineClipboardHistory?.refresh();
       const history=[];
       let blocked=false;
@@ -205,7 +217,8 @@
       if (createdKeys.length) grid.rememberCreatedTripRows(createdRows);
       if (createdKeys.length || removedRows.length) {
         try {
-          await rows.refreshManifest({filledDrafts:createdKeys,deletedRows:removedRows,keepViewport:true});
+          const filledDrafts=insertAfter ? createdKeys.filter(key=>Number(key)===insertAfter) : createdKeys;
+          await rows.refreshManifest({filledDrafts,deletedRows:removedRows,keepViewport:true});
           if (createdKeys.length) rows.reportHiddenPastedRows(Object.values(createdRows));
         } catch (error) {
           window.PlanexNotifications.show({tone:'danger',message:'Рейсы сохранены. Обновите таблицу, чтобы их увидеть.'});

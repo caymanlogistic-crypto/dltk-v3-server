@@ -34,7 +34,7 @@
     return target.value.slice(target.selectionStart,target.selectionEnd) || target.value;
   }
 
-  function pasteValue(target,value) {
+  function pasteValue(target,value,html) {
     if (target.matches('select')) {
       const query = value.trim();
       const options = Array.from(target.options).filter(option=>!option.disabled &&
@@ -49,11 +49,12 @@
       return;
     }
     if (target.matches(gridCell)) {
-      if (tripGrid) return window.VitrineGrid.pasteText(target,value);
+      if (tripGrid) return window.VitrineGrid.pasteText(target,value,window.VitrineGrid.clipboardCellOptions(target,html));
       window.VitrineGrid.select(target);
     }
     const data = new DataTransfer();
     data.setData('text/plain',value);
+    if (html) data.setData('text/html',html);
     if (!clipboardEvent(target,'paste',data) || !target.matches(textField)) return;
     const start = target.selectionStart ?? target.value.length;
     const end = target.selectionEnd ?? start;
@@ -153,8 +154,19 @@
         catch { report('Не удалось скопировать значение в буфер обмена.'); }
       }),item('Вставить',actions.paste,async ()=>{
         close(true);
-        let value;
-        try { value = await navigator.clipboard.readText(); }
+        let value,html;
+        try {
+          value = await navigator.clipboard.readText();
+          if (tripGrid && target.matches('td[data-edit-cell][data-column="H"]')) {
+            try {
+              const items=await navigator.clipboard.read();
+              const item=items.find(item=>item.types.includes('text/html') && item.types.includes('text/plain'));
+              if (item && await (await item.getType('text/plain')).text()===value) {
+                html=await (await item.getType('text/html')).text();
+              }
+            } catch {}
+          }
+        }
         catch {
           value=target.closest('[data-trip-draft]') ? window.VitrineRange?.clipboardText() : undefined;
           if (value===undefined) { report('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.'); return; }
@@ -163,7 +175,7 @@
         if (value === '') { report('В буфере обмена нет текста.'); return; }
         try {
           const original = target.value;
-          await pasteValue(target,value);
+          await pasteValue(target,value,html);
           if (original!==undefined && original!==target.value) window.VitrineRange?.pasted();
         }
         catch (error) { report(error.message); }

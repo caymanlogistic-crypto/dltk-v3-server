@@ -46,13 +46,13 @@ function workspace_trip_set_display_day(int $tableId,int $row,string $day): void
         [$day,$tableId,$row]);
 }
 
-function workspace_trip_insert_order(array $table,int $before,array $inserted): void {
+function workspace_trip_insert_order(array $table,int $anchor,array $inserted,bool $after=false): void {
     $grid=workspace_trip_view_grid($table);
     $grouped=workspace_can('field','F','view',$table['id']) && workspace_preferences($grid)['settings']['groupTripsByDate'];
     $records=[];
     foreach (workspace_trip_order_records($table) as $record) $records[(int)$record['row_num']]=$record;
-    if (!isset($records[$before])) workspace_directory_conflict();
-    $group=$grouped ? workspace_trip_record_group($records[$before]) : 'flat';
+    if (!isset($records[$anchor])) workspace_directory_conflict();
+    $group=$grouped ? workspace_trip_record_group($records[$anchor]) : 'flat';
     $new=array_fill_keys($inserted,true);
     $members=[];
     foreach ($records as $row=>$record) {
@@ -60,9 +60,9 @@ function workspace_trip_insert_order(array $table,int $before,array $inserted): 
     }
     if ($grouped) foreach ($inserted as $row) workspace_trip_set_display_day($table['id'],$row,$group);
     $ranks=workspace_trip_row_order_ranks([$group],$table['id'])[$group]??[];
-    $ordered=workspace_trip_slot_insert($ranks,$members,$inserted,$before,false);
+    $ordered=workspace_trip_slot_insert($ranks,$members,$inserted,$anchor,$after);
     workspace_trip_write_row_order($table['id'],$group,$ordered);
-    workspace_audit(['tableId'=>$table['id'],'row'=>$before,'label'=>'Порядок рейсов','after'=>$inserted,
+    workspace_audit(['tableId'=>$table['id'],'row'=>$anchor,'label'=>'Порядок рейсов','after'=>$inserted,
         'action'=>'reorder','category'=>'row']);
 }
 
