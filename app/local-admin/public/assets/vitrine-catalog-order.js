@@ -64,15 +64,12 @@
     marker.dataset.quickDrop=side;
   }
 
-  function targetFor(element,y,moved,date) {
-    const row=element?.closest(tripOrder ? activeRows+',tr[data-trip-date-divider]' : activeRows);
+  function targetFor(element,y,moved) {
+    const row=element?.closest(activeRows);
     if (!moved || !row || row.dataset.rowNumber===moved || row.parentElement!==body) return null;
-    const day=targetDate(row);
-    if (tripOrder && (!/^20\d{2}-\d{2}-\d{2}$/.test(day) || (day!==date && !canChangeDay))) return null;
     const rect=row.getBoundingClientRect();
     return {row,after:y>rect.top+rect.height/2};
   }
-  const targetDate=row=>row?.dataset.tripDate??row?.dataset.tripDraftDate??row?.dataset.tripDateKey;
 
   function queuePointer() {
     if (pointer?.started && !pointerFrame) pointerFrame=requestAnimationFrame(paintPointer);
@@ -136,7 +133,7 @@
     copy.className='vitrine-trip-drag-copy';
     layer.setAttribute('aria-hidden','true');
     layer.inert=true;
-    const left=gesture.left+scroll.clientLeft, right=left+scroll.clientWidth;
+    const {left,right}=gesture;
     previewGeometry(layer,'top',gesture.top);
     previewGeometry(layer,'left',left);
     previewGeometry(layer,'width',right-left);
@@ -144,7 +141,7 @@
     previewGeometry(layer,'size',rect.height);
     layer.append(gap,copy);
     const preview={layer,gap,copy,left,right,top:gesture.top,unit,size:rect.height,grab:gesture.startY-rect.top,
-      origin:row,shifts:new Map(),boundary:null,gapPosition:null,dirty:true,
+      origin:row,shifts:new Map(),target:null,destination:unit,height:0,dirty:true,
       cells:snapshotTripCells(row,left),initialLeftScroll:scroll.scrollLeft};
     copyVisibleCells(preview);
     row.dataset.tripDragOrigin='';
@@ -161,7 +158,7 @@
     for (const row of shifts.keys()) shiftTripRow(row,0);
     layer.remove();
   }
-  function setTripPreview(gesture, target, hitY=gesture.y) {
+  function setTripPreview(gesture, target, plane) {
     const preview=tripPreview;
     if (!preview) return;
     const grid=window.VitrineRows;
@@ -172,15 +169,11 @@
       nextOrigin.dataset.tripDragOrigin='';
     }
     if (preview.leftScroll!==scroll.scrollLeft) copyVisibleCells(preview);
-    const slot=target?.row.hasAttribute('data-trip-day-slot') ? target.row.dataset.rowNumber : null;
-    const boundary=(target && grid.tripDropUnit(target.row,target.after)) ?? preview.unit;
-    const day=targetDate(target?.row);
-    const topScroll=scroll.scrollTop;
-    if (preview.dirty || boundary!==preview.boundary || slot!==preview.slot || day!==preview.day) {
-      const layout=grid.tripDragLayout(gesture.source,target ? {day,boundary,slotKey:slot} : null);
+    const last=preview.target;
+    if (preview.dirty || plane.height!==preview.height || target?.boundary!==last?.boundary ||
+        target?.slotKey!==last?.slotKey || target?.day!==last?.day) {
+      const layout=grid.tripDragLayout(gesture.source,target);
       if (!layout) return;
-      preview.gapPosition=body.getBoundingClientRect().top-preview.top+layout.destination*preview.size;
-      preview.topScroll=topScroll;
       const shifts=new Map();
       for (const row of body.rows) {
         const unit=grid.tripDragUnit(row);
@@ -189,40 +182,55 @@
         if (offset!==0) shifts.set(row,offset);
       }
       for (const row of preview.shifts.keys()) if (!shifts.has(row)) shiftTripRow(row,0);
-      for (const [row,offset] of shifts) if (preview.shifts.get(row)!==offset) shiftTripRow(row,offset,preview.size);
-      Object.assign(preview,{shifts,boundary,slot,day,dirty:false});
+      for (const [row,offset] of shifts) {
+        if (preview.shifts.get(row)!==offset || preview.height!==plane.height) shiftTripRow(row,offset,plane.height);
+      }
+      Object.assign(preview,{shifts,destination:layout.destination,height:plane.height,dirty:false});
     }
-    preview.displayedGap=preview.gapPosition+preview.topScroll-topScroll;
+    preview.displayedGap=plane.top-preview.top+preview.destination*plane.height;
     previewGeometry(preview.gap,'y',preview.displayedGap);
     previewGeometry(preview.copy,'y',gesture.y-preview.top-preview.grab);
+    preview.gap.hidden=!target;
     preview.copy.hidden=gesture.x<preview.left || gesture.x>=preview.right;
     preview.target=target;
-    preview.hitY=hitY;
-    preview.hitScroll=topScroll;
   }
-  function pointerTarget(gesture,x,y) {
+  function pointerTarget(gesture,plane,y) {
+    if (!plane.inside) return null;
     const preview=tripPreview;
-    if (preview?.target && preview.target.row.parentElement===body && !preview.dirty) {
-      const topScroll=scroll.scrollTop;
-      if (preview.hitY===y && preview.hitScroll===topScroll) return preview.target;
-      const gapTop=preview.gapPosition+preview.top+preview.topScroll-topScroll;
-      if (y>=gapTop && y<gapTop+preview.size) return preview.target;
+    if (preview?.target && (!preview.dirty || plane.sameTarget) && plane.height===preview.height) {
+      const gapTop=plane.top+preview.destination*plane.height;
+      if (y>=gapTop && y<gapTop+plane.height) return preview.target;
     }
-    return targetFor(document.elementFromPoint(x,y),y,gesture.source,gesture.date);
+    const target=plane.target;
+    if (!target || target.row===Number(gesture.source) || !/^20\d{2}-\d{2}-\d{2}$/.test(target.day) ||
+        (target.day!==gesture.date && !canChangeDay)) return null;
+    return target;
+  }
+  function tripDragPlane(x,y) {
+    return window.VitrineRows.tripDragPlane(x,y,tripPreview?.dirty ? tripPreview.target : null);
+  }
+  function tripPointerY({y,top,bottom}) {
+    if (y<top) return top;
+    if (y<bottom) return y;
+    return bottom-Math.max(1,Math.abs(bottom))*Number.EPSILON;
   }
   function paintPointer(time) {
     pointerFrame=0;
     if (!pointer?.started) return;
     const {x,y,top,bottom,left,right}=pointer;
     tripPreview??=beginTripPreview(pointer);
-    if (x<left || x>=right) {setTripPreview(pointer,null);return;}
+    if (x<left || x>=right) {
+      setTripPreview(pointer,null,tripDragPlane(x,y));
+      return;
+    }
     const depth=y<top+32 ? Math.max(-32,y-top-32) : Math.max(0,Math.min(32,y-bottom+32));
     const elapsed=Math.min(32,time-(pointer.time??time-16));
     pointer.time=time;
     const before=scroll.scrollTop;
     if (depth) scroll.scrollTop+=depth*elapsed/22;
-    const hitY=Math.max(top+1,Math.min(bottom-1,y));
-    setTripPreview(pointer,pointerTarget(pointer,x,hitY),hitY);
+    const hitY=tripPointerY(pointer);
+    const plane=tripDragPlane(x,hitY);
+    setTripPreview(pointer,pointerTarget(pointer,plane,hitY),plane);
     if (depth && scroll.scrollTop!==before) queuePointer();
   }
   function stopPointer(keepPreview=false) {
@@ -240,7 +248,12 @@
       const row=handle.closest('tr');
       if (!row.dataset.tripDate) return;
       event.preventDefault();
-      pointer={...window.VitrineRows.rowViewport(),id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
+      const viewport=window.VitrineRows.rowViewport();
+      const bounds=scroll.getBoundingClientRect();
+      const left=bounds.left+scroll.clientLeft;
+      pointer={...viewport,left,right:Math.min(viewport.right,left+scroll.clientWidth),
+        bottom:Math.min(viewport.bottom,bounds.top+scroll.clientTop+scroll.clientHeight),
+        id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
       scroll.setPointerCapture(event.pointerId);
     });
@@ -253,19 +266,21 @@
     });
     scroll.addEventListener('pointerup',event=>{
       if (pointer?.id!==event.pointerId) return;
-      const {source,date,started,top,bottom,left,right}=pointer;
+      const {source,date,started,left,right}=pointer;
       pointer.x=event.clientX;
       pointer.y=event.clientY;
-      const target=started && pointer.x>=left && pointer.x<right && pointer.y>=top && pointer.y<bottom
-        ? pointerTarget(pointer,pointer.x,pointer.y) : null;
+      const hitY=tripPointerY(pointer);
+      const inside=started && pointer.x>=left && pointer.x<right && pointer.y===hitY;
+      const plane=inside ? tripDragPlane(pointer.x,hitY) : null;
+      const target=plane ? pointerTarget(pointer,plane,hitY) : null;
       if (target && tripPreview) {
-        setTripPreview(pointer,target);
+        setTripPreview(pointer,target,plane);
         previewGeometry(tripPreview.copy,'y',tripPreview.displayedGap);
       }
       stopPointer(Boolean(target));
-      if (target) saveMove(source,{target:target.row.dataset.tripDate ? Number(target.row.dataset.rowNumber) : null,
-        ...(target.row.hasAttribute('data-trip-day-slot') ? {draftSlot:Number(target.row.dataset.rowNumber)} : {}),
-        date:targetDate(target.row),after:target.after,sourceDate:date},null,tripPreview);
+      if (target) saveMove(source,{target:target.row,
+        ...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {}),
+        date:target.day,after:target.after,sourceDate:date},null,tripPreview);
     });
     const cancelPointer=event=>{if (pointer?.id===event.pointerId) stopPointer();};
     scroll.addEventListener('pointercancel',cancelPointer);

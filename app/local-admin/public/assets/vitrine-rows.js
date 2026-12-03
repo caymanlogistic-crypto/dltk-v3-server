@@ -1180,10 +1180,15 @@
     },
     tripDragLayout:(source,target)=>dateLayout?.dragLayout(source,target,
       Boolean(appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}'),manifestToday),
-    tripDropUnit(row,after) {
-      if (row.dataset.tripDateDivider) return dateLayout?.dropUnit(row.dataset.tripDateDivider);
-      const unit=dateLayout?.rowUnit(row.dataset.rowNumber);
-      if (unit!==undefined) return unit+Number(after && !row.hasAttribute('data-trip-day-slot'));
+    tripDragPlane(x,y,previous) {
+      // The row group stays in normal flow while preview transforms its children.
+      const bounds=body.getBoundingClientRect();
+      const offset=(y-bounds.top)/height, unit=Math.floor(offset);
+      const inside=x>=bounds.left && x<bounds.right && unit>=first && unit<last;
+      const cached=previous && dateLayout?.dragTarget(previous.unit,previous.after);
+      const sameTarget=Boolean(cached && cached.day===previous.day && cached.boundary===previous.boundary &&
+        cached.row===previous.row && cached.slotKey===previous.slotKey);
+      return {top:bounds.top,height,inside,sameTarget,target:inside ? dateLayout?.dragTarget(unit,offset-unit>.5) : null};
     },
     refreshTripStorage,
     refreshTripStorageTariffs,
