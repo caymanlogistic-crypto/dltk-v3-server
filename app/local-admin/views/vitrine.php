@@ -236,11 +236,11 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=read-only-polling'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=protected-columns&view-mount=1&container-paste=1&numbered-rows=2&row-feedback=2&invoice-forms=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=protected-columns&view-mount=1&container-paste=1&numbered-rows=2&row-feedback=2&invoice-forms=1&selected-delete=1')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=remember-trip-selection&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard-tab-ownership&trip-row-actions=1&row-feedback=2&invoice-forms=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=context-paste-anchor&view-mount=1&trip-status=normal&numbered-rows=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=context-paste-anchor&view-mount=1&trip-status=normal&numbered-rows=2&selected-delete=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!$directory): ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
@@ -257,7 +257,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess']) || $isIntegrationDirectory): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=check-result-reconcile')) ?>"></script>
