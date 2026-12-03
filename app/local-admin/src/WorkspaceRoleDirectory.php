@@ -2,8 +2,7 @@
 declare(strict_types=1);
 
 function workspace_directory_roles_editable(): bool {
-    return workspace_can('system','roles','view') && workspace_can('system','roles','edit')
-        && workspace_employee_editor_scope() === 'superadmin';
+    return workspace_can('system','roles','view') && workspace_can('system','roles','edit');
 }
 
 function workspace_role_row_action(array $body): array {

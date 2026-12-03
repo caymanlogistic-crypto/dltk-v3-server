@@ -12,6 +12,7 @@ function workspace_directory_excel_schema(string $directory): array {
     $id=(int)($model['catalogId']??0);
     $kind=$model['catalogKind']??'clients';
     if ($directory==='flight-statuses') {
+        workspace_role_matrix_require('status.edit');
         [$table,$catalog]=workspace_flight_status_grid();
         $id=$catalog['id'];
         $kind='status';
@@ -21,9 +22,13 @@ function workspace_directory_excel_schema(string $directory): array {
         workspace_order_status_require($directory,'edit');
     } elseif ($directory==='roles' || $directory==='employees') {
         $kind=$directory;
-        $canEdit=$directory==='roles' ? workspace_directory_roles_editable() : workspace_employee_editor_scope()!==null;
+        $canEdit=$directory==='roles' ? workspace_directory_roles_editable() :
+            (workspace_role_matrix_can('users.archive') && workspace_employee_editor_scope()!==null);
         if (!$canEdit) throw new ApiError('forbidden','Для этого действия нет доступа.',403);
     } else {
+        if (!workspace_catalog_matrix_can_edit($kind)) {
+            throw new ApiError('forbidden','Справочник доступен только для просмотра.',403);
+        }
         workspace_require('catalog',(string)$id,'edit');
     }
     if (!$id && !in_array($kind,['order-statuses','roles','employees'],true)) throw new ApiError('not_found','Справочник не найден.',404);

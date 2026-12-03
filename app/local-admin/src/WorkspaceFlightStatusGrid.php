@@ -4,6 +4,7 @@ declare(strict_types=1);
 function workspace_flight_status_grid(): array {
     $table = workspace_table();
     $catalog = workspace_status_catalog($table);
+    workspace_role_matrix_require('status.trips');
     if ($catalog['id']) workspace_require('catalog',(string)$catalog['id'],'view',$table['id']);
     return [$table,$catalog];
 }
@@ -20,6 +21,7 @@ function workspace_flight_status_grid_endpoint(bool $pasteCheck = false): never 
 function workspace_flight_status_grid_edit(array $body, bool $pasteCheck = false): array {
     [$table,$catalog] = workspace_flight_status_grid();
     if (!$catalog['id']) throw new ApiError('not_found','Справочник статусов рейса не найден.',404);
+    workspace_role_matrix_require('status.edit');
     workspace_require('catalog',(string)$catalog['id'],'edit',$table['id']);
     if (!is_int($body['row'] ?? null) || !in_array($body['column'] ?? null,['A','B'],true) || !is_string($body['value'] ?? null)) {
         throw new ApiError('invalid_edit','Некорректные данные статуса рейса.');

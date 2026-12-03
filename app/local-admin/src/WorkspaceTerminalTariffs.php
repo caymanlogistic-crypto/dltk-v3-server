@@ -516,6 +516,7 @@ function workspace_terminal_tariff_matrix(array $data,int|string $selected,strin
 }
 
 function workspace_terminal_tariffs(int $catalogId, array $filters): array {
+    workspace_role_matrix_require('terminal.tariffs');
     workspace_require('catalog',(string)$catalogId,'view');
     $string=static fn(string $key): string => is_string($filters[$key]??null) ? mb_substr(trim($filters[$key]),0,160) : '';
     $date=workspace_terminal_tariff_date($string('tariffDate')) ?? workspace_terminal_tariff_today();
@@ -534,8 +535,10 @@ function workspace_terminal_tariffs(int $catalogId, array $filters): array {
     }
     ['matrixTerminals'=>$matrixTerminals,'rows'=>$rows,'sheetOptions'=>$sheetOptions]=
         workspace_terminal_tariff_matrix($data,$terminal,$sheet,$query);
-    $canEdit=workspace_can('catalog',(string)$catalogId,'edit');
-    $canEditDiscount=$canEdit && isset($data['catalog']['options'][$terminal]);
+    $canEditCatalog=workspace_can('catalog',(string)$catalogId,'edit');
+    $canEdit=$canEditCatalog && workspace_role_matrix_can('tariffs.import');
+    $canEditDiscount=$canEditCatalog && workspace_role_matrix_can('terminal.discounts') &&
+        workspace_role_matrix_can('discounts.edit') && isset($data['catalog']['options'][$terminal]);
     $discountHistory=workspace_terminal_tariff_discount_history($catalogId);
     $canDownload=$terminal==='' || isset($data['catalog']['options'][$terminal]) ||
         (isset($data['complete']['matrix']) && isset($data['options'][$terminal]));

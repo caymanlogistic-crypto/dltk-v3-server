@@ -2,7 +2,6 @@
 declare(strict_types=1);
 
 const WORKSPACE_TRIP_DELIVERED_FIELDS=['A'=>true,'B'=>true,'S'=>true,'X'=>true,'Y'=>true];
-const WORKSPACE_TRIP_DELIVERED_ROLES=['directory_senior_manager','directory_senior_logist'];
 
 function workspace_trip_delivered_name(string $name): bool {
     return vitrine_status_key($name)==='сдан';
@@ -21,7 +20,7 @@ function workspace_trip_require_delivered_status_entry(array $current,?array $ne
 }
 
 function workspace_trip_delivered_can_confirm(): bool {
-    return (bool)array_intersect(workspace_current_role_codes(),WORKSPACE_TRIP_DELIVERED_ROLES);
+    return workspace_role_matrix_can('trip.delivered-terms');
 }
 
 function workspace_trip_delivered_request(string $operation,array $body): array {
@@ -84,8 +83,7 @@ function workspace_trip_require_delivered_confirmation(array $table,array $targe
         workspace_require('field',$column,'view',$table['id']);
         workspace_require('field',$column,'edit',$table['id']);
     }
-    $roles=wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',[$userId])->fetchAll(PDO::FETCH_COLUMN);
-    if (!array_intersect($roles,WORKSPACE_TRIP_DELIVERED_ROLES) || $request===null) {
+    if (!workspace_trip_delivered_can_confirm() || $request===null) {
         if (!workspace_can('field','A','view',$table['id'])) {
             throw new ApiError('forbidden','Для этого действия нет доступа.',403);
         }

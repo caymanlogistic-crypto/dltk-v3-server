@@ -77,10 +77,11 @@ function workspace_employee_view_scope(): ?string {
     $actor = workspace_employee_records($viewer['id'])[0] ?? null;
     if (!$actor || !$actor['active'] || $actor['accessPaused'] || $actor['authVersion'] !== (int)$viewer['auth_version']) return null;
     $codes = array_column($actor['roles'],'code');
-    foreach (['superadmin','directory_analytics','admin','directory_senior_manager','directory_senior_logist'] as $scope) {
+    if (!workspace_role_matrix_can('users.view') && !workspace_role_matrix_can('users.journal')) return null;
+    foreach (['superadmin','directory_analytics','admin','directory_senior_manager','directory_senior_logist','head'] as $scope) {
         if (in_array($scope,$codes,true)) return $scope;
     }
-    return null;
+    return $codes[0]??null;
 }
 
 function workspace_employee_require_view_scope(): string {
@@ -101,7 +102,7 @@ function workspace_employee_can_manage_dispatchers(?string $scope): bool {
 }
 
 function workspace_employee_can_reorder(?string $scope): bool {
-    return in_array($scope,['superadmin','admin'],true) || workspace_employee_can_manage_dispatchers($scope);
+    return $scope!==null && workspace_role_matrix_can('users.reorder');
 }
 
 function workspace_employee_is_dispatcher(array $employee): bool {
@@ -109,7 +110,9 @@ function workspace_employee_is_dispatcher(array $employee): bool {
 }
 
 function workspace_employee_can_view(string $scope, array $employee): bool {
-    if (in_array($scope,['superadmin','directory_analytics'],true) || $employee['id']===workspace_current_user()['id']) return true;
+    if (workspace_role_matrix_can('users.all')) return true;
+    if (!workspace_role_matrix_can('users.scope')) return false;
+    if ($employee['id']===workspace_current_user()['id']) return true;
     if (workspace_employee_can_manage_dispatchers($scope) && workspace_employee_is_dispatcher($employee)) return true;
     $allowed = match ($scope) {
         'admin' => WORKSPACE_TEAM_EMPLOYEE_ROLES,
@@ -122,6 +125,8 @@ function workspace_employee_can_view(string $scope, array $employee): bool {
 }
 
 function workspace_employee_can_edit_field(string $scope, string $field, array $employee): bool {
+    if ($field==='login' && !workspace_role_matrix_can('users.login')) return false;
+    if ($field==='password' && !workspace_role_matrix_can('users.password')) return false;
     return match ($scope) {
         'superadmin','admin' => true,
         'directory_analytics' => $field==='password',
@@ -146,12 +151,12 @@ function workspace_employee_can_edit(string $scope, array $employee): bool {
 }
 
 function workspace_employee_can_delete(string $scope, array $employee): bool {
-    return workspace_employee_can_edit($scope,$employee) ||
-        (workspace_employee_can_manage_dispatchers($scope) && workspace_employee_is_dispatcher($employee));
+    return workspace_role_matrix_can('users.delete') && (workspace_employee_can_edit($scope,$employee) ||
+        (workspace_employee_can_manage_dispatchers($scope) && workspace_employee_is_dispatcher($employee)));
 }
 
 function workspace_employee_can_set_access(?string $scope, array $employee): bool {
-    return $scope!==null && $employee['active'] && $employee['id']!==workspace_current_user()['id'] &&
+    return $scope!==null && workspace_role_matrix_can('users.pause') && $employee['active'] && $employee['id']!==workspace_current_user()['id'] &&
         workspace_employee_can_view($scope,$employee);
 }
 
@@ -264,6 +269,12 @@ function workspace_employee_write(array $input, bool $cellEdit = false, ?string 
     $scope = workspace_employee_credential_scope();
     if ($scope === null) throw new ApiError('forbidden','Редактирование учётных записей недоступно.',403);
     $id = $input['id'] ?? null;
+    if ($id===null && !$privateRoster) workspace_role_matrix_require('users.create');
+    if ($id!==null && $deleteReason===null) {
+        if (isset($input['active'])) workspace_role_matrix_require('users.archive');
+        if (isset($input['login'])) workspace_role_matrix_require('users.login');
+        if (!empty($input['password'])) workspace_role_matrix_require('users.password');
+    }
     if ($id !== null && (!is_int($id) || $id<1)) throw new ApiError('invalid_user','Некорректный идентификатор сотрудника.');
     $old = $id === null ? null : (workspace_employee_records($id)[0] ?? null);
     if ($id !== null && !$old) throw new ApiError('not_found','Сотрудник не найден.',404);

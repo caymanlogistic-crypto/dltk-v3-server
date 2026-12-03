@@ -643,7 +643,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(): void {
+function render_vitrine(bool $roleMatrixView=false): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
@@ -661,7 +661,7 @@ function render_vitrine(): void {
     $eventCursor=(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
     $error = null;
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
-    $directory = vitrine_directory_requested();
+    $directory = $roleMatrixView?'role-access':vitrine_directory_requested();
     $embeddedCatalog = isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
@@ -679,8 +679,12 @@ function render_vitrine(): void {
         }
     }
     try {
-        $data = $directory ? workspace_column_filtered_directory($directory)
-            : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
+        if ($roleMatrixView) {
+            $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
+        } else {
+            $data = $directory ? workspace_column_filtered_directory($directory)
+                : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
+        }
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             if (($_GET['storage']??null)==='1') {
                 header('Location: '.app_url_path('/vitrine?table=vyvoz'),true,302);

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceCatalogs.php';
+require_once __DIR__.'/WorkspaceRoleMatrix.php';
 require_once __DIR__.'/WorkspaceFleet.php';
 require_once __DIR__.'/WorkspaceFleetDetails.php';
 require_once __DIR__.'/WorkspaceFleetTripDocuments.php';
@@ -65,11 +66,6 @@ function workspace_current_role_codes(): array {
     return $codes ??= wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
         [workspace_current_user()['id']])->fetchAll(PDO::FETCH_COLUMN);
 }
-function workspace_has_restricted_directory_role(): bool {
-    static $restricted;
-    return $restricted ??= (bool)array_intersect(workspace_current_role_codes(),
-        ['manager','logist','directory_senior_manager','directory_senior_logist']);
-}
 function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
     return password_verify($password,$hash);
@@ -111,7 +107,12 @@ function workspace_auth_route(string $path): void {
 }
 function workspace_can(string $type,string $resource,string $action,?int $tableId=null): bool {
     $u=workspace_current_user();
-    if ($type==='system' && $resource==='roles' && workspace_has_restricted_directory_role()) return false;
+    if ($type==='system') {
+        if ($resource==='roles' && !workspace_role_matrix_can($action==='edit'?'roles.edit':'roles.view')) return false;
+        if (($status=workspace_role_matrix_status($resource))!==null &&
+            (!workspace_role_matrix_can($status) || ($action==='edit' && !workspace_role_matrix_can('status.edit')))) return false;
+    }
+    if ($type==='table' && $action==='edit' && !workspace_role_matrix_can('trip.edit')) return false;
     static $readRules=[];
     $readOnly=in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true);
     $rules=$GLOBALS['workspaceAccessSnapshot']??($readOnly
@@ -228,6 +229,7 @@ function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']!=='vyvoz') return $grid;
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
+    workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
     $grid['columns']=workspace_trip_view_columns($grid['columns'],$view);
     if ($view==='') return $grid;
 
@@ -528,6 +530,7 @@ function workspace_api(string $path): never {
         json_response(['events'=>$events,'cursor'=>$cursor]);
     }
     if($path==='/api/workspace/history'&&$method==='GET'){
+        workspace_role_matrix_require('journal.history');
         $where=[workspace_employee_history_filter()];$args=[];
         if(!empty($_GET['table'])&&$_GET['table']!=='all'){$t=workspace_table((string)$_GET['table']);$where[]='h.table_id=?';$args[]=$t['id'];}
         foreach(['row'=>'h.row_num','user'=>'h.actor_id'] as $key=>$field)if(isset($_GET[$key])&&$_GET[$key]!==''){$where[]="$field=?";$args[]=(int)$_GET[$key];}
@@ -585,6 +588,7 @@ function workspace_api(string $path): never {
     }
     if($path==='/api/workspace/catalogs')workspace_catalogs_endpoint($method);
     if($path==='/api/workspace/reports'&&$method==='GET'){
+        workspace_role_matrix_require('journal.reports');
         $tables=workspace_tables();json_response(['tables'=>$tables,'totals'=>['tables'=>count($tables),'rows'=>array_sum(array_column($tables,'rowCount')),'changes'=>(int)wquery('SELECT COUNT(*) FROM change_history')->fetchColumn()],'byUser'=>wquery("SELECT actor_name AS name,COUNT(*) AS count FROM change_history GROUP BY actor_name ORDER BY count DESC")->fetchAll(),'byTable'=>wquery('SELECT t.title,COUNT(h.id) AS count FROM table_definitions t LEFT JOIN change_history h ON h.table_id=t.id GROUP BY t.id ORDER BY t.id')->fetchAll()]);
     }
     if($path==='/api/workspace/row'&&$method==='POST'){

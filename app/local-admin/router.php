@@ -31,6 +31,17 @@ try {
         $diagnostics->authComplete($authStart);
         $diagnostics->startHandler();
     }
+    if ($path==='/system/role-access') {
+        if (!workspace_role_matrix_is_admin()) throw new ApiError('forbidden','Права настраивает суперадмин.',403);
+        require_once __DIR__.'/src/Vitrine.php';
+        render_vitrine(roleMatrixView:true);
+        return;
+    }
+    if ($path==='/api/system/role-access') {
+        if (($_SERVER['REQUEST_METHOD']??'')!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
+        if (!workspace_role_matrix_is_admin()) throw new ApiError('forbidden','Права настраивает суперадмин.',403);
+        json_response(workspace_role_matrix_save(wbody()));
+    }
     if (in_array($path,['/system/integrations','/api/system/integrations','/api/system/integrations/reveal'],true)) {
         require_once __DIR__.'/src/Integrations.php';
         integrations_route($path);
@@ -70,6 +81,7 @@ try {
     if ($path==='/workspace') {
         $currentUser=workspace_current_user();
         if ($workspaceSection==='activity') workspace_activity_require_report();
+        if (($permission=workspace_role_matrix_journal($workspaceSection))!==null) workspace_role_matrix_require($permission);
         require __DIR__.'/views/workspace.php';
         return;
     }

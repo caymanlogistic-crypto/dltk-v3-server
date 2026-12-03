@@ -79,6 +79,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
         throw new ApiError('not_found','Справочник терминалов не найден.',404);
     }
     workspace_require('catalog',(string)$id,'view');
+    workspace_role_matrix_require('terminal.tariffs');
     $method=$_SERVER['REQUEST_METHOD'];
     if ($method==='GET') {
         $date=workspace_terminal_tariff_date($_GET['tariffDate']??null);
@@ -95,6 +96,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
         exit;
     }
     if ($method!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
+    workspace_role_matrix_require('tariffs.import');
     workspace_require('catalog',(string)$id,'edit');
     $date=workspace_terminal_tariff_date($_POST['effectiveFrom']??null);
     if (!$date) throw new ApiError('invalid_date','Укажите дату начала действия тарифов.');

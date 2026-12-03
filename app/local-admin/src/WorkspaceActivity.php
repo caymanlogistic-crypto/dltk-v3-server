@@ -9,11 +9,11 @@ function workspace_activity_since(): int {
 }
 
 function workspace_activity_can_report(): bool {
-    return in_array('superadmin', workspace_current_role_codes(), true);
+    return workspace_role_matrix_can('activity.top') || workspace_role_matrix_can('activity.journal');
 }
 
 function workspace_activity_require_report(): void {
-    if (!workspace_activity_can_report()) throw new ApiError('forbidden','Отчёт доступен суперадминистратору.',403);
+    if (!workspace_activity_can_report()) throw new ApiError('forbidden','Отчёт недоступен для вашей роли.',403);
 }
 
 function workspace_activity_moscow(): DateTimeZone {

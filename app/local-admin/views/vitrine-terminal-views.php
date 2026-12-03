@@ -3,7 +3,8 @@ declare(strict_types=1);
 $terminalCatalogId=(int)$catalogGrid['id'];
 ?>
 <nav class="vitrine-catalog-actions vitrine-terminal-views" aria-label="Виды справочника «Терминалы»">
-  <?php foreach ($terminalViewLabels as $tab=>$label):
+  <?php $firstTerminalTab=true; foreach ($terminalViewLabels as $tab=>$label):
+      if (!workspace_role_matrix_can('terminal.'.$tab)) continue;
       $selectedTerminalView=$terminalView===$tab;
       $terminalTabQuery=['catalog'=>$tab==='discounts' ? 'terminal-discounts' : 'entries','id'=>$terminalCatalogId];
       if ($tab==='tariffs') $terminalTabQuery['tariffs']='1';
@@ -15,7 +16,7 @@ $terminalCatalogId=(int)$catalogGrid['id'];
           }
       }
   ?>
-  <?php if ($tab!=='main'): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
+  <?php if (!$firstTerminalTab): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; $firstTerminalTab=false; ?>
   <span class="vitrine-catalog-actions">
     <a class="vitrine-tariff-back" data-terminal-view-link="<?= $escape($tab) ?>"
        href="<?= $escape($viewUrl('/vitrine?'.http_build_query($terminalTabQuery))) ?>"<?= $selectedTerminalView ? ' aria-current="page"' : '' ?>>

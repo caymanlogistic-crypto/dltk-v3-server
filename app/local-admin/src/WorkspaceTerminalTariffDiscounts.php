@@ -94,8 +94,9 @@ function workspace_terminal_tariff_discount_summaries(int $catalogId,array $data
 }
 
 function workspace_terminal_tariff_discount_directory(int $catalogId,bool $archive=false): array {
+    workspace_role_matrix_require('terminal.discounts');
     workspace_require('catalog',(string)$catalogId,'view');
-    $canEdit=!$archive && workspace_can('catalog',(string)$catalogId,'edit');
+    $canEdit=!$archive && workspace_role_matrix_can('discounts.edit') && workspace_can('catalog',(string)$catalogId,'edit');
     $today=workspace_terminal_tariff_today();
     $source=workspace_terminal_tariff_source($catalogId);
     $catalog=$source['catalog'];
@@ -215,6 +216,8 @@ function workspace_terminal_tariff_discount_preview(array $plan,array $history,s
 
 function workspace_terminal_tariff_discount_endpoint(): never {
     if ($_SERVER['REQUEST_METHOD']!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
+    workspace_role_matrix_require('terminal.discounts');
+    workspace_role_matrix_require('discounts.edit');
     $body=wbody();
     $catalogId=filter_var($body['catalogId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $terminal=filter_var($body['terminal']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);

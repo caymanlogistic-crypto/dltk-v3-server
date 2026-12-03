@@ -27,6 +27,8 @@ function workspace_terminal_tariff_discount_row_versions(array $versions,array $
 }
 
 function workspace_terminal_tariff_discount_row_change(array $body,bool $preview): never {
+    workspace_role_matrix_require('terminal.discounts');
+    workspace_role_matrix_require('discounts.edit');
     $catalogId=workspace_terminal_tariff_discount_grid_model()['catalogId'];
     workspace_require('catalog',(string)$catalogId,'edit');
     if (in_array($_GET['archive']??null,['1','all'],true)) {

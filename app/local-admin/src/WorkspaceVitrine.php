@@ -681,6 +681,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $old=wquery('SELECT * FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$r['id'],$body['column']])->fetch();$revision=$old?(int)$old['revision']:0;
         if($revision!==$body['revision'])throw new ApiError('revision_conflict','Коллега уже изменил эту ячейку. Ваш ввод сохранён; откройте актуальное значение перед повторным сохранением.',409);
         $values=json_decode($r['values_json'],true);$key=$body['column'];$before=$body['currentValue']??($old?$old['value']:workspace_string($values[$key]??''));
+        if ($t['slug']==='vyvoz' && !isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$key]) &&
+            !workspace_role_matrix_can('trip.delivered-other')) {
+            $statusVersion=wquery("SELECT v.*,e.name AS status_name FROM cell_versions v
+                LEFT JOIN catalog_entries e ON e.id=v.status_id WHERE v.record_id=? AND v.field_key='A'",[$r['id']])->fetch()?:[];
+            if (workspace_trip_delivered_name(workspace_trip_delivered_status($r,$statusVersion))) {
+                workspace_role_matrix_require('trip.delivered-other');
+            }
+        }
         if($key==='A'&&!empty($old['status_id'])){$latestName=wquery('SELECT name FROM catalog_entries WHERE id=?',[$old['status_id']])->fetchColumn();if($latestName!==false)$before=$latestName;}
         if (!empty($body['fieldColorOnly'])) {
             $result=workspace_save_trip_field_color_only($body,$t,$r,$u,$request,$old,$values);

@@ -4671,3 +4671,23 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   from { transform:translateX(var(--vitrine-column-shift)); }
   to { transform:translateX(0); }
 }
+
+.vitrine-role-access { display:flex; flex:1; flex-direction:column; min-height:0; overflow:hidden; }
+.vitrine-role-access-scroll { min-height:0; overflow:auto; flex:1; }
+.vitrine-role-access-scroll[hidden] { display:none; }
+.vitrine-role-access-table { width:100%; min-width:1130px; table-layout:fixed; border-spacing:0; }
+.vitrine .vitrine-role-access-table thead th {
+  position:sticky; top:0; z-index:2; background:var(--surface-strong);
+  text-align:center; white-space:normal; overflow-wrap:normal; line-height:1.2; padding:8px 4px;
+}
+.vitrine .vitrine-role-access-table thead th:first-child { width:240px; text-align:left; padding-inline:12px; }
+.vitrine-role-access-table tbody th { text-align:left; font-weight:500; }
+.vitrine-role-access-table tbody th small { display:block; font-size:11px; color:var(--text-muted); }
+.vitrine-role-access-table td { min-width:70px; padding:0; text-align:center; }
+.vitrine-role-access-table .vitrine-role-access-group th { background:var(--surface-muted); font-weight:700; }
+.vitrine-role-access-check { width:100%; min-height:32px; border:0; background:transparent; color:var(--text-main); font:700 15px var(--font); cursor:pointer; }
+.vitrine-role-access-check[aria-checked="false"] span { visibility:hidden; }
+.vitrine-role-access-check[aria-checked="true"] { background:var(--surface-muted); }
+.vitrine-role-access-check:disabled { cursor:default; opacity:.5; }
+.vitrine-role-access-check:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.vitrine-role-access [role="tab"][aria-selected="true"] { font-weight:700; box-shadow:inset 0 -2px var(--accent); }
