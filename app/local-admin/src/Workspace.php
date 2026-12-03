@@ -230,6 +230,10 @@ function workspace_trip_view_grid(array $grid): array {
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
     workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
+    return workspace_trip_view_layout($grid,$view);
+}
+
+function workspace_trip_view_layout(array $grid,string $view): array {
     $grid['columns']=workspace_trip_view_columns($grid['columns'],$view);
     if ($view==='') return $grid;
 

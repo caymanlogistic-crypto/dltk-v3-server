@@ -259,15 +259,15 @@ storage_check(workspace_trip_charge_options($charges,'BG',45,'ВТТ')['prices']
 $previousQuery=$_GET;
 $_GET=['tripView'=>'terminal-expenses'];
 $tripColumns=array_map(static fn(string $letter): array=>['letter'=>$letter],['A','B','E','F','J','BB','BG']);
-$expenses=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$tripColumns,'defaultHiddenColumns'=>['AN']]);
+$expenses=workspace_trip_view_layout(['slug'=>'vyvoz','columns'=>$tripColumns,'defaultHiddenColumns'=>['AN']],'terminal-expenses');
 storage_check(array_column($expenses['columns'],'letter'),['B','E','F','BB','BG','A','J'],
     'The expense view keeps its priority and includes other columns');
 storage_check($expenses['defaultHiddenColumns'],['A','J'],'Other columns start hidden in the expense view');
 $operationFields=['CO','CP','CQ','CR','CS','BG','CJ','CK','BH','CL','CM','BI','CN'];
-$operationGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>array_map(
+$operationGrid=workspace_trip_view_layout(['slug'=>'vyvoz','columns'=>array_map(
     static fn(string $letter): array=>['letter'=>$letter],
     ['B','BF','BG','BH','BI','BJ','BK','BL','CJ','CK','CL','CM','CN','CO','CP','CQ','CR','CS','CT',
-])]);
+])],'terminal-expenses');
 storage_check(array_column($operationGrid['columns'],'letter'),
     ['B','BF','BJ','CT','BL',...$operationFields,'BK'],'The expense subtotals precede the terminal total and operation details');
 $savedOrder=['settings'=>['order'=>['B','BL','BF','BG','BJ','CP','BK','BH'],'hidden'=>['CP'],'widths'=>['BG'=>86]]];
@@ -375,12 +375,12 @@ $_GET['tripInvoiceColumns']='5';
 storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
     ['CU','CV','CW','CX','DF','DC','DD','DE','CY','CZ','DA','DB','DH','DG'],'Current tabs receive the terminal invoice margin');
 $_GET['tripView']='counterparty-settlements';
-$settlementGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$settlementColumns]);
+$settlementGrid=workspace_trip_view_layout(['slug'=>'vyvoz','columns'=>$settlementColumns],'counterparty-settlements');
 storage_check($settlementGrid['defaultHiddenColumns'],['CU','CV','CW','CX','DC','DD','DE','CY','DA'],
     'The compact settlement layout keeps additional invoice and calculation fields available');
-$settlementDefaults=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>[
+$settlementDefaults=workspace_trip_view_layout(['slug'=>'vyvoz','columns'=>[
     ...array_map(static fn(string $letter): array=>['letter'=>$letter],['A','B','E','F','H','I','X','Y','Z','BL']),...$settlementColumns,
-]]);
+]],'counterparty-settlements');
 storage_check(array_values(array_diff(array_column($settlementDefaults['columns'],'letter'),$settlementDefaults['defaultHiddenColumns'])),
     ['B','E','F','H','I','X','Y','Z','DF','CZ','DB','DH','DG'],'Default order matches the settlement view with terminal margin between totals and reconciliation');
 $savedBaseline=['columnOrderVersion'=>1,'settings'=>['hidden'=>['BL','A'],'widths'=>['B'=>190]]];
