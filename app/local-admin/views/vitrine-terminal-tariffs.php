@@ -56,4 +56,9 @@ $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
 if (isset($tariffExcelUrl)) require __DIR__.'/vitrine-directory-import.php';
 $showDraftRows=false;
 require __DIR__.'/vitrine-terminal-tariff-matrix.php';
+if ($tariffs['canEditDiscount']) {
+    $discountEditor=['catalogId'=>(int)$catalogGrid['id'],'today'=>workspace_terminal_tariff_today(),
+        'directory'=>false,'options'=>[]];
+    require __DIR__.'/vitrine-terminal-discount-dialog.php';
+}
 ?>

@@ -94,7 +94,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     $marginRules=$kind==='margin-rules' ? workspace_margin_rule_profiles($id) : [];
     $dropoffProfiles=$kind==='dropoff-points' ? workspace_dropoff_profiles($id) : [];
     $containerRules=$kind==='container-types' ? workspace_container_type_rules($id) : [];
-    if ($kind==='terminals-main' && ($_GET['tariffs']??null)!=='1') {
+    if ($kind==='terminals-main' && ($_GET['tariffs']??null)!=='1' && ($_GET['discounts']??null)!=='1') {
         require_once __DIR__.'/WorkspaceTerminalTariffs.php';
         $terminalPrices=workspace_terminal_tariff_directory_dates($id);
     }

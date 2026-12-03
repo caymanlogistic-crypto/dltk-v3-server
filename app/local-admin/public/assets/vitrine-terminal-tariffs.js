@@ -50,13 +50,13 @@
   search.addEventListener('compositionstart',() => clearTimeout(timer));
   search.addEventListener('compositionend',schedule);
   const importDialog = document.querySelector('[data-directory-import-dialog]');
-  const discountForm = document.querySelector('[data-tariff-discount-editor]');
+  const discountDialog = document.querySelector('[data-tariff-discount-dialog]');
   let refreshAfterImport = false;
   window.WorkspaceLive?.subscribe(({event,data}) => {
     if (event!=='terminal-tariffs.changed' || String(data.catalogId)!==form.elements.id.value
         || (form.dataset.terminal && !data.terminals.some(terminal => String(terminal) === form.dataset.terminal))) return;
     if (importDialog?.open) refreshAfterImport = true;
-    else if (!discountForm || discountForm.closest('tr').hidden) location.reload();
+    else if (!discountDialog?.open) location.reload();
   });
   importDialog?.addEventListener('close', () => { if (refreshAfterImport) location.reload(); });
   async function download(event) {
@@ -74,122 +74,6 @@
 
   const table = document.querySelector('.vitrine-tariff-matrix');
   if (!table) return;
-  if (discountForm) connectDiscountEditor(discountForm);
-
-  function connectDiscountEditor(editor) {
-    const row = editor.closest('tr');
-    const percent = editor.elements.discount;
-    const effectiveFrom = editor.elements.effectiveFrom;
-    const total = editor.querySelector('output');
-    const save = editor.querySelector('button[type="submit"]');
-    const cancel = editor.querySelector('[data-discount-cancel]');
-    const number = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
-    const csrf = document.querySelector('meta[name="csrf-token"]').content;
-    const focusStorageKey = 'vitrine-tariff-discount-focus';
-    let active = null;
-    let busy = false;
-    window.VitrineCompactInput.documentDate.bind(effectiveFrom);
-    const calendar = window.VitrineCalendar.attach(editor,effectiveFrom,{kind:'date',fullYear:true,required:true});
-    try {
-      const lastCell = sessionStorage.getItem(focusStorageKey);
-      sessionStorage.removeItem(focusStorageKey);
-      if (lastCell) [...table.querySelectorAll('[data-tariff-discount-cell]')]
-        .find(cell => cell.dataset.tariffDiscountCell===lastCell)?.focus();
-    } catch {}
-
-    function discountValue() {
-      const input = percent.value.trim();
-      if (input==='') return 0;
-      if (!/^\d{1,3}(?:[.,]\d{1,2})?$/.test(input)) return NaN;
-      return Math.round(Number(input.replace(',','.'))*100);
-    }
-
-    function updateTotal() {
-      const discount = discountValue();
-      const cents = Math.round(Number(active.dataset.base)*100);
-      const payment = Math.floor((cents*(10000-discount)+5000)/10000)/100;
-      total.textContent = discount<=10000 ? 'К оплате '+number.format(payment)+' ₽' : '';
-    }
-
-    function close(refocus=true) {
-      calendar.close();
-      row.hidden = true;
-      active?.setAttribute('aria-expanded','false');
-      if (refocus) active?.focus();
-      active = null;
-    }
-
-    table.addEventListener('click',event => {
-      const button = event.target.closest('[data-tariff-discount-cell]');
-      if (!button || busy) return;
-      if (active===button) { close(); return; }
-      if (active) close(false);
-      active = button;
-      button.closest('tr').after(row);
-      row.hidden = false;
-      button.setAttribute('aria-expanded','true');
-      percent.value = button.dataset.discount ? number.format(Number(button.dataset.discount)/100) : '';
-      effectiveFrom.value = editor.dataset.today;
-      percent.removeAttribute('aria-invalid');
-      effectiveFrom.removeAttribute('aria-invalid');
-      updateTotal();
-      percent.focus();
-      percent.select();
-    });
-
-    percent.addEventListener('input',() => {
-      percent.removeAttribute('aria-invalid');
-      updateTotal();
-    });
-    effectiveFrom.addEventListener('input',() => effectiveFrom.removeAttribute('aria-invalid'));
-    cancel.addEventListener('click',() => close());
-    editor.addEventListener('keydown',event => {
-      if (event.key!=='Escape' || event.defaultPrevented || busy) return;
-      event.preventDefault();
-      close();
-    });
-
-    function warn(field,message) {
-      field.setAttribute('aria-invalid','true');
-      field.focus();
-      window.PlanexNotifications.show({tone:'danger',message});
-    }
-
-    editor.addEventListener('submit',async event => {
-      event.preventDefault();
-      if (!active || busy) return;
-      if (!(discountValue()<=10000)) {
-        warn(percent,'Укажите скидку от 0 до 100% с точностью до двух знаков.');
-        return;
-      }
-      const date = calendar.value();
-      if (!date) {
-        warn(effectiveFrom,'Введите действительную дату начала действия.');
-        return;
-      }
-      const cell = active.dataset.tariffDiscountCell;
-      busy = true;
-      [percent,effectiveFrom,save,cancel,calendar.toggle].forEach(control => { control.disabled = true; });
-      try {
-        const response = await fetch(editor.dataset.endpoint,{method:'POST',
-          headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-          body:JSON.stringify({catalogId:form.elements.id.value,terminal:form.dataset.terminal,
-            cell,date,viewDate:form.elements.tariffDate.value,discount:percent.value.trim()})});
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error?.message);
-        const page = new URL(location.href);
-        page.searchParams.set('tariffDate',result.date);
-        try { sessionStorage.setItem(focusStorageKey,cell); } catch {}
-        location.replace(page);
-      } catch (error) {
-        window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось сохранить скидку.'});
-      } finally {
-        busy = false;
-        [percent,effectiveFrom,save,cancel,calendar.toggle].forEach(control => { control.disabled = false; });
-        percent.focus();
-      }
-    });
-  }
 
   const defaultRateWidth = Number(table.dataset.tariffDefaultWidth);
   const preferences = JSON.parse(document.getElementById('workspace-preferences').content);

@@ -87,7 +87,10 @@ $printedSection=null;
               <?php if ($editable): ?>
               <button type="button" class="tariff-discount-cell" data-tariff-discount-cell="<?= $escape($cell['key']) ?>"
                       data-base="<?= $escape($base) ?>" data-discount="<?= $discount??'' ?>"
-                      aria-controls="tariff-discount-editor" aria-expanded="false"
+                      data-discount-edit="<?= $escape(wjson(['value'=>$cell['key'],'base'=>$base,'discount'=>$discount,
+                          'terminal'=>$terminalId,'terminalLabel'=>$terminal['name'],'service'=>$row['service'],
+                          'size'=>$size,'mode'=>$mode,'viewDate'=>$tariffs['date']])) ?>"
+                      aria-haspopup="dialog" aria-controls="tariff-discount-editor"
                       aria-label="<?= $escape($row['service'].' · '.$mode.' · '.$size.'ф · Скидка') ?>">
               <?php endif; ?>
               <span<?= $discount===null ? '' : ' class="tariff-discount-payment"' ?>><?= $escape(workspace_terminal_tariff_amount($payment)) ?></span>
@@ -101,29 +104,6 @@ $printedSection=null;
             <?php endforeach; ?>
           </tr>
           <?php endforeach; ?>
-          <?php if ($tariffs['canEditDiscount']): ?>
-          <tr id="tariff-discount-editor" hidden>
-            <td colspan="<?= 2+array_sum(array_column($terminals,'columnCount')) ?>">
-              <form class="tariff-discount-editor" data-tariff-discount-editor
-                    data-endpoint="<?= $escape($viewUrl('/api/vitrine/terminal-tariff-discount')) ?>"
-                    data-today="<?= $escape((new DateTimeImmutable(workspace_terminal_tariff_today()))->format('d.m.Y')) ?>">
-                <div class="vitrine-editor-field-group">
-                  <label class="field-label" for="terminal-handling-discount">Скидка, %</label>
-                  <input class="field-input" type="text" name="discount" id="terminal-handling-discount"
-                         inputmode="decimal" maxlength="6" placeholder="По прайсу" autocomplete="off">
-                </div>
-                <div class="vitrine-editor-field-group">
-                  <label class="field-label" for="terminal-handling-discount-date">Действует с</label>
-                  <input class="field-input" type="text" name="effectiveFrom" id="terminal-handling-discount-date"
-                         inputmode="numeric" required>
-                </div>
-                <output class="tariff-discount-total" aria-live="polite"></output>
-                <button class="btn btn-primary" type="submit">Сохранить</button>
-                <button class="btn btn-secondary" type="button" data-discount-cancel>Отмена</button>
-              </form>
-            </td>
-          </tr>
-          <?php endif; ?>
         </tbody>
       </table>
       <?php endif; ?>

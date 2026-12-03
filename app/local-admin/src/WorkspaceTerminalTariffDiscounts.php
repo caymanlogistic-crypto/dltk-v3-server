@@ -39,6 +39,73 @@ function workspace_terminal_tariff_discount_cell(array $row,int $terminal,string
     return compact('key','discount');
 }
 
+function workspace_terminal_tariff_discount_rates(array $item): array {
+    $rates=[];
+    foreach ($item['rows']??[] as $row) {
+        foreach (TERMINAL_TARIFF_SIZES as $size) {
+            $key=workspace_terminal_tariff_discount_key($row,$row['mode'],$size);
+            if ($key===null) continue;
+            $mode=$row['mode'];
+            if ($mode==='Общий' && preg_match('/в режиме (ГТД|ВТТ)/iu',$row['service'],$matches)) $mode=mb_strtoupper($matches[1]);
+            $service=match (true) {
+                mb_stripos($row['service'],'повагон')!==false=>'Повагонная отправка',
+                mb_stripos($row['service'],'контейнерного поезда')!==false=>'Контейнерный поезд',
+                default=>$row['service'],
+            };
+            $rates[$key]=['value'=>$key,'service'=>$service,'size'=>$size,'mode'=>$mode,
+                'base'=>$row['rates'][$size]];
+        }
+    }
+    return $rates;
+}
+
+function workspace_terminal_tariff_discount_directory(int $catalogId): array {
+    workspace_require('catalog',(string)$catalogId,'view');
+    $canEdit=workspace_can('catalog',(string)$catalogId,'edit');
+    $today=workspace_terminal_tariff_today();
+    $source=workspace_terminal_tariff_source($catalogId);
+    $catalog=$source['catalog'];
+    $data=workspace_terminal_tariff_data($catalogId,$today,null,$source);
+    $options=[];
+    foreach ($catalog['options'] as $terminal=>$label) {
+        $rates=workspace_terminal_tariff_discount_rates($data['terminals'][$terminal]??[]);
+        if ($rates) $options[$terminal]=['label'=>$label,'rates'=>array_values($rates)];
+    }
+
+    $rows=$historical=[];
+    $records=workspace_terminal_tariff_meta('terminal_tariff_discounts_'.$catalogId.'_');
+    foreach ($records as $record) {
+        $terminal=(int)$record['terminalId'];
+        $label=$catalog['labels'][$terminal]??null;
+        if ($label===null) continue;
+        $current=workspace_terminal_tariff_discount_rates($data['terminals'][$terminal]??[]);
+        foreach ($record['cells'] as $key=>$versions) {
+            krsort($versions,SORT_STRING);
+            foreach ($versions as $date=>$discount) {
+                if ($discount!==null) {
+                    $viewDate=$today;
+                    $rate=$current[$key]??null;
+                    if ($rate===null) {
+                        $viewDate=$date;
+                        $earlier=$historical[$date]??=workspace_terminal_tariff_data($catalogId,$date,null,$source)['terminals'];
+                        $rate=workspace_terminal_tariff_discount_rates($earlier[$terminal]??[])[$key]??null;
+                    }
+                    $description=$rate??$record['rates'][$key]??[];
+                    $rows[]=['terminal'=>$terminal,'label'=>$label,'date'=>$date,'discount'=>$discount,
+                        'service'=>$description['service']??'Терминальная обработка',
+                        'size'=>$description['size']??null,'mode'=>$description['mode']??null,
+                        'edit'=>$canEdit && isset($catalog['options'][$terminal]) && $rate!==null
+                            ? $rate+['terminal'=>$terminal,'terminalLabel'=>$label,'date'=>$date,
+                                'viewDate'=>$viewDate,'discount'=>$discount] : null];
+                }
+                if ($date<=$today) break;
+            }
+        }
+    }
+    usort($rows,static fn(array $a,array $b): int=>strnatcasecmp($a['label'],$b['label']) ?: ($b['date']<=>$a['date']));
+    return compact('catalogId','today','canEdit','options','rows');
+}
+
 function workspace_terminal_tariff_discount_preview(array $plan,array $history,string $date,array $labels): array {
     $preview=[];
     foreach (array_intersect_key($plan,$history) as $terminal=>$item) {
@@ -83,20 +150,11 @@ function workspace_terminal_tariff_discount_endpoint(): never {
         throw new ApiError('invalid_service','Выберите ставку терминальной обработки.');
     }
     $data=workspace_terminal_tariff_data($catalogId,$viewDate);
-    $service=null;
-    if (isset($data['catalog']['options'][$terminal])) {
-        foreach ($data['terminals'][$terminal]['rows']??[] as $row) {
-            foreach (TERMINAL_TARIFF_SIZES as $size) {
-                if (workspace_terminal_tariff_discount_key($row,$row['mode'],$size)===$cellKey) {
-                    $service=$row['service'].' · '.$size.'ф · '.$row['mode'];
-                    break 2;
-                }
-            }
-        }
-    }
-    if ($service===null) throw new ApiError('invalid_service','Выберите ставку терминальной обработки.');
+    $rate=isset($data['catalog']['options'][$terminal])
+        ? (workspace_terminal_tariff_discount_rates($data['terminals'][$terminal]??[])[$cellKey]??null) : null;
+    if ($rate===null) throw new ApiError('invalid_service','Выберите ставку терминальной обработки.');
 
-    workspace_transaction(static function() use ($catalogId,$terminal,$cellKey,$date,$discount,$service): void {
+    workspace_transaction(static function() use ($catalogId,$terminal,$cellKey,$date,$discount,$rate): void {
         $key='terminal_tariff_discounts_'.$catalogId.'_'.$terminal;
         wquery('SELECT id FROM catalogs WHERE id=? FOR UPDATE',[$catalogId]);
         $saved=workspace_client_catalog_metadata($key);
@@ -105,10 +163,12 @@ function workspace_terminal_tariff_discount_endpoint(): never {
         if ($previous===$discount) return;
         $saved['terminalId']=$terminal;
         $saved['cells'][$cellKey][$date]=$discount;
+        $saved['rates'][$cellKey]=array_intersect_key($rate,array_flip(['service','size','mode']));
         wquery('INSERT INTO workspace_meta VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',[$key,wjson($saved)]);
         workspace_audit(['category'=>'management','label'=>'Скидка на терминальную обработку',
             'before'=>['discount'=>$previous===null ? null : $previous/100],
-            'after'=>['terminalId'=>$terminal,'service'=>$service,'from'=>$date,'discount'=>$discount===null ? null : $discount/100]]);
+            'after'=>['terminalId'=>$terminal,'service'=>$rate['service'].' · '.$rate['size'].'ф · '.$rate['mode'],
+                'from'=>$date,'discount'=>$discount===null ? null : $discount/100]]);
         workspace_event('terminal-tariffs.changed',['catalogId'=>$catalogId,'terminals'=>[$terminal],'from'=>$date]);
     });
     json_response(['date'=>$date]);

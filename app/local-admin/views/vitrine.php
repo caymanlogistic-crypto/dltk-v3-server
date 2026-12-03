@@ -6,6 +6,7 @@ $directory = $directory ?? null;
 $clientCatalog = $directory === 'clients';
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
+$terminalDiscountDirectory = $data['terminalDiscountDirectory'] ?? null;
 $canManageDirectory = $catalogGrid['canEdit'] ?? false;
 $canReorderCatalogRows = ($catalogGrid['canReorder'] ?? $canManageDirectory)
     && !in_array($_GET['archive']??null,['1','all'],true);
@@ -137,7 +138,7 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
   <meta name="workspace-date-restrictions" content="<?= WORKSPACE_ENFORCE_DATE_RESTRICTIONS ? 'on' : 'off' ?>">
   <title><?= $escape($currentTable['title']) ?> — ЛК ДЛТК</title>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=column-filter-strip'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=tariff-discount-dialog'),ENT_QUOTES,'UTF-8') ?>">
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
   <?php endif; ?>
@@ -192,7 +193,10 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=avtovyvoz-toolbar')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=handling-discounts')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=discount-dialog')) ?>"></script>
+  <?php endif; ?>
+  <?php if (($terminalTariffs['canEditDiscount']??false) || ($terminalDiscountDirectory['canEdit']??false)): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters')) ?>"></script>
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
@@ -280,11 +284,12 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
           <a class="nav-sub-item<?= $managerCurrent ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$managerCatalog)) ?>"<?= $managerCurrent ? ' aria-current="page"' : '' ?>>Сотрудники</a>
           <?php endif; ?>
           <?php foreach ($boundCatalogMenu as $item):
-            $current=$currentCatalogId===(int)$item['id'] && $terminalTariffs===null;
+            $current=$currentCatalogId===(int)$item['id'] && $terminalTariffs===null && $terminalDiscountDirectory===null;
           ?>
           <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'])) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
           <?php if (($item['kind']??'')==='terminals-main'): ?>
           <a class="nav-sub-item<?= $terminalTariffs!==null ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'].'&tariffs=1')) ?>"<?= $terminalTariffs!==null ? ' aria-current="page"' : '' ?>>Тарифы терминалов</a>
+          <a class="nav-sub-item<?= $terminalDiscountDirectory!==null ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'].'&discounts=1')) ?>"<?= $terminalDiscountDirectory!==null ? ' aria-current="page"' : '' ?>>Скидки терминалов</a>
           <?php endif; ?>
           <?php endforeach; ?>
         </div>
@@ -323,7 +328,9 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
     <?php if (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
     <?php else: ?>
-    <?php if ($terminalTariffs !== null): ?>
+    <?php if ($terminalDiscountDirectory !== null): ?>
+      <?php require __DIR__.'/vitrine-terminal-discount-directory.php'; ?>
+    <?php elseif ($terminalTariffs !== null): ?>
       <?php require __DIR__.'/vitrine-terminal-tariffs.php'; ?>
     <?php else: ?>
     <?php if ($directory): ?>
