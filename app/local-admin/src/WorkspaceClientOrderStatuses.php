@@ -190,6 +190,7 @@ function workspace_assert_unique_order_status(array $statuses,string $label,?str
 function workspace_write_order_statuses(array $statuses,string $directory = 'client-order-statuses'): void {
     wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
         [str_replace('-','_',$directory),wjson($statuses)]);
+    workspace_event('directory.changed',['key'=>$directory]);
 }
 
 function workspace_client_order_status_grid_endpoint(bool $pasteCheck = false,string $directory = 'client-order-statuses'): never {

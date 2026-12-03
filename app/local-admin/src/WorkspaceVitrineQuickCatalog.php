@@ -112,6 +112,7 @@ function vitrine_quick_catalog_reorder(): never {
                 workspace_audit(['label'=>'Порядок строк справочника','before'=>$previousPosition,
                     'after'=>$position+1,'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
             }
+            workspace_event('directory.changed',['key'=>$orderKey]);
         }
         workspace_commit();
     } catch (Throwable $error) {
