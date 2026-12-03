@@ -126,7 +126,7 @@ if ($tripViewFragment) ob_start();
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
-  <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>">
+  <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>" data-session="<?= workspace_activity_session_key() ?>">
   <meta name="vitrine-navigation-account" content="<?= (int)$currentUser['id'] ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>"<?= $isAvtovyvoz && !$rowArchive && empty($error) ? ' data-initialize-trip' : '' ?>>
   <?php if ($isAvtovyvoz): ?>
   <meta id="workspace-view-session" content="<?= hash('sha256','vitrine-view:'.csrf_token()) ?>">
@@ -175,7 +175,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script defer blocking="render" data-vitrine-gate-script src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=document-ready-frame')) ?>"></script>
   <template id="vitrine-startup-scripts">
-  <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=minute-queue')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2&view-mount=1')) ?>"></script>

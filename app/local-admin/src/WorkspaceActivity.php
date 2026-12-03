@@ -20,6 +20,10 @@ function workspace_activity_moscow(): DateTimeZone {
     return new DateTimeZone('Europe/Moscow');
 }
 
+function workspace_activity_session_key(): string {
+    return hash('sha256','workspace-activity:'.csrf_token());
+}
+
 // Collect the result of an existing audited write and commit the aggregate with it.
 final class WorkspaceActivityOperation {
     public static ?self $current = null;

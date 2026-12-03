@@ -2,7 +2,8 @@
   'use strict';
 
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
-  const serverClock = Number(document.querySelector('meta[name="workspace-activity-clock"]')?.content);
+  const clockMeta = document.querySelector('meta[name="workspace-activity-clock"]');
+  const serverClock = Number(clockMeta?.content);
   if (!csrf || !serverClock) return;
 
   const base = document.querySelector('meta[name="app-base-path"]')?.content || '';
@@ -11,8 +12,38 @@
   const clock = () => Date.now() + clockOffset;
   const interval = 60000;
   const pending = new Map();
+  const storageKey = window.top === window ? 'dltk-workspace-activity:' + base : null;
+  const sessionKey = clockMeta.dataset.session;
   let readingUntil = 0, activeUntil = 0, sampleTimer = 0, sendTimer = 0;
-  let openedTable = null, lastPointer = null, inFlight = false, stopped = false;
+  let openedTable = null, lastPointer = null, inFlight = false, stopped = false, lastTransfer = 0;
+
+  function restorePending() {
+    if (!storageKey) return;
+    try {
+      const state = JSON.parse(sessionStorage.getItem(storageKey));
+      if (state?.session !== sessionKey) {
+        sessionStorage.removeItem(storageKey);
+        return;
+      }
+      if (Number.isFinite(state.lastTransfer)) lastTransfer = Math.max(lastTransfer,state.lastTransfer);
+      for (const [minute, reading, active] of state.minutes.slice(-6)) {
+        const row = pending.get(minute) || {reading: 0n,active: 0n};
+        row.reading |= BigInt('0x'+reading);
+        row.active |= BigInt('0x'+active);
+        pending.set(minute,row);
+      }
+    } catch { /* Activity can still be counted in this document. */ }
+  }
+
+  function savePending() {
+    if (!storageKey) return;
+    try {
+      sessionStorage.setItem(storageKey,JSON.stringify({
+        session:sessionKey,lastTransfer,
+        minutes:[...pending].slice(-6).map(([minute,{reading,active}])=>[minute,reading.toString(16),active.toString(16)]),
+      }));
+    } catch { /* Private browsing can disable session storage. */ }
+  }
 
   function hasFocus() {
     return !stopped && document.visibilityState === 'visible' && document.hasFocus()
@@ -22,7 +53,9 @@
   function visibleTable() {
     if (document.querySelector('dialog[open]')) return null;
     const table = document.querySelector('.vitrine-table, .vitrine-tariff-matrix');
-    return table?.getClientRects().length ? table : null;
+    if (!table) return null;
+    const visible = table.checkVisibility?.({visibilityProperty:true}) ?? Boolean(table.getClientRects().length);
+    return visible ? table : null;
   }
 
   function mark(now, active) {
@@ -33,7 +66,7 @@
     if (active) row.active |= mask;
     else row.reading |= mask;
     pending.set(minute, row);
-    if (!sendTimer && !inFlight) sendTimer = window.setTimeout(flush, interval);
+    scheduleFlush(interval);
   }
 
   function sample() {
@@ -95,20 +128,31 @@
       const reading = row.reading & allowed & ~active;
       if (reading || active) minutes.push({minute, reading, active});
     }
-    return minutes;
+    return minutes.sort((a,b)=>a.minute-b.minute);
+  }
+
+  function scheduleFlush(delay) {
+    if (!sendTimer && !inFlight && !stopped && pending.size) {
+      sendTimer = window.setTimeout(flush,Math.max(delay,lastTransfer+interval-clock()));
+    }
   }
 
   function flush() {
     window.clearTimeout(sendTimer);
     sendTimer = 0;
-    if (inFlight && !stopped) return;
+    if (inFlight) return;
+    if (clock() < lastTransfer+interval) {
+      scheduleFlush(10);
+      return;
+    }
     const batch = packet();
     if (!batch.length) {
-      if (pending.size && !stopped) sendTimer = window.setTimeout(flush, interval);
+      scheduleFlush(interval);
       return;
     }
 
     inFlight = true;
+    lastTransfer = clock();
     fetch(base + '/api/workspace/activity-sample', {
       method: 'POST', credentials: 'same-origin', keepalive: true,
       headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
@@ -132,7 +176,7 @@
       // The endpoint merges repeated batches, so a failed delivery can be retried.
     }).finally(() => {
       inFlight = false;
-      if (pending.size && !stopped && !sendTimer) sendTimer = window.setTimeout(flush, interval);
+      scheduleFlush(10);
     });
   }
 
@@ -146,10 +190,13 @@
     stopped = true;
     pause();
     flush();
+    savePending();
   });
   window.addEventListener('pageshow', event => {
     if (!event.persisted) return;
     stopped = false;
+    restorePending();
+    scheduleFlush(10);
     resume();
   });
   document.addEventListener('visibilitychange', () => {
@@ -158,6 +205,8 @@
   });
 
   const workspace = document.querySelector('[data-vitrine-tab-workspace]');
+  restorePending();
+  scheduleFlush(10);
   if (workspace?.hidden) {
     const observer = new MutationObserver(() => {
       if (workspace.hidden) return;

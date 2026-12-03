@@ -74,10 +74,24 @@
    const toolbar=el('div','ws-toolbar');
    const period=select('Период',[{value:'day',label:'День'},{value:'week',label:'Неделя'}],
      params.get('period')==='week' ? 'week' : 'day');
-   const date=input('Дата, МСК','date',params.get('date')||'');
+   const dateField=el('div','ws-field');
+   const date=el('button','btn','Выбрать дату');
+   date.type='button';
+   date.setAttribute('aria-haspopup','dialog');
+   date.setAttribute('aria-expanded','false');
+   dateField.append(el('span','','Дата, МСК'),date);
    const holder=el('div');
-   let generation=0;
-   toolbar.append(period.wrap,date.wrap);
+   let generation=0,selected=params.get('date')||'';
+   const calendar={
+     label:'Дата отчёта, МСК',min:'2000-01-01',max:window.VitrineCalendar.todayKey(),
+     value:()=>selected,
+     onSelect(value) {
+       selected=value;
+       load().catch(error);
+     },
+   };
+   window.VitrineCalendar.attachTrigger(date,calendar);
+   toolbar.append(period.wrap,dateField);
    root.replaceChildren(toolbar,holder);
    function localDate(value) {
      return new Date(value+'T00:00:00Z').toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
@@ -85,11 +99,13 @@
    async function load() {
      const request=++generation;
      const query=new URLSearchParams({period:period.field.value});
-     if (date.field.value) query.set('date',date.field.value);
+     if (selected) query.set('date',selected);
      const report=await api('employee-activity?'+query);
      if (request!==generation) return;
-     date.field.max=report.today;
-     date.field.value=report.date;
+     calendar.max=report.today;
+     selected=report.date;
+     date.textContent=localDate(selected);
+     date.setAttribute('aria-label','Дата, МСК · '+date.textContent);
      const dates=report.from===report.to ? localDate(report.from) : localDate(report.from)+' – '+localDate(report.to);
      holder.replaceChildren(el('h2','',dates));
      if (!report.hasCoverage) {
@@ -106,7 +122,6 @@
          activityDuration(employee.readingSeconds),activityDuration(employee.activeSeconds),activityOperationButton(employee)])));
    }
    period.wrap.addEventListener('change',()=>load().catch(error));
-   date.field.addEventListener('change',()=>load().catch(error));
    await load();
  }
  async function start() {
