@@ -279,14 +279,15 @@
   }
 
   function cellText(cell) {
-    return cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value]')?.textContent ?? cell.textContent;
+    if (cell.hasAttribute('data-no-copy')) return '';
+    return cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value],[data-integration-public-value]')?.textContent ?? cell.textContent;
   }
 
   function copyData(area,mountedRows) {
     const values = mountedRows.map(row=>area.columns.map(column=>{
       const cell=row.querySelector('td[data-column="'+column+'"]');
       const value=cellText(cell);
-      const ref=Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
+      const ref=!cell.hasAttribute('data-no-copy') && Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
         baseHash:cell.dataset.base,value} : null;
       return {value,source:ref};
     }));
@@ -372,9 +373,12 @@
   async function copySelection(cell,event,wholeRows) {
     const area=wholeRows || selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : addresses(cell);
     if (!area.rowKeys.length) return;
+    event?.preventDefault();
+    const protectedColumns=new Set(Array.from(table.querySelectorAll('thead th[data-no-copy]'),header=>header.dataset.column));
+    area.columns=area.columns.filter(column=>!protectedColumns.has(column));
+    if (!area.columns.length) return;
     const selection=range;
     const mountedRows=rows.cachedRangeRows(area.rowKeys);
-    event?.preventDefault();
     if (mountedRows.every(Boolean)) {
       const data=copyData(area,mountedRows);
       if (event) {

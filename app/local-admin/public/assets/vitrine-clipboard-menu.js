@@ -75,7 +75,7 @@
   function actionsFor(target) {
     const isField = target.matches(textField);
     const isSelect = target.matches('select');
-    const copy = !(isField && target.type==='password');
+    const copy = !target.closest('[data-no-copy]') && !(isField && target.type==='password');
     const edit = !target.matches(':disabled') && (isSelect || (isField &&
       (!target.readOnly || window.VitrineSelect?.canPasteOption(target))));
     const cell = target.matches(gridCell) && !target.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]') &&

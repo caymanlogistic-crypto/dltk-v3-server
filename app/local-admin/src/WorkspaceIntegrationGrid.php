@@ -1,0 +1,57 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/Integrations.php';
+
+const WORKSPACE_INTEGRATION_ROWS=[
+    1=>['provider'=>'telegram','title'=>'Telegram','fields'=>['B'=>['token','Токен бота']]],
+    2=>['provider'=>'dadata','title'=>'DaData','fields'=>['B'=>['apiKey','API-ключ'],'C'=>['secretKey','Секрет для стандартизации']]],
+    3=>['provider'=>'mail','title'=>'Системная почта','fields'=>['B'=>['login','Логин'],'C'=>['password','Пароль']]],
+];
+
+function workspace_integration_require(): void {
+    if (!integrations_superadmin()) throw new ApiError('forbidden','Для этого действия нет доступа.',403);
+}
+
+function workspace_integration_grid_model(): array {
+    workspace_integration_require();
+    return [
+        'id'=>0, 'directoryKey'=>'integrations', 'slug'=>'catalog-integrations', 'title'=>'Интеграции',
+        'personalLayoutForAdmin'=>true,
+        'columns'=>[
+            ['letter'=>'A','label'=>'Интеграция'],
+            ['letter'=>'B','label'=>'Токен / API-ключ / Логин','export'=>false,'filter'=>false,'copy'=>false],
+            ['letter'=>'C','label'=>'Секрет / Пароль','export'=>false,'filter'=>false,'copy'=>false],
+            ['letter'=>'D','label'=>'Результат проверки'],
+            ['letter'=>'E','label'=>'Подключение','export'=>false,'filter'=>false,'copy'=>false],
+            ['letter'=>'F','label'=>'Изменения','export'=>false,'filter'=>false,'copy'=>false],
+        ],
+    ];
+}
+
+function workspace_integration_grid_data(?array $requestedRows, bool $complete, bool $ignoreToolbar): array {
+    $model=workspace_integration_grid_model();
+    $states=integrations_read();
+    $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
+    $moscow=new DateTimeZone('Europe/Moscow');
+    $rowIds=$rows=[];
+    foreach (WORKSPACE_INTEGRATION_ROWS as $id=>$rowType) {
+        $state=integrations_status($rowType['provider'],$states[$rowType['provider']]);
+        $check=$state['lastCheck'];
+        $description=$check ? $check['message'].' '
+            .(new DateTimeImmutable($check['checkedAt']))->setTimezone($moscow)->format('d.m.Y H:i').' МСК'
+            : 'Проверка ещё не проводилась.';
+        $values=['A'=>$rowType['title'],'D'=>$description];
+        if ($search!=='' && mb_stripos(implode(' ',$values),$search)===false) continue;
+        $rowIds[]=$id;
+        if (!$complete && $requestedRows!==null && !in_array($id,$requestedRows,true)) continue;
+        $rows[]=[
+            'rowIndex'=>$id, 'rowLabel'=>count($rowIds), 'values'=>$values, 'rowActions'=>true,
+            'integration'=>$rowType+$state,
+        ];
+    }
+    return [
+        'table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>[],
+        'catalogGrid'=>['archive'=>false,'canEdit'=>false,'search'=>$search],
+    ];
+}

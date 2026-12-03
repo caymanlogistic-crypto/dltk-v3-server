@@ -1,7 +1,12 @@
 <?php
 declare(strict_types=1);
 ?>
-<div id="directory-row-menu" class="ctx-menu vitrine-directory-row-menu" data-directory-row-actions<?= $rowArchive ? ' data-archive' : '' ?> role="menu" aria-label="Действия со строкой" hidden>
+<div id="directory-row-menu" class="ctx-menu vitrine-directory-row-menu" data-directory-row-actions<?= $rowArchive ? ' data-archive' : '' ?> role="menu" aria-label="Действия со строкой" tabindex="-1" hidden>
+  <?php if ($isIntegrationDirectory): ?>
+  <button class="ctx-item" type="button" role="menuitem" data-directory-command="configure">Настроить</button>
+  <button class="ctx-item" type="button" role="menuitem" data-directory-command="check">Проверить</button>
+  <button class="ctx-item" type="button" role="menuitem" data-directory-command="toggle">Изменить подключение</button>
+  <?php endif; ?>
   <?php if ($rowRelatedLabel): ?>
   <a class="ctx-item" role="menuitem" data-directory-related hidden><?= $escape($rowRelatedLabel) ?></a>
   <?php endif; ?>
