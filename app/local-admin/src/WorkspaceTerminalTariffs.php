@@ -48,6 +48,12 @@ function workspace_terminal_tariff_today(): string {
     return (new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
 }
 
+function workspace_terminal_tariff_directory_query(int $catalogId): array {
+    $query=['catalog'=>'entries','id'=>$catalogId];
+    if (($_GET['quickCatalog']??null)==='E') $query+=['table'=>'vyvoz','quickCatalog'=>'E'];
+    return $query;
+}
+
 function workspace_terminal_tariff_has_rates(array $terminal): bool {
     foreach ($terminal['rows']??[] as $row) {
         if (array_filter($row['rates']??[],static fn($price): bool=>$price!==null) ||

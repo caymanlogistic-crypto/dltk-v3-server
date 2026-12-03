@@ -42,11 +42,9 @@ $exportTripValues = $compactTripRows && !empty($exportTripValues);
             ?>
             <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"
                 data-kind="terminal-price-action" data-label="Тарифы" aria-readonly="true"
-                data-readonly-cell="<?= isset($row['terminalPriceLabel']) ? '' : 'Тарифы доступны из карточки терминала.' ?>"
+                data-readonly-cell=""
                 class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?> tabindex="-1">
-              <?php if (isset($row['terminalPriceLabel'])): ?>
-              <?= $escape($row['terminalPriceLabel']) ?>
-              <?php elseif (isset($row['terminalPriceAction'])): ?>
+              <?php if (isset($row['terminalPriceAction'])): ?>
               <a data-terminal-price-link href="<?= $escape(app_url_path($row['relatedUrl'])) ?>"
                 <?php if (isset($row['terminalPriceExcelUrl'])): ?>
                  data-terminal-price-open data-price-excel="<?= $escape(app_url_path($row['terminalPriceExcelUrl'])) ?>"

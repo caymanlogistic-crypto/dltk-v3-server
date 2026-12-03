@@ -9,6 +9,16 @@ function quick_tariff_check(bool $result,string $case): void {
     if (!$result) throw new RuntimeException($case);
 }
 
+$request=$_GET;
+$_GET=[];
+$directory=['catalog'=>'entries','id'=>12];
+quick_tariff_check(workspace_terminal_tariff_directory_query(12)===$directory,
+    'Standalone terminal links have the normal catalog address');
+$_GET=['quickCatalog'=>'E'];
+quick_tariff_check(workspace_terminal_tariff_directory_query(12)===$directory+['table'=>'vyvoz','quickCatalog'=>'E'],
+    'Terminal links in row chunks, tariff forms and back navigation retain the linked iframe context');
+$_GET=$request;
+
 $date='2026-12-01';
 $service='Крановые операции на терминале';
 $unit='₽';
