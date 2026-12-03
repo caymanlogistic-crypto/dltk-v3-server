@@ -896,15 +896,23 @@
     row.dataset.rowToken=patch.rowToken;
     if (patch.rowVersion) row.dataset.rowTokenVersion=patch.rowVersion;
   }
+  function updateSettlementAmount(element,value) {
+    if (!element.hasAttribute('data-settlement-amount')) return;
+    const amount=String(value??'').trim();
+    const negative=/^-(?:[0-9]{1,12}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,3})(?:[.,][0-9]{1,2})?$/.test(amount)
+      && /[1-9]/.test(amount);
+    element.toggleAttribute('data-settlement-negative',negative);
+  }
   function patchInvoiceResults(patches=[]) {
     for (const patch of patches) {
       const row=cache.get(Number(patch.row));
       const version=row?.dataset.rowTokenVersion ?? row?.dataset.tripRowVersion;
       if (!row || (version && patch.rowVersion<version)) continue;
       const cell=row.querySelector(`td[data-column="${patch.column}"]`);
-      const value=cell?.querySelector('[data-trip-invoice-value]') ?? cell;
+      const value=cell?.querySelector('[data-trip-invoice-value],[data-settlement-amount]') ?? cell;
       if (!value) continue;
       value.textContent=patch.value;
+      updateSettlementAmount(value,patch.value);
       if (patch.value) cell.removeAttribute('aria-label');
       else if (cell.dataset.emptyLabel) cell.setAttribute('aria-label',cell.dataset.emptyLabel);
     }
@@ -1248,12 +1256,14 @@
                 cell.dataset.revision=String(result.revision);
                 cell.classList.toggle('local-edited',result.edited);
               }
-              const output=cell.querySelector('[data-trip-services-value]')||cell;
+              const output=cell.querySelector('[data-trip-services-value],[data-settlement-amount]')||cell;
               output.textContent=result.value;
+              updateSettlementAmount(output,result.value);
               const clientTotal=cell.querySelector('[data-trip-services-client-total]');
               if (clientTotal) {
                 clientTotal.hidden=result.clientTotal==null;
                 clientTotal.textContent=clientTotal.hidden ? '' : ' / '+result.clientTotal;
+                updateSettlementAmount(clientTotal,result.clientTotal);
               }
               if (typeof result.label==='string') {
                 cell.dataset.emptyLabel=result.label;
@@ -1289,6 +1299,7 @@
     refreshAfterViewRollback,
     refreshActiveColumnFilters,
     trackRowWrite,
+    updateSettlementAmount,
     patchInvoiceResults,
     patchInvoiceComparison,
     applyRowToken,

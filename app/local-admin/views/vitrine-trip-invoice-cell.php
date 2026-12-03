@@ -1,5 +1,5 @@
 <div class="vitrine-cell-with-action vitrine-invoice-cell">
-  <span data-trip-invoice-value><?= $escape($displayValue) ?></span>
+  <span data-trip-invoice-value<?= $settlementMoney ? $settlementAmountAttributes($displayValue) : '' ?>><?= $escape($displayValue) ?></span>
   <?php if ($invoiceButton):
     $invoiceTitle=$invoiceGroup==='terminal' ? 'Счета по терминальным услугам' : 'Счета по перевозке';
     $comparison=$row['tripInvoiceComparisons'][$invoiceGroup]??workspace_trip_invoice_comparison(null,null,null,null); ?>

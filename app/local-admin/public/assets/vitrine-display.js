@@ -146,6 +146,7 @@
   const palette = catalog.palette || [];
   const base = palette.map(item => item.fill.toUpperCase());
   const red = palette.find(item=>item.name==='Красный')?.fill;
+  const green = palette.find(item=>item.name==='Зелёный')?.fill;
   const gray = palette.find(item=>item.name==='Серый')?.fill;
   const presets = [
     {id:'base',name:'Базовый',note:'Текущая мягкая палитра',colors:base},
@@ -228,7 +229,16 @@
   }
   function paintAll() {
     window.VitrineTheme.apply(state.preset);
-    if (red) table.style.setProperty('--vitrine-preset-red',color(red));
+    if (red) {
+      const fill = color(red);
+      table.style.setProperty('--vitrine-preset-red',fill);
+      table.style.setProperty('--vitrine-preset-red-ink',ink(fill));
+    }
+    if (green) {
+      const fill = color(green);
+      table.style.setProperty('--vitrine-preset-green',fill);
+      table.style.setProperty('--vitrine-preset-green-ink',ink(fill));
+    }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));

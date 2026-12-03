@@ -243,7 +243,11 @@
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
-    } else (tripValue ?? cell.querySelector('[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value]') ?? cell).textContent = displayValue;
+    } else {
+      const output=tripValue ?? cell.querySelector('[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value],[data-settlement-amount]') ?? cell;
+      output.textContent=displayValue;
+      window.VitrineRows?.updateSettlementAmount?.(output,displayValue);
+    }
     const driverCard=cell.querySelector('[data-trip-driver-button]');
     if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
     if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
@@ -268,9 +272,10 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const output=sibling.querySelector('[data-trip-services-value],[data-trip-invoice-value]')||sibling;
+      const output=sibling.querySelector('[data-trip-services-value],[data-trip-invoice-value],[data-settlement-amount]')||sibling;
       const changed=output.textContent!==value;
       output.textContent=value;
+      window.VitrineRows?.updateSettlementAmount?.(output,value);
       if (sibling.dataset.derivedSource) {
         updateDerivedLabel(sibling,value);
         if (changed) flash(sibling);
