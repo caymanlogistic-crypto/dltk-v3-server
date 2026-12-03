@@ -11,22 +11,24 @@ fitTimeColumn();
 document.fonts.ready.then(fitTimeColumn);
 window.addEventListener('vitrine-columns-updated',fitTimeColumn);
 const folders = Array.from(document.querySelectorAll('.vitrine-folder'));
-const counterparties = document.querySelector('.vitrine-folder--counterparties');
-const counterpartiesToggle = counterparties?.querySelector('summary');
-function placeCounterpartiesMenu() {
-  if (!counterparties) return;
-  const trigger = counterpartiesToggle.getBoundingClientRect();
-  counterparties.style.setProperty('--vitrine-counterparties-top',trigger.bottom + 'px');
-  counterparties.style.setProperty('--vitrine-counterparties-end',(document.documentElement.clientWidth-trigger.right) + 'px');
+function placeMenu(folder, trigger) {
+  const {bottom, right} = trigger.getBoundingClientRect();
+  folder.style.setProperty('--vitrine-menu-top', bottom + 'px');
+  folder.style.setProperty('--vitrine-menu-end', (document.documentElement.clientWidth - right) + 'px');
 }
-counterpartiesToggle?.addEventListener('click',placeCounterpartiesMenu);
-counterparties?.closest('.vitrine-topnav').addEventListener('scroll',placeCounterpartiesMenu);
-placeCounterpartiesMenu();
-folders.forEach(folder => folder.addEventListener('toggle', () => {
-  if (!folder.open) return;
-  folders.forEach(other => { if (other !== folder) other.open = false; });
-  if (folder===counterparties) placeCounterpartiesMenu();
-}));
+folders.forEach(folder => {
+  const trigger = folder.querySelector('summary');
+  trigger.addEventListener('click', () => placeMenu(folder, trigger));
+  folder.addEventListener('toggle', () => {
+    if (!folder.open) return;
+    folders.forEach(other => { if (other !== folder) other.open = false; });
+    placeMenu(folder, trigger);
+  });
+});
+document.querySelector('.vitrine-topnav')?.addEventListener('scroll', () => {
+  const openFolder = folders.find(folder => folder.open);
+  if (openFolder) placeMenu(openFolder, openFolder.querySelector('summary'));
+});
 document.addEventListener('click', event => {
   folders.forEach(folder => { if (folder.open && !folder.contains(event.target)) folder.open = false; });
 });
@@ -34,7 +36,4 @@ document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   folders.forEach(folder => { if (folder.open) { folder.open = false; folder.querySelector('summary').focus(); } });
 });
-window.addEventListener('resize', () => {
-  folders.forEach(folder => { folder.open = false; });
-  placeCounterpartiesMenu();
-});
+window.addEventListener('resize', () => folders.forEach(folder => { folder.open = false; }));

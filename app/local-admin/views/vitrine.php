@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-points-and-counterparties'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=topbar-and-compact-unload'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -49,7 +49,7 @@ $catalogFolders = [
         'fleet-vehicles' => null,
         'edo-counterparties' => null,
     ],
-    'Технические справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
+    'Тех. справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
 ];
 $boundCatalogMenu = $documentColorMenu = [];
 $isGroupedCatalog = $clientCatalog;
@@ -194,7 +194,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=terminal-quick-scope&view-mount=1&invoice-actual-margins=1&settlement-margin=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1')) ?>"></script>
-  <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=counterparties-menu'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-menu'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js?view-mount=1')) ?>"></script>
@@ -214,7 +214,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1&delivered-trip-lock=1')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-delivered.js?v=delivered-trip-lock&view-mount=2')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection&view-mount=1&trip-status=normal&delivered-trip-lock=1')) ?>"></script>
   <?php endif; ?>
@@ -327,10 +327,7 @@ if ($tripViewFragment) ob_start();
               $layoutUrl=($isIntegrationDirectory ? '/system/integrations' : '/vitrine')
                   .($layoutQuery ? '?'.http_build_query($layoutQuery) : '');
           ?>
-          <a class="nav-sub-item" href="<?= $escape($viewUrl($layoutUrl)) ?>" data-grid-layout-switch="<?= $systemLayout ? 'personal' : 'system' ?>"><?= $systemLayout ? 'Личные настройки столбцов' : 'Системные настройки столбцов' ?></a>
-          <?php endif; ?>
-          <?php if ($showTripRowOrder): ?>
-          <a class="nav-sub-item" href="#additional-display" data-display-open="additional">Дополнительные настройки</a>
+          <a class="nav-sub-item" href="<?= $escape($viewUrl($layoutUrl)) ?>" data-grid-layout-switch="<?= $systemLayout ? 'personal' : 'system' ?>"><?= $systemLayout ? 'Личные настройки столбцов' : 'Настройки столбцов' ?></a>
           <?php endif; ?>
         </div>
       </details>
@@ -376,7 +373,7 @@ if ($tripViewFragment) ob_start();
           if (!$links) continue;
           $folderCurrent = in_array(true,array_column($links,'current'),true);
       ?>
-      <details class="vitrine-folder<?= $folder==='Контрагенты' ? ' vitrine-folder--counterparties' : '' ?>">
+      <details class="vitrine-folder">
         <summary class="nav-item is-parent<?= $folderCurrent ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label"><?= $escape($folder) ?></span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="<?= $escape($folder) ?>">
           <?php foreach ($links as $link): ?>
