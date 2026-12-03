@@ -4,6 +4,33 @@ declare(strict_types=1);
 const WORKSPACE_TRIP_SLOT_ORDER_PREFIX = 'day-slots-v1:';
 const WORKSPACE_TRIP_VACATED_SLOT_PREFIX = 'vacated-slots-v1:';
 const WORKSPACE_TRIP_FIRST_VACATED_SLOT = 10000;
+const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = 40;
+
+function workspace_trip_general_draft_state(int $tableId): array {
+    $value=wquery('SELECT value FROM workspace_meta WHERE `key`=?',['trip-general-drafts-'.$tableId])->fetchColumn();
+    return $value===false ? ['keys'=>range(-1,-WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS),
+        'next'=>WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS+1] : json_decode($value,true,512,JSON_THROW_ON_ERROR);
+}
+
+function workspace_trip_general_draft_keys(int $tableId): array {
+    return workspace_trip_general_draft_state($tableId)['keys'];
+}
+
+function workspace_trip_write_general_drafts(int $tableId,array $state): void {
+    wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+        ['trip-general-drafts-'.$tableId,wjson($state)]);
+}
+
+function workspace_trip_retire_general_drafts(int $tableId,array $rows): void {
+    $state=workspace_trip_general_draft_state($tableId);
+    if (array_diff($rows,$state['keys'])) workspace_trip_slot_conflict();
+    $state['keys']=array_values(array_diff($state['keys'],$rows));
+    foreach ($rows as $row) {
+        $state['keys'][]=-$state['next'];
+        $state['next']++;
+    }
+    workspace_trip_write_general_drafts($tableId,$state);
+}
 
 function workspace_trip_slot_next(array $ranks): ?int {
     $header=$ranks[0]??null;
@@ -134,6 +161,19 @@ function workspace_trip_slot_insert(array $ranks,array $members,array $inserted,
     array_splice($order,$position,0,$inserted);
     $next=workspace_trip_slot_next($ranks);
     return $next===null ? $order : workspace_trip_encode_slots($order,$next,workspace_trip_slot_next_vacated($ranks));
+}
+
+/** Project a virtual slot into the saved sequence only after a user acts on it. */
+function workspace_trip_pin_empty_slot(array $ranks,array $members,int $slot): ?array {
+    $next=workspace_trip_slot_next($ranks)??1;
+    $order=workspace_trip_slot_order($ranks,$members);
+    if ($slot<$next || $slot>=WORKSPACE_TRIP_FIRST_VACATED_SLOT) {
+        return in_array(-$slot,$order,true)
+            ? workspace_trip_encode_slots($order,$next,workspace_trip_slot_next_vacated($ranks)) : null;
+    }
+    if ($slot>=$next+10) return null;
+    for (;$next<=$slot;$next++) $order[]=-$next;
+    return workspace_trip_encode_slots($order,$next,workspace_trip_slot_next_vacated($ranks));
 }
 
 function workspace_trip_remove_positions(array $ranks,array $members,array $rows): array {

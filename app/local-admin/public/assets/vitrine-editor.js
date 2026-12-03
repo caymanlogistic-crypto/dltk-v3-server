@@ -1481,15 +1481,20 @@
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
+    if (isActiveTripGrid && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
+      event.preventDefault();
+      window.VitrineRowClipboard.paste(cell).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
+      return;
+    }
     const value = event.clipboardData.getData('text/plain');
     const copiedCell = event.clipboardData.getData('application/x-dltk-cell');
-    const options=event.target.closest('td[data-edit-cell]')===cell
-      ? clipboardCellOptions(cell,event.clipboardData.getData('text/html'),
-        event.clipboardData.types.includes('application/x-dltk-range')) : {};
+    const html=event.clipboardData.getData('text/html');
+    const rowCopy=event.clipboardData.getData('application/x-dltk-rows');
+    const options=clipboardCellOptions(cell,html,event.clipboardData.types.includes('application/x-dltk-range'));
     event.preventDefault();
-    pasteText(cell,value,{inEditor,copiedCell,...options}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
+    pasteText(cell,value,{inEditor,copiedCell,html,rowCopy,...options}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
   });
-  async function pasteText(cell,value,{inEditor=false,copiedCell='',containerCell=false,copiedRange=false,shift=false,contextStart=false}={}) {
+  async function pasteText(cell,value,{inEditor=false,copiedCell='',containerCell=false,copiedRange=false,html='',rowCopy='',fromGrid=false}={}) {
     if (cell && !cell.isConnected && window.VitrineRows) {
       cell=await (isTripGrid ? window.VitrineRows.resolvePasteCell(cell) : window.VitrineRows.activate(cell));
       if (!cell) return;
@@ -1499,30 +1504,33 @@
     const range=window.VitrineRange;
     if (!inEditor && !active && range) {
       const selectedRange=range.containsMany(target);
-      if (!value && !selectedRange) {
-        report('В буфере обмена нет текста.','info'); return;
-      }
       try {
-        const rowOptions=window.VitrineRowClipboard?.pasteOptions(value,shift,contextStart ? target : null);
-        const useRows=rowOptions && (shift || contextStart || rowOptions.columns || rowOptions.selected.length);
-        if (containerCell && !useRows && !selectedRange && !copiedRange && !range.isCopiedRange(value)) {
+        const rowOptions=isActiveTripGrid ? window.VitrineRowClipboard?.pasteOptions(value,{html,rowCopy,fromGrid}) : null;
+        if (rowOptions) {
+          await window.VitrineRangePaste.paste(target,range.parse(value,true),rowOptions);
+          return;
+        }
+        if (!value && !selectedRange) {
+          report('В буфере обмена нет текста.','info'); return;
+        }
+        if (containerCell && !selectedRange && !copiedRange && !value.includes('\t') && !range.isCopiedRange(value)) {
           const containers=containersInText(value);
           if (!containers.length) {
             report('Введите номер ISO 6346: три латинские буквы, U и семь цифр. Проверьте последнюю цифру.','danger');
             return;
           }
           if (containers.length>1) {
-            await window.VitrineRangePaste.paste(target,containers.map(value=>[{value}]),{containerSeries:true});
+            await window.VitrineRangePaste.paste(target,containers.map(value=>[{value}]));
             return;
           }
           value=containers[0];
         } else {
           const data=range.parse(value);
-          if (useRows || data.length>1 || data[0].length>1 || selectedRange) {
+          if (data.length>1 || data[0].length>1 || selectedRange) {
             if (value === '' && !data[0][0].source) {
               report('В буфере обмена нет текста.','info'); return;
             }
-            await window.VitrineRangePaste.paste(target,data,useRows ? rowOptions : null);
+            await window.VitrineRangePaste.paste(target,data);
             return;
           }
           value=data[0][0].value;

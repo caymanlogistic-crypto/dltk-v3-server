@@ -118,9 +118,15 @@
     }
 
     function dragLayout(source, target, filtered, today) {
-      const record=recordPositions.get(source), from=dates[record], sourceUnit=units[record];
+      const sourceSlot=slots.get(source);
+      const record=recordPositions.get(source), from=dates[record], sourceUnit=sourceSlot?.units ?? units[record];
       if (sourceUnit===undefined) return null;
       if (!target) return {destination:sourceUnit,offset:()=>0};
+      if (sourceSlot || !from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+        const boundary=target.boundary+Number(Boolean(target.slotKey && target.after));
+        const destination=boundary-Number(sourceUnit<boundary);
+        return {destination,offset:unit=>Number(unit>=boundary)-Number(unit>sourceUnit)};
+      }
       const {day, boundary, slotKey}=target;
       const slot=slots.get(slotKey);
       const changes=[];
@@ -189,14 +195,20 @@
       }
       const slot=slots.get(entry);
       if (slot) return {unit,day:slot.key,boundary:unit,row:null,slotKey:entry,after};
-      return {unit,day:dates[recordPositions.get(entry)],boundary:unit+Number(after),row:Number(entry),after};
+      return {unit,day:dates[recordPositions.get(entry)]??'flat',boundary:unit+Number(after),row:Number(entry),after};
     }
 
     function neighboringTarget(id,down,canChangeDay) {
       const record=recordPositions.get(id);
-      const day=dates[record];
-      if (!day) return null;
       const step=down ? 1 : -1;
+      const slot=slots.get(id);
+      const day=slot?.key ?? dates[record] ?? 'flat';
+      if (slot || !dates[record] || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+        const current=slot?.units ?? units[record];
+        const target=dragTarget(current+step,down);
+        if (!target || (target.day!==day && (!slot || !canChangeDay))) return null;
+        return {target:target.row,date:target.day,after:down,...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {})};
+      }
       const adjacent=dates[record+step];
       if (adjacent===day) return {target:Number(entries[units[record+step]]),date:day,after:down};
       if (!canChangeDay) return null;

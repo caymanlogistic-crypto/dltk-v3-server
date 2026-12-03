@@ -12,6 +12,7 @@
   const tripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const scroll = table.closest('.vitrine-table-scroll');
   const cellSelector = 'td[data-edit-cell]:not([hidden])';
+  const pasteCellSelector = cellSelector+':not([data-readonly-cell],[data-derived-source],[aria-readonly="true"])';
   const rowKey = cell => cell.closest('tr').dataset.rowNumber;
   const point = cell => ({row:rowKey(cell),column:cell.dataset.column});
   const same = (a,b) => a?.row===b?.row && a?.column===b?.column;
@@ -26,11 +27,16 @@
   let copiedSelection = null;
   let singleSelection = null;
   let clipboard = scope?.carry.clipboard ?? null;
+  let copyVersion = 0;
+  let hiddenCopyVersion = 0;
+  let rowCopyInFlight = null;
+  const rowClipboardType = 'application/x-dltk-rows';
   const view=window.VitrineGridScope.currentTripView;
   let drag = null;
   let scrollFrame = 0;
   let swallowClick = false;
   let painted = new Set();
+  let selectionCount = 0;
 
   function span(values,first,last) {
     const a=values.indexOf(first), b=values.indexOf(last);
@@ -48,17 +54,39 @@
     return rows.rangeRows().filter(key=>selectedRows.has(key));
   }
 
-  function selectHeader(header,extendRows=false,context=false) {
+  function headerRows(header) {
     const key=header.closest('tr').dataset.rowNumber;
-    if (context && !selectedRows.has(key)) selectedRows.clear();
-    if (!context && selectedRows.has(key) && !extendRows) selectedRows.delete(key);
+    return selectedRows.has(key) ? rowSelection() : [key];
+  }
+
+  function selectHeader(header,extendRows=false) {
+    const key=header.closest('tr').dataset.rowNumber;
+    if (selectedRows.has(key) && !extendRows) selectedRows.delete(key);
     else {
       const keys=extendRows && lastHeader ? span(rows.rangeRows(),lastHeader,key) : [key];
-      for (const id of keys) if (Number(id)>0) selectedRows.add(id);
+      for (const id of keys) if (Number(id)) selectedRows.add(id);
     }
     lastHeader=key;
     range=singleSelection=null;
+    if (!selectedRows.size) {
+      copyVersion++;
+      removeCopyHighlight();
+    }
     draw();
+    if (selectedRows.size) copyRows(rowSelection()).catch(report);
+  }
+
+  function copyHeader(header) {
+    const key=header.closest('tr').dataset.rowNumber;
+    const keys=headerRows(header);
+    if (!selectedRows.has(key)) {
+      selectedRows.clear();
+      selectedRows.add(key);
+      lastHeader=key;
+      range=singleSelection=null;
+      draw();
+    }
+    return copyRows(keys);
   }
 
   function rowTarget() {
@@ -66,14 +94,15 @@
     const records=Array.from(table.querySelectorAll('tr[data-row-number]'));
     const record=records.find(row=>row.dataset.rowNumber===lastHeader && selectedRows.has(lastHeader))
       ?? records.find(row=>selectedRows.has(row.dataset.rowNumber));
-    return record?.querySelector(cellSelector)??null;
+    return record?.querySelector(pasteCellSelector)??record?.querySelector(cellSelector)??null;
   }
 
   function clearRows() {
-    if (!selectedRows.size && lastHeader===null) return;
+    if (!selectedRows.size && lastHeader===null) return false;
     selectedRows.clear();
     lastHeader=null;
     draw();
+    return true;
   }
 
   function addresses(cell) {
@@ -96,7 +125,7 @@
           const edges = [area.wholeRows || r===0?'top':'',area.wholeRows || r===area.rowKeys.length-1?'bottom':'',
             c===0?'left':'',c===area.columns.length-1?'right':''].filter(Boolean).join(' ');
           marks.set(cell,{kind,edges});
-          if (kind==='selected') cell.setAttribute('aria-selected','true');
+          if (kind==='selected' || kind==='row-selected') cell.setAttribute('aria-selected','true');
         }
       }
     }
@@ -108,6 +137,11 @@
     }
     const selected = selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true}
       : bounds() ?? (singleSelection ? {rowKeys:[singleSelection.row],columns:[singleSelection.column]} : null);
+    const count=selected?.wholeRows ? selected.rowKeys.length : 0;
+    if (count!==selectionCount) {
+      selectionCount=count;
+      window.dispatchEvent(new CustomEvent('vitrine-row-selection-count',{detail:count}));
+    }
     for (const row of visible.values()) {
       const header=row.querySelector(rowHeaders);
       if (header) {
@@ -118,9 +152,9 @@
     }
     if (copiedRange && (range!==copiedSelection || singleSelection)) {
       mark(copiedRange,'copied');
-      mark(selected,'selected');
+      mark(selected,selected?.wholeRows ? 'row-selected' : 'selected');
     } else {
-      mark(selected,'selected');
+      mark(selected,selected?.wholeRows ? 'row-selected' : 'selected');
       mark(copiedRange,'copied');
     }
     for (const [cell,{kind,edges}] of marks) {
@@ -239,20 +273,20 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.key==='Escape') {
-        removeCopyHighlight();
-        clearRows();
+        const cleared=removeCopyHighlight();
+        if (!clearRows() && cleared) draw();
       } else selectHeader(header,event.shiftKey);
       return;
     }
     const cell=event.target.closest(cellSelector);
-    const focusLeftViewport=(range || copiedRange) && (event.target===document.body || event.target===scroll);
+    const focusLeftViewport=(range || copiedRange || selectedRows.size) && (event.target===document.body || event.target===scroll);
     if ((!cell && !focusLeftViewport) || grid.editing() || grid.rangeBusy()) return;
     if (event.key==='Escape') {
       const clearedCopy=removeCopyHighlight();
       if (range) {
         event.preventDefault();
         clearSelection();
-      } else if (clearedCopy) draw();
+      } else if (!clearRows() && clearedCopy) draw();
       return;
     }
     const movement = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]}[event.key];
@@ -302,9 +336,14 @@
     return data.values.length>1 || data.values[0].length>1;
   }
 
-  function rangeHtml({values}) {
+  function rowClipboardClass(id) {
+    return 'dltk-clipboard-rows-'+id;
+  }
+
+  function rangeHtml({values,rowCopyId}) {
     const table=document.createElement('table');
     table.className='dltk-clipboard-range';
+    if (rowCopyId) table.classList.add(rowClipboardClass(rowCopyId));
     for (const cells of values) {
       const row=table.insertRow();
       for (const {value} of cells) row.insertCell().textContent=value;
@@ -327,6 +366,7 @@
   }
 
   function removeCopyHighlight() {
+    hiddenCopyVersion=copyVersion;
     if (!copiedRange) return false;
     resetCopyCheck();
     copiedRange=copiedSelection=singleSelection=null;
@@ -374,9 +414,10 @@
     for (const cell of cells) cell.classList.add('just-restored');
   }
 
-  function copied(area,data,selection) {
+  function copied(area,data,selection,highlight) {
     const before={clipboard,copiedRange,copiedSelection,view};
-    const after={clipboard:{...data,rowColumns:area.wholeRows ? area.columns : null},copiedRange:area,copiedSelection:selection,view};
+    const after={clipboard:{...data,rowColumns:area.wholeRows ? area.columns : null},
+      copiedRange:highlight ? area : null,copiedSelection:selection,view};
     showClipboard(after);
     void window.VitrineClipboardHistory?.trackCopy(async direction=>{
       const state=direction==='undo' ? before : after;
@@ -390,13 +431,23 @@
     });
   }
 
-  function copy(cell,event=null,wholeRows=false) {
-    if (scope) return scope.perform(() => copySelection(cell,event,wholeRows));
-    return copySelection(cell,event,wholeRows);
+  function copyRows(keys) {
+    const operation=copy(null,null,true,keys);
+    rowCopyInFlight=operation;
+    const finish=()=>{if (rowCopyInFlight===operation) rowCopyInFlight=null;};
+    void operation.then(finish,finish);
+    return operation;
   }
 
-  async function copySelection(cell,event,wholeRows) {
-    const area=wholeRows || selectedRows.size ? {rowKeys:rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : addresses(cell);
+  function copy(cell,event=null,wholeRows=false,keys) {
+    const work=()=>copySelection(cell,event,wholeRows,keys);
+    if (scope) return scope.perform(work);
+    return work();
+  }
+
+  async function copySelection(cell,event,wholeRows,keys) {
+    const area=wholeRows || selectedRows.size
+      ? {rowKeys:keys??rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : addresses(cell);
     if (!area.rowKeys.length) return;
     event?.preventDefault();
     const protectedColumns=new Set(Array.from(table.querySelectorAll('thead th[data-no-copy]'),header=>header.dataset.column));
@@ -405,32 +456,49 @@
     const selection=range;
     const mountedRows=rows.cachedRangeRows(area.rowKeys);
     const structured=tripGrid && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
-    if (mountedRows.every(Boolean)) {
-      const data=copyData(area,mountedRows);
-      if (event) {
+    const version=++copyVersion;
+    const rowCopyId=area.wholeRows ? crypto.randomUUID() : null;
+    const values=mounted=>({...copyData(area,mounted),rowCopyId});
+    const current=()=>version===copyVersion;
+    const data=mountedRows.every(Boolean) ? values(mountedRows) : rows.readRangeRows(area.rowKeys).then(complete=>{
+      if (!current()) throw new DOMException('Clipboard selection changed','AbortError');
+      return values(complete);
+    });
+    try {
+      if (event && !(data instanceof Promise)) {
         event.clipboardData.setData('text/plain',data.text);
         if (data.values.length===1 && data.values[0].length===1 && data.values[0][0].source) {
           event.clipboardData.setData('application/x-dltk-cell',JSON.stringify(data.values[0][0].source));
         }
         if (structured) {
           event.clipboardData.setData('application/x-dltk-range','1');
+          if (rowCopyId) event.clipboardData.setData(rowClipboardType,rowCopyId);
           event.clipboardData.setData('text/html',rangeHtml(data));
         }
       } else await writeClipboard(data,structured);
-      copied(area,data,selection);
-      return;
+      const completed=await data;
+      if (current()) copied(area,completed,selection,version!==hiddenCopyVersion);
+    } catch (error) {
+      if (current()) throw error;
     }
-    const data=rows.readRangeRows(area.rowKeys).then(complete=>copyData(area,complete));
-    await writeClipboard(data,structured);
-    copied(area,await data,selection);
   }
 
   function matchesClipboard(text) {
     return clipboard?.text.replace(/\r\n/g,'\n')===text.replace(/\r\n/g,'\n');
   }
 
-  function parse(text) {
-    if (matchesClipboard(text)) return clipboard.values;
+  function copiedRowColumns(text,{html='',rowCopy='',fromGrid=false}={}) {
+    const id=clipboard?.rowCopyId;
+    if (!id || !matchesClipboard(text)) return null;
+    if (fromGrid || rowCopy===id) return clipboard.rowColumns;
+    if (html && new DOMParser().parseFromString(html,'text/html').querySelector('table.'+rowClipboardClass(id))) {
+      return clipboard.rowColumns;
+    }
+    return null;
+  }
+
+  function parse(text,wholeRows=false) {
+    if (matchesClipboard(text) && (!clipboard.rowColumns || wholeRows)) return clipboard.values;
     if (!/[\t\r\n]/.test(text)) return [[{value:text}]];
     const input=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
     const result=[];
@@ -481,18 +549,19 @@
     if (event.inputType==='insertFromPaste') window.VitrineRange.pasted();
   });
   window.VitrineRange=Object.freeze({
-    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, selectHeader, rowSelection, rowTarget, clearRows,
-    copy, parse, cellText, destination, rowsForPaste:cell=>addresses(cell).rowKeys,
+    blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, headerRows, rowSelection, rowTarget, clearRows,
+    copy, copyHeader, parse, cellText, destination,
+    pendingRowCopy:()=>rowCopyInFlight,
     clipboardText:()=>clipboard?.text,
     restoreClipboard(state,area) {
       showClipboard(state);
       if (state.view===view) flashCopiedCells(state.copiedRange??area);
     },
-    copiedRowColumns:text=>matchesClipboard(text) ? clipboard.rowColumns : null,
+    copiedRowColumns,
     isCopiedRange:text=>matchesClipboard(text)
       ? Boolean(clipboard.rowColumns) || isRangeData(clipboard)
       : isWholeRowText(text),
     containsMany:cell=>{const area=addresses(cell);return area.rowKeys.length*area.columns.length>1;},
-    pasted(){if (removeCopyHighlight()) draw();}
+    pasted(){const cleared=removeCopyHighlight(); if (!clearRows() && cleared) draw();}
   });
 }, ['VitrineRange']);

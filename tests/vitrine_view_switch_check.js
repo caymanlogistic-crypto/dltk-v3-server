@@ -43,7 +43,7 @@ function manifestForScope(window, location, history, document, scope, fieldValue
   const search={get value(){return fieldValue();}};
   const fetch=async()=>({ok:true,json:async()=>({rowIds:[],columnFilters:{}})});
   const pending=new Map(),loaded=new Map(),positions=new Map(),cache=new Map(),dayRefills=new Map(),localDateEdits=new Set();
-  const dateLayout=null,tripFilterKey=()=>'',captureViewport=()=>({top:0}),rememberLiveViewport=()=>null;
+  const dateLayout=null,tripDraftBody=null,tripFilterKey=()=>'',captureViewport=()=>({top:0}),rememberLiveViewport=()=>null;
   const viewportTop=()=>0,setCounts=()=>{},render=async()=>{},preparingView=false;
   let requestedSearch=initialQuery,appliedSearch=requestedSearch,appliedTripFilter='',appliedColumnFilters='{}';
   let noTripFilter='',ids=[],manifestToday,refreshTask,manifestDeferred,manifestWriteEpoch=0;

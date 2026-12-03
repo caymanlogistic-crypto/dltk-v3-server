@@ -12,8 +12,6 @@ require_once __DIR__.'/WorkspaceTripTransport.php';
 require_once __DIR__.'/WorkspaceVitrineImportDisplay.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
-const WORKSPACE_AVTOVYVOZ_DRAFT_ROWS = 40;
-const WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS = WORKSPACE_AVTOVYVOZ_DRAFT_ROWS;
 
 function vitrine_requested_records(array $table,array $wanted,bool $archive,bool $fullArchive=false,int $importDisplayVersion=0): array {
     if (!$wanted) return [];
@@ -299,7 +297,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;
     $initialWindow=$initialGrid ? workspace_trip_initial_window($manifest,
         $canManageRows && isset($compactInputs['F']) && workspace_can('field','F','edit',$t['id']),
-        $canManageRows ? WORKSPACE_AVTOVYVOZ_DRAFT_ROWS : 0,
+        $canManageRows ? WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS : 0,
         workspace_trip_viewport_hint($initialGrid),$height) : null;
     $initialRows=$initialWindow!==null ? array_column($initialWindow['entries'],'row') : array_slice($rowIds,0,$isAvtovyvoz ? WORKSPACE_AVTOVYVOZ_PAGE_SIZE : 100);
     $wanted=$requestedRows===null ? $initialRows
@@ -401,9 +399,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $storageOverrides=$servicesEnabled ? ($values['tripStorageOverrides']??[]) : [];
         $commissionOverrides=$servicesEnabled ? ($values['tripServiceCommissionOverrides']??[]) : [];
         $serviceDateEdits=array_intersect_key($values['tripServiceDateEdits']??[],$servicesAccess,WORKSPACE_TRIP_STORAGE_DATES);
+        $manualGrey=$isAvtovyvoz && ($values['tripManualGrey']??null)===true;
         unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices'],$values['tripStorageOverrides'],
             $values['tripServiceCommissionOverrides'],
-            $values['tripServiceDateEdits']);
+            $values['tripServiceDateEdits'],$values['tripManualGrey']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
         $tripAmounts=$showMargin ? array_intersect_key($values,['X'=>true,'Y'=>true]) : [];
         $tripOriginals=$showMargin ? array_intersect_key($baseline,['X'=>true,'Y'=>true]) : [];
@@ -582,7 +581,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $tripDraft=array_pop($rows)+['readOnly'=>$readOnly,'sharedChoices'=>$sharedChoices];
             if ($requestedRows!==null) {
                 foreach (array_unique($requestedRows) as $id) {
-                    if ($id<0 && ($id>=-WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS || workspace_trip_day_draft_date($id)!==null)) {
+                    if ($id<0 && workspace_trip_draft_key($id)) {
                         $rows[]=array_replace($tripDraft,['rowIndex'=>$id]);
                     }
                 }
@@ -591,12 +590,14 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
         $rows[array_key_last($rows)]+=['rowActions'=>true,'rowToken'=>$canManageRows ? workspace_table_row_token($r) : null,
             'archived'=>$archive,'readOnly'=>$archive ? [] : $readOnly,'relatedUrl'=>'/workspace?section=history&table='.rawurlencode($t['slug']).'&row='.(int)$r['row_num']];
+        if ($manualGrey) $rows[array_key_last($rows)]['tripManualGrey']=true;
         if ($dropoffDetails!==null) $rows[array_key_last($rows)]['dropoffDetails']=$dropoffDetails;
         $rows[array_key_last($rows)]['sharedChoices']=$sharedChoices;
     }
     return ['rowIds'=>$rowIds,'columnFilters'=>$manifest['columnFilters']??(object)[],'tripDateGroups'=>$manifest['tripDateGroups']??[],'tripDateToday'=>$manifest['tripDateToday']??null,'columns'=>$columns,'rows'=>$rows,'tripDraft'=>$tripDraft,'lastSuccess'=>null,'sheetTitle'=>$t['title'],'sourceKey'=>'workspace','sheetKey'=>$t['slug'],'table'=>$t,'statuses'=>$catalog['statuses'],'palette'=>$catalog['palette'],'sharedOptions'=>$sharedOptions,'sharedOptionCatalogs'=>$sharedCatalogs,'dropoffOptions'=>$dropoffOptions,'dropoffEnabled'=>(bool)$dropoffCatalog,
         'unloadOptions'=>$unloadOptions,'unloadClients'=>$entriesByName['B']??[],'containerTypeRules'=>$containerTypeRules,
-        'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences,'initialTripWindow'=>$initialWindow];
+        'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences,'initialTripWindow'=>$initialWindow,
+        'tripGeneralDrafts'=>$manifest['tripGeneralDrafts']??[]];
 }
 
 function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=null): array {

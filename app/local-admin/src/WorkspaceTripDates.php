@@ -68,8 +68,19 @@ function workspace_trip_day_draft_date(int $row): ?string {
     return checkdate((int)$month,(int)$day,(int)$year) ? "$year-$month-$day" : null;
 }
 
+function workspace_trip_is_general_draft(int $row): bool {
+    return $row<0 && $row>=-999999999;
+}
+
+function workspace_trip_draft_key(mixed $row): bool {
+    return is_int($row) && (workspace_trip_is_general_draft($row) || workspace_trip_day_draft_date($row)!==null);
+}
+
 function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?string {
-    if ($row>=-WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS) return null;
+    if (workspace_trip_is_general_draft($row)) {
+        if (!in_array($row,workspace_trip_general_draft_keys($table['id']),true)) workspace_trip_slot_conflict();
+        return null;
+    }
     $date=workspace_trip_day_draft_date($row);
     if ($table['slug']!=='vyvoz' || $date===null) {
         throw new ApiError('invalid_trip_day','Проверьте дату новой строки рейса.');

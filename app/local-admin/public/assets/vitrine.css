@@ -3441,14 +3441,14 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-table tbody tr > td[data-edit-cell].is-current-cell { background:var(--table-row-selected); box-shadow:inset 0 0 0 2px var(--accent); }
 .vitrine .vitrine-table tbody th[data-trip-row-selector] { cursor:pointer; }
 .vitrine .vitrine-table tbody tr[data-vitrine-row-selected] > th[data-trip-row-selector] {
-  box-shadow:inset 0 0 0 100vmax color-mix(in srgb,var(--accent-bg) 60%,transparent);
+  box-shadow:inset 0 0 0 100vmax color-mix(in srgb,var(--p-info-fill) 66%,transparent);
 }
 .vitrine .vitrine-table tbody tr > td[data-edit-cell][data-vitrine-range] {
   --vitrine-range-color:var(--accent);
   --vitrine-range-fill:color-mix(in srgb,var(--accent-bg) 60%,transparent);
   box-shadow:inset 0 0 0 100vmax var(--vitrine-range-fill);
 }
-.vitrine .vitrine-table tbody tr > td[data-edit-cell][data-vitrine-range="copied"] {
+.vitrine .vitrine-table tbody tr > td[data-edit-cell][data-vitrine-range]:is([data-vitrine-range="copied"],[data-vitrine-range="row-selected"]) {
   --vitrine-range-color:var(--p-info);
   --vitrine-range-fill:color-mix(in srgb,var(--p-info-fill) 66%,transparent);
 }
@@ -3868,6 +3868,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-display-dialog .modal-foot { gap:8px; flex-wrap:wrap; }
 .vitrine .display-actions { margin-left:auto; }
 .vitrine td.has-status-color { color:var(--status-display-text,var(--text-main)) !important; }
+.vitrine[data-workspace-table="vyvoz"] .vitrine-table tbody tr[data-trip-row-grey] > :is(td,th) {
+  background:var(--vitrine-preset-gray,var(--p-border)) !important;
+  color:var(--vitrine-preset-gray-ink,var(--text-main)) !important;
+}
 .vitrine .vitrine-table tbody tr[data-vitrine-row-moving] {
   position:relative;
   z-index:1;
@@ -3939,6 +3943,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   justify-self:end; margin-inline-start:0; min-inline-size:0; flex-wrap:nowrap;
 }
 .vitrine .vitrine-avtovyvoz-toolbar .vitrine-search-field { min-inline-size:0; }
+.vitrine [data-trip-delete-selection] { white-space:nowrap; }
 .vitrine .vitrine-excel-button.btn-icon { display:inline-grid; place-items:center; flex:none; box-sizing:border-box; inline-size:var(--control-h); block-size:var(--control-h); }
 .vitrine :is([data-vitrine-undo],[data-vitrine-redo]):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-directory-import-form { margin:0; }
