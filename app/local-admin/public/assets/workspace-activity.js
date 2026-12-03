@@ -14,6 +14,8 @@
   const pending = new Map();
   const storageKey = window.top === window ? 'dltk-workspace-activity:' + base : null;
   const sessionKey = clockMeta.dataset.session;
+  const legacyRoot = ['history','reports','catalogs'].includes(document.body.dataset.workspaceSection)
+    ? document.getElementById('ws-content') : null;
   let readingUntil = 0, activeUntil = 0, sampleTimer = 0, sendTimer = 0;
   let openedTable = null, lastPointer = null, inFlight = false, stopped = false, lastTransfer = 0;
 
@@ -50,12 +52,18 @@
       && (!window.VitrineTabGate || window.VitrineTabGate.active());
   }
 
+  function isVisible(table) {
+    return table.checkVisibility?.({visibilityProperty:true}) ?? Boolean(table.getClientRects().length);
+  }
+
   function visibleTable() {
     if (document.querySelector('dialog[open]')) return null;
+    if (legacyRoot) {
+      // Automatic refresh replaces table nodes without opening a different section.
+      return [...legacyRoot.querySelectorAll('.ws-table')].some(isVisible) ? legacyRoot : null;
+    }
     const table = document.querySelector('.vitrine-table, .vitrine-tariff-matrix');
-    if (!table) return null;
-    const visible = table.checkVisibility?.({visibilityProperty:true}) ?? Boolean(table.getClientRects().length);
-    return visible ? table : null;
+    return table && isVisible(table) ? table : null;
   }
 
   function mark(now, active) {
@@ -76,7 +84,7 @@
     const now = clock();
     const table = visibleTable();
     if (table && openedTable !== table) readingUntil = now + interval;
-    openedTable = table;
+    if (table || !legacyRoot) openedTable = table;
 
     if (now < activeUntil) mark(now, true);
     else if (table && now < readingUntil) mark(now, false);
@@ -205,6 +213,9 @@
   });
 
   const workspace = document.querySelector('[data-vitrine-tab-workspace]');
+  if (legacyRoot) {
+    new MutationObserver(resume).observe(legacyRoot, {childList:true,subtree:true});
+  }
   restorePending();
   scheduleFlush(10);
   if (workspace?.hidden) {

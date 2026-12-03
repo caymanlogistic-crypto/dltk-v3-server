@@ -115,7 +115,7 @@ $classify = static function(array $trace): string {
         data-viewport-cookie="<?= $esc(workspace_trip_viewport_cookie()) ?>">
   <script src="<?= $url('/assets/vitrine-page-navigation.js?v=1') ?>"></script>
   <script defer src="<?= $url('/assets/vitrine-diagnostics-live.js') ?>"></script>
-  <script defer src="<?= $url('/assets/workspace-activity.js?v=minute-queue') ?>"></script>
+  <script defer src="<?= $url('/assets/workspace-activity.js?v=legacy-tables') ?>"></script>
 </head>
 <body class="vitrine">
 <a class="vitrine-skip" href="#workspace">К показателям</a>

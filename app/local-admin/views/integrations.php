@@ -26,7 +26,7 @@ $moscow=new DateTimeZone('Europe/Moscow');
   <?php $vitrineStylesheet(); ?>
   <script defer blocking="render" data-vitrine-gate-script src="<?= $url('/assets/vitrine-tab-gate.js?v=document-ready-frame') ?>"></script>
   <template id="vitrine-startup-scripts">
-    <script data-src="<?= $url('/assets/workspace-activity.js?v=minute-queue') ?>"></script>
+    <script data-src="<?= $url('/assets/workspace-activity.js?v=legacy-tables') ?>"></script>
     <script data-src="<?= $url('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
     <script data-src="<?= $url('/assets/vitrine-integrations.js?v=integration-directory-2') ?>"></script>
   </template>

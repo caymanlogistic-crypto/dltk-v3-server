@@ -9,9 +9,12 @@ const epoch = 1800000000000;
 const packets = [], timers = new Map(), storage = new Map();
 let now = 0, nextTimer = 0;
 
-function open({table,session='test-session'}) {
+function open({table,section,session='test-session'}) {
   const viewEvents = new Map(), documentEvents = new Map();
   const tableNode = {checkVisibility:()=>true};
+  let legacyTable = null;
+  const legacyRoot = {querySelectorAll:()=>legacyTable ? [legacyTable] : []};
+  let onLegacyChange;
   let visible = true;
   const window = {
     addEventListener:(type,callback)=>viewEvents.set(type,callback),
@@ -23,6 +26,8 @@ function open({table,session='test-session'}) {
   };
   window.top = window;
   const document = {
+    body:{dataset:{workspaceSection:section}},
+    getElementById:id=>section && id==='ws-content' ? legacyRoot : null,
     querySelector(selector) {
       if (selector === 'meta[name="csrf-token"]') return {content:'test-csrf'};
       if (selector === 'meta[name="workspace-activity-clock"]') {
@@ -38,6 +43,13 @@ function open({table,session='test-session'}) {
   vm.runInNewContext(source,{
     window,document,Date:{now:()=>epoch+now},
     performance:{now:()=>1,getEntriesByType:()=>[{responseStart:1}]},
+    MutationObserver:class {
+      constructor(callback) {this.callback = callback;}
+      observe(target) {
+        assert.equal(target,legacyRoot);
+        onLegacyChange = this.callback;
+      }
+    },
     sessionStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),
       removeItem:key=>storage.delete(key)},
     fetch:async (url,options)=>{
@@ -48,6 +60,10 @@ function open({table,session='test-session'}) {
     },
   });
   return {
+    replaceLegacyTable(present=true) {
+      legacyTable = present ? {...tableNode} : null;
+      onLegacyChange?.();
+    },
     visibility(value) {
       visible = value;
       documentEvents.get('visibilitychange')();
@@ -114,5 +130,29 @@ function seconds(packet) {
   open({table:false,session:'another-session'});
   await advance(200000);
   assert.equal(packets.length,2);
+
+  const history = open({section:'history',session:'legacy-history'});
+  await advance(210000);
+  history.replaceLegacyTable();
+  await advance(240000);
+  history.replaceLegacyTable(false);
+  history.replaceLegacyTable();
+  await advance(270100);
+  assert.equal(packets.length,3);
+  assert.deepEqual(seconds(packets[2]),{reading:Array.from({length:60},(_,i)=>210+i),active:[]});
+  history.replaceLegacyTable();
+  await advance(340000);
+  history.close();
+  assert.equal(packets.length,3);
+
+  for (const section of ['reports','catalogs','activity']) {
+    const count = packets.length;
+    const page = open({section,session:section});
+    await advance(now+500);
+    page.replaceLegacyTable();
+    await advance(now+2100);
+    page.close();
+    assert.equal(packets.length-count,section==='activity' ? 0 : 1);
+  }
   console.log('Workspace activity sampling and delivery checks passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
