@@ -216,7 +216,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=trip-day-jump')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=slot-date-window-removed')) ?>"></script>
   <?php if ($isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>

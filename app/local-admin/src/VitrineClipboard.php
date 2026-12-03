@@ -105,11 +105,7 @@ function vitrine_legacy_slot_interval(string $value): bool {
         && (int)$parts[1]<=23 && (int)$parts[2]<=23 && checkdate((int)$parts[4],(int)$parts[3],2000);
 }
 
-function vitrine_slot_date_in_window(string $normalized, ?DateTimeImmutable $now = null): bool {
-    return vitrine_date_in_window($normalized,0,30,$now);
-}
-
-/** Check the date at the end of a normalized date or slot against Moscow calendar days. */
+/** Check a normalized date against Moscow calendar days. */
 function vitrine_date_in_window(string $normalized, int $daysBack, int $daysAhead, ?DateTimeImmutable $now = null): bool {
     if (!preg_match('/([0-9]{2})\.([0-9]{2})\.([0-9]{2})$/D',$normalized,$date)) return true;
     [, $day, $month, $year] = $date;
