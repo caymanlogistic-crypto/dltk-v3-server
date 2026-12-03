@@ -3621,18 +3621,84 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-driver-dialog .modal-foot { flex-wrap:wrap; }
 .vitrine-transport-actions { display:flex; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
 @media (max-width:440px) { .vitrine-transport-pair { grid-template-columns:minmax(0,1fr); } }
-.vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog { width:min(860px,calc(100vw - 24px)); }
-.vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog .modal-body { gap:6px; padding:8px 12px; overflow:visible; }
-.vitrine .vitrine-trip-services-dialog .modal-head { padding-block:8px; }
-.vitrine-trip-services-dialog .modal-title { margin:0; }
-.vitrine-trip-services-dialog .modal-foot { padding-block:7px; flex-wrap:wrap; }
-.vitrine-trip-services-dialog [data-services-context] { overflow-wrap:anywhere; }
+.vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog {
+  width:min(860px,calc(100vw - 24px));
+  overflow:hidden;
+}
+.vitrine-trip-services-dialog [data-trip-services-form] {
+  display:flex;
+  flex-direction:column;
+  max-block-size:calc(100dvh - 26px);
+}
+.vitrine .vitrine-trip-services-dialog .modal-head {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:start;
+  gap:10px 14px;
+  padding:12px 14px;
+}
+.vitrine-trip-services-dialog .vitrine-services-heading {
+  display:grid;
+  gap:2px;
+  min-inline-size:0;
+}
+.vitrine-trip-services-dialog .modal-title {
+  margin:0;
+  font-size:19px;
+  line-height:1.2;
+  overflow-wrap:anywhere;
+}
+.vitrine .vitrine-trip-services-dialog .vitrine-services-terminal:not([hidden]) {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:3px 6px;
+  font-size:12px;
+  font-weight:500;
+  overflow-wrap:anywhere;
+}
 .vitrine-trip-services-dialog .vitrine-services-client:not([hidden]) {
-  display:flex; align-items:center; gap:6px; min-inline-size:0; max-inline-size:45%; margin-inline-start:auto;
+  display:flex;
+  align-items:center;
+  justify-self:end;
+  gap:6px;
+  min-inline-size:0;
+  max-inline-size:min(260px,38vw);
+  font-size:13px;
+  font-weight:600;
 }
 .vitrine-trip-services-dialog [data-services-client-name] { overflow-wrap:anywhere; }
-.vitrine-trip-services-dialog [data-services-client-open] { flex:none; }
-.vitrine-trip-services-dialog [data-services-tariff-open] { margin-inline:6px; vertical-align:middle; }
+.vitrine-trip-services-dialog :is([data-services-tariff-open],[data-services-client-open]) { flex:none; }
+.vitrine-services-tariff-edition { color:var(--accent); }
+.vitrine-trip-services-dialog [hidden] { display:none; }
+.vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog .modal-body {
+  display:block;
+  flex:1 1 auto;
+  min-block-size:0;
+  min-inline-size:0;
+  padding:0 14px 12px;
+  overflow:auto;
+}
+.vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog .modal-body > p:not([hidden]) {
+  padding-block:8px;
+}
+.vitrine-trip-services-dialog .vitrine-services-storage {
+  grid-column:1 / -1;
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,136px));
+  justify-content:start;
+  align-items:end;
+  gap:6px 10px;
+}
+.vitrine-services-storage-field { display:grid; gap:3px; min-inline-size:0; }
+.vitrine-services-storage-field .field-input {
+  box-sizing:border-box;
+  min-inline-size:0;
+  block-size:27px;
+  min-block-size:27px;
+  line-height:1.3;
+}
+.vitrine-services-storage-field .field-input[aria-invalid="true"] { border-color:var(--danger-border); background:var(--danger-field); }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-tariff-dialog { width:min(520px,calc(100vw - 24px)); }
 .vitrine-trip-tariff-dialog .modal-body { max-height:60dvh; overflow:auto; }
 .vitrine-trip-tariff-dialog [data-trip-tariff-rows]:not([hidden]) { display:grid; gap:6px; }
@@ -3641,119 +3707,175 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-tariff-field small { display:block; font-weight:normal; }
 .vitrine-trip-tariff-field input { min-width:0; text-align:end; }
 .vitrine-services-client-field { display:grid; gap:4px; }
-.vitrine-services-tariff-edition { color:var(--accent); }
-.vitrine-trip-services-dialog [hidden] { display:none; }
-.vitrine-services-storage {
-  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
-  align-items:end; gap:6px 10px; padding-block-end:4px;
+
+.vitrine-trip-services-dialog .vitrine-service-rates {
+  inline-size:100%;
+  table-layout:fixed;
+  border-collapse:collapse;
+  font-size:12px;
+  line-height:1.25;
 }
-.vitrine-services-storage-field { display:grid; gap:3px; min-inline-size:0; }
-.vitrine-services-storage-field .field-input { box-sizing:border-box; min-block-size:27px; line-height:1.3; }
-.vitrine-services-storage-field .field-input[aria-invalid="true"] { border-color:var(--danger-border); background:var(--danger-field); }
-.vitrine-trip-services-dialog [data-storage-notice] { margin:0; }
-.vitrine-terminal-summaries {
-  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start;
-  gap:8px 14px; padding:6px 8px; border:1px solid var(--line); background:var(--surface-strong);
+.vitrine-trip-services-dialog .vitrine-service-rates :is(th,td) {
+  padding:2px 6px;
+  border-block-end:1px solid var(--line);
+  text-align:start;
+  vertical-align:middle;
+  overflow-wrap:anywhere;
 }
-.vitrine-terminal-summaries:has(> table[hidden]) { grid-template-columns:minmax(0,1fr); }
-.vitrine-terminal-summary { inline-size:100%; table-layout:fixed; border-collapse:collapse; font-size:12px; line-height:1.25; }
-.vitrine-terminal-summary caption {
-  padding:0 4px 3px; border-block-end:1px solid var(--line); text-align:start; font-weight:700;
+.vitrine-trip-services-dialog .vitrine-service-rates thead th,
+.vitrine-trip-services-dialog :is(.vitrine-storage-period,.vitrine-service-section) { background:var(--surface-muted); }
+.vitrine-trip-services-dialog :is([data-storage-side-column="client"],.vitrine-service-commission-column)[hidden] { display:none; }
+.vitrine-trip-services-dialog .vitrine-storage-table + .vitrine-service-lines-table:not([hidden]) { margin-block-start:15px; }
+.vitrine-trip-services-dialog .vitrine-storage-table[hidden] + .vitrine-service-lines-table { margin-block-start:0; }
+.vitrine-trip-services-dialog .vitrine-storage-period-column { inline-size:min(116px,25%); }
+.vitrine-trip-services-dialog .vitrine-storage-fact-column { inline-size:min(58px,15%); }
+.vitrine-trip-services-dialog .vitrine-storage-table thead th:nth-child(2),
+.vitrine-trip-services-dialog .vitrine-storage-table :is(.vitrine-storage-period,.vitrine-storage-rate-row) > :nth-child(2) { text-align:center; }
+.vitrine-trip-services-dialog .vitrine-storage-table [data-storage-side="client"] {
+  border-inline-start:1px solid var(--line);
 }
-.vitrine-terminal-summary :is(th,td) {
-  padding:2px 4px; text-align:end; vertical-align:top; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+.vitrine-trip-services-dialog .vitrine-storage-table thead tr,
+.vitrine-trip-services-dialog .vitrine-storage-table :is(.vitrine-storage-period,.vitrine-storage-total) { block-size:23px; }
+.vitrine-trip-services-dialog .vitrine-storage-rate-row { block-size:24px; }
+.vitrine-trip-services-dialog :is(.vitrine-storage-total,.vitrine-service-total) > :is(th,td) {
+  border-block-start:1px solid var(--line);
+  background:var(--surface-muted);
 }
-.vitrine-terminal-summary thead { color:var(--text-muted); }
-.vitrine-terminal-summary thead th:first-child { inline-size:40%; }
-.vitrine-terminal-summary tbody th { text-align:start; font-weight:500; }
-.vitrine-terminal-summary small { display:block; font-size:11px; color:var(--text-muted); }
-.vitrine-terminal-summary-total { background:var(--surface-muted); }
-.vitrine-terminal-summary-total > :is(th,td) { border-block-start:1px solid var(--line); }
-.vitrine-terminal-summary .vitrine-terminal-summary-total th { font-weight:700; }
-@media(max-width:620px) {
-  .vitrine-services-storage-field .ui-date-field > .field-input { padding-inline-start:5px; }
-  .vitrine-terminal-summaries { grid-template-columns:minmax(0,1fr); }
+.vitrine-trip-services-dialog .vitrine-storage-summary-values {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  align-items:center;
+  gap:0 6px;
+  font-variant-numeric:tabular-nums;
 }
-.vitrine-service-rates { inline-size:100%; table-layout:fixed; border-collapse:collapse; font-size:12px; line-height:1.25; }
-.vitrine-service-rate-column { width:184px; }
-.vitrine-service-quantity-column { width:120px; }
-.vitrine-service-amount-column { width:122px; }
-.vitrine-service-commission-column { width:104px; }
-.vitrine-service-rates :is(th,td) { border-block-end:1px solid var(--line); text-align:start; padding:2px 4px; }
-.vitrine-service-section { background:var(--surface-muted); }
-.vitrine-storage-table:not([hidden]) + .vitrine-service-rates:not([hidden]) { margin-block-start:20px; }
-.vitrine-storage-table thead th { background:var(--surface-muted); }
-.vitrine-storage-table th:first-child { width:14%; }
-.vitrine-storage-table th:nth-child(2) { width:9%; }
-.vitrine-storage-table th, .vitrine-storage-table td { vertical-align:top; overflow-wrap:anywhere; }
-.vitrine-storage-table tbody tr > :nth-child(-n+2) { vertical-align:middle; }
-.vitrine-storage-table tr > :nth-child(2) { text-align:center; }
-.vitrine-storage-entry { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,106px) minmax(0,1fr); align-items:center; gap:4px; }
-.vitrine-storage-entry + .vitrine-storage-entry { margin-block-start:3px; }
-.vitrine-storage-table .vitrine-services-rate { gap:3px; flex-direction:row; }
-.vitrine-storage-table .field-input { inline-size:100%; min-inline-size:0; }
-.vitrine-storage-table .vitrine-services-rate .field-input { inline-size:100%; }
-.vitrine-storage-table .number-input { display:flex; }
-.vitrine-storage-table .number-btn { flex:none; }
-.vitrine-storage-entry .vitrine-services-amount { text-align:end; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-@media(max-width:620px) {
-  .vitrine-storage-entry { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .vitrine-storage-entry .number-input { grid-row:2; grid-column:1 / -1; }
-  .vitrine-storage-table th:first-child { width:16%; }
+.vitrine-trip-services-dialog .vitrine-storage-summary-values small,
+.vitrine-trip-services-dialog .vitrine-service-summary-side small { color:var(--text-muted); }
+.vitrine-trip-services-dialog .vitrine-storage-summary-values strong { margin-inline-start:auto; }
+.vitrine-trip-services-dialog .vitrine-storage-entry {
+  display:grid;
+  grid-template-columns:minmax(0,82px) minmax(0,80px) minmax(0,1fr);
+  align-items:center;
+  gap:4px;
 }
-.vitrine-service-rates th[scope="row"] { overflow-wrap:anywhere; }
-.vitrine-service-rates .number-input { vertical-align:middle; }
-.vitrine-service-rates .number-input:focus-within { border-color:var(--accent); }
+.vitrine-trip-services-dialog .vitrine-storage-entry + .vitrine-storage-entry { margin-block-start:3px; }
+.vitrine-trip-services-dialog .vitrine-storage-table .number-input { display:flex; }
+.vitrine-trip-services-dialog .vitrine-storage-entry .vitrine-services-rate .field-input { block-size:21px; }
+.vitrine-trip-services-dialog .vitrine-storage-entry .number-input .field-input { block-size:19px; }
+
+.vitrine-trip-services-dialog .vitrine-service-lines-table col:first-child { inline-size:44%; }
+.vitrine-trip-services-dialog :is(.vitrine-service-rate-column,.vitrine-service-quantity-column) { inline-size:15%; }
+.vitrine-trip-services-dialog :is(.vitrine-service-amount-column,.vitrine-service-commission-column) { inline-size:13%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) col:first-child { inline-size:47%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) :is(.vitrine-service-rate-column,.vitrine-service-quantity-column) { inline-size:18%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) .vitrine-service-amount-column { inline-size:17%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table :is(thead tr,.vitrine-service-section) { block-size:20px; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table tr[data-service-line] { block-size:34px; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table tr[data-service-line] th { font-weight:400; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table thead th:nth-child(n+4),
+.vitrine-trip-services-dialog .vitrine-service-lines-table td.vitrine-services-commission { text-align:end; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table .vitrine-service-summary-side {
+  text-align:end;
+  font-variant-numeric:tabular-nums;
+}
+.vitrine-trip-services-dialog .vitrine-service-summary-side > small:first-child { margin-inline-end:3px; }
+.vitrine-trip-services-dialog .vitrine-service-summary-commission { display:block; color:var(--text-muted); }
+.vitrine-trip-services-dialog .vitrine-services-amount {
+  text-align:end;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.vitrine-trip-services-dialog td.vitrine-services-amount { text-align:end; }
+.vitrine-trip-services-dialog .vitrine-services-amount[data-service-zero] { color:var(--text-muted); }
+.vitrine-trip-services-dialog .vitrine-service-rates .field-input {
+  box-sizing:border-box;
+  min-inline-size:0;
+  min-block-size:0;
+  inline-size:100%;
+  block-size:24px;
+  padding-inline:5px;
+  line-height:1.25;
+}
+.vitrine-trip-services-dialog .vitrine-services-rate {
+  display:flex;
+  align-items:center;
+  gap:3px;
+  min-inline-size:0;
+}
+.vitrine-trip-services-dialog .vitrine-services-rate-date { white-space:nowrap; }
+.vitrine-trip-services-dialog .vitrine-service-rates .number-input {
+  inline-size:100%;
+  max-inline-size:100%;
+  box-sizing:border-box;
+}
+.vitrine-trip-services-dialog .vitrine-service-rates .number-input:focus-within { border-color:var(--accent); }
+.vitrine-trip-services-dialog .vitrine-service-rates .number-input .field-input {
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  text-align:center;
+}
+.vitrine-trip-services-dialog .vitrine-service-rates .number-btn { inline-size:20px; }
+.vitrine-trip-services-dialog .vitrine-service-rates .number-btn:disabled { opacity:.55; }
+.vitrine-trip-services-dialog .vitrine-service-rates .number-btn:disabled:hover { background:var(--surface-muted); }
+.vitrine-trip-services-dialog .vitrine-service-rates .number-btn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .vitrine-trip-services-dialog .field-input[data-trip-manual]:not([aria-invalid="true"]) { background:var(--p-warning-fill); }
-.vitrine-service-rates :is(.number-input:has(input[aria-invalid="true"]), .vitrine-services-rate .field-input[aria-invalid="true"], .vitrine-services-commission .field-input[aria-invalid="true"]) {
-  border-color:var(--danger-border); background:var(--danger-field);
+.vitrine-trip-services-dialog .vitrine-service-rates :is(.number-input:has(input[aria-invalid="true"]),.field-input[aria-invalid="true"]) {
+  border-color:var(--danger-border);
+  background:var(--danger-field);
 }
-.vitrine-service-rates .number-input .field-input {
-  border:0; border-radius:0; box-shadow:none; text-align:center;
+
+.vitrine .vitrine-trip-services-dialog .modal-foot {
+  flex-wrap:wrap;
+  justify-content:space-between;
+  gap:8px 12px;
+  padding:9px 14px;
 }
-.vitrine-service-rates .number-btn { width:20px; }
-.vitrine-service-rates .number-btn:disabled { opacity:.55; }
-.vitrine-service-rates .number-btn:disabled:hover { color:var(--text-muted); }
-.vitrine-service-rates .number-btn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.vitrine-service-rates .field-input {
-  box-sizing:border-box; block-size:24px; min-block-size:24px; line-height:1.25;
-  inline-size:clamp(46px,9vw,68px); padding-inline:5px;
+.vitrine-trip-services-dialog [data-services-total]:not([hidden]) {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 14px;
+  margin-inline-end:auto;
 }
-.vitrine-services-rate { display:flex; align-items:center; gap:4px 7px; }
-.vitrine-services-rate .field-input { inline-size:clamp(62px,12vw,103px); }
-.vitrine-services-rate-date { white-space:nowrap; }
-.vitrine-service-rates td.vitrine-services-amount { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.vitrine-service-rates .vitrine-services-commission { text-align:end; overflow-wrap:anywhere; }
-.vitrine-services-commission .field-input { inline-size:100%; font-variant-numeric:tabular-nums; }
-.vitrine-trip-services-dialog [data-services-pages] .btn-icon {
-  inline-size:24px; block-size:24px; min-block-size:24px; padding:0;
+.vitrine-trip-services-dialog [data-services-total] strong { font-variant-numeric:tabular-nums; }
+.vitrine-trip-services-dialog .vitrine-services-footer-actions {
+  display:flex;
+  gap:6px;
+  max-inline-size:100%;
+  margin-inline-start:auto;
 }
-.vitrine-trip-services-dialog [data-services-total]:not([hidden]) { display:grid; gap:2px; margin-inline-end:auto; }
-.vitrine-trip-services-dialog [data-services-pages]:not([hidden]) { display:flex; align-items:center; gap:5px; white-space:nowrap; }
-.vitrine-trip-services-dialog [data-services-pages] [role="status"] { min-inline-size:5ch; text-align:center; }
+.vitrine-trip-services-dialog .vitrine-services-footer-actions .btn { min-block-size:30px; }
+.vitrine-trip-services-dialog [data-services-cancel] { min-inline-size:73px; }
+.vitrine-trip-services-dialog [data-services-save] { min-inline-size:97px; }
+
 @media(max-width:620px) {
-  .vitrine-service-rate-column { width:clamp(72px,17vw,105px); }
-  .vitrine-service-quantity-column { width:clamp(96px,19vw,120px); }
-  .vitrine-service-amount-column { width:clamp(68px,19vw,122px); }
-  .vitrine-service-commission-column { width:clamp(54px,15vw,104px); }
-  .vitrine-services-rate { flex-direction:column; align-items:flex-start; }
-  .vitrine-service-rates td.vitrine-services-amount { white-space:normal; overflow-wrap:anywhere; }
+  .vitrine .vitrine-trip-services-dialog .modal-head,
+  .vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog .modal-body,
+  .vitrine .vitrine-trip-services-dialog .modal-foot { padding-inline:10px; }
+  .vitrine-trip-services-dialog .vitrine-storage-entry {
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  }
+  .vitrine-trip-services-dialog .vitrine-storage-entry .vitrine-services-amount { grid-column:1 / -1; }
+  .vitrine-trip-services-dialog .vitrine-service-rates .number-btn { inline-size:16px; }
 }
 @media(max-width:460px) {
-  .vitrine-service-rates[data-service-commission] > colgroup { display:none; }
-  .vitrine-service-rates[data-service-commission] > tbody { display:block; }
-  .vitrine-service-rates[data-service-commission] tr:not([hidden]) {
-    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) minmax(0,.9fr) minmax(0,1.1fr);
-    align-items:center; border-block-end:1px solid var(--line);
-  }
-  .vitrine-service-rates[data-service-commission] :is(th,td) { min-inline-size:0; border-block-end:0; }
-  .vitrine-service-rates[data-service-commission] :is(th[scope="row"],.vitrine-service-section th:first-child) {
-    grid-column:1 / -1;
-  }
-  .vitrine-service-rates[data-service-commission] .vitrine-service-section:has(.vitrine-services-commission) th:first-child {
-    grid-column:1 / -2;
-  }
-  .vitrine-service-rates[data-service-commission] .vitrine-services-rate .field-input { inline-size:100%; }
+  .vitrine .vitrine-trip-services-dialog .modal-head { gap:8px; }
+  .vitrine-trip-services-dialog .modal-title { font-size:16px; }
+  .vitrine-trip-services-dialog .vitrine-services-client:not([hidden]) { font-size:12px; }
+  .vitrine-trip-services-dialog .vitrine-services-storage { gap:6px; }
+  .vitrine-trip-services-dialog .vitrine-storage-entry { grid-template-columns:minmax(0,1fr); }
+  .vitrine-trip-services-dialog .vitrine-service-lines-table .vitrine-services-rate { flex-wrap:wrap; }
+  .vitrine-trip-services-dialog .vitrine-service-lines-table .number-input { position:relative; padding-block-start:0; }
+  .vitrine-trip-services-dialog .vitrine-service-rates :is(th,td) { padding-inline:3px; }
+  .vitrine-trip-services-dialog .vitrine-service-rates .number-btn { inline-size:13px; }
+  .vitrine-trip-services-dialog .vitrine-service-rates .number-input .field-input { padding-inline:1px; }
+}
+@media(max-width:380px) {
+  .vitrine-trip-services-dialog .vitrine-services-storage { grid-template-columns:repeat(2,minmax(0,136px)); }
+}
+@media(max-height:500px) {
+  .vitrine .vitrine-trip-services-dialog .modal-head { padding-block:6px; }
+  .vitrine .vitrine-trip-services-dialog .modal-foot { padding-block:5px; }
 }
 
 /* Выпадающие списки */
@@ -3955,11 +4077,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-catalog-toolbar h1 { margin:0; }
 .vitrine .vitrine-catalog-toolbar h1, .vitrine .vitrine-editor-title.vitrine-unload-title,
-.vitrine .vitrine-trip-services-dialog [data-services-context],
 .vitrine .vitrine-avtovyvoz-toolbar [data-trip-view-link][aria-current="page"],
 .vitrine .vitrine-table tr[data-trip-date-divider] span { font:400 18px var(--font); }
 .vitrine :is(.vitrine-catalog-toolbar h1,.vitrine-unload-title) strong,
-.vitrine .vitrine-trip-services-dialog [data-services-context],
 .vitrine .vitrine-avtovyvoz-toolbar [data-trip-view-link][aria-current="page"] strong,
 .vitrine .vitrine-table tr[data-trip-date-divider] span { font-weight:700; }
 .vitrine .vitrine-catalog-search, .vitrine .vitrine-catalog-actions, .vitrine .vitrine-grid-tools {

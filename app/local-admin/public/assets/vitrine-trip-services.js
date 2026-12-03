@@ -2,7 +2,6 @@
 (window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
   const fetch = scope?.request ?? window.fetch.bind(window);
-  const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   const dialog=document.getElementById('trip-services-dialog');
   if (!dialog) return;
 
@@ -10,7 +9,7 @@
   const errorText=dialog.querySelector('[data-services-message]');
   const tripContext=dialog.querySelector('[data-services-context]');
   const titleFallback=dialog.querySelector('[data-services-title-fallback]');
-  const defaultTitle=titleFallback.textContent;
+  const containerTitle=dialog.querySelector('[data-services-container]');
   const terminalTitle=dialog.querySelector('#trip-services-title-terminal');
   const titleDetails=dialog.querySelector('#trip-services-title-details');
   const tariffOpen=dialog.querySelector('[data-services-tariff-open]');
@@ -37,19 +36,14 @@
     ['BC','before_clearance','СВХ'],
     ['BE','after_clearance','После выпуска'],
   ];
-  const summaries=dialog.querySelector('[data-terminal-summaries]');
-  const storageSummary=summaries.querySelector('[data-terminal-summary="storage"]');
-  const serviceSummary=summaries.querySelector('[data-terminal-summary="services"]');
   const storageNotice=dialog.querySelector('[data-storage-notice]');
-  const pager=dialog.querySelector('[data-services-pages]');
-  const pageStatus=pager.querySelector('[role="status"]');
-  const pageButtons=[...pager.querySelectorAll('button')];
   const content=dialog.querySelector('[data-services-items]');
   const tbody=content.querySelector('[data-service-lines]');
   const storageBody=content.querySelector('[data-storage-lines]');
   const storageTable=storageBody.closest('table');
   const serviceTable=tbody.closest('table');
   const commissionColumn=serviceTable.querySelector('.vitrine-service-commission-column');
+  const commissionHeading=serviceTable.querySelector('[data-services-commission-heading]');
   const total=dialog.querySelector('[data-services-total]');
   const subtotal=total.querySelector('[data-services-subtotal]');
   const totalAmount=subtotal.querySelector('strong');
@@ -152,15 +146,14 @@
     const editions=dates.map((date,index)=>(dates.length>1 ? '['+(index+1)+'] ' : '')+'с '+format(date)).join(', ');
     const {terminal,container}=active.trip;
     tariffOpen.hidden=!(terminal && active.canEditTariff);
-    titleFallback.hidden=Boolean(terminal || editions || container);
-    titleFallback.textContent=titleFallback.hidden ? '' : defaultTitle;
-    tripContext.hidden=!titleFallback.hidden;
+    titleFallback.hidden=Boolean(container);
+    containerTitle.hidden=!container;
+    containerTitle.textContent=container??'';
+    tripContext.hidden=!(terminal || editions);
+    terminalTitle.hidden=!terminal;
     terminalTitle.textContent=terminal??'';
-    titleDetails.replaceChildren(
-      terminal && editions ? ' - ' : '',
-      editions ? node('span','vitrine-services-tariff-edition',editions) : '',
-      container ? (terminal || editions ? ' · ' : '')+container : '',
-    );
+    titleDetails.hidden=!editions;
+    titleDetails.textContent=editions;
     for (const line of lines) {
       const index=dates.length>1 ? dates.indexOf(line.tariffEdition()) : -1;
       line.tariffMarker.textContent=index===-1 ? '' : '['+(index+1)+']';
@@ -177,7 +170,7 @@
     }
     for (const {item,row} of active.lines.values()) {
       const options=selected.get(item.choiceGroup);
-      if (row.toggleAttribute('data-service-excluded',Boolean(options && !options.has(item.code)))) row.hidden=true;
+      row.hidden=Boolean(options && !options.has(item.code));
     }
   }
 
@@ -252,6 +245,7 @@
       const quantity=readQuantity(line.factor.value);
       const amount=quantity?.units ? lineAmount(readRate(line.base.value),quantity) : null;
       line.amount.textContent=amount===null ? '—' : money(amount);
+      line.amount.toggleAttribute('data-service-zero',quantity?.units===0n);
       if (amount!==null) section.amount+=amount;
       else if (!quantity || (quantity.units!==0n && line.base.value.trim()!=='')) section.complete=false;
       if (line.commission) {
@@ -293,96 +287,6 @@
     increase.disabled=disabled || (line.group ? days===storageDayLimit : shiftQuantity(factor.value,1)===null);
   }
 
-  function showPage(index) {
-    const {pages}=active;
-    active.page=index;
-    pages.forEach((rows,i)=>rows.forEach(row=>row.hidden=i!==index));
-    showTables(pages[index]);
-    pager.hidden=pages.length<2;
-    pageStatus.textContent=(index+1)+' / '+pages.length;
-    pageButtons[0].disabled=index===0;
-    pageButtons[1].disabled=index===pages.length-1;
-  }
-
-  function showPageWith(row) {
-    row=row?.closest('tr');
-    const index=active.pages.findIndex(rows=>rows.includes(row));
-    showPage(Math.max(0,index));
-  }
-
-  function fitPages(anchor) {
-    active.fitAnchor=anchor;
-    const rows=[...storageBody.rows,...tbody.rows].filter(row=>!row.hasAttribute('data-service-excluded'));
-    showTables(rows);
-    if (!rows.length) {
-      active.pages=[[]];
-      showPage(0);
-      return;
-    }
-    rows.forEach(row=>row.hidden=false);
-    const room=()=>parseFloat(getComputedStyle(dialog).maxHeight)-form.offsetHeight+content.offsetHeight-7;
-    const header=storageTable.tHead.getBoundingClientRect().height;
-    const gap=parseFloat(getComputedStyle(serviceTable).marginBlockStart)||0;
-    pager.hidden=true;
-    if (content.offsetHeight<=room()) {
-      active.pages=[rows];
-    } else {
-      pager.hidden=false;
-      const available=room();
-      active.pages=[[]];
-      let used=0;
-      let hasStorage=false;
-      rows.forEach((row,index)=>{
-        const height=row.getBoundingClientRect().height;
-        const next=row.classList.contains('vitrine-service-section') ? (rows[index+1]?.getBoundingClientRect().height??0) : 0;
-        const isStorage=row.parentElement===storageBody;
-        const space=isStorage ? (hasStorage ? 0 : header) : (hasStorage && row===tbody.firstElementChild ? gap : 0);
-        if (used && used+space+height+next>available) {
-          active.pages.push([]);
-          used=isStorage ? header : 0;
-          hasStorage=false;
-        } else {
-          used+=space;
-        }
-        active.pages.at(-1).push(row);
-        used+=height;
-        hasStorage||=isStorage;
-      });
-    }
-    showPageWith(anchor);
-  }
-
-  function showTables(rows) {
-    storageTable.hidden=!rows.some(row=>row.parentElement===storageBody);
-    serviceTable.hidden=!rows.some(row=>row.parentElement===tbody);
-  }
-
-  for (const button of pageButtons) {
-    button.addEventListener('click',()=>{
-      showPage(active.page+Number(button.dataset.servicesStep));
-      active.fitAnchor=active.pages[active.page][0];
-      if (button.disabled) pageButtons.find(other=>!other.disabled)?.focus();
-    });
-  }
-
-  on(window,'resize',()=>{
-    if (dialog.open && active?.pages) {
-      fitPages(document.activeElement?.closest('[data-service-line]')??active.pages[active.page][0]);
-    }
-  });
-
-  function fitAfterInput(row) {
-    const context=active;
-    context.fitAnchor=row;
-    if (context.fitPending) return;
-    context.fitPending=true;
-    requestAnimationFrame(()=>{
-      if (active!==context || !dialog.open) return;
-      context.fitPending=false;
-      fitPages(context.fitAnchor);
-    });
-  }
-
   function storageDraft(context) {
     const dates={};
     for (const [column,field] of context.dateFields) {
@@ -408,27 +312,34 @@
     return periods;
   }
 
-  function summaryRow(table,label,overall=false) {
-    const row=node('tr',overall ? 'vitrine-terminal-summary-total' : '');
-    const heading=node('th','',label);
-    heading.scope='row';
-    row.append(heading);
-    table.tBodies[0].append(row);
-    return row;
+  function storageSideCell(row,scope) {
+    const cell=node('td');
+    cell.dataset.storageSide=scope;
+    row.append(cell);
+    return cell;
   }
 
-  function appendStorageSummary(context,key,label,sides) {
-    const row=summaryRow(storageSummary,label,key==='all');
+  function storageSummary(context,key,label,fact,sides) {
+    const overall=key==='all';
+    const row=node('tr',overall ? 'vitrine-storage-total' : 'vitrine-storage-period');
+    const heading=node('th','',label);
+    heading.scope='row';
+    if (overall) heading.colSpan=2;
+    row.append(heading);
+    if (!overall) row.append(node('td','',fact));
     const outputs=new Map();
     for (const {scope} of sides) {
-      const cell=node('td');
+      const cell=storageSideCell(row,scope);
+      const values=node('div','vitrine-storage-summary-values');
       const days=node('small','','—');
       const amount=node('strong','','—');
-      cell.append(amount,days);
-      row.append(cell);
+      days.hidden=true;
+      values.append(days,amount);
+      cell.append(values);
       outputs.set(scope,{days,amount});
     }
     context.storageSummaries.set(key,outputs);
+    storageBody.append(row);
   }
 
   function showStorageQuote(context,days,storage) {
@@ -436,91 +347,81 @@
     context.storageGroups.clear();
     context.storageSummaries=new Map();
     storageBody.replaceChildren();
-    storageSummary.tBodies[0].replaceChildren();
     const sides=[
       {scope:'terminal',caption:'Терминалу',visible:Object.hasOwn(storage,'terminal')},
       {scope:'client',caption:'Клиенту',visible:storage.clientVisible},
     ];
     for (const {scope,visible} of sides) {
-      storageTable.querySelector('[data-storage-scope="'+scope+'"]').hidden=!visible;
-      storageSummary.querySelector('[data-summary-side="'+scope+'"]').hidden=!visible;
+      storageTable.querySelector('[data-storage-side="'+scope+'"]').hidden=!visible;
+      storageTable.querySelector('[data-storage-side-column="'+scope+'"]').hidden=!visible;
     }
     const visibleSides=sides.filter(side=>side.visible)
       .map(side=>({...side,periods:storage[side.scope] ? storageByPeriod(storage[side.scope]) : null}));
-    storageSummary.hidden=!visibleSides.length;
-    summaries.hidden=storageSummary.hidden && serviceSummary.hidden;
     const hasQuote=visibleSides.some(side=>side.periods);
     for (const [column,stage,label] of storagePeriods) {
-      if (visibleSides.length) appendStorageSummary(context,column,label,visibleSides);
       if (!Object.hasOwn(context.initialDays,column) && !hasQuote) continue;
-      const row=node('tr');
-      const heading=node('th','',label);
-      heading.scope='row';
-      row.append(heading,node('td','',days[column]||'—'));
-      storageBody.append(row);
-      for (const {scope,caption,periods} of visibleSides) {
-        const cell=node('td');
-        row.append(cell);
-        if (!periods) {
-          cell.textContent='—';
-          continue;
-        }
+      storageSummary(context,column,label,days[column]==='' ? '—' : days[column]??'—',visibleSides);
+      const tariffs=visibleSides.map(({scope,caption,periods})=>{
+        if (!periods) return {scope,entries:[]};
         const key=scope+':'+column;
         const saved=storage.overrides?.[key]?.map(({days,rate,from,modified})=>({
           base:rate===null ? '' : money(BigInt(rate)),factor:String(days),from,modified,
         }));
-        const draft=context.storageEdits.get(key)??saved;
         const auto=[...periods[stage].values()];
-        const entries=draft??(auto.length ? auto : [{base:'',factor:'0',from:null}]);
-        const group={scope,key,column,lines:[],row,cell};
+        const entries=context.storageEdits.get(key)??saved??(auto.length ? auto : [{base:'',factor:'0',from:null}]);
+        const group={scope,key,column,lines:[]};
         context.storageGroups.set(key,group);
-        for (const [index,entry] of entries.entries()) {
+        return {scope,caption,entries,group};
+      });
+      const rowCount=Math.max(0,...tariffs.map(tariff=>tariff.entries.length));
+      for (let index=0;index<rowCount;index++) {
+        const row=node('tr','vitrine-storage-rate-row');
+        row.append(node('td'),node('td'));
+        for (const {scope,caption,entries,group} of tariffs) {
+          const cell=storageSideCell(row,scope);
+          if (!entries[index]) continue;
           const item={label,accessible:caption+' · '+label+(entries.length>1 ? ' · '+(index+1) : ''),
             editable:storage.editable?.[scope]};
-          renderLine(item,key+':'+index,entry,group);
+          renderLine(item,group.key+':'+index,entries[index],group,cell);
         }
+        storageBody.append(row);
       }
     }
-    if (visibleSides.length) appendStorageSummary(context,'all','Итого',visibleSides);
+    if (visibleSides.length) storageSummary(context,'all','Итого хранение',null,visibleSides);
+    storageTable.hidden=!storageBody.rows.length;
     const messages=[storage.message,storage.clientMessage].filter(Boolean);
     storageNotice.hidden=!messages.length;
     storageNotice.textContent=messages.join(' ');
     preview();
-    if (context.pages) {
-      const anchor=context.fitAnchor?.isConnected ? context.fitAnchor : undefined;
-      fitPages(anchor);
-    }
   }
 
-  function sectionRow(label,choiceGroup) {
-    const row=node('tr','vitrine-service-section');
-    const title=node('th','',label);
-    const showCommission=active.commission && choiceGroup==='BK';
-    title.colSpan=active.commission && !showCommission ? 5 : 4;
-    row.append(title);
-    if (showCommission) row.append(node('th','vitrine-services-commission','Наценка ТО'));
-    tbody.append(row);
+  function serviceSummarySide(row,label) {
+    const cell=node('td','vitrine-service-summary-side');
+    const amount=node('strong','','—');
+    cell.append(node('small','',label),amount);
+    row.append(cell);
+    return {cell,amount};
   }
 
   function serviceSummaryRow(label,includeCommission,overall=false) {
-    const row=summaryRow(serviceSummary,label,overall);
-    const amount=node('strong','','—');
-    const amountCell=node('td');
-    amountCell.append(amount);
-    row.append(amountCell);
+    const row=node('tr',overall ? 'vitrine-service-total' : 'vitrine-service-section');
+    const title=node('th','',label);
+    title.scope='row';
+    title.colSpan=3;
+    row.append(title);
+    const {amount}=serviceSummarySide(row,'Терминалу');
     let commission=null, client=null;
     if (active.commission) {
-      const clientCell=node('td');
-      client=node('strong','','—');
-      clientCell.append(client);
+      const side=serviceSummarySide(row,'Клиенту');
+      client=side.amount;
       if (includeCommission) {
-        const markup=node('small','','Наценка ТО ');
+        const markup=node('small','vitrine-service-summary-commission','Наценка ТО ');
         commission=node('span','','—');
         markup.append(commission);
-        clientCell.append(markup);
+        side.cell.append(markup);
       }
-      row.append(clientCell);
     }
+    tbody.append(row);
     return {amount,commission,client};
   }
 
@@ -530,8 +431,6 @@
       if (line.useQuote) line.base.value=line.quote?.amount??'';
     }
     preview();
-    const anchor=document.activeElement?.closest('[data-service-line]')??context.pages?.[context.page]?.[0];
-    fitAfterInput(anchor);
   }
 
   async function postServices(body,signal) {
@@ -576,7 +475,6 @@
       if (active===context && context.storagePreview===request) {
         context.storagePreview=null;
         showStorageQuote(context,{},{...context.pendingStorage,message:error.message});
-        fitAfterInput(context.fitAnchor);
       }
       return error.message;
     });
@@ -667,8 +565,8 @@
     storageFields.hidden=!storageFields.childElementCount;
   }
 
-  function renderLine(item,id,entry,group=null) {
-    const row=group?.row??node('tr');
+  function renderLine(item,id,entry,group=null,storageCell=null) {
+    const row=storageCell?.parentElement??node('tr');
     const element=group ? node('div','vitrine-storage-entry') : row;
     element.dataset.serviceLine=id;
     const base=node('input','field-input');base.type='text';base.inputMode='decimal';base.maxLength=22;
@@ -695,7 +593,7 @@
     let commission=null;
     if (group) {
       element.append(rateFields,stepper,amount);
-      group.cell.append(element);
+      storageCell.append(element);
     } else {
       const service=node('th','',item.label);
       service.scope='row';
@@ -743,7 +641,6 @@
           from:line.base.value===line.entry.base ? line.entry.from : null})));
       }
       preview();
-      fitAfterInput(row);
     };
     base.addEventListener('input',()=>{
       base.removeAttribute('aria-invalid');
@@ -784,30 +681,26 @@
     active.canEditTariff=data.canEditTariff===true;
     showClient(active,data.client);
     active.commission=commission;
-    commissionColumn.hidden=!commission;
+    commissionColumn.hidden=commissionHeading.hidden=!commission;
     serviceTable.toggleAttribute('data-service-commission',Boolean(commission));
-    serviceSummary.querySelector('[data-summary-side="client"]').hidden=!commission;
-    serviceSummary.tBodies[0].replaceChildren();
-    serviceSummary.hidden=!items.length;
+    serviceTable.hidden=!items.length;
     renderStorage(active,data);
     let section;
     for (const item of items) {
       if (item.section!==section) {
         section=item.section;
-        sectionRow(section,item.choiceGroup);
         active.serviceSummaries.set(section,serviceSummaryRow(section,item.choiceGroup==='BK'));
       }
       const entries=Object.entries(item.saved);
       if (entries.length) entries.forEach(([id,entry])=>renderLine(item,id,entry));
       else renderLine(item,item.code,null);
     }
-    if (items.length) active.allServicesSummary=serviceSummaryRow('Итого',false,true);
+    if (items.length) active.allServicesSummary=serviceSummaryRow('Итого услуги',false,true);
     content.hidden=total.hidden=false;
     save.hidden=!editable;
     save.disabled=!editable;
     cancel.textContent=editable ? 'Отмена' : 'Закрыть';
     showStorageQuote(active,active.initialDays,active.initialStorage);
-    fitPages();
   }
 
   async function load(origin) {
@@ -816,10 +709,9 @@
     const context={origin,row,controller,lines:new Map(),dateFields:new Map(),serviceSummaries:new Map(),allServicesSummary:null,
       storageGroups:new Map(),storageEdits:new Map(),saving:false,retry:null};
     active=context;
-    content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageNotice.hidden=true;
-    summaries.hidden=storageSummary.hidden=serviceSummary.hidden=true;
-    terminalTitle.textContent=titleDetails.textContent='';
-    titleFallback.textContent=defaultTitle;
+    content.hidden=total.hidden=tripContext.hidden=storageFields.hidden=storageNotice.hidden=true;
+    containerTitle.hidden=true;
+    terminalTitle.textContent=titleDetails.textContent=containerTitle.textContent='';
     titleFallback.hidden=false;
     showClient(context,null);
     errorText.hidden=false;
@@ -829,6 +721,7 @@
     cancel.textContent='Отмена';
     origin.querySelector('[data-trip-services-button]').setAttribute('aria-expanded','true');
     dialog.showModal();
+    content.parentElement.scrollTop=0;
     try {
       const data=await readServices(context,controller.signal);
       if (active===context) render(data);
@@ -1066,7 +959,6 @@
         const amount=storageLineAmount(line);
         if (amount===null || total+amount>limit) {
           const field=days===null ? line.factor : line.base;
-          showPageWith(line.row);
           field.setAttribute('aria-invalid','true');
           field.focus();
           window.PlanexNotifications.show({tone:'danger',
@@ -1106,7 +998,6 @@
         return;
       }
     }
-    context.fitAnchor=document.activeElement?.closest('[data-service-line]')??context.pages?.[context.page]?.[0];
     const items={},commissionEdits={};
     for (const [id,line] of context.lines) {
       if (!line.item.editable) continue;
@@ -1124,8 +1015,6 @@
       const invalid=!quantity ? line.factor : validAmount ? null : rate===null ? line.base : line.factor;
       if (invalid) {
         invalid.setAttribute('aria-invalid','true');
-        context.fitAnchor=invalid.closest('tr');
-        showPageWith(context.fitAnchor);
         invalid.focus();
         const field=invalid===line.base ? 'ставку' : 'количество';
         window.PlanexNotifications.show({tone:'danger',message:'Проверьте '+field+' услуги «'+line.item.label+'».'});
@@ -1137,8 +1026,6 @@
         const amount=value===null ? 0n : readRate(value);
         if (amount===null || amount<0n) {
           line.commission.setAttribute('aria-invalid','true');
-          context.fitAnchor=line.row;
-          showPageWith(line.row);
           line.commission.focus();
           window.PlanexNotifications.show({tone:'danger',message:'Введите неотрицательную наценку ТО в рублях.'});
           return;

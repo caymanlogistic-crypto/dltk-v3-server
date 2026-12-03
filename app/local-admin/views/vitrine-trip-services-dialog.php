@@ -1,16 +1,21 @@
 <dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog"
-        aria-labelledby="trip-services-title-fallback trip-services-title-terminal trip-services-title-details">
+        aria-labelledby="trip-services-title">
   <form data-trip-services-form>
     <header class="modal-head">
-      <h2 class="modal-title" id="trip-services-title"
-          aria-labelledby="trip-services-title-fallback trip-services-title-terminal trip-services-title-details">
-        <span class="vitrine-sr-only" id="trip-services-title-fallback" data-services-title-fallback>Услуги терминала</span>
-        <span data-services-context hidden><span id="trip-services-title-terminal"></span><button type="button" class="btn btn-secondary btn-icon" data-services-tariff-open
-          aria-label="Настройки тарифов терминала" aria-haspopup="dialog"
-          aria-controls="trip-services-tariff-dialog" aria-expanded="false" hidden>
+      <div class="vitrine-services-heading">
+        <h2 class="modal-title" id="trip-services-title">
+          <span data-services-title-fallback>Услуги терминала</span><span data-services-container hidden></span>
+        </h2>
+        <div class="vitrine-services-terminal" data-services-context hidden>
+          <span id="trip-services-title-terminal"></span>
+          <button type="button" class="btn btn-secondary btn-icon" data-services-tariff-open
+                  aria-label="Настройки тарифов терминала" aria-haspopup="dialog"
+                  aria-controls="trip-services-tariff-dialog" aria-expanded="false" hidden>
             <?php require __DIR__.'/vitrine-settings-icon.php'; ?>
-          </button><span id="trip-services-title-details"></span></span>
-      </h2>
+          </button>
+          <span class="vitrine-services-tariff-edition" id="trip-services-title-details" hidden></span>
+        </div>
+      </div>
       <div class="vitrine-services-client" data-services-client hidden>
         <span data-services-client-name></span>
         <button type="button" class="btn btn-secondary btn-icon" data-services-client-open
@@ -19,39 +24,30 @@
           <?php require __DIR__.'/vitrine-settings-icon.php'; ?>
         </button>
       </div>
+      <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Даты хранения" hidden></div>
     </header>
     <div class="modal-body">
       <p data-services-message role="status" hidden></p>
-      <div class="vitrine-services-storage" data-services-storage role="group" aria-label="Хранение" hidden></div>
-      <section class="vitrine-terminal-summaries" data-terminal-summaries aria-label="Итоги расчёта" hidden>
-        <?php foreach (['storage'=>'Хранение', 'services'=>'Услуги'] as $group=>$caption): ?>
-        <table class="vitrine-terminal-summary" data-terminal-summary="<?= $escape($group) ?>" hidden>
-          <caption><?= $escape($caption) ?></caption>
-          <thead>
-            <tr>
-              <th scope="col"><span class="vitrine-sr-only"><?= $group==='storage' ? 'Период' : 'Раздел' ?></span></th>
-              <th scope="col" data-summary-side="terminal">Терминалу</th>
-              <th scope="col" data-summary-side="client" hidden>Клиенту</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-        <?php endforeach; ?>
-      </section>
       <p class="cell-muted" data-storage-notice role="status" hidden></p>
       <div data-services-items hidden>
         <table class="vitrine-service-rates vitrine-storage-table" aria-label="Хранение" hidden>
+          <colgroup>
+            <col class="vitrine-storage-period-column">
+            <col class="vitrine-storage-fact-column">
+            <col data-storage-side-column="terminal">
+            <col data-storage-side-column="client">
+          </colgroup>
           <thead>
             <tr>
               <th scope="col">Период</th>
               <th scope="col">Факт, дн.</th>
-              <th scope="col" data-storage-scope="terminal">Терминалу</th>
-              <th scope="col" data-storage-scope="client">Клиенту</th>
+              <th scope="col" data-storage-side="terminal">Терминалу</th>
+              <th scope="col" data-storage-side="client">Клиенту</th>
             </tr>
           </thead>
           <tbody data-storage-lines></tbody>
         </table>
-        <table class="vitrine-service-rates" aria-label="Услуги рейса" hidden>
+        <table class="vitrine-service-rates vitrine-service-lines-table" aria-label="Услуги рейса" hidden>
           <colgroup>
             <col>
             <col class="vitrine-service-rate-column">
@@ -59,6 +55,15 @@
             <col class="vitrine-service-amount-column">
             <col class="vitrine-service-commission-column" hidden>
           </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Услуга</th>
+              <th scope="col">Ставка</th>
+              <th scope="col">Количество</th>
+              <th scope="col">Сумма</th>
+              <th scope="col" data-services-commission-heading hidden>Наценка ТО</th>
+            </tr>
+          </thead>
           <tbody data-service-lines></tbody>
         </table>
       </div>
@@ -69,13 +74,10 @@
         <div data-storage-total="terminal" hidden>К оплате терминалу <strong></strong></div>
         <div data-storage-total="client" hidden>К выставлению клиенту <strong></strong></div>
       </div>
-      <div data-services-pages hidden>
-        <button type="button" class="btn btn-secondary btn-icon" data-services-step="-1" aria-label="Предыдущая страница услуг">‹</button>
-        <span role="status"></span>
-        <button type="button" class="btn btn-secondary btn-icon" data-services-step="1" aria-label="Следующая страница услуг">›</button>
+      <div class="vitrine-services-footer-actions">
+        <button type="button" class="btn btn-secondary" data-services-cancel autofocus>Отмена</button>
+        <button type="submit" class="btn btn-primary" data-services-save disabled>Сохранить</button>
       </div>
-      <button type="button" class="btn btn-secondary" data-services-cancel autofocus>Отмена</button>
-      <button type="submit" class="btn btn-primary" data-services-save disabled>Сохранить</button>
     </footer>
   </form>
 </dialog>
