@@ -3306,6 +3306,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .tariff-discount-payment { display:block; color:var(--success-text); font-weight:700; }
 .vitrine[data-vitrine-catalog-kind="terminals-main"] { --vitrine-default-width-D:300px; }
 .vitrine .vitrine-table td[data-multiline] { white-space:pre-line; overflow-wrap:anywhere; }
+.vitrine .vitrine-table[data-terminal-requisites] td:is([data-column="E"],[data-column="F"])[data-multiline] {
+  white-space:pre;
+  overflow-wrap:normal;
+  vertical-align:top;
+}
 .vitrine .tariff-discount-base { display:block; color:var(--text-muted); font-size:11px; }
 .vitrine .tariff-discount-total { font-weight:600; }
 .vitrine .tariff-discount-review { max-height:12rem; overflow:auto; margin:0; padding-inline-start:20px; }
@@ -4226,9 +4231,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-catalog-toolbar h1 { margin:0; }
 .vitrine .vitrine-catalog-toolbar h1, .vitrine .vitrine-editor-title.vitrine-unload-title,
 .vitrine .vitrine-avtovyvoz-toolbar [data-trip-view-link][aria-current="page"],
+.vitrine .vitrine-terminal-toolbar [data-terminal-view-link][aria-current="page"],
 .vitrine .vitrine-table tr[data-trip-date-divider] span { font:400 18px var(--font); }
 .vitrine :is(.vitrine-catalog-toolbar h1,.vitrine-unload-title) strong,
 .vitrine .vitrine-avtovyvoz-toolbar [data-trip-view-link][aria-current="page"] strong,
+.vitrine .vitrine-terminal-toolbar [data-terminal-view-link][aria-current="page"] strong,
 .vitrine .vitrine-table tr[data-trip-date-divider] span { font-weight:700; }
 .vitrine .vitrine-catalog-search, .vitrine .vitrine-catalog-actions, .vitrine .vitrine-grid-tools {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px;
@@ -4237,14 +4244,21 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-avtovyvoz-toolbar {
   display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
 }
-.vitrine .vitrine-avtovyvoz-toolbar > nav { justify-content:center; }
-.vitrine .vitrine-avtovyvoz-toolbar > nav > .vitrine-catalog-actions { flex-wrap:nowrap; }
-.vitrine .vitrine-avtovyvoz-toolbar [data-trip-view-link] { text-decoration:none; white-space:nowrap; line-height:24px; }
-.vitrine .vitrine-avtovyvoz-toolbar [data-trip-view-link][aria-current="page"] { line-height:24px; transform:translateY(-1px); }
+.vitrine .vitrine-terminal-toolbar {
+  display:grid; grid-template-columns:minmax(max-content,1fr) auto minmax(0,1.6fr);
+}
+.vitrine :is(.vitrine-avtovyvoz-toolbar,.vitrine-terminal-toolbar) > nav { justify-content:center; min-block-size:26px; }
+.vitrine :is(.vitrine-avtovyvoz-toolbar,.vitrine-terminal-toolbar) > nav > .vitrine-catalog-actions { flex-wrap:nowrap; }
+.vitrine .vitrine-catalog-toolbar :is([data-trip-view-link],[data-terminal-view-link]) { text-decoration:none; white-space:nowrap; line-height:24px; }
+.vitrine .vitrine-catalog-toolbar :is([data-trip-view-link],[data-terminal-view-link])[aria-current="page"] { line-height:24px; transform:translateY(-1px); }
 .vitrine .vitrine-avtovyvoz-toolbar > form {
   justify-self:end; margin-inline-start:0; min-inline-size:0; flex-wrap:nowrap;
 }
 .vitrine .vitrine-avtovyvoz-toolbar .vitrine-search-field { min-inline-size:0; }
+.vitrine .vitrine-terminal-toolbar > form {
+  justify-self:end; justify-content:flex-end; margin-inline-start:0; min-inline-size:0;
+}
+.vitrine .vitrine-terminal-heading p { margin:3px 0 0; color:var(--text-muted); overflow-wrap:anywhere; }
 .vitrine .vitrine-excel-button.btn-icon { display:inline-grid; place-items:center; flex:none; box-sizing:border-box; inline-size:var(--control-h); block-size:var(--control-h); }
 .vitrine :is([data-vitrine-undo],[data-vitrine-redo]):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-directory-import-form { margin:0; }
@@ -4328,6 +4342,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 @media(max-width:900px) {
   .vitrine .vitrine-avtovyvoz-toolbar { grid-template-columns:minmax(0,1fr); }
   .vitrine .vitrine-avtovyvoz-toolbar > form { max-inline-size:100%; }
+  .vitrine .vitrine-terminal-toolbar { grid-template-columns:minmax(0,1fr); }
+  .vitrine .vitrine-terminal-toolbar > nav { justify-content:flex-start; }
+  .vitrine .vitrine-terminal-toolbar > form { justify-self:start; justify-content:flex-start; }
 }
 
 .vitrine .vitrine-row-menu-trigger { font:700 16px/1 var(--font); opacity:.72; }

@@ -140,6 +140,9 @@ function vitrine_rows_endpoint(): never {
         };
         $columns=array_filter($columns,static fn(array $column): bool=>!isset($unsupported[$column['letter']]));
     }
+    if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['terminalRequisites']??null)!=='1') {
+        $columns=array_filter($columns,static fn(array $column): bool=>!isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$column['letter']]));
+    }
     $exportTripValues = $directory===null && $data['table']['slug']==='vyvoz' && array_key_exists('excelColumns',$_GET);
     if ($exportTripValues) {
         $requestedColumns = $_GET['excelColumns'];
@@ -407,7 +410,17 @@ function vitrine_save_cell(): never {
         require_once __DIR__.'/WorkspaceTripRowOrder.php';
         workspace_trip_row_reorder();
     }
-    if ($directory==='terminal-discounts') throw new ApiError('readonly','Откройте скидку из ячейки.',403);
+    if ($directory==='terminal-discounts') {
+        if (($_SERVER['REQUEST_METHOD']??null)==='POST') {
+            $body=wbody();
+            $action=$body['action']??null;
+            if ($action==='check_discount_row' || $action==='change_discount_row') {
+                require_once __DIR__.'/WorkspaceTerminalTariffDiscounts.php';
+                workspace_terminal_tariff_discount_row_change($body,$action==='check_discount_row');
+            }
+        }
+        throw new ApiError('readonly','Откройте скидку из ячейки.',403);
+    }
     if ($directory !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $directoryBody = wbody();
         if (in_array($directoryBody['action']??null,['pasteRange','undoRange'],true)) {

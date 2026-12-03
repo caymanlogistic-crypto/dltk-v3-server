@@ -8,6 +8,7 @@
   const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   if (!actions && !draftBody && !isEmployeeDirectory) return;
   const remove = actions?.querySelector('[data-directory-delete]');
+  const discountRowChange = actions?.querySelector('[data-discount-row-change]');
   const archiveToggle = actions?.querySelector('[data-directory-archive-toggle]');
   const greyToggle = actions?.querySelector('[data-trip-row-grey-toggle]');
   const related = actions?.querySelector('[data-directory-related]');
@@ -32,6 +33,9 @@
   const onError = error => notice(error.message || 'Не удалось выполнить действие.',error.code === 'entry_in_use' ? 'info' : 'danger');
   const pluralRows = new Intl.PluralRules('ru');
   const deleteLabel = count => 'Удалить '+count+' '+({one:'строку',few:'строки',many:'строк',other:'строк'})[pluralRows.select(count)];
+  const showDate = iso => iso.split('-').reverse().join('.');
+  const rowDiscount = row => JSON.parse(row.dataset.discountStop ?? 'null');
+  const discountChangeLabel = action => action==='stop' ? 'Снять скидку' : 'Отменить запланированную скидку';
 
   function closeMenu(restoreFocus = false) {
     if (!trigger) return;
@@ -56,6 +60,11 @@
       tripDeleteKeys=canDeleteTripRows && rowHeader ? window.VitrineRange?.deletionRows(rowHeader)??null : null;
       const count=tripDeleteKeys?.length??1;
       remove.textContent=count>1 ? deleteLabel(count) : 'Удалить строку';
+    }
+    if (discountRowChange) {
+      const discount=rowDiscount(row);
+      discountRowChange.hidden=!discount;
+      if (discount) discountRowChange.textContent=discountChangeLabel(discount.action);
     }
     if (greyToggle) {
       greyToggle.hidden=!row.dataset.rowToken || row.hasAttribute('data-directory-archived');
@@ -115,6 +124,7 @@
     closeMenu(true);
     if (!control) return;
     if (control.matches('input')) control.focus({preventScroll:true});
+    else if (command.dataset.directoryCommand==='edit-discount') control.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
     else control.click();
   });
   actions?.addEventListener('keydown',event=>{
@@ -338,6 +348,10 @@
     const tr = cell.closest('tr');
     const action = forcedAction || archiveActionFor(tr);
     const row = {row:Number(cell.dataset.row),revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,rowToken:tr.dataset.rowToken};
+    if (action==='change_discount_row') {
+      row.discountRow=rowDiscount(tr);
+      if (!row.discountRow) return;
+    }
     const keys=tripDeleteKeys;
     if (action==='delete' && canDeleteTripRows && (keys?.length>1 || row.row<0)) {
       closeMenu(true);
@@ -349,15 +363,20 @@
     closeMenu(true);
     pending = true;
     try {
-      const result = action === 'delete' ? await request('check_delete',row) : {name:label};
+      const result = action==='change_discount_row' ? await request('check_discount_row',row)
+        : action==='delete' ? await request('check_delete',row) : {name:label};
       if (window.VitrineGrid.editing()) return;
       target = {action,row};
-      const heading = {restore:'Восстановить запись',archive:'Архивировать запись',delete:'Удалить запись'}[action];
+      const heading = action==='change_discount_row' ? discountChangeLabel(result.action)
+        : {restore:'Восстановить запись',archive:'Архивировать запись',delete:'Удалить запись'}[action];
       deleteDialog.querySelector('#directory-delete-title').textContent = heading;
       deleteDialog.querySelector('[type="submit"]').textContent =
-        {restore:'Восстановить',archive:'В архив',delete:'Удалить'}[action];
+        {restore:'Восстановить',archive:'В архив',delete:'Удалить',change_discount_row:'Подтвердить'}[action];
       deleteDialog.querySelector('[data-directory-delete-text]').textContent =
-        {restore:'Восстановить',archive:'Перенести в архив',delete:'Удалить'}[action]+' «'+result.name+'»?';
+        action==='change_discount_row' ? (result.action==='stop'
+          ? `Снять скидку «${result.name}» с ${showDate(result.date)}? Более ранние расчёты сохранятся.`
+          : `Отменить скидку «${result.name}», запланированную на ${showDate(result.date)}? Предыдущие условия сохранятся.`)
+          : {restore:'Восстановить',archive:'Перенести в архив',delete:'Удалить'}[action]+' «'+result.name+'»?';
       if (reason) {
         reasonField.hidden = reason.disabled = action !== 'delete';
         reason.value = '';
@@ -371,8 +390,15 @@
   }
   archiveToggle?.addEventListener('click',()=>confirmRow());
   remove?.addEventListener('click',()=>confirmRow('delete').catch(onError));
+  discountRowChange?.addEventListener('click',()=>confirmRow('change_discount_row').catch(onError));
   greyToggle?.addEventListener('click',()=>setRowGrey().catch(onError));
   if (deleteDialog) bindForm(deleteDialog, async fields => {
+    if (target.action==='change_discount_row') {
+      const result=await request(target.action,target.row);
+      refresh(result.action==='stop' ? `Скидка перестанет действовать с ${showDate(result.date)}.`
+        : `Запланированная скидка на ${showDate(result.date)} отменена.`);
+      return;
+    }
     if (target.action==='deleteRows') {
       if (window.VitrineGrid.rangeBusy()) throw new Error('Дождитесь сохранения таблицы.');
       await window.VitrineRange.pendingRowCopy?.()?.catch(()=>{});

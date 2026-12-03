@@ -3,19 +3,31 @@ declare(strict_types=1);
 $tariffs=$terminalTariffs;
 $terminalDirectoryQuery=workspace_terminal_tariff_directory_query((int)$catalogGrid['id']);
 $selectedTerminal=$tariffs['terminalOptions'][$tariffs['terminal']]??'';
+$priceSince=$tariffs['priceSince'] ? (new DateTimeImmutable($tariffs['priceSince']))->format('d.m.Y') : null;
 $canDownload=$tariffs['canDownload'];
 $excelUrl=$viewUrl('/api/vitrine/terminal-tariff-excel?'.http_build_query([
     'id'=>(int)$catalogGrid['id'],'tariffDate'=>$tariffs['date'],'tariffTerminal'=>$tariffs['terminal']]));
 ?>
-<section class="vitrine-catalog-toolbar" aria-label="Терминальные тарифы">
+<section class="vitrine-catalog-toolbar<?= $showTerminalViews ? ' vitrine-terminal-toolbar' : '' ?>" aria-label="Терминальные тарифы">
+  <?php if ($showTerminalViews): ?>
+  <div class="vitrine-terminal-heading">
+    <h1>Справочник: <strong><?= $escape(WORKSPACE_TERMINAL_DIRECTORY_TITLE) ?></strong></h1>
+    <?php if ($selectedTerminal!==''): ?>
+    <p><?= $escape($selectedTerminal) ?><?php if ($priceSince!==null): ?> с
+      <time datetime="<?= $escape($tariffs['priceSince']) ?>"><?= $escape($priceSince) ?></time><?php endif; ?></p>
+    <?php endif; ?>
+  </div>
+  <?php require __DIR__.'/vitrine-terminal-views.php'; ?>
+  <?php else: ?>
   <h1><?php if ($selectedTerminal!==''): ?>Тарифы терминала: <strong><?= $escape($selectedTerminal) ?></strong><?php if ($tariffs['priceSince']): ?>
-    (действуют тарифы с <time datetime="<?= $escape($tariffs['priceSince']) ?>"><?= $escape((new DateTimeImmutable($tariffs['priceSince']))->format('d.m.Y')) ?></time>)<?php endif; ?>
+    (действуют тарифы с <time datetime="<?= $escape($tariffs['priceSince']) ?>"><?= $escape($priceSince) ?></time>)<?php endif; ?>
     <?php else: ?><strong>Тарифы терминалов</strong><?php endif; ?></h1>
   <?php if ($selectedTerminal!==''): ?>
   <a class="vitrine-tariff-back" href="<?= $escape($viewUrl('/vitrine?'.http_build_query($terminalDirectoryQuery))) ?>">
     <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
     Вернуться в справочник терминалов
   </a>
+  <?php endif; ?>
   <?php endif; ?>
   <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>" data-terminal-tariff-filters
         data-terminal="<?= $escape($tariffs['terminal']) ?>">

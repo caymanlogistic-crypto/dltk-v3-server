@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=delivered-trip-lock'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=terminal-directory-delivered'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -21,6 +21,7 @@ $clientCatalog = $directory === 'clients';
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
 $terminalDiscountDirectory = $data['terminalDiscountDirectory'] ?? null;
+$canManageDiscountRows = !empty($terminalDiscountDirectory['canEdit']);
 $canManageDirectory = $catalogGrid['canEdit'] ?? false;
 $canReorderCatalogRows = ($catalogGrid['canReorder'] ?? $canManageDirectory)
     && !in_array($_GET['archive']??null,['1','all'],true);
@@ -53,7 +54,7 @@ $catalogFolders = [
 ];
 $boundCatalogMenu = $documentColorMenu = [];
 $isGroupedCatalog = $clientCatalog;
-$currentCatalogId = $directory==='entries' ? (int)($catalogGrid['id'] ?? 0) : 0;
+$currentCatalogId = in_array($directory,['entries','terminal-discounts'],true) ? (int)($catalogGrid['id'] ?? 0) : 0;
 foreach (vitrine_bound_catalog_menu($workspaceTables) as $item) {
     $kind = $item['kind'];
     if (workspace_is_document_status_catalog($kind)) {
@@ -74,6 +75,10 @@ foreach (vitrine_bound_catalog_menu($workspaceTables) as $item) {
     $boundCatalogMenu[] = $item;
 }
 $catalogKind = $currentTable['catalogKind'] ?? '';
+$terminalView = $terminalDiscountDirectory!==null ? 'discounts' : ($catalogKind==='terminals-main'
+    ? ($terminalTariffs!==null ? 'tariffs' : 'main') : null);
+$showTerminalViews = $terminalView!==null && !$embeddedCatalog;
+$terminalViewLabels = ['main'=>'Основное','tariffs'=>'Тарифы','discounts'=>'Скидки'];
 $systemDirectoryLinks = array_filter(
     ['employees'=>'Учётные записи', 'roles'=>'Роли', 'integrations'=>'Интеграции'],
     static fn(string $key): bool => match ($key) {
@@ -137,6 +142,9 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz): ?>
   <meta id="workspace-view-session" content="<?= hash('sha256','vitrine-view:'.csrf_token()) ?>">
   <?php endif; ?>
+  <?php if ($showTerminalViews && $currentCatalogId > 0 && empty($error)): ?>
+  <meta name="vitrine-terminal-navigation" content="<?= $currentCatalogId ?>" data-view="<?= $escape($terminalView) ?>" data-session="<?= hash('sha256','vitrine-terminal-view:'.csrf_token()) ?>">
+  <?php endif; ?>
   <meta id="vitrine-status-data" name="vitrine-status-data" content="<?= $escape(json_encode(['statuses'=>$data['statuses'] ?? [], 'palette'=>$data['palette'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>">
   <meta id="vitrine-order-statuses" content="<?= $escape(wjson(workspace_active_client_order_statuses())) ?>">
   <?php if (!empty($data['fieldColorLists'])): ?>
@@ -165,8 +173,8 @@ if ($tripViewFragment) ob_start();
   <?php if (!empty($data['containerTypeRules'])): ?>
   <meta id="vitrine-container-type-rules" content="<?= $escape(wjson($data['containerTypeRules'])) ?>">
   <?php endif; ?>
-  <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=1')) ?>"<?= !$embeddedCatalog ? ' data-await-tab' : '' ?>></script>
-  <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=document-navigation')) ?>"<?= !$terminalTariffs && ($initialLayout['widths'] || $initialLayout['visiblePinned']) ? ' data-prepare-grid-layout' : '' ?>></script>
+  <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff')) ?>"<?= !$embeddedCatalog ? ' data-await-tab' : '' ?>></script>
+  <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=terminal-views')) ?>"<?= !$terminalTariffs && ($initialLayout['widths'] || $initialLayout['visiblePinned']) ? ' data-prepare-grid-layout' : '' ?>></script>
   <meta id="workspace-preferences" name="workspace-preferences" content="<?= $escape(wjson($preferences)) ?>">
   <meta name="workspace-event-cursor" content="<?= (int)$eventCursor ?>">
   <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key((int)$currentUser['id'])) ?>">
@@ -174,7 +182,7 @@ if ($tripViewFragment) ob_start();
   <meta name="workspace-table" content="<?= $escape($currentTable['slug']) ?>">
   <meta name="vitrine-load-error" content="<?= $escape($error ?? '') ?>">
   <meta name="workspace-date-restrictions" content="<?= WORKSPACE_ENFORCE_DATE_RESTRICTIONS ? 'on' : 'off' ?>">
-  <title><?= $escape($currentTable['title']) ?> — ЛК ДЛТК</title>
+  <title><?= $escape($showTerminalViews && $terminalView!=='main' ? WORKSPACE_TERMINAL_DIRECTORY_TITLE.' · '.$terminalViewLabels[$terminalView] : $currentTable['title']) ?> — ЛК ДЛТК</title>
   <?php $vitrineStylesheet(); ?>
   <?php if ($loginArrival): ?>
   <link rel="expect" href="#workspace" blocking="render">
@@ -190,7 +198,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-dropoff.js?view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership')) ?>"></script><?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=terminal-quick-scope&view-mount=1&invoice-actual-margins=1&settlement-margin=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
@@ -234,7 +242,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2&discount-rows=1')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=read-only-polling'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=protected-columns&view-mount=1&container-paste=1&numbered-rows=2&row-feedback=2&invoice-forms=1&selected-delete=1&delivered-trip-lock=1')) ?>"></script>
@@ -251,14 +259,14 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog&discounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if (($terminalTariffs['canEditDiscount']??false) || ($terminalDiscountDirectory['canEdit']??false)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js?v=draft-rows&tab-ownership=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js?v=grid-drafts&tab-ownership=1&row-actions=1')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters&view-mount=1')) ?>"></script>
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
-  <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess']) || $isIntegrationDirectory): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1')) ?>"></script>
+  <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess']) || $isIntegrationDirectory || $canManageDiscountRows): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=check-result-reconcile')) ?>"></script>
@@ -360,13 +368,9 @@ if ($tripViewFragment) ob_start();
           <a class="nav-sub-item<?= $managerCurrent ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$managerCatalog)) ?>"<?= $managerCurrent ? ' aria-current="page"' : '' ?>>Сотрудники</a>
           <?php endif; ?>
           <?php foreach ($boundCatalogMenu as $item):
-            $current=$currentCatalogId===(int)$item['id'] && $terminalTariffs===null && $terminalDiscountDirectory===null;
+            $current=$currentCatalogId===(int)$item['id'];
           ?>
           <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'])) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
-          <?php if (($item['kind']??'')==='terminals-main'): ?>
-          <a class="nav-sub-item<?= $terminalTariffs!==null ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'].'&tariffs=1'.($terminalTariffs!==null && $systemLayout ? '&layoutScope=system' : ''))) ?>"<?= $terminalTariffs!==null ? ' aria-current="page"' : '' ?>>Тарифы терминалов</a>
-          <a class="nav-sub-item<?= $terminalDiscountDirectory!==null ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=terminal-discounts&id='.$item['id'])) ?>"<?= $terminalDiscountDirectory!==null ? ' aria-current="page"' : '' ?>>Скидки терминалов</a>
-          <?php endif; ?>
           <?php endforeach; ?>
         </div>
       </details>
@@ -433,7 +437,7 @@ if ($tripViewFragment) ob_start();
              href="<?= $escape($viewUrl('/vitrine?'.http_build_query($query))) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
             <?php if ($selected): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
           </a>
-          <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+          <?php if ($selected) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
         </span>
         <?php endforeach; ?>
       </nav>
@@ -479,8 +483,8 @@ if ($tripViewFragment) ob_start();
       <?php endif; ?>
     </section>
     <?php endif; ?>
-    <?php if ($canDeleteRows || $rowRelatedLabel || $isIntegrationDirectory) require __DIR__.'/vitrine-directory-row-actions.php';
-    if ($canDeleteRows) require __DIR__.'/vitrine-directory-row-dialogs.php';
+    <?php if ($canDeleteRows || $rowRelatedLabel || $isIntegrationDirectory || $canManageDiscountRows) require __DIR__.'/vitrine-directory-row-actions.php';
+    if ($canDeleteRows || $canManageDiscountRows) require __DIR__.'/vitrine-directory-row-dialogs.php';
     require __DIR__.'/vitrine-clear-cell-dialog.php';
     require __DIR__.'/vitrine-trip-delivered-dialog.php';
     require __DIR__.'/vitrine-hide-column-dialog.php';
