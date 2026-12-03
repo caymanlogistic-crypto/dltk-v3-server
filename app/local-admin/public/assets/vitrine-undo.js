@@ -19,8 +19,11 @@
   let statusRequest;
   let statusGeneration = 0;
   let statusQueued = false;
-  let remoteRefresh = null;
+  const remoteRefresh = new Map();
   let remoteTimer = null;
+  const acknowledgedEvents = new Set();
+  let pendingOwnEvents = null;
+  let pendingStatusRefresh = false;
   let latestBatch = 0n;
   let cursor = 0n;
   let expiredUndo = 0n;
@@ -139,17 +142,63 @@
       || window.VitrineGrid?.rangeBusy());
   }
 
-  async function updateView(reload, direction, restoration) {
-    if (reload || !window.VitrineRows) {
+  function currentViewUpdates(changes) {
+    const user = document.body.dataset.workspaceUser;
+    const catalog = document.body.dataset.vitrineCatalog;
+    const table = catalog ? null : document.body.dataset.workspaceTable;
+    const params = new URLSearchParams(location.search);
+    const catalogId = Number(params.get('id'));
+    const tariffMatrix = document.querySelector('[data-terminal-tariff-filters]');
+    const layout = window.VitrineDisplay?.layoutDefaultsKey;
+    const update = {rows:false,reloadRows:false,rowIds:new Set(),keepViewport:true,keepVisible:false,preferences:false,
+      statuses:false,reload:false,restoration:undefined};
+    for (const change of changes) {
+      const {viewChange:scope,actorId,restoration,refreshRows} = change;
+      if (!scope) {
+        // Events already stored in the outbox have no view scope.
+        update.rows = update.reloadRows = true;
+        update.preferences ||= Boolean(change.reload);
+        update.reload ||= Boolean(change.reload && tariffMatrix);
+        if (restoration) update.restoration = restoration;
+        continue;
+      }
+      const own = String(actorId)===user;
+      update.preferences ||= scope.systemColor || scope.systemLayouts.includes(layout) ||
+        (own && (scope.personalColor || scope.personalLayouts.includes(layout)));
+      update.statuses ||= scope.statusTables?.includes(table) ?? false;
+      const tariffGrid = scope.tariffs.includes(catalogId) &&
+        ['terminals-main','terminal-discounts'].includes(document.body.dataset.vitrineCatalogKind);
+      const tariffData = scope.tariffs.length>0 && (table==='vyvoz' || tariffGrid);
+      const tableChange = scope.tables.find(change=>change.slug===table && (change.rowsChanged || params.get('archive')!=='1'));
+      if (scope.grid || tariffData || tableChange) {
+        update.rows = true;
+        if (tableChange && table==='vyvoz') update.keepViewport = false;
+        if (tableChange && table==='vyvoz' && !restoration) update.keepVisible = true;
+        const affectedRows = refreshRows ?? (table==='vyvoz' ? tableChange?.rowIds : undefined);
+        update.reloadRows ||= scope.grid || tariffData || (tableChange?.rowsChanged && !affectedRows?.length);
+        for (const id of affectedRows??[]) update.rowIds.add(id);
+        if (restoration) update.restoration = restoration;
+      }
+      update.reload ||= Boolean(tariffMatrix && (scope.grid || tariffGrid));
+    }
+    return update;
+  }
+
+  async function updateView(changes, direction) {
+    const {rows,reloadRows,rowIds,keepViewport,keepVisible,preferences,statuses,reload,restoration} = currentViewUpdates(changes);
+    if (reload) {
       if (direction) sessionStorage.setItem('vitrine-undo-success',direction);
       location.reload();
       return;
     }
     if (direction) notice(messages[direction].success,'success');
     try {
-      await window.VitrineRows.refreshManifest({keepViewport:true,reloadRows:true,restoration});
+      const refreshPreferences = preferences && window.VitrineDisplay?.refreshPreferences?.();
+      const refreshRows = rows && window.VitrineRows?.refreshManifest({keepViewport,keepVisible,reloadRows,rowIds:[...rowIds],restoration});
+      const refreshStatuses = statuses && window.VitrineStatuses?.refresh();
+      await Promise.all([refreshPreferences,refreshRows,refreshStatuses]);
     } catch (error) {
-      notice(error.message,'warning');
+      if (error.name!=='AbortError') notice(error.message,'warning');
     }
   }
 
@@ -158,6 +207,8 @@
     const origin=document.activeElement;
     saving = true;
     let cancelled=false;
+    let acknowledgedEvent;
+    let statusCurrent=false;
     const copy = clipboardStep(direction);
     const expected = savedStep(direction);
     updateButtons();
@@ -184,44 +235,79 @@
         body:JSON.stringify({action:target,direction,table})
       };
       const request=window.fetch.bind(window);
+      pendingOwnEvents = [];
       const response=await (window.VitrineTripDelivered?.write(request,url,options) ?? request(url,options));
       const result = await response.json();
       if (!response.ok) throw Object.assign(new Error(result.error?.message || messages[direction].error),{code:result.error?.code});
+      acknowledgedEvent = result.eventId;
+      const realtimeCursor = window.WorkspaceLive?.cursor??0;
+      for (const id of acknowledgedEvents) if (id<=realtimeCursor) acknowledgedEvents.delete(id);
+      if (Number.isSafeInteger(acknowledgedEvent) && acknowledgedEvent>realtimeCursor) {
+        acknowledgedEvents.add(acknowledgedEvent);
+      }
+      statusGeneration++;
       setActions(result);
+      statusCurrent=true;
       const restoration = values ? {values,targets:table ? result.restoredCells : undefined,
         slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined} : null;
+      const change = {...result,actorId:document.body.dataset.workspaceUser,restoration};
       if (editorBusy()) {
         notice(messages[direction].success,'success');
-        remoteRefresh = {reload:remoteRefresh?.reload || result.reload,restoration};
+        remoteRefresh.set(Symbol(),change);
         scheduleRemoteRefresh();
       } else {
-        await updateView(result.reload,direction,restoration);
+        await updateView([change],direction);
       }
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
       if (!cancelled) notice(error.message,error.code==='trip_delivered_locked' ? 'info' : 'warning');
     } finally {
       saving = false;
+      const queuedEvents = pendingOwnEvents ?? [];
+      pendingOwnEvents = null;
+      for (const event of queuedEvents) {
+        if (event.id===acknowledgedEvent) acknowledgedEvents.delete(event.id);
+        else acceptUndoEvent(event);
+      }
       updateButtons();
       if (cancelled && origin?.isConnected && !origin.disabled) origin.focus({preventScroll:true});
-      await readStatus();
+      const refreshStatus = !statusCurrent || pendingStatusRefresh;
+      pendingStatusRefresh = false;
+      if (refreshStatus) await readStatus();
     }
   }
 
   function scheduleRemoteRefresh() {
-    if (remoteTimer!==null) return;
+    if (remoteTimer!==null || !remoteRefresh.size) return;
     remoteTimer = setTimeout(() => {
       remoteTimer = null;
-      if (!remoteRefresh || document.hidden || document.querySelector('dialog[open]') ||
+      if (!remoteRefresh.size || document.hidden || document.querySelector('dialog[open]') ||
           window.VitrineGrid?.editing() || document.activeElement?.matches('input, textarea, [contenteditable="true"]')) return;
       if (saving || window.VitrineGrid?.rangeBusy()) {
         scheduleRemoteRefresh();
         return;
       }
-      const change = remoteRefresh;
-      remoteRefresh = null;
-      void updateView(change.reload,undefined,change.restoration);
+      const changes = [...remoteRefresh.values()];
+      remoteRefresh.clear();
+      void updateView(changes);
     },120);
+  }
+
+  function acceptUndoEvent({id,data}) {
+    const acknowledged = acknowledgedEvents.delete(id);
+    for (const eventId of acknowledgedEvents) if (eventId<id) acknowledgedEvents.delete(eventId);
+    if (acknowledged) return;
+    const own = String(data.actorId)===document.body.dataset.workspaceUser;
+    if (own || data.viewChange?.permissions || !data.viewChange) scheduleStatusRefresh();
+    const update = currentViewUpdates([data]);
+    if (!update.rows && !update.preferences && !update.statuses && !update.reload) return;
+    remoteRefresh.set(JSON.stringify([own,data.viewChange??data.reload]),data);
+    scheduleRemoteRefresh();
+  }
+
+  function scheduleStatusRefresh() {
+    if (pendingOwnEvents) pendingStatusRefresh = true;
+    else void readStatus();
   }
 
   document.addEventListener('keydown',event => {
@@ -252,12 +338,14 @@
   });
   window.addEventListener('workspace:event',event => {
     const {event:type,data} = event.detail;
-    if (type==='undo.available') void readStatus();
-    if (type!=='workspace.undo') return;
-    void readStatus();
-    if (saving && String(data.actorId)===document.querySelector('meta[name="workspace-user"]')?.content) return;
-    remoteRefresh = {...remoteRefresh,reload:remoteRefresh?.reload || data.reload};
-    scheduleRemoteRefresh();
+    if (type==='undo.available') scheduleStatusRefresh();
+    if (type!=='workspace.undo' || !data) return;
+    const own = String(data.actorId)===document.body.dataset.workspaceUser;
+    if (pendingOwnEvents && own) {
+      pendingOwnEvents.push(event.detail);
+      return;
+    }
+    acceptUndoEvent(event.detail);
   });
   document.addEventListener('visibilitychange',() => {
     if (document.hidden) return;

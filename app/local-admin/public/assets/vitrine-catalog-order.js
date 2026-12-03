@@ -436,7 +436,7 @@
       function applyRemoteMove() {
         if (epoch!==departure || !active()) return;
         rememberMove(move.row,move.direction);
-        window.VitrineRows.refreshManifest({keepViewport:true,reordered:true}).catch(error=>{
+        window.VitrineRows.refreshManifest({keepViewport:true,keepVisible:true,reordered:true}).catch(error=>{
           if (epoch===departure && active()) window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
         });
       }

@@ -304,6 +304,11 @@
       dragLayout,
       dragTarget,
       rowUnit:key=>slots.get(key)?.units ?? units[recordPositions.get(key)],
+      matchesMounted(unit,row) {
+        const entry=entries[unit];
+        if (typeof entry==='string') return row.dataset.rowNumber===entry;
+        return Boolean(entry && row.dataset.tripDateDivider===entry.key && row.dataset.tripDateLabel===entry.label);
+      },
       dayEndUnits(key) {
         const index=markers.findIndex(marker=>marker.key===key);
         return days.get(markers[index+1]?.key) ?? entries.length;

@@ -200,6 +200,7 @@ function workspace_unload_write_point(int $catalogId,array $values,?int $entryId
         }
         workspace_audit(['category'=>'catalog','label'=>'Точки выгрузки','before'=>$before,
             'after'=>$after,'action'=>$old?'edit':'create']);
+        workspace_event('directory.changed',['key'=>$catalogId]);
         return ['id'=>$entryId,'revision'=>$revision,'values'=>workspace_unload_point_values($point)];
     } catch (Throwable $error) {
         if ($error instanceof PDOException && $error->getCode()==='23000') {
@@ -258,6 +259,7 @@ function workspace_unload_contacts(int $catalogId,int $entryId,?array $body=null
         wquery('UPDATE catalog_entries SET revision=revision+1 WHERE id=?',[$entryId]);
         workspace_audit(['category'=>'catalog','label'=>'Контакты точки выгрузки','before'=>['id'=>$entryId,'contacts'=>$old],
             'after'=>['id'=>$entryId,'contacts'=>$normalized],'action'=>'edit']);
+        workspace_event('directory.changed',['key'=>$catalogId]);
         $saved=$read();
         $primary=$saved ? workspace_unload_primary(['contact_name'=>$saved[0]['name']]+$saved[0]) : '';
         workspace_commit();

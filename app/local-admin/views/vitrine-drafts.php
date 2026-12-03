@@ -1,8 +1,13 @@
 <?php
 declare(strict_types=1);
+$tripGeneralDrafts = $data['tripGeneralDrafts'] ?? [];
+// Open tabs can request view fragments with the previous grid script.
+$compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGeneralDrafts)>1
+    && $initialTripWindow !== null && $initialTripWindow['end'] < $initialTripWindow['length'];
 ?>
 <?php if ($tripDraft): ?>
-<tbody data-trip-drafts<?= isset($tripDraft['compactInputs']['F']) && !isset($tripDraft['readOnly']['F']) ? ' data-trip-day-drafts' : '' ?> aria-label="Новые рейсы">
+<tbody data-trip-drafts<?= isset($tripDraft['compactInputs']['F']) && !isset($tripDraft['readOnly']['F']) ? ' data-trip-day-drafts' : '' ?> aria-label="Новые рейсы"
+       <?php if ($compactTripDrafts): ?>data-initial-draft-keys="<?= $escape(wjson($tripGeneralDrafts)) ?>"<?php endif; ?>>
 <?php else: ?>
 <tbody id="vitrine-draft-rows" aria-label="Новые записи справочника"
        data-draft-version="<?= $escape($catalogGrid['draftVersion'] ?? '') ?>"
@@ -22,6 +27,7 @@ declare(strict_types=1);
         'rowActions'=>$tripDraft!==null,'rowToken'=>$tripDraft['baseHash']??null,'tripDate'=>$tripDraft ? 'general' : null,
     ]),$keys);
     require __DIR__.'/vitrine-rows.php';
-})($columns,$tripDraft,$data['tripGeneralDrafts']??[],$catalogGrid['draftFields']??[],$catalogGrid['draftRowCount']??3,$escape,$columnClass,$initialColumnHidden);
+})($columns,$tripDraft,$compactTripDrafts ? array_slice($tripGeneralDrafts,0,1) : $tripGeneralDrafts,
+    $catalogGrid['draftFields']??[],$catalogGrid['draftRowCount']??3,$escape,$columnClass,$initialColumnHidden);
 ?>
 </tbody>

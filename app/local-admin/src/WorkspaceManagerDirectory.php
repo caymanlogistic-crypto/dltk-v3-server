@@ -70,6 +70,7 @@ function workspace_manager_write(int $catalogId,array $values,?int $entryId=null
             [$entryId,$manager['surname'],$manager['patronymic'],$manager['role_id'],$manager['phone'],$manager['email']]);
         workspace_audit(['category'=>'catalog','label'=>'Сотрудники','before'=>$old?['id'=>$entryId]+workspace_manager_values($old):null,
             'after'=>['id'=>$entryId]+workspace_manager_values($manager),'action'=>$old?'edit':'create']);
+        workspace_event('directory.changed',['key'=>$catalogId]);
         return ['id'=>$entryId,'revision'=>$revision,'values'=>workspace_manager_values($manager)];
     } catch (Throwable $error) {
         if ($error instanceof PDOException && $error->getCode()==='23000') {
