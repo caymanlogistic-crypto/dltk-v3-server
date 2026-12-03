@@ -41,7 +41,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): ?>
-              <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['export']??true) ? '' : ' data-no-export' ?><?= ($column['copy']??true)===false ? ' data-no-copy' : '' ?> class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>>
+              <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['export']??true) ? '' : ' data-no-export' ?><?= ($column['copy']??true)===false ? ' data-no-copy' : '' ?><?= isset($column['tripInvoiceGroup']) ? ' data-no-row-copy' : '' ?> class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>>
                 <span class="vitrine-column-letter"><?= $escape($column['letter']) ?><?php if (!$isAvtovyvoz && isset($column['derivedSource'])): ?>
                   <span class="vitrine-derived-icon" role="img" tabindex="0" aria-label="<?= $escape($column['derivedSource']) ?>">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>

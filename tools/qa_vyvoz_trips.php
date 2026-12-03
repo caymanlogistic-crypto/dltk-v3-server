@@ -226,9 +226,19 @@ function qa_vyvoz_apply(array $table,array $options,array $add): array {
             $clientTotal=workspace_trip_amount_minor($row['tripServicesClientTotal']??'');
             $terminalTotal=workspace_trip_amount_minor($row['values']['BL']??'');
             if ($clientTotal===null || $terminalTotal===null) throw new RuntimeException('Не рассчитан итог ТО на тестовом рейсе '.$ordinal.'.');
-            qa_vyvoz_paste($number,['Y'=>$expense,'CU'=>$invoice.'-К','CV'=>$fields['X'],'CW'=>$invoice.'-П','CX'=>$expense,
-                'CY'=>$invoice.'-ТОК','CZ'=>workspace_trip_amount_label($clientTotal),'DA'=>$invoice.'-ТОП',
-                'DB'=>workspace_trip_amount_label($terminalTotal)],$row['baseHash'],$request.'-invoice',revisions:$row['edits']??[]);
+            qa_vyvoz_paste($number,['Y'=>$expense],$row['baseHash'],$request.'-expense',revisions:$row['edits']??[]);
+            $invoices=[
+                'transport'=>['client'=>['number'=>$invoice.'-К','amount'=>$fields['X']],
+                    'provider'=>['number'=>$invoice.'-П','amount'=>$expense]],
+                'terminal'=>['client'=>['number'=>$invoice.'-ТОК','amount'=>workspace_trip_amount_label($clientTotal)],
+                    'provider'=>['number'=>$invoice.'-ТОП','amount'=>workspace_trip_amount_label($terminalTotal)]],
+            ];
+            foreach ($invoices as $group=>$sides) {
+                $target=['row'=>$number,'group'=>$group];
+                $state=workspace_trip_invoices_read($target);
+                workspace_trip_invoices_save($target+['version'=>$state['version'],'sides'=>$sides,
+                    'requestId'=>$request.'-invoice-'.$group]);
+            }
             $record=qa_vyvoz_record($table,$number);
             $stored=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
             if (($stored['V']??null)!==$fields['V'] || workspace_trip_display_group($stored['F']??null,$stored['tripClipboardDay']??null)!==$day) {

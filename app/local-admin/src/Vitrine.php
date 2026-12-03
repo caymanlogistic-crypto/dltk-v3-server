@@ -9,6 +9,7 @@ require_once __DIR__.'/VitrineRange.php';
 require_once __DIR__.'/WorkspaceVitrineQuickCatalog.php';
 require_once __DIR__.'/WorkspaceDirectoryExcel.php';
 require_once __DIR__.'/WorkspaceClientCatalogGrid.php';
+require_once __DIR__.'/WorkspaceTripInvoices.php';
 
 function vitrine_statuses_endpoint(): never {
     $key = 'workspace';
@@ -290,10 +291,6 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         workspace_trip_calc_input($value);
         return [];
     }
-    if ($data['table']['slug']==='vyvoz' && isset(WORKSPACE_TRIP_INVOICE_AMOUNTS[$column])) {
-        workspace_trip_calc_input($value);
-        return [];
-    }
     if ($value!=='' && $data['table']['slug']==='vyvoz' && isset($target['catalogBindings'][$column]) && in_array($column,['E','K'],true)) {
         $verified=$sourceRow!==null && vitrine_copied_value_matches($sourceRow,$source,$column,$value);
         if ($column==='K' && $verified && workspace_can('field','L','view',$data['table']['id'])) {
@@ -426,6 +423,10 @@ function vitrine_save_cell(): never {
     $raw = file_get_contents('php://input', false, null, 0, 100000);
     $body = json_decode((string)$raw, true);
     if (is_array($body) && class_exists(DiagnosticsRequest::class, false)) DiagnosticsRequest::$active?->classify($body);
+    if (in_array($body['action']??null,['readTripInvoices','saveTripInvoices'],true)) {
+        header('Cache-Control: no-store');
+        json_response($body['action']==='readTripInvoices' ? workspace_trip_invoices_read($body) : workspace_trip_invoices_save($body));
+    }
     if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
     if (($body['action']??null)==='saveTripServiceClientSettings') json_response(workspace_trip_services_save_client_settings($body));
@@ -498,9 +499,6 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
     $submittedValue=$body['value'];
-    if ($data['table']['slug']==='vyvoz' && isset(WORKSPACE_TRIP_INVOICE_AMOUNTS[$body['column']]) && !$body['reset']) {
-        $body['value']=workspace_trip_calc_input($submittedValue);
-    }
     $formulaField=workspace_trip_supports_formula($data['table']['slug'],$body['column']);
     $formula=$formulaField && !$body['reset'] && !$clear && str_starts_with(ltrim($submittedValue),'=')
         ? trim($submittedValue) : null;

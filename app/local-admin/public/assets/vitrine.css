@@ -3605,7 +3605,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   color:var(--preset-cell-text);
 }
 .vitrine .vitrine-dropoff-profile { white-space:pre-wrap; overflow-wrap:anywhere; max-height:min(20vh,130px); overflow:auto; }
-.vitrine td:is([data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]):not([data-frozen-column]) { position:relative; }
+.vitrine td:is([data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell],[data-trip-invoice-group]):not([data-frozen-column]) { position:relative; }
 .vitrine [data-trip-services-value]:empty::before { content:"—"; color:var(--text-muted); }
 .vitrine .vitrine-table td[data-trip-services-cell] { padding-inline:4px; }
 .vitrine-cell-with-action { padding-inline-end:30px; }
@@ -3635,6 +3635,21 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-driver-dialog .modal-foot { flex-wrap:wrap; }
 .vitrine-transport-actions { display:flex; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
 @media (max-width:440px) { .vitrine-transport-pair { grid-template-columns:minmax(0,1fr); } }
+.vitrine-invoice-cell:not(:has(> [data-trip-invoice-open])) { padding-inline-end:0; }
+.vitrine .vitrine-catalog-dialog.vitrine-trip-invoice-dialog { width:min(640px,calc(100vw - 24px)); overflow:hidden; }
+.vitrine-trip-invoice-dialog form { display:flex; flex-direction:column; max-block-size:calc(100dvh - 26px); }
+.vitrine-trip-invoice-dialog [hidden] { display:none; }
+.vitrine-trip-invoice-dialog .modal-body { align-content:start; }
+.vitrine-invoice-party { min-inline-size:0; border:1px solid var(--line-soft); }
+.vitrine-invoice-party h3 { margin:0; padding:7px 10px; background:var(--surface-muted); font:inherit; font-weight:700; }
+.vitrine-invoice-party-fields { display:flex; flex-wrap:wrap; gap:12px; padding:10px; }
+.vitrine-invoice-party-fields > :not([hidden]) { display:grid; align-content:start; gap:5px; flex:1 1 155px; min-inline-size:0; }
+.vitrine-invoice-party-fields .vitrine-invoice-field input { inline-size:100%; min-inline-size:0; }
+.vitrine-invoice-expected strong { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.vitrine-invoice-difference { color:var(--text-muted); overflow-wrap:anywhere; }
+.vitrine-invoice-difference[data-tone="success"] { color:var(--p-success); }
+.vitrine-invoice-difference[data-tone="warning"] { color:var(--p-warning); }
+.vitrine-trip-invoice-dialog .modal-foot { flex-wrap:wrap; }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog {
   width:min(860px,calc(100vw - 24px));
   overflow:hidden;
