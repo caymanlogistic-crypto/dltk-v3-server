@@ -9,6 +9,16 @@
   const form=dialog.querySelector('form');
   const errorText=dialog.querySelector('[data-services-message]');
   const tripContext=dialog.querySelector('[data-services-context]');
+  const titleFallback=dialog.querySelector('[data-services-title-fallback]');
+  const clientHeader=dialog.querySelector('[data-services-client]');
+  const clientName=dialog.querySelector('[data-services-client-name]');
+  const clientOpen=dialog.querySelector('[data-services-client-open]');
+  const clientDialog=document.getElementById('trip-services-client-dialog');
+  const clientForm=clientDialog.querySelector('form');
+  const clientFields=[...clientForm.querySelectorAll('input[name]')];
+  const clientCancel=clientForm.querySelector('[data-services-client-cancel]');
+  const clientSave=clientForm.querySelector('[data-services-client-save]');
+  window.VitrineCompactInput.decimalMoney.bind(clientForm.elements.H);
   const storageFields=dialog.querySelector('[data-services-storage]');
   const dateMask=window.VitrineCompactInput.date;
   const dateLabels={BA:'Закрытие',BB:'Выпуск',BD:'Убытие'};
@@ -36,6 +46,7 @@
   const quantityLimit=1000000000000n;
   const storageDayLimit=36600;
   let active=null;
+  let clientDraft=null;
 
   function node(tag,className,text) {
     const el=document.createElement(tag);
@@ -122,12 +133,13 @@
     const format=date=>date.split('-').reverse().join('.');
     const editions=dates.map((date,index)=>(dates.length>1 ? '['+(index+1)+'] ' : '')+'с '+format(date)).join(', ');
     const {terminal,container}=active.trip;
-    tripContext.hidden=!(terminal || editions || container);
+    titleFallback.hidden=Boolean(terminal || editions || container);
+    tripContext.hidden=!titleFallback.hidden;
     tripContext.replaceChildren(
-      terminal ? ' · '+terminal : '',
-      editions ? (terminal ? ' - ' : ' · ') : '',
+      terminal??'',
+      terminal && editions ? ' - ' : '',
       editions ? node('span','vitrine-services-tariff-edition',editions) : '',
-      container ? ' · '+container : '',
+      container ? (terminal || editions ? ' · ' : '')+container : '',
     );
     for (const line of lines) {
       const index=dates.length>1 ? dates.indexOf(line.tariffEdition()) : -1;
@@ -441,11 +453,58 @@
     return request.promise;
   }
 
-  function renderStorage(context,data) {
-    context.initialDays=data.days??{};
-    context.initialStorage=data.storage??{};
+  function showClient(context,client) {
+    context.client=client??{};
+    clientHeader.hidden=!client?.name;
+    clientName.textContent=client?.name??'';
+    clientOpen.hidden=!client?.settings;
+  }
+
+  function setInitialStorage(context,storage) {
+    context.initialStorage=storage??{};
     context.pendingStorage={showTotals:context.initialStorage.showTotals,clientVisible:context.initialStorage.clientVisible};
     if (Object.hasOwn(context.initialStorage,'terminal')) context.pendingStorage.terminal=null;
+  }
+
+  function applyClientCalculation(context,{client,storage,commissionRate}) {
+    showClient(context,client);
+    setInitialStorage(context,storage);
+    if (context.commission && Number.isSafeInteger(commissionRate)) context.commission.rate=commissionRate;
+    context.storagePreview?.controller.abort();
+    context.storagePreview=null;
+    const draft=storageDraft(context);
+    if (draft.invalid) showStorageQuote(context,{},context.pendingStorage);
+    else requestStorage(context,draft.dates);
+    window.VitrineRows?.refreshTripStorage(context.row,'BL');
+  }
+
+  async function readServices(context,signal) {
+    const url=window.VitrineGridScope.url('/api/vitrine/rows',{ids:[context.row],rowFilters:true});
+    const response=await fetch(url+'&tripServices=1',{signal,cache:'no-store'});
+    const data=await response.json();
+    if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error?.message||'Не удалось открыть услуги терминала.');
+    return data;
+  }
+
+  async function refreshClientCalculation(context) {
+    context.clientRefresh?.abort();
+    const controller=new AbortController();
+    context.clientRefresh=controller;
+    try {
+      const {client,storage,commission}=await readServices(context,controller.signal);
+      if (active===context && context.clientRefresh===controller && !controller.signal.aborted) {
+        applyClientCalculation(context,{client,storage,commissionRate:commission?.rate});
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && active===context) {
+        window.PlanexNotifications.show({tone:'danger',message:error.message});
+      }
+    }
+  }
+
+  function renderStorage(context,data) {
+    context.initialDays=data.days??{};
+    setInitialStorage(context,data.storage);
     context.initialRates=Object.fromEntries(data.items.map(item=>[item.code,item.rate]));
     for (const [column,label] of Object.entries(dateLabels)) {
       const state=data.dates?.[column];
@@ -592,6 +651,7 @@
     active.version=version;
     errorText.hidden=true;
     active.trip=trip??{};
+    showClient(active,data.client);
     active.commission=commission;
     commissionColumn.hidden=!commission;
     serviceTable.toggleAttribute('data-service-commission',Boolean(commission));
@@ -622,6 +682,8 @@
     active=context;
     content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageNotice.hidden=true;
     tripContext.textContent='';
+    titleFallback.hidden=false;
+    showClient(context,null);
     errorText.hidden=false;
     errorText.textContent='Загрузка…';
     save.hidden=false;
@@ -630,10 +692,7 @@
     origin.querySelector('[data-trip-services-button]').setAttribute('aria-expanded','true');
     dialog.showModal();
     try {
-      const url=window.VitrineGridScope.url('/api/vitrine/rows',{ids:[row],rowFilters:true});
-      const response=await fetch(url+'&tripServices=1',{signal:controller.signal,cache:'no-store'});
-      const data=await response.json();
-      if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error?.message||'Не удалось открыть услуги терминала.');
+      const data=await readServices(context,controller.signal);
       if (active===context) render(data);
     } catch (error) {
       if (active===context && !controller.signal.aborted) {
@@ -655,6 +714,8 @@
   dialog.addEventListener('close',()=>{
     active?.controller.abort();
     active?.storagePreview?.controller.abort();
+    active?.clientRefresh?.abort();
+    if (clientDialog.open) clientDialog.close();
     for (const field of active?.dateFields.values()??[]) field.calendar?.close();
     storageFields.replaceChildren();
     active?.origin.querySelector('[data-trip-services-button]')?.setAttribute('aria-expanded','false');
@@ -662,6 +723,65 @@
     active=null;
     storageBody.replaceChildren();
     tbody.replaceChildren();
+  });
+
+  clientOpen.addEventListener('click',()=>{
+    const client=active?.client;
+    if (!client?.settings || active.saving || clientDialog.open) return;
+    clientDraft={id:client.id,...client.settings};
+    for (const field of clientFields) field.value=clientDraft.values[field.name]??'';
+    clientOpen.setAttribute('aria-expanded','true');
+    clientDialog.showModal();
+  });
+  clientCancel.addEventListener('click',()=>clientDialog.close());
+  clientDialog.addEventListener('cancel',event=>{if (clientDraft?.saving) event.preventDefault();});
+  clientDialog.addEventListener('close',()=>{
+    clientDraft=null;
+    clientOpen.setAttribute('aria-expanded','false');
+    if (dialog.open && !clientOpen.hidden) clientOpen.focus({preventScroll:true});
+  });
+  clientForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const context=active, draft=clientDraft;
+    if (!context || !draft || draft.saving) return;
+    const values=Object.fromEntries(clientFields.filter(field=>field.value.trim()!==(draft.values[field.name]??''))
+      .map(field=>[field.name,field.value.trim()]));
+    if (!Object.keys(values).length) { clientDialog.close(); return; }
+    const signature=JSON.stringify(values);
+    if (draft.retry?.signature!==signature) draft.retry={signature,id:crypto.randomUUID()};
+    draft.saving=true;
+    let failed=false;
+    for (const control of [...clientFields,clientSave,clientCancel]) control.disabled=true;
+    try {
+      const result=await postServices({action:'saveTripServiceClientSettings',row:context.row,clientId:draft.id,
+        revision:draft.revision,values,requestId:draft.retry.id},context.controller.signal);
+      if (active!==context || clientDraft!==draft) return;
+      context.clientRefresh?.abort();
+      applyClientCalculation(context,result);
+      clientDialog.close();
+    } catch (error) {
+      if (active===context && clientDraft===draft) {
+        failed=true;
+        window.PlanexNotifications.show({tone:'danger',message:error.message});
+      }
+    } finally {
+      draft.saving=false;
+      for (const control of [...clientFields,clientSave,clientCancel]) control.disabled=false;
+      if (failed) clientFields.find(field=>Object.hasOwn(values,field.name))?.focus();
+      if (active===context && context.clientRefreshPending) {
+        context.clientRefreshPending=false;
+        refreshClientCalculation(context);
+      }
+    }
+  });
+
+  on(window,'workspace:event',event=>{
+    const {event:type,data}=event.detail??{};
+    const context=active;
+    if (type!=='catalog.changed' || data?.kind!=='clients' || !context?.client?.id
+        || Number(data.id)!==context.client.id || Number(data.revision)===context.client.settings?.revision) return;
+    if (clientDraft?.saving) context.clientRefreshPending=true;
+    else refreshClientCalculation(context);
   });
 
   function submittedStorage(context) {
@@ -766,6 +886,7 @@
     const signature=JSON.stringify({items,dates,storageEdits,commissionEdits});
     if (context.retry?.signature!==signature) context.retry={signature,id:crypto.randomUUID()};
     save.disabled=cancel.disabled=true;
+    clientOpen.disabled=true;
     for (const line of context.lines.values()) lineState(line);
     setStorageEditing(context);
     for (const field of context.dateFields.values()) {
@@ -785,6 +906,7 @@
     } finally {
       context.saving=false;
       save.disabled=cancel.disabled=false;
+      clientOpen.disabled=false;
       for (const line of context.lines.values()) lineState(line);
       setStorageEditing(context);
       for (const field of context.dateFields.values()) {

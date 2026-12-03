@@ -3627,6 +3627,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-services-dialog .modal-title { margin:0; }
 .vitrine-trip-services-dialog .modal-foot { padding-block:7px; flex-wrap:wrap; }
 .vitrine-trip-services-dialog [data-services-context] { overflow-wrap:anywhere; }
+.vitrine-trip-services-dialog .vitrine-services-client:not([hidden]) {
+  display:flex; align-items:center; gap:6px; min-inline-size:0; max-inline-size:45%; margin-inline-start:auto;
+}
+.vitrine-trip-services-dialog [data-services-client-name] { overflow-wrap:anywhere; }
+.vitrine-trip-services-dialog [data-services-client-open] { flex:none; }
+.vitrine-services-client-field { display:grid; gap:4px; }
 .vitrine-services-tariff-edition { color:var(--accent); }
 .vitrine-trip-services-dialog [hidden] { display:none; }
 .vitrine-services-storage {

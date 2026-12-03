@@ -1,7 +1,17 @@
 <dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog" aria-labelledby="trip-services-title">
   <form data-trip-services-form>
     <header class="modal-head">
-      <h2 class="modal-title" id="trip-services-title">Услуги терминала<span data-services-context hidden></span></h2>
+      <h2 class="modal-title" id="trip-services-title">
+        <span class="vitrine-sr-only" data-services-title-fallback>Услуги терминала</span><span data-services-context hidden></span>
+      </h2>
+      <div class="vitrine-services-client" data-services-client hidden>
+        <span data-services-client-name></span>
+        <button type="button" class="btn btn-secondary btn-icon" data-services-client-open
+                title="Настройки клиента" aria-label="Настройки клиента" aria-haspopup="dialog"
+                aria-controls="trip-services-client-dialog" aria-expanded="false" hidden>
+          <?php require __DIR__.'/vitrine-settings-icon.php'; ?>
+        </button>
+      </div>
     </header>
     <div class="modal-body">
       <p data-services-message role="status" hidden></p>
@@ -44,6 +54,24 @@
       </div>
       <button type="button" class="btn btn-secondary" data-services-cancel autofocus>Отмена</button>
       <button type="submit" class="btn btn-primary" data-services-save disabled>Сохранить</button>
+    </footer>
+  </form>
+</dialog>
+<dialog class="vitrine-catalog-dialog" id="trip-services-client-dialog" aria-labelledby="trip-services-client-title">
+  <form data-services-client-form novalidate>
+    <header class="modal-head"><h2 class="modal-title" id="trip-services-client-title">Настройки клиента</h2></header>
+    <div class="modal-body">
+      <?php foreach (workspace_trip_services_client_settings_fields() as $letter=>$default): ?>
+      <label class="vitrine-services-client-field">
+        <span class="field-label"><?= $escape(WORKSPACE_CLIENT_REQUISITE_LABELS[$letter]) ?></span>
+        <input class="field-input" type="text" name="<?= $escape($letter) ?>"
+               inputmode="<?= $letter===WORKSPACE_CLIENT_TERMINAL_COMMISSION ? 'decimal' : 'numeric' ?>" maxlength="22">
+      </label>
+      <?php endforeach; ?>
+    </div>
+    <footer class="modal-foot">
+      <button class="btn btn-secondary" type="button" data-services-client-cancel>Отмена</button>
+      <button class="btn btn-primary" type="submit" data-services-client-save>Сохранить</button>
     </footer>
   </form>
 </dialog>

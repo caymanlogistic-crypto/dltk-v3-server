@@ -426,6 +426,7 @@ function vitrine_save_cell(): never {
     if (is_array($body) && class_exists(DiagnosticsRequest::class, false)) DiagnosticsRequest::$active?->classify($body);
     if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
+    if (($body['action']??null)==='saveTripServiceClientSettings') json_response(workspace_trip_services_save_client_settings($body));
     if (($body['action']??null)==='previewTripTransport') {
         header('Cache-Control: no-store');
         json_response(workspace_trip_transport_preview($body));
