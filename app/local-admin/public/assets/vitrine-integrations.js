@@ -9,7 +9,6 @@
   const base = document.querySelector('meta[name="app-base-path"]').content;
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const endpoint = base + '/api/system/integrations';
-  const date = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Moscow', dateStyle:'short', timeStyle:'short'});
   const notice = (message,tone) => window.PlanexNotifications.show({message,tone});
   const active = () => !scope?.inactive && (!window.VitrineTabGate || window.VitrineTabGate.active());
   const liveRows = new Map(), drafts = new Map(), pendingWrites = new Set(), latest = new Map();
@@ -142,14 +141,12 @@
         input.placeholder = settings.saved[key] ? 'Сохранён' : 'Не задан';
       }
       canCheck = settings.canCheck;
-      const result = settings.lastCheck;
-      const description = result ? result.message+' '+date.format(new Date(result.checkedAt))+' МСК'
-        : 'Проверка ещё не проводилась.';
-      status.textContent = status.title = description;
+      status.textContent = status.title = settings.checkText;
     }
 
     async function send(action,changes={}) {
       if (pendingWrites.has(provider) || !active()) return;
+      const previousCheckText = status.textContent;
       disclosed?.hide();
       pendingWrites.add(provider);
       update();
@@ -161,6 +158,15 @@
         latest.set(provider,result.settings);
         if (action==='save') drafts.delete(provider);
         liveRows.get(provider)?.render(result.settings,action==='save');
+        if (previousCheckText!==result.settings.checkText) {
+          try {
+            await window.VitrineRows.refreshManifest({keepViewport:true,filtersChanged:true});
+          } catch {
+            if (active()) notice('Изменение сохранено. Не удалось обновить список интеграций.','danger');
+            return;
+          }
+        }
+        if (!active()) return;
         if (action==='check') {
           const last = result.settings.lastCheck;
           notice(last.message,last.outcome==='ok' ? 'success' : 'danger');

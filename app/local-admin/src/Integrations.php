@@ -83,9 +83,14 @@ function integrations_edit(callable $change): array {
 function integrations_status(string $provider, array $settings): array {
     $saved=[];
     foreach (INTEGRATION_FIELDS[$provider] as $field) $saved[$field]=isset($settings['keys'][$field]);
+    $check=$settings['lastCheck'];
+    $checkText=$check ? $check['message'].' '
+        .(new DateTimeImmutable($check['checkedAt']))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i').' МСК'
+        : 'Проверка ещё не проводилась.';
     return [
         'version'=>$settings['version'],'enabled'=>$settings['enabled'],
-        'saved'=>$saved,'canCheck'=>integrations_has_keys($provider,$settings['keys']),'lastCheck'=>$settings['lastCheck'],
+        'saved'=>$saved,'canCheck'=>integrations_has_keys($provider,$settings['keys']),
+        'lastCheck'=>$check,'checkText'=>$checkText,
     ];
 }
 
