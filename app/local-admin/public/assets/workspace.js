@@ -49,6 +49,66 @@
  const renderCatalogs = window.WorkspaceCatalogs.create({root,api,el,button,input,check,table,modal});
  async function catalogs() { liveRefresh = catalogs; await renderCatalogs(); }
  async function reports(){liveRefresh=reports;const d=await api('reports'),cards=el('div','ws-cards');for(const [title,count] of [['Таблиц',d.totals.tables],['Строк',d.totals.rows],['Изменений',d.totals.changes]]){const c=el('div','ws-card',title);c.append(el('strong','',count));cards.append(c);}root.replaceChildren(cards,el('h2','','Наборы данных'),table(['Таблица','Строк',''],d.tables.map(t=>{const a=el('a','','Открыть');a.href=window.DltkPaths.path('/vitrine?table='+encodeURIComponent(t.slug));return[t.title,t.rowCount,a];})),el('h2','','Изменения по сотрудникам'),table(['Сотрудник','Изменений'],d.byUser.map(u=>[u.name,u.count])),el('h2','','Изменения по таблицам'),table(['Таблица','Изменений'],d.byTable.map(t=>[t.title,t.count])));}
+ function activityDuration(seconds) {
+   const hours=Math.floor(seconds/3600),minutes=Math.floor(seconds/60)%60,remainder=seconds%60;
+   return [hours && hours+' ч',minutes && minutes+' мин',remainder && remainder+' с'].filter(Boolean).join(' ') || '0 с';
+ }
+ const activityKinds = {
+   edit:'Правка ячейки',paste:'Вставка',clear:'Очистка',create_row:'Создание строки',rows:'Действия со строками',
+   catalog:'Правка справочника',form:'Сохранение формы',management:'Управление',import:'Импорт',undo:'Отмена',redo:'Возврат',
+ };
+ function activityOperationButton(employee) {
+   if (!employee.operations) return '0';
+   const details=button(String(employee.operations),()=> {
+     const {b}=modal('Операции · '+employee.name);
+     b.append(table(['Действие','Операции','Изменено ячеек'],
+       Object.entries(activityKinds).filter(([key])=>employee.details[key]).map(([key,title])=> {
+         const {count,changedCells}=employee.details[key];
+         return [title,count,changedCells || '—'];
+       })));
+   });
+   details.setAttribute('aria-label','Операции сотрудника '+employee.name+', '+employee.operations);
+   return details;
+ }
+ async function activity() {
+   const toolbar=el('div','ws-toolbar');
+   const period=select('Период',[{value:'day',label:'День'},{value:'week',label:'Неделя'}],
+     params.get('period')==='week' ? 'week' : 'day');
+   const date=input('Дата, МСК','date',params.get('date')||'');
+   const holder=el('div');
+   let generation=0;
+   toolbar.append(period.wrap,date.wrap);
+   root.replaceChildren(toolbar,holder);
+   function localDate(value) {
+     return new Date(value+'T00:00:00Z').toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
+   }
+   async function load() {
+     const request=++generation;
+     const query=new URLSearchParams({period:period.field.value});
+     if (date.field.value) query.set('date',date.field.value);
+     const report=await api('employee-activity?'+query);
+     if (request!==generation) return;
+     date.field.max=report.today;
+     date.field.value=report.date;
+     const dates=report.from===report.to ? localDate(report.from) : localDate(report.from)+' – '+localDate(report.to);
+     holder.replaceChildren(el('h2','',dates));
+     if (!report.hasCoverage) {
+       holder.append(el('p','ws-empty',report.startedAt
+         ? 'За этот период данных нет. Сбор начат '+time(report.startedAt)+'.'
+         : 'Сбор активности ещё не включён.'));
+       return;
+     }
+     if (report.startedAt.slice(0,10)>=report.from && report.startedAt.slice(0,10)<=report.to) {
+       holder.append(el('p','ws-empty','Сбор данных в этом периоде начат '+time(report.startedAt)+'.'));
+     }
+     holder.append(table(['Сотрудник','Итого работа в системе','Просмотр таблиц','Активное время','Операции'],
+       report.employees.map(employee=>[employee.name,activityDuration(employee.totalSeconds),
+         activityDuration(employee.readingSeconds),activityDuration(employee.activeSeconds),activityOperationButton(employee)])));
+   }
+   period.wrap.addEventListener('change',()=>load().catch(error));
+   date.field.addEventListener('change',()=>load().catch(error));
+   await load();
+ }
  async function start() {
    boot=await api('bootstrap');
    if (!usable()) return;
@@ -62,7 +122,7 @@
    for (const a of document.querySelectorAll('.ws-sections a')) {
      if (new URL(a.href).searchParams.get('section')===section) a.setAttribute('aria-current','page');
    }
-   await({history,catalogs,reports}[section]||history)();
+   await({history,catalogs,reports,activity}[section]||history)();
  }
  window.addEventListener('workspace:event',event=>{if(['preferences.changed','grid.layout.changed','grid.color_default.changed','undo.available'].includes(event.detail?.event))return;clearTimeout(liveTimer);liveTimer=setTimeout(()=>{if(!document.querySelector('dialog[open]'))Promise.resolve(liveRefresh?.()).catch(error);},200);});
  const ready = start().catch(error);

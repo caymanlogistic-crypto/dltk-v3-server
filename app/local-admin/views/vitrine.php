@@ -84,6 +84,7 @@ $isSystemDirectory = isset($systemDirectoryLinks[$directory]);
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
 $showIntegrationMenu = in_array('superadmin',workspace_current_role_codes(),true);
+$showActivityMenu = workspace_activity_can_report();
 $canOpenStatuses = !$directory || in_array('vyvoz',array_column($workspaceTables,'slug'),true);
 $canViewClientColors = workspace_can('system','client-order-statuses','view');
 $tripTable = null;
@@ -125,6 +126,7 @@ if ($tripViewFragment) ob_start();
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
+  <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>">
   <meta name="vitrine-navigation-account" content="<?= (int)$currentUser['id'] ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>"<?= $isAvtovyvoz && !$rowArchive && empty($error) ? ' data-initialize-trip' : '' ?>>
   <?php if ($isAvtovyvoz): ?>
   <meta id="workspace-view-session" content="<?= hash('sha256','vitrine-view:'.csrf_token()) ?>">
@@ -173,6 +175,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script defer blocking="render" data-vitrine-gate-script src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=document-ready-frame')) ?>"></script>
   <template id="vitrine-startup-scripts">
+  <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2&view-mount=1')) ?>"></script>
@@ -281,7 +284,7 @@ if ($tripViewFragment) ob_start();
         <a class="nav-item <?= $currentTable['id']===$table['id']?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
       <?php endforeach; ?>
       </div>
-      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showIntegrationMenu): ?>
+      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showIntegrationMenu || $showActivityMenu): ?>
       <details class="vitrine-folder">
         <summary class="nav-item is-parent<?= $isSystemDirectory ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Система</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Система">
@@ -289,6 +292,7 @@ if ($tripViewFragment) ob_start();
           <a class="nav-sub-item<?= $directory === $key ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog='.$key)) ?>"<?= $directory === $key ? ' aria-current="page"' : '' ?>><?= $escape($label) ?></a>
           <?php endforeach; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
+          <?php if ($showActivityMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
           <?php if ($showIntegrationMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/integrations')) ?>">Интеграции</a><?php endif; ?>
         </div>
       </details>

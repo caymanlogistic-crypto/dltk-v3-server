@@ -1,0 +1,193 @@
+<?php
+declare(strict_types=1);
+
+const WORKSPACE_ACTIVITY_BATCH_MINUTES = 6;
+
+function workspace_activity_since(): int {
+    static $since;
+    return $since ??= (int)wquery("SELECT value FROM workspace_meta WHERE `key`='employee_activity_v1'")->fetchColumn();
+}
+
+function workspace_activity_can_report(): bool {
+    return in_array('superadmin', workspace_current_role_codes(), true);
+}
+
+function workspace_activity_require_report(): void {
+    if (!workspace_activity_can_report()) throw new ApiError('forbidden','Отчёт доступен суперадминистратору.',403);
+}
+
+function workspace_activity_moscow(): DateTimeZone {
+    return new DateTimeZone('Europe/Moscow');
+}
+
+// Collect the result of an existing audited write and commit the aggregate with it.
+final class WorkspaceActivityOperation {
+    public static ?self $current = null;
+    public bool $directTable = false;
+    public ?string $range = null;
+    public int $auditCount = 0;
+    private bool $rowChanged = false;
+    private ?string $kind = null;
+    private ?string $directKind = null;
+    private int $cells = 0;
+
+    public static function begin(): void {
+        self::$current = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_SESSION['user_id'])
+            ? new self() : null;
+    }
+
+    public function audit(array $event): void {
+        $category = $event['category'] ?? 'cell';
+        $action = $event['action'] ?? 'edit';
+        if (($event['before'] ?? null) === ($event['after'] ?? null) && $category !== 'undo') return;
+
+        ++$this->auditCount;
+        if ($category === 'row') $this->rowChanged = true;
+        if ($this->directTable && $category !== 'row') return;
+
+        $kind = match (true) {
+            $category === 'undo' => $action === 'redo' ? 'redo' : 'undo',
+            $action === 'import' => 'import',
+            $category === 'row' && $action === 'create' => 'create_row',
+            $category === 'row' => 'rows',
+            $category === 'catalog' => 'catalog',
+            $category === 'management' => 'management',
+            default => 'form',
+        };
+        // A form can also change dependent rows or catalog entries in the same commit.
+        if ($this->kind === null || in_array($kind,['undo','redo','import','create_row'],true)) $this->kind = $kind;
+    }
+
+    public function cell(string $action, bool $valueChanged): void {
+        $this->directKind = match ($action) {
+            'clear' => 'clear',
+            'paste' => 'paste',
+            'undo','reset' => 'undo',
+            default => 'edit',
+        };
+        $this->cells += (int)$valueChanged;
+    }
+
+    public static function finish(): void {
+        $operation = self::$current;
+        self::$current = null;
+        if ($operation === null) return;
+
+        $kind = $operation->range === null
+            ? ($operation->kind === 'create_row' ? 'create_row' : ($operation->directKind ?? $operation->kind))
+            : ($operation->directKind !== null || $operation->rowChanged ? $operation->range : null);
+        if ($kind === null || workspace_activity_since() === 0) return;
+
+        $day = (new DateTimeImmutable('now',workspace_activity_moscow()))->format('Y-m-d');
+        wquery('INSERT INTO workspace_activity_operation_days (work_date,user_id,kind,operations,changed_cells)
+            VALUES (?,?,?,1,?) AS incoming ON DUPLICATE KEY UPDATE
+            operations=workspace_activity_operation_days.operations+1,
+            changed_cells=workspace_activity_operation_days.changed_cells+incoming.changed_cells',
+            [$day,workspace_current_user()['id'],$kind,$operation->cells]);
+    }
+}
+
+function workspace_activity_time_rows(mixed $body, int $now, int $since): array {
+    $minutes = is_array($body) && array_keys($body) === ['minutes'] ? $body['minutes'] : null;
+    if (!is_array($minutes) || !array_is_list($minutes) || count($minutes) > WORKSPACE_ACTIVITY_BATCH_MINUTES) {
+        throw new ApiError('invalid_activity','Некорректный пакет активности.');
+    }
+    $rows = [];
+    foreach ($minutes as $sample) {
+        if (!is_array($sample) || !array_is_list($sample) || count($sample) !== 3 ||
+            !is_int($sample[0]) || $sample[0] < 0 || $sample[0] % 60 !== 0 ||
+            !is_string($sample[1]) || !preg_match('/^[0-9a-f]{1,15}$/D',$sample[1]) ||
+            !is_string($sample[2]) || !preg_match('/^[0-9a-f]{1,15}$/D',$sample[2])) {
+            throw new ApiError('invalid_activity','Некорректный интервал активности.');
+        }
+        [$start,$reading,$active] = $sample;
+        $first = max(0,$since-$start,$now-WORKSPACE_ACTIVITY_BATCH_MINUTES*60-$start);
+        $end = min(60,$now-$start);
+        if ($end <= $first) continue;
+
+        $allowed = ((1 << $end)-1) ^ ((1 << $first)-1);
+        $active = hexdec($active) & $allowed;
+        $reading = hexdec($reading) & $allowed & ~$active;
+        if ($reading || $active) $rows[] = [$start,$reading,$active];
+    }
+    // Keep write locks in minute order even on retry or overlapping requests.
+    usort($rows,static fn(array $a,array $b): int => $a[0] <=> $b[0]);
+    return $rows;
+}
+
+function workspace_activity_ingest(): never {
+    $userId = workspace_current_user()['id'];
+    $since = workspace_activity_since();
+    $raw = file_get_contents('php://input',false,null,0,2049);
+    if ($raw === false || strlen($raw) > 2048) throw new ApiError('invalid_activity','Пакет активности слишком большой.',413);
+    $rows = workspace_activity_time_rows(json_decode($raw,true),time(),$since);
+    if ($rows && $since > 0) {
+        $slots = implode(',',array_fill(0,count($rows),'(?,?,?,?)'));
+        $parameters = [];
+        foreach ($rows as [$start,$reading,$active]) array_push($parameters,$start,$userId,$reading,$active);
+        // Bitwise union gives idempotence across retries, tabs and devices.
+        wquery("INSERT INTO workspace_activity_minutes (minute_start,user_id,reading_mask,active_mask)
+            VALUES $slots AS incoming ON DUPLICATE KEY UPDATE
+            reading_mask=workspace_activity_minutes.reading_mask | incoming.reading_mask,
+            active_mask=workspace_activity_minutes.active_mask | incoming.active_mask",$parameters);
+    }
+    http_response_code(204);
+    exit;
+}
+
+function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable $now=null): array {
+    $zone = workspace_activity_moscow();
+    $today = ($now ?? new DateTimeImmutable('now',$zone))->setTimezone($zone)->setTime(0,0);
+    if (!in_array($period,['day','week'],true)) throw new ApiError('invalid_period','Укажите день или неделю.');
+    $selected = $date === null ? $today : false;
+    if (is_string($date) && preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date)) {
+        $selected = DateTimeImmutable::createFromFormat('!Y-m-d',$date,$zone);
+    }
+    if ($selected === false || ($date !== null && $selected->format('Y-m-d') !== $date) ||
+        $selected > $today || $selected->format('Y') < '2000') {
+        throw new ApiError('invalid_date','Выберите прошедшую или сегодняшнюю дату.');
+    }
+    $from = $period === 'day' ? $selected : $selected->modify('monday this week');
+    return [$selected,$from,$from->modify($period === 'day' ? '+1 day' : '+1 week')];
+}
+
+function workspace_activity_report(): never {
+    workspace_activity_require_report();
+    [$selected,$from,$to] = workspace_activity_period($_GET['date'] ?? null,$_GET['period'] ?? 'day');
+    $since = workspace_activity_since();
+    $employees = [];
+    if ($since > 0 && $since < $to->getTimestamp()) {
+        $timeRows = wquery('SELECT user_id,SUM(BIT_COUNT(active_mask)) active_seconds,
+            SUM(BIT_COUNT(reading_mask & ~active_mask)) reading_seconds
+            FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? GROUP BY user_id',
+            [$from->getTimestamp(),$to->getTimestamp()])->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
+        $operationRows = wquery('SELECT user_id,kind,SUM(operations) operations,SUM(changed_cells) changed_cells
+            FROM workspace_activity_operation_days WHERE work_date>=? AND work_date<? GROUP BY user_id,kind',
+            [$from->format('Y-m-d'),$to->format('Y-m-d')])->fetchAll();
+        $operations = [];
+        foreach ($operationRows as $row) {
+            $operations[$row['user_id']][$row['kind']] = [
+                'count'=>(int)$row['operations'],'changedCells'=>(int)$row['changed_cells'],
+            ];
+        }
+        $accounts = wquery('SELECT id,name,active FROM users ORDER BY name,id')->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
+        foreach ($accounts + $timeRows + $operations as $id=>$row) {
+            if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
+            $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
+            $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
+            $details = (object)($operations[$id] ?? []);
+            $employees[] = [
+                'userId'=>$id,'name'=>$row['name'] ?? 'Учётная запись №'.$id,
+                'totalSeconds'=>$active+$reading,'readingSeconds'=>$reading,'activeSeconds'=>$active,
+                'operations'=>array_sum(array_column((array)$details,'count')),'details'=>$details,
+            ];
+        }
+    }
+    $started = $since > 0 ? (new DateTimeImmutable('@'.$since))->setTimezone(workspace_activity_moscow()) : null;
+    json_response([
+        'date'=>$selected->format('Y-m-d'),'from'=>$from->format('Y-m-d'),
+        'to'=>$to->modify('-1 day')->format('Y-m-d'),'today'=>(new DateTimeImmutable('now',workspace_activity_moscow()))->format('Y-m-d'),
+        'startedAt'=>$started?->format(DATE_ATOM),'hasCoverage'=>$since > 0 && $since < $to->getTimestamp(),
+        'employees'=>$employees,
+    ]);
+}

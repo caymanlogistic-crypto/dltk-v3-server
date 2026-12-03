@@ -107,6 +107,7 @@ $classify = static function(array $trace): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="app-base-path" content="<?= $esc(runtime_config()['APP_BASE_PATH']) ?>">
   <meta name="csrf-token" content="<?= $esc(csrf_token()) ?>">
+  <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>">
   <title>Производительность — ЛК ДЛТК</title>
   <script src="<?= $url('/assets/vitrine-theme.js') ?>"></script>
   <?php $vitrineStylesheet(); ?>
@@ -114,6 +115,7 @@ $classify = static function(array $trace): string {
         data-viewport-cookie="<?= $esc(workspace_trip_viewport_cookie()) ?>">
   <script src="<?= $url('/assets/vitrine-page-navigation.js?v=1') ?>"></script>
   <script defer src="<?= $url('/assets/vitrine-diagnostics-live.js') ?>"></script>
+  <script defer src="<?= $url('/assets/workspace-activity.js') ?>"></script>
 </head>
 <body class="vitrine">
 <a class="vitrine-skip" href="#workspace">К показателям</a>

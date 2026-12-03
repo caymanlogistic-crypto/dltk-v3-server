@@ -20,6 +20,7 @@ require_once __DIR__.'/WorkspaceColumnFilters.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
 require_once __DIR__.'/WorkspaceTripInitialWindow.php';
 require_once __DIR__.'/WorkspaceUndo.php';
+require_once __DIR__.'/WorkspaceActivity.php';
 
 function workspace_database_dsn(array $config): string {
     $endpoint=($config['DB_SOCKET']??'')!==''?'unix_socket='.$config['DB_SOCKET']:'host='.$config['DB_HOST'].';port='.$config['DB_PORT'];
@@ -381,9 +382,11 @@ function workspace_begin(): void {
     // One short writer lock gives outbox IDs commit order. No locks while the user types.
     wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
     workspace_undo_begin();
+    WorkspaceActivityOperation::begin();
 }
 function workspace_commit(): void {
     workspace_undo_finish();
+    WorkspaceActivityOperation::finish();
     workspace_db()->commit();
 }
 function workspace_transaction(callable $write,bool $stableAccess=false): mixed {
@@ -410,7 +413,10 @@ function workspace_publish_inserted_rows(array $table,array $rows,int $actorId,?
 }
 function workspace_audit(array $e): int {
     $u=workspace_current_user();
-    wquery('INSERT INTO change_history(actor_id,actor_name,table_id,record_id,row_num,field_key,column_label,before_value,after_value,action,category,operation_id,request_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[$u['id'],$u['name'],$e['tableId']??null,$e['recordId']??null,$e['row']??null,$e['column']??null,$e['label']??null,wjson($e['before']??null),wjson($e['after']??null),$e['action']??'edit',$e['category']??'cell',$e['operationId']??bin2hex(random_bytes(12)),$e['requestId']??null]);return (int)workspace_db()->lastInsertId();
+    wquery('INSERT INTO change_history(actor_id,actor_name,table_id,record_id,row_num,field_key,column_label,before_value,after_value,action,category,operation_id,request_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[$u['id'],$u['name'],$e['tableId']??null,$e['recordId']??null,$e['row']??null,$e['column']??null,$e['label']??null,wjson($e['before']??null),wjson($e['after']??null),$e['action']??'edit',$e['category']??'cell',$e['operationId']??bin2hex(random_bytes(12)),$e['requestId']??null]);
+    $id = (int)workspace_db()->lastInsertId();
+    WorkspaceActivityOperation::$current?->audit($e);
+    return $id;
 }
 function workspace_tables(): array {
     $tables=wquery('SELECT t.id,t.slug,t.title,t.is_demo,COUNT(r.id) AS rowCount
@@ -427,6 +433,8 @@ function workspace_tables(): array {
 }
 function workspace_api(string $path): never {
     $method=$_SERVER['REQUEST_METHOD'];if(!in_array($method,['GET','POST'],true))throw new ApiError('method','Метод не поддерживается.',405);
+    if ($path==='/api/workspace/activity-sample' && $method==='POST') workspace_activity_ingest();
+    if ($path==='/api/workspace/employee-activity' && $method==='GET') workspace_activity_report();
     if($path==='/api/workspace/undo')workspace_undo_endpoint($method);
     if($path==='/api/workspace/column-filters')workspace_column_filters_endpoint($method);
     if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>workspace_can('system','roles','view') ? wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll() : [],'policyMode'=>'open','googleSyncEnabled'=>false]);

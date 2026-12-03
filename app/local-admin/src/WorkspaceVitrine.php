@@ -614,6 +614,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
     return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
+        $activity = !$fromTripTransport && empty($body['tripMove']) ? WorkspaceActivityOperation::$current : null;
+        if ($activity !== null) $activity->directTable = true;
         $created=[];
         if ($body['row']<0) {
             if ($t['slug']!=='vyvoz' || $body['revision']!==0 ||
@@ -647,6 +649,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if($key==='A'&&!empty($old['status_id'])){$latestName=wquery('SELECT name FROM catalog_entries WHERE id=?',[$old['status_id']])->fetchColumn();if($latestName!==false)$before=$latestName;}
         if (!empty($body['fieldColorOnly'])) {
             $result=workspace_save_trip_field_color_only($body,$t,$r,$u,$request,$old,$values);
+            if ($result['revision'] !== $revision) $activity?->cell('edit',false);
             wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);
             return $result;
         }
@@ -909,6 +912,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             if($dependentPatch || $phonePatch || $unloadChanged)wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$r['id']]);
             wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;
         }
+        $activity?->cell($action,$writeValue);
         $revision++;
         if ($writeValue) {
             if ($t['slug']==='vyvoz' && $key==='F') {
