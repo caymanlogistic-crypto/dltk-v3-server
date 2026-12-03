@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTerminalTariffDiscounts.php';
+
 const TERMINAL_TARIFF_SIZES = [20,40,45];
 const TERMINAL_TARIFF_COLUMN_WIDTH = 60;
 const TERMINAL_TARIFF_MODES = ['Общий','ВТТ','ГТД'];
@@ -486,6 +488,8 @@ function workspace_terminal_tariffs(int $catalogId, array $filters): array {
     ['matrixTerminals'=>$matrixTerminals,'rows'=>$rows,'sheetOptions'=>$sheetOptions]=
         workspace_terminal_tariff_matrix($data,$terminal,$sheet,$query);
     $canEdit=workspace_can('catalog',(string)$catalogId,'edit');
+    $canEditDiscount=$canEdit && isset($data['catalog']['options'][$terminal]);
+    $discountHistory=workspace_terminal_tariff_discount_history($catalogId);
     $canDownload=$terminal==='' || isset($data['catalog']['options'][$terminal]) ||
         (isset($data['complete']['matrix']) && isset($data['options'][$terminal]));
     $needsPrice=$scope && $canEdit && isset($data['catalog']['active'][$scope]) && isset($data['complete']['matrix']) &&
@@ -494,10 +498,16 @@ function workspace_terminal_tariffs(int $catalogId, array $filters): array {
     $priceSince=$priceDates && workspace_terminal_tariff_has_rates($data['terminals'][$terminal]) ? max($priceDates) : null;
     $editionOptions=[];
     $editionDate='';
-    foreach ($data['editionDates'] as $start) {
+    $effectiveDates=array_fill_keys($data['editionDates'],true);
+    $discounts=$terminal==='' ? $discountHistory : array_intersect_key($discountHistory,[$terminal=>true]);
+    foreach ($discounts as $cells) {
+        foreach ($cells as $versions) $effectiveDates+=array_fill_keys(array_keys($versions),true);
+    }
+    krsort($effectiveDates,SORT_STRING);
+    foreach (array_keys($effectiveDates) as $start) {
         $editionOptions[]=['value'=>$start,'label'=>'с '.(new DateTimeImmutable($start))->format('d.m.Y')];
         if ($editionDate==='' && $start<=$date) $editionDate=$start;
     }
     return compact('date','editionDate','editionOptions','sheet','terminal','scope','query','rows','matrixTerminals',
-        'terminalOptions','canEdit','canDownload','needsPrice','priceSince');
+        'terminalOptions','canEdit','canEditDiscount','discountHistory','canDownload','needsPrice','priceSince');
 }

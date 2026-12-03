@@ -3272,6 +3272,19 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-tariff-matrix tbody .tariff-unit { white-space:normal; padding:4px; }
 .vitrine .vitrine-tariff-matrix .tariff-price { padding-inline:4px; text-align:center; font-variant-numeric:tabular-nums; }
+.vitrine .tariff-discount-cell {
+  display:grid; justify-items:center; gap:1px; width:100%; min-width:0;
+  padding:0; border:0; background:none; color:inherit; font:inherit; overflow-wrap:anywhere;
+}
+.vitrine .tariff-discount-cell:hover { color:var(--accent); }
+.vitrine .tariff-discount-payment { font-weight:700; display:block; }
+.vitrine .tariff-discount-base { display:block; color:var(--text-muted); font-size:11px; }
+.vitrine .tariff-discount-editor {
+  display:flex; flex-wrap:wrap; align-items:end; gap:8px; padding:6px 4px; white-space:normal;
+}
+.vitrine .tariff-discount-editor .vitrine-editor-field-group { width:122px; max-width:100%; }
+.vitrine .tariff-discount-total { align-self:center; font-weight:600; }
+.vitrine .tariff-discount-review { max-height:12rem; overflow:auto; margin:0; padding-inline-start:20px; }
 .vitrine .vitrine-tariff-matrix tbody tr:not(.tariff-section):hover > :is(th,td) { background:var(--table-row-hover); }
 .vitrine .vitrine-tariff-matrix .tariff-section :is(th,td) { background:var(--vitrine-header-fill); color:var(--text-main); }
 .vitrine .vitrine-tariff-matrix .tariff-section th { height:32px; }

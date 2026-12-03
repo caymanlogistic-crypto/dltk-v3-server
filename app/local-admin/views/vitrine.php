@@ -192,11 +192,11 @@ $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=avtovyvoz-toolbar')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=handling-discounts')) ?>"></script>
   <?php endif; ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters')) ?>"></script>
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
-  <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels')) ?>"></script>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=handling-discounts')) ?>"></script>
   <?php endif; ?>
   <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
   <script defer src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=row-clipboard')) ?>"></script>
