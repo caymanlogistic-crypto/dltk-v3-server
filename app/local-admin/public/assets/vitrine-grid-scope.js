@@ -14,7 +14,7 @@
         && (tripLayoutEndpoint || ['/api/workspace/preferences','/api/vitrine/rows'].includes(path))) {
       params.set('tripView',tripView);
       if (tripView==='terminal-expenses' && !tripLayoutEndpoint) params.set('tripExpensesAllColumns','1');
-      if (tripView==='counterparty-settlements' && !tripLayoutEndpoint) params.set('tripInvoiceColumns','3');
+      if (tripView==='counterparty-settlements' && !tripLayoutEndpoint) params.set('tripInvoiceColumns','4');
     }
     if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {
       params.set('tripServiceColumns','1');

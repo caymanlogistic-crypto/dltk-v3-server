@@ -367,14 +367,30 @@ storage_check(array_column(workspace_project_trip_api_columns($settlementColumns
     ['CU','CV','CW','CX','CY','CZ','DA','DB'],'Tabs from the terminal invoice release keep both invoice groups');
 $_GET['tripInvoiceColumns']='3';
 storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
-    ['CU','CV','CW','CX','DC','DD','DE','CY','CZ','DA','DB'],'Current tabs receive terminal totals before terminal invoices');
+    ['CU','CV','CW','CX','DC','DD','DE','CY','CZ','DA','DB'],'Previously open settlement tabs keep their column list');
+$_GET['tripInvoiceColumns']='4';
+storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
+    ['CU','CV','CW','CX','DF','DC','DD','DE','CY','CZ','DA','DB','DG'],'Current tabs receive the actual margins after each invoice group');
 $_GET['tripView']='counterparty-settlements';
 $settlementGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$settlementColumns]);
 $priorOrder=['CW','CX','CU','CV','CY','CZ','DA','DB'];
 storage_check(workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>$priorOrder]])['settings']['order'],
-    ['CW','CX','CU','CV','DC','DD','DE','CY','CZ','DA','DB'],'Add totals before the terminal block in saved column orders');
+    ['CW','CX','DF','CU','CV','DC','DD','DE','CY','CZ','DA','DB','DG'],'Extend old column orders around the existing anchors');
 storage_check(workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>[]]])['settings']['order'],
-    ['CU','CV','CW','CX','DC','DD','DE','CY','CZ','DA','DB'],'Supply both invoice groups to orders saved before invoices');
+    ['CU','CV','CW','CX','DF','DC','DD','DE','CY','CZ','DA','DB','DG'],'Supply both invoice groups to orders saved before invoices');
+$customOrder=['DC','DB','CU','DE','CX','DD','CY','CZ','CV','CW','DA'];
+$upgraded=workspace_upgrade_grid_order($settlementGrid,['columnOrderVersion'=>1,'settings'=>[
+    'order'=>$customOrder,'hidden'=>['CU','CV'],'widths'=>['CY'=>121],'pinned'=>['DB']]]);
+storage_check($upgraded['settings'],['order'=>['DC','DB','DG','CU','DE','CX','DF','DD','CY','CZ','CV','CW','DA'],
+    'hidden'=>['CU','CV'],'widths'=>['CY'=>121],'pinned'=>['DB']],'Personal order, visibility, widths and pins survive the settlement upgrade');
+storage_check(workspace_trip_invoice_margin(['CV'=>'123,45','CX'=>'150,01'],['CV','CX']),'-26,56',
+    'Actual transport margin uses exact kopecks and preserves negative values');
+storage_check(workspace_trip_invoice_margin(['CZ'=>'0','DB'=>'-2,1'],['CZ','DB']),'2,10',
+    'Actual terminal margin computes signed invoices and includes a recorded zero');
+storage_check(workspace_trip_invoice_margin(['CZ'=>'0','DB'=>'0'],['CZ','DB']),'0',
+    'Two zero invoices have a zero actual margin');
+storage_check(workspace_trip_invoice_margin(['CZ'=>'33,45'],['CZ','DB']),'',
+    'One missing invoice leaves the actual margin empty');
 storage_check(workspace_trip_terminal_total_values('9 876,54','9 999,01'),
     ['DC'=>'9 876,54','DD'=>'9 999,01','DE'=>'-122,47'],'Terminal margin uses exact kopecks and can be negative');
 storage_check(workspace_trip_terminal_total_values('—','0'),

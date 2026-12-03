@@ -896,6 +896,22 @@
     row.dataset.rowToken=patch.rowToken;
     if (patch.rowVersion) row.dataset.rowTokenVersion=patch.rowVersion;
   }
+  function patchInvoiceResults(patches=[]) {
+    for (const patch of patches) {
+      const row=cache.get(Number(patch.row));
+      const version=row?.dataset.rowTokenVersion ?? row?.dataset.tripRowVersion;
+      if (!row || (version && patch.rowVersion<version)) continue;
+      const cell=row.querySelector(`td[data-column="${patch.column}"]`);
+      const value=cell?.querySelector('[data-trip-invoice-value]');
+      if (!value) continue;
+      value.textContent=patch.value;
+      if (patch.value) cell.removeAttribute('aria-label');
+      else if (cell.dataset.emptyLabel) cell.setAttribute('aria-label',cell.dataset.emptyLabel);
+    }
+    if (patches.length && (requestedSearch || appliedSearch || appliedColumnFilters!=='{}')) {
+      refreshManifest({keepViewport:true,filtersChanged:true}).catch(report);
+    }
+  }
   function paintTripRowGrey(row,patch) {
     const version=row?.dataset.tripRowVersion;
     if (!version || version>=patch.rowVersion) return;
@@ -1257,6 +1273,7 @@
     refreshAfterViewRollback,
     refreshActiveColumnFilters,
     trackRowWrite,
+    patchInvoiceResults,
     applyRowToken,
     applyTripRowGrey,
     refreshAfterRowChange,

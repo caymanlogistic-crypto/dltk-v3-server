@@ -181,6 +181,14 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ? array_intersect_key(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS,array_fill_keys(array_column($columns,'letter'),true)) : [];
     $terminalTotalsRequested=$terminalTotalColumns && ($projecting
         ? array_intersect_key($terminalTotalColumns,$filterColumns)!==[] : ($_GET['tripView']??null)==='counterparty-settlements');
+    $visibleFields=array_fill_keys(array_column($columns,'letter'),true);
+    $invoiceMargins=$isAvtovyvoz && ($projecting || ($_GET['tripView']??null)==='counterparty-settlements')
+        ? array_intersect_key(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS,$visibleFields,$filterColumns??$visibleFields) : [];
+    $invoiceMarginInputs=[];
+    foreach ($invoiceMargins as $field=>$margin) {
+        $inputs=array_fill_keys($margin['input'],true);
+        if (!array_diff_key($inputs,$visibleFields)) $invoiceMarginInputs[$field]=$inputs;
+    }
     $servicesAccess=$servicesEnabled && (!$projecting || isset($filterColumns['BL']) || $terminalTotalsRequested)
         ? workspace_trip_services_access($t,$archive) : [];
     $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
@@ -200,6 +208,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     if ($isAvtovyvoz) {
         $singleLine+=array_fill_keys(array_keys(WORKSPACE_TRIP_INVOICE_NUMBERS),true);
         $numericInputs+=array_fill_keys(array_keys(WORKSPACE_TRIP_INVOICE_AMOUNTS),'money');
+        $numericInputs+=array_fill_keys(array_keys($invoiceMargins),'money');
     }
     $orderStatusEnabled=!$projecting && isset($links['B']) && workspace_client_order_status_can_view($t);
     $fieldColorLists=[];
@@ -216,6 +225,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $derivedByColumn['Z']=['source'=>'Доход минус расход','empty'=>'Укажите доход и расход','field'=>'X Y'];
     }
     $derivedByColumn+=$calculated;
+    foreach ($invoiceMargins as $field=>$margin) {
+        $derivedByColumn[$field]=['source'=>'Счёт клиенту минус счёт от контрагента',
+            'empty'=>'Появится, когда указаны обе суммы счетов.','field'=>implode(' ',$margin['input'])];
+    }
     $terminalTotalsDerived=[];
     if ($terminalTotalsRequested) {
         $terminalTotalInputs=trim('B BL '.($calculated['BL']['field']??''));
@@ -273,6 +286,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $valueFields=$filterColumns;
     if ($projecting) {
         $valueFields+=$dependentLinks;
+        foreach ($invoiceMarginInputs as $inputs) $valueFields+=$inputs;
         if ($showMargin) $valueFields+=['X'=>true,'Y'=>true];
         if ($calculateProjection) {
             // A narrow filter needs the originals of its inputs, not the unrelated imported cells.
@@ -535,8 +549,11 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
                 workspace_trip_terminal_total_values($income,$expense),$terminalTotalColumns
             ));
         }
+        foreach ($invoiceMargins as $field=>$margin) {
+            $values[$field]=isset($invoiceMarginInputs[$field]) ? workspace_trip_invoice_margin($values,$margin['input']) : '';
+        }
         if ($projecting) {
-            $projection=array_intersect_key($values,$filterColumns);
+            $projection=array_intersect_key($values,$filterColumns,$visibleFields);
             if ($clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;
             $rows[]=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
             continue;

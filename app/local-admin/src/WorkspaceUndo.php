@@ -413,6 +413,14 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
             if (preg_match('/^(?:[A-Z]{1,3}|U2)$/D',(string)$column) &&
                 ($old[$column]??'')!==($new[$column]??'')) $changed[$id][$column] = true;
         }
+        if ($scope==='vyvoz') foreach (WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS as $column=>$field) {
+            [$income,$cost]=$field['input'];
+            if (!isset($changed[$id][$income]) && !isset($changed[$id][$cost])) continue;
+            if (workspace_can('field',$income,'view',$tableId) && workspace_can('field',$cost,'view',$tableId) &&
+                workspace_trip_invoice_margin($old,$field['input'])!==workspace_trip_invoice_margin($new,$field['input'])) {
+                $changed[$id][$column]=true;
+            }
+        }
         foreach (workspace_trip_field_status_directories() as $column=>$definition) {
             if (($old['fieldColorStatuses'][$column]??'')!==($new['fieldColorStatuses'][$column]??'')
                 && workspace_can('system',$definition['directory'],'view',$tableId)) $changed[$id][$column] = true;

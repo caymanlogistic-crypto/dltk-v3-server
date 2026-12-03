@@ -37,6 +37,8 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
         workspace_vitrine_field_visible($column,$table['id']) &&
         ($column['letter']!=='R' || workspace_fleet_trip_documents_can_view($table['id'])));
     $visible=array_fill_keys(array_column($columns,'letter'),true);
+    $invoiceMargins=($_GET['tripView']??null)==='counterparty-settlements'
+        ? array_intersect_key(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS,$visible) : [];
     $compact=vitrine_trip_compact_inputs($columns);
     $slots=array_fill_keys(array_column(array_filter($columns,static fn(array $column): bool=>
         mb_strtolower(trim($column['label']))==='слот'),'letter'),true);
@@ -81,6 +83,10 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
         } else {
             $values=json_decode($record['values_json'],true);
             $references=json_decode($record['cell_references']??'{}',true);
+            if ($numeric) foreach ($invoiceMargins as $field=>$margin) {
+                [$income,$cost]=$margin['input'];
+                $values[$field]=isset($visible[$income],$visible[$cost]) ? workspace_trip_invoice_margin($values,$margin['input']) : '';
+            }
             if ($numeric && $margin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
             if ($numeric && $storageCatalog!==null && !empty($values['BB'])) {
                 $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess,

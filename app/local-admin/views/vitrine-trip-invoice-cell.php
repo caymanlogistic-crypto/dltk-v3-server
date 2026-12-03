@@ -1,6 +1,6 @@
 <div class="vitrine-cell-with-action vitrine-invoice-cell">
   <span data-trip-invoice-value><?= $escape($displayValue) ?></span>
-  <?php if ($invoiceAnchors[$invoiceGroup]===$letter):
+  <?php if ($invoiceButton):
     $invoiceTitle=$invoiceGroup==='terminal' ? 'Счета по терминальным услугам' : 'Счета по перевозке'; ?>
   <button class="vitrine-cell-icon" type="button" data-trip-invoice-open="<?= $escape($invoiceGroup) ?>"
           title="<?= $escape($invoiceTitle) ?>" aria-label="<?= $escape($invoiceTitle) ?>"

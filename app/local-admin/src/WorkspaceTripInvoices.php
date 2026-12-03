@@ -91,6 +91,16 @@ function workspace_trip_invoice_edits(string $group,array $state,array $submitte
     return $writes;
 }
 
+function workspace_trip_invoice_derived_cells(array $state,array $record,int $tableId): array {
+    foreach (WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS as $column=>$definition) {
+        if ($definition['group']!==$state['group'] || !workspace_can('field',$column,'view',$tableId)) continue;
+        $sides=$state['sides'];
+        return [['row'=>$state['row'],'column'=>$column,'rowVersion'=>$record['updated_at'],
+            'value'=>workspace_trip_invoice_margin_value($sides['client']['amountMinor'],$sides['provider']['amountMinor'])]];
+    }
+    return [];
+}
+
 function workspace_trip_invoices_save(array $body): array {
     if (in_array($_GET['archive']??null,['1','all'],true)) throw new ApiError('forbidden','Счета архивного рейса доступны только для просмотра.',403);
     $version=$body['version']??null;
@@ -113,7 +123,8 @@ function workspace_trip_invoices_save(array $body): array {
         if ($cached) {
             $saved=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
             if (($saved['tripInvoicePayload']??null)!==$payload) throw new ApiError('revision_conflict','Запрос на сохранение уже использован.',409);
-            return $state+['changed'=>(bool)$saved['changedCells'],'changedCells'=>$saved['changedCells']];
+            return $state+['changed'=>(bool)$saved['changedCells'],'changedCells'=>$saved['changedCells'],
+                'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
         }
         if (!hash_equals($state['version'],$version)) {
             throw new ApiError('revision_conflict','Рейс или суммы изменились. Проверьте обновлённый расчёт и сохраните ещё раз.',409);
@@ -149,6 +160,7 @@ function workspace_trip_invoices_save(array $body): array {
             workspace_event('row.changed',['tableSlug'=>'vyvoz','row'=>$number,'action'=>'saveTripInvoices','requestId'=>$request]);
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$dedup,wjson(['tripInvoicePayload'=>$payload,'changedCells'=>$patches])]);
-        return $state+['changed'=>(bool)$patches,'changedCells'=>$patches];
+        return $state+['changed'=>(bool)$patches,'changedCells'=>$patches,
+            'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
     },true);
 }

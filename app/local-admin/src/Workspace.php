@@ -159,10 +159,14 @@ const WORKSPACE_TRIP_INVOICE_GROUPS=[
         'provider'=>['number'=>'DA','amount'=>'DB','expected'=>'DD']],
 ];
 const WORKSPACE_TRIP_INVOICE_EDIT_NOTE='Откройте ввод счетов по иконке в строке.';
+const WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS=[
+    'DF'=>['label'=>'Взаиморасчёты перевозка','group'=>'transport','input'=>['CV','CX']],
+    'DG'=>['label'=>'Взаиморасчёты ТО','group'=>'terminal','input'=>['CZ','DB']],
+];
 const WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS=['DC'=>'Доход ТО','DD'=>'Расход ТО','DE'=>'Маржа ТО'];
 const WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS=['DC','DD','DE'];
-const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS,
-    ...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS];
+const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS,'DF',
+    ...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,'DG'];
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
@@ -177,9 +181,10 @@ const WORKSPACE_TRIP_VIEW_LABELS=[
 
 function workspace_trip_settlement_columns_unavailable_to_tab(): array {
     return match ($_GET['tripInvoiceColumns']??null) {
-        '3'=>[],
-        '2'=>WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,
-        '1'=>[...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS],
+        '4'=>[],
+        '3'=>array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS),
+        '2'=>[...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS)],
+        '1'=>[...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,...array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS)],
         default=>WORKSPACE_TRIP_SETTLEMENT_COLUMNS,
     };
 }
@@ -236,8 +241,10 @@ function workspace_trip_view_grid(array $grid): array {
         $grid['columnVisibilityVersion']=1;
     }
     if ($view==='counterparty-settlements') {
-        $grid['columnOrderVersion']=1;
+        $grid['columnOrderVersion']=2;
         $grid['columnOrderBefore']=['CY'=>WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS];
+        $grid['columnOrderBeforeVersion']=1;
+        $grid['columnOrderAfter']=['CX'=>['DF'],'DB'=>['DG']];
     }
     return $grid;
 }
@@ -269,6 +276,10 @@ function workspace_table(?string $slug=null): array {
         }
         foreach (WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS as $letter=>$label) {
             $t['columns'][]=['letter'=>$letter,'label'=>$label,'tripServiceParent'=>'BL','compactInput'=>'decimalMoney'];
+        }
+        foreach (WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS as $letter=>$field) {
+            $t['columns'][]=['letter'=>$letter,'label'=>$field['label'],'compactInput'=>'decimalMoney',
+                'readOnly'=>WORKSPACE_TRIP_INVOICE_EDIT_NOTE,'tripInvoiceGroup'=>$field['group'],'tripInvoiceResult'=>true];
         }
         require_once __DIR__.'/WorkspaceTripServices.php';
         $operations=workspace_trip_service_operation_columns($t);
