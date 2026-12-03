@@ -3632,6 +3632,14 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-trip-services-dialog [data-services-client-name] { overflow-wrap:anywhere; }
 .vitrine-trip-services-dialog [data-services-client-open] { flex:none; }
+.vitrine-trip-services-dialog [data-services-tariff-open] { margin-inline:6px; vertical-align:middle; }
+.vitrine .vitrine-catalog-dialog.vitrine-trip-tariff-dialog { width:min(520px,calc(100vw - 24px)); }
+.vitrine-trip-tariff-dialog .modal-body { max-height:60dvh; overflow:auto; }
+.vitrine-trip-tariff-dialog [data-trip-tariff-rows]:not([hidden]) { display:grid; gap:6px; }
+.vitrine-trip-tariff-dialog h3 { margin:4px 0; }
+.vitrine-trip-tariff-field { display:grid; grid-template-columns:minmax(0,1fr) min(108px,34%); gap:8px; align-items:center; }
+.vitrine-trip-tariff-field small { display:block; font-weight:normal; }
+.vitrine-trip-tariff-field input { min-width:0; text-align:end; }
 .vitrine-services-client-field { display:grid; gap:4px; }
 .vitrine-services-tariff-edition { color:var(--accent); }
 .vitrine-trip-services-dialog [hidden] { display:none; }

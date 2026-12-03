@@ -427,6 +427,8 @@ function vitrine_save_cell(): never {
     if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
     if (($body['action']??null)==='saveTripServiceClientSettings') json_response(workspace_trip_services_save_client_settings($body));
+    if (($body['action']??null)==='readTripServiceTariff') json_response(workspace_trip_quick_tariff_read($body));
+    if (($body['action']??null)==='saveTripServiceTariff') json_response(workspace_trip_quick_tariff_save($body));
     if (($body['action']??null)==='previewTripTransport') {
         header('Cache-Control: no-store');
         json_response(workspace_trip_transport_preview($body));

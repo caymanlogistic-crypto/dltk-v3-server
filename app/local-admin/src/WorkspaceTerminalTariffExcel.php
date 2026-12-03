@@ -147,10 +147,20 @@ function workspace_terminal_tariff_excel_endpoint(): never {
         }
         sort($signatures);
         $token=hash_hmac('sha256',wjson([$id,$date,$source,$plan,$signatures,$catalog['ids']]),csrf_token());
-        $changed=array_filter($plan,static fn(array $value,int|string $terminal): bool =>
-            ($latest[$terminal]['rows']??null)!=$value['rows'] ||
-            ($latest[$terminal]['scheme']??null)!==$value['scheme'] ||
-            ($latest[$terminal]['modeOrder']??null)!==($value['modeOrder']??null),ARRAY_FILTER_USE_BOTH);
+        $effectiveAtDate=null;
+        $changed=array_filter($plan,static function(array $value,int|string $terminal) use($latest,$data,$date,$displayDate,$id,&$effectiveAtDate): bool {
+            $current=$latest[$terminal]??[];
+            if (isset($current['patches'])) {
+                $effectiveAtDate??=$displayDate===$date ? $data : workspace_terminal_tariff_data($id,$date);
+                $current=$effectiveAtDate['terminals'][$terminal]??[];
+                $current['rows']=array_map(static function (array $row): array {
+                    unset($row['from'],$row['through']);
+                    return $row;
+                },$current['rows']??[]);
+            }
+            return ($current['rows']??null)!=$value['rows'] || ($current['scheme']??null)!==$value['scheme'] ||
+                ($current['modeOrder']??null)!==($value['modeOrder']??null);
+        },ARRAY_FILTER_USE_BOTH);
         if ($confirm!==null) {
             if (!hash_equals($token,$confirm)) {
                 throw new ApiError('revision_conflict','Тарифы, дата или файл изменились. Проверьте загрузку ещё раз.',409);
@@ -160,9 +170,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
                     'after'=>['catalogId'=>$id,'effectiveFrom'=>$date,'terminals'=>array_keys($changed),
                         'rows'=>array_sum(array_map(static fn(array $rates): int => count($rates['rows']),$changed))]]);
                 foreach ($changed as $terminal=>$revision) {
-                    $record=$revision+['terminalId'=>$terminal,'from'=>$date,'sequence'=>$sequence];
-                    $key=is_int($terminal) ? $terminal : substr(hash('sha256',$terminal),0,20);
-                    wquery('INSERT INTO workspace_meta VALUES(?,?)',["terminal_tariff_revision_{$id}_{$key}_{$sequence}",wjson($record)]);
+                    workspace_terminal_tariff_write_revision($id,$terminal,$revision,$date,$sequence);
                 }
                 $aliases=workspace_client_catalog_metadata('terminal_tariff_aliases_'.$id);
                 foreach ($catalog['ids'] as $alias=>$terminal) {

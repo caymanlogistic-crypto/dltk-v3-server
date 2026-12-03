@@ -3,6 +3,11 @@
     <header class="modal-head">
       <h2 class="modal-title" id="trip-services-title">
         <span class="vitrine-sr-only" data-services-title-fallback>Услуги терминала</span><span data-services-context hidden></span>
+        <button type="button" class="btn btn-secondary btn-icon" data-services-tariff-open
+                aria-label="Настройки тарифов терминала" aria-haspopup="dialog"
+                aria-controls="trip-services-tariff-dialog" aria-expanded="false" hidden>
+          <?php require __DIR__.'/vitrine-settings-icon.php'; ?>
+        </button>
       </h2>
       <div class="vitrine-services-client" data-services-client hidden>
         <span data-services-client-name></span>
@@ -54,6 +59,20 @@
       </div>
       <button type="button" class="btn btn-secondary" data-services-cancel autofocus>Отмена</button>
       <button type="submit" class="btn btn-primary" data-services-save disabled>Сохранить</button>
+    </footer>
+  </form>
+</dialog>
+<dialog class="vitrine-catalog-dialog vitrine-trip-tariff-dialog" id="trip-services-tariff-dialog" aria-labelledby="trip-services-tariff-title">
+  <form novalidate>
+    <header class="modal-head"><h2 class="modal-title" id="trip-services-tariff-title">Тарифы терминала</h2></header>
+    <div class="modal-body">
+      <p data-trip-tariff-message role="status">Загрузка…</p>
+      <p data-trip-tariff-context hidden></p>
+      <div data-trip-tariff-rows hidden></div>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-secondary" data-trip-tariff-cancel autofocus>Отмена</button>
+      <button type="submit" class="btn btn-primary" data-trip-tariff-save disabled>Сохранить</button>
     </footer>
   </form>
 </dialog>
