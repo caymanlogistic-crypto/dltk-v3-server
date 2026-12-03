@@ -3277,7 +3277,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   padding:0; border:0; background:none; color:inherit; font:inherit; overflow-wrap:anywhere;
 }
 .vitrine .tariff-discount-cell:hover { color:var(--accent); }
-.vitrine .tariff-discount-payment { font-weight:700; display:block; }
+.vitrine .tariff-discount-payment { display:block; color:var(--success-text); font-weight:700; }
+.vitrine[data-vitrine-catalog-kind="terminals-main"] { --vitrine-default-width-D:300px; }
+.vitrine .vitrine-table td[data-multiline] { white-space:pre-line; overflow-wrap:anywhere; }
 .vitrine .tariff-discount-base { display:block; color:var(--text-muted); font-size:11px; }
 .vitrine .tariff-discount-total { font-weight:600; }
 .vitrine .tariff-discount-review { max-height:12rem; overflow:auto; margin:0; padding-inline-start:20px; }

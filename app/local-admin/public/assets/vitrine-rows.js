@@ -973,6 +973,13 @@
     });
   }
   window.addEventListener('vitrine-editor-closed',()=>{if(manifestDeferred){manifestDeferred=false;refreshManifest().catch(report);}});
+  if (document.body.dataset.vitrineCatalogKind==='terminals-main') {
+    window.WorkspaceLive?.subscribe(({event,data}) => {
+      if (event==='terminal-tariffs.changed' && String(data.catalogId)===pageParams.get('id')) {
+        refreshManifest({keepViewport:true,reloadRows:true}).catch(report);
+      }
+    });
+  }
   const fleetDocumentRequests=new WeakMap();
   function fleetDocumentCell(rowNumber) {
     return cache.get(Number(rowNumber))?.querySelector('td[data-fleet-documents-visible]');

@@ -4,7 +4,7 @@ require_once __DIR__.'/DirectoryXlsx.php';
 require_once __DIR__.'/WorkspaceAccessExcel.php';
 
 function workspace_directory_excel_supported(?string $directory): bool {
-    return $directory!==null;
+    return $directory!==null && $directory!=='terminal-discounts';
 }
 
 function workspace_directory_excel_schema(string $directory): array {

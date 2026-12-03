@@ -345,6 +345,7 @@ function vitrine_save_cell(): never {
         workspace_trip_row_reorder();
     }
     $directory = vitrine_directory_requested();
+    if ($directory==='terminal-discounts') throw new ApiError('readonly','Откройте скидку из ячейки.',403);
     if ($directory !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $directoryBody = wbody();
         if (in_array($directoryBody['action']??null,['pasteRange','undoRange'],true)) {
@@ -563,14 +564,7 @@ function render_vitrine(): void {
     try {
         $data = $directory ? workspace_column_filtered_directory($directory)
             : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
-        if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['discounts']??null)==='1') {
-            require_once __DIR__.'/WorkspaceTerminalTariffs.php';
-            $data['terminalDiscountDirectory']=workspace_terminal_tariff_discount_directory((int)$data['table']['catalogId']);
-            $data['table']['title']='Скидки терминалов';
-            $data['columns']=$data['rows']=$data['rowIds']=[];
-            $data['catalogGrid']['canEdit']=false;
-            $data['catalogGrid']['relatedLabel']=null;
-        } elseif (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
+        if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             if (($_GET['storage']??null)==='1') {
                 header('Location: '.app_url_path('/vitrine?table=vyvoz'),true,302);
                 return;

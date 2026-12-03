@@ -10,7 +10,7 @@ $searchPlaceholder = match ($directory) {
     'clients'=>'Клиент или менеджер',
     'employees'=>'ФИО, логин или роль',
     'roles'=>'Название роли',
-    'entries'=>'Поиск по справочнику',
+    'entries','terminal-discounts'=>'Поиск по справочнику',
     default=>'Название статуса',
 };
 $searchLabel = $directory === 'clients' ? 'Поиск по клиенту, ИНН или менеджеру' : 'Поиск в справочнике';
@@ -23,13 +23,17 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
   <?php endif; ?>
   <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+  <?php if (($terminalDiscountDirectory['canEdit']??false) && $terminalDiscountDirectory['options']): ?>
+  <button class="btn btn-primary" type="button" data-discount-add
+          aria-haspopup="dialog" aria-controls="tariff-discount-editor">Добавить скидку</button>
+  <?php endif; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
   <?php if ($unloadClientName===null): ?><span>Клиент: <strong><?= $escape($catalogGrid['clientFilter']['name']) ?></strong></span><?php endif; ?>
   <?php if (!$embeddedCatalog): ?><a href="<?= $escape($viewUrl($directoryUrl.($archive ? '&archive=1' : (!empty($catalogGrid['showAll']) ? '&archive=all' : '')))) ?>"><?= $directory==='clients' ? 'Сбросить выбор клиента' : 'Все точки выгрузки' ?></a><?php endif; ?>
   <?php endif; ?>
   <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>">
     <input type="hidden" name="catalog" value="<?= $escape($directory) ?>">
-    <?php if ($directory === 'entries'): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
+    <?php if (in_array($directory,['entries','terminal-discounts'],true)): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
     <?php if ($directory === 'flight-statuses'): ?><input type="hidden" name="table" value="<?= $escape($managementTable) ?>"><?php endif; ?>
     <?php if ($archive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
     <?php if (!empty($catalogGrid['showAll'])): ?><input type="hidden" name="archive" value="all"><?php endif; ?>
@@ -65,6 +69,13 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
   <?php endif; ?>
   <?php endif; ?>
 </section>
+<?php
+if ($terminalDiscountDirectory['canEdit']??false) {
+    $discountEditor=['catalogId'=>$terminalDiscountDirectory['catalogId'],'today'=>$terminalDiscountDirectory['today'],
+        'directory'=>true,'options'=>$terminalDiscountDirectory['options']];
+    require __DIR__.'/vitrine-terminal-discount-dialog.php';
+}
+?>
 <?php if ($canUploadExcel) require __DIR__.'/vitrine-directory-import.php'; ?>
 <?php if (($currentTable['catalogKind']??'')==='terminals-main' && $catalogGrid['canEdit'] && !$archive): ?>
 <?php $terminalPriceDialog=true; require __DIR__.'/vitrine-directory-import.php'; unset($terminalPriceDialog); ?>

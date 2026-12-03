@@ -104,14 +104,27 @@
 
   document.addEventListener('click',event => {
     const button = event.target.closest(editSelector+', '+addSelector);
-    if (button && !dialog.open) open(button);
+    if (button?.matches('button') && !dialog.open) open(button);
   });
+  function editGridCell(event) {
+    if (dialog.open) return;
+    const cell=event.target.closest('td[data-edit-cell]');
+    const editor=cell?.querySelector(editSelector);
+    if (!editor) return;
+    event.preventDefault();
+    event.stopPropagation();
+    open(editor);
+  }
+  document.addEventListener('dblclick',editGridCell,true);
+  document.addEventListener('keydown',event => {
+    if (!event.ctrlKey && !event.altKey && !event.metaKey && ['Enter','F2'].includes(event.key)) editGridCell(event);
+  },true);
   cancel.addEventListener('click',() => dialog.close());
   dialog.addEventListener('cancel',event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close',() => {
     calendar.close();
     if (refreshAfterClose) location.reload();
-    else trigger?.focus();
+    else (trigger?.closest('td[data-edit-cell]') ?? trigger)?.focus({preventScroll:true});
     trigger = null;
   });
   if (dialog.dataset.directory==='1') {
@@ -129,7 +142,7 @@
         const {terminal,value,date} = JSON.parse(button.dataset.discountEdit);
         return value===saved.value && String(terminal)===String(saved.terminal) && (!date || date===saved.date);
       });
-      (last ?? document.querySelector(addSelector))?.focus();
+      (last?.closest('td[data-edit-cell]') ?? last ?? document.querySelector(addSelector))?.focus();
     }
   } catch {}
 

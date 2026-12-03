@@ -59,9 +59,32 @@ function workspace_terminal_tariff_discount_rates(array $item): array {
     return $rates;
 }
 
-function workspace_terminal_tariff_discount_directory(int $catalogId): array {
+function workspace_terminal_tariff_discount_summaries(int $catalogId,array $data,string $date): array {
+    $history=workspace_terminal_tariff_discount_history($catalogId);
+    $summaries=[];
+    foreach (array_intersect_key($history,$data['catalog']['owners']) as $terminal=>$cells) {
+        $groups=[];
+        foreach (workspace_terminal_tariff_discount_rates($data['terminals'][$terminal]??[]) as $key=>$rate) {
+            $discount=workspace_terminal_tariff_discount_at($cells[$key]??[],$date);
+            if ($discount===null) continue;
+            $group=wjson([$rate['service'],$rate['mode'],$discount]);
+            $groups[$group]??=['service'=>$rate['service'],'mode'=>$rate['mode'],'discount'=>$discount,'sizes'=>[]];
+            $groups[$group]['sizes'][]=$rate['size'];
+        }
+        $lines=[];
+        foreach ($groups as $group) {
+            sort($group['sizes'],SORT_NUMERIC);
+            $lines[]=$group['service'].($group['mode']==='Общий' ? '' : ' · '.$group['mode'])
+                .' · '.implode('/',$group['sizes']).'ф — '.workspace_terminal_tariff_amount($group['discount']/100).'%';
+        }
+        if ($lines) $summaries[$terminal]=implode("\n",$lines);
+    }
+    return $summaries;
+}
+
+function workspace_terminal_tariff_discount_directory(int $catalogId,bool $archive=false): array {
     workspace_require('catalog',(string)$catalogId,'view');
-    $canEdit=workspace_can('catalog',(string)$catalogId,'edit');
+    $canEdit=!$archive && workspace_can('catalog',(string)$catalogId,'edit');
     $today=workspace_terminal_tariff_today();
     $source=workspace_terminal_tariff_source($catalogId);
     $catalog=$source['catalog'];
@@ -81,8 +104,9 @@ function workspace_terminal_tariff_discount_directory(int $catalogId): array {
         $current=workspace_terminal_tariff_discount_rates($data['terminals'][$terminal]??[]);
         foreach ($record['cells'] as $key=>$versions) {
             krsort($versions,SORT_STRING);
+            $past=false;
             foreach ($versions as $date=>$discount) {
-                if ($discount!==null) {
+                if ($past===$archive && $discount!==null) {
                     $viewDate=$today;
                     $rate=$current[$key]??null;
                     if ($rate===null) {
@@ -91,19 +115,63 @@ function workspace_terminal_tariff_discount_directory(int $catalogId): array {
                         $rate=workspace_terminal_tariff_discount_rates($earlier[$terminal]??[])[$key]??null;
                     }
                     $description=$rate??$record['rates'][$key]??[];
-                    $rows[]=['terminal'=>$terminal,'label'=>$label,'date'=>$date,'discount'=>$discount,
+                    $rows[]=['key'=>$key,'terminal'=>$terminal,'label'=>$label,'date'=>$date,'discount'=>$discount,
                         'service'=>$description['service']??'Терминальная обработка',
                         'size'=>$description['size']??null,'mode'=>$description['mode']??null,
                         'edit'=>$canEdit && isset($catalog['options'][$terminal]) && $rate!==null
                             ? $rate+['terminal'=>$terminal,'terminalLabel'=>$label,'date'=>$date,
                                 'viewDate'=>$viewDate,'discount'=>$discount] : null];
                 }
-                if ($date<=$today) break;
+                if ($date<=$today) {
+                    if (!$archive) break;
+                    $past=true;
+                }
             }
         }
     }
     usort($rows,static fn(array $a,array $b): int=>strnatcasecmp($a['label'],$b['label']) ?: ($b['date']<=>$a['date']));
     return compact('catalogId','today','canEdit','options','rows');
+}
+
+function workspace_terminal_tariff_discount_grid_model(): array {
+    $terminal=workspace_catalog_directory_model();
+    if ($terminal['catalogKind']!=='terminals-main') {
+        throw new ApiError('not_found','Справочник скидок не найден.',404);
+    }
+    $columns=[];
+    foreach (['A'=>'Терминал','B'=>'Обработка','C'=>'Режим','D'=>'Размер','E'=>'Скидка','F'=>'Действует с'] as $letter=>$label) {
+        $columns[]=['letter'=>$letter,'label'=>$label,'readOnly'=>'Скидка редактируется через столбец «Скидка».'];
+    }
+    return ['id'=>0,'catalogId'=>$terminal['catalogId'],'directoryKey'=>'terminal-discounts-'.$terminal['catalogId'],
+        'catalogKind'=>'terminal-discounts','slug'=>'catalog-terminal-discounts-'.$terminal['catalogId'],
+        'title'=>'Скидки терминалов','columns'=>$columns];
+}
+
+function workspace_terminal_tariff_discount_grid_data(?array $requestedRows,bool $complete,bool $ignoreToolbar): array {
+    $model=workspace_terminal_tariff_discount_grid_model();
+    $archive=($_GET['archive']??null)==='1';
+    $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
+    $directory=workspace_terminal_tariff_discount_directory($model['catalogId'],$archive);
+    $allowed=$requestedRows===null ? null : array_fill_keys($requestedRows,true);
+    $rows=$rowIds=[];
+    foreach ($directory['rows'] as $entry) {
+        $values=[
+            'A'=>$entry['label'],'B'=>$entry['service'],'C'=>$entry['mode']??'—',
+            'D'=>$entry['size']===null ? '—' : $entry['size'].'ф',
+            'E'=>workspace_terminal_tariff_amount($entry['discount']/100).'%',
+            'F'=>(new DateTimeImmutable($entry['date']))->format('d.m.Y'),
+        ];
+        if ($search!=='' && mb_stripos(implode(' ',$values),$search)===false) continue;
+        // Grid transport uses numeric IDs. Writes use the full rate key from discountEdit.
+        $id=(int)hexdec(substr(hash('sha256',wjson([$entry['terminal'],$entry['key'],$entry['date']])),0,12));
+        $rowIds[]=$id;
+        if (!$complete && ($allowed===null ? count($rows)>=100 : !isset($allowed[$id]))) continue;
+        $rows[]=['rowIndex'=>$id,'rowLabel'=>count($rowIds),'values'=>$values,'discountEdit'=>$entry['edit'],
+            'singleLine'=>array_fill_keys(array_keys($values),true)];
+    }
+    return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
+        'terminalDiscountDirectory'=>$directory,'catalogGrid'=>['id'=>$model['catalogId'],'archive'=>$archive,
+            'search'=>$search,'canEdit'=>false,'draftFields'=>[]]];
 }
 
 function workspace_terminal_tariff_discount_preview(array $plan,array $history,string $date,array $labels): array {
