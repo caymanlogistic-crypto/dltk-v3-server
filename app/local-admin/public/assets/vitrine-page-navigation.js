@@ -3,6 +3,8 @@
   const root = document.documentElement;
   const script = document.currentScript;
   const base = document.querySelector('meta[name="app-base-path"]')?.content ?? '';
+  const terminal = document.querySelector('meta[name="vitrine-terminal-navigation"]');
+  const terminalHandoff = 'dltk-vitrine-terminal-transition:' + base;
   const views = ['', 'terminal-expenses', 'counterparty-settlements'];
   const waiting = [];
   const pending = 'data-vitrine-document-pending';
@@ -33,6 +35,67 @@
     }, true);
     if (!gated) document.addEventListener('DOMContentLoaded', ready, {once:true});
   }
+
+  function terminalView(url) {
+    if (url.origin!==location.origin || ![base+'/vitrine',base+'/vitrine/'].includes(url.pathname)) return null;
+    const params = url.searchParams;
+    if (params.has('quickCatalog') || params.has('tabIssue') ||
+        ['catalog','id','tariffs'].some(key => params.getAll(key).length>1)) return null;
+    const id = params.get('id');
+    if (!/^[1-9]\d*$/.test(id ?? '')) return null;
+    const tariff = params.get('tariffs');
+    switch (params.get('catalog')) {
+      case 'entries': return tariff===null ? {id,view:'main'} : tariff==='1' ? {id,view:'tariffs'} : null;
+      case 'terminal-discounts': return tariff===null ? {id,view:'discounts'} : null;
+      default: return null;
+    }
+  }
+
+  function terminalPair(activation) {
+    const {from,entry,navigationType} = activation ?? {};
+    if (!from?.id || !from.url || !entry?.url) return null;
+    if (navigationType==='traverse' && !entry.id) return null;
+    const previous = terminalView(new URL(from.url));
+    const next = terminalView(new URL(entry.url));
+    if (!previous || !next || previous.id!==next.id || previous.view===next.view) return null;
+    // On a new navigation the destination entry ID can be allocated again on commit.
+    const destination = navigationType==='traverse' ? entry.id : entry.url;
+    return {source:from.id,destination,navigationType,previous,next};
+  }
+
+  function isCurrentTerminal(view) {
+    return terminal?.content===view.id && terminal.dataset.view===view.view && Boolean(terminal.dataset.session);
+  }
+
+  function prepareTerminalTransition(activation) {
+    const pair = terminalPair(activation);
+    if (!pair || !isCurrentTerminal(pair.previous) || awaiting() || !window.VitrineTabGate?.active()) return false;
+    try {
+      window.sessionStorage.setItem(terminalHandoff,
+        JSON.stringify([pair.source,pair.destination,pair.navigationType,terminal.dataset.session,Date.now()]));
+      return true;
+    } catch { return false; }
+  }
+
+  let restored = false;
+  if (terminal) window.addEventListener('pageshow', event => { restored = event.persisted; });
+  window.addEventListener('pagereveal', event => {
+    if (!event.viewTransition) return;
+    const pair = terminalPair(window.navigation?.activation);
+    if (!pair) return;
+    // The tab gate reloads a restored document before allowing its controls or live connection to resume.
+    if (!restored && isCurrentTerminal(pair.next)) {
+      try {
+        const saved = window.sessionStorage.getItem(terminalHandoff);
+        window.sessionStorage.removeItem(terminalHandoff);
+        const [from,to,type,session,time] = JSON.parse(saved ?? '[]');
+        const age = Date.now()-time;
+        if (from===pair.source && to===pair.destination && type===pair.navigationType &&
+            session===terminal.dataset.session && age>=0 && age<4000) return;
+      } catch { /* Continue with the normal tab check when the transition cannot be verified. */ }
+    }
+    event.viewTransition.skipTransition();
+  });
 
   function tripPreference(name, account, ...scope) {
     try { return JSON.parse(localStorage.getItem(JSON.stringify([name,base,String(account),...scope]))); }
@@ -104,5 +167,7 @@
     if (target.href!==original) link.href=target.href;
   });
 
-  window.VitrinePageNavigation = Object.freeze({prepareTrip,rememberTripViewport,tripPreference,awaiting,waitFor,ready,reveal});
+  window.VitrinePageNavigation = Object.freeze({
+    prepareTrip,rememberTripViewport,tripPreference,prepareTerminalTransition,awaiting,waitFor,ready,reveal
+  });
 })();

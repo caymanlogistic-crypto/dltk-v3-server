@@ -17,17 +17,16 @@ $searchPlaceholder = match ($directory) {
 $searchLabel = $directory === 'clients' ? 'Поиск по клиенту, ИНН или менеджеру' : 'Поиск в справочнике';
 $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['clientFilter']['name']??null) : null;
 ?>
-<section class="vitrine-catalog-toolbar" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
-  <?php if ($unloadClientName!==null): ?>
+<section class="vitrine-catalog-toolbar<?= $showTerminalViews ? ' vitrine-terminal-toolbar' : '' ?>" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
+  <?php if ($showTerminalViews): ?>
+  <h1>Справочник: <strong><?= $escape(WORKSPACE_TERMINAL_DIRECTORY_TITLE) ?></strong></h1>
+  <?php require __DIR__.'/vitrine-terminal-views.php'; ?>
+  <?php elseif ($unloadClientName!==null): ?>
   <h1><strong>Точки выгрузки: <?= $escape($unloadClientName) ?></strong></h1>
   <?php else: ?>
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
   <?php endif; ?>
-  <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
-  <?php if (($terminalDiscountDirectory['canEdit']??false) && $terminalDiscountDirectory['options']): ?>
-  <button class="btn btn-primary" type="button" data-discount-add
-          aria-haspopup="dialog" aria-controls="tariff-discount-editor">Добавить скидку</button>
-  <?php endif; ?>
+  <?php if (!$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
   <?php if ($unloadClientName===null): ?><span>Клиент: <strong><?= $escape($catalogGrid['clientFilter']['name']) ?></strong></span><?php endif; ?>
   <?php if (!$embeddedCatalog):
@@ -53,6 +52,10 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
     <?php endif; ?>
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
+    <?php if (($terminalDiscountDirectory['canEdit']??false) && $terminalDiscountDirectory['options']): ?>
+    <button class="btn btn-primary" type="button" data-discount-add
+            aria-haspopup="dialog" aria-controls="tariff-discount-editor">Добавить скидку</button>
+    <?php endif; ?>
     <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
     <?php require __DIR__.($embeddedCatalog ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
     <?php if ($canUploadExcel): ?>

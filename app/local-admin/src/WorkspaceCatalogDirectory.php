@@ -49,7 +49,7 @@ function workspace_catalog_directory_model(): array {
         if ($kind==='terminals-main' && $letter==='D') {
             $column['multiline']=true;
             $column['export']=false;
-            $column['readOnly']='Скидки редактируются в справочнике «Скидки терминалов».';
+            $column['readOnly']='Скидки редактируются на вкладке «Скидки» в справочнике «Терминалы».';
         }
         if (in_array([$catalog['kind'],$letter],[['carriers','D'],['edo-counterparties','E']],true)) {
             $column['derivedSource']='По идентификатору ЭДО';
@@ -64,7 +64,7 @@ function workspace_catalog_directory_model(): array {
     }
     if ($catalog['kind']==='unload-points') $columns[2]['kind']='unload-contacts';
     return ['id'=>0,'catalogId'=>(int)$id,'catalogKind'=>$catalog['kind'],'slug'=>'catalog-entries-'.$id,
-        'title'=>$catalog['title'],'columns'=>$columns]+
+        'title'=>workspace_catalog_display_title($catalog['kind'],$catalog['title']),'columns'=>$columns]+
         (match ($catalog['kind']) {
             'fleet-vehicles'=>['columnOrderVersion'=>2],
             'carriers'=>['columnOrderVersion'=>2],
@@ -288,7 +288,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $kind = $model['catalogKind'];
     if ($kind==='terminals-main' && $column==='C') throw new ApiError('forbidden','Откройте тарифы из ячейки.',403);
     if ($kind==='terminals-main' && $column==='D') {
-        throw new ApiError('forbidden','Скидки редактируются в справочнике «Скидки терминалов».',403);
+        throw new ApiError('forbidden','Скидки редактируются на вкладке «Скидки» в справочнике «Терминалы».',403);
     }
     if ($kind==='clients' && $column==='B' && workspace_client_account_managers_enabled() &&
         (int)(workspace_client_grid_catalog()['id']??0)===$id) workspace_client_guard_manager_cell($body,$pasteCheck);
