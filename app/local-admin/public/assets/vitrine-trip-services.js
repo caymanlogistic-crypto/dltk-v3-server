@@ -48,6 +48,11 @@
   const limit=99999999999999n;
   const quantityLimit=1000000000000n;
   const storageDayLimit=36600;
+  const serviceSummaryLabels={
+    'Обработка':'Итого за обработку',
+    'Таможенный досмотр':'Итого за таможенный досмотр',
+    'Дополнительные услуги':'Итого за дополнительные услуги',
+  };
   let active=null;
   let clientDraft=null;
 
@@ -201,18 +206,43 @@
     return totals;
   }
 
+  function serviceAmounts() {
+    return {amount:0n,complete:true,commission:0n,commissionComplete:true};
+  }
+
+  function sumServiceSections(sections) {
+    const total=serviceAmounts();
+    for (const section of sections.values()) {
+      total.amount+=section.amount;
+      total.commission+=section.commission;
+      total.complete&&=section.complete;
+      total.commissionComplete&&=section.commissionComplete;
+    }
+    return total;
+  }
+
+  function showServiceSummary(row,amounts) {
+    const {amount,complete,commission,commissionComplete}=amounts;
+    const format=value=>money(value)+' ₽';
+    row.amount.textContent=complete ? format(amount) : '—';
+    if (row.commission) {
+      row.commission.textContent=commissionComplete ? format(commission) : '—';
+      row.client.textContent=complete && commissionComplete ? format(amount+commission) : '—';
+    }
+  }
+
   function preview() {
     updateServiceChoices();
     showTripHeading();
-    let sum=0n, complete=true;
-    let commission=0n, commissionComplete=true;
+    const sections=new Map([...active.serviceSummaries.keys()].map(section=>[section,serviceAmounts()]));
     for (const line of active.lines.values()) {
+      const section=sections.get(line.item.section);
       markLine(line);
       const quantity=readQuantity(line.factor.value);
       const amount=quantity?.units ? lineAmount(readRate(line.base.value),quantity) : null;
       line.amount.textContent=amount===null ? '—' : money(amount);
-      if (amount!==null) sum+=amount;
-      else if (!quantity || (quantity.units!==0n && line.base.value.trim()!=='')) complete=false;
+      if (amount!==null) section.amount+=amount;
+      else if (!quantity || (quantity.units!==0n && line.base.value.trim()!=='')) section.complete=false;
       if (line.commission) {
         const automatic=automaticCommission(quantity);
         const charge=quantity?.units ? (line.commissionOverride===null ? automatic : readRate(line.commissionOverride)) : 0n;
@@ -220,10 +250,14 @@
           line.commission.value=quantity?.units ? (charge===null ? line.commissionOverride??'—' : money(charge)) : '';
         }
         line.commission.toggleAttribute('data-trip-manual',Boolean(quantity?.units && line.commissionOverride!==null));
-        if (charge===null || charge<0n) commissionComplete=false;
-        else commission+=charge;
+        if (charge===null || charge<0n) section.commissionComplete=false;
+        else section.commission+=charge;
       }
     }
+    const serviceTotal=sumServiceSections(sections);
+    for (const [section,summary] of active.serviceSummaries) showServiceSummary(summary,sections.get(section));
+    if (active.allServicesSummary) showServiceSummary(active.allServicesSummary,serviceTotal);
+    const {amount:sum,complete,commission,commissionComplete}=serviceTotal;
     const storage=active.storage??{};
     const storageAmounts=previewStorage(active);
     subtotal.hidden=storage.showTotals && Boolean(storage.terminal || storage.client);
@@ -292,7 +326,10 @@
         const following=rows[index+1];
         const withNext=row.classList.contains('vitrine-service-section')
           || following?.matches('.vitrine-storage-summary:not(.vitrine-storage-summary-total)');
-        const next=withNext ? (following?.getBoundingClientRect().height??0) : 0;
+        let next=withNext ? (following?.getBoundingClientRect().height??0) : 0;
+        for (let summary=index+1;rows[summary]?.hasAttribute('data-service-summary');summary++) {
+          next+=rows[summary].getBoundingClientRect().height;
+        }
         const isStorage=row.parentElement===storageBody;
         const space=isStorage ? (hasStorage ? 0 : header) : (hasStorage && row===tbody.firstElementChild ? gap : 0);
         if (used && used+space+height+next>available) {
@@ -451,6 +488,37 @@
     row.append(title);
     if (showCommission) row.append(node('th','vitrine-services-commission','Наценка ТО'));
     tbody.append(row);
+  }
+
+  function serviceSummaryRow(label,includeCommission,overall=false) {
+    const row=node('tr','vitrine-service-subtotal');
+    row.toggleAttribute('data-service-summary',true);
+    row.toggleAttribute('data-service-summary-overall',overall);
+    const title=node('th');
+    title.scope='row';
+    title.colSpan=3;
+    const caption=node('div','vitrine-service-subtotal-caption');
+    caption.append(node('span','',label));
+    title.append(caption);
+    const amount=node('strong');
+    const amountCell=node('td','vitrine-services-amount');
+    amountCell.append(node('span','vitrine-sr-only','Терминалу '),amount);
+    row.append(title,amountCell);
+    let commission=null, client=null;
+    if (active.commission) {
+      const commissionCell=node('td','vitrine-services-commission');
+      if (includeCommission) {
+        commission=node('strong');
+        commissionCell.append(node('span','vitrine-sr-only','Наценка ТО '),commission);
+        const clientCaption=node('span','vitrine-service-subtotal-client','Клиенту ');
+        client=node('strong');
+        clientCaption.append(client);
+        caption.append(clientCaption);
+      }
+      row.append(commissionCell);
+    }
+    tbody.append(row);
+    return {amount,commission,client};
   }
 
   function applyServiceRates(context,rates) {
@@ -709,16 +777,25 @@
     commissionColumn.hidden=!commission;
     serviceTable.toggleAttribute('data-service-commission',Boolean(commission));
     renderStorage(active,data);
-    let section;
+    let section, sectionHasCommission=false;
+    const addSectionSummary=()=>{
+      if (section) active.serviceSummaries.set(section,
+        serviceSummaryRow(serviceSummaryLabels[section]??section,sectionHasCommission));
+    };
     for (const item of items) {
       if (item.section!==section) {
+        addSectionSummary();
         section=item.section;
+        sectionHasCommission=false;
         sectionRow(section,item.choiceGroup);
       }
+      sectionHasCommission||=item.choiceGroup==='BK';
       const entries=Object.entries(item.saved);
       if (entries.length) entries.forEach(([id,entry])=>renderLine(item,id,entry));
       else renderLine(item,item.code,null);
     }
+    addSectionSummary();
+    if (items.length) active.allServicesSummary=serviceSummaryRow('Итого услуги',true,true);
     content.hidden=total.hidden=false;
     save.hidden=!editable;
     save.disabled=!editable;
@@ -730,7 +807,7 @@
   async function load(origin) {
     const controller=new AbortController();
     const row=Number(origin.dataset.row);
-    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),
+    const context={origin,row,controller,lines:new Map(),dateFields:new Map(),serviceSummaries:new Map(),allServicesSummary:null,
       storageGroups:new Map(),storageEdits:new Map(),saving:false,retry:null};
     active=context;
     content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageNotice.hidden=true;

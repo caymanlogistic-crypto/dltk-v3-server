@@ -3653,6 +3653,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-service-commission-column { width:104px; }
 .vitrine-service-rates :is(th,td) { border-block-end:1px solid var(--line); text-align:start; padding:2px 4px; }
 .vitrine-service-section { background:var(--surface-muted); }
+.vitrine-service-subtotal { background:var(--surface-muted); }
+.vitrine-service-subtotal[data-service-summary-overall] > :is(th,td) { border-block-start:2px solid var(--line); }
+.vitrine-service-subtotal-caption { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; }
+.vitrine-service-subtotal-client { color:var(--text-muted); font-weight:400; }
+.vitrine-service-subtotal-client strong { color:var(--text-main); }
+.vitrine-service-subtotal .vitrine-services-commission { font-variant-numeric:tabular-nums; }
 .vitrine-storage-table:not([hidden]) + .vitrine-service-rates:not([hidden]) { margin-block-start:20px; }
 .vitrine-storage-table thead th { background:var(--surface-muted); }
 .vitrine-storage-table th:first-child { width:14%; }
@@ -3732,6 +3738,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
     grid-column:1 / -2;
   }
   .vitrine-service-rates[data-service-commission] .vitrine-services-rate .field-input { inline-size:100%; }
+  .vitrine-service-rates[data-service-commission] tr.vitrine-service-subtotal:not([hidden]) {
+    grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr));
+  }
+  .vitrine-service-rates[data-service-commission] .vitrine-service-subtotal th[scope="row"] { grid-column:auto; }
 }
 
 /* Выпадающие списки */
