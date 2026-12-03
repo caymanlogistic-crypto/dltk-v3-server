@@ -221,7 +221,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>

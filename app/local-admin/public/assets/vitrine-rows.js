@@ -848,7 +848,7 @@
   function applyPatch(row,patch){
     const cell=row?.querySelector('td[data-column="'+patch.column+'"]');
     if(cell && Number(cell.dataset.revision||0)<Number(patch.revision))window.VitrineGrid?.applyRemote(cell,patch);
-    else if (!cell && patch.column==='A')window.VitrineGrid?.updateTripDelivery(row,patch);
+    else if (!cell && patch.rowToken && row?.hasAttribute('data-row-token')) row.dataset.rowToken=patch.rowToken;
   }
   async function refreshUnloadChoices(row,patch) {
     const client=row?.querySelector('td[data-column="B"]');
