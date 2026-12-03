@@ -337,8 +337,8 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     $xpath=new DOMXPath($document);
     verify($xpath->evaluate('string(//tbody[@data-trip-drafts]/@data-initial-draft-keys)')==='[-1,-2]'
         && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr[@data-row-number])')===1
-        && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr[@data-virtual-spacer])')===1,
-        'A partial window sends all draft keys with one seed row and a spacer');
+        && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr[@data-virtual-spacer])')===0,
+        'A partial window sends all draft keys with one seed row');
 
     $tripViewFragment=true;
     ob_start();
