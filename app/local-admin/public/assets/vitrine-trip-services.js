@@ -22,7 +22,10 @@
   const storageFields=dialog.querySelector('[data-services-storage]');
   const dateMask=window.VitrineCompactInput.date;
   const dateLabels={BA:'Закрытие',BB:'Выпуск',BD:'Убытие'};
-  const storagePeriods=[['BC','before_clearance','СВХ'],['BE','after_clearance','После выпуска']];
+  const storagePeriods=[
+    ['BC','before_clearance','СВХ','Итого СВХ'],
+    ['BE','after_clearance','После выпуска','Итого после выпуска'],
+  ];
   const storageNotice=dialog.querySelector('[data-storage-notice]');
   const pager=dialog.querySelector('[data-services-pages]');
   const pageStatus=pager.querySelector('[role="status"]');
@@ -165,6 +168,39 @@
     return quantity?.units ? lineAmount(BigInt(active.commission.rate),quantity) : null;
   }
 
+  function showStorageSummary(context,key,scope,days,amount) {
+    const output=context.storageSummaries.get(key)?.get(scope);
+    if (!output) return;
+    output.days.textContent=days===null ? '—' : days+' платн. дн.';
+    output.amount.textContent=amount===null ? '—' : money(amount)+' ₽';
+  }
+
+  function previewStorage(context) {
+    const totals=new Map();
+    for (const scope of ['terminal','client']) {
+      const available=Boolean(context.storage?.[scope]);
+      totals.set(scope,{days:available ? 0 : null,amount:available ? 0n : null});
+    }
+    for (const group of context.storageGroups.values()) {
+      let days=0, amount=0n;
+      for (const line of group.lines) {
+        markLine(line);
+        const lineDays=storageDays(line.factor.value);
+        const cost=storageLineAmount(line);
+        line.amount.textContent=cost===null ? '—' : money(cost)+' ₽';
+        days=days===null || lineDays===null ? null : days+lineDays;
+        amount=amount===null || cost===null ? null : amount+cost;
+      }
+      if (amount!==null && amount>limit) amount=null;
+      showStorageSummary(context,group.column,group.scope,days,amount);
+      const total=totals.get(group.scope);
+      total.days=total.days===null || days===null ? null : total.days+days;
+      total.amount=total.amount===null || amount===null ? null : total.amount+amount;
+    }
+    for (const [scope,{days,amount}] of totals) showStorageSummary(context,'all',scope,days,amount);
+    return totals;
+  }
+
   function preview() {
     updateServiceChoices();
     showTripHeading();
@@ -189,22 +225,11 @@
       }
     }
     const storage=active.storage??{};
-    const storageAmounts={terminal:storage.terminal ? 0n : null,client:storage.client ? 0n : null};
-    for (const group of active.storageGroups.values()) {
-      let groupAmount=0n;
-      for (const line of group.lines) {
-        markLine(line);
-        const amount=storageLineAmount(line);
-        line.amount.textContent=amount===null ? '—' : money(amount)+' ₽';
-        if (groupAmount!==null) groupAmount=amount===null ? null : groupAmount+amount;
-      }
-      const previous=storageAmounts[group.scope];
-      storageAmounts[group.scope]=previous===null || groupAmount===null || groupAmount>limit ? null : previous+groupAmount;
-    }
+    const storageAmounts=previewStorage(active);
     subtotal.hidden=storage.showTotals && Boolean(storage.terminal || storage.client);
     totalAmount.textContent=complete ? money(sum)+' ₽' : '—';
     for (const [scope,line] of Object.entries(storageTotals)) {
-      const amount=storageAmounts[scope];
+      const amount=storageAmounts.get(scope).amount;
       line.hidden=!storage.showTotals || (scope==='client' && !storage.clientVisible);
       const client=scope==='client';
       line.querySelector('strong').textContent=complete && amount!==null && (!client || commissionComplete)
@@ -264,7 +289,10 @@
       let hasStorage=false;
       rows.forEach((row,index)=>{
         const height=row.getBoundingClientRect().height;
-        const next=row.classList.contains('vitrine-service-section') ? (rows[index+1]?.getBoundingClientRect().height??0) : 0;
+        const following=rows[index+1];
+        const withNext=row.classList.contains('vitrine-service-section')
+          || following?.matches('.vitrine-storage-summary:not(.vitrine-storage-summary-total)');
+        const next=withNext ? (following?.getBoundingClientRect().height??0) : 0;
         const isStorage=row.parentElement===storageBody;
         const space=isStorage ? (hasStorage ? 0 : header) : (hasStorage && row===tbody.firstElementChild ? gap : 0);
         if (used && used+space+height+next>available) {
@@ -338,9 +366,32 @@
     return periods;
   }
 
+  function appendStorageSummary(context,key,label,sides) {
+    const row=node('tr','vitrine-storage-summary');
+    const heading=node('th','',label);
+    heading.scope='row';
+    heading.colSpan=2;
+    row.append(heading);
+    if (key==='all') row.classList.add('vitrine-storage-summary-total');
+    const outputs=new Map();
+    for (const {scope} of sides) {
+      const cell=node('td');
+      const group=node('div','vitrine-storage-summary-values');
+      const days=node('span','','—');
+      const amount=node('strong','','—');
+      group.append(days,amount);
+      cell.append(group);
+      row.append(cell);
+      outputs.set(scope,{days,amount});
+    }
+    context.storageSummaries.set(key,outputs);
+    storageBody.append(row);
+  }
+
   function showStorageQuote(context,days,storage) {
     context.storage=storage;
     context.storageGroups.clear();
+    context.storageSummaries=new Map();
     storageBody.replaceChildren();
     const sides=[
       {scope:'terminal',caption:'Терминалу',visible:Object.hasOwn(storage,'terminal')},
@@ -350,7 +401,7 @@
     const visibleSides=sides.filter(side=>side.visible)
       .map(side=>({...side,periods:storage[side.scope] ? storageByPeriod(storage[side.scope]) : null}));
     const hasQuote=visibleSides.some(side=>side.periods);
-    for (const [column,stage,label] of storagePeriods) {
+    for (const [column,stage,label,summaryLabel] of storagePeriods) {
       if (!Object.hasOwn(context.initialDays,column) && !hasQuote) continue;
       const row=node('tr');
       const heading=node('th','',label);
@@ -371,7 +422,7 @@
         const draft=context.storageEdits.get(key)??saved;
         const auto=[...periods[stage].values()];
         const entries=draft??(auto.length ? auto : [{base:'',factor:'0',from:null}]);
-        const group={scope,key,lines:[],row,cell};
+        const group={scope,key,column,lines:[],row,cell};
         context.storageGroups.set(key,group);
         for (const [index,entry] of entries.entries()) {
           const item={label,accessible:caption+' · '+label+(entries.length>1 ? ' · '+(index+1) : ''),
@@ -379,7 +430,9 @@
           renderLine(item,key+':'+index,entry,group);
         }
       }
+      if (visibleSides.length) appendStorageSummary(context,column,summaryLabel,visibleSides);
     }
+    if (context.storageSummaries.size) appendStorageSummary(context,'all','Итого хранение',visibleSides);
     const messages=[storage.message,storage.clientMessage].filter(Boolean);
     storageNotice.hidden=!messages.length;
     storageNotice.textContent=messages.join(' ');

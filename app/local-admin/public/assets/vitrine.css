@@ -3660,6 +3660,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-storage-table th, .vitrine-storage-table td { vertical-align:top; overflow-wrap:anywhere; }
 .vitrine-storage-table tbody tr > :nth-child(-n+2) { vertical-align:middle; }
 .vitrine-storage-table tr > :nth-child(2) { text-align:center; }
+.vitrine-storage-table .vitrine-storage-summary > :is(th,td) { padding-block:4px; vertical-align:middle; }
+.vitrine-storage-table .vitrine-storage-summary-total { background:var(--surface-muted); }
+.vitrine-storage-summary-values {
+  display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 6px; font-variant-numeric:tabular-nums;
+}
+.vitrine-storage-summary-values strong { margin-inline-start:auto; text-align:end; }
 .vitrine-storage-entry { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,106px) minmax(0,1fr); align-items:center; gap:4px; }
 .vitrine-storage-entry + .vitrine-storage-entry { margin-block-start:3px; }
 .vitrine-storage-table .vitrine-services-rate { gap:3px; flex-direction:row; }
