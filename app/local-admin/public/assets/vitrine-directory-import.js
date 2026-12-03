@@ -13,6 +13,7 @@
     const fileField = form.elements.workbook;
     const close = dialog.querySelector('[data-import-close]');
     const output = dialog.querySelector('[data-import-result]');
+    const discountReview = dialog.querySelector('[data-discount-review]');
     const csrf = document.querySelector('meta[name="csrf-token"]').content;
     const tariffUrl = dialog.dataset.tariffExcel;
     const effectiveFrom = form.elements.effectiveFrom;
@@ -50,6 +51,7 @@
     function resetReview() {
       token = '';
       output.hidden = true;
+      if (discountReview) discountReview.hidden = true;
       submit.textContent = 'Проверить файл';
       submit.disabled = !fileField.files.length;
     }
@@ -149,6 +151,16 @@
           + ', из архива — ' + counts.restored + ', в архив — ' + counts.archived
           + ', без изменений — ' + counts.unchanged + '.';
         output.hidden = false;
+        if (discountReview) {
+          const items = (result.discounts ?? []).map(discount => {
+            const item = document.createElement('li');
+            item.textContent = discount.label + ' · прайс ' + discount.base + ' ₽ · скидка ' + discount.discount
+              + '% · к оплате ' + discount.payment + ' ₽';
+            return item;
+          });
+          discountReview.replaceChildren(...items);
+          discountReview.hidden = !items.length;
+        }
         if (token) {
           saved = true;
           if (effectiveFrom) {

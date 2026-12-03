@@ -103,6 +103,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
     $confirm=$_POST['token']??null;
     if ($confirm!==null && !is_string($confirm)) directory_xlsx_error();
     $change=static function() use ($id,$date,$sheet,$confirm,$matrix): array {
+        if ($confirm!==null) wquery('SELECT id FROM catalogs WHERE id=? FOR UPDATE',[$id]);
         $displayDate=workspace_terminal_tariff_date($_GET['tariffDate']??null)??$date;
         $data=workspace_terminal_tariff_data($id,$displayDate);
         $catalog=$data['catalog'];
@@ -137,7 +138,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
         $signatures=[];
         $latest=[];
         foreach ($versions as $version) {
-            $key=$catalog['ids'][$version['terminalId']]??$version['terminalId'];
+            $key=workspace_terminal_tariff_revision_terminal($version['terminalId'],$catalog);
             if (!isset($plan[$key])) continue;
             if ($source && ($version['sequence']<($offer['auditVersion']??0) || $version['from']<$offer['effectiveFrom'])) continue;
             $signatures[]=$version['sequence'];
@@ -146,7 +147,9 @@ function workspace_terminal_tariff_excel_endpoint(): never {
             }
         }
         sort($signatures);
-        $token=hash_hmac('sha256',wjson([$id,$date,$source,$plan,$signatures,$catalog['ids']]),csrf_token());
+        $discounts=workspace_terminal_tariff_discount_preview($plan,
+            workspace_terminal_tariff_discount_history($id),$date,$catalog['labels']);
+        $token=hash_hmac('sha256',wjson([$id,$date,$source,$plan,$signatures,$catalog['ids'],$discounts]),csrf_token());
         $effectiveAtDate=null;
         $changed=array_filter($plan,static function(array $value,int|string $terminal) use($latest,$data,$date,$displayDate,$id,&$effectiveAtDate): bool {
             $current=$latest[$terminal]??[];
@@ -163,7 +166,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
         },ARRAY_FILTER_USE_BOTH);
         if ($confirm!==null) {
             if (!hash_equals($token,$confirm)) {
-                throw new ApiError('revision_conflict','Тарифы, дата или файл изменились. Проверьте загрузку ещё раз.',409);
+                throw new ApiError('revision_conflict','Тарифы, скидки, дата или файл изменились. Проверьте загрузку ещё раз.',409);
             }
             if ($changed) {
                 $sequence=workspace_audit(['category'=>'management','action'=>'import','label'=>'Тарифы терминалов',
@@ -181,7 +184,7 @@ function workspace_terminal_tariff_excel_endpoint(): never {
                 workspace_event('terminal-tariffs.changed',['catalogId'=>$id,'terminals'=>array_keys($changed),'from'=>$date]);
             }
         }
-        return ['token'=>$token,'counts'=>['terminals'=>count($plan),'updated'=>count($changed),
+        return ['token'=>$token,'discounts'=>$confirm===null ? $discounts : [],'counts'=>['terminals'=>count($plan),'updated'=>count($changed),
             'rows'=>array_sum(array_map(static fn(array $value): int => count($value['rows']),$plan))]];
     };
     json_response($confirm===null ? $change() : workspace_transaction($change));

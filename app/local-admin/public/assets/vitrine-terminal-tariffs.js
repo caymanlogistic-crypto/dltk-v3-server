@@ -50,12 +50,13 @@
   search.addEventListener('compositionstart',() => clearTimeout(timer));
   search.addEventListener('compositionend',schedule);
   const importDialog = document.querySelector('[data-directory-import-dialog]');
+  const discountDialog = document.querySelector('[data-tariff-discount-dialog]');
   let refreshAfterImport = false;
   window.WorkspaceLive?.subscribe(({event,data}) => {
     if (event!=='terminal-tariffs.changed' || String(data.catalogId)!==form.elements.id.value
         || (form.dataset.terminal && !data.terminals.some(terminal => String(terminal) === form.dataset.terminal))) return;
     if (importDialog?.open) refreshAfterImport = true;
-    else location.reload();
+    else if (!discountDialog?.open) location.reload();
   });
   importDialog?.addEventListener('close', () => { if (refreshAfterImport) location.reload(); });
   async function download(event) {
@@ -73,9 +74,12 @@
 
   const table = document.querySelector('.vitrine-tariff-matrix');
   if (!table) return;
+
   const defaultRateWidth = Number(table.dataset.tariffDefaultWidth);
   const preferences = JSON.parse(document.getElementById('workspace-preferences').content);
   const columns = [...table.querySelectorAll('col[data-tariff-column]')];
+  const discountColumns = new Set([...table.querySelectorAll('[data-discount-column]')]
+    .map(cell => cell.dataset.discountColumn));
   let system = preferences.layoutDefaults;
   let pending = {}, flight = {}, saving = false, saveTimer = null, drag = null;
   const maxWidth = value => Math.min(1200,Math.max(44,Math.round(value)));
@@ -89,7 +93,8 @@
     table.style.setProperty('--tariff-unit-width',unit+'px');
     let total = service+unit;
     for (const column of columns.slice(2)) {
-      const width = overrides[column.dataset.tariffColumn] ?? defaultRateWidth;
+      const key = column.dataset.tariffColumn;
+      const width = overrides[key] ?? (discountColumns.has(key) ? Math.max(defaultRateWidth,86) : defaultRateWidth);
       column.style.setProperty('--tariff-column-width',width+'px');
       total += width;
     }

@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=terminal-tariff-table-font'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=terminal-discount-preview-3'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -20,6 +20,7 @@ $isIntegrationDirectory = $directory==='integrations';
 $clientCatalog = $directory === 'clients';
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
+$terminalDiscountDirectory = $data['terminalDiscountDirectory'] ?? null;
 $canManageDirectory = $catalogGrid['canEdit'] ?? false;
 $canReorderCatalogRows = ($catalogGrid['canReorder'] ?? $canManageDirectory)
     && !in_array($_GET['archive']??null,['1','all'],true);
@@ -31,10 +32,10 @@ $rowRelatedLabel = $directory ? ($catalogGrid['relatedLabel']??null) : 'Исто
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
-    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции'][$directory]] : workspace_table());
+    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
 $managementTable = $currentTable['sourceTable'] ?? ($directory ? 'vyvoz' : $currentTable['slug']);
 $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory) {
-    'entries' => '&id='.$catalogGrid['id'],
+    'entries','terminal-discounts' => '&id='.$catalogGrid['id'],
     'flight-statuses' => '&table='.$managementTable,
     default => '',
 } : null;
@@ -217,7 +218,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripServicesCard'),true)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=terminal-commission-field&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=terminal-discount-preview-4&view-mount=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=2')) ?>"></script>
@@ -241,11 +242,14 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=avtovyvoz-toolbar&view-mount=1')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog&discounts=1')) ?>"></script>
+  <?php endif; ?>
+  <?php if (($terminalTariffs['canEditDiscount']??false) || ($terminalDiscountDirectory['canEdit']??false)): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js?v=draft-rows&tab-ownership=1')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=column-filters&view-mount=1')) ?>"></script>
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess']) || $isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2')) ?>"></script>
@@ -350,11 +354,12 @@ if ($tripViewFragment) ob_start();
           <a class="nav-sub-item<?= $managerCurrent ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$managerCatalog)) ?>"<?= $managerCurrent ? ' aria-current="page"' : '' ?>>Сотрудники</a>
           <?php endif; ?>
           <?php foreach ($boundCatalogMenu as $item):
-            $current=$currentCatalogId===(int)$item['id'] && $terminalTariffs===null;
+            $current=$currentCatalogId===(int)$item['id'] && $terminalTariffs===null && $terminalDiscountDirectory===null;
           ?>
           <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'])) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
           <?php if (($item['kind']??'')==='terminals-main'): ?>
           <a class="nav-sub-item<?= $terminalTariffs!==null ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'].'&tariffs=1'.($terminalTariffs!==null && $systemLayout ? '&layoutScope=system' : ''))) ?>"<?= $terminalTariffs!==null ? ' aria-current="page"' : '' ?>>Тарифы терминалов</a>
+          <a class="nav-sub-item<?= $terminalDiscountDirectory!==null ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=terminal-discounts&id='.$item['id'])) ?>"<?= $terminalDiscountDirectory!==null ? ' aria-current="page"' : '' ?>>Скидки терминалов</a>
           <?php endif; ?>
           <?php endforeach; ?>
         </div>

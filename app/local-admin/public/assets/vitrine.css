@@ -3298,6 +3298,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-tariff-matrix tbody .tariff-unit { white-space:normal; padding:4px; }
 .vitrine .vitrine-tariff-matrix .tariff-price { padding-inline:4px; text-align:center; font-variant-numeric:tabular-nums; }
+.vitrine .tariff-discount-cell {
+  display:grid; justify-items:center; gap:1px; width:100%; min-width:0;
+  padding:0; border:0; background:none; color:inherit; font:inherit; overflow-wrap:anywhere;
+}
+.vitrine .tariff-discount-cell:hover { color:var(--accent); }
+.vitrine .tariff-discount-payment { display:block; color:var(--success-text); font-weight:700; }
+.vitrine[data-vitrine-catalog-kind="terminals-main"] { --vitrine-default-width-D:300px; }
+.vitrine .vitrine-table td[data-multiline] { white-space:pre-line; overflow-wrap:anywhere; }
+.vitrine .tariff-discount-base { display:block; color:var(--text-muted); font-size:11px; }
+.vitrine .tariff-discount-total { font-weight:600; }
+.vitrine .tariff-discount-review { max-height:12rem; overflow:auto; margin:0; padding-inline-start:20px; }
 .vitrine .vitrine-tariff-matrix tbody tr:not(.tariff-section):hover > :is(th,td) { background:var(--table-row-hover); }
 .vitrine .vitrine-tariff-matrix .tariff-section :is(th,td) { background:var(--vitrine-header-fill); color:var(--text-main); }
 .vitrine .vitrine-tariff-matrix .tariff-section th { height:32px; }
@@ -3676,6 +3687,20 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-trip-services-dialog [data-services-client-name] { overflow-wrap:anywhere; }
 .vitrine-trip-services-dialog :is([data-services-tariff-open],[data-services-client-open]) { flex:none; }
+.vitrine-trip-services-dialog [data-tariff-discount] {
+  background:color-mix(in srgb,var(--p-success) 72%,var(--p-nav));
+  border-color:var(--p-success);
+  color:var(--p-inverse);
+}
+.vitrine-trip-services-dialog [data-tariff-discount]:hover {
+  background:color-mix(in srgb,var(--p-success) 83%,var(--p-nav));
+}
+:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount] {
+  background:var(--p-success-fill);
+}
+:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount]:hover {
+  background:color-mix(in srgb,var(--p-success-fill) 90%,var(--p-success));
+}
 .vitrine-services-tariff-edition { color:var(--accent); }
 .vitrine-trip-services-dialog [hidden] { display:none; }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog .modal-body {
@@ -3725,6 +3750,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-tariff-table tr > :last-child { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .vitrine-trip-tariff-reference { margin-inline-start:5px; color:var(--text-muted); white-space:nowrap; }
 .vitrine-trip-tariff-source { display:block; color:var(--text-muted); }
+.vitrine-trip-tariff-table [data-service-discount],
+.vitrine-trip-services-dialog [data-service-discount] { color:var(--p-success); }
+.vitrine-trip-services-dialog .vitrine-service-discount-note:not([hidden]) {
+  display:block;
+  color:var(--text-muted);
+  font-size:11px;
+  white-space:normal;
+}
+.vitrine-trip-services-dialog .vitrine-service-discount-note[data-service-discount]:not([hidden]) {
+  color:var(--p-success);
+}
 .vitrine-services-client-field { display:grid; gap:4px; }
 
 .vitrine-trip-services-dialog .vitrine-service-rates {

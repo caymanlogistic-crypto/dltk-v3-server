@@ -21,7 +21,7 @@
       params.set('tripOperationColumns','1');
       params.set('tripServiceSubtotals','1');
     }
-    if (catalog === 'entries' && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
+    if (['entries','terminal-discounts'].includes(catalog) && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
     if ((path === '/api/workspace/preferences' || tripLayoutEndpoint) && pageFilters.get('layoutScope') === 'system') {
       params.set('layoutScope','system');

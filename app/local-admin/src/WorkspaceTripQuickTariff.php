@@ -21,7 +21,7 @@ function workspace_trip_quick_tariff_row(array $rate,string $label,int $size,str
             ($freeDays ? (string)(int)$amount : workspace_trip_amount_label((int)round($amount*100)))];
 }
 
-function workspace_trip_quick_tariff_services(array $rates,array $access,int $size,string $mode): array {
+function workspace_trip_quick_tariff_services(array $rates,array $access,int $size,string $mode,?callable $discountForRate=null): array {
     $rows=[];
     foreach (WORKSPACE_TRIP_CHARGE_FIELDS as $field) {
         if (!array_key_exists($field,$access)) continue;
@@ -34,8 +34,14 @@ function workspace_trip_quick_tariff_services(array $rates,array $access,int $si
             $selected=$modes[$selectedMode]??[];
             foreach ($selected as $rate) {
                 $condition=count($selected)>1 ? trim($rate['matrixCondition']??$rate['condition']??'') : '';
-                $rows[$rate['rateKey']]=workspace_trip_quick_tariff_row($rate,
+                $row=workspace_trip_quick_tariff_row($rate,
                     $condition==='' ? $label : $label.' · '.$condition,$size,$selectedMode);
+                $quote=$field==='BK' && $discountForRate!==null ? $discountForRate($rate) : null;
+                if ($quote!==null) {
+                    $row['discount']=$quote['discount'];
+                    $row['discountedValue']=workspace_trip_amount_label($quote['minor']);
+                }
+                $rows[$rate['rateKey']]=$row;
             }
         }
     }
@@ -100,7 +106,13 @@ function workspace_trip_quick_tariff_read(array $body): array {
     $context=workspace_trip_charge_context($row,$catalogId,$released,$source,true);
     if (isset($context['message'])) throw new ApiError('invalid_tariff_context',$context['message']);
     ['size'=>$size,'mode'=>$mode,'terminal'=>$terminal,'terminalName'=>$name]=$context;
-    $services=workspace_trip_quick_tariff_services($context['rows'],$access,$size,$mode);
+    $discountForRate=null;
+    if (array_key_exists('BK',$access) && is_int($terminal)) {
+        $discounts=workspace_terminal_tariff_discount_history($catalogId);
+        $discountForRate=static fn(array $rate): ?array=>
+            workspace_terminal_tariff_discount_quote($rate,$terminal,$size,$discounts,$released);
+    }
+    $services=workspace_trip_quick_tariff_services($context['rows'],$access,$size,$mode,$discountForRate);
     $stages=[];
     if (workspace_can('field','BC','view',$table['id'])) $stages['before_clearance']='СВХ';
     if (workspace_can('field','BE','view',$table['id']) || workspace_can('field','BF','view',$table['id'])) {

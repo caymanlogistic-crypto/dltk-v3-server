@@ -1142,6 +1142,13 @@
     });
   }
   on(window,'vitrine-editor-closed',()=>{if(manifestDeferred){manifestDeferred=false;refreshManifest().catch(report);}});
+  if (['terminals-main','terminal-discounts'].includes(document.body.dataset.vitrineCatalogKind)) {
+    on(window,'workspace:event',({detail})=>{
+      if (detail?.event==='terminal-tariffs.changed' && String(detail.data?.catalogId)===pageParams.get('id')) {
+        refreshManifest({keepViewport:true,reloadRows:true}).catch(report);
+      }
+    });
+  }
   const fleetDocumentRequests=new WeakMap();
   function fleetDocumentCell(rowNumber) {
     return cache.get(Number(rowNumber))?.querySelector('td[data-fleet-documents-visible]');

@@ -407,6 +407,7 @@ function vitrine_save_cell(): never {
         require_once __DIR__.'/WorkspaceTripRowOrder.php';
         workspace_trip_row_reorder();
     }
+    if ($directory==='terminal-discounts') throw new ApiError('readonly','Откройте скидку из ячейки.',403);
     if ($directory !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $directoryBody = wbody();
         if (in_array($directoryBody['action']??null,['pasteRange','undoRange'],true)) {

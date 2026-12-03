@@ -79,6 +79,10 @@ try {
         require __DIR__.'/src/WorkspaceTerminalTariffExcel.php';
         workspace_terminal_tariff_excel_endpoint();
     }
+    if($path==='/api/vitrine/terminal-tariff-discount') {
+        require_once __DIR__.'/src/WorkspaceTerminalTariffs.php';
+        workspace_terminal_tariff_discount_endpoint();
+    }
     if(in_array($path,['/api/vitrine/rows','/api/vitrine/paste-check','/api/vitrine/statuses','/api/vitrine/cell','/vitrine','/vitrine/'],true)){
         require __DIR__.'/src/Vitrine.php';
         match($path){'/api/vitrine/rows'=>vitrine_rows_endpoint(),'/api/vitrine/paste-check'=>vitrine_paste_check(),'/api/vitrine/statuses'=>vitrine_statuses_endpoint(),'/api/vitrine/cell'=>vitrine_save_cell(),default=>render_vitrine()};return;

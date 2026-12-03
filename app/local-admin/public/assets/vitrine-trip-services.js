@@ -54,6 +54,7 @@
   const save=dialog.querySelector('[data-services-save]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const currency=new Intl.NumberFormat('ru-RU');
+  const discountPercent=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
   const limit=99999999999999n;
   const quantityLimit=1000000000000n;
   const storageDayLimit=36600;
@@ -99,10 +100,10 @@
 
   function markLine(line) {
     const {base,factor,initial,group,quote}=line;
-    const originalRate=initial?.base??quote?.amount??'';
+    const originalRate=(!group && line.useQuote ? quote?.amount : initial?.base??quote?.amount)??'';
     const rate=readRate(base.value);
     const rateChanged=base.value.trim()!==originalRate.trim() && (rate===null || rate!==readRate(originalRate));
-    base.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'rate' : 'base'] || rateChanged));
+    base.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'rate' : 'base'] || rateChanged || line.baseEdited));
     factor.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'days' : 'factor'] ||
       !sameQuantity(factor.value,initial?.factor??'0')));
   }
@@ -144,12 +145,26 @@
     return date.split('-').reverse().join('.');
   }
 
+  function discountLabel(discount) {
+    return 'Скидка '+discountPercent.format(discount.percent/100)+'%';
+  }
+
+  function appliedServiceRate(line) {
+    if (line.baseEdited) return null;
+    return line.useQuote ? line.quote : line.entry;
+  }
+
   function showTripHeading() {
     const lines=[...active.lines.values(),...Array.from(active.storageGroups.values()).flatMap(group=>group.lines)];
     const dates=[...new Set(lines.map(line=>line.tariffEdition()).filter(Boolean))].sort();
     const editions=dates.map((date,index)=>(dates.length>1 ? '['+(index+1)+'] ' : '')+'с '+tariffDateLabel(date)).join(', ');
     const {terminal,container}=active.trip;
     tariffOpen.hidden=!(terminal && active.canViewTariff);
+    const available=!active.ratesPending && [...active.lines.values()].some(line=>!line.row.hidden && line.quote?.discount);
+    tariffOpen.toggleAttribute('data-tariff-discount',available);
+    const tariffLabel='Посмотреть тарифы терминала'+(available ? ' · доступна скидка' : '');
+    tariffOpen.title=tariffLabel;
+    tariffOpen.setAttribute('aria-label',tariffLabel);
     titleFallback.hidden=Boolean(container);
     containerTitle.hidden=!container;
     containerTitle.textContent=container??'';
@@ -229,7 +244,7 @@
   }
 
   function serviceAmounts() {
-    return {amount:0n,complete:true,commission:0n,commissionComplete:true};
+    return {amount:0n,complete:true,commission:0n,commissionComplete:true,discountDelta:0n,discounted:false};
   }
 
   function sumServiceSections(sections) {
@@ -237,6 +252,8 @@
     for (const section of sections.values()) {
       total.amount+=section.amount;
       total.commission+=section.commission;
+      total.discountDelta+=section.discountDelta;
+      total.discounted||=section.discounted;
       total.complete&&=section.complete;
       total.commissionComplete&&=section.commissionComplete;
     }
@@ -244,9 +261,10 @@
   }
 
   function showServiceSummary(row,amounts) {
-    const {amount,complete,commission,commissionComplete}=amounts;
+    const {amount,complete,commission,commissionComplete,discountDelta,discounted}=amounts;
     row.amount.textContent=complete ? money(amount) : '—';
-    if (row.client) row.client.textContent=complete && commissionComplete ? money(amount+commission) : '—';
+    row.amount.toggleAttribute('data-service-discount',complete && discounted);
+    if (row.client) row.client.textContent=complete && commissionComplete ? money(amount+discountDelta+commission) : '—';
     if (row.commission) row.commission.textContent=commissionComplete ? money(commission) : '—';
   }
 
@@ -259,10 +277,25 @@
       markLine(line);
       const quantity=readQuantity(line.factor.value);
       const amount=quantity?.units ? lineAmount(readRate(line.base.value),quantity) : null;
+      const {discount}=appliedServiceRate(line)??{};
+      const discounted=Boolean(discount && amount!==null);
+      const showDiscount=discounted && !active.ratesPending;
+      const missingRate=line.missingQuote && Boolean(quantity?.units) && amount===null;
+      line.base.toggleAttribute('data-service-discount',showDiscount);
+      line.amount.toggleAttribute('data-service-discount',showDiscount);
+      line.discountNote.toggleAttribute('data-service-discount',showDiscount);
+      line.discountNote.hidden=!showDiscount && !missingRate;
+      line.discountNote.textContent=showDiscount ? discountLabel(discount) : (missingRate ? 'На эту дату нет тарифа' : '');
+      if (discounted) {
+        section.discounted||=showDiscount;
+        const baseAmount=lineAmount(BigInt(discount.baseMinor),quantity);
+        if (baseAmount===null) section.commissionComplete=false;
+        else section.discountDelta+=baseAmount-amount;
+      }
       line.amount.textContent=amount===null ? '—' : money(amount);
       line.amount.toggleAttribute('data-service-zero',quantity?.units===0n);
       if (amount!==null) section.amount+=amount;
-      else if (!quantity || (quantity.units!==0n && line.base.value.trim()!=='')) section.complete=false;
+      else if (missingRate || !quantity || (quantity.units!==0n && line.base.value.trim()!=='')) section.complete=false;
       if (line.commission) {
         const automatic=automaticCommission(quantity);
         const charge=quantity?.units ? (line.commissionOverride===null ? automatic : readRate(line.commissionOverride)) : 0n;
@@ -277,17 +310,20 @@
     const serviceTotal=sumServiceSections(sections);
     for (const [section,summary] of active.serviceSummaries) showServiceSummary(summary,sections.get(section));
     if (active.allServicesSummary) showServiceSummary(active.allServicesSummary,serviceTotal);
-    const {amount:sum,complete,commission,commissionComplete}=serviceTotal;
+    const {amount:sum,complete,commission,commissionComplete,discountDelta,discounted}=serviceTotal;
     const storage=active.storage??{};
     const storageAmounts=previewStorage(active);
     subtotal.hidden=storage.showTotals && Boolean(storage.terminal || storage.client);
     totalAmount.textContent=complete ? money(sum)+'\u00a0₽' : '—';
+    totalAmount.toggleAttribute('data-service-discount',complete && discounted);
     for (const [scope,line] of Object.entries(storageTotals)) {
       const amount=storageAmounts.get(scope).amount;
       line.hidden=!storage.showTotals || (scope==='client' && !storage.clientVisible);
       const client=scope==='client';
-      line.querySelector('strong').textContent=complete && amount!==null && (!client || commissionComplete)
-        ? money(sum+amount+(client ? commission : 0n))+'\u00a0₽' : '—';
+      const totalValue=line.querySelector('strong');
+      totalValue.textContent=complete && amount!==null && (!client || commissionComplete)
+        ? money(sum+amount+(client ? discountDelta+commission : 0n))+'\u00a0₽' : '—';
+      totalValue.toggleAttribute('data-service-discount',!client && complete && amount!==null && discounted);
     }
   }
 
@@ -451,12 +487,16 @@
     return section;
   }
 
-  function applyServiceRates(context,rates) {
+  function applyServiceRates(context,rates,repriceSaved=false) {
+    context.ratesPending=false;
     for (const [id,line] of context.lines) {
       line.quote=rates[id.split(':')[0]]??null;
-      if (line.useQuote) line.base.value=line.quote?.amount??'';
+      const reprice=Boolean(repriceSaved && line.item.choiceGroup==='BK' && line.entry?.from && !line.entry?.modified?.base);
+      line.missingQuote=reprice && !line.quote;
+      if (line.baseEdited) continue;
+      line.useQuote=!line.entry || reprice;
+      line.base.value=line.useQuote ? line.quote?.amount??'' : line.entry.base;
     }
-    preview();
   }
 
   async function postServices(body,signal) {
@@ -475,19 +515,21 @@
     context.storagePreview?.controller.abort();
     context.storagePreview=null;
     if (key==='{}') {
-      showStorageQuote(context,context.initialDays,context.initialStorage);
       applyServiceRates(context,context.initialRates);
+      showStorageQuote(context,context.initialDays,context.initialStorage);
       return Promise.resolve('');
     }
 
     const controller=new AbortController();
     const request={key,controller};
+    const repriceSaved=Object.hasOwn(dates,'BB');
+    context.ratesPending=repriceSaved;
     context.storagePreview=request;
     showStorageQuote(context,{},context.pendingStorage);
     request.promise=postServices({action:'previewTripStorage',row:context.row,dates},controller.signal).then(result=>{
       if (active===context && context.storagePreview===request && !controller.signal.aborted) {
+        applyServiceRates(context,result.rates,repriceSaved);
         showStorageQuote(context,result.days,result.storage??{});
-        applyServiceRates(context,result.rates);
       }
       return '';
     }).catch(error=>{
@@ -578,6 +620,7 @@
         if (draft.invalid) {
           context.storagePreview?.controller.abort();
           context.storagePreview=null;
+          context.ratesPending=true;
           showStorageQuote(context,{},context.pendingStorage);
         } else requestStorage(context,draft.dates);
       });
@@ -610,13 +653,16 @@
     stepper.append(decrease,factor,increase);
     const amount=node(group ? 'span' : 'td','vitrine-services-amount');
     amount.setAttribute('aria-label','Сумма — '+label);
-    let commission=null;
+    let commission=null, discountNote=null;
     if (group) {
       element.append(rateFields,stepper,amount);
       storageCell.append(element);
     } else {
       const service=node('th','',item.label);
       service.scope='row';
+      discountNote=node('small','vitrine-service-discount-note');
+      discountNote.hidden=true;
+      service.append(discountNote);
       const rateCell=node('td'), multiplierCell=node('td');
       rateCell.append(rateFields);
       multiplierCell.append(stepper);
@@ -635,10 +681,9 @@
       }
       tbody.append(row);
     }
-    const tariffEdition=()=>entry && base.value===entry.base ? entry.from
-      : (base.value===line.quote?.amount ? line.quote.from : null);
+    const tariffEdition=()=>group ? (base.value===entry.base ? entry.from : null) : appliedServiceRate(line)?.from;
     const line={item,base,factor,amount,decrease,increase,entry,initial:entry?.initial??entry,commission,
-      quote:item.rate,useQuote:!entry,tariffEdition,tariffMarker,group,row};
+      quote:item.rate,useQuote:!entry,baseEdited:false,tariffEdition,tariffMarker,discountNote,group,row};
     if (commission) {
       const saved=active.commission.overrides[id];
       line.commissionOverride=saved===undefined ? null : money(BigInt(saved));
@@ -665,6 +710,7 @@
     base.addEventListener('input',()=>{
       base.removeAttribute('aria-invalid');
       line.useQuote=false;
+      if (!group) line.baseEdited=true;
       updatePreview();
     });
     function updateQuantity() {
@@ -871,7 +917,22 @@
         if (source) label.append(node('small','vitrine-trip-tariff-source',source));
       }
       const row=node('tr');
-      row.append(label,node('td','',rate.value==='' || rate.value==null ? '—' : rate.value));
+      const value=node('td','',rate.value==='' || rate.value==null ? '—' : rate.value);
+      if (rate.discount) {
+        const used=[...active.lines.values()].some(line=>{
+          const entry=appliedServiceRate(line);
+          return readQuantity(line.factor.value)?.units>0n && entry?.from===rate.date
+            && entry.discount?.key===rate.discount.key && entry.discount.percent===rate.discount.percent
+            && entry.discount.baseMinor===rate.discount.baseMinor;
+        });
+        if (used) {
+          value.textContent=rate.discountedValue;
+          value.setAttribute('data-service-discount','');
+        }
+        const note=discountLabel(rate.discount)+' · '+(used ? 'без скидки '+rate.value : rate.discountedValue);
+        value.append(node('small','vitrine-trip-tariff-source',note));
+      }
+      row.append(label,value);
       body.append(row);
     }
     table.append(node('caption','',title),header,body);
@@ -1008,6 +1069,13 @@
       }
       if (quantity?.units===0n && !line.entry && !line.base.hasAttribute('data-trip-manual')) continue;
       const rate=readRate(base);
+      if (quantity?.units && line.missingQuote && rate===null) {
+        line.base.setAttribute('aria-invalid','true');
+        focusServiceField(line,line.base);
+        window.PlanexNotifications.show({tone:'danger',
+          message:'Для услуги «'+line.item.label+'» нет тарифа на выбранную дату. Укажите ставку вручную или измените дату выпуска.'});
+        return;
+      }
       const legacy=rate===null && line.entry?.base.trim()===base && quantity &&
         (quantity.units===0n || quantity.units===quantity.scale);
       const validAmount=base==='' || legacy || lineAmount(rate,quantity)!==null;
@@ -1020,6 +1088,10 @@
         return;
       }
       items[id]={base:legacy ? line.entry.base : base,factor};
+      if (line.baseEdited) items[id].manualRate=true;
+      if (line.useQuote && line.quote && rate===readRate(line.quote.amount)) {
+        items[id].quotedRate={from:line.quote.from,discount:line.quote.discount??null};
+      }
       if (line.commissionEdited && quantity?.units) {
         const value=line.commissionOverride;
         const amount=value===null ? 0n : readRate(value);

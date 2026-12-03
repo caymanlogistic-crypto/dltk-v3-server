@@ -41,7 +41,7 @@ function workspace_trip_charge_candidates(array $rows,string $field): array {
     return $candidates;
 }
 
-function workspace_trip_charge_options(array $rows,string $field,int $size,string $mode): array {
+function workspace_trip_charge_options(array $rows,string $field,int $size,string $mode,?callable $discountForRate=null): array {
     $candidates=workspace_trip_charge_candidates($rows,$field);
     $prices=[];
     foreach ($candidates as $label=>$modes) {
@@ -51,11 +51,12 @@ function workspace_trip_charge_options(array $rows,string $field,int $size,strin
         foreach ($modes[$mode]??$modes['Общий']??[] as $row) {
             $rate=$row['rates'][$size]??null;
             if (!is_numeric($rate) || $rate<=0 || empty($row['from'])) continue;
-            $minor=(int)round((float)$rate*100);
-            $prices[wjson([$label,$minor,$row['from']])]=[
+            $discount=$discountForRate===null ? null : $discountForRate($row);
+            $minor=$discount['minor']??(int)round((float)$rate*100);
+            $prices[wjson([$label,$minor,$row['from'],$discount['discount']??null])]=[
                 'option'=>array_search($label,WORKSPACE_TRIP_CHARGE_VARIANTS[$field]??[],true) ?: '',
                 'label'=>$label,'amount'=>workspace_trip_amount_label($minor),'minor'=>$minor,'from'=>$row['from'],
-            ];
+            ]+($discount===null ? [] : ['discount'=>$discount['discount']]);
         }
     }
     return ['prices'=>array_values($prices)];

@@ -192,11 +192,17 @@ function workspace_trip_services_tariff_rates(array $row,int $catalogId,array $a
     if ($date===null) return ['message'=>'Укажите дату выпуска для подстановки ставок.'];
     $context=workspace_trip_charge_context($row,$catalogId,$date);
     if (isset($context['message'])) return $context;
-    ['rows'=>$rows,'size'=>$size,'mode'=>$mode]=$context;
+    ['rows'=>$rows,'size'=>$size,'mode'=>$mode,'terminal'=>$terminal]=$context;
+    $discountForRate=null;
+    if (array_key_exists('BK',$access) && is_int($terminal)) {
+        $discounts=workspace_terminal_tariff_discount_history($catalogId);
+        $discountForRate=static fn(array $rate): ?array=>
+            workspace_terminal_tariff_discount_quote($rate,$terminal,$size,$discounts,$date);
+    }
     $candidates=[];
     foreach (WORKSPACE_TRIP_CHARGE_FIELDS as $column) {
         if (!array_key_exists($column,$access)) continue;
-        foreach (workspace_trip_charge_options($rows,$column,$size,$mode)['prices'] as $price) {
+        foreach (workspace_trip_charge_options($rows,$column,$size,$mode,$column==='BK' ? $discountForRate : null)['prices'] as $price) {
             $code=$price['option'] ?: WORKSPACE_TRIP_SERVICE_PRIMARY[$column];
             $candidates[$code][]=$price;
         }
@@ -235,6 +241,8 @@ function workspace_trip_services_repriced(array $services,array $rates): array {
             || workspace_trip_service_factor($entry['factor'])==='0') continue;
         $entry['base']=$rates[$code]['amount']??'';
         $entry['from']=$rates[$code]['from']??null;
+        unset($entry['discount']);
+        if (isset($rates[$code]['discount'])) $entry['discount']=$rates[$code]['discount'];
     }
     unset($entry);
     return $services;
@@ -450,6 +458,13 @@ function workspace_trip_services_client_amount(
     }
     foreach ($services as $id=>$entry) {
         if ((WORKSPACE_TRIP_SERVICE_VARIANTS[workspace_trip_service_code($id)]??null)!=='BK') continue;
+        if (isset($entry['discount']['baseMinor']) && workspace_trip_service_factor($entry['factor'])!=='0') {
+            $base=workspace_trip_amount_minor($entry['base']);
+            $withoutDiscount=workspace_trip_service_minor($entry['discount']['baseMinor'],$entry['factor']);
+            $withDiscount=$base===null ? null : workspace_trip_service_minor($base,$entry['factor']);
+            if ($withoutDiscount===null || $withDiscount===null) return '—';
+            $total+=$withoutDiscount-$withDiscount;
+        }
         $amount=workspace_trip_service_commission($commissionRate,$entry['factor'],$commissionOverrides[$id]??null);
         if ($amount===null) return '—';
         $total+=$amount;
@@ -691,7 +706,10 @@ function workspace_trip_services_save(array $body): array {
             $definition=WORKSPACE_TRIP_SERVICES[$code]??null;
             $base=$item['base']??null;
             $factor=$item['factor']??null;
-            if ($definition===null || empty($access[$definition[0]]) || !is_string($base) || !is_string($factor)
+            $manualRate=$item['manualRate']??false;
+            $quotedRate=$item['quotedRate']??null;
+            if ($definition===null || empty($access[$definition[0]]) || !is_string($base) || !is_string($factor) || !is_bool($manualRate)
+                || ($quotedRate!==null && (!is_array($quotedRate) || $manualRate))
                 || (str_starts_with($code,'manual-') && !isset($before[$id]))) {
                 throw new ApiError('invalid_terminal_service','Проверьте список терминальных услуг.');
             }
@@ -713,14 +731,30 @@ function workspace_trip_services_save(array $body): array {
             if ($baselineMinor!==null) $baselineBase=workspace_trip_amount_label($baselineMinor);
             $baselineFactor=workspace_trip_service_factor($prior['factor']??'0');
             if (!$prior && $factor==='0' && $normalized===$baselineBase) continue;
-            if ($prior && $normalized===$baselineBase && $factor===$baselineFactor) {
+            $rate=$rates[$code]??[];
+            $canReprice=$definition[0]==='BK' && isset($dates['BB'],$prior['from']) && empty($prior['modified']['base']);
+            $useQuote=!$manualRate && (!$prior || $canReprice) && $baseMinor!==null && ($rate['minor']??null)===$baseMinor;
+            if ($canReprice && !$manualRate && $factor!=='0' && $rate===[]) {
+                throw new ApiError('invalid_tariff_context','На новую дату выпуска нет ставки «'.$definition[1].'». Введите ставку вручную или проверьте дату.',422);
+            }
+            if (($canReprice && !$manualRate && $factor!=='0' && !$useQuote) ||
+                ($quotedRate!==null && (!$useQuote || ($quotedRate['from']??null)!==($rate['from']??null) ||
+                ($quotedRate['discount']??null)!=($rate['discount']??null)))) {
+                throw new ApiError('revision_conflict','Ставка или скидка изменилась. Откройте расчёт заново, чтобы увидеть новую ставку.',409);
+            }
+            $keepPrior=!$manualRate && !$useQuote && $prior && $normalized===$baselineBase;
+            $discount=$useQuote ? ($rate['discount']??null) : ($keepPrior ? ($prior['discount']??null) : null);
+            $from=$useQuote ? ($rate['from']??null) : ($keepPrior ? $prior['from'] : null);
+            if ($prior && !$manualRate && $normalized===$baselineBase && $factor===$baselineFactor &&
+                $from===$prior['from'] && $discount===($prior['discount']??null)) {
                 $services[$id]=$prior;
                 continue;
             }
-            $from=$prior && $normalized===$baselineBase ? $prior['from']
-                : (($rates[$code]['minor']??null)===$baseMinor ? ($rates[$code]['from']??null) : null);
-            $services[$id]=workspace_trip_service_record(['base'=>$normalized,'factor'=>$factor,'from'=>$from],$prior,
-                ['base'=>$baselineBase,'factor'=>$baselineFactor]);
+            $entry=['base'=>$normalized,'factor'=>$factor,'from'=>$from];
+            if ($discount!==null) $entry['discount']=$discount;
+            $services[$id]=workspace_trip_service_record($entry,$prior,
+                ['base'=>$useQuote ? $normalized : $baselineBase,'factor'=>$baselineFactor]);
+            if ($manualRate) $services[$id]['modified']['base']=true;
         }
         ksort($services);
         ksort($before);

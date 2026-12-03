@@ -38,6 +38,13 @@ function workspace_terminal_tariff_excel_layout(array $data,int|string $selected
     $catalog=$data['catalog'];
     $source=workspace_terminal_tariff_matrix_columns($offer,$catalog,0);
     $columns=$selected ? array_filter($source,static fn(array $column): bool=>$column['terminal']===$selected) : $source;
+    foreach (array_intersect_key($offer['matrix']['structure'][1]??[],$columns) as $index=>$label) {
+        $owner=$catalog['owners'][$columns[$index]['terminal']]??null;
+        if ($owner===null) continue;
+        $mode=workspace_terminal_tariff_offer_mode($label);
+        $offer['matrix']['previousHeadings'][$index]=$label;
+        $offer['matrix']['structure'][1][$index]=$owner.($mode ? ' ('.$mode.')' : '');
+    }
     $modeOptions=[];
     if ($selected && !$columns && (isset($catalog['options'][$selected]) || isset($data['terminals'][$selected]))) {
         $terminal=$data['terminals'][$selected]??[];
@@ -88,6 +95,10 @@ function workspace_terminal_tariff_matrix_plan(array $sheet,array $matrix,array 
         foreach ($cells as $column=>$value) {
             if (isset($matrix['services'][$sourceNumber],$columns[$column])) continue;
             $value=trim(preg_replace('/\s+/u',' ',$value));
+            if ($sourceNumber===1 && isset($matrix['previousHeadings'][$column])
+                && $value===trim(preg_replace('/\s+/u',' ',$matrix['previousHeadings'][$column]))) {
+                $value=trim(preg_replace('/\s+/u',' ',$matrix['structure'][1][$column]));
+            }
             if ($value!=='') $structure[$sourceNumber][$column]=$value;
         }
     }
@@ -152,9 +163,12 @@ function workspace_terminal_tariff_matrix_workbook(array $offer,array $columns,a
     $scoped=(bool)array_diff_key($originalColumns,$columns);
     $additional=array_diff_key($columns,$originalColumns);
     $updates=[];
+    if (!empty($offer['matrix']['previousHeadings'])) {
+        $updates[1]=array_intersect_key($offer['matrix']['structure'][1],$offer['matrix']['previousHeadings']);
+    }
     if ($additional) {
         foreach ($offer['matrix']['structure'] as $number=>$labels) {
-            if ($headers=array_intersect_key($labels,$additional)) $updates[$number]=$headers;
+            if ($headers=array_intersect_key($labels,$additional)) $updates[$number]=($updates[$number]??[])+$headers;
         }
         $blank=array_fill_keys(array_keys($additional),'—');
         foreach ($offer['matrix']['services'] as $number=>$_service) $updates[$number]=$blank;
