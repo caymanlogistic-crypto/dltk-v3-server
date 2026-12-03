@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=settlement-system-colors'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=settlement-white-icons'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -194,7 +194,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js?view-mount=1')) ?>"></script>
   <?php endif; ?>

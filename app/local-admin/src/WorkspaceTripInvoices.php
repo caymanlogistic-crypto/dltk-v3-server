@@ -17,14 +17,12 @@ function workspace_trip_invoice_version(array $record,string $group,array $sides
 }
 
 function workspace_trip_invoice_comparison(?int $clientActual,?int $clientExpected,?int $providerActual,?int $providerExpected): array {
-    $matched=0;
-    foreach ([[$clientActual,$clientExpected],[$providerActual,$providerExpected]] as [$actual,$expected]) {
-        if ($actual===null || $expected===null) continue;
-        if ($actual!==$expected) return ['state'=>'mismatch','label'=>'Есть расхождение с расчётом'];
-        $matched++;
+    if ($clientActual===null || $clientExpected===null || $providerActual===null || $providerExpected===null) {
+        return ['state'=>'pending','label'=>'Для сверки пока не хватает данных'];
     }
-    return $matched===2 ? ['state'=>'matched','label'=>'Обе суммы совпадают с расчётом']
-        : ['state'=>'pending','label'=>'Для сверки пока не хватает данных'];
+    return $clientActual===$clientExpected && $providerActual===$providerExpected
+        ? ['state'=>'matched','label'=>'Обе суммы совпадают с расчётом']
+        : ['state'=>'mismatch','label'=>'Есть расхождение с расчётом'];
 }
 
 function workspace_trip_invoice_sides_comparison(array $sides): array {

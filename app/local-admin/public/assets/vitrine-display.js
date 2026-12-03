@@ -229,16 +229,8 @@
   }
   function paintAll() {
     window.VitrineTheme.apply(state.preset);
-    if (red) {
-      const fill = color(red);
-      table.style.setProperty('--vitrine-preset-red',fill);
-      table.style.setProperty('--vitrine-preset-red-ink',ink(fill));
-    }
-    if (green) {
-      const fill = color(green);
-      table.style.setProperty('--vitrine-preset-green',fill);
-      table.style.setProperty('--vitrine-preset-green-ink',ink(fill));
-    }
+    if (red) table.style.setProperty('--vitrine-preset-red',color(red));
+    if (green) table.style.setProperty('--vitrine-preset-green',color(green));
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));

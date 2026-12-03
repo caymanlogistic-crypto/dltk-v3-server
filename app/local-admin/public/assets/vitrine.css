@@ -3637,12 +3637,14 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 @media (max-width:440px) { .vitrine-transport-pair { grid-template-columns:minmax(0,1fr); } }
 .vitrine-invoice-cell:not(:has(> [data-trip-invoice-open])) { padding-inline-end:0; }
 .vitrine .vitrine-cell-icon[data-invoice-comparison="matched"] {
-  color:var(--vitrine-preset-green-ink);
-  background-color:var(--vitrine-preset-green);
+  --invoice-comparison-fill:var(--vitrine-preset-green);
 }
 .vitrine .vitrine-cell-icon[data-invoice-comparison="mismatch"] {
-  color:var(--vitrine-preset-red-ink);
-  background-color:var(--vitrine-preset-red);
+  --invoice-comparison-fill:var(--vitrine-preset-red);
+}
+.vitrine .vitrine-cell-icon:is([data-invoice-comparison="matched"],[data-invoice-comparison="mismatch"]) {
+  color:white;
+  background-color:oklch(from var(--invoice-comparison-fill) min(l, .52) max(c, .085) h);
 }
 .vitrine [data-trip-invoice-value]:empty::before { content:"—"; color:var(--text-muted); }
 .vitrine .vitrine-table [data-settlement-negative] { color:var(--p-error); font-weight:700; }

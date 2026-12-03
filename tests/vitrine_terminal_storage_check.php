@@ -414,8 +414,10 @@ storage_check(workspace_trip_invoice_margin(['CZ'=>'33,45'],['CZ','DB']),'',
     'One missing invoice leaves the actual margin empty');
 storage_check(workspace_trip_invoice_comparison(0,0,12345,12345)['state'],'matched',
     'Both matching sides reconcile, including zero');
-storage_check(workspace_trip_invoice_comparison(null,0,12345,12346)['state'],'mismatch',
-    'An observed mismatch of one kopeck takes precedence over a missing side');
+storage_check(workspace_trip_invoice_comparison(0,0,12345,12346)['state'],'mismatch',
+    'A mismatch of one kopeck is reported when both sides can be compared');
+storage_check(workspace_trip_invoice_comparison(null,0,12345,12346)['state'],'pending',
+    'A missing side keeps the icon neutral even when the other side differs');
 storage_check(workspace_trip_invoice_comparison(0,0,12345,null)['state'],'pending',
     'One matching side is insufficient when the other comparison is unavailable');
 storage_check(workspace_trip_terminal_total_values('9 876,54','9 999,01'),
