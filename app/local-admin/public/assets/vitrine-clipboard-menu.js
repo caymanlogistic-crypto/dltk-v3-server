@@ -223,6 +223,7 @@
   });
   document.addEventListener('keydown',event=>{
     if (event.key!=='ContextMenu' && !(event.key==='F10' && event.shiftKey && !event.altKey)) return;
+    if (event.target.closest('[data-client-unload-rows] tr')?.querySelector('.vitrine-row-menu-trigger')) return;
     const target=targetFor(event.target);
     if (!target) return;
     event.preventDefault();
