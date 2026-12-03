@@ -3689,6 +3689,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   justify-content:start;
   align-items:end;
   gap:6px 10px;
+  margin:0 -14px -12px;
+  padding:8px 14px 10px;
+  border-block-start:1px solid var(--line-hair);
+  background:var(--surface-strong);
 }
 .vitrine-services-storage-field { display:grid; gap:3px; min-inline-size:0; }
 .vitrine-services-storage-field .field-input {
@@ -3727,8 +3731,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-services-dialog :is([data-storage-side-column="client"],.vitrine-service-commission-column)[hidden] { display:none; }
 .vitrine-trip-services-dialog .vitrine-storage-table + .vitrine-service-lines-table:not([hidden]) { margin-block-start:15px; }
 .vitrine-trip-services-dialog .vitrine-storage-table[hidden] + .vitrine-service-lines-table { margin-block-start:0; }
-.vitrine-trip-services-dialog .vitrine-storage-period-column { inline-size:min(116px,25%); }
-.vitrine-trip-services-dialog .vitrine-storage-fact-column { inline-size:min(58px,15%); }
+.vitrine-trip-services-dialog .vitrine-storage-table col.vitrine-storage-period-column { width:116px; }
+.vitrine-trip-services-dialog .vitrine-storage-table col.vitrine-storage-fact-column { width:58px; }
 .vitrine-trip-services-dialog .vitrine-storage-table thead th:nth-child(2),
 .vitrine-trip-services-dialog .vitrine-storage-table :is(.vitrine-storage-period,.vitrine-storage-rate-row) > :nth-child(2) { text-align:center; }
 .vitrine-trip-services-dialog .vitrine-storage-table [data-storage-side="client"] {
@@ -3751,7 +3755,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-trip-services-dialog .vitrine-storage-summary-values small,
 .vitrine-trip-services-dialog .vitrine-service-summary-side small { color:var(--text-muted); }
-.vitrine-trip-services-dialog .vitrine-storage-summary-values strong { margin-inline-start:auto; }
+.vitrine-trip-services-dialog .vitrine-storage-summary-values strong { margin-inline-start:auto; white-space:nowrap; }
 .vitrine-trip-services-dialog .vitrine-storage-entry {
   display:grid;
   grid-template-columns:minmax(0,82px) minmax(0,80px) minmax(0,1fr);
@@ -3759,16 +3763,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   gap:4px;
 }
 .vitrine-trip-services-dialog .vitrine-storage-entry + .vitrine-storage-entry { margin-block-start:3px; }
+.vitrine-trip-services-dialog .vitrine-storage-entry .vitrine-services-amount { white-space:nowrap; }
 .vitrine-trip-services-dialog .vitrine-storage-table .number-input { display:flex; }
 .vitrine-trip-services-dialog .vitrine-storage-entry .vitrine-services-rate .field-input { block-size:21px; }
 .vitrine-trip-services-dialog .vitrine-storage-entry .number-input .field-input { block-size:19px; }
 
-.vitrine-trip-services-dialog .vitrine-service-lines-table col:first-child { inline-size:44%; }
-.vitrine-trip-services-dialog :is(.vitrine-service-rate-column,.vitrine-service-quantity-column) { inline-size:15%; }
-.vitrine-trip-services-dialog :is(.vitrine-service-amount-column,.vitrine-service-commission-column) { inline-size:13%; }
-.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) col:first-child { inline-size:47%; }
-.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) :is(.vitrine-service-rate-column,.vitrine-service-quantity-column) { inline-size:18%; }
-.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) .vitrine-service-amount-column { inline-size:17%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table col:first-child { width:44%; }
+.vitrine-trip-services-dialog :is(.vitrine-service-rate-column,.vitrine-service-quantity-column) { width:15%; }
+.vitrine-trip-services-dialog :is(.vitrine-service-amount-column,.vitrine-service-commission-column) { width:13%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) col:first-child { width:47%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) :is(.vitrine-service-rate-column,.vitrine-service-quantity-column) { width:18%; }
+.vitrine-trip-services-dialog .vitrine-service-lines-table:not([data-service-commission]) .vitrine-service-amount-column { width:17%; }
 .vitrine-trip-services-dialog .vitrine-service-lines-table :is(thead tr,.vitrine-service-section) { block-size:20px; }
 .vitrine-trip-services-dialog .vitrine-service-lines-table tr[data-service-line] { block-size:34px; }
 .vitrine-trip-services-dialog .vitrine-service-lines-table tr[data-service-line] th { font-weight:400; }
@@ -3848,14 +3853,19 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-services-dialog [data-services-cancel] { min-inline-size:73px; }
 .vitrine-trip-services-dialog [data-services-save] { min-inline-size:97px; }
 
+@media(max-width:760px) {
+  .vitrine-trip-services-dialog .vitrine-storage-entry .vitrine-services-amount { grid-column:1 / -1; }
+}
 @media(max-width:620px) {
   .vitrine .vitrine-trip-services-dialog .modal-head,
   .vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog .modal-body,
   .vitrine .vitrine-trip-services-dialog .modal-foot { padding-inline:10px; }
+  .vitrine-trip-services-dialog .vitrine-services-storage { margin-inline:-10px; padding-inline:10px; }
+  .vitrine-trip-services-dialog .vitrine-storage-table col.vitrine-storage-period-column { width:78px; }
+  .vitrine-trip-services-dialog .vitrine-storage-table col.vitrine-storage-fact-column { width:44px; }
   .vitrine-trip-services-dialog .vitrine-storage-entry {
     grid-template-columns:minmax(0,1fr) minmax(0,1fr);
   }
-  .vitrine-trip-services-dialog .vitrine-storage-entry .vitrine-services-amount { grid-column:1 / -1; }
   .vitrine-trip-services-dialog .vitrine-service-rates .number-btn { inline-size:16px; }
 }
 @media(max-width:460px) {
@@ -3872,9 +3882,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 @media(max-width:380px) {
   .vitrine-trip-services-dialog .vitrine-services-storage { grid-template-columns:repeat(2,minmax(0,136px)); }
+  .vitrine-trip-services-dialog .vitrine-storage-table { min-inline-size:304px; }
 }
 @media(max-height:500px) {
   .vitrine .vitrine-trip-services-dialog .modal-head { padding-block:6px; }
+  .vitrine-trip-services-dialog .vitrine-services-storage { margin-block-end:-6px; padding-block:6px; }
   .vitrine .vitrine-trip-services-dialog .modal-foot { padding-block:5px; }
 }
 
