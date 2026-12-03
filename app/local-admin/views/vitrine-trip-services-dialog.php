@@ -1,13 +1,15 @@
-<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog" aria-labelledby="trip-services-title">
+<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="trip-services-dialog"
+        aria-labelledby="trip-services-title-fallback trip-services-title-terminal trip-services-title-details">
   <form data-trip-services-form>
     <header class="modal-head">
-      <h2 class="modal-title" id="trip-services-title">
-        <span class="vitrine-sr-only" data-services-title-fallback>Услуги терминала</span><span data-services-context hidden></span>
-        <button type="button" class="btn btn-secondary btn-icon" data-services-tariff-open
-                aria-label="Настройки тарифов терминала" aria-haspopup="dialog"
-                aria-controls="trip-services-tariff-dialog" aria-expanded="false" hidden>
-          <?php require __DIR__.'/vitrine-settings-icon.php'; ?>
-        </button>
+      <h2 class="modal-title" id="trip-services-title"
+          aria-labelledby="trip-services-title-fallback trip-services-title-terminal trip-services-title-details">
+        <span class="vitrine-sr-only" id="trip-services-title-fallback" data-services-title-fallback>Услуги терминала</span>
+        <span data-services-context hidden><span id="trip-services-title-terminal"></span><button type="button" class="btn btn-secondary btn-icon" data-services-tariff-open
+          aria-label="Настройки тарифов терминала" aria-haspopup="dialog"
+          aria-controls="trip-services-tariff-dialog" aria-expanded="false" hidden>
+            <?php require __DIR__.'/vitrine-settings-icon.php'; ?>
+          </button><span id="trip-services-title-details"></span></span>
       </h2>
       <div class="vitrine-services-client" data-services-client hidden>
         <span data-services-client-name></span>

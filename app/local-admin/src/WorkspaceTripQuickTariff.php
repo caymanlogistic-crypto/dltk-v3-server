@@ -16,7 +16,9 @@ function workspace_trip_quick_tariff_catalog(array $table,bool $archive): ?int {
 function workspace_trip_quick_tariff_row(array $rate,string $label,int $size,string $mode,bool $freeDays=false): array {
     $value=$rate['rawRates'][$size]??$rate['rates'][$size]??null;
     $amount=is_numeric($value) ? round((float)$value,2) : null;
-    return ['id'=>$rate['rateKey'],'label'=>$label,'date'=>$rate['from'],'days'=>$freeDays,'mode'=>$mode,
+    $source=isset($rate['sourceRow']) ? 'Строка '.$rate['sourceRow'].' в тарифах'
+        : trim($rate['sourceSection']??$rate['service']??'');
+    return ['id'=>$rate['rateKey'],'label'=>$label,'date'=>$rate['from'],'days'=>$freeDays,'mode'=>$mode,'source'=>$source,
         'amount'=>$amount,'value'=>$amount===null ? '' :
             ($freeDays ? (string)(int)$amount : workspace_trip_amount_label((int)round($amount*100)))];
 }

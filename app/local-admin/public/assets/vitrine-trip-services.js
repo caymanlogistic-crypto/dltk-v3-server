@@ -10,6 +10,9 @@
   const errorText=dialog.querySelector('[data-services-message]');
   const tripContext=dialog.querySelector('[data-services-context]');
   const titleFallback=dialog.querySelector('[data-services-title-fallback]');
+  const defaultTitle=titleFallback.textContent;
+  const terminalTitle=dialog.querySelector('#trip-services-title-terminal');
+  const titleDetails=dialog.querySelector('#trip-services-title-details');
   const tariffOpen=dialog.querySelector('[data-services-tariff-open]');
   const tariffDialog=document.getElementById('trip-services-tariff-dialog');
   const tariffForm=tariffDialog.querySelector('form');
@@ -150,10 +153,10 @@
     const {terminal,container}=active.trip;
     tariffOpen.hidden=!(terminal && active.canEditTariff);
     titleFallback.hidden=Boolean(terminal || editions || container);
+    titleFallback.textContent=titleFallback.hidden ? '' : defaultTitle;
     tripContext.hidden=!titleFallback.hidden;
-    tripContext.replaceChildren(
-      terminal??'',
-      tariffOpen,
+    terminalTitle.textContent=terminal??'';
+    titleDetails.replaceChildren(
       terminal && editions ? ' - ' : '',
       editions ? node('span','vitrine-services-tariff-edition',editions) : '',
       container ? (terminal || editions ? ' · ' : '')+container : '',
@@ -815,7 +818,8 @@
     active=context;
     content.hidden=total.hidden=pager.hidden=tripContext.hidden=storageFields.hidden=storageNotice.hidden=true;
     summaries.hidden=storageSummary.hidden=serviceSummary.hidden=true;
-    tripContext.textContent='';
+    terminalTitle.textContent=titleDetails.textContent='';
+    titleFallback.textContent=defaultTitle;
     titleFallback.hidden=false;
     showClient(context,null);
     errorText.hidden=false;
@@ -923,7 +927,28 @@
     tariffContext.textContent=[data.name,data.size+' футов',data.mode].filter(Boolean).join(' · ');
     tariffContext.hidden=false;
     tariffRows.replaceChildren();
-    const dates=new Set([...data.services,...data.storage].map(rate=>rate.date));
+    const groups=new Map();
+    for (const rate of [...data.services,...data.storage]) {
+      const key=JSON.stringify([rate.label,rate.mode,rate.date]);
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(rate);
+    }
+    const descriptions=new Map();
+    for (const group of groups.values()) {
+      const sources=new Map();
+      for (const rate of group) {
+        const source=group.length>1 ? rate.source??'' : '';
+        if (!sources.has(source)) sources.set(source,[]);
+        sources.get(source).push(rate);
+      }
+      for (const [source,rates] of sources) {
+        rates.forEach((rate,index)=>{
+          const date='с '+rate.date.split('-').reverse().join('.');
+          const position=rates.length>1 ? 'позиция '+(index+1) : '';
+          descriptions.set(rate.id,[rate.mode,date,source,position].filter(Boolean).join(' · '));
+        });
+      }
+    }
     const inputs=[];
     for (const [title,rates] of [['Услуги',data.services],['Хранение',data.storage]]) {
       if (!rates.length) continue;
@@ -939,7 +964,7 @@
         input.maxLength=rate.days ? String(data.maxFreeDays).length : 22;
         input.addEventListener('input',()=>input.removeAttribute('aria-invalid'));
         if (!rate.days) window.VitrineCompactInput.decimalMoney.bind(input);
-        if (dates.size>1) caption.append(node('small','cell-muted','с '+rate.date.split('-').reverse().join('.')));
+        caption.append(node('small','cell-muted',descriptions.get(rate.id)));
         label.append(caption,input);
         tariffRows.append(label);
         inputs.push({input,rate});
@@ -948,8 +973,7 @@
     draft.inputs=inputs;
     draft.revision=data.revision;
     draft.maxFreeDays=data.maxFreeDays;
-    tariffMessage.hidden=!(dates.size===1);
-    if (!tariffMessage.hidden) tariffMessage.textContent='с '+[...dates][0].split('-').reverse().join('.');
+    tariffMessage.hidden=true;
     tariffRows.hidden=false;
     tariffSave.disabled=!inputs.length;
     inputs[0]?.input.focus({preventScroll:true});

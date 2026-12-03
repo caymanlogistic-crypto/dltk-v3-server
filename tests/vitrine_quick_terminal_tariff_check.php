@@ -47,6 +47,7 @@ try {
     quick_tariff_check($initial['sourceRow']===5,'Legacy row preserves original workbook address');
     $quick=workspace_trip_quick_tariff_services([$initial],['BG'=>true],40,workspace_trip_tariff_mode(''));
     quick_tariff_check(reset($quick)['mode']==='Общий','Empty AZ retains the common source rate');
+    quick_tariff_check(reset($quick)['source']==='Строка 5 в тарифах','Editor can identify the source of duplicate rates');
     $split=workspace_trip_quick_tariff_services([
         array_replace($initial,['mode'=>'ВТТ','rateKey'=>'vtt']),
         array_replace($initial,['mode'=>'ГТД','rateKey'=>'gtd']),
