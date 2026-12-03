@@ -4,8 +4,8 @@ declare(strict_types=1);
 function vitrine_quick_catalog_role(): bool {
     static $allowed = null;
     if ($allowed !== null) return $allowed;
-    $eligible = array_intersect(workspace_current_role_codes(),['directory_senior_manager','directory_senior_logist','admin','superadmin']);
-    return $allowed = $eligible && (bool)array_intersect($eligible,array_column(workspace_employee_roles(),'code'));
+    return $allowed = workspace_role_matrix_can('trip.quick') &&
+        (bool)array_intersect(workspace_current_role_codes(),array_column(workspace_employee_roles(),'code'));
 }
 
 function vitrine_quick_catalogs(array $table): array {
@@ -17,7 +17,7 @@ function vitrine_quick_catalogs(array $table): array {
     $result = [];
     foreach ($links as $field=>$link) {
         $id = (string)$link['id'];
-        if (!workspace_catalog_directory_available($link['kind'])
+        if (!workspace_catalog_matrix_can_edit($link['kind'])
             || !workspace_can('field',$field,'view',$table['id']) || !workspace_can('field',$field,'edit',$table['id'])
             || !workspace_can('catalog',$id,'view',$table['id']) || !workspace_can('catalog',$id,'edit',$table['id'])) continue;
         $directory = match ($link['kind']) {'status'=>'flight-statuses','clients'=>'clients',default=>'entries'};

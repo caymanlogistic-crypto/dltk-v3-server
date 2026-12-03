@@ -104,7 +104,7 @@
       const row=node('tr');
       row.dataset.relationId=String(point.id);
       const actions=node('td');
-      if (data.canEdit) {
+      if (data.canDelete) {
         const more=action('⋯',(button,event)=>rowMenu(point,button,event),'vitrine-row-menu-trigger');
         more.setAttribute('aria-label','Действия со строкой');
         more.setAttribute('aria-haspopup','menu');

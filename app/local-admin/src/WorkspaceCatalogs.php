@@ -23,7 +23,22 @@ function workspace_catalog_display_title(string $kind,string $title): string {
 }
 
 function workspace_catalog_directory_available(string $kind): bool {
-    return !in_array($kind,WORKSPACE_TECHNICAL_CATALOG_KINDS,true) || !workspace_has_restricted_directory_role();
+    $permission=workspace_role_matrix_catalog($kind);
+    if ($kind==='terminals-main') {
+        return workspace_role_matrix_can('terminal.main') || workspace_role_matrix_can('terminal.tariffs') ||
+            workspace_role_matrix_can('terminal.discounts');
+    }
+    return $permission===null || workspace_role_matrix_can($permission);
+}
+
+function workspace_catalog_matrix_can_edit(string $kind): bool {
+    if (($status=workspace_role_matrix_status($kind))!==null || $kind==='status') {
+        return workspace_catalog_directory_available($kind) && workspace_role_matrix_can('status.edit');
+    }
+    if (in_array($kind,WORKSPACE_TECHNICAL_CATALOG_KINDS,true)) {
+        return workspace_catalog_directory_available($kind) && workspace_role_matrix_can('technical.edit');
+    }
+    return workspace_catalog_directory_available($kind) && workspace_role_matrix_can('catalog.edit');
 }
 
 function workspace_require_catalog_directory(string $kind): void {
@@ -82,6 +97,9 @@ function workspace_catalog_save(array $b, ?string $deleteReason=null): array {
 function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
     $cid=(int)($b['catalogId']??0);$catalog=wquery('SELECT * FROM catalogs WHERE id=?',[$cid])->fetch();if(!$catalog||workspace_catalog_kind_retired($catalog['kind']))throw new ApiError('not_found','Справочник не найден.',404);
     workspace_require_catalog_directory($catalog['kind']);
+    if (!workspace_catalog_matrix_can_edit($catalog['kind'])) {
+        throw new ApiError('forbidden','Справочник доступен только для просмотра.',403);
+    }
     workspace_require('catalog',(string)$cid,'edit');$name=workspace_catalog_validate_name((string)($b['name']??''));$color=$b['color']??null;
     if ($catalog['kind']==='trip-customs-modes') {
         $name=workspace_trip_storage_mode($name);

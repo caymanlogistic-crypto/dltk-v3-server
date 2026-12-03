@@ -94,7 +94,8 @@ function workspace_directory_grid_data(string $directory,?array $requestedRows=n
         $entries = [];
         if ($flightStatuses) {
             [$table,$catalog] = workspace_flight_status_grid();
-            $canEditStatuses = $catalog['id'] && workspace_can('catalog',(string)$catalog['id'],'edit',$table['id']);
+            $canEditStatuses = $catalog['id'] && workspace_role_matrix_can('status.edit') &&
+                workspace_can('catalog',(string)$catalog['id'],'edit',$table['id']);
             $flightEntries = $archive && $catalog['id']
                 ? wquery("SELECT id,name,color,revision FROM catalog_entries e WHERE catalog_id=? AND active=FALSE
                     AND NOT EXISTS (SELECT 1 FROM workspace_meta WHERE `key`=CONCAT('catalog_deleted_client_',e.id)) ORDER BY id",[$catalog['id']])->fetchAll()
@@ -169,9 +170,9 @@ function workspace_directory_grid_data(string $directory,?array $requestedRows=n
         'orderKey'=>$flightStatuses ? (int)$catalog['id'] : $directory,
         'draftFields'=>workspace_directory_draft_fields($directory,$roleChoices)];
     if ($employees) {
-        $catalogGrid += ['canAdd'=>$roleChoices!==[],'draftRowCount'=>2,
-            'canSetEmployeeAccess'=>!$archive && $employeeViewScope!==null,
-            'canDelete'=>workspace_employee_can_manage_dispatchers($scope),
+        $catalogGrid += ['canAdd'=>$roleChoices!==[] && workspace_role_matrix_can('users.create'),'draftRowCount'=>2,
+            'canSetEmployeeAccess'=>!$archive && $employeeViewScope!==null && workspace_role_matrix_can('users.pause'),
+            'canDelete'=>workspace_employee_can_manage_dispatchers($scope) && workspace_role_matrix_can('users.delete'),
             'canReorder'=>workspace_employee_can_reorder($scope),
             'passwordEdit'=>$scope!==null,'passwordEye'=>$scope==='superadmin'];
     }

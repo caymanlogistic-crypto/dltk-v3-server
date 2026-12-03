@@ -317,27 +317,33 @@ function workspace_validate_preferences(mixed $settings, array $columns): void {
 }
 
 function workspace_edits_layout_defaults(int $userId): bool {
-    return (bool)wquery("SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
-        WHERE ur.user_id=? AND r.code='superadmin'",[$userId])->fetchColumn();
+    return workspace_role_matrix_can('display.defaults');
 }
 
 function workspace_preferences(array $grid, ?array $body = null): array {
     $userId = (int)workspace_current_user()['id'];
-    $editsColorDefaults=workspace_edits_layout_defaults($userId);
     $systemLayout=($_GET['layoutScope']??null)==='system';
-    if ($body!==null && $systemLayout && !$editsColorDefaults) {
-        throw new ApiError('forbidden','Системные настройки столбцов меняет суперадминистратор.',403);
+    $tariffs=str_starts_with($grid['directoryKey']??'','terminal-rates-');
+    $canEditLayout=workspace_role_matrix_can($tariffs?'display.tariffs':'display.defaults');
+    $editsDefaults=$systemLayout && $canEditLayout;
+    $editsColorDefaults=$systemLayout && workspace_role_matrix_can('colors.default');
+    $hasPersonalColors=workspace_role_matrix_can('colors.personal');
+    $patch=$body['changes']??null;
+    if ($patch!==null && !is_array($patch)) throw new ApiError('invalid_preferences','Некорректные изменения настроек.');
+    if ($body!==null && $systemLayout && !$editsDefaults &&
+        (!$editsColorDefaults || $patch===null || array_diff_key($patch,['preset'=>true]))) {
+        throw new ApiError('forbidden','Системные настройки недоступны для вашей роли.',403);
     }
-    $editsDefaults=$editsColorDefaults && $systemLayout;
+    if ($body!==null && !$systemLayout && ($patch===null || array_diff_key($patch,['preset'=>true]))) {
+        workspace_role_matrix_require('display.personal');
+    }
     $layoutKey=str_replace('_width_defaults_', '_layout_defaults_',workspace_width_defaults_key($grid));
     if ($body === null) {
         return workspace_effective_preferences($grid,workspace_read_preferences($grid,$userId),
             workspace_read_layout_defaults($grid,$layoutKey),$editsDefaults)+
-            ['colorPreset'=>$editsColorDefaults ? null : workspace_read_color_preset($userId),
+            ['colorPreset'=>($editsColorDefaults || !$hasPersonalColors) ? null : workspace_read_color_preset($userId),
                 'defaultColorPreset'=>workspace_read_default_color_preset(),'layoutDefaultsKey'=>$layoutKey];
     }
-    $patch = $body['changes'] ?? null;
-    if ($patch !== null && !is_array($patch)) throw new ApiError('invalid_preferences', 'Некорректные изменения настроек.');
     $columns = array_column($grid['columns'], 'letter');
     $orderVersion=$grid['columnOrderVersion']??null;
     $legacySettlementColumns=($grid['tripView']??null)==='counterparty-settlements'
@@ -403,7 +409,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             workspace_event('grid.layout.changed',['layoutDefaultsKey'=>$layoutKey,'layoutDefaults'=>$defaults]);
         }
         $settings=($editsDefaults ? [] : $layout)+['_layoutOverrides'=>true];
-        $colorPreset=$editsColorDefaults ? null : workspace_read_color_preset($userId);
+        $colorPreset=($editsColorDefaults || !$hasPersonalColors) ? null : workspace_read_color_preset($userId);
         $defaultColorPreset=workspace_read_default_color_preset();
         if (array_key_exists('preset',$submitted)) {
             $chosen=$submitted['preset'];
@@ -416,6 +422,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
                     ['grid_color_preset_default',wjson($defaultColorPreset)]);
                 workspace_event('grid.color_default.changed',['defaultColorPreset'=>$defaultColorPreset]);
             } else {
+                workspace_role_matrix_require('colors.personal');
                 $colorPreset=['value'=>$chosen,'version'=>($colorPreset['version']??0)+1];
                 wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
                     ['grid_color_preset_'.$userId,wjson($colorPreset)]);
@@ -430,7 +437,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             workspace_commit();
             return $result;
         }
-        if ($editsColorDefaults && $defaults['version']===0) {
+        if ($canEditLayout && $defaults['version']===0) {
             // Freeze inherited legacy admin settings before the first separate personal write.
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=value',
                 [$layoutKey,wjson($defaults)]);

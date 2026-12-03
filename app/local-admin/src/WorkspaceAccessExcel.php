@@ -26,7 +26,7 @@ function workspace_access_excel_payload(string $kind,array $values,?array $old):
         if ($old && $old['name']!==$name) throw new ApiError('invalid_role','Название существующей роли закреплено.');
         return [vitrine_status_key($name),['values'=>['A'=>$name]]];
     }
-    $scope=workspace_employee_editor_scope();
+    $scope=workspace_role_matrix_can('users.archive') ? workspace_employee_editor_scope() : null;
     if ($scope===null || ($old && !workspace_employee_can_edit($scope,$old))) {
         throw new ApiError('forbidden','Для этой учётной записи нет доступа.',403);
     }

@@ -12,7 +12,7 @@ function diagnostics_enabled(): bool {
 }
 
 function diagnostics_superadmin(): bool {
-    return in_array('superadmin', workspace_current_role_codes(), true);
+    return workspace_role_matrix_can('diagnostics.view');
 }
 
 function diagnostics_emit(array $event): void {
