@@ -92,7 +92,7 @@ function vitrine_rows_endpoint(): never {
         json_response(['value'=>$value]);
     }
     $data = $directory ? workspace_column_filtered_directory($directory,$ids)
-        : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1'));
+        : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1',includeViewOptions:false));
     if (($_GET['tripStorage']??null)==='1') {
         if ($directory!==null || !workspace_trip_storage_enabled($data['table'])) {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);

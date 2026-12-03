@@ -109,6 +109,11 @@
       applyWidths();
     }
   }
+  window.addEventListener('vitrine:preferences-replayed',({detail}) => {
+    if (detail.layoutDefaultsKey!==preferences.layoutDefaultsKey || !detail.layoutDefaults) return;
+    system=detail.layoutDefaults;
+    applyWidths();
+  });
   window.WorkspaceLive?.subscribe(({event,data}) => {
     if (event==='grid.layout.changed' && data.layoutDefaultsKey===preferences.layoutDefaultsKey) {
       receiveDefaults(data.layoutDefaults);

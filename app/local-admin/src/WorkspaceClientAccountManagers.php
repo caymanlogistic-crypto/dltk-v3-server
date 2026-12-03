@@ -121,6 +121,7 @@ function workspace_client_account_manager_card(int $catalogId,int $clientId,?arr
                 $client['revision']++;
                 workspace_audit(['category'=>'catalog','label'=>'Менеджеры клиента','before'=>['id'=>$clientId,'managerIds'=>$existing,'source'=>'accounts'],
                     'after'=>['id'=>$clientId,'managerIds'=>$ids,'source'=>'accounts'],'action'=>'edit']);
+                workspace_event('directory.changed',['key'=>$catalogId]);
                 $existing=$ids;
             }
         }

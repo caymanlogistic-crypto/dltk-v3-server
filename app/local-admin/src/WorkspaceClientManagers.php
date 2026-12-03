@@ -166,7 +166,10 @@ function workspace_client_manager_card(int $clientId,?array $body=null): array {
                 $client['revision']++;
                 workspace_audit(['category'=>'catalog','label'=>'Менеджеры клиента','before'=>['id'=>$clientId,'managerIds'=>$existing],
                     'after'=>['id'=>$clientId,'managerIds'=>$ids],'action'=>'edit']);
+                workspace_event('directory.changed',['key'=>$catalogId]);
                 $existing=$ids;
+            } elseif ($profileChanged) {
+                workspace_event('directory.changed',['key'=>$catalogId]);
             }
             workspace_commit();
         }

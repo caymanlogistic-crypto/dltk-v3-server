@@ -412,6 +412,7 @@ function workspace_directory_excel_endpoint(): never {
             if ($order!==$previousOrder) {
                 wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
                     [workspace_directory_row_order_key($schema['orderKey']),wjson($order)]);
+                workspace_event('directory.changed',['key'=>$schema['orderKey']]);
             }
             workspace_commit();
         }

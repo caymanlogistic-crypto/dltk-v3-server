@@ -122,6 +122,10 @@
   const top=body.querySelector('[data-initial-top-spacer]')??document.createElement('tr');
   const bottom=body.querySelector('[data-initial-bottom-spacer]')??document.createElement('tr');
   for(const spacer of [top,bottom])if(!spacer.firstElementChild){spacer.dataset.virtualSpacer='';spacer.setAttribute('aria-hidden','true');const cell=document.createElement('td');cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;spacer.append(cell);}
+  if (tripDraftBody?.dataset.initialDraftKeys) {
+    syncGeneralDrafts(JSON.parse(tripDraftBody.dataset.initialDraftKeys));
+    delete tripDraftBody.dataset.initialDraftKeys;
+  }
   setCounts();
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
   function report(error){
@@ -183,9 +187,13 @@
   function mountedInlineDraft(key) {
     const slot=dateLayout.draft(key);
     const row=inlineDraftRows.get(key) ?? buildInlineDraft(key,slot);
-    if (slot.anchor!==null) row.dataset.tripDraftAnchor=String(slot.anchor);
-    else delete row.dataset.tripDraftAnchor;
-    row.setAttribute('aria-rowindex',String(dateLayout.rowIndex(key)+2));
+    const anchor=slot.anchor===null ? undefined : String(slot.anchor);
+    if (row.dataset.tripDraftAnchor!==anchor) {
+      if (anchor===undefined) delete row.dataset.tripDraftAnchor;
+      else row.dataset.tripDraftAnchor=anchor;
+    }
+    const index=String(dateLayout.rowIndex(key)+2);
+    if (row.getAttribute('aria-rowindex')!==index) row.setAttribute('aria-rowindex',index);
     inlineDraftRows.set(key,row);
     return row;
   }
@@ -323,7 +331,7 @@
     if(loaded.has(number)){loaded.delete(number);loaded.set(number,true);return;}
     if(pending.has(number))return pending.get(number);
     const wanted=ids.slice(number*pageSize,(number+1)*pageSize);
-    const requested=tripDateMeta ? wanted.filter(id=>!cache.has(id)) : wanted;
+    const requested=tripGrid ? wanted.filter(id=>!cache.has(id)) : wanted;
     if(!requested.length){
       if(wanted.length)loaded.set(number,true);
       return;
@@ -422,8 +430,8 @@
   function stamp(spacer,size){spacer.hidden=size===0;spacer.firstElementChild.style.setProperty('--spacer-height',size+'px');}
   const availableHeight=()=>scroll.clientHeight-headHeight;
   const windowLength=()=>dateLayout?.length??ids.length;
-  const windowCovers=(start,end,length)=>first>=0 && (first===0 || start>=first+refillMargin)
-    && (last===length || end<=last-refillMargin);
+  const windowCovers=(start,end,length,windowFirst=first,windowLast=last)=>windowFirst>=0 &&
+    (windowFirst===0 || start>=windowFirst+refillMargin) && (windowLast===length || end<=windowLast-refillMargin);
   const rowOffset=index=>(dateLayout?.units(index)??index)*height;
   const savedViewport=readPosition(positionKey);
   let lastLiveViewport=Number.isFinite(savedViewport?.top) ? savedViewport : null;
@@ -463,6 +471,43 @@
   }
   function stampEnd(end) {
     stamp(bottom,(windowLength()-end)*height);
+  }
+  function keepMountedTripWindow(previous,topOffset,reloadGeneration) {
+    if (viewportPlan || pendingRestoration || previous.first<0) return false;
+    // Earlier days can change the spacer heights while every mounted row still belongs in the same window.
+    const visibleStart=Math.floor(topOffset/height);
+    const shift=visibleStart-Math.floor(previous.top/height);
+    const start=previous.first+shift, end=previous.last+shift;
+    const length=windowLength();
+    const visibleEnd=Math.min(length,visibleStart+Math.max(1,Math.ceil(availableHeight()/height))+1);
+    if (end>length || !windowCovers(visibleStart,visibleEnd,length,start,end)) return false;
+    const mounted=Array.from(body.children).filter(row=>row!==top && row!==bottom);
+    if (mounted.length!==end-start || mounted.some((row,index)=>{
+      if (!dateLayout.matchesMounted?.(start+index,row)) return true;
+      const id=row.dataset.rowNumber;
+      if (dateLayout.draft(id)) return inlineDraftRows.get(id)!==row;
+      return Number(id)>0 && (cache.get(Number(id))!==row || row.dataset.tripDate!==(dateLayout.keyAt(positions.get(id))??'flat'));
+    })) return false;
+    for (const row of mounted) {
+      const id=row.dataset.rowNumber;
+      if (dateLayout.draft(id)) mountedInlineDraft(id);
+      else if (id) {
+        const rowIndex=String(dateLayout.rowIndex(id)+2);
+        if (row.getAttribute('aria-rowindex')!==rowIndex) row.setAttribute('aria-rowindex',rowIndex);
+      }
+    }
+    first=start;last=end;
+    const firstRecord=dateLayout.firstRecord(start), lastRecord=dateLayout.firstRecord(end);
+    windowStartPage=Math.floor(firstRecord/pageSize);
+    windowEndPage=firstRecord===lastRecord ? windowStartPage-1 : Math.floor((lastRecord-1)/pageSize);
+    stamp(top,start*height);stampEnd(end);
+    applyViewport({top:topOffset});
+    lastScrollTop=scroll.scrollTop;
+    mountedReloadGeneration=reloadGeneration;
+    clearRemovedRows();
+    table.removeAttribute('aria-busy');
+    prune();
+    return true;
   }
   // The fetched rows contain saved state. Keep interactive state owned by the mounted grid.
   const liveRowAttributes=new Set(['tabindex','aria-selected','aria-rowindex','aria-expanded',
@@ -645,7 +690,8 @@
       if(rows.some(row=>!row))throw new Error('Не удалось загрузить все строки окна. Повторите прокрутку.');
       const mountStarted=performance.now();
       const historyRefresh=reloadGeneration!==mountedReloadGeneration;
-      const focused=historyRefresh && !compactWindow && body.contains(document.activeElement) ? document.activeElement : null;
+      const focused=(plan?.keepFocus || (historyRefresh && !compactWindow)) && body.contains(document.activeElement)
+        ? document.activeElement : null;
       if (historyRefresh) rows=keepMountedHistoryRows(rows);
       rows.forEach((row,index)=>{
         row.setAttribute('aria-rowindex',String((dateLayout?.rowIndex(row.dataset.rowNumber)??start+index)+2));
@@ -1002,20 +1048,28 @@
     }
   }
   on(window,'vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
-  let refreshTask=null,refreshAgain=false,manifestDeferred=false,keepAbsoluteTop=false,manifestWriteEpoch=0;
-  let filterRefresh=0;
-  function refreshActiveColumnFilters() {
+  let refreshTask=null,refreshAgain=false,manifestDeferred=false,keepAbsoluteTop=false,keepLiveWindow=false,manifestWriteEpoch=0;
+  let filterRefresh=0,keepFilteredWindow=false;
+  function refreshActiveColumnFilters({keepVisible=false}={}) {
     if (appliedColumnFilters==='{}') return;
+    keepFilteredWindow ||= keepVisible;
     clearTimeout(filterRefresh);
-    filterRefresh=setTimeout(()=>refreshManifest({keepViewport:true,filtersChanged:true}).catch(report),120);
+    filterRefresh=setTimeout(()=>{
+      const keepVisible=keepFilteredWindow;
+      keepFilteredWindow=false;
+      refreshManifest({keepViewport:true,keepVisible,filtersChanged:true}).catch(report);
+    },120);
   }
   function refreshTerminalCalculationFilters() {
     const filters=JSON.parse(appliedColumnFilters);
     if (['BL','DC','DD','DE'].some(column=>Object.hasOwn(filters,column))) refreshActiveColumnFilters();
   }
-  let rowsReloadGeneration=0,loadedReloadGeneration=0,mountedReloadGeneration=0;
+  let rowsReloadGeneration=0,loadedReloadGeneration=0,mountedReloadGeneration=0,fullReloadGeneration=0;
+  const rowsToReload=new Map();
   let pendingRestoration=null;
   const localRowWrites=new Map();
+  const directoryView=Boolean(document.body.dataset.vitrineCatalog);
+  const manifestEditorOpen=()=>window.VitrineGrid?.editing() || (directoryView && document.querySelector('dialog[open]'));
   function trackRowWrite(requestId,result) {
     localRowWrites.set(requestId,result);
     result.then(()=>setTimeout(()=>{
@@ -1026,22 +1080,25 @@
     const local=localRowWrites.get(patch.requestId);
     const apply=()=>{
       if (patch.action==='setRowGrey' && !patch.insertedRows?.length && applyTripRowGrey(patch)) return;
-      return refreshManifest(options);
+      return refreshManifest({...options,keepVisible:true});
     };
     if (!local) return Promise.resolve(apply());
     // Another session or a failed local response still receives the event.
     return local.then(confirmed=>{if (!confirmed) return apply();});
   }
-  async function refreshManifest({keepViewport=false,removedRow=null,deletedRows=[],groupDeletion=false,filledDrafts=[],reloadRows=false,reordered=false,groups=null,searchGroups=null,filtersChanged=false,restoration}={}){
+  async function refreshManifest({keepViewport=false,keepVisible=false,removedRow=null,deletedRows=[],groupDeletion=false,filledDrafts=[],reloadRows=false,rowIds=[],reordered=false,groups=null,searchGroups=null,filtersChanged=false,restoration}={}){
     keepAbsoluteTop ||= keepViewport;
-    if (reloadRows) rowsReloadGeneration++;
+    keepLiveWindow ||= keepVisible;
+    if (reloadRows || rowIds.length || restoration) rowsReloadGeneration++;
+    if (reloadRows) fullReloadGeneration=rowsReloadGeneration;
+    for (const id of rowIds) rowsToReload.set(id,rowsReloadGeneration);
     if (restoration!==undefined) pendingRestoration=restoration ? {
       values:restoration.values,generation:rowsReloadGeneration,slots:restoration.slots??[],
       targets:restoration.targets && new Map(restoration.targets.map(target=>[String(target.row),{
         columns:new Set(target.columns),restored:target.restored,fullRow:target.fullRow
       }]))
     } : null;
-    if (filledDrafts.length || filtersChanged) manifestWriteEpoch++;
+    if (filledDrafts.length || filtersChanged || rowIds.length || restoration) manifestWriteEpoch++;
     const filledByDay=new Map();
     for (const key of filledDrafts) {
       const slot=dateLayout?.draft(String(key));
@@ -1054,7 +1111,7 @@
     for (const row of deletedRows) {
       if (positions.has(String(row)) || (groupDeletion && row<0)) removedRows.set(Number(row),groupDeletion);
     }
-    if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
+    if(manifestEditorOpen()){manifestDeferred=true;return;}
     if(refreshTask){refreshAgain=true;return refreshTask;}
     const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
     let updated=reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
@@ -1084,7 +1141,7 @@
         if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
         if(search&&search.value.trim()!==query)continue;
         if(!Array.isArray(result.rowIds)||result.rowIds.some(id=>!Number.isInteger(id)))throw new Error('Некорректный список строк.');
-        if(window.VitrineGrid?.editing()){manifestDeferred=true;return;}
+        if(manifestEditorOpen()){manifestDeferred=true;return;}
         const next=[...new Set(result.rowIds)];
         const nextDateGroups=result.tripDateGroups??[];
         manifestToday=result.tripDateToday;
@@ -1093,13 +1150,13 @@
         const columnFilters=JSON.stringify(result.columnFilters??{});
         const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters;
         window.VitrineColumnFilters?.sync(result.columnFilters??{});
-        const preserveViewport=keepAbsoluteTop;
-        keepAbsoluteTop=false;
         const generalDraftsChanged=tripDraftBody && result.tripGeneralDrafts &&
           result.tripGeneralDrafts.join(',')!==drafts.map(row=>row.dataset.rowNumber).join(',');
         const structureChanged=next.join(',')!==ids.join(',') || (dateLayout && !dateLayout.agrees(nextDateGroups));
         const replaceRows=reloadGeneration!==loadedReloadGeneration;
+        const replaceAllRows=fullReloadGeneration>loadedReloadGeneration;
         if(!searchChanged && !filterChanged && !structureChanged && !replaceRows && !generalDraftsChanged) {
+          keepAbsoluteTop=keepLiveWindow=false;
           localDateEdits.clear();
           animateDayRefills();
           continue;
@@ -1111,10 +1168,14 @@
             refreshAgain=true;
             continue;
           }
-          if (window.VitrineGrid?.editing()) {manifestDeferred=true;return;}
+          if (manifestEditorOpen()) {manifestDeferred=true;return;}
         }
         const hadRows=ids.length>0;
         const physicalViewport=captureViewport();
+        const preserveViewport=keepAbsoluteTop;
+        const preserveLiveWindow=keepLiveWindow && activeTrips && dateLayout && physicalViewport.day && !searchChanged && !filterChanged;
+        keepAbsoluteTop=keepLiveWindow=false;
+        const previousWindow={first,last,top:physicalViewport.top};
         const viewport=rememberLiveViewport(physicalViewport) ?? physicalViewport;
         const oldPositions=document.body.hasAttribute('data-vitrine-catalog') ? new Map(positions) : null;
         const dateMoves=dateLayout && !searchChanged && !filterChanged && structureChanged && !reordered
@@ -1132,7 +1193,8 @@
         manifestVersion++;generation++;navigationGeneration++;navigation=null;pending.clear();loaded.clear();first=last=-1;
         const allowed=new Set(ids);
         window.VitrineGrid?.clearUnavailableSelection?.(allowed);
-        for(const id of cache.keys())if(replaceRows||searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
+        for(const id of cache.keys())if(replaceAllRows||rowsToReload.has(id)||searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
+        for (const [id,ticket] of rowsToReload) if (ticket<=reloadGeneration) rowsToReload.delete(id);
         loadedReloadGeneration=reloadGeneration;
         if(searchChanged){
           appliedSearch=query;
@@ -1141,9 +1203,10 @@
         appliedTripFilter=tripFilter;
         appliedColumnFilters=columnFilters;
         setCounts();
-        const top=hadRows && preserveViewport && !searchChanged && !filterChanged
-          ? physicalViewport.top : viewportTop(viewport);
-        viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves};
+        const top=hadRows && preserveViewport && !preserveLiveWindow && !searchChanged && !filterChanged
+          ? physicalViewport.top : viewportTop(preserveLiveWindow ? physicalViewport : viewport);
+        if (preserveLiveWindow && keepMountedTripWindow(previousWindow,top,reloadGeneration)) continue;
+        viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,keepFocus:preserveLiveWindow};
         await render();
       }while(refreshAgain);
     })().finally(()=>{
@@ -1176,13 +1239,50 @@
       refreshManifest({keepViewport:true}).catch(report);
     });
   }
-  on(window,'vitrine-editor-closed',()=>{if(manifestDeferred){manifestDeferred=false;refreshManifest().catch(report);}});
+  function resumeManifest() {
+    if (!manifestDeferred || manifestEditorOpen()) return;
+    manifestDeferred=false;
+    refreshManifest().catch(report);
+  }
+  on(window,'vitrine-editor-closed',resumeManifest);
   if (['terminals-main','terminal-discounts'].includes(document.body.dataset.vitrineCatalogKind)) {
     on(window,'workspace:event',({detail})=>{
       if (detail?.event==='terminal-tariffs.changed' && String(detail.data?.catalogId)===pageParams.get('id')) {
         refreshManifest({keepViewport:true,reloadRows:true}).catch(report);
       }
     });
+  }
+  const directoryLive=document.getElementById('vitrine-directory-live');
+  if (directoryLive) {
+    const {key,catalogId,unloadCatalogId}=JSON.parse(directoryLive.content);
+    const kind=document.body.dataset.vitrineCatalogKind;
+    const directory=document.body.dataset.vitrineCatalog;
+    let updatePending=false, timer=null;
+    function scheduleDirectoryRefresh() {
+      if (!updatePending || timer!==null) return;
+      timer=setTimeout(()=>{
+        timer=null;
+        if (document.hidden || document.querySelector('dialog[open]') || window.VitrineGrid?.editing()) return;
+        if (window.VitrineGrid?.rangeBusy()) {scheduleDirectoryRefresh();return;}
+        updatePending=false;
+        refreshManifest({keepViewport:true,reloadRows:true}).catch(report);
+      },150);
+    }
+    on(window,'workspace:event',({detail})=>{
+      const {event,data}=detail;
+      if (!data) return;
+      const matchesCatalog=id=>Boolean(id) && (id===catalogId || id===unloadCatalogId);
+      const relevant=event==='catalog.changed' && (matchesCatalog(data.catalogId) || (kind==='unload-points' && data.kind==='clients')) ||
+        event==='directory.changed' && (data.key===key || matchesCatalog(data.key)) ||
+        event==='users.changed' && directory==='employees' ||
+        event==='roles.changed' && (directory==='roles' || directory==='employees');
+      if (!relevant) return;
+      updatePending=true;
+      scheduleDirectoryRefresh();
+    });
+    on(window,'vitrine-editor-closed',scheduleDirectoryRefresh);
+    on(document,'close',()=>{resumeManifest();scheduleDirectoryRefresh();},true);
+    on(document,'visibilitychange',scheduleDirectoryRefresh);
   }
   const fleetDocumentRequests=new WeakMap();
   function fleetDocumentCell(rowNumber) {

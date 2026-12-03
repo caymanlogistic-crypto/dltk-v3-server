@@ -162,11 +162,14 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
     }
 }
 
-function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null): array {
-    return workspace_with_access_snapshot(static fn(): array=>vitrine_project_data($requestedRows,$archive,$filterColumns,$table));
+function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null,
+    bool $includeViewOptions=true): array {
+    return workspace_with_access_snapshot(static fn(): array=>
+        vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions));
 }
 
-function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table): array {
+function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table,
+    bool $includeViewOptions): array {
     $t=$table??workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
     $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
@@ -357,7 +360,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $dropoffCatalog=in_array('M',array_column($columns,'letter'),true) ? ($boundCatalogs['M']??null) : null;
     $dropoffOptions=[];
-    if ($dropoffCatalog) {
+    if ($includeViewOptions && $dropoffCatalog) {
         $dropoffProfiles=workspace_dropoff_profiles($dropoffCatalog);
         foreach (($entriesByName['M']??[]) as $normalized=>$entryId) {
             $dropoffOptions[$normalized]=$dropoffProfiles[$entryId]??[];
@@ -376,24 +379,27 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ? wquery('SELECT id,color FROM catalog_entries WHERE catalog_id IN ('.implode(',',array_fill(0,count($colorCatalogIds),'?')).')
             AND color IS NOT NULL',$colorCatalogIds)->fetchAll(PDO::FETCH_KEY_PAIR)
         : [];
-    $sharedOptions=['vehicles'=>$boundChoices['O']??[]]
-        +array_intersect_key($boundChoices,$sharedCatalogs+array_fill_keys($partyColumns,true));
+    $sharedOptions=[];
     $containerTypeRules=null;
-    if (isset($sharedOptions['I'],$boundCatalogs['I'])) {
-        $catalogId=(int)$boundCatalogs['I'];
-        $names=$entriesByName['I']??[];
-        $rules=workspace_container_type_rules($catalogId);
-        $containerTypeRules=['catalogId'=>$catalogId,'names'=>(object)$names,'rules'=>(object)$rules];
-        $sharedOptions['I']=array_map(static function(string $name) use ($names,$rules): array {
-            $entryId=$names[vitrine_catalog_key($name)]??0;
-            return ['value'=>$name,'label'=>$name,'color'=>$rules[$entryId]['typeColor']??null];
-        },$sharedOptions['I']);
-    }
-    foreach (array_intersect_key($sharedOptions,$colorLinks) as $column=>$labels) {
-        $sharedOptions[$column]=array_map(static function(string $label) use ($entriesByName,$catalogColors,$column): array {
-            $entryId=$entriesByName[$column][vitrine_catalog_key($label)]??0;
-            return ['value'=>$label,'label'=>$label,'color'=>$catalogColors[$entryId]??null];
-        },$labels);
+    if ($includeViewOptions) {
+        $sharedOptions=['vehicles'=>$boundChoices['O']??[]]
+            +array_intersect_key($boundChoices,$sharedCatalogs+array_fill_keys($partyColumns,true));
+        if (isset($sharedOptions['I'],$boundCatalogs['I'])) {
+            $catalogId=(int)$boundCatalogs['I'];
+            $names=$entriesByName['I']??[];
+            $rules=workspace_container_type_rules($catalogId);
+            $containerTypeRules=['catalogId'=>$catalogId,'names'=>(object)$names,'rules'=>(object)$rules];
+            $sharedOptions['I']=array_map(static function(string $name) use ($names,$rules): array {
+                $entryId=$names[vitrine_catalog_key($name)]??0;
+                return ['value'=>$name,'label'=>$name,'color'=>$rules[$entryId]['typeColor']??null];
+            },$sharedOptions['I']);
+        }
+        foreach (array_intersect_key($sharedOptions,$colorLinks) as $column=>$labels) {
+            $sharedOptions[$column]=array_map(static function(string $label) use ($entriesByName,$catalogColors,$column): array {
+                $entryId=$entriesByName[$column][vitrine_catalog_key($label)]??0;
+                return ['value'=>$label,'label'=>$label,'color'=>$catalogColors[$entryId]??null];
+            },$labels);
+        }
     }
     $edits=[];if($records){$ids=array_column($records,'id');foreach(wquery('SELECT * FROM cell_versions WHERE record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $e)$edits[(int)$e['record_id']][$e['field_key']]=$e;}
     $refs=[];if($records){$ids=array_column($records,'id');foreach(wquery('SELECT rr.record_id,rr.field_key,e.id,e.catalog_id,e.name FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id WHERE rr.record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $ref)$refs[(int)$ref['record_id']][$ref['field_key']]=['id'=>(int)$ref['id'],'catalogId'=>(int)$ref['catalog_id'],'name'=>$ref['name']];}
@@ -1029,7 +1035,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$deliveryPatch;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
-        workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch);
+        $tripMoveEvent=$key==='F' && !empty($body['tripMove']) ? ['tripMove'=>true] : [];
+        workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent);
         if ($t['slug']==='vyvoz' && !$created && !$fromTripTransport && $action!=='undo'
             && !workspace_trip_values_have_content($values)
             && workspace_trip_values_have_content(json_decode($r['values_json'],true,512,JSON_THROW_ON_ERROR))) {

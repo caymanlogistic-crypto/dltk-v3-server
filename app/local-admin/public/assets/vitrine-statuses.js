@@ -38,6 +38,7 @@
     if (!Array.isArray(result.statuses) || !Array.isArray(result.palette)) throw new Error('Сервер вернул неполный справочник.');
     publish(result); return result;
   }
+  window.VitrineStatuses = Object.freeze({refresh:()=>request()});
   function close() {
     if (saving) return;
     dialog?.close(); formActive = false; opener?.focus({preventScroll:true});
@@ -134,4 +135,4 @@
     const link = document.querySelector('#vitrine-cell-colors a[href*="catalog=flight-statuses"]');
     if (link) location.replace(link.href);
   }
-}, ['vitrineStatusCatalog']);
+}, ['vitrineStatusCatalog','VitrineStatuses']);

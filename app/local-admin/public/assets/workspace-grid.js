@@ -43,7 +43,11 @@
         if(!old||Number(old.revision)<Number(patch.revision))delayed.set(key,patch);
       }else window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(patch.row,patch.column);
-      if (Number(patch.actorId)!==Number(document.body.dataset.workspaceUser)) window.VitrineRows?.refreshActiveColumnFilters();
+      // The following trip.row.reordered event refreshes the filtered manifest.
+      const moveRefreshesManifest=patch.tripMove===true && document.querySelector('[data-trip-row-order]');
+      if (!moveRefreshesManifest && Number(patch.actorId)!==Number(document.body.dataset.workspaceUser)) {
+        window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true});
+      }
     }
     if(envelope.event==='fleet.trip_documents.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshFleetDocuments(patch.row,patch.action==='clear').catch(e=>error(e.message));
     if(envelope.event==='terminal-tariffs.changed'&&slug==='vyvoz')window.VitrineRows?.refreshTripStorageTariffs(Number(patch.catalogId));
@@ -51,12 +55,12 @@
     if (envelope.event==='row.changed' && patch.tableSlug===slug) {
       if (patch.action==='saveTripInvoices') {
         if (document.querySelector('.vitrine-table thead th[data-no-row-copy]')) {
-          window.VitrineRows?.refreshAfterRowChange(patch,{keepViewport:true,reloadRows:true}).catch(e=>error(e.message));
+          window.VitrineRows?.refreshAfterRowChange(patch,{keepViewport:true,rowIds:[patch.row]}).catch(e=>error(e.message));
         }
         return;
       }
       const options=patch.action==='delete' ? {keepViewport:true,deletedRows:patch.deletedRows??[patch.row]}
-        : patch.action==='setRowGrey' ? {keepViewport:true,reloadRows:!patch.insertedRows?.length} : undefined;
+        : patch.action==='setRowGrey' && !patch.insertedRows?.length ? {keepViewport:true,rowIds:[patch.row]} : undefined;
       if (slug==='vyvoz' && Number.isSafeInteger(patch.actorId) && patch.actorId!==Number(document.body.dataset.workspaceUser)
           && Array.isArray(patch.insertedRows)) {
         window.VitrineRows?.flashInsertedTrips(patch.insertedRows);
@@ -67,6 +71,7 @@
       window.VitrineRows?.catalogPatch(patch);
       window.VitrineRows?.refreshActiveColumnFilters();
       if(patch.tableSlug&&patch.tableSlug!==slug)return;
+      if (typeof patch.kind==='string' && patch.kind!=='' && patch.kind!=='status') return;
       fetch(window.DltkPaths.path('/api/vitrine/statuses?table='+encodeURIComponent(slug)),{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(data=>{if(data?.statuses){window.vitrineStatusCatalog=data;window.dispatchEvent(new CustomEvent('vitrine-statuses-updated',{detail:data}));}}).catch(()=>{});
     }
   });

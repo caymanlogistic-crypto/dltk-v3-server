@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 const WORKSPACE_UNDO_LIMIT = 20;
+const WORKSPACE_UNDO_BROADCAST_ROW_LIMIT = 500;
 
 // Only business data and saved view settings participate. Audit, outbox,
 // request deduplication and credentials have their own lifecycles.
@@ -157,6 +158,118 @@ function workspace_undo_requires_reload(array $change): bool {
     if ($change['table_name']!=='workspace_meta') return false;
     $row = json_decode($change['after_row']??$change['before_row'],true,512,JSON_THROW_ON_ERROR);
     return (bool)preg_match('/^(?:grid_color_preset|(?:table|directory|catalog)_(?:layout_defaults|preferences)|terminal_tariff)_/D',$row['key']);
+}
+
+/** Record only affected views and the rows they need to invalidate. */
+function workspace_undo_collect_view_change(array &$impact,array $change,int $actorId): void {
+    $table=$change['table_name'];
+    $row=json_decode($change['after_row']??$change['before_row'],true,512,JSON_THROW_ON_ERROR);
+    switch ($table) {
+        case 'records':
+            $impact['rows'][(int)$row['table_id']][(int)$row['row_num']]=true;
+            $impact['recordIds'][(int)$row['id']]=true;
+            return;
+        case 'cell_versions':
+        case 'record_references':
+        case 'fleet_trip_documents':
+        case 'fleet_trip_origins':
+        case 'unload_point_origins':
+            $impact['relatedRecords'][(int)$row['record_id']]=true;
+            return;
+        case 'user_view_preferences':
+            if ((int)$row['user_id']===$actorId) $impact['personalLayouts']['table_layout_defaults_'.$row['table_id']]=true;
+            return;
+        case 'catalog_entries':
+            $impact['statusCandidates'][(int)$row['catalog_id']]=true;
+            break;
+        case 'roles':
+        case 'user_roles':
+        case 'users':
+            $impact['permissions']=true;
+            break;
+        case 'workspace_meta':
+            $key=$row['key'];
+            if (preg_match('/^trip-(?:row-order|general-drafts|vacated-slot)-(\d+)(?:-|$)/D',$key,$match)) {
+                $impact['structure'][(int)$match[1]]=true;
+                return;
+            }
+            if (preg_match('/^(?:table|directory|catalog)_layout_defaults_.+/D',$key)) {
+                $impact['systemLayouts'][$key]=true;
+                return;
+            }
+            if (preg_match('/^(directory|catalog)_preferences_(\d+)_(.+)$/D',$key,$match)) {
+                if ((int)$match[2]===$actorId) $impact['personalLayouts'][$match[1].'_layout_defaults_'.$match[3]]=true;
+                return;
+            }
+            if ($key==='grid_color_preset_default') {
+                $impact['systemColor']=true;
+                return;
+            }
+            if ($key==='grid_color_preset_'.$actorId) {
+                $impact['personalColor']=true;
+                return;
+            }
+            if (preg_match('/^terminal_tariff_(?:revision|discounts|aliases)_(\d+)(?:_|$)/D',$key,$match)) {
+                $impact['tariffs'][(int)$match[1]]=true;
+                return;
+            }
+            if (preg_match('/^directory_deleted_record_(\d+)$/D',$key,$match)) {
+                $impact['relatedRecords'][(int)$match[1]]=true;
+                return;
+            }
+            if (preg_match('/^directory_excel_order_(\d+)$/D',$key,$match)) $impact['statusCandidates'][(int)$match[1]]=true;
+            if (str_starts_with($key,'employee_access_paused_')) $impact['permissions']=true;
+    }
+    $impact['grid']=true;
+}
+
+function workspace_undo_view_change(array $impact,?string $scope): array {
+    $unmapped=array_keys(array_diff_key($impact['relatedRecords']??[],$impact['recordIds']??[]));
+    foreach (array_chunk($unmapped,500) as $ids) {
+        $placeholders=implode(',',array_fill(0,count($ids),'?'));
+        foreach (wquery("SELECT table_id,row_num FROM records WHERE id IN ($placeholders)",$ids) as $row) {
+            $impact['rows'][(int)$row['table_id']][(int)$row['row_num']]=true;
+        }
+    }
+    $structure=$impact['structure']??[];
+    $rows=$impact['rows']??[];
+    $tableIds=array_keys($structure+$rows);
+    $tables=$refreshRows=[];
+    if ($tableIds) {
+        $placeholders=implode(',',array_fill(0,count($tableIds),'?'));
+        foreach (wquery("SELECT id,slug FROM table_definitions WHERE id IN ($placeholders)",$tableIds) as $table) {
+            $id=(int)$table['id'];
+            $numbers=array_keys($rows[$id]??[]);
+            $change=['slug'=>$table['slug'],'rowsChanged'=>!empty($numbers)];
+            if ($table['slug']==='vyvoz' && empty($impact['grid']) && $numbers && count($numbers)<=WORKSPACE_UNDO_BROADCAST_ROW_LIMIT) {
+                $change['rowIds']=$numbers;
+            }
+            $tables[]=$change;
+            if ($scope===$table['slug'] && workspace_can('table',(string)$id,'view',$id)) {
+                $refreshRows=$numbers;
+            }
+        }
+    }
+    $statusTables=[];
+    foreach (array_chunk(array_keys($impact['statusCandidates']??[]),500) as $catalogIds) {
+        $placeholders=implode(',',array_fill(0,count($catalogIds),'?'));
+        foreach (wquery("SELECT DISTINCT t.slug FROM catalog_bindings b
+            JOIN table_definitions t ON t.id=b.table_id JOIN catalogs c ON c.id=b.catalog_id
+            WHERE b.field_key='A' AND c.kind='status' AND c.id IN ($placeholders)",$catalogIds) as $table) {
+            $statusTables[$table['slug']]=true;
+        }
+    }
+    return [[
+        'grid'=>$impact['grid']??false,
+        'permissions'=>$impact['permissions']??false,
+        'tables'=>$tables,
+        'statusTables'=>array_keys($statusTables),
+        'systemLayouts'=>array_keys($impact['systemLayouts']??[]),
+        'personalLayouts'=>array_keys($impact['personalLayouts']??[]),
+        'systemColor'=>$impact['systemColor']??false,
+        'personalColor'=>$impact['personalColor']??false,
+        'tariffs'=>array_keys($impact['tariffs']??[]),
+    ],$refreshRows];
 }
 
 function workspace_undo_link_targets(string $table,?array $before,?array $after,array &$targets): void {
@@ -586,11 +699,12 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
                 }
             }
             $changes->execute();
-            $versions = $records = $linkTargets = $restored = [];
+            $versions = $records = $linkTargets = $restored = $viewImpact = [];
             $previous = $scope!==null ? [] : null;
             $reload = false;
             foreach ($changes as $change) {
                 $reload = $reload || workspace_undo_requires_reload($change);
+                workspace_undo_collect_view_change($viewImpact,$change,(int)$actor['id']);
                 workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later,$previous);
             }
             wquery('SET @dltk_undo_batch=NULL');
@@ -606,10 +720,13 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
                 if ($record) $audit += ['tableId'=>$record['table_id'],'row'=>$record['row_num'],'recordId'=>$id];
             }
             workspace_audit($audit);
-            workspace_event('workspace.undo',['actorId'=>$actor['id'],'reload'=>$reload]);
+            [$viewChange,$refreshRows]=workspace_undo_view_change($viewImpact,$scope);
+            $eventId=workspace_event('workspace.undo',['actorId'=>$actor['id'],'reload'=>$reload,'viewChange'=>$viewChange]);
             $targets = $previous===null ? ['restoredCells'=>[],'restoredSlots'=>[]]
                 : workspace_undo_flash_targets($scope,$previous,$actual,$markupBefore,$batch);
-            return [$redo ? 'redone' : 'undone'=>true,'reload'=>$reload]+$targets+workspace_undo_status($actor);
+            return [$redo ? 'redone' : 'undone'=>true,'eventId'=>$eventId,
+                'reload'=>$reload,'viewChange'=>$viewChange,'refreshRows'=>$refreshRows]+
+                $targets+workspace_undo_status($actor);
         });
     } catch (PDOException $error) {
         if ($error->getCode()==='23000') workspace_undo_conflict();

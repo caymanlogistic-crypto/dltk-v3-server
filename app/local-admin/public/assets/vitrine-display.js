@@ -18,6 +18,7 @@
   let layoutOverrides=serverPreferences.layoutOverrides||{};
   const editsDefaults=serverPreferences.editsLayoutDefaults===true;
   let preferenceVersion=Number(serverPreferences.version||0),saveTimer=0,inFlight=false,pendingChanges={},lastLocalSnapshot=null,bufferedRemote=null;
+  let preferenceRead=0,preferenceEpoch=0;
   const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';
   const copy=value=>JSON.parse(JSON.stringify(value));
   function mergeChanges(target,changes){
@@ -62,20 +63,43 @@
   }
   function queueRemote(result){
     if(!result.settings||Number(result.version)<preferenceVersion)return;
+    preferenceEpoch++;
     if(!bufferedRemote||Number(result.version)>=Number(bufferedRemote.version))bufferedRemote=result;
     receiveLayoutDefaults(result.layoutDefaults);
     applyBuffered();
   }
   function receiveColorPreset(personal,incomingDefault) {
-    if (personal && validPreset(personal.value) && Number(personal.version)>=Number(personalPreset?.version??-1)) personalPreset=personal;
-    if (incomingDefault && validPreset(incomingDefault.value) && Number(incomingDefault.version)>=Number(defaultPreset?.version??-1)) defaultPreset=incomingDefault;
+    if (personal && validPreset(personal.value) && Number(personal.version)>=Number(personalPreset?.version??-1)) {
+      personalPreset=personal;
+      preferenceEpoch++;
+    }
+    if (incomingDefault && validPreset(incomingDefault.value) && Number(incomingDefault.version)>=Number(defaultPreset?.version??-1)) {
+      defaultPreset=incomingDefault;
+      preferenceEpoch++;
+    }
     applyBuffered();
   }
   function receiveLayoutDefaults(incoming) {
     if(!incoming || Number(incoming.version)<=Number(layoutDefaults?.version??-1))return;
+    preferenceEpoch++;
     layoutDefaults=incoming;
     defaultsChanged=true;
     applyBuffered();
+  }
+  async function refreshPreferences() {
+    const read=++preferenceRead;
+    while (read===preferenceRead && !scope?.inactive) {
+      const epoch=preferenceEpoch;
+      const response=await fetch(url('/api/workspace/preferences'),{credentials:'same-origin',cache:'no-store'});
+      const result=await response.json();
+      if (read!==preferenceRead || scope?.inactive) return;
+      if (!response.ok || !result.settings) throw new Error(result.error?.message||'Не удалось обновить настройки отображения.');
+      if (epoch!==preferenceEpoch) continue;
+      // Replaying history can restore a lower version or remove a saved preset entirely.
+      bufferedRemote={...result,fromStorage:true};
+      applyBuffered();
+      return;
+    }
   }
   function hasOpenEditor() {
     return document.querySelector('.vitrine-editor:not(dialog):not([hidden]), dialog.vitrine-editor[open], .vitrine-time-inline:not([hidden])')!==null;
@@ -83,20 +107,27 @@
   function applyBuffered(){
     if(!bufferedRemote && !defaultsChanged && activePreset()===state.preset)return;
     if(inFlight||Object.keys(pendingChanges).length||document.querySelector('.vitrine-display-dialog[open], [data-column-hide-dialog][open]')||hasOpenEditor()||
+        (bufferedRemote?.fromStorage && document.querySelector('dialog[open]'))||
         document.body.matches('.is-column-resizing,.display-column-dragging'))return;
     const incoming=bufferedRemote;bufferedRemote=null;
-    const preset=activePreset();
-    if(incoming && Number(incoming.version)>=preferenceVersion){
+    if (incoming?.fromStorage) {
+      personalPreset=incoming.colorPreset;
+      defaultPreset=incoming.defaultColorPreset;
+      layoutDefaults=incoming.layoutDefaults;
+      defaultsChanged=true;
+    }
+    if(incoming && (incoming.fromStorage || Number(incoming.version)>=preferenceVersion)){
       preferenceVersion=Number(incoming.version);
       layoutOverrides=incoming.layoutOverrides||{};
     }
-    const next=resolveLayout(preset);
+    const next=resolveLayout(activePreset());
     const groupingChanged=state.groupTripsByDate!==next.groupTripsByDate;
     if(JSON.stringify(state)!==JSON.stringify(next)||defaultsChanged){
       state=next;applyWidths(state.widths);applyLines();applyLayoutWidth();applyColumns();paintAll();
     }
     defaultsChanged=false;
     lastLocalSnapshot=copy(state);
+    if (incoming?.fromStorage) window.dispatchEvent(new CustomEvent('vitrine:preferences-replayed',{detail:incoming}));
     if(groupingChanged && document.getElementById('vitrine-trip-date-groups')){
       window.VitrineRows?.refreshManifest().catch(error=>{
         window.PlanexNotifications.show({tone:'danger',message:error.message||'Не удалось обновить список строк.'});
@@ -687,7 +718,8 @@
       row.append(fragment);
     }
   }
-  window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows});
+  window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows,refreshPreferences,
+    layoutDefaultsKey:serverPreferences.layoutDefaultsKey});
   applyWidths(state.widths,initialWidths);applyLines();applyLayoutWidth();applyColumns(initialColumns);paintAll();
   let dialog,body,foot,title,opener,draft,mode,dragged,columnContext;
   scope?.cleanup(() => dialog?.remove());
