@@ -76,6 +76,43 @@
  function activityLocalDate(value) {
    return new Date(value+'T00:00:00Z').toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
  }
+ function activityDayChart(hours,date) {
+   const day=Array(24).fill(0);
+   for (const hour of hours) {
+     if (hour.hour.startsWith(date+' ')) day[Number(hour.hour.slice(11,13))]=hour.readingSeconds+hour.activeSeconds;
+   }
+   const figure=el('figure','ws-activity-chart');
+   const caption=el('figcaption','','Время в системе · '+activityLocalDate(date));
+   const scales=el('div','ws-activity-chart-scales');
+   const minutes=el('div','ws-activity-chart-minutes');
+   const plot=el('div','ws-activity-chart-plot');
+   const times=el('div','ws-activity-chart-times');
+   const selected=el('div','ws-muted','Итого за день · '+activityDuration(day.reduce((total,seconds)=>total+seconds,0)));
+   selected.setAttribute('aria-live','polite');
+   minutes.setAttribute('aria-hidden','true');
+   times.setAttribute('aria-hidden','true');
+   for (const tick of ['60 мин','45','30','15','0']) minutes.append(el('span','',tick));
+   function hourLabel(hour) { return String(hour).padStart(2,'0')+':00'; }
+   for (let hour=0;hour<=24;hour+=4) times.append(el('span','',hourLabel(hour)));
+   day.forEach((seconds,hour)=>{
+     if (seconds===0) {
+       plot.append(el('span'));
+       return;
+     }
+     const label=hourLabel(hour)+'–'+hourLabel(hour+1)+' · '+activityDuration(seconds);
+     const bar=el('button','ws-activity-chart-bar');
+     const fill=el('span');
+     bar.type='button';
+     bar.setAttribute('aria-label',label);
+     bar.style.setProperty('--hour-use',(seconds/36)+'%');
+     bar.append(fill);
+     bar.addEventListener('click',()=>{selected.textContent=label;});
+     plot.append(bar);
+   });
+   scales.append(minutes,plot,times);
+   figure.append(caption,scales,selected);
+   return figure;
+ }
  function activityTimeButton(employee,query,dates) {
    if (!employee.totalSeconds) return activityDuration(0);
    const details=button(activityDuration(employee.totalSeconds),async()=>{
@@ -90,6 +127,7 @@
        const {hours}=await api('employee-activity?'+employeeQuery);
        if (!d.open) return;
        status.remove();
+       b.append(activityDayChart(hours,employeeQuery.get('date')));
        if (!hours.length) {
          b.append(el('p','ws-empty','За этот период время работы не зафиксировано.'));
          return;
