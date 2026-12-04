@@ -3683,6 +3683,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-driver-dialog .modal-foot { flex-wrap:wrap; }
 .vitrine-transport-actions { display:flex; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
 .vitrine-transport-picker { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; align-items:center; }
+.vitrine .vitrine-trip-transport-dialog.is-driver-add { width:min(680px,calc(100vw - 24px)); }
+.vitrine .is-driver-add > form { display:flex; flex-direction:column; max-height:calc(100dvh - 26px); }
+.vitrine .is-driver-add .modal-body { overflow:auto; }
+.vitrine .is-driver-add [data-transport-add-driver]:not([hidden]) { display:grid; gap:12px; }
+.vitrine-driver-add-section { min-inline-size:0; margin:0; padding:8px 0 0; border:0; border-top:1px solid var(--line-hair); }
+.vitrine-driver-add-section legend { padding:0 6px 0 0; font-weight:700; }
+.vitrine-driver-add-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 12px; }
+.vitrine-driver-add-fields .field { min-width:0; }
+.vitrine-driver-add-wide { grid-column:1 / -1; }
+@media (max-width:560px) { .vitrine-driver-add-fields { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:360px) { .vitrine-driver-add-fields { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:440px) { .vitrine-transport-pair { grid-template-columns:minmax(0,1fr); } }
 .vitrine-invoice-cell:not(:has(> [data-trip-invoice-open])) { padding-inline-end:0; }
 .vitrine .vitrine-cell-icon:is([data-invoice-comparison="matched"],[data-invoice-comparison="mismatch"]) {

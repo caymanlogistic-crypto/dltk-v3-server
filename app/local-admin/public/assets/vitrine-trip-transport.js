@@ -21,6 +21,25 @@
   const carrierLock=dialog.querySelector('[data-transport-carrier-delivered]');
   const driverGroup=dialog.querySelector('[data-transport-driver]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
+  const restrictDates=document.querySelector('meta[name="workspace-date-restrictions"]')?.content!=='off';
+  const driverCalendars=Array.from(addDriver.querySelectorAll('[data-calendar-kind]'),field=>{
+    const kind=field.dataset.calendarKind;
+    window.VitrineCompactInput.documentDate.bind(field);
+    const max=restrictDates && ['birth-date','passport-issued'].includes(kind) ? window.VitrineCalendar.todayKey() : '9999-12-31';
+    return window.VitrineCalendar.attach(addDialog,field,{kind,min:restrictDates ? '1900-01-01' : '1000-01-01',max});
+  });
+  for (const phone of addDriver.querySelectorAll('input[type="tel"]')) window.VitrineCompactInput.phone.bind(phone);
+  const passport=addForm.elements.namedItem('G');
+  passport.addEventListener('input',()=>{
+    const compact=passport.value.toUpperCase().replace(/[\s-]/g,'');
+    const match=compact.match(/^([0-9]{2})([0-9]{2})([0-9]{6})$/);
+    const foreign=compact.match(/^(\p{L}{2})([0-9]{7})$/u);
+    if (match || foreign) passport.value=(match || foreign).slice(1).join(' ');
+  });
+  const department=addForm.elements.namedItem('J');
+  department.addEventListener('input',()=>{
+    if (/^[0-9]{6}$/.test(department.value)) department.value=department.value.replace(/^(...)(...)$/,'$1-$2');
+  });
   const text=(label,value='')=>({value,label});
   const emptyFleet={tractors:[],trailers:[]};
   let active;
@@ -112,6 +131,7 @@
     if (!state || trigger.disabled || addition) return;
     const driver=kind==='driver';
     addForm.reset();
+    addDialog.classList.toggle('is-driver-add',driver);
     addDialog.querySelector('[data-transport-add-title]').textContent=addTitles[kind];
     const carrierId=state.carrier.resolveValue();
     addDialog.querySelector('[data-transport-add-carrier]').textContent=
@@ -133,6 +153,7 @@
     const input=Object.fromEntries(new FormData(addForm));
     const payload={action:'addTripTransportOption',row:Number(state.origin.dataset.row),kind,
       ...(kind==='driver' ? {driver:input} : {carrierId:Number(carrierId),vehicle:input})};
+    const focused=document.activeElement;
     context.busy=addSave.disabled=addCancel.disabled=true;
     try {
       const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
@@ -155,11 +176,15 @@
       if (!state.request.signal.aborted) notify(error.message);
     } finally {
       context.busy=addSave.disabled=addCancel.disabled=false;
+      if (addDialog.open && addForm.contains(focused) && !addForm.contains(document.activeElement)) {
+        focused.focus({preventScroll:true});
+      }
     }
   });
   addCancel.addEventListener('click',()=>addDialog.close());
   addDialog.addEventListener('cancel',event=>{if (addition?.busy) event.preventDefault();});
   addDialog.addEventListener('close',()=>{
+    for (const picker of driverCalendars) picker?.close();
     const trigger=addition?.trigger;
     addition=null;
     if (trigger?.isConnected && !trigger.disabled) trigger.focus({preventScroll:true});

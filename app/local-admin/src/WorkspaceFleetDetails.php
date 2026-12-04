@@ -136,6 +136,39 @@ function workspace_driver_directory_requisites(array $ids): array {
     return $values;
 }
 
+/** Create a driver and their requisites inside the caller's transaction. */
+function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): array {
+    $profile=array_fill_keys(['A','B','C','D','E'],true);
+    $documents=['F'=>'P','G'=>'J','H'=>'N','I'=>'O','K'=>'K','L'=>'L','M'=>'M'];
+    $fields=$profile+workspace_driver_directory_fields();
+    if (array_diff_key($values,$fields) || array_filter($values,static fn($value): bool=>!is_string($value))) {
+        throw new ApiError('invalid_driver','Проверьте поля водителя.');
+    }
+    $documentValues=[];
+    foreach ($documents as $column=>$documentColumn) {
+        $value=trim($values[$column]??'');
+        if ($value!=='') $documentValues[$documentColumn]=$value;
+    }
+    $department=trim($values['J']??'');
+    if ($department!=='' && !preg_match('/^([0-9]{3})[ -]?([0-9]{3})$/D',$department,$parts)) {
+        throw new ApiError('invalid_documents','Введите код подразделения из шести цифр.');
+    }
+    $inn=trim($values['N']??'');
+    if ($inn!=='' && !preg_match('/^[0-9]{12}$/D',$inn)) {
+        throw new ApiError('invalid_inn','ИНН водителя должен содержать 12 цифр.');
+    }
+    $previous=workspace_fleet_documents(0);
+    $next=workspace_fleet_validate_documents($previous,$documentValues);
+    $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,array_intersect_key($values,$profile));
+    workspace_fleet_store_documents($saved['id'],$previous,$next);
+    $requisites=array_filter(['passportDepartment'=>$department==='' ? '' : $parts[1].'-'.$parts[2],'inn'=>$inn],'strlen');
+    if ($requisites) {
+        wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?)',
+            ['driver_import_details_'.$saved['id'],wjson($requisites)]);
+    }
+    return $saved;
+}
+
 function workspace_fleet_document_fields(): array {
     return ['J'=>'passport_number','N'=>'passport_issuer','O'=>'passport_issued','P'=>'birth_date',
         'K'=>'license_number','L'=>'license_issued','M'=>'license_expires'];
