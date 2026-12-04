@@ -12,7 +12,7 @@ function workspace_trip_search_records(array $table,string $from,string $where,a
     return wquery("SELECT r.row_num,r.values_json,$documents AS documents,
         (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
          FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
-         WHERE rr.record_id=r.id) AS cell_references, cv.status_id
+         WHERE rr.record_id=r.id AND rr.field_key NOT IN ('O','P','Q','R')) AS cell_references, cv.status_id
         $from
         LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
         $joinDocuments $where ORDER BY r.row_num DESC",$args);
@@ -33,6 +33,12 @@ function workspace_trip_search_group_matches(array $table,array $rows,string $se
 }
 
 function workspace_trip_search_ids(array $table,PDOStatement $records,string $query,?int $limit=WORKSPACE_MANIFEST_LIMIT): array {
+    $spaces=["\u{00A0}","\u{202F}"];
+    $query=trim(str_replace($spaces,' ',$query));
+    if ($query==='') return [];
+    $rowNumber=ctype_digit($query) ? (int)$query : 0;
+    $numeric=preg_match('/[0-9]/',$query)===1;
+    $contains=static fn(string $value): bool=>$value!=='' && mb_stripos(str_replace($spaces,' ',$value),$query)!==false;
     $columns=array_filter($table['columns'],static fn(array $column): bool=>
         workspace_vitrine_field_visible($column,$table['id']) &&
         ($column['letter']!=='R' || workspace_fleet_trip_documents_can_view($table['id'])));
@@ -56,14 +62,20 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         !in_array($link['kind'],['unload-points','fleet-vehicles'],true));
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
-    [,,$names]=vitrine_catalog_options($table,array_intersect_key($dependentLinks,['B'=>true,'S'=>true]));
+    $names=array_map(static fn(array $link): array=>vitrine_trip_people_catalog_names($link['id']),
+        array_intersect_key($dependentLinks,['B'=>true,'S'=>true]));
     $statuses=isset($visible['A']) ? array_column(workspace_status_catalog($table)['statuses'],'name','id') : [];
-    $spaces=["\u{00A0}","\u{202F}"];
-    $query=trim(str_replace($spaces,' ',$query));
-    if ($query==='') return [];
-    $rowNumber=ctype_digit($query) ? (int)$query : 0;
-    $numeric=preg_match('/[0-9]/',$query)===1;
-    $contains=static fn(string $value): bool=>$value!=='' && mb_stripos(str_replace($spaces,' ',$value),$query)!==false;
+    $shortQuery=mb_strlen($query)<=2;
+    $preferredFields=$shortQuery ? ['A'=>true,'B'=>true] : [];
+    if ($shortQuery && $numeric) $preferredFields+=['H'=>true,'F'=>true,'D'=>true,'V'=>true];
+    $preferredFields=array_intersect_key($preferredFields,$visible);
+    foreach ($dependentLinks as $link) unset($preferredFields[$link['target']]);
+    $computedFields=array_intersect_key($invoiceMargins+$calculated+array_fill_keys([
+        'Z',...WORKSPACE_TRIP_STORAGE_FIELDS,...array_column($operations,'letter'),
+    ],true),$visible);
+    // Amounts and days contain only digits, separators and a sign. A legacy value may still match the query.
+    $computedCanMatch=preg_match('/[^0-9 ,.+-]/',$query)!==1;
+    $numericMargin=$margin || (bool)$invoiceMargins;
     $canJoin=!str_contains($query,"\0");
     $personFields=['AL'=>true,'AM'=>true];
     $formattedFields=$slots+$personFields;
@@ -83,22 +95,33 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
         } else {
             $values=json_decode($record['values_json'],true);
             $references=json_decode($record['cell_references']??'{}',true);
-            if ($numeric) foreach ($invoiceMargins as $field=>$margin) {
-                [$income,$cost]=$margin['input'];
-                $values[$field]=isset($visible[$income],$visible[$cost]) ? workspace_trip_invoice_margin($values,$margin['input']) : '';
-            }
-            if ($numeric && $margin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
-            if ($numeric && $storageCatalog!==null && !empty($values['BB'])) {
-                $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess,
-                    overrides:$servicesEnabled ? ($values['tripStorageOverrides']??[]) : []);
-                $values=array_replace($values,['BF'=>$storage['value']],$storage['days']??[]);
-            }
-            if ($numeric) workspace_trip_apply_totals($values,$calculated,$servicesEnabled,isset($values['tripServices']));
-            if ($numeric && $operations) {
-                $services=$values['tripServices']??workspace_trip_services_legacy($values,$values['tripChargeOptions']??[]);
-                $values=array_replace($values,workspace_trip_service_operation_amounts($services,$operations));
-            }
             $status=$statuses[(int)$record['status_id']]??null;
+            foreach ($preferredFields as $field=>$_) {
+                $reference=$references[$field]??null;
+                $value=$reference!==null ? vitrine_catalog_reference_label($reference,$links[$field]??null)
+                    : ($field==='A' && $status!==null ? $status : workspace_string($values[$field]??''));
+                if (!$contains($value)) continue;
+                $matches[]=$number;
+                if ($limit!==null && count($matches)===$limit) break 2;
+                continue 2;
+            }
+            if ($numeric && ($computedCanMatch || workspace_trip_search_matches_fields($values,$computedFields,$contains))) {
+                foreach ($invoiceMargins as $field=>$projection) {
+                    [$income,$cost]=$projection['input'];
+                    $values[$field]=isset($visible[$income],$visible[$cost]) ? workspace_trip_invoice_margin($values,$projection['input']) : '';
+                }
+                if ($numericMargin && isset($visible['Z'])) $values['Z']=workspace_trip_margin($values);
+                if ($storageCatalog!==null && !empty($values['BB'])) {
+                    $storage=workspace_trip_storage_result($values,$references,$storageCatalog,$fullStorageAccess,
+                        overrides:$servicesEnabled ? ($values['tripStorageOverrides']??[]) : []);
+                    $values=array_replace($values,['BF'=>$storage['value']],$storage['days']??[]);
+                }
+                workspace_trip_apply_totals($values,$calculated,$servicesEnabled,isset($values['tripServices']));
+                if ($operations) {
+                    $services=$values['tripServices']??workspace_trip_services_legacy($values,$values['tripChargeOptions']??[]);
+                    $values=array_replace($values,workspace_trip_service_operation_amounts($services,$operations));
+                }
+            }
             if ($status!==null) $values['A']=$status;
             $pointId=$references['K']['id']??0;
             $point=$unloadPoints[$pointId]??null;
@@ -118,7 +141,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             }
             vitrine_apply_catalog_dependents($values,$references,$dependentLinks,$names,$dependentValues);
             $rawValues=array_intersect_key($values,$visible);
-            $matched=$contains(workspace_string($rawValues['A']??'')) || $contains(workspace_string($rawValues['B']??''));
+            $matched=!$shortQuery && ($contains(workspace_string($rawValues['A']??'')) || $contains(workspace_string($rawValues['B']??'')));
             $strings=[];
             if (!$matched) {
                 $strings=array_map(static fn($value): string=>is_string($value) ? $value : workspace_string($value),$rawValues);
@@ -147,7 +170,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                         isset($personFields[$field])=>workspace_account_short_names($value),
                         isset($slots[$field])=>vitrine_slot_input($value)??$value,
                         $field===$phoneColumn=>workspace_fleet_trip_phone_display($value),
-                        $margin && in_array($field,['X','Y'],true)=>($amount=workspace_trip_amount_minor($raw))!==null
+                        $numericMargin && in_array($field,['X','Y'],true)=>($amount=workspace_trip_amount_minor($raw))!==null
                             ? workspace_trip_amount_label($amount) : $value,
                         default=>vitrine_compact_display($value,$compact[$field]),
                     };
@@ -169,4 +192,11 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
         if ($limit!==null && count($matches)===$limit) break;
     }
     return $matches;
+}
+
+function workspace_trip_search_matches_fields(array $values,array $fields,Closure $contains): bool {
+    foreach ($fields as $field=>$_) {
+        if (isset($values[$field]) && $contains(workspace_string($values[$field]))) return true;
+    }
+    return false;
 }
