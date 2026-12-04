@@ -133,6 +133,7 @@ function workspace_direct_trip_filter_values(array $table,array $ids,array $colu
     }
     $metadataIndexes=array_fill_keys($indexes,true);
     $minimumVersion=vitrine_import_display_version($metadataIndexes);
+    $commentOnly=array_keys($columns)===['V'];
     $fieldSql=implode(',', $fields);
     $fromSql=implode("\n", $joins);
     $metadataSql=implode(' OR ', $needsMetadata);
@@ -141,15 +142,16 @@ function workspace_direct_trip_filter_values(array $table,array $ids,array $colu
     $archived=(int)$archive;
     foreach (array_chunk($ids,192) as $batch) {
         $slots=implode(',',array_fill(0,count($batch),'?'));
-        $rows=vitrine_import_display_read($fieldSql,$fromSql,
-            "WHERE r.table_id=? AND r.archived=$archived AND $visibility AND r.row_num IN ($slots) ORDER BY r.row_num $order",
-            [$table['id'],...$batch],$minimumVersion>0,$metadataSql,max(1,$minimumVersion));
+        $where="WHERE r.table_id=? AND r.archived=$archived AND $visibility AND r.row_num IN ($slots) ORDER BY r.row_num $order";
+        $args=[$table['id'],...$batch];
+        $rows=$commentOnly ? vitrine_import_comment_display_read($fieldSql,$fromSql,$where,$args,$metadataSql) : null;
+        $rows ??= vitrine_import_display_read($fieldSql,$fromSql,$where,$args,$minimumVersion>0,$metadataSql,max(1,$minimumVersion));
         while ($row=$rows->fetch()) {
             $import=isset($row['import_display']) ? json_decode($row['import_display'],true,512,JSON_THROW_ON_ERROR) : null;
             $raw=$import===null ? vitrine_filter_cell_metadata($row['metadata_zlib'],$metadataIndexes) : [];
             $values=[];
             foreach ($indexes as $field=>$index) {
-                $display=$import===null ? display_cell($raw[$index]??[]) : ($import[$index]??null);
+                $display=$row['import_comment']??($import===null ? display_cell($raw[$index]??[]) : ($import[$index]??null));
                 $values[$field]=workspace_string($row['live_'.$field]??$display??json_decode($row['saved_'.$field]??'null',true));
             }
             yield (int)$row['row_num']=>$values;

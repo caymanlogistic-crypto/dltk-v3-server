@@ -146,6 +146,32 @@ ON DUPLICATE KEY UPDATE value=CAST('2' AS JSON);
 
 Редакции, справочные имена, тарифы и расчёты читаются из текущих источников. Версия 2 добавляет D «Релиз». При флаге `1` поля из прежней проекции читают строки версий 1 и 2. Для D используется исходный импортный блок. После установки флага `2` строки версии 1 по-прежнему пригодны для прежних полей. Для D они, как и отсутствующие строки или строки с другим хэшем, возвращают чтение к исходному блоку. Чтобы выключить ускорение D, верните флаг `1`. Удаление ключа `vitrine_import_display_projection` выключает всю проекцию. Если откатывается и само приложение, версия 1 приложения продолжит читать исходный импорт. Для восстановления её ускорения повторно заполните проекцию из той версии и установите флаг `1`.
 
+## Необязательная проекция комментариев «Автовывоза»
+
+Таблица `record_import_comment_display` содержит по одной производной записи на импортный рейс. Ключ `record_id` связан с `records.id` и удаляется каскадно. `projection_version` задаёт версию обработки, `source_sha` хранит SHA-256 исходного `metadata_zlib`, `display_value` хранит историческое отображение V. Значение `NULL` означает, что исходный блок проверен и не содержит отдельного отображения V. Пустая строка сохраняется как строка. Проекция `record_import_display` имеет собственный флаг и продолжает работать независимо.
+
+1. Примените [SQL создания таблицы](../deploy/vitrine_import_comment_display.sql) в проверенной схеме MySQL 8.4. Для веб-учётки требуется `SELECT` на этой таблице. Создайте отдельный приватный профиль `DLTK_CONFIG_FILE` с доступом на `SELECT` к `workspace_meta`, `table_definitions`, `records` и на `SELECT`, `INSERT`, `UPDATE` к `record_import_comment_display`.
+2. Запустите `php tools/backfill_vitrine_import_comment_display.php --apply --target=HOST:PORT/SCHEMA` с этим профилем. Для подключения через сокет используйте `--target=unix:/path/to/mysql.sock/SCHEMA`. Скрипт проверяет точное совпадение адреса и схемы с явно указанным профилем, затем проверяет маркер рабочей схемы. Обработка идёт порциями по 64 записи, запись происходит после сверки хэша исходника. Повторный запуск пропускает строки с актуальным хэшем и версией. Нечитаемые исходники учитываются отдельным числом и остаются на прежнем пути чтения.
+3. Проверьте долю заполнения в активном списке и архиве. Сверьте подсказки V и полный состав результатов с выключенным и включённым флагом во встроенном браузере. В серию включите точное совпадение, поиск по фрагменту, переносы, пустое значение, активную редакцию, сброс и ограничение доступа к V. Сравните p50/p95 на одном снимке под одинаковой нагрузкой.
+
+```sql
+SELECT r.archived, COUNT(*) AS imported_rows, COUNT(p.record_id) AS prepared_rows
+FROM records r JOIN table_definitions t ON t.id=r.table_id
+LEFT JOIN record_import_comment_display p ON p.record_id=r.id AND p.projection_version=1
+    AND p.source_sha=UNHEX(SHA2(r.metadata_zlib,256))
+WHERE t.slug='vyvoz' AND r.metadata_zlib IS NOT NULL GROUP BY r.archived;
+
+INSERT INTO workspace_meta (`key`,value)
+VALUES ('vitrine_import_comment_projection',CAST('1' AS JSON)) AS incoming
+ON DUPLICATE KEY UPDATE value=incoming.value;
+```
+
+С отсутствующим флагом приложение использует прежнее чтение. Включённый флаг применяется к подсказкам и одиночному фильтру V. Приложение читает исходный блок при отсутствующей или устаревшей строке проекции, недоступной таблице или отсутствии права `SELECT`. Откат включения выполняется сразу. Проекцию можно оставить для повторной проверки.
+
+```sql
+DELETE FROM workspace_meta WHERE `key`='vitrine_import_comment_projection';
+```
+
 ## WebSocket/presence behavior
 
 The server copy reads the same private INI as PHP, accepts only the configured APP_URL origin, and binds0.0.0.0:33386 only inside its backend network. nginx `/ws` handles Upgrade. One reusable SQL connection/outbox poller serves all clients; single-use tickets, active/auth_version checks, per-user preferences, durable replay, presence leases and clipboard action events are preserved. Ephemeral editing markers do not write values/history/outbox. Any access_rules currently fail closed for event delivery; full restricted-data policies remain a future feature.

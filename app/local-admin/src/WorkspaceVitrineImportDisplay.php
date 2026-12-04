@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 // Bump the version if the imported display format or the covered fields change.
 const VITRINE_IMPORT_DISPLAY_VERSION = 2;
+const VITRINE_IMPORT_COMMENT_DISPLAY_VERSION = 1;
 
 function vitrine_import_display_indexes(): array {
     static $indexes;
@@ -44,4 +45,24 @@ function vitrine_import_display_read(string $fields,string $from,string $where,a
         }
     }
     return wquery("SELECT $fields, IF($needsMetadata,r.metadata_zlib,NULL) AS metadata_zlib $from $where",$args);
+}
+
+function vitrine_import_comment_display_read(string $fields,string $from,string $where,array $args,
+    string $needsMetadata): ?PDOStatement {
+    static $enabled;
+    $version=VITRINE_IMPORT_COMMENT_DISPLAY_VERSION;
+    $enabled ??= (int)wquery("SELECT JSON_UNQUOTE(value) FROM workspace_meta
+        WHERE `key`='vitrine_import_comment_projection' AND JSON_TYPE(value)='INTEGER'")->fetchColumn()===$version;
+    if (!$enabled) return null;
+    try {
+        return wquery("SELECT $fields, p.display_value AS import_comment,
+            IF(($needsMetadata) AND p.record_id IS NULL,r.metadata_zlib,NULL) AS metadata_zlib
+            $from LEFT JOIN record_import_comment_display p ON p.record_id=r.id AND ($needsMetadata)
+                AND p.projection_version=$version AND p.source_sha=UNHEX(SHA2(r.metadata_zlib,256))
+            $where",$args);
+    } catch (PDOException $error) {
+        if (!in_array($error->errorInfo[1]??null,[1054,1142,1146],true)) throw $error;
+        $enabled=false;
+        return null;
+    }
 }
