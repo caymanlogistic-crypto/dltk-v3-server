@@ -10,6 +10,11 @@ $legacyInvoiceLayout=$compactTripRows && !$exportTripValues && ($_GET['tripInvoi
 $invoiceFacts=$compactTripRows && !$exportTripValues ? array_filter($columns,
     static fn(array $column): bool=>isset($column['tripInvoiceGroup']) && empty($column['tripInvoiceResult'])) : [];
 $invoiceGroupAccess=array_fill_keys(array_column($invoiceFacts,'tripInvoiceGroup'),true);
+if ($settlementView && in_array(WORKSPACE_TRIP_IDLE_INVOICE_COLUMN,array_column($columns,'letter'),true)) {
+    $invoiceTableId=(int)$data['table']['id'];
+    $invoiceGroupAccess['idle']=(bool)array_filter(WORKSPACE_TRIP_IDLE_INVOICE_FACTS,
+        static fn(string $column): bool=>workspace_trip_invoice_field_allowed($column,'view',$invoiceTableId));
+}
 $legacyInvoiceAnchors=$legacyInvoicePriorities=[];
 if ($legacyInvoiceLayout) foreach ($columns as $column) {
     $group=$column['tripInvoiceGroup']??null;
@@ -88,7 +93,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                   || in_array($kind,['money','cargo-value'],true) || (WORKSPACE_TRIP_CALC_INPUTS[$letter]??null)==='money');
               $invoiceGroup = $compactTripRows && !$exportTripValues && $row['rowIndex']>0 ? ($column['tripInvoiceGroup']??null) : null;
               $invoiceResult = $invoiceGroup!==null && !empty($column['tripInvoiceResult']);
-              $invoiceInteractive = $invoiceGroup!==null && isset($invoiceGroupAccess[$invoiceGroup]) && ($invoiceResult || $legacyInvoiceLayout);
+              $invoiceInteractive = $invoiceGroup!==null && !empty($invoiceGroupAccess[$invoiceGroup]) && ($invoiceResult || $legacyInvoiceLayout);
               $invoiceFact = $invoiceGroup!==null && !$invoiceResult && !$legacyInvoiceLayout;
               $invoiceButton = $invoiceInteractive && ($invoiceResult || ($legacyInvoiceAnchors[$invoiceGroup]??null)===$letter);
               $value = $row['values'][$letter] ?? '';

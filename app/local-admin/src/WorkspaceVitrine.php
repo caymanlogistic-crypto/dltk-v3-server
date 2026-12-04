@@ -189,7 +189,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $invoiceMargins=$isAvtovyvoz && ($projecting || ($_GET['tripView']??null)==='counterparty-settlements')
         ? array_intersect_key(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS,$visibleFields,$filterColumns??$visibleFields) : [];
     $invoiceComparisons=$isAvtovyvoz && !$projecting && ($_GET['tripView']??null)==='counterparty-settlements'
-        ? WORKSPACE_TRIP_INVOICE_GROUPS : [];
+        ? array_diff_key(WORKSPACE_TRIP_INVOICE_GROUPS,['idle'=>true]) : [];
     $invoiceMarginInputs=[];
     foreach ($invoiceMargins as $field=>$margin) {
         $inputs=array_fill_keys($margin['input'],true);
