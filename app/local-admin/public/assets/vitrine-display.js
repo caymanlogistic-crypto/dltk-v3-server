@@ -179,12 +179,7 @@
   const red = palette.find(item=>item.name==='Красный')?.fill;
   const green = palette.find(item=>item.name==='Зелёный')?.fill;
   const gray = palette.find(item=>item.name==='Серый')?.fill;
-  const presets = [
-    {id:'base',name:'Базовый',note:'Текущая мягкая палитра',colors:base},
-    {id:'saturated',name:'Насыщенный',note:'Те же девять цветовых групп, более насыщенные',colors:['#E6ABAD','#EDBC8B','#EDE19A','#B2D1A0','#94CFC3','#A9C8E6','#B8AFE0','#DCAACD','#C9C9C9']},
-    {id:'night',name:'Ночной',note:'Тёмный интерфейс и приглушённые цвета ячеек',colors:['#532D34','#573925','#544922','#294A38','#23494A','#2B3E5B','#443751','#50364B','#3B414B']},
-    {id:'acid',name:'Кислотный',note:'Яркие базовые RGB-цвета, как в примере',colors:['#FF0000','#FF8000','#FFFF00','#00FF00','#00FFFF','#0000FF','#8000FF','#FF00FF','#C0C0C0']}
-  ];
+  const presets = window.VitrineTheme.palettePresets(base);
   const validPreset = value => presets.some(p=>p.id===value);
   const linePresets=[{id:'base',name:'Текущие',color:null},{id:'dark',name:'Потемнее',color:'#A0988C'},{id:'black',name:'Чёрные',color:'#000000'}];
   const widthModes = [
@@ -229,11 +224,7 @@
     return index < 0 ? '' : presets.find(p => p.id === state.preset).colors[index];
   }
   function ink(fill) {
-    if (state.preset==='night') return '#EEEAE2';
-    if (!/^#[0-9a-f]{6}$/i.test(fill || '')) return '#131210';
-    const rgb = [1,3,5].map(i => { const x = parseInt(fill.slice(i,i+2),16)/255; return x <= .04045 ? x/12.92 : ((x+.055)/1.055)**2.4; });
-    const luminance = rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
-    return luminance < .179 ? '#FFFFFF' : '#131210';
+    return window.VitrineTheme.paletteInk(state.preset,fill);
   }
   function paintCell(cell) {
     const style = cell.style;
