@@ -316,10 +316,19 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $rowIds=$manifest['rowIds'];
     $canManageRows=!$projecting && workspace_can('table',(string)$t['id'],'edit',$t['id']);
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;
+    $viewportHint=$initialGrid ? workspace_trip_viewport_hint($initialGrid) : null;
+    $firstTodayRow=null;
+    if ($initialGrid && $viewportHint===null && !isset($manifest['tripDateToday']) && $rowIds &&
+        !(array)($manifest['columnFilters']??[]) && !array_filter(
+            array_map('workspace_vyvoz_filter',['q','tripStatus','tripClient']),static fn(string $filter): bool=>$filter!=='') &&
+        workspace_can('field','F','view',$t['id'])) {
+        $today=workspace_trip_today()->format('Y-m-d');
+        $todayRows=array_intersect($rowIds,workspace_trip_order_members($t,[$today])[$today]);
+        $firstTodayRow=reset($todayRows) ?: null;
+    }
     $initialWindow=$initialGrid ? workspace_trip_initial_window($manifest,
         $canManageRows && isset($compactInputs['F']) && workspace_can('field','F','edit',$t['id']),
-        $canManageRows ? WORKSPACE_AVTOVYVOZ_GENERAL_DRAFT_ROWS : 0,
-        workspace_trip_viewport_hint($initialGrid),$height) : null;
+        count($manifest['tripGeneralDrafts']??[]),$viewportHint,$height,$firstTodayRow) : null;
     $initialRows=$initialWindow!==null ? array_column($initialWindow['entries'],'row') : array_slice($rowIds,0,$isAvtovyvoz ? WORKSPACE_AVTOVYVOZ_PAGE_SIZE : 100);
     $wanted=$requestedRows===null ? $initialRows
         : ($archive && $needsManifest ? array_values(array_intersect($requestedRows,$rowIds))

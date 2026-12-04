@@ -421,10 +421,11 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids]+$state;
     $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
     require_once __DIR__.'/WorkspaceTripDates.php';
-    $drafts=workspace_can('table',(string)$table['id'],'edit',$table['id'])
-        ? ['tripGeneralDrafts'=>workspace_trip_general_draft_keys($table['id'])] : [];
-    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters,!empty($drafts['tripGeneralDrafts']))
-        +$state+$drafts;
+    $order=workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters);
+    if (workspace_can('table',(string)$table['id'],'edit',$table['id'])) {
+        $order['tripGeneralDrafts']=isset($order['tripDateToday']) ? [] : workspace_trip_general_draft_keys($table['id']);
+    }
+    return $order+$state;
 }
 
 function workspace_create_record(array $table,?string $tripDate=null,?string $displayDay=null,bool $intentionalBlank=false): int {

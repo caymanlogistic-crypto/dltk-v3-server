@@ -206,7 +206,7 @@
 
   function prepare(table) {
     const activeView = (document.getElementById('vitrine-trip-startup') ?? meta).dataset.view;
-    const address = navigation?.tripPreference('vitrine.selection',account,activeView,false);
+    const address = navigation?.tripPreference('vitrine.selection.v2',account,activeView,false);
     const initial = JSON.parse(table.dataset.initialWindow);
     const top = table.querySelector('[data-initial-top-spacer]');
     const bottom = table.querySelector('[data-initial-bottom-spacer]');

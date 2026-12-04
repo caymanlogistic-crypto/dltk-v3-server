@@ -282,7 +282,7 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
 (static function (): void {
     require_once dirname(__DIR__).'/app/local-admin/src/Workspace.php';
     $currentTable=['id'=>1,'slug'=>'vyvoz','title'=>'Автовывоз'];
-    $data=['table'=>$currentTable,'tripDateToday'=>'2026-12-03','tripGeneralDrafts'=>[-1,-2]];
+    $data=['table'=>$currentTable,'tripDateToday'=>'2026-12-03','tripGeneralDrafts'=>[]];
     $columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],
         ['E','H','BK','BL','CO','CP']);
     $initialLayout=workspace_grid_initial_columns($columns,['settings'=>[
@@ -290,11 +290,10 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     ]]);
     $rows=[['rowIndex'=>41,'values'=>['BL'=>'100','CO'=>'—','CP'=>'—']]];
     $tripDraft=['baseHash'=>str_repeat('a',64)];
-    $initialTripWindow=['start'=>0,'end'=>4,'length'=>4,'entries'=>[
+    $initialTripWindow=['start'=>0,'end'=>3,'length'=>3,'entries'=>[
         ['divider'=>['key'=>'2026-12-03','label'=>'3 декабря']],
         ['row'=>41,'day'=>'2026-12-03','ariaRow'=>2],
         ['draft'=>-2026120301,'day'=>'2026-12-03','anchor'=>41,'ariaRow'=>3],
-        ['divider'=>['key'=>'undated','label'=>workspace_trip_date_group_label('undated'),'generalDrafts'=>true]],
     ]];
     $catalogGrid=$directory=null;
     $columnFilters=$filterColumns=[];
@@ -317,19 +316,28 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     verify($letters('//thead//th[not(@hidden)]/@data-column')===$visible
         && $letters('//colgroup/col[not(@hidden)]/@data-column')===$visible,
         'The first terminal-expense frame filters and orders both headings and columns');
-    foreach ([41,-2026120301,-1,-2] as $row) {
+    foreach ([41,-2026120301,-1] as $row) {
         $selector='//tr[@data-row-number="'.$row.'"]/td';
         verify($letters($selector.'[not(@hidden)]/@data-column')===$visible
             && $letters($selector.'[@hidden]/@data-column')===['CO','CP'],
             'Initial rows and both kinds of drafts follow heading visibility and keep hidden cells available');
     }
-    verify((int)$xpath->evaluate('count(//tbody/tr[@data-trip-date-divider or @data-virtual-spacer]/td[@colspan="5"])')===4,
+    verify((int)$xpath->evaluate('count(//tbody/tr[@data-trip-date-divider or @data-virtual-spacer]/td[@colspan="5"])')===3,
         'Day divider and virtual spacers span the visible columns including the row number');
-    verify((int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr)')===2
-        && (int)$xpath->evaluate('count(//tr[@data-trip-date-divider="undated"])')===1,
-        'The undated divider identifies the separate undated draft rows');
-    $initialTripWindow['end']=3;
-    $initialTripWindow['entries']=array_slice($initialTripWindow['entries'],0,3);
+    verify((int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/tr)')===0
+        && (int)$xpath->evaluate('count(//template[@data-trip-day-draft-template]/tr)')===1,
+        'Grouped mode mounts only the calendar drafts and provides a template for subsequent windows');
+    $manifest=['rowIds'=>[42,41],'tripDateToday'=>'2026-12-03','tripDateGroups'=>[
+        ['key'=>'undated','label'=>'','rowId'=>42,'count'=>1],
+        ['key'=>'2026-12-03','label'=>'3 декабря','rowId'=>41,'count'=>1],
+    ]];
+    $window=workspace_trip_initial_window($manifest,true,0,null,320);
+    verify($window['entries'][0]['row']===42 && isset($window['entries'][1]['divider']),
+        'An existing undated trip remains visible without an undated divider');
+
+    unset($data['tripDateToday']);
+    $data['tripGeneralDrafts']=[-1,-2];
+    $initialTripWindow['length']=4;
     ob_start();
     require dirname(__DIR__).'/app/local-admin/views/vitrine-table.php';
     $html=ob_get_clean();

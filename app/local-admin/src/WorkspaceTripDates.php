@@ -117,7 +117,7 @@ function workspace_trip_date_display(string $date): string {
 
 function workspace_trip_date_group_label(string $key): string {
     if ($key==='ambiguous') return 'Дата загрузки не определена';
-    if ($key==='undated') return 'Без даты загрузки';
+    if ($key==='undated') return '';
     $date=new DateTimeImmutable($key,new DateTimeZone('Europe/Moscow'));
     $months=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
     $weekdays=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
@@ -142,7 +142,7 @@ function workspace_trip_manifest_date_rows(array $table,array $ids): PDOStatemen
         WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",$args);
 }
 
-function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters,bool $generalDrafts): array {
+function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters): array {
     if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) {
         return ['rowIds'=>workspace_trip_row_order_apply(['flat'=>$ids],$table['id'])['flat'],'tripDateGroups'=>[]];
     }
@@ -159,10 +159,10 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
     }
     $continuous=!$hasColumnFilters && !array_filter(
         array_map('workspace_vyvoz_filter',['q','tripStatus','tripClient']),static fn(string $value): bool=>$value!=='');
-    return workspace_trip_day_groups($table['id'],$dates,$today,$continuous,$generalDrafts);
+    return workspace_trip_day_groups($table['id'],$dates,$today,$continuous);
 }
 
-function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous,bool $generalDrafts): array {
+function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous): array {
     $ambiguous=$dates['ambiguous']??[];
     $undated=$dates['undated']??[];
     unset($dates['ambiguous'],$dates['undated']);
@@ -182,15 +182,13 @@ function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $
         for (; $day<=$end; $day=$day->modify('+1 day')) $dates[$day->format('Y-m-d')]??=[];
         ksort($dates,SORT_STRING);
     }
-    $groups=['ambiguous'=>$ambiguous]+$dates+['undated'=>$undated];
+    $groups=['undated'=>$undated,'ambiguous'=>$ambiguous]+$dates;
     $groups=workspace_trip_row_order_apply($groups,$tableId,$ranks);
     $ordered=[];
     $markers=[];
     foreach ($groups as $key=>$group) {
-        $draftTail=$key==='undated' && $generalDrafts;
-        if (!$group && ($key==='ambiguous' || ($key==='undated' && (!$draftTail || !$markers)))) continue;
+        if (!$group && ($key==='ambiguous' || $key==='undated')) continue;
         $marker=['rowId'=>$group[0]??null,'count'=>count($group),'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
-        if ($draftTail) $marker['generalDrafts']=true;
         $slots=workspace_trip_slot_projection($ranks[$key]??[],$group);
         if ($slots!==null) $marker['slots']=$slots;
         $markers[]=$marker;

@@ -22,7 +22,7 @@
   const tripView=window.VitrineGridScope.currentTripView;
   const account=document.body.dataset.workspaceUser;
   const basePath=document.querySelector('meta[name="app-base-path"]')?.content ?? '';
-  const positionKey=tripGrid && account ? JSON.stringify(['vitrine.position',basePath,account,tripView,archive]) : null;
+  const positionKey=tripGrid && account ? JSON.stringify([archive ? 'vitrine.position' : 'vitrine.position.v2',basePath,account,tripView,archive]) : null;
   const lastViewKey=activeTrips && account ? JSON.stringify(['vitrine.last-trip-view',basePath,account]) : null;
   function readPosition(key) {
     if (!key) return null;
@@ -39,7 +39,8 @@
   let ids=[];try{ids=JSON.parse(document.getElementById('vitrine-row-manifest').content);}catch{}
   const drafts=Array.from(document.querySelectorAll('[data-draft-slot]:not([data-trip-day-slot])'));
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
-  const inlineDraftTemplate=tripDraftBody ? drafts[0]?.cloneNode(true) : null;
+  const inlineDraftTemplate=tripDraftBody?.querySelector('[data-trip-day-draft-template]')?.content.firstElementChild
+    ?? drafts[0]?.cloneNode(true);
   const initialDraftKeys=tripDraftBody?.dataset.initialDraftKeys;
   let deferredDraftKeys=initialDraftKeys ? JSON.parse(initialDraftKeys).map(String) : null;
   const generalDraftSpacer=deferredDraftKeys
@@ -76,6 +77,17 @@
   const noTripFilter=tripFilterKey(new URLSearchParams());
   let appliedTripFilter=tripFilterKey(pageParams);
   let appliedColumnFilters=document.getElementById('vitrine-column-filters')?.content ?? '{}';
+  const unfilteredTrips=()=>!appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}';
+
+  function focusFirstTripRow() {
+    if (!usable() || !activeTrips || !unfilteredTrips() || window.VitrinePageNavigation?.awaiting()) return;
+    const row=manifestToday
+      ? body.querySelector('tr[data-row-number][data-trip-date="'+manifestToday+'"]')
+      : table.querySelector(startup?.firstTodayRow
+        ? 'tr[data-row-number="'+startup.firstTodayRow+'"]' : 'tr[data-vitrine-row]');
+    window.VitrineGrid?.focusInitialTripCell(row?.querySelector('td[data-edit-cell]:not([hidden])'));
+  }
+  on(window,'vitrine-document-revealed',focusFirstTripRow);
   const draftIndex=cell=>drafts.indexOf(cell.closest?.('[data-draft-slot]'));
   const dataRowCount=()=>dateLayout?.rowKeys.length ?? ids.length;
   const rowIndex=cell=>dateLayout?.rowIndex(cell.dataset.row) ?? positions.get(cell.dataset.row) ?? dataRowCount()+draftIndex(cell);
@@ -484,7 +496,8 @@
   }
   function rememberLiveViewport(current) {
     // An empty or automatically clamped result must keep the preceding position.
-    if (ids.length && (!lastLiveViewport || current.top!==appliedViewport?.top || current.left!==appliedViewport?.left)) {
+    if ((ids.length || (activeTrips && manifestToday && unfilteredTrips())) &&
+        (!lastLiveViewport || current.top!==appliedViewport?.top || current.left!==appliedViewport?.left)) {
       lastLiveViewport=current;
       appliedViewport=null;
     }
@@ -765,6 +778,7 @@
       mountedReloadGeneration=reloadGeneration;
       flashRestoredCells();
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
+      focusFirstTripRow();
       prepared?.();
       paintInsertedTrips();
       animateDayRefills();
@@ -1705,6 +1719,7 @@
     } else {
       applyViewport(startup);
       window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
+      focusFirstTripRow();
       prepared?.();
     }
   } else if (lastLiveViewport) {

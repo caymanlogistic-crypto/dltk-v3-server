@@ -35,7 +35,7 @@ $sectionTitle=match ($workspaceSection) {
         data-preset="<?= $escape($colorPreset??'base') ?>">
 <?php endif; ?>
 
-<script src="<?= $asset('vitrine-page-navigation.js?v=1') ?>" <?= $showUndo ? 'data-await-tab' : 'data-await-page' ?>></script>
+<script src="<?= $asset('vitrine-page-navigation.js?v=2') ?>" <?= $showUndo ? 'data-await-tab' : 'data-await-page' ?>></script>
 <script src="<?= $asset('vitrine-theme.js?v=ticket-palette') ?>"></script>
 <?php if ($showUndo): ?>
 <meta name="workspace-user" content="<?= $layoutUserId ?>">

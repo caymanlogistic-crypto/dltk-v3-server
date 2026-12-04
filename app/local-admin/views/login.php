@@ -13,7 +13,7 @@ $path = static fn(string $value): string => $escape(app_url_path($value));
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
   <title>Вход — ЛК ДЛТК</title>
   <link rel="stylesheet" href="<?= $path('/assets/vitrine.css?v=unload-client-menu-position') ?>">
-  <script src="<?= $path('/assets/vitrine-page-navigation.js?v=1') ?>"></script>
+  <script src="<?= $path('/assets/vitrine-page-navigation.js?v=2') ?>"></script>
   <script defer src="<?= $path('/assets/workspace-paths.js') ?>"></script>
   <script defer src="<?= $path('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
   <script defer src="<?= $path('/assets/vitrine-clipboard-menu.js?v=trip-row-actions') ?>"></script>
