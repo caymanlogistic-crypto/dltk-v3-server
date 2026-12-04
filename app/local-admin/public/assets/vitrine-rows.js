@@ -40,9 +40,11 @@
   const drafts=Array.from(document.querySelectorAll('[data-draft-slot]:not([data-trip-day-slot])'));
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
   const inlineDraftTemplate=tripDraftBody ? drafts[0]?.cloneNode(true) : null;
-  const generalDraftSpacer=tripDraftBody?.querySelector('[data-virtual-spacer]');
-  let deferredDraftKeys=generalDraftSpacer && tripDraftBody.dataset.initialDraftKeys
-    ? JSON.parse(tripDraftBody.dataset.initialDraftKeys).map(String) : null;
+  const initialDraftKeys=tripDraftBody?.dataset.initialDraftKeys;
+  let deferredDraftKeys=initialDraftKeys ? JSON.parse(initialDraftKeys).map(String) : null;
+  const generalDraftSpacer=deferredDraftKeys
+    ? (tripDraftBody.querySelector('[data-virtual-spacer]') ?? document.createElement('tr'))
+    : null;
   let draftObserver;
   const draftKeys=()=>deferredDraftKeys ?? drafts.map(row=>row.dataset.rowNumber);
   const draftCount=()=>deferredDraftKeys?.length ?? drafts.length;
@@ -127,7 +129,18 @@
   let height=body.querySelector('[data-vitrine-row],[data-trip-date-divider]')?.getBoundingClientRect().height||32,headHeight=table.querySelector('thead').getBoundingClientRect().height,generation=0,frame=0,first=-1,last=-1,navigation=null,navigationGeneration=0,mounts=0,lastScrollTop=scroll.scrollTop,manifestVersion=0;
   const top=body.querySelector('[data-initial-top-spacer]')??document.createElement('tr');
   const bottom=body.querySelector('[data-initial-bottom-spacer]')??document.createElement('tr');
-  for(const spacer of [top,bottom])if(!spacer.firstElementChild){spacer.dataset.virtualSpacer='';spacer.setAttribute('aria-hidden','true');const cell=document.createElement('td');cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;spacer.append(cell);}
+  for (const spacer of [top,bottom,generalDraftSpacer]) {
+    if (!spacer || spacer.firstElementChild) continue;
+    spacer.dataset.virtualSpacer='';
+    spacer.setAttribute('aria-hidden','true');
+    const cell=document.createElement('td');
+    cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;
+    spacer.append(cell);
+  }
+  if (generalDraftSpacer) {
+    stamp(generalDraftSpacer,(deferredDraftKeys.length-drafts.length)*height);
+    tripDraftBody.append(generalDraftSpacer);
+  }
   setCounts();
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
   function report(error){
