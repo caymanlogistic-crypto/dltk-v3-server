@@ -71,6 +71,14 @@ function workspace_carrier_fleet_validate(mixed $rows, array $previous, bool $tr
     return $lists;
 }
 
+function workspace_carrier_fleet_store(int $carrierId,array $state,array $previous,array $lists): void {
+    $state=array_replace($state,$lists,['revision'=>(int)($state['revision']??0)+1]);
+    wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+        ['carrier_fleet_'.$carrierId,wjson($state)]);
+    workspace_audit(['category'=>'catalog','label'=>'Транспорт перевозчика','action'=>'edit',
+        'before'=>['carrierId'=>$carrierId]+$previous,'after'=>['carrierId'=>$carrierId]+$lists]);
+}
+
 function workspace_carrier_fleet_save(array $body): array {
     $catalogId=$body['catalogId']??null;
     $entryId=$body['entryId']??null;
@@ -89,11 +97,7 @@ function workspace_carrier_fleet_save(array $body): array {
             $lists[$type]=workspace_carrier_fleet_validate($body[$type]??null,$rows,$type==='trailers');
         }
         if ($previous!==$lists) {
-            $state=array_replace($state,$lists,['revision'=>$revision+1]);
-            wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
-                ['carrier_fleet_'.$entryId,wjson($state)]);
-            workspace_audit(['category'=>'catalog','label'=>'Транспорт перевозчика','action'=>'edit',
-                'before'=>['carrierId'=>$entryId]+$previous,'after'=>['carrierId'=>$entryId]+$lists]);
+            workspace_carrier_fleet_store($entryId,$state,$previous,$lists);
         }
         workspace_commit();
         return workspace_carrier_fleet_card($catalogId,$entryId);

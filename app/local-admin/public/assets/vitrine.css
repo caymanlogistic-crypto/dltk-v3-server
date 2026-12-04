@@ -3682,6 +3682,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-trip-transport-dialog .modal-foot,
 .vitrine-trip-driver-dialog .modal-foot { flex-wrap:wrap; }
 .vitrine-transport-actions { display:flex; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
+.vitrine-transport-picker { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; align-items:center; }
 @media (max-width:440px) { .vitrine-transport-pair { grid-template-columns:minmax(0,1fr); } }
 .vitrine-invoice-cell:not(:has(> [data-trip-invoice-open])) { padding-inline-end:0; }
 .vitrine .vitrine-cell-icon:is([data-invoice-comparison="matched"],[data-invoice-comparison="mismatch"]) {

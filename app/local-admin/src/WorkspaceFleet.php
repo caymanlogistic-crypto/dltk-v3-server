@@ -136,6 +136,10 @@ function workspace_fleet_resolve_driver(?array $driver,?int $previous): ?array {
 function workspace_fleet_write(string $kind,int $catalogId,array $values,?int $id=null,?int $revision=null): array {
     if ($catalogId!==workspace_fleet_catalog($kind)) throw new ApiError('not_found','Справочник не найден.',404);
     workspace_require('catalog',(string)$catalogId,'edit');
+    return workspace_fleet_write_entry($kind,$catalogId,$values,$id,$revision);
+}
+
+function workspace_fleet_write_entry(string $kind,int $catalogId,array $values,?int $id=null,?int $revision=null): array {
     $old=$id ? (workspace_fleet_entries($kind,$catalogId)[$id]??null) : null;
     if ($id && (!$old || !$old['active'] || (int)$old['revision']!==$revision)) workspace_directory_conflict();
     $before=$old ? workspace_fleet_values($kind,$old,false) : null;
