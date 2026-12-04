@@ -108,7 +108,7 @@ function workspace_trip_transport_add_option(array $body): array {
         $details=$body['driver']??null;
         if (!is_array($details)) throw new ApiError('invalid_edit','Проверьте данные водителя.');
         return workspace_transaction(static function() use ($catalogId,$details): array {
-            $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,$details);
+            $saved=workspace_fleet_create_driver_from_trip($catalogId,$details);
             $name=implode(' ',array_filter(array_intersect_key($saved['values'],['A'=>true,'B'=>true,'C'=>true]),'strlen'));
             return ['option'=>['value'=>(string)$saved['id'],'label'=>$name]];
         });
