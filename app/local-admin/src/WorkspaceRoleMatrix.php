@@ -66,7 +66,6 @@ function workspace_role_matrix_rows(): array {
             'Контрагенты'=>[
                 'catalog.clients'=>['Клиенты',null],
                 'catalog.carriers'=>['Перевозчики',null],
-                'catalog.fleet'=>['Автотранспорт',null],
                 'catalog.edo-parties'=>['Контрагенты ЭДО',null],
             ],
             'Тех. справочники'=>[
@@ -204,7 +203,7 @@ function workspace_role_matrix_catalog(string $kind): ?string {
         'terminals-main'=>'terminal.main', 'unload-points'=>'catalog.unload',
         'dropoff-points'=>'catalog.dropoff', 'margin-rules'=>'catalog.margin',
         'clients'=>'catalog.clients', 'carriers'=>'catalog.carriers',
-        'fleet-vehicles'=>'catalog.fleet', 'edo-counterparties'=>'catalog.edo-parties',
+        'edo-counterparties'=>'catalog.edo-parties',
         'edo-operators'=>'catalog.edo', 'container-types'=>'catalog.container',
         'trip-customs-modes'=>'catalog.customs', 'status'=>'status.trips',
     ][$kind]??null;

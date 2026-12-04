@@ -66,8 +66,9 @@ function workspace_fleet_trip_vehicle_key(string $value): string {
 }
 
 function workspace_fleet_retired_kind(string $kind): bool {
-    return in_array($kind,['transport','drivers-detailed','drivers-legacy'],true)
-        && workspace_fleet_catalog('fleet-vehicles')>0;
+    return in_array($kind,['fleet-vehicles','transport'],true)
+        || (in_array($kind,['drivers-detailed','drivers-legacy'],true)
+            && workspace_fleet_catalog('fleet-drivers')>0);
 }
 
 function workspace_fleet_edit_groups(): array {

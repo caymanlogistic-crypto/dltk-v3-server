@@ -48,7 +48,6 @@ $catalogFolders = [
         'clients' => workspace_role_matrix_can('catalog.clients') && workspace_client_grid_catalog()
             ? ['title'=>'Клиенты','url'=>'/vitrine?catalog=clients','current'=>$clientCatalog] : null,
         'carriers' => null,
-        'fleet-vehicles' => null,
         'fleet-drivers' => null,
         'edo-counterparties' => null,
     ],

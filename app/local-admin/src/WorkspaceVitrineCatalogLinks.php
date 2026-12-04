@@ -21,7 +21,6 @@ function vitrine_catalog_links(array $table): array {
         'AZ'=>['kind'=>'trip-customs-modes','invalid'=>'Выберите ГТД или ВТТ из справочника «Режим».'],
         'K'=>['kind'=>'unload-points','target'=>'L','source'=>'Контакт из справочника точек выгрузки','empty'=>'У точки не указан контакт','invalid'=>'Выберите адрес выгрузки выбранного клиента.'],
         'M'=>['kind'=>'dropoff-points','invalid'=>'Выберите точку сдачи из справочника.'],
-        'O'=>['kind'=>'fleet-vehicles','invalid'=>'Выберите машину из справочника автотранспорта.'],
         'S'=>['kind'=>'carriers','target'=>'AM','source'=>'Из справочника перевозчиков','empty'=>'У перевозчика не указан логист','invalid'=>'Выберите перевозчика из справочника.'],
         'T'=>['kind'=>'assignment-statuses','invalid'=>'Выберите статус поручения из справочника.'],
         'U'=>['kind'=>'etrn-statuses','invalid'=>'Выберите статус ЭТрН из справочника.'],
@@ -34,14 +33,14 @@ function vitrine_catalog_links(array $table): array {
             'empty'=>'Оператор ЭДО не определён'];
     }
     $links=[];
-    $bindings=wquery("SELECT b.field_key,c.id,c.kind FROM catalog_bindings b JOIN catalogs c ON c.id=b.catalog_id WHERE b.table_id=? AND b.field_key IN ('B','E','I','K','M','O','S','T','U','U2','AA','AC','AE','AG','AZ') ORDER BY c.id",[$table['id']])->fetchAll();
+    $bindings=wquery("SELECT b.field_key,c.id,c.kind FROM catalog_bindings b JOIN catalogs c ON c.id=b.catalog_id WHERE b.table_id=? AND b.field_key IN ('B','E','I','K','M','S','T','U','U2','AA','AC','AE','AG','AZ') ORDER BY c.id",[$table['id']])->fetchAll();
     foreach($bindings as $binding){
         $field=$binding['field_key'];$definition=$definitions[$field];
         if($definition['kind']===$binding['kind']&&!isset($links[$field])){
             $links[$field]=$definition+['id'=>(int)$binding['id']];
         }
     }
-    if (isset($links['O']) && ($drivers=workspace_fleet_catalog('fleet-drivers'))) {
+    if ($drivers=workspace_fleet_catalog('fleet-drivers')) {
         $links['P']=['id'=>$drivers,'kind'=>'fleet-drivers','source'=>'Из справочника водителей',
             'phoneTarget'=>'Q','phoneEmpty'=>'У водителя не указан телефон',
             'documentsTarget'=>'R','documentsEmpty'=>'У водителя нет данных для ПД',
@@ -55,7 +54,7 @@ function vitrine_bound_catalog_menu(array $tables): array {
         if($table['slug']!=='vyvoz')continue;
         $links=vitrine_catalog_links($table);
         $items=[];
-        foreach(['E','I','K','M','O','P','S','T','U','U2','AZ'] as $field){
+        foreach(['E','I','K','M','P','S','T','U','U2','AZ'] as $field){
             if ($field==='AZ' && !workspace_can('field',$field,'view',$table['id'])) continue;
             $link=$links[$field]??null;
             if (!$link || !workspace_catalog_directory_available($link['kind'])
@@ -64,14 +63,13 @@ function vitrine_bound_catalog_menu(array $tables): array {
             $items[]=['id'=>$link['id'],'title'=>workspace_catalog_display_title($link['kind'],(string)$title),'kind'=>$link['kind']];
         }
         $additional=wquery("SELECT c.id,c.title,c.kind FROM catalogs c JOIN catalog_bindings b ON c.id=b.catalog_id
-            WHERE b.table_id=? AND b.field_key='' AND c.kind IN ('transport','drivers-detailed','drivers-legacy',
+            WHERE b.table_id=? AND b.field_key='' AND c.kind IN ('drivers-detailed','drivers-legacy',
                 'terminals-detailed','application-contacts','application-checks','etrn-carriers','edo-operators','margin-rules','edo-counterparties') ORDER BY c.title,c.id",
             [$table['id']])->fetchAll();
-        $fleetEnabled=isset($links['O']);
         foreach($additional as $catalog){
             if (workspace_catalog_kind_hidden_in_vitrine($catalog['kind'])
+                || workspace_catalog_kind_retired($catalog['kind'])
                 || !workspace_catalog_directory_available($catalog['kind'])) continue;
-            if ($fleetEnabled && in_array($catalog['kind'],['transport','drivers-detailed','drivers-legacy'],true)) continue;
             if(workspace_can('catalog',(string)$catalog['id'],'view',$table['id'])) $items[]=$catalog;
         }
         return $items;
@@ -133,22 +131,6 @@ function vitrine_find_catalog_entry(int $catalog,string $name,bool $includeArchi
     if($entry||!$includeArchived)return $entry;
     $alias=workspace_client_catalog_aliases($catalog)[$normalized]??0;
     return $alias?wquery('SELECT id,name,color FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalog,$alias])->fetch():false;
-}
-
-function vitrine_find_fleet_vehicle(int $catalog,string $value): array|false {
-    $key=workspace_fleet_trip_vehicle_key($value);
-    $entry=vitrine_find_catalog_entry($catalog,$value,normalized:$key);
-    if (!preg_match('/^([ABEIKMHOPCTX]{2})([0-9]{4})([0-9])$/D',$key,$belarusian)) return $entry;
-    if ($entry && workspace_fleet_plate_key($entry['name'])===$key) return $entry;
-    // Older entries may keep the two printed lines in order or use Cyrillic І in their index.
-    [, $series,$number,$region]=$belarusian;
-    $ordered=$series.$region.$number;
-    $olderKeys=array_diff(array_unique([$ordered,str_replace('I','І',$key),str_replace('I','І',$ordered)]),[$key]);
-    foreach ($olderKeys as $olderKey) {
-        $entry=vitrine_find_catalog_entry($catalog,$value,normalized:$olderKey);
-        if ($entry && workspace_fleet_plate_key($entry['name'])===$key) return $entry;
-    }
-    return false;
 }
 
 function vitrine_trip_driver_options(int $catalogId): array {
@@ -293,19 +275,6 @@ function vitrine_catalog_options(array $t,array $links): array {
         $boundCatalogs[$key]=$catalogId;
         $boundChoices[$key]??=[];
         if($option['active'])$boundChoices[$key][$entryId]=$option['name'];
-    }
-    if (isset($links['O'],$boundChoices['O'])) {
-        $vehicles=workspace_fleet_entries('fleet-vehicles',$links['O']['id']);
-        $available=array_fill_keys($boundChoices['O'],true);
-        $boundChoices['O']=[];
-        foreach ($vehicles as $vehicle) {
-            $plate=$vehicle['name'];
-            if (!isset($available[$plate]) || workspace_fleet_trailer_key($plate)) continue;
-            $trailer=$vehicle['trailer_plate']??'';
-            $value=workspace_fleet_trip_vehicle_label($plate,$trailer);
-            $boundChoices['O'][(int)$vehicle['id']]=['value'=>$value,'label'=>$value,
-                'search'=>workspace_fleet_plate_key($plate).' '.workspace_fleet_plate_key($trailer)];
-        }
     }
     foreach (['B','S'] as $key) {
         if (isset($links[$key])) $entriesByName[$key]=vitrine_trip_people_catalog_names($links[$key]['id']);
