@@ -113,7 +113,7 @@ $classify = static function(array $trace): string {
   <?php $vitrineStylesheet(); ?>
   <meta name="vitrine-navigation-account" content="<?= (int)workspace_current_user()['id'] ?>"
         data-viewport-cookie="<?= $esc(workspace_trip_viewport_cookie()) ?>">
-  <script src="<?= $url('/assets/vitrine-page-navigation.js?v=1') ?>"></script>
+  <script src="<?= $url('/assets/vitrine-page-navigation.js?v=2') ?>"></script>
   <script defer src="<?= $url('/assets/vitrine-diagnostics-live.js') ?>"></script>
   <script defer src="<?= $url('/assets/workspace-activity.js?v=legacy-tables') ?>"></script>
 </head>

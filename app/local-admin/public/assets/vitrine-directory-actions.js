@@ -353,7 +353,7 @@
       if (!row.discountRow) return;
     }
     const keys=tripDeleteKeys;
-    if (action==='delete' && canDeleteTripRows && (keys?.length>1 || row.row<0)) {
+    if (action==='delete' && canDeleteTripRows) {
       closeMenu(true);
       await deleteRows(keys?.length ? keys : [String(row.row)]);
       return;
@@ -410,7 +410,10 @@
       const {deletedRows}=await write;
       deleteDialog.close();
       window.VitrineRange.clearRows();
-      await window.VitrineRows.refreshManifest({keepViewport:true,deletedRows,groupDeletion:deletedRows.length>1});
+      await Promise.all([
+        window.VitrineRows.refreshManifest({keepViewport:true,deletedRows,groupDeletion:deletedRows.length>1}),
+        window.VitrineClipboardHistory?.refreshAfterWrite(),
+      ]);
       notice(deletedRows.length===1 ? 'Строка удалена.' : 'Строки удалены.','success');
       return;
     }
@@ -426,8 +429,10 @@
   });
   function confirmRows(selection) {
       target={action:'deleteRows',row:{rows:selection,requestId:crypto.randomUUID()}};
-      deleteDialog.querySelector('#directory-delete-title').textContent='Удаление строк';
-      deleteDialog.querySelector('[data-directory-delete-text]').textContent=deleteLabel(selection.length)+'?';
+      const savedRow=selection.length===1 && selection[0].row>0 ? selection[0].row : null;
+      deleteDialog.querySelector('#directory-delete-title').textContent=savedRow ? 'Удалить запись' : 'Удаление строк';
+      deleteDialog.querySelector('[data-directory-delete-text]').textContent=savedRow
+        ? 'Удалить «Строка '+savedRow+'»?' : deleteLabel(selection.length)+'?';
       deleteDialog.querySelector('[type=submit]').textContent='Удалить';
       if (reason) { reasonField.hidden=reason.disabled=false; reason.value=''; }
       deleteDialog.showModal();
@@ -447,6 +452,7 @@
     const draftKeys=keys.filter(key=>Number(key)<0);
     pending=true;
     try {
+      await window.VitrineRowOrder?.settled();
       const [saved,blanks]=await Promise.all([
         savedKeys.length ? rows.freshRangeRows(savedKeys) : [],
         draftKeys.length ? rows.readRangeRows(draftKeys) : [],

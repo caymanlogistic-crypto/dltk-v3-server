@@ -12,7 +12,9 @@
   const awaitPage = gated || script.hasAttribute('data-await-page');
 
   function reveal() {
+    if (!awaiting()) return;
     root.removeAttribute(pending);
+    window.dispatchEvent(new Event('vitrine-document-revealed'));
   }
 
   function awaiting() {
@@ -143,8 +145,8 @@
       }
     }
     if (!cookie || viewport(cookie,account)[view]) return false;
-    const legacy = tripPreference('vitrine.position',account,view,false);
-    return rememberTripViewport(cookie,account,view,legacy,Math.max(1,Math.ceil(window.innerHeight/32)));
+    const saved = tripPreference('vitrine.position.v2',account,view,false);
+    return rememberTripViewport(cookie,account,view,saved,Math.max(1,Math.ceil(window.innerHeight/32)));
   }
 
   const context = document.querySelector('meta[name="vitrine-navigation-account"]');
