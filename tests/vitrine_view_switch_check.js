@@ -45,7 +45,7 @@ function manifestForScope(window, location, history, document, scope, fieldValue
   const pending=new Map(),loaded=new Map(),positions=new Map(),cache=new Map(),dayRefills=new Map(),localDateEdits=new Set();
   const dateLayout=null,tripDraftBody=null,tripFilterKey=()=>'',captureViewport=()=>({top:0}),rememberLiveViewport=()=>null;
   const viewportTop=()=>0,setCounts=()=>{},render=async()=>{},preparingView=false;
-  const rowsToReload=new Map(),manifestEditorOpen=()=>false;
+  const rowsToReload=new Map(),rowRangesToReload=new Map(),manifestEditorOpen=()=>false;
   let requestedSearch=initialQuery,appliedSearch=requestedSearch,appliedTripFilter='',appliedColumnFilters='{}';
   let noTripFilter='',ids=[],manifestToday,refreshTask,manifestDeferred,manifestWriteEpoch=0;
   let rowsReloadGeneration=0,loadedReloadGeneration=0,refreshAgain=false,keepAbsoluteTop=false;

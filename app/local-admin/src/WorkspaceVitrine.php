@@ -216,7 +216,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $numericInputs+=array_fill_keys(array_keys(WORKSPACE_TRIP_INVOICE_AMOUNTS),'money');
         $numericInputs+=array_fill_keys(array_keys($invoiceMargins),'money');
     }
-    $orderStatusEnabled=!$projecting && isset($links['B']) && workspace_client_order_status_can_view($t);
+    $orderStatusEnabled=!$projecting && isset($links['B']) && workspace_can('field','B','view',$t['id'])
+        && workspace_client_order_status_can_view($t);
     $fieldColorLists=[];
     foreach ($projecting ? [] : workspace_trip_field_status_directories() as $column=>$details) {
         if (workspace_trip_field_status_can($t,$column,'view')) {
@@ -647,13 +648,13 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     return ['rowIds'=>$rowIds,'columnFilters'=>$manifest['columnFilters']??(object)[],'tripDateGroups'=>$manifest['tripDateGroups']??[],'tripDateToday'=>$manifest['tripDateToday']??null,'columns'=>$columns,'rows'=>$rows,'tripDraft'=>$tripDraft,'lastSuccess'=>null,'sheetTitle'=>$t['title'],'sourceKey'=>'workspace','sheetKey'=>$t['slug'],'table'=>$t,'statuses'=>$catalog['statuses'],'palette'=>$catalog['palette'],'sharedOptions'=>$sharedOptions,'sharedOptionCatalogs'=>$sharedCatalogs,'dropoffOptions'=>$dropoffOptions,'dropoffEnabled'=>(bool)$dropoffCatalog,
         'unloadOptions'=>$unloadOptions,'unloadClients'=>$entriesByName['B']??[],'containerTypeRules'=>$containerTypeRules,
-        'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences,'initialTripWindow'=>$initialWindow,
+        'orderStatusEnabled'=>$orderStatusEnabled,'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences,'initialTripWindow'=>$initialWindow,
         'tripGeneralDrafts'=>$manifest['tripGeneralDrafts']??[],
         'tripDeliveredOverride'=>$isAvtovyvoz && !$archive && workspace_trip_delivered_can_confirm()];
 }
 
 function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=null,?array $deliveryRequest=null,
-    bool $rangeDeliveryChecked=false): array {
+    bool $rangeDeliveryChecked=false,bool $batchTripDateEvents=false): array {
     $t=$table??workspace_table();
     if($body['action']==='statuses_list')return workspace_status_catalog($t);
     if($body['action']==='status_save'){
@@ -663,7 +664,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
     if (!$fromTripTransport || !in_array($body['column'],['P','S'],true)) vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
-    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked) {
+    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
         $activity = !$fromTripTransport && empty($body['tripMove']) ? WorkspaceActivityOperation::$current : null;
         if ($activity !== null) $activity->directTable = true;
@@ -1028,7 +1029,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$deliveryPatch;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
         $tripMoveEvent=$key==='F' && !empty($body['tripMove']) ? ['tripMove'=>true] : [];
-        workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent);
+        $publishCell=!$batchTripDateEvents || $key!=='F' || $t['slug']!=='vyvoz';
+        if ($publishCell) {
+            workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent);
+        }
         if ($t['slug']==='vyvoz' && !$created && !$fromTripTransport && $action!=='undo'
             && !workspace_trip_values_have_content($values)
             && workspace_trip_values_have_content(json_decode($r['values_json'],true,512,JSON_THROW_ON_ERROR))) {
@@ -1039,7 +1043,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             }
         }
         if ($created) workspace_publish_inserted_rows($t,[$body['row']],$u['id'],$request);
-        elseif (!isset($result['removedRow']) && ($key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F' && empty($body['tripMove'])))) {
+        elseif ($publishCell && !isset($result['removedRow']) &&
+            ($key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F' && empty($body['tripMove'])))) {
             workspace_event('row.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'requestId'=>$request]);
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;

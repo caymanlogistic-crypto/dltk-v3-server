@@ -155,3 +155,25 @@ function vitrine_quick_catalog_options(): never {
         'unloadClients'=>$unloadClients,
     ]);
 }
+
+function vitrine_field_status_options_endpoint(): never {
+    $columns=$_GET['statusOptions'];
+    $directories=workspace_trip_field_status_directories();
+    if (!is_string($columns) || !preg_match('/^[BCFMGK](?:,[BCFMGK]){0,5}$/D',$columns)) {
+        throw new ApiError('invalid_fields','Выберите поля со статусами.');
+    }
+    $table=workspace_table();
+    if ($table['slug']!=='vyvoz' || vitrine_directory_requested()!==null) {
+        throw new ApiError('not_found','Справочник статусов не найден.',404);
+    }
+    $result=[];
+    foreach (array_unique(explode(',',$columns)) as $column) {
+        if ($column==='B' ? workspace_client_order_status_can_view($table) && workspace_can('field','B','view',$table['id'])
+                && isset(vitrine_catalog_links($table)['B'])
+            : workspace_trip_field_status_can($table,$column,'view')) {
+            $directory=$column==='B' ? 'client-order-statuses' : $directories[$column]['directory'];
+            $result[$column]=(object)workspace_active_client_order_statuses(false,$directory);
+        }
+    }
+    json_response(['statusOptions'=>(object)$result]);
+}

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 const WORKSPACE_UNDO_LIMIT = 20;
 const WORKSPACE_UNDO_BROADCAST_ROW_LIMIT = 500;
+const WORKSPACE_UNDO_BROADCAST_RANGE_LIMIT = 6000;
 
 // Only business data and saved view settings participate. Audit, outbox,
 // request deduplication and credentials have their own lifecycles.
@@ -187,6 +188,13 @@ function workspace_undo_collect_view_change(array &$impact,array $change,int $ac
             break;
         case 'workspace_meta':
             $key=$row['key'];
+            $statusDirectories=['client-order-statuses',...array_column(workspace_trip_field_status_directories(),'directory')];
+            foreach ($statusDirectories as $directory) {
+                if ($key===str_replace('-','_',$directory) || $key===workspace_directory_row_order_key($directory)) {
+                    $impact['statusDirectories'][$directory]=true;
+                    return;
+                }
+            }
             if (preg_match('/^trip-(?:row-order|general-drafts|vacated-slot)-(\d+)(?:-|$)/D',$key,$match)) {
                 $impact['structure'][(int)$match[1]]=true;
                 return;
@@ -221,6 +229,26 @@ function workspace_undo_collect_view_change(array &$impact,array $change,int $ac
     $impact['grid']=true;
 }
 
+function workspace_undo_broadcast_rows(array $numbers): array {
+    if (!$numbers) return [];
+    if (count($numbers)<=WORKSPACE_UNDO_BROADCAST_ROW_LIMIT) return ['rowIds'=>$numbers];
+    sort($numbers,SORT_NUMERIC);
+    $start=$end=$numbers[0];
+    $ranges=[];
+    for ($index=1;$index<count($numbers);$index++) {
+        $number=$numbers[$index];
+        if ($number===$end+1) {
+            $end=$number;
+            continue;
+        }
+        $ranges[]=[$start,$end];
+        if (count($ranges)>=WORKSPACE_UNDO_BROADCAST_RANGE_LIMIT) return [];
+        $start=$end=$number;
+    }
+    $ranges[]=[$start,$end];
+    return ['rowIdRanges'=>$ranges];
+}
+
 function workspace_undo_view_change(array $impact,?string $scope): array {
     $unmapped=array_keys(array_diff_key($impact['relatedRecords']??[],$impact['recordIds']??[]));
     foreach (array_chunk($unmapped,500) as $ids) {
@@ -239,8 +267,8 @@ function workspace_undo_view_change(array $impact,?string $scope): array {
             $id=(int)$table['id'];
             $numbers=array_keys($rows[$id]??[]);
             $change=['slug'=>$table['slug'],'rowsChanged'=>!empty($numbers)];
-            if ($table['slug']==='vyvoz' && empty($impact['grid']) && $numbers && count($numbers)<=WORKSPACE_UNDO_BROADCAST_ROW_LIMIT) {
-                $change['rowIds']=$numbers;
+            if ($table['slug']==='vyvoz' && empty($impact['grid']) && $numbers && !wquery('SELECT 1 FROM access_rules LIMIT 1')->fetchColumn()) {
+                $change+=workspace_undo_broadcast_rows($numbers);
             }
             $tables[]=$change;
             if ($scope===$table['slug'] && workspace_can('table',(string)$id,'view',$id)) {
@@ -262,6 +290,7 @@ function workspace_undo_view_change(array $impact,?string $scope): array {
         'permissions'=>$impact['permissions']??false,
         'tables'=>$tables,
         'statusTables'=>array_keys($statusTables),
+        'statusDirectories'=>array_keys($impact['statusDirectories']??[]),
         'systemLayouts'=>array_keys($impact['systemLayouts']??[]),
         'personalLayouts'=>array_keys($impact['personalLayouts']??[]),
         'systemColor'=>$impact['systemColor']??false,
@@ -323,8 +352,139 @@ function workspace_undo_validate_links(array $targets): void {
     }
 }
 
+function workspace_undo_trip_move_context(array $batch): ?array {
+    $origin=wquery("SELECT h.id,h.table_id,h.row_num,h.request_id,h.before_value,h.after_value
+        FROM change_history h JOIN table_definitions t ON t.id=h.table_id
+        WHERE h.id=? AND h.actor_id=? AND t.slug='vyvoz' AND h.category='row' AND h.action='reorder'
+        AND h.record_id IS NOT NULL AND h.request_id IS NOT NULL",[$batch['audit_cursor'],$batch['actor_id']])->fetch();
+    if (!$origin) return null;
+    require_once __DIR__.'/WorkspaceTripRowOrder.php';
+    $from=json_decode($origin['before_value'],true,512,JSON_THROW_ON_ERROR)['date']??null;
+    $to=json_decode($origin['after_value'],true,512,JSON_THROW_ON_ERROR)['date']??null;
+    if ($from===$to || !workspace_trip_move_date_valid($from) || !workspace_trip_move_date_valid($to)) return null;
+    $event=wquery("SELECT payload FROM outbox_events WHERE id=? AND event_type='trip.row.reordered'",[$batch['outbox_cursor']])->fetchColumn();
+    if ($event===false) return null;
+    $payload=json_decode($event,true,512,JSON_THROW_ON_ERROR);
+    $row=(int)$origin['row_num'];
+    $target=$payload['target']??null;
+    if (($payload['requestId']??null)!==$origin['request_id'] || ($payload['row']??null)!==$row || !is_int($target) || $target<2) return null;
+    // A later same-day move changes the order tape without changing the saved record revision.
+    if (wquery("SELECT 1 FROM change_history WHERE table_id=? AND row_num IN (?,?) AND id>?
+        AND category='row' AND action='reorder' AND record_id IS NOT NULL LIMIT 1",
+        [$origin['table_id'],$row,$target,$origin['id']])->fetchColumn()) return null;
+    $saved=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',
+        [$batch['actor_id'],$origin['request_id']])->fetchColumn();
+    if ($saved===false) return null;
+    $groups=json_decode($saved,true,512,JSON_THROW_ON_ERROR)['groups']??[];
+    $sourceGroup=$groups['before'][$from]??[];
+    $targetGroup=$groups['before'][$to]??[];
+    $finalGroup=$groups['after'][$to]??[];
+    $destination=array_search($row,$finalGroup,true);
+    $anchor=array_search($target,$finalGroup,true);
+    if (!in_array($row,$sourceGroup,true) || !in_array($target,$targetGroup,true) ||
+        $destination===false || $anchor===false || abs($destination-$anchor)!==1) return null;
+    return ['auditId'=>$origin['id'],'tableId'=>(int)$origin['table_id'],'row'=>$row,'target'=>$target,
+        'from'=>$from,'to'=>$to,'sourceGroup'=>$sourceGroup,'targetGroup'=>$targetGroup,'direction'=>$destination-$anchor];
+}
+
+/** Complex slot data is replayed only by the original exact-snapshot path. */
+function workspace_undo_compact_trip_rank(?array $image): ?array {
+    if ($image===null) return [];
+    $rank=json_decode($image['value'],true,512,JSON_THROW_ON_ERROR);
+    if (!is_array($rank) || !array_is_list($rank) || count($rank)!==count(array_unique($rank,SORT_REGULAR))) return null;
+    foreach ($rank as $row) if (!is_int($row) || $row<2) return null;
+    return $rank;
+}
+
+/** Earlier moves can supply the original position of peers whose rows have since returned to this day. */
+function workspace_undo_trip_origin_sides(array $move,array $unknown): array {
+    $sides=[];
+    foreach (array_chunk($unknown,200) as $ids) {
+        $placeholders=implode(',',array_fill(0,count($ids),'?'));
+        $history=wquery("SELECT h.row_num,d.result FROM change_history h
+            JOIN request_deduplication d ON d.user_id=h.actor_id AND d.request_id=h.request_id
+            WHERE h.table_id=? AND h.id<? AND h.category='row' AND h.action='reorder'
+            AND h.before_value->>'$.date'=? AND h.row_num IN ($placeholders) ORDER BY h.id DESC LIMIT 512",
+            [$move['tableId'],$move['auditId'],$move['from'],...$ids]);
+        foreach ($history as $item) {
+            $peer=(int)$item['row_num'];
+            if (isset($sides[$peer])) continue;
+            $before=json_decode($item['result'],true,512,JSON_THROW_ON_ERROR)['groups']['before'][$move['from']]??[];
+            $peerPosition=array_search($peer,$before,true);
+            $rowPosition=array_search($move['row'],$before,true);
+            if ($peerPosition!==false && $rowPosition!==false) $sides[$peer]=$peerPosition<=>$rowPosition;
+        }
+    }
+    return $sides;
+}
+
+function workspace_undo_trip_origin_position(array $current,array $basis,int $row,array $sides): ?int {
+    $original=array_search($row,$basis,true);
+    if ($original===false) return null;
+    foreach ($basis as $index=>$peer) if ($peer!==$row) $sides[$peer]=$index<=>$original;
+    $left=-1;
+    $right=count($current);
+    foreach ($current as $index=>$peer) {
+        $side=$sides[$peer]??0;
+        if ($side<0) $left=max($left,$index);
+        elseif ($side>0) $right=min($right,$index);
+    }
+    if ($left>=$right || ($current && $left<0 && $right===count($current))) return null;
+    return $right<count($current) ? $right : $left+1;
+}
+
+function workspace_undo_trip_target_position(array $current,array $basis,int $target,int $row,int $direction,bool $insert): ?int {
+    $anchor=array_search($target,$current,true);
+    if ($anchor===false) return null;
+    if (!$insert) return ($current[$anchor+$direction]??null)===$row ? $anchor+$direction : null;
+    $original=array_search($target,$basis,true);
+    if ($original===false) return null;
+    $remaining=array_fill_keys($current,true);
+    $peer=null;
+    for ($index=$original+$direction;isset($basis[$index]);$index+=$direction) {
+        if (isset($remaining[$basis[$index]])) {
+            $peer=$basis[$index];
+            break;
+        }
+    }
+    return ($current[$anchor+$direction]??null)===$peer ? $anchor+(int)($direction>0) : null;
+}
+
+function workspace_undo_trip_merge_rank(array $move,bool $redo,array $shape,?array $before,?array $expected,?array $current): ?array {
+    $key=$shape['key'];
+    $prefix=workspace_trip_row_order_prefix($move['tableId']);
+    $isDestination=$key===$prefix.$move['to'];
+    if (!$isDestination && $key!==$prefix.$move['from']) return null;
+    $rank=workspace_undo_compact_trip_rank($current);
+    $prior=workspace_undo_compact_trip_rank($before);
+    $saved=workspace_undo_compact_trip_rank($expected);
+    if ($rank===null || $prior===null || $saved===null) return null;
+    $row=$move['row'];
+    $present=array_search($row,$rank,true);
+    $insert=$redo===$isDestination;
+    if ($insert!==($present===false)) return null;
+    if ($isDestination) {
+        $target=$move['target'];
+        $targetRecord=wquery("SELECT JSON_EXTRACT(values_json,'$.F') AS trip_date,
+            JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement
+            FROM records WHERE table_id=? AND row_num=? AND archived=FALSE",[$move['tableId'],$target])->fetch();
+        if (!$targetRecord || workspace_trip_record_group($targetRecord)!==$move['to']) return null;
+        $basis=in_array($target,$saved,true) ? $saved : $move['targetGroup'];
+        $position=workspace_undo_trip_target_position($rank,$basis,$target,$row,$move['direction'],$insert);
+    } elseif ($insert) {
+        $basis=in_array($row,$prior,true) ? $prior : $move['sourceGroup'];
+        $unknown=array_values(array_diff($rank,$basis));
+        $position=workspace_undo_trip_origin_position($rank,$basis,$row,workspace_undo_trip_origin_sides($move,$unknown));
+    } else {
+        $position=$present;
+    }
+    if ($position===null) return null;
+    array_splice($rank,$position,$insert ? 0 : 1,$insert ? [$row] : []);
+    return ['key'=>$key,'value'=>wjson($rank)];
+}
+
 function workspace_undo_reverse(array $change,array &$versions,array &$touchedRecords,array &$linkTargets,
-    array &$restored,bool $later,?array &$previous): void {
+    array &$restored,bool $later,?array &$previous,array $batch,bool $redo,?array &$moveContext): void {
     $table = $change['table_name'];
     $name = workspace_undo_identifier($table);
     $before = workspace_undo_image($change['before_row']);
@@ -333,7 +493,12 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
     [$where,$args] = workspace_undo_where($table,$shape);
     $current = workspace_undo_snapshot($table,$shape);
     $expected = $change['expected_row']===null ? $after : workspace_undo_image($change['expected_row']);
-    if ($current !== $expected) workspace_undo_conflict();
+    if ($current !== $expected) {
+        if ($table!=='workspace_meta' || !str_starts_with($shape['key'],'trip-row-order-')) workspace_undo_conflict();
+        $moveContext ??= workspace_undo_trip_move_context($batch)??[];
+        $before=$moveContext ? workspace_undo_trip_merge_rank($moveContext,$redo,$shape,$before,$expected,$current) : null;
+        if ($before===null) workspace_undo_conflict();
+    }
     if ($table==='catalog_entries' && $current!==null) workspace_trip_require_delivered_status_entry($current,$before);
     $key = wjson([$table,$args]);
     $restored[$table][$key] = $before;
@@ -692,10 +857,11 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             $versions = $records = $linkTargets = $restored = $viewImpact = [];
             $previous = $scope!==null ? [] : null;
             $reload = false;
+            $moveContext=null;
             foreach ($changes as $change) {
                 $reload = $reload || workspace_undo_requires_reload($change);
                 workspace_undo_collect_view_change($viewImpact,$change,(int)$actor['id']);
-                workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later,$previous);
+                workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later,$previous,$batch,$redo,$moveContext);
             }
             wquery('SET @dltk_undo_batch=NULL');
             if ($later) workspace_undo_validate_links($linkTargets);

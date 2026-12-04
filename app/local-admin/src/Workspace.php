@@ -439,6 +439,14 @@ function workspace_event(string $type,array $payload): int {
     wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);
     return (int)workspace_db()->lastInsertId();
 }
+function workspace_realtime_restricted(): bool {
+    return (bool)wquery('SELECT EXISTS(SELECT 1 FROM access_rules)')->fetchColumn();
+}
+function workspace_require_raw_events(): void {
+    if (workspace_realtime_restricted()) {
+        throw new ApiError('restricted_events_pending','Для текущей таблицы доступно обновление по запросам.',403);
+    }
+}
 function workspace_publish_inserted_rows(array $table,array $rows,int $actorId,?string $requestId=null): void {
     workspace_event('row.changed',['tableSlug'=>$table['slug'],'row'=>$rows[0],
         'insertedRows'=>$rows,'actorId'=>$actorId,'requestId'=>$requestId]);
@@ -473,9 +481,15 @@ function workspace_api(string $path): never {
     if($path==='/api/workspace/manifest'&&$method==='GET'){
         $directory=vitrine_directory_requested();
         header('Cache-Control: no-store');
-        json_response($directory ? array_intersect_key(workspace_column_filtered_directory($directory,[]),
-            ['rowIds'=>true,'columnFilters'=>true])
-            : workspace_manifest_payload(workspace_table(),($_GET['archive']??null)==='1'));
+        if ($directory) json_response(array_intersect_key(workspace_column_filtered_directory($directory,[]),
+            ['rowIds'=>true,'columnFilters'=>true]));
+        $table=workspace_table();
+        $manifest=workspace_manifest_payload($table,($_GET['archive']??null)==='1');
+        if (($_SERVER['HTTP_X_DLTK_SCOPED_LIVE']??'')==='1') {
+            $manifest['viewableColumns']=array_column(array_filter($table['columns'],
+                static fn(array $column): bool=>workspace_vitrine_field_visible($column,$table['id'])),'letter');
+        }
+        json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
         $directory=vitrine_directory_requested();
@@ -506,25 +520,33 @@ function workspace_api(string $path): never {
         json_response($preferences);
     }
     if($path==='/api/workspace/ws-ticket'&&$method==='POST'){
+        workspace_require_raw_events();
         $ticket=bin2hex(random_bytes(32));
         $u=workspace_current_user();
         wquery('DELETE FROM ws_tickets WHERE expires_at<UTC_TIMESTAMP()-INTERVAL 1 HOUR');
         if (wquery('INSERT INTO ws_tickets(token_hash,user_id,expires_at)
             SELECT ?,u.id,UTC_TIMESTAMP(6)+INTERVAL 30 SECOND FROM users u
-            WHERE u.id=? AND u.active=1 AND u.auth_version=? AND NOT '.WORKSPACE_EMPLOYEE_ACCESS_PAUSED_SQL,
+            WHERE u.id=? AND u.active=1 AND u.auth_version=? AND NOT '.WORKSPACE_EMPLOYEE_ACCESS_PAUSED_SQL.'
+                AND NOT EXISTS (SELECT 1 FROM access_rules)',
             [hash('sha256',$ticket),$u['id'],$u['auth_version']])->rowCount()!==1) {
+            workspace_require_raw_events();
             throw new ApiError('unauthenticated','Войдите в систему.',401);
         }
-        json_response(['ticket'=>$ticket,'url'=>runtime_config()['WS_URL'],'cursor'=>(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn(),'userId'=>$u['id']]);
+        $cursor=(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events WHERE NOT EXISTS (SELECT 1 FROM access_rules)')->fetchColumn();
+        workspace_require_raw_events();
+        json_response(['ticket'=>$ticket,'url'=>runtime_config()['WS_URL'],'cursor'=>$cursor,'userId'=>$u['id']]);
     }
     if($path==='/api/workspace/events'&&$method==='GET'){
         $sessionToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null;
         if ($sessionToken !== null && !hash_equals(csrf_token(), $sessionToken)) {
             throw new ApiError('csrf','Сеанс Витрины изменился.',403);
         }
-        if((int)wquery('SELECT COUNT(*) FROM access_rules')->fetchColumn()>0)throw new ApiError('restricted_events_pending','Передача событий с ограниченными правами ещё не настроена.',403);
+        workspace_require_raw_events();
         $after=max(0,(int)($_GET['after']??0));$events=[];$cursor=$after;
-        foreach(wquery('SELECT id,event_type,payload FROM outbox_events WHERE id>? ORDER BY id LIMIT 200',[$after])->fetchAll() as $e){$cursor=(int)$e['id'];$p=json_decode($e['payload'],true);if(isset($p['userId'])&&(int)$p['userId']!==workspace_current_user()['id'])continue;unset($p['_undoActor']);$events[]=['id'=>$cursor,'event'=>$e['event_type'],'data'=>$p];}
+        $batch=wquery('SELECT id,event_type,payload FROM outbox_events WHERE id>?
+            AND NOT EXISTS (SELECT 1 FROM access_rules) ORDER BY id LIMIT 200',[$after])->fetchAll();
+        workspace_require_raw_events();
+        foreach($batch as $e){$cursor=(int)$e['id'];$p=json_decode($e['payload'],true);if(isset($p['userId'])&&(int)$p['userId']!==workspace_current_user()['id'])continue;unset($p['_undoActor']);$events[]=['id'=>$cursor,'event'=>$e['event_type'],'data'=>$p];}
         json_response(['events'=>$events,'cursor'=>$cursor]);
     }
     if($path==='/api/workspace/history'&&$method==='GET'){

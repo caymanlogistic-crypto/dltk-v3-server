@@ -226,6 +226,10 @@
       return day.toISOString().slice(0,10);
     }
 
+    function groupSlotProjection(day) {
+      return entries[days.get(day)]?.slots??null;
+    }
+
     let currentToday;
     function paintToday(divider) {
       const today=divider.dataset.tripDateKey===currentToday;
@@ -296,7 +300,7 @@
     try { initial=JSON.parse(document.getElementById('vitrine-trip-date-groups').content); } catch {}
     replace(ids,initial);
     return {
-      replace,remove,reorderedManifest,rowsWithDividers,refreshToday,firstRecord,neighboringTarget,pasteRows,
+      replace,remove,reorderedManifest,rowsWithDividers,refreshToday,groupSlotProjection,firstRecord,neighboringTarget,pasteRows,
       get rowKeys(){return rowKeys;},
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),

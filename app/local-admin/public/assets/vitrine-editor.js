@@ -10,7 +10,8 @@
   const isTripGrid = !catalog && document.body.dataset.workspaceTable==='vyvoz';
   const isActiveTripGrid = isTripGrid && !['1','all'].includes(new URLSearchParams(location.search).get('archive'));
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
-  const orderStatuses = JSON.parse(document.getElementById('vitrine-order-statuses')?.content || '{}');
+  const orderStatusMeta = document.getElementById('vitrine-order-statuses');
+  const orderStatuses = JSON.parse(orderStatusMeta?.content || '{}');
   const fieldColorLists = JSON.parse(document.getElementById('vitrine-field-color-statuses')?.content || '{}');
   function fieldColorStatus(cell) {
     return Object.hasOwn(fieldColorLists,cell.dataset.column)
@@ -24,12 +25,93 @@
     window.VitrineDisplay?.paintCell(cell);
   }
   function repaintFieldColors(column,statusOptions) {
+    if (column==='B') {
+      for (const cell of document.querySelectorAll('td[data-column="B"][data-order-status]:not([data-order-status=""])')) {
+        repaintFieldColor(cell,statusOptions[cell.dataset.orderStatus]?.color || '');
+      }
+      return;
+    }
     for (const row of document.querySelectorAll('tr[data-field-color-statuses]')) {
       const code=JSON.parse(row.dataset.fieldColorStatuses)[column];
       if (!code) continue;
       const cell=row.querySelector('td[data-column="'+column+'"]');
       if (cell) repaintFieldColor(cell,statusOptions[code]?.color || '');
     }
+  }
+  let invalidateOrderStatusOptions;
+  if (isTripGrid) {
+    const statusColumns = {
+      'client-order-statuses':'B',
+      'slot-color-statuses':'C',
+      'unload-color-statuses':'K',
+      'dropoff-color-statuses':'M',
+      'load-date-color-statuses':'F',
+      'load-time-color-statuses':'G',
+    };
+    const pending = new Set(), refreshed = new Map();
+    const delay = scope?.delay ?? window.setTimeout.bind(window);
+    let timer = null, loading = false, retried = false;
+    const lists = column => column==='B' ? (orderStatusMeta ? orderStatuses : null) : fieldColorLists[column]?.statuses;
+    function repaintStatuses() {
+      for (const [column,statuses] of refreshed) repaintFieldColors(column,statuses);
+    }
+    function scheduleStatusRead(wait=75) {
+      if (timer!==null || loading || !pending.size || scope?.inactive) return;
+      timer=delay(readStatusOptions,wait);
+    }
+    async function readStatusOptions() {
+      timer=null;
+      loading=true;
+      const columns=[...pending];
+      pending.clear();
+      let success=false;
+      try {
+        const query = new URLSearchParams({table:'vyvoz',statusOptions:columns.join(',')});
+        const response = await fetch(window.DltkPaths.path('/api/vitrine/rows?'+query),{credentials:'same-origin',cache:'no-store'});
+        if (!response.ok) return;
+        const {statusOptions} = await response.json();
+        if (scope?.inactive) return;
+        for (const column of columns) {
+          if (pending.has(column)) continue;
+          const options=lists(column);
+          for (const code of Object.keys(options)) delete options[code];
+          Object.assign(options,statusOptions?.[column]);
+          refreshed.set(column,options);
+          repaintFieldColors(column,options);
+        }
+        success=true;
+      } catch (_) {
+        // A later connection check retries without interrupting an open editor.
+      } finally {
+        loading=false;
+        if (success) {
+          retried=false;
+          scheduleStatusRead();
+        } else {
+          for (const column of columns) pending.add(column);
+          if (!retried) {
+            retried=true;
+            scheduleStatusRead(1000);
+          }
+        }
+      }
+    }
+    invalidateOrderStatusOptions = directories=>{
+      for (const directory of directories) {
+        const column=statusColumns[directory];
+        if (column && lists(column)) pending.add(column);
+      }
+      scheduleStatusRead();
+    };
+    on(window,'workspace:event',event=>{
+      if (event.detail?.event==='directory.changed') invalidateOrderStatusOptions([event.detail.data?.key]);
+    });
+    on(window,'workspace:scoped-read',()=>invalidateOrderStatusOptions(Object.keys(statusColumns)));
+    on(window,'workspace:connection',event=>{
+      if (event.detail?.state!=='connecting') scheduleStatusRead();
+    });
+    on(window,'focus',()=>scheduleStatusRead());
+    on(window,'vitrine-rows-updated',repaintStatuses);
   }
   const fleetGroups = Object.entries(JSON.parse(document.getElementById('vitrine-fleet-edit-groups')?.content || '{}'));
   const sharedOptionsMeta = document.getElementById('vitrine-shared-options');
@@ -1001,7 +1083,7 @@
         for (const code of Object.keys(statuses)) delete statuses[code];
         Object.assign(statuses,data.orderStatuses);
         if (picker.field.isConnected) picker.replaceOptions(options(),selected);
-        if (fieldColor) repaintFieldColors(cell.dataset.column,statuses);
+        repaintFieldColors(cell.dataset.column,statuses);
       });
       if (fieldColor) statusGroup.querySelector('[data-quick-open]')?.setAttribute('aria-label','Открыть справочник — '+label);
     }
@@ -1662,7 +1744,7 @@
   window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
     openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),
-    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,
+    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,invalidateOrderStatusOptions,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),
     applyRangeSave(cell,result){
