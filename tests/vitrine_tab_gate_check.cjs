@@ -373,7 +373,7 @@ async function checkPendingGrid(retire, pause = false) {
     top:{parentElement:body}, bottom:{parentElement:body},
     page:async number => { state.pages.push(number); if (number===0) await firstPage; },
     loaded:new Set(), performance:{now: () => 1}, mounts:0, lastScrollTop:0,
-    stamp() {}, stampEnd() {}, flashRestoredCells() {}, paintInsertedTrips() {},
+    stamp() {}, stampEnd() {}, flashRestoredCells() {}, focusFirstTripRow() {}, paintInsertedTrips() {},
     animateDayRefills() {}, animateTripDateMoves() {}, prune() {},
     report:error => state.errors.push(error)
   };

@@ -19,6 +19,8 @@
   const findRow=id=>(tripOrder ? scroll : body).querySelector('tr[data-row-number="'+id+'"]');
   const ownMoves=new Map();
   const pendingMoves=new Map();
+  let tripMove;
+  if (tripOrder) window.VitrineRowOrder=Object.freeze({settled:()=>tripMove});
   const canChangeDay=scroll.hasAttribute('data-trip-row-change-day');
   let markerSide, pointer=null, pointerFrame=0, tripPreview=null, departure=0;
   const active=()=>!scope?.inactive && (!window.VitrineTabGate || window.VitrineTabGate.active());
@@ -373,7 +375,8 @@
     let confirm,applied=false;
     if (tripOrder) {
       move.requestId=crypto.randomUUID();
-      ownMoves.set(move.requestId,new Promise(resolve=>{confirm=resolve;}));
+      tripMove=new Promise(resolve=>{confirm=resolve;});
+      ownMoves.set(move.requestId,tripMove);
     }
     busy=true;
     body.setAttribute('data-quick-order-saving','');
@@ -493,4 +496,4 @@
     queuePointer();
   });
   decorate();
-}, []);
+}, ['VitrineRowOrder']);

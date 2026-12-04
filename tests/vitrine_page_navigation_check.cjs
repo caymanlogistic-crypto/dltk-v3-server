@@ -43,13 +43,14 @@ function page({gated=false, bootstrap=false, entry='/vitrine?table=vyvoz', local
   const window = {
     innerHeight:960,
     addEventListener(name,fn) { handlers[name]=fn; },
+    dispatchEvent(event) { handlers[event.type]?.(event); },
     VitrineTabGate:{active:()=>gateActive},
     sessionStorage:{setItem:(key,value)=>session.set(key,value),getItem:key=>session.get(key),removeItem:key=>session.delete(key)},
     navigation:{},
   };
   const location = new URL(origin+base+entry);
   location.replace = href => redirects.push(href);
-  vm.runInNewContext(source,{URL,document,window,location,localStorage:{getItem:key => local.get(key)}});
+  vm.runInNewContext(source,{URL,Event,document,window,location,localStorage:{getItem:key => local.get(key)}});
   return {api:window.VitrinePageNavigation,handlers,redirects,state,window};
 }
 
@@ -129,7 +130,8 @@ async function check() {
   const preference = new Map([
     [JSON.stringify(['vitrine.last-trip-view',base,String(account)]),JSON.stringify(view)],
     [JSON.stringify(['vitrine.last-trip-view',base,'55']),JSON.stringify(settled)],
-    [JSON.stringify(['vitrine.position',base,String(account),view,false]),
+    [JSON.stringify(['vitrine.position',base,String(account),view,false]), JSON.stringify({top:8320})],
+    [JSON.stringify(['vitrine.position.v2',base,String(account),view,false]),
       JSON.stringify({top:1280,left:24,row:'44',day:'2026-12-03',offset:3})],
   ]);
   const doc = page({local:preference,gated:true});
@@ -172,9 +174,13 @@ async function check() {
   doc.api.waitFor(new Promise(resolve => { settle=resolve; }));
   doc.api.ready();
   assert.equal(doc.api.awaiting(),true);
+  let revealed=0;
+  doc.window.addEventListener('vitrine-document-revealed',()=>revealed++);
   settle();
   await flush();
   assert.equal(doc.api.awaiting(),false);
+  doc.api.reveal();
+  assert.equal(revealed,1,'focus may be assigned once the document is ready');
   const readOnly = page();
   readOnly.api.waitFor(Promise.reject(new Error('initial data error')));
   readOnly.handlers.DOMContentLoaded();

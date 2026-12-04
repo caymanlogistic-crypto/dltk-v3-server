@@ -32,12 +32,13 @@
         entries.push(key);
       }
       for (const marker of markers) {
+        const divider=marker.key!=='undated';
         days.set(marker.key,entries.length);
-        entries.push(marker);
+        if (divider) entries.push(marker);
         const first=index, start=entries.length;
         const canDraft=withDayDrafts && /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(marker.key);
         const gaps=canDraft ? marker.slots?.before??[] : [];
-        const geometry={start:start-1,count:marker.count,canDraft,gaps:gaps.length,
+        const geometry={start:days.get(marker.key),count:marker.count,canDraft,gaps:gaps.length,
           previousGaps:gaps.filter(([,slot])=>slot<firstVacatedSlot).length,next:marker.slots?.next??1};
         const tail=tailSize(geometry);
         const free=gaps.length+tail;
@@ -77,7 +78,7 @@
         const old=previous.slice(index,index+marker.count);
         const group=old.filter(id=>kept.has(id));
         index+=marker.count;
-        if (!group.length && !marker.generalDrafts && !/^\d{4}-\d{2}-\d{2}$/.test(marker.key)) return [];
+        if (!group.length && !/^\d{4}-\d{2}-\d{2}$/.test(marker.key)) return [];
         const projected={...marker,rowId:group[0]??null,count:group.length};
         if (marker.slots) {
           const positions=[0];
@@ -109,7 +110,7 @@
         const hasGaps=Boolean(layout?.before.length);
         matched++;
         if (!filtered && !moved.length && !hasGaps && marker.key===firstDated && marker.key<today) recalculatesStart=true;
-        if (moved.length || marker.generalDrafts || (!filtered && (hasGaps || marker.key<=lastDay))) {
+        if (moved.length || (!filtered && (hasGaps || /^\d{4}-\d{2}-\d{2}$/.test(marker.key) && marker.key<=lastDay))) {
           nextMarkers.push({...marker,rowId:moved[0]??null,count:moved.length,...(layout ? {slots:layout} : {})});
         }
         nextIds.push(...moved);
@@ -192,8 +193,7 @@
     function dragTarget(unit,after) {
       const entry=entries[unit];
       if (typeof entry!=='string') {
-        return entry && !(entry.generalDrafts && !entry.count)
-          ? {unit,day:entry.key,boundary:dayGeometry.get(entry.key).tailStart,row:null,after} : null;
+        return entry ? {unit,day:entry.key,boundary:dayGeometry.get(entry.key).tailStart,row:null,after} : null;
       }
       const slot=slots.get(entry);
       if (slot) return {unit,day:slot.key,boundary:unit,row:null,slotKey:entry,after};

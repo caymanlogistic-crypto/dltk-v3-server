@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 $tripGeneralDrafts = $data['tripGeneralDrafts'] ?? [];
+$dayDraftTemplate = $tripDraft && !empty($data['tripDateToday']);
 // Open tabs can request view fragments with the previous grid script.
 $compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGeneralDrafts)>1
     && $initialTripWindow !== null && $initialTripWindow['end'] < $initialTripWindow['length'];
@@ -13,6 +14,7 @@ $compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGenera
        data-draft-version="<?= $escape($catalogGrid['draftVersion'] ?? '') ?>"
        data-draft-fields="<?= $escape(wjson($catalogGrid['draftFields'])) ?>">
 <?php endif; ?>
+<?php if ($dayDraftTemplate): ?><template data-trip-day-draft-template><?php endif; ?>
 <?php
 (static function (array $columns, ?array $tripDraft, array $tripGeneralDrafts, array $fields, int $draftRowCount, Closure $escape, Closure $columnClass, array $initialColumnHidden): void {
     $template = $tripDraft ?? ['rowLabel'=>'','draftSlot'=>true,
@@ -27,7 +29,8 @@ $compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGenera
         'rowActions'=>$tripDraft!==null,'rowToken'=>$tripDraft['baseHash']??null,'tripDate'=>$tripDraft ? 'general' : null,
     ]),$keys);
     require __DIR__.'/vitrine-rows.php';
-})($columns,$tripDraft,$compactTripDrafts ? array_slice($tripGeneralDrafts,0,1) : $tripGeneralDrafts,
+})($columns,$tripDraft,$dayDraftTemplate ? [-1] : ($compactTripDrafts ? array_slice($tripGeneralDrafts,0,1) : $tripGeneralDrafts),
     $catalogGrid['draftFields']??[],$catalogGrid['draftRowCount']??3,$escape,$columnClass,$initialColumnHidden);
 ?>
+<?php if ($dayDraftTemplate): ?></template><?php endif; ?>
 </tbody>

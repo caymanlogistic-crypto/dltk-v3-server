@@ -4,7 +4,7 @@ declare(strict_types=1);
 const WORKSPACE_TRIP_INITIAL_ROW_HEIGHT = 32;
 
 function workspace_trip_viewport_cookie(): string {
-    return runtime_config()['APP_SESSION_COOKIE'].'_trip_viewport';
+    return runtime_config()['APP_SESSION_COOKIE'].'_trip_viewport_v2';
 }
 
 function workspace_trip_viewport_hint(array $grid): ?array {
@@ -22,7 +22,7 @@ function workspace_trip_viewport_number(mixed $value, int $maximum): int|float {
 }
 
 /** Prepare only the initial viewport, from the same ranks, gaps and records published in the manifest. */
-function workspace_trip_initial_window(array $manifest, bool $canDraft, int $generalDrafts, ?array $hint, int $height): array {
+function workspace_trip_initial_window(array $manifest, bool $canDraft, int $generalDrafts, ?array $hint, int $height, ?int $firstTodayRow=null): array {
     $ids = $manifest['rowIds'];
     $markers = $manifest['tripDateGroups'] ?? [];
     $today = $manifest['tripDateToday'] ?? null;
@@ -32,7 +32,7 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
     foreach ($markers as $marker) {
         $day = $marker['key'];
         $byDay[$day] = count($entries);
-        $entries[] = ['divider'=>$marker];
+        if ($day!=='undated') $entries[] = ['divider'=>$marker];
         $dated = $canDraft && workspace_trip_move_date_valid($day);
         $gaps = $dated ? ($marker['slots']['before'] ?? []) : [];
         $previousGaps = count(array_filter($gaps,static fn(array $gap): bool=>$gap[1]<WORKSPACE_TRIP_FIRST_VACATED_SLOT));
@@ -63,7 +63,7 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
     $unit = is_string($anchor) || is_int($anchor) ? ($byRow[$anchor]??null) : null;
     $day = is_string($hint['day']??null) ? $hint['day'] : null;
     if ($hint===null) {
-        $top = ($byDay[$today]??0)*$rowHeight;
+        $top = ($byDay[$today??'']??$byRow[$firstTodayRow??'']??0)*$rowHeight;
     } elseif ($unit!==null && ($day===null || ($entries[$unit]['day']??null)===$day) && is_numeric($hint['offset']??null)) {
         $top = $unit*$rowHeight + workspace_trip_viewport_number($hint['offset'],$rowHeight-1);
     } elseif (isset($byDay[$day]) && is_numeric($hint['dayOffset']??null)) {
@@ -80,5 +80,5 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
     $start = max(0,$visibleStart-4);
     $end = min($length,$visibleStart+$units+8);
     return ['start'=>$start,'end'=>$end,'length'=>$length,'entries'=>array_slice($entries,$start,$end-$start),
-        'top'=>$top,'left'=>workspace_trip_viewport_number($hint['left']??0,1000000)];
+        'top'=>$top,'left'=>workspace_trip_viewport_number($hint['left']??0,1000000),'firstTodayRow'=>$firstTodayRow];
 }

@@ -1265,9 +1265,10 @@
   const visibleRows = () => Array.from(document.querySelectorAll('[data-vitrine-row]')).map(row => Array.from(row.querySelectorAll('td[data-edit-cell]:not([hidden])')));
   let rowCells = isTripGrid ? null : visibleRows();
   const account=document.body.dataset.workspaceUser;
+  const archive=new URLSearchParams(scope?.url?.search ?? location.search).get('archive')==='1';
   const selectionKey=isTripGrid && account ? JSON.stringify([
-    'vitrine.selection',document.querySelector('meta[name="app-base-path"]')?.content??'',account,
-    window.VitrineGridScope.currentTripView,new URLSearchParams(scope?.url?.search ?? location.search).get('archive')==='1'
+    archive ? 'vitrine.selection' : 'vitrine.selection.v2',document.querySelector('meta[name="app-base-path"]')?.content??'',account,
+    window.VitrineGridScope.currentTripView,archive
   ]) : null;
   let remembered=readTripSelection(), tripGridUsed=false, selectionFrame=0;
   let selected=isTripGrid ? null : cells.find(cell=>!cell.hidden)??null;
@@ -1351,6 +1352,12 @@
       `td[data-edit-cell][data-row="${CSS.escape(remembered.row)}"][data-column="${CSS.escape(remembered.column)}"]:not([hidden])`);
     paintSelection(cell || null);
     setTabStop(visibleTripTabStop());
+  }
+
+  function focusInitialTripCell(cell) {
+    if (!cell || remembered || document.activeElement!==document.body) return;
+    select(cell);
+    cell.focus({preventScroll:true});
   }
 
   function clearUnavailableSelection(rowIds) {
@@ -1747,7 +1754,7 @@
     });
   },{passive:true});
   on(window,'resize', fitEditor);
-  window.VitrineGrid=Object.freeze({select,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
+  window.VitrineGrid=Object.freeze({select,focusInitialTripCell,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
     openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,invalidateOrderStatusOptions,
