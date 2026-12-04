@@ -82,6 +82,7 @@
       toast.querySelector('.toast-desc')?.textContent === entry.message
     );
     if (duplicate) return;
+    if (entry.tone === 'danger') window.dispatchEvent(new Event('planex:notification-error'));
 
     const toast = document.createElement('div');
     toast.className = `toast toast--system is-${entry.tone}`;
