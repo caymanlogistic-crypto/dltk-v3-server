@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-client-menu-position'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -48,6 +48,7 @@ $catalogFolders = [
             ? ['title'=>'Клиенты','url'=>'/vitrine?catalog=clients','current'=>$clientCatalog] : null,
         'carriers' => null,
         'fleet-vehicles' => null,
+        'fleet-drivers' => null,
         'edo-counterparties' => null,
     ],
     'Тех. справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
@@ -233,7 +234,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-delivered.js?v=delivered-trip-lock&view-mount=2')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection&view-mount=1&trip-status=normal&delivered-trip-lock=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1')) ?>"></script>

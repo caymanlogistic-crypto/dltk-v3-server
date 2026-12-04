@@ -91,6 +91,47 @@ function workspace_trip_transport_read(int $number): array {
         'vehicleRevision'=>(int)($row['edits']['O']['revision']??0),'carrierRevision'=>(int)($row['edits']['S']['revision']??0)]+$driver;
 }
 
+function workspace_trip_transport_add_option(array $body): array {
+    $number=$body['row']??null;
+    $kind=$body['kind']??null;
+    if (!is_int($number) || !in_array($kind,['tractor','trailer','driver'],true)) {
+        throw new ApiError('invalid_edit','Выберите рейс и тип записи.');
+    }
+    $table=workspace_table();
+    $links=workspace_trip_transport_links($table);
+    workspace_trip_transport_row($number);
+    if ($kind==='driver') {
+        if (!workspace_trip_transport_can_choose_driver($table,$links)) {
+            throw new ApiError('forbidden','Нет доступа к выбору водителя рейса.',403);
+        }
+        $catalogId=$links['P']['id'];
+        $details=$body['driver']??null;
+        if (!is_array($details)) throw new ApiError('invalid_edit','Проверьте данные водителя.');
+        return workspace_transaction(static function() use ($catalogId,$details): array {
+            $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,$details);
+            $name=implode(' ',array_filter(array_intersect_key($saved['values'],['A'=>true,'B'=>true,'C'=>true]),'strlen'));
+            return ['option'=>['value'=>(string)$saved['id'],'label'=>$name]];
+        });
+    }
+
+    $carrierId=$body['carrierId']??null;
+    $vehicle=$body['vehicle']??null;
+    if (!is_int($carrierId) || !is_array($vehicle)) throw new ApiError('invalid_edit','Выберите перевозчика и укажите госномер.');
+    $catalogId=$links['S']['id'];
+    $type=$kind==='trailer' ? 'trailers' : 'tractors';
+    return workspace_transaction(static function() use ($carrierId,$catalogId,$vehicle,$type): array {
+        $entry=workspace_carrier_fleet_entry($catalogId,$carrierId);
+        if (!$entry['active']) throw new ApiError('forbidden','Перевозчик доступен только для просмотра.',403);
+        $state=workspace_client_catalog_metadata('carrier_fleet_'.$carrierId);
+        $previous=workspace_carrier_fleet_lists($state);
+        $lists=$previous;
+        $lists[$type]=workspace_carrier_fleet_validate([...$previous[$type],$vehicle],$previous[$type],$type==='trailers');
+        workspace_carrier_fleet_store($carrierId,$state,$previous,$lists);
+        $fleet=workspace_trip_transport_options(wjson($lists));
+        return ['fleet'=>array_map('array_values',$fleet),'option'=>end($fleet[$type])];
+    });
+}
+
 function workspace_trip_transport_preview(array $body): array {
     $table=workspace_table();
     $links=workspace_trip_transport_links($table);

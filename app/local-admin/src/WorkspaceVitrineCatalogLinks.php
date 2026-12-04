@@ -55,7 +55,7 @@ function vitrine_bound_catalog_menu(array $tables): array {
         if($table['slug']!=='vyvoz')continue;
         $links=vitrine_catalog_links($table);
         $items=[];
-        foreach(['E','I','K','M','O','S','T','U','U2','AZ'] as $field){
+        foreach(['E','I','K','M','O','P','S','T','U','U2','AZ'] as $field){
             if ($field==='AZ' && !workspace_can('field',$field,'view',$table['id'])) continue;
             $link=$links[$field]??null;
             if (!$link || !workspace_catalog_directory_available($link['kind'])
