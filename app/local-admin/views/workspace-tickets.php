@@ -9,10 +9,15 @@ $ticketTime = static function (string $value): string {
     return (new DateTimeImmutable($value, new DateTimeZone('UTC')))
         ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i');
 };
+$ticketAuthor = static function (array $ticket): string {
+    $account = $ticket['author_login'] ?? 'учётная запись №'.(int)$ticket['author_id'];
+    return $ticket['author_name']===$account ? $account : $ticket['author_name'].' ('.$account.')';
+};
 $ageLabel = static fn(int $seconds): string => $seconds < 60 ? $seconds.' с' : intdiv($seconds, 60).' мин';
 if (isset($_GET['ticket'])):
     $ticket = wquery(
-        'SELECT id,author_name,status,description,context,created_at FROM workspace_tickets WHERE id=?',
+        'SELECT t.id,t.author_id,t.author_name,u.login AS author_login,t.status,t.description,t.context,t.created_at
+         FROM workspace_tickets t LEFT JOIN users u ON u.id=t.author_id WHERE t.id=?',
         [workspace_ticket_id($_GET['ticket'])]
     )->fetch();
     if (!$ticket) throw new ApiError('ticket_missing', 'Тикет не найден.', 404);
@@ -29,7 +34,7 @@ if (isset($_GET['ticket'])):
   <a class="vitrine-tariff-back" href="<?= $escape($queueUrl(['status'=>$status])) ?>">К очереди тикетов</a>
   <article class="table-card ws-tickets-detail">
     <h2>Тикет №<?= (int)$ticket['id'] ?></h2>
-    <p><?= $escape($ticket['author_name']) ?> · <?= $escape($ticketTime($ticket['created_at'])) ?> МСК ·
+    <p><?= $escape($ticketAuthor($ticket)) ?> · <?= $escape($ticketTime($ticket['created_at'])) ?> МСК ·
       <span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(WORKSPACE_TICKET_STATUSES[$ticket['status']]) ?></span></p>
     <?php if ($ticket['description']!==''): ?><p class="ws-tickets-description"><?= $escape($ticket['description']) ?></p><?php endif; ?>
     <form class="vitrine-catalog-actions" data-ticket-update data-ticket="<?= (int)$ticket['id'] ?>"
@@ -101,12 +106,13 @@ if (isset($_GET['ticket'])):
   </article>
 <?php else:
     $before = isset($_GET['before']) ? workspace_ticket_id($_GET['before']) : null;
-    $where = $before!==null ? ' AND id<?' : '';
+    $where = $before!==null ? ' AND t.id<?' : '';
     $args = $before!==null ? [$status,$before] : [$status];
     $tickets = wquery(
-        'SELECT id,status,author_name,created_at,LEFT(description,160) AS preview,
+        'SELECT t.id,t.status,t.author_id,t.author_name,u.login AS author_login,t.created_at,LEFT(t.description,160) AS preview,
                 (SELECT COUNT(*) FROM workspace_ticket_files f WHERE f.ticket_id=t.id) AS file_count
-         FROM workspace_tickets t WHERE status=?'.$where.' ORDER BY id DESC LIMIT 41', $args
+         FROM workspace_tickets t LEFT JOIN users u ON u.id=t.author_id
+         WHERE t.status=?'.$where.' ORDER BY t.id DESC LIMIT 41', $args
     )->fetchAll();
     $more = count($tickets)>40;
     if ($more) array_pop($tickets);
@@ -129,7 +135,7 @@ if (isset($_GET['ticket'])):
               <td><?= $escape($ticket['preview']!=='' ? $ticket['preview'] : 'Файлы к тикету') ?></td>
               <td><span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(WORKSPACE_TICKET_STATUSES[$ticket['status']]) ?></span></td>
               <td><?= (int)$ticket['file_count'] ?: '—' ?></td>
-              <td><?= $escape($ticket['author_name']) ?></td>
+              <td><?= $escape($ticketAuthor($ticket)) ?></td>
               <td><?= $escape($ticketTime($ticket['created_at'])) ?></td>
             </tr>
           <?php endforeach; ?>
