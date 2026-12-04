@@ -146,6 +146,9 @@ async function check() {
   const direct = page({local:preference,bootstrap:true});
   assert.equal(direct.redirects.length,1);
   assert.equal(new URL(direct.redirects[0]).searchParams.get('tripView'),view);
+  const search = page({local:preference,bootstrap:true,entry:'/vitrine?table=vyvoz&tripView='+view+'&q=QA'});
+  assert.equal(search.redirects.length,0,'a saved position with the same view needs no document navigation');
+  assert.equal(search.api.importedTripViewport,true);
 
   const bare = origin+base+'/vitrine?table=vyvoz';
   assert.equal(link(doc,bare).searchParams.get('tripView'),view);

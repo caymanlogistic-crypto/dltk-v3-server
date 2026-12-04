@@ -42,6 +42,7 @@
   });
   let filters=JSON.parse(document.getElementById('vitrine-column-filters').content);
   let editor=null,saving=false,layoutFrame=0;
+  let latestSavedFilter=0;
   let groupOrder='';
   let frozen=[];
 
@@ -220,6 +221,7 @@
     reset.disabled=true;
     controls.forEach(control=>{control.disabled=true;});
     layer.querySelectorAll('button').forEach(button=>{button.disabled=true;});
+    let saved=false;
     try {
       const response=await fetch(endpoint(),{
         method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
@@ -228,10 +230,7 @@
       const result=await response.json();
       if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось сохранить фильтр.');
       sync(result.columnFilters);
-      await window.VitrineRows.refreshManifest({filtersChanged:true});
-      saving=false;
-      close(true);
-      if (!current && !chipFocus && reset.hidden) triggers.find(trigger=>!trigger.closest('th').hidden)?.focus({preventScroll:true});
+      saved=true;
     } catch (error) {
       report(error.message || 'Не удалось сохранить фильтр.');
       if (current) {
@@ -244,6 +243,14 @@
       layer.querySelectorAll('button').forEach(button=>{button.disabled=false;});
       if (chipFocus) focusCondition(chipFocus.group,chipFocus.trigger,chipFocus.index);
     }
+    if (!saved) return;
+    close(true);
+    if (!current && !chipFocus && reset.hidden) triggers.find(trigger=>!trigger.closest('th').hidden)?.focus({preventScroll:true});
+    // The filter is already committed. Let the next change supersede the pending window read.
+    const revision=++latestSavedFilter;
+    window.VitrineRows.refreshManifest({filtersChanged:true,replacePendingRead:true}).catch(error=>{
+      if (!scope?.inactive && revision===latestSavedFilter) report(error.message || 'Не удалось обновить список строк.');
+    });
   }
 
   function position() {
