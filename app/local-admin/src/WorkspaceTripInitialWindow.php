@@ -76,8 +76,9 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
     $units = max(1,min(512,(int)workspace_trip_viewport_number($hint['units']??ceil($height/$rowHeight),512)));
     $top = min($top,max(0,$length+$generalDrafts-$units)*$rowHeight);
     $visibleStart = max(0,min($length-1,(int)floor($top/$rowHeight)));
-    $start = max(0,$visibleStart-6);
-    $end = min($length,$visibleStart+$units+13);
+    // Keep the first view inside the browser's three-row refill margin without serializing its full scroll buffer.
+    $start = max(0,$visibleStart-4);
+    $end = min($length,$visibleStart+$units+8);
     return ['start'=>$start,'end'=>$end,'length'=>$length,'entries'=>array_slice($entries,$start,$end-$start),
         'top'=>$top,'left'=>workspace_trip_viewport_number($hint['left']??0,1000000)];
 }

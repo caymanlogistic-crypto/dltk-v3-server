@@ -704,6 +704,11 @@
     const viewportStart=Math.max(0,Math.min(length-1,Math.floor(displayTop/height)));
     const viewportEnd=Math.min(length,viewportStart+visible+1);
     if (windowCovers(viewportStart,viewportEnd,length)) {
+      if (plan) {
+        viewportPlan=null;
+        applyViewport(plan);
+        window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
+      }
       prepared?.();
       return;
     }
@@ -768,7 +773,7 @@
       prune();
       const upward=scroll.scrollTop<lastScrollTop;lastScrollTop=scroll.scrollTop;
       const ahead=upward?Math.floor(startRecord/pageSize)-1:Math.floor((endRecord-1)/pageSize)+1;
-      if(!plan?.scopedRefresh&&ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead).catch(()=>{});
+      if(!plan?.scopedRefresh&&!plan?.selectionChanged&&ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead).catch(()=>{});
     }catch(error){if(ticket===generation)report(error);}
     finally{
       if(ticket===generation){
@@ -1098,7 +1103,7 @@
     }
   }
   on(window,'vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
-  let refreshTask=null,refreshAgain=false,manifestDeferred=false,keepAbsoluteTop=false,keepLiveWindow=false,manifestWriteEpoch=0;
+  let refreshTask=null,manifestRead=null,refreshAgain=false,manifestDeferred=false,keepAbsoluteTop=false,keepLiveWindow=false,manifestWriteEpoch=0;
   let filterRefresh=0,keepFilteredWindow=false;
   function refreshActiveColumnFilters({keepVisible=false}={}) {
     if (appliedColumnFilters==='{}') return;
@@ -1194,7 +1199,7 @@
     return {before,after,slots};
   }
 
-  async function refreshManifest({keepViewport=false,keepVisible=false,removedRow=null,deletedRows=[],groupDeletion=false,filledDrafts=[],reloadRows=false,rowIds=[],rowRangeSets=[],reordered=false,groups=null,searchGroups=null,orderToday=null,filtersChanged=false,restoration,scopedRefresh=false}={}){
+  async function refreshManifest({keepViewport=false,keepVisible=false,removedRow=null,deletedRows=[],groupDeletion=false,filledDrafts=[],reloadRows=false,rowIds=[],rowRangeSets=[],reordered=false,groups=null,searchGroups=null,orderToday=null,filtersChanged=false,replacePendingRead=false,restoration,scopedRefresh=false}={}){
     keepAbsoluteTop ||= keepViewport;
     keepLiveWindow ||= keepVisible;
     if (reloadRows || rowIds.length || rowRangeSets.length || restoration) rowsReloadGeneration++;
@@ -1221,6 +1226,7 @@
       if (positions.has(String(row)) || (groupDeletion && row<0)) removedRows.set(Number(row),groupDeletion);
     }
     if(manifestEditorOpen()){manifestDeferred=true;return;}
+    if(replacePendingRead) manifestRead?.abort();
     if(refreshTask){refreshAgain=true;return refreshTask;}
     const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
     let updated=reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
@@ -1231,6 +1237,7 @@
     refreshTask=(async()=>{
       do{
         refreshAgain=false;
+        if(manifestEditorOpen()){manifestDeferred=true;return;}
         requestedEpoch=manifestWriteEpoch;
         const reloadGeneration=rowsReloadGeneration;
         const query=requestedSearch;
@@ -1239,10 +1246,21 @@
         let result=updated;
         updated=null;
         if (!result) {
-          const response=await fetch(urlRequested,{credentials:'same-origin',
-            ...(scopedRefresh ? {headers:{'X-DLTK-Scoped-Live':'1'}} : {})});
-          if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
-          result=await response.json();
+          const read=new AbortController();
+          manifestRead=read;
+          let response;
+          try {
+            response=await fetch(urlRequested,{credentials:'same-origin',signal:read.signal,
+              ...(scopedRefresh ? {headers:{'X-DLTK-Scoped-Live':'1'}} : {})});
+            if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
+            result=await response.json();
+          } catch (error) {
+            if (!read.signal.aborted) throw error;
+            refreshAgain=true;
+            continue;
+          } finally {
+            if (manifestRead===read) manifestRead=null;
+          }
           if(!response.ok||result.error)throw Object.assign(new Error(result.error?.message||'Не удалось обновить список строк.'),{status:response.status});
           if (scopedRefresh && Array.isArray(result.viewableColumns) &&
               [...table.tHead.querySelectorAll('th[data-column]')].some(header=>!result.viewableColumns.includes(header.dataset.column))) {
@@ -1263,6 +1281,7 @@
         const tripFilter=tripFilterKey(new URL(urlRequested,location.href).searchParams);
         const columnFilters=JSON.stringify(result.columnFilters??{});
         const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters;
+        const selectionChanged=searchChanged || filterChanged;
         window.VitrineColumnFilters?.sync(result.columnFilters??{});
         const generalDraftsChanged=tripDraftBody && result.tripGeneralDrafts &&
           result.tripGeneralDrafts.join(',')!==draftKeys().join(',');
@@ -1308,7 +1327,9 @@
         const allowed=new Set(ids);
         window.VitrineGrid?.clearUnavailableSelection?.(allowed);
         const reloadRanges=[...rowRangesToReload.values()].flat();
-        for(const id of cache.keys())if(replaceAllRows||rowsToReload.has(id)||reloadRanges.some(ranges=>rangeContainsRow(ranges,id))||searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
+        // Explicit trip rows are identical across searches and filters within the same view.
+        const discardSelectionRows=!tripGrid && selectionChanged;
+        for(const id of cache.keys())if(replaceAllRows||rowsToReload.has(id)||reloadRanges.some(ranges=>rangeContainsRow(ranges,id))||discardSelectionRows||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
         for (const [id,ticket] of rowsToReload) if (ticket<=reloadGeneration) rowsToReload.delete(id);
         for (const ticket of rowRangesToReload.keys()) if (ticket<=reloadGeneration) rowRangesToReload.delete(ticket);
         loadedReloadGeneration=reloadGeneration;
@@ -1322,7 +1343,8 @@
         const top=hadRows && preserveViewport && !preserveLiveWindow && !searchChanged && !filterChanged
           ? physicalViewport.top : viewportTop(preserveLiveWindow ? physicalViewport : viewport);
         if (preserveLiveWindow && keepMountedTripWindow(previousWindow,top,reloadGeneration)) continue;
-        viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,keepFocus:preserveLiveWindow||scopedRefresh,scopedRefresh};
+        viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,
+          keepFocus:preserveLiveWindow||scopedRefresh,scopedRefresh,selectionChanged};
         await render();
       }while(refreshAgain);
     })().finally(()=>{
@@ -1628,8 +1650,10 @@
       }
     },
     filterDirectory(query,{force=false}={}){
+      const replacePendingRead=query!==requestedSearch;
       requestedSearch=query;
-      if(force||query!==appliedSearch||refreshTask)return refreshManifest();
+      if(!force&&!replacePendingRead&&refreshTask)return query!==appliedSearch ? refreshTask : undefined;
+      if(force||query!==appliedSearch||refreshTask)return refreshManifest({replacePendingRead});
     },
     catalogPatch(patch){
       if(!patch.catalogId||!patch.id||typeof patch.name!=='string')return;
@@ -1676,9 +1700,13 @@
     windowStartPage=Math.floor(startRecord/pageSize);
     windowEndPage=endRecord>startRecord ? Math.floor((endRecord-1)/pageSize) : windowStartPage-1;
     dateLayout?.refreshToday(body);
-    applyViewport(startup);
-    window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
-    prepared?.();
+    if (!preparingView && lastLiveViewport && window.VitrinePageNavigation?.importedTripViewport) {
+      viewportPlan={top:viewportTop(lastLiveViewport),left:lastLiveViewport.left};
+    } else {
+      applyViewport(startup);
+      window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
+      prepared?.();
+    }
   } else if (lastLiveViewport) {
     viewportPlan={top:viewportTop(lastLiveViewport),left:lastLiveViewport.left};
   } else if (activeTrips) {
