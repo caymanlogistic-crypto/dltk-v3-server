@@ -56,7 +56,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             throw new ApiError('invalid_range','Выберите вставку в новые строки.');
         }
         $column = $cell['column'];
-        if ($directory===null && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {
+        if ($directory===null && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || $column===WORKSPACE_TRIP_IDLE_INVOICE_COLUMN || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {
             $invoiceFieldsLocked ??= workspace_table()['slug']==='vyvoz';
             if ($invoiceFieldsLocked) {
                 if ($wholeRows===null) throw new ApiError('readonly',WORKSPACE_TRIP_INVOICE_EDIT_NOTE,403);
