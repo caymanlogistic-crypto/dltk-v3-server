@@ -39,7 +39,7 @@ function vitrine_requested_records(array $table,array $wanted,bool $archive,bool
 
 function vitrine_trip_driver_card(int $number,bool $archive): array {
     $table=workspace_table();
-    if (!isset(vitrine_catalog_links($table)['O'])) {
+    if ($table['slug']!=='vyvoz') {
         throw new ApiError('not_found','Карточка рейса недоступна.',404);
     }
     workspace_require('field','O','view',$table['id']);
@@ -270,7 +270,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($canEditTransport && in_array($column['letter'],['O','S'],true)) {
             $column['tripTransportEditor']=true;
         }
-        if (isset($links['O']) && $column['letter']==='O') {
+        if ($isAvtovyvoz && $column['letter']==='O') {
             $column['tripDriverCard']=true;
             $column['tripVehicleDriver']=workspace_can('field','P','view',$t['id']);
         }
@@ -289,7 +289,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     unset($column);
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'])&&
-        !in_array($link['kind'],['unload-points','fleet-vehicles'],true) && (!$projecting || isset($filterColumns[$link['target']])));
+        $link['kind']!=='unload-points' && (!$projecting || isset($filterColumns[$link['target']])));
     $valueFields=$filterColumns;
     if ($projecting) {
         $valueFields+=$dependentLinks;
@@ -359,7 +359,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         array_fill_keys(['B','E','I','M','S','T','U','U2','AZ'],true), array_fill_keys(array_column($columns,'letter'),true)) : [];
     $sharedChoices=[];
     foreach ($sharedCatalogs as $column=>$_) $sharedChoices[$column]=$column;
-    if (isset($boundCatalogs['O'])) $sharedChoices['O']='vehicles';
     foreach ($partyColumns as $field) {
         if (isset($boundCatalogs[$field])) $sharedChoices[$field]=$field;
     }
@@ -392,8 +391,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $sharedOptions=[];
     $containerTypeRules=null;
     if ($includeViewOptions) {
-        $sharedOptions=['vehicles'=>$boundChoices['O']??[]]
-            +array_intersect_key($boundChoices,$sharedCatalogs+array_fill_keys($partyColumns,true));
+        $sharedOptions=array_intersect_key($boundChoices,$sharedCatalogs+array_fill_keys($partyColumns,true));
         if (isset($sharedOptions['I'],$boundCatalogs['I'])) {
             $catalogId=(int)$boundCatalogs['I'];
             $names=$entriesByName['I']??[];
@@ -460,11 +458,12 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if (isset($numericInputs[$key])) $kinds[$key]=$numericInputs[$key];
             if (!empty($f['tripServiceResult'])) $kinds[$key]='money';
             if ($storageEnabled && $key==='AZ') $kinds[$key]='text';
-            if (in_array($key,['E','I','K','M','O','P','T','U','U2',...$partyColumns],true) && isset($links[$key])) $kinds[$key]='text';
+            if (in_array($key,['E','I','K','M','P','T','U','U2',...$partyColumns],true) && isset($links[$key])) $kinds[$key]='text';
             if (isset($slots[$key])) $kinds[$key]='slot';
             if (isset($singleLine[$key])) $kinds[$key]='text';
-            if ($t['slug']==='vyvoz' && $key==='AK') $kinds[$key]='text';
-            if (($t['slug']!=='vyvoz' || $key!=='AK') && ($cell['dataValidation']['condition']['type']??'')==='ONE_OF_LIST') {
+            $plainTripText=$isAvtovyvoz && in_array($key,['O','AK'],true);
+            if ($plainTripText) $kinds[$key]='text';
+            if (!$plainTripText && ($cell['dataValidation']['condition']['type']??'')==='ONE_OF_LIST') {
                 foreach ($cell['dataValidation']['condition']['values']??[] as $o) {
                     if (isset($o['userEnteredValue'])) $choices[$key][]=(string)$o['userEnteredValue'];
                 }
@@ -476,8 +475,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
         foreach($values as &$v)$v=workspace_string($v);unset($v);foreach($baseline as &$v)$v=workspace_string($v);unset($v);
         $rowEdits=[];foreach($edits[(int)$r['id']]??[] as $key=>$e){$values[$key]=$e['active']?$e['value']:($baseline[$key]??'');$rowEdits[$key]=['revision'=>(int)$e['revision'],'conflict'=>false,'value'=>$values[$key],'active'=>(bool)$e['active']];}
+        if ($isAvtovyvoz) unset($refs[(int)$r['id']]['O']);
         foreach($refs[(int)$r['id']]??[] as $key=>$ref) {
-            if (isset($links['O']) && $key==='O') continue;
             if (isset($links['P']) && in_array($key,['P',$links['P']['phoneTarget'],$documentsColumn],true)) continue;
             $values[$key]=vitrine_catalog_reference_label($ref,$links[$key]??null);
         }
@@ -752,6 +751,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $fieldColorChange=workspace_trip_field_color_change($t,$key,$values,$body['fieldColorStatus']??null,$clear);
         $reference=null;$binding=null;$entry=null;$links=vitrine_catalog_links($t);$link=$links[$key]??null;
         $historicalCatalog=!empty($body['legacyCatalogPaste']);
+        if ($t['slug']==='vyvoz' && $key==='O' && $value!=='' && $value!==$before
+            && !$fromTripTransport && !$body['reset'] && empty($body['copiedTripVehicle'])) {
+            $value=workspace_trip_transport_input($t,$r,$values,$links['S']??null,$value);
+        }
         $checksCarrier=isset($links['S']) && in_array($key,['S','Y'],true);
         $carrierNames=$checksCarrier ? vitrine_trip_people_catalog_names($links['S']['id']) : [];
         $previousCarrier=0;
@@ -829,7 +832,6 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 $unload=$link['kind']==='unload-points';
                 $entry=match (true) {
                     $unload=>$body['reset']?null:vitrine_find_unload_point($t,$r,$values,$binding,$value,$copiedUnload['pointId']??0),
-                    $key==='O'=>vitrine_find_fleet_vehicle($binding,$value),
                     default=>vitrine_find_catalog_entry($binding,$value),
                 };
                 if ($unload && $copiedUnload && !$copiedUnload['pointId']) {
@@ -842,20 +844,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     $historicalUnload=!$entry || workspace_unload_primary($entry)!==$copiedUnload['contact'];
                     if ($historicalUnload) $entry=null;
                 }
-                if ($key==='O' && $entry && workspace_fleet_trailer_key($entry['name'])) $entry=false;
                 if($entry){
                     $reference=(int)$entry['id'];
-                    if ($key==='O') {
-                        if (!$body['reset'] && empty($body['transportSelection'])) {
-                            [, $trailer]=array_pad(explode(' / ',$value,2),2,null);
-                            $value=workspace_fleet_trip_vehicle_label($entry['name'],$trailer);
-                        }
-                    } else $value=$unload?$entry['address']:$entry['name'];
+                    $value=$unload?$entry['address']:$entry['name'];
                 } elseif ($body['reset'] && in_array($key,['B','S'],true)) {
                     $names=vitrine_trip_people_catalog_names($binding);
                     $reference=$names[vitrine_catalog_key($value)]??null;
                 } elseif (!$body['reset'] && ($unload || $value!==$before) &&
-                    !$historicalUnload && empty($body['transportSelection']) && !($link['kind']==='terminals-main' && !empty($body['legacyTerminalPaste']))) {
+                    !$historicalUnload && !($link['kind']==='terminals-main' && !empty($body['legacyTerminalPaste']))) {
                     throw new ApiError('invalid_reference',$link['invalid']);
                 }
             }
@@ -932,7 +928,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $documentsChanged=workspace_fleet_trip_documents_save($t,$r,(int)$reference,$body['reset'],$action,$request,$operation);
         }
         $driverReferenceChanged=$driverField && (int)$reference!==$previousDriver;
-        if(isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$value!==$before||(!empty($party)&&$body['reset'])||(in_array($key,['K','O'],true)&&$body['reset']))){
+        if(isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$value!==$before||(!empty($party)&&$body['reset'])||($key==='K'&&$body['reset']))){
             if ($key==='K') {
                 $previous=workspace_string($values['L']??'');
                 $next=$tripUnloadView['contact']??($historicalUnload ? $copiedUnload['contact'] :
@@ -959,7 +955,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     $next=$entries[$reference]??'';
                 }
             }
-            $dependentPatch=vitrine_update_catalog_value($t,$r,$values,$link['target'],$next,$previous,$u,$action,$request,$operation,!$clear&&empty($party)&&!in_array($key,['K','O'],true));
+            $dependentPatch=vitrine_update_catalog_value($t,$r,$values,$link['target'],$next,$previous,$u,$action,$request,$operation,!$clear&&empty($party)&&$key!=='K');
         }
         $catalogStyle=[];
         if(vitrine_catalog_uses_cell_fill($link['kind']??'')){
@@ -982,7 +978,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 wquery('INSERT INTO record_references VALUES(?,?,?) ON DUPLICATE KEY UPDATE entry_id=VALUES(entry_id)',[$r['id'],$key,$reference]);
                 $result+=['referenceId'=>$reference,'catalogId'=>(int)$binding];
             }
-            $resetDropsReference=$body['reset'] && (!empty($party)||in_array($key,['K','O','P'],true) ||
+            $resetDropsReference=$body['reset'] && (!empty($party)||in_array($key,['K','P'],true) ||
                 (!$reference&&in_array($key,['B','S'],true)));
             if($link && ($clear||$historicalUnload||$resetDropsReference)){
                 wquery('DELETE FROM record_references WHERE record_id=? AND field_key=?',[$r['id'],$key]);

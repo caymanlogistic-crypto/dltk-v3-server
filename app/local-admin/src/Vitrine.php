@@ -201,7 +201,7 @@ function vitrine_copied_value_matches(array $row,array $source,string $column,st
 }
 
 const VITRINE_HISTORICAL_COPY_CATALOGS = [
-    'O'=>'fleet-vehicles','T'=>'assignment-statuses','U'=>'etrn-statuses','AE'=>'edo-counterparties',
+    'T'=>'assignment-statuses','U'=>'etrn-statuses','AE'=>'edo-counterparties',
 ];
 const VITRINE_IMPORTED_COPY_KINDS = [
     'AO'=>'number','AP'=>'number','AQ'=>'number','AV'=>'boolean','AX'=>'boolean','AY'=>'boolean',
@@ -245,7 +245,6 @@ function vitrine_historical_catalog_copy(array $table,string $column,string $val
         ($row['catalogBindings'][$column]??null)!==$binding || ($target['catalogBindings'][$column]??null)!==$binding ||
         vitrine_verified_trip_copy($table,$column,$value,$source,[$row])===null ||
         !vitrine_trip_copy_row_visible($table,$row)) return false;
-    if ($kind==='fleet-vehicles') return !vitrine_find_fleet_vehicle($binding,$value);
     if ($kind==='edo-counterparties') {
         [,, $options]=vitrine_catalog_options($table,[$column=>$link]);
         return !isset($options[$column][vitrine_catalog_key($value)]);
@@ -316,6 +315,11 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     }
     if ($kind==='slot' && $column==='C' && $sourceRow!==null &&
         vitrine_historical_slot_copy($data['table'],$value,$source,[$sourceRow])) return [];
+    if ($value!=='' && $column==='O' && $sourceRow!==null
+        && vitrine_verified_trip_copy($data['table'],$column,$value,$source,[$sourceRow])!==null
+        && vitrine_trip_copy_row_visible($data['table'],$sourceRow)) {
+        return ['copiedTripVehicle'=>true];
+    }
     if ($value!=='' && isset(VITRINE_HISTORICAL_COPY_CATALOGS[$column])) {
         $link=vitrine_catalog_links($data['table'])[$column]??null;
         if (($link['kind']??null)===VITRINE_HISTORICAL_COPY_CATALOGS[$column]) {
@@ -673,8 +677,9 @@ function render_vitrine(): void {
     if ($directory==='entries' && is_scalar($_GET['id']??null)) {
         $kind=wquery('SELECT kind FROM catalogs WHERE id=?',[(int)$_GET['id']])->fetchColumn();
         if (is_string($kind) && workspace_fleet_retired_kind($kind)) {
-            $url='/vitrine?catalog=entries&id='.workspace_fleet_catalog('fleet-vehicles');
-            header('Location: '.(function_exists('app_url_path') ? app_url_path($url) : $url),true,302);
+            $catalogKind=in_array($kind,['drivers-detailed','drivers-legacy'],true) ? 'fleet-drivers' : 'carriers';
+            $url='/vitrine?catalog=entries&id='.workspace_fleet_catalog($catalogKind);
+            header('Location: '.app_url_path($url),true,302);
             return;
         }
     }

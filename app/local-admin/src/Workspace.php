@@ -583,7 +583,7 @@ function workspace_api(string $path): never {
         if(!empty($_GET['category'])){$where[]='h.category=?';$args[]=(string)$_GET['category'];}
         foreach(['from'=>'>=','to'=>'<='] as $key=>$op)if(!empty($_GET[$key])){ $date=(string)$_GET[$key];if(!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date))throw new ApiError('invalid_date','Некорректная дата фильтра.');$where[]="h.created_at $op ?";$args[]=$date.($key==='to'?' 23:59:59.999999':' 00:00:00'); }
         $limit=max(1,min(100,(int)($_GET['limit']??50)));$rows=wquery('SELECT h.*,t.title AS table_title,t.slug AS table_slug FROM change_history h LEFT JOIN table_definitions t ON t.id=h.table_id WHERE '.implode(' AND ',$where).' ORDER BY h.id DESC LIMIT '.($limit+1),$args)->fetchAll();$more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$events=[];
-        $fleetDocuments=workspace_fleet_catalog('fleet-vehicles')>0;
+        $fleetDocuments=workspace_fleet_catalog('fleet-drivers')>0;
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
             if ($r['table_slug']==='vyvoz') {
                 if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) continue;

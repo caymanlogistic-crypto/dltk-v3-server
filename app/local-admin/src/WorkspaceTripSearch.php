@@ -60,7 +60,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
-        !in_array($link['kind'],['unload-points','fleet-vehicles'],true));
+        $link['kind']!=='unload-points');
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
     $names=array_map(static fn(array $link): array=>vitrine_trip_people_catalog_names($link['id']),
         array_intersect_key($dependentLinks,['B'=>true,'S'=>true]));
