@@ -1,8 +1,12 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/WorkspaceTicketFiles.php';
 
 const WORKSPACE_TICKET_STATUSES = [
-    'new'=>'Новый', 'in_progress'=>'В работе', 'closed'=>'Закрыт',
+    'new'=>'Новый', 'in_progress'=>'В работе', 'closed'=>'Выполнено',
+];
+const WORKSPACE_TICKET_STATUS_GROUPS = [
+    'new'=>'Красный', 'in_progress'=>'Жёлтый', 'closed'=>'Зелёный',
 ];
 
 function workspace_tickets_can_manage(): bool {
@@ -112,32 +116,87 @@ function workspace_ticket_id(mixed $value): int {
     return $id;
 }
 
-function workspace_ticket_create(array $body): never {
-    $author = workspace_current_user();
+function workspace_tickets_require_create(): void {
     if (!workspace_tickets_can_create()) {
         throw new ApiError('forbidden', 'Для этого действия нет доступа.', 403);
     }
+}
+
+function workspace_ticket_recent(): never {
+    workspace_tickets_require_create();
+    $args = [workspace_current_user()['id']];
+    $where = '';
+    if (isset($_GET['before'])) {
+        $where = ' AND id<?';
+        $args[] = workspace_ticket_id($_GET['before']);
+    }
+    $rows = wquery(
+        'SELECT id,status,LEFT(description,120) AS preview FROM workspace_tickets
+         WHERE author_id=?'.$where.' ORDER BY id DESC LIMIT 6', $args
+    )->fetchAll();
+    $more = count($rows)>5;
+    if ($more) array_pop($rows);
+    $tickets = array_map(static fn(array $row): array => [
+        'id'=>(int)$row['id'], 'status'=>$row['status'], 'label'=>WORKSPACE_TICKET_STATUSES[$row['status']],
+        'preview'=>$row['preview']!=='' ? $row['preview'] : 'Файлы к тикету',
+    ], $rows);
+    json_response(['tickets'=>$tickets,'nextCursor'=>$more ? (int)end($rows)['id'] : null]);
+}
+
+function workspace_ticket_create(array $body, bool $multipart): never {
+    workspace_tickets_require_create();
+    $author = workspace_current_user();
     $description = is_string($body['description'] ?? null) ? trim($body['description']) : '';
-    if (!preg_match('/\S/u', $description) || mb_strlen($description)>4000) {
-        throw new ApiError('invalid_description', 'Введите описание длиной до 4000 символов.');
+    if (mb_strlen($description)>4000) {
+        throw new ApiError('invalid_description', 'Описание должно быть не длиннее 4000 символов.');
     }
     $key = $body['key'] ?? null;
     if (!is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
         throw new ApiError('invalid_request_key', 'Обновите страницу и повторите отправку.');
+    }
+    $files = $multipart ? workspace_ticket_uploaded_files() : [];
+    if ($multipart && ($body['fileCount'] ?? null)!==count($files)) {
+        throw new ApiError('invalid_attachments', 'Получены не все файлы. Повторите отправку.');
+    }
+    if (!preg_match('/\S/u', $description) && !$files) {
+        throw new ApiError('invalid_description', 'Введите описание или прикрепите файл.');
     }
     $args = [$author['id'], $key];
     $receipt = 'SELECT id,description FROM workspace_tickets WHERE author_id=? AND request_key=?';
     $ticket = wquery($receipt, $args)->fetch();
     if (!$ticket) {
         $context = workspace_ticket_context($body['context'] ?? null, $author['id']);
-        // The per-author key also deduplicates concurrent requests after a lost response.
-        wquery('INSERT INTO workspace_tickets (author_id,request_key,author_name,description,context)
-                VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id',
-            [...$args,$author['name'],$description,wjson($context)]);
-        $ticket = wquery($receipt, $args)->fetch();
+        $db = workspace_db();
+        $db->beginTransaction();
+        try {
+            $insert = wquery('INSERT INTO workspace_tickets (author_id,request_key,author_name,description,context)
+                              VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id',
+                [...$args,$author['name'],$description,wjson($context)]);
+            $ticket = wquery($receipt.' FOR UPDATE', $args)->fetch();
+            if ($insert->rowCount()===1) {
+                foreach ($files as $index=>$file) {
+                    $query = $db->prepare(
+                        'INSERT INTO workspace_ticket_files (ticket_id,position,filename,mime,sha256,contents) VALUES (?,?,?,?,?,?)'
+                    );
+                    $query->bindValue(1, (int)$ticket['id'], PDO::PARAM_INT);
+                    $query->bindValue(2, $index+1, PDO::PARAM_INT);
+                    $query->bindValue(3, $file['filename']);
+                    $query->bindValue(4, $file['mime']);
+                    $query->bindValue(5, $file['sha256']);
+                    $query->bindValue(6, $file['contents'], PDO::PARAM_LOB);
+                    $query->execute();
+                }
+            }
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $error;
+        }
     }
-    if ($ticket['description']!==$description) {
-        throw new ApiError('request_conflict', 'Текст изменился. Повторите отправку.', 409);
+    $savedFiles = wquery('SELECT sha256 FROM workspace_ticket_files WHERE ticket_id=? ORDER BY position', [(int)$ticket['id']])
+        ->fetchAll(PDO::FETCH_COLUMN);
+    if ($ticket['description']!==$description || $savedFiles!==array_column($files, 'sha256')) {
+        throw new ApiError('request_conflict', 'Текст или файлы изменились. Повторите отправку.', 409);
     }
     json_response(['id'=>(int)$ticket['id']]);
 }
@@ -162,13 +221,19 @@ function workspace_ticket_update(array $body): never {
 }
 
 function workspace_ticket_endpoint(string $method): never {
+    if ($method==='GET') workspace_ticket_recent();
     if ($method!=='POST') throw new ApiError('method', 'Метод не поддерживается.', 405);
-    $raw = file_get_contents('php://input', false, null, 0, 24577);
-    if ($raw===false || strlen($raw)>24576) throw new ApiError('invalid_body', 'Запрос слишком большой.', 413);
+    $multipart = str_starts_with(strtolower($_SERVER['CONTENT_TYPE'] ?? ''), 'multipart/form-data;');
+    if ($multipart && (int)($_SERVER['CONTENT_LENGTH'] ?? 0)>2000000) {
+        throw new ApiError('attachments_too_large', 'Общий размер файлов должен быть не больше 1,8 МБ.', 413);
+    }
+    $raw = $multipart ? ($_POST['ticket'] ?? null) : file_get_contents('php://input', false, null, 0, 24577);
+    if (!is_string($raw)) throw new ApiError('invalid_body', 'Некорректный запрос.');
+    if (strlen($raw)>24576) throw new ApiError('invalid_body', 'Запрос слишком большой.', 413);
     $body = json_decode($raw, true, 16);
     if (!is_array($body)) throw new ApiError('invalid_body', 'Некорректный запрос.');
     match ($body['action'] ?? null) {
-        'create'=>workspace_ticket_create($body),
+        'create'=>workspace_ticket_create($body, $multipart),
         'update'=>workspace_ticket_update($body),
         default=>throw new ApiError('invalid_ticket_action', 'Некорректное действие с тикетом.'),
     };

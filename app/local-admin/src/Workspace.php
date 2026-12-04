@@ -502,6 +502,7 @@ function workspace_tables(): array {
 function workspace_api(string $path): never {
     $method=$_SERVER['REQUEST_METHOD'];if(!in_array($method,['GET','POST'],true))throw new ApiError('method','Метод не поддерживается.',405);
     if ($path==='/api/workspace/tickets') workspace_ticket_endpoint($method);
+    if ($path==='/api/workspace/ticket-file') workspace_ticket_file_response($method);
     if ($path==='/api/workspace/activity-sample' && $method==='POST') workspace_activity_ingest();
     if ($path==='/api/workspace/employee-activity' && $method==='GET') workspace_activity_report();
     if($path==='/api/workspace/undo')workspace_undo_endpoint($method);
