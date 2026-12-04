@@ -152,7 +152,8 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
     $definition=workspace_role_matrix_definitions()[$permission]??null;
     if ($definition===null) throw new LogicException('Unknown role permission: '.$permission);
     if ($permission==='account.logout') return true;
-    return $overrides[$permission][$role]??($definition[1]===null || in_array($role,$definition[1],true));
+    return $overrides[$permission][$role]??($role==='superadmin' || $definition[1]===null ||
+        in_array($role,$definition[1],true));
 }
 
 function workspace_role_matrix_effective(string $permission,array $roles,array $overrides): bool {
@@ -220,7 +221,7 @@ function workspace_role_matrix_journal(string $section): ?string {
 }
 
 function workspace_role_matrix_is_admin(): bool {
-    return (runtime_config()['ROLE_MATRIX_EDITOR_ENABLED']??'')==='1' &&
+    return (runtime_config()['ROLE_MATRIX_EDITOR_ENABLED']??'1')==='1' &&
         in_array('superadmin',workspace_current_role_codes(),true);
 }
 
