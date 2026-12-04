@@ -44,7 +44,8 @@ function workspace_catalog_directory_model(): array {
     workspace_require('catalog',(string)$id,'view');
     $labels = match ($catalog['kind']) {
         'clients'=>['A'=>'Клиент','B'=>'Менеджер']+WORKSPACE_CLIENT_REQUISITE_LABELS,
-        'carriers'=>['A'=>'Перевозчик','B'=>'ИНН','C'=>'Идентификатор ЭДО','D'=>'Оператор ЭДО','E'=>'Логист'],
+        'carriers'=>['A'=>'Перевозчик','B'=>'ИНН','C'=>'Идентификатор ЭДО','D'=>'Оператор ЭДО','E'=>'Логист','F'=>'Транспорт перевозчика']+
+            WORKSPACE_CARRIER_REQUISITE_LABELS,
         'edo-operators'=>['A'=>'Код','B'=>'Оператор ЭДО'],
         'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']+workspace_edo_party_roles(),
         'margin-rules'=>['A'=>'Дата начала','B'=>'Минимум, %','C'=>'Минимум, ₽'],
@@ -89,6 +90,13 @@ function workspace_catalog_directory_model(): array {
             $column['multiline']=true;
             $column['readOnly']='Реквизит доступен для просмотра.';
         }
+        if ($kind==='carriers' && isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$letter])) {
+            $column['readOnly']='Реквизит доступен для просмотра.';
+            if ($letter==='I') $column['multiline']=true;
+        }
+        if ($kind==='carriers' && $letter==='F') {
+            $column+=['kind'=>'carrier-fleet','readOnly'=>'Откройте транспорт из ячейки.','export'=>false];
+        }
         if (in_array([$catalog['kind'],$letter],[['carriers','D'],['edo-counterparties','E']],true)) {
             $column['derivedSource']='По идентификатору ЭДО';
             $column['derivedEmptyLabel']='Оператор ЭДО не определён';
@@ -123,7 +131,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         (int)(workspace_client_grid_catalog()['id']??0)===$id;
     $clientRequisites=$kind==='clients' ? workspace_client_requisites($id) : [];
     $emptyClientRequisites=array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
-    $carrierValues=$kind==='carriers' ? workspace_carrier_directory_values($id) : [];
+    $carrierValues=$kind==='carriers' ? workspace_carrier_directory_values($id,true) : [];
     $logistChoices=$kind==='carriers' && $canEdit && !$archive ? workspace_carrier_logist_choices() : [];
     $unload = $kind==='unload-points';
     $managers=$kind==='managers';
@@ -204,6 +212,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             'singleLine'=>array_fill_keys(array_keys($values),true),'baseHash'=>workspace_catalog_directory_hash($id,$entryId),
             'edits'=>array_fill_keys(array_keys($values),['revision'=>(int)$entry['revision']])];
         if (isset($terminalPrices)) unset($row['singleLine']['D'],$row['edits']['D']);
+        if ($kind==='carriers') unset($row['singleLine']['I'],$row['edits']['I']);
         if ($terminalDetails!==null) {
             unset($row['singleLine']['E'],$row['singleLine']['F'],$row['edits']['E'],$row['edits']['F']);
         }
@@ -288,14 +297,14 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         }
         unset($row);
     }
-    $details = $terminalDetails!==null
+    $details = $kind==='carriers' ? false : ($terminalDetails!==null
         ? ($terminalDetails ? ['unkeyedCount'=>count((array)($terminalDetails['unkeyed']??[]))] : false)
         : wquery("SELECT COALESCE(JSON_LENGTH(JSON_EXTRACT(value,'$.unkeyed')),0) AS unkeyedCount
-            FROM workspace_meta WHERE `key`=?",['catalog_details_'.$id])->fetch();
+            FROM workspace_meta WHERE `key`=?",['catalog_details_'.$id])->fetch());
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
         'catalogGrid'=>['id'=>$id,'archive'=>$archive,'showAll'=>$showAll,'search'=>$search,'canEdit'=>$canEdit,
             'syncLabel'=>$canEdit && function_exists('workspace_catalog_source_label') ? workspace_catalog_source_label($id) : null,
-            'standaloneCard'=>$kind==='carriers','clientManagers'=>$clientManagerCard,
+            'carrierFleet'=>$kind==='carriers','clientManagers'=>$clientManagerCard,
             'hasDetails'=>(bool)$details,'unkeyedCount'=>(int)($details['unkeyedCount'] ?? 0),
             'unloadPoints'=>$unload,'partyRoles'=>$partyRoles,'partyRole'=>$roleFilter,
             'relatedLabel'=>$kind==='terminals-main' ? 'Открыть тарифы' : ($clientCatalog ? 'Открыть клиента' : null),
@@ -335,6 +344,9 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $entry = wquery('SELECT * FROM catalog_entries WHERE catalog_id=? AND id=? AND active=TRUE',[$id,$body['row']])->fetch();
     if (!$entry) throw new ApiError('not_found','Запись не найдена.',404);
     $kind = $model['catalogKind'];
+    if ($kind==='carriers' && ($column==='F' || isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$column]))) {
+        throw new ApiError('forbidden',$column==='F' ? 'Откройте транспорт из ячейки.' : 'Реквизит доступен для просмотра.',403);
+    }
     if ($kind==='terminals-main' && $column==='C') throw new ApiError('forbidden','Откройте тарифы из ячейки.',403);
     if ($kind==='terminals-main' && $column==='D') {
         throw new ApiError('forbidden','Скидки редактируются на вкладке «Скидки» в справочнике «Терминалы».',403);

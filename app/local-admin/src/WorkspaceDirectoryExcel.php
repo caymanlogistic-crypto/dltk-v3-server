@@ -113,7 +113,7 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
     $required=array_diff($labels,['Пароль','Доп. телефон']);
     if ($kind==='clients') $required=array_diff_key($required,WORKSPACE_CLIENT_REQUISITE_LABELS);
     if ($kind==='terminals-main') $required=array_diff_key($required,WORKSPACE_TERMINAL_REQUISITE_LABELS);
-    if ($kind==='carriers') unset($required['D']);
+    if ($kind==='carriers') $required=array_diff_key($required,['D'=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
     if ($kind==='edo-counterparties') unset($required['E']);
     if (count($header)!==count(array_unique($header)) || array_diff($header,$allowed) ||
         array_diff($required,$header) || (in_array('ID записи',$header,true)!==in_array('Версия записи',$header,true))) {
@@ -241,6 +241,15 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
                 foreach (array_intersect_key(WORKSPACE_TERMINAL_REQUISITE_LABELS,$schema['labels']) as $column=>$label) {
                     $saved=$old['values'][$column]??'';
                     if (isset($positions[$label]) && workspace_terminal_requisite_text($cells[$positions[$label]]??'')!==$saved) {
+                        directory_xlsx_error('Реквизит «'.$label.'» доступен только для просмотра.');
+                    }
+                    $values[$column]=$saved;
+                }
+            }
+            if ($kind==='carriers') {
+                foreach (array_intersect_key(WORKSPACE_CARRIER_REQUISITE_LABELS,$schema['labels']) as $column=>$label) {
+                    $saved=$old['values'][$column]??'';
+                    if (isset($positions[$label]) && $values[$column]!==$saved) {
                         directory_xlsx_error('Реквизит «'.$label.'» доступен только для просмотра.');
                     }
                     $values[$column]=$saved;
