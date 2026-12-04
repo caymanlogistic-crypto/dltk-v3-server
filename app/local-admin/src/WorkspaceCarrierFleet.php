@@ -11,6 +11,16 @@ function workspace_carrier_fleet_entry(int $catalogId, int $entryId): array {
     return $entry;
 }
 
+function workspace_carrier_fleet_summary(array $lists): string {
+    $count=count($lists['tractors']??[])+count($lists['trailers']??[]);
+    return $count.' ед.';
+}
+
+function workspace_carrier_fleet_can_edit(int $catalogId): bool {
+    return workspace_can('catalog',(string)$catalogId,'edit')
+        && (!function_exists('workspace_catalog_matrix_can_edit') || workspace_catalog_matrix_can_edit('carriers'));
+}
+
 function workspace_carrier_fleet_lists(array $state): array {
     $lists=[];
     foreach (['tractors','trailers'] as $type) {
@@ -20,6 +30,7 @@ function workspace_carrier_fleet_lists(array $state): array {
 }
 
 function workspace_carrier_fleet_card(int $catalogId, int $entryId): array {
+    workspace_require_catalog_directory('carriers');
     $entry=workspace_carrier_fleet_entry($catalogId,$entryId);
     $state=workspace_client_catalog_metadata('carrier_fleet_'.$entryId);
     $lists=workspace_carrier_fleet_lists($state);
@@ -33,7 +44,8 @@ function workspace_carrier_fleet_card(int $catalogId, int $entryId): array {
     unset($rows);
     return ['id'=>$entryId,'name'=>$entry['name'],'legalName'=>$state['legalName']??'',
         'workingName'=>$state['workingName']??'','revision'=>(int)($state['revision']??0),
-        'canEdit'=>(bool)$entry['active'] && workspace_can('catalog',(string)$catalogId,'edit')]+$lists;
+        'summary'=>workspace_carrier_fleet_summary($lists),
+        'canEdit'=>(bool)$entry['active'] && workspace_carrier_fleet_can_edit($catalogId)]+$lists;
 }
 
 function workspace_carrier_fleet_validate(mixed $rows, array $previous, bool $trailer): array {
@@ -83,7 +95,8 @@ function workspace_carrier_fleet_save(array $body): array {
     $catalogId=$body['catalogId']??null;
     $entryId=$body['entryId']??null;
     if (!is_int($catalogId) || !is_int($entryId)) throw new ApiError('invalid_edit','Выберите перевозчика.');
-    workspace_require('catalog',(string)$catalogId,'edit');
+    workspace_require_catalog_directory('carriers');
+    if (!workspace_carrier_fleet_can_edit($catalogId)) throw new ApiError('forbidden','Для этого действия нет доступа.',403);
     workspace_begin();
     try {
         $entry=workspace_carrier_fleet_entry($catalogId,$entryId);

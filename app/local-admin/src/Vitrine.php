@@ -144,6 +144,10 @@ function vitrine_rows_endpoint(): never {
     if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['terminalRequisites']??null)!=='1') {
         $columns=array_filter($columns,static fn(array $column): bool=>!isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$column['letter']]));
     }
+    if (($data['table']['catalogKind']??null)==='carriers' && ($_GET['carrierFleetColumns']??null)!=='1') {
+        $columns=array_filter($columns,static fn(array $column): bool=>
+            $column['letter']!=='F' && !isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$column['letter']]));
+    }
     $exportTripValues = $directory===null && $data['table']['slug']==='vyvoz' && array_key_exists('excelColumns',$_GET);
     if ($exportTripValues) {
         $requestedColumns = $_GET['excelColumns'];

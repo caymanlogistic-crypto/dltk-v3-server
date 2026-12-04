@@ -828,7 +828,7 @@
       return;
     }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
-      'client-managers':window.VitrineClientManagers}[cell.dataset.kind];
+      'client-managers':window.VitrineClientManagers,'carrier-fleet':window.VitrineCarrierFleet}[cell.dataset.kind];
     const tripAction=cell.querySelector('[data-trip-services-button]');
     if (tripAction) {
       tripAction.click();

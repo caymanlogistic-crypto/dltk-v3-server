@@ -37,6 +37,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
           <?php if ($initialLayout['visiblePinned']): ?>data-initial-pinned="<?= $escape(implode(',',$initialLayout['visiblePinned'])) ?>"<?php endif; ?>
           <?php if ($initialTripWindow!==null): ?>data-initial-window="<?= $escape(wjson(array_diff_key($initialTripWindow,['entries'=>true]))) ?>"<?php endif; ?>
           <?php if (workspace_catalog_shows_terminal_requisites($currentTable['catalogKind']??'')): ?>data-terminal-requisites<?php endif; ?>
+          <?php if (!empty($catalogGrid['carrierFleet'])): ?>data-carrier-fleet-columns<?php endif; ?>
           <?= ($currentTable['catalogKind']??null)==='clients' ? ' data-client-requisites' : '' ?><?= $isAvtovyvoz ? ' data-row-page-size="'.WORKSPACE_AVTOVYVOZ_PAGE_SIZE.'"' : '' ?><?= $loginArrival ? ' data-vitrine-login-arrival' : '' ?>>
           <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif ($tripView!==''): ?>Автовывоз. <?= $escape(WORKSPACE_TRIP_VIEW_LABELS[$tripView]) ?>.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
           <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>

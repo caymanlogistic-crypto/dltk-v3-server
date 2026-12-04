@@ -107,7 +107,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               if ($exportTripValues):
             ?>
             <td data-column="<?= $escape($letter) ?>"<?php if ($compactInput!==null): ?> data-compact-input="<?= $escape($compactInput) ?>"<?php endif; ?><?php if ($tripPersonName): ?> data-trip-person-name="<?= $escape($value) ?>"<?php endif; ?>><?php else:
-              $opensCard = in_array($kind,['unload-contacts','client-unload-points','client-managers'],true);
+              $opensCard = in_array($kind,['unload-contacts','client-unload-points','client-managers','carrier-fleet'],true);
               $orderStatus = $row['orderStatuses'][$letter] ?? ($letter==='B' && !isset($catalogGrid) ? ($row['orderStatus'] ?? null) : null);
               $orderFill = $letter==='B' ? ($row['orderFill'] ?? ($orderStatus ? workspace_client_order_status($orderStatus)['color'] : '')) : '';
               $orderFill = $row['fieldColorFills'][$letter] ?? $orderFill;
