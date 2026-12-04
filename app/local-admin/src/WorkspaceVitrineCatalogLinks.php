@@ -55,7 +55,7 @@ function vitrine_bound_catalog_menu(array $tables): array {
         if($table['slug']!=='vyvoz')continue;
         $links=vitrine_catalog_links($table);
         $items=[];
-        foreach(['E','I','K','M','O','S','T','U','U2','AZ'] as $field){
+        foreach(['E','I','K','M','O','P','S','T','U','U2','AZ'] as $field){
             if ($field==='AZ' && !workspace_can('field',$field,'view',$table['id'])) continue;
             $link=$links[$field]??null;
             if (!$link || !workspace_catalog_directory_available($link['kind'])
@@ -237,7 +237,7 @@ function vitrine_derived_catalog_columns(array $links): array {
 }
 
 function vitrine_require_manual_field(array $table,string $column): void {
-    if ($table['slug']==='vyvoz' && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {
+    if ($table['slug']==='vyvoz' && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || $column===WORKSPACE_TRIP_IDLE_INVOICE_COLUMN || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {
         throw new ApiError('readonly',WORKSPACE_TRIP_INVOICE_EDIT_NOTE,403);
     }
     if ($column==='P' && isset(vitrine_catalog_links($table)['P'])) {

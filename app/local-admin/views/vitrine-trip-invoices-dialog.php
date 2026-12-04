@@ -1,13 +1,14 @@
 <?php foreach ($invoiceGroups as $group):
-    $terminalInvoice=$group==='terminal';
     $dialogId='trip-invoices-'.$group;
-    $labels=['client'=>'Клиент (К)','provider'=>$terminalInvoice ? 'Терминал (П)' : 'Перевозчик (П)'];
+    $title=workspace_trip_invoice_title($group);
+    $labels=$group==='idle' ? ['client'=>'Выставленный счёт','provider'=>'Полученный счёт']
+        : ['client'=>'Клиент (К)','provider'=>$group==='terminal' ? 'Терминал (П)' : 'Перевозчик (П)'];
 ?>
 <dialog class="vitrine-catalog-dialog vitrine-trip-invoice-dialog" id="<?= $escape($dialogId) ?>"
         data-trip-invoices-dialog="<?= $escape($group) ?>" aria-labelledby="<?= $escape($dialogId.'-title') ?>">
   <form novalidate>
     <header class="modal-head">
-      <h2 class="modal-title" id="<?= $escape($dialogId.'-title') ?>"><?= $terminalInvoice ? 'Счета по терминальным услугам' : 'Счета по перевозке' ?></h2>
+      <h2 class="modal-title" id="<?= $escape($dialogId.'-title') ?>"><?= $escape($title) ?></h2>
     </header>
     <div class="modal-body">
       <p data-trip-invoices-status role="status">Загрузка…</p>
@@ -24,7 +25,7 @@
             <span class="field-label">Сумма счёта, ₽</span>
             <input class="field-input vitrine-money-input" type="text" inputmode="decimal" data-trip-invoice-amount maxlength="22">
           </label>
-          <div class="vitrine-invoice-expected" data-trip-invoice-expected>
+          <div class="vitrine-invoice-expected" data-trip-invoice-expected hidden>
             <span class="field-label">По расчёту</span>
             <strong data-trip-invoice-expected-amount>—</strong>
             <span class="vitrine-invoice-difference" data-trip-invoice-difference aria-live="polite"></span>

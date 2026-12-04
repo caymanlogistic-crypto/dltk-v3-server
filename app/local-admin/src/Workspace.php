@@ -146,19 +146,26 @@ const WORKSPACE_TRIP_VIEW_COMMON_COLUMNS=['B','E','F','H','I'];
 const WORKSPACE_TRIP_INVOICE_NUMBERS=[
     'CU'=>'Номер счета (К)','CW'=>'Номер счета (П)',
     'CY'=>'Номер счета ТО (К)','DA'=>'Номер счета ТО (П)',
+    'DJ'=>'Номер выставленного счёта за простой','DL'=>'Номер полученного счёта за простой',
 ];
 const WORKSPACE_TRIP_INVOICE_AMOUNTS=[
     'CV'=>'Сумма (К)','CX'=>'Сумма (П)',
     'CZ'=>'Сумма ТО (К)','DB'=>'Сумма ТО (П)',
+    'DK'=>'Сумма выставленного счёта за простой','DM'=>'Сумма полученного счёта за простой',
 ];
 const WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS=['CY','CZ','DA','DB'];
 const WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS=['CU','CV','CW','CX'];
-const WORKSPACE_TRIP_INVOICE_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS];
+const WORKSPACE_TRIP_IDLE_INVOICE_FACTS=['DJ','DK','DL','DM'];
+const WORKSPACE_TRIP_IDLE_INVOICE_FIELDS=['DJ'=>'CU','DK'=>'CV','DL'=>'CW','DM'=>'CX'];
+const WORKSPACE_TRIP_IDLE_INVOICE_COLUMN='DI';
+const WORKSPACE_TRIP_INVOICE_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,
+    ...WORKSPACE_TRIP_IDLE_INVOICE_FACTS];
 const WORKSPACE_TRIP_INVOICE_GROUPS=[
     'transport'=>['client'=>['number'=>'CU','amount'=>'CV','expected'=>'X'],
         'provider'=>['number'=>'CW','amount'=>'CX','expected'=>'Y']],
     'terminal'=>['client'=>['number'=>'CY','amount'=>'CZ','expected'=>'DC'],
         'provider'=>['number'=>'DA','amount'=>'DB','expected'=>'DD']],
+    'idle'=>['client'=>['number'=>'DJ','amount'=>'DK'],'provider'=>['number'=>'DL','amount'=>'DM']],
 ];
 const WORKSPACE_TRIP_INVOICE_EDIT_NOTE='Откройте ввод счетов по иконке в строке.';
 const WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS=[
@@ -169,12 +176,13 @@ const WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS=[
 const WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS=['DC'=>'Доход ТО','DD'=>'Расход ТО','DE'=>'Маржа ТО (расчёт)'];
 const WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS=['DC','DD','DE'];
 const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COLUMNS,'DF',
-    ...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,'DH','DG'];
+    ...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,'DH','DG',
+    WORKSPACE_TRIP_IDLE_INVOICE_COLUMN,...WORKSPACE_TRIP_IDLE_INVOICE_FACTS];
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
     'terminal-expenses'=>WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,
-    'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z','DF','CZ','DB','DH','DG'],
+    'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z','DF','CZ','DB','DH','DG',WORKSPACE_TRIP_IDLE_INVOICE_COLUMN],
 ];
 const WORKSPACE_TRIP_VIEW_LABELS=[
     ''=>'Основное',
@@ -183,12 +191,14 @@ const WORKSPACE_TRIP_VIEW_LABELS=[
 ];
 
 function workspace_trip_settlement_columns_unavailable_to_tab(): array {
+    $idle=[WORKSPACE_TRIP_IDLE_INVOICE_COLUMN,...WORKSPACE_TRIP_IDLE_INVOICE_FACTS];
     return match ($_GET['tripInvoiceColumns']??null) {
-        '5'=>[],
-        '4'=>['DH'],
-        '3'=>array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS),
-        '2'=>[...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS)],
-        '1'=>[...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,...array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS)],
+        '6'=>[],
+        '5'=>$idle,
+        '4'=>['DH',...$idle],
+        '3'=>[...array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS),...$idle],
+        '2'=>[...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS),...$idle],
+        '1'=>[...WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS,...WORKSPACE_TRIP_TERMINAL_INVOICE_COLUMNS,...array_keys(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS),...$idle],
         default=>WORKSPACE_TRIP_SETTLEMENT_COLUMNS,
     };
 }
@@ -210,14 +220,20 @@ function workspace_project_trip_api_columns(array $columns): array {
 
 function workspace_vitrine_field_visible(array $column,int $tableId): bool {
     return workspace_can('field',$column['letter'],'view',$tableId)
-        && (!isset($column['tripServiceParent']) || workspace_can('field',$column['tripServiceParent'],'view',$tableId));
+        && (!isset($column['tripServiceParent']) || workspace_can('field',$column['tripServiceParent'],'view',$tableId))
+        && (!isset($column['tripInvoiceParent']) || workspace_can('field',$column['tripInvoiceParent'],'view',$tableId));
+}
+
+function workspace_trip_invoice_field_allowed(string $column,string $action,int $tableId): bool {
+    $parent=WORKSPACE_TRIP_IDLE_INVOICE_FIELDS[$column]??null;
+    return workspace_can('field',$column,$action,$tableId)
+        && ($parent===null || workspace_can('field',$parent,$action,$tableId));
 }
 
 function workspace_trip_view_columns(array $columns,string $view,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
-    if ($view!=='counterparty-settlements') {
-        $byLetter=array_diff_key($byLetter,array_fill_keys(WORKSPACE_TRIP_SETTLEMENT_COLUMNS,true));
-    }
+    $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
+    $byLetter=array_diff_key($byLetter,array_fill_keys($omitted,true));
     $ordered=[];
     foreach (WORKSPACE_TRIP_VIEW_COLUMNS[$view]??[] as $letter) {
         if (isset($byLetter[$letter])) $ordered[$letter]=$byLetter[$letter];
@@ -250,10 +266,10 @@ function workspace_trip_view_layout(array $grid,string $view): array {
         $grid['columnVisibilityVersion']=1;
     }
     if ($view==='counterparty-settlements') {
-        $grid['columnOrderVersion']=3;
+        $grid['columnOrderVersion']=4;
         $grid['columnOrderBefore']=['CY'=>WORKSPACE_TRIP_TERMINAL_TOTAL_COLUMNS];
         $grid['columnOrderBeforeVersion']=1;
-        $grid['columnOrderAfter']=['CX'=>['DF'],'DB'=>['DH','DG']];
+        $grid['columnOrderAfter']=['CX'=>['DF'],'DB'=>['DH','DG'],'DG'=>[WORKSPACE_TRIP_IDLE_INVOICE_COLUMN]];
     }
     return $grid;
 }
@@ -279,6 +295,9 @@ function workspace_table(?string $slug=null): array {
                     $column=['letter'=>$letter,'label'=>$invoiceLabels[$letter],
                         'readOnly'=>WORKSPACE_TRIP_INVOICE_EDIT_NOTE,'tripInvoiceGroup'=>$group,'tripInvoiceSide'=>$side];
                     if ($kind==='amount') $column['compactInput']='decimalMoney';
+                    if (isset(WORKSPACE_TRIP_IDLE_INVOICE_FIELDS[$letter])) {
+                        $column['tripInvoiceParent']=WORKSPACE_TRIP_IDLE_INVOICE_FIELDS[$letter];
+                    }
                     $t['columns'][]=$column;
                 }
             }
@@ -291,6 +310,8 @@ function workspace_table(?string $slug=null): array {
                 'readOnly'=>$field['opensInvoices'] ? WORKSPACE_TRIP_INVOICE_EDIT_NOTE : 'Рассчитывается по суммам счетов ТО.']
                 + ($field['opensInvoices'] ? ['tripInvoiceGroup'=>$field['group'],'tripInvoiceResult'=>true] : []);
         }
+        $t['columns'][]=['letter'=>WORKSPACE_TRIP_IDLE_INVOICE_COLUMN,'label'=>'Простои','tripInvoiceParent'=>'DF',
+            'readOnly'=>WORKSPACE_TRIP_INVOICE_EDIT_NOTE,'tripInvoiceGroup'=>'idle','tripInvoiceResult'=>true];
         require_once __DIR__.'/WorkspaceTripServices.php';
         $operations=workspace_trip_service_operation_columns($t);
         if ($operations) {
@@ -570,7 +591,7 @@ function workspace_api(string $path): never {
             if ($r['table_slug']==='vyvoz') {
                 if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) continue;
                 if (in_array($r['field_key'],[...WORKSPACE_TRIP_INVOICE_COLUMNS,'X','Y'],true) &&
-                    !workspace_can('field',$r['field_key'],'view',(int)$r['table_id'])) continue;
+                    !workspace_trip_invoice_field_allowed($r['field_key'],'view',(int)$r['table_id'])) continue;
                 $serviceFields=match ($r['category']) {
                     'terminal-services'=>['BL',...WORKSPACE_TRIP_SERVICE_FIELDS],
                     'terminal-service-commission'=>['BL','BK'],

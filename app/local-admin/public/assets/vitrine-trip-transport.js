@@ -4,6 +4,14 @@
   const dialog=document.getElementById('trip-transport-dialog');
   if (!dialog) return;
   const form=dialog.querySelector('form');
+  const addDialog=document.getElementById('trip-transport-add-dialog');
+  const addForm=addDialog.querySelector('form');
+  const addVehicle=addDialog.querySelector('[data-transport-add-vehicle]');
+  const addDriver=addDialog.querySelector('[data-transport-add-driver]');
+  const addSave=addForm.querySelector('button[type=submit]');
+  const addCancel=addForm.querySelector('[data-transport-add-cancel]');
+  const addTitles={tractor:'Добавить тягач',trailer:'Добавить полуприцеп',driver:'Добавить водителя'};
+  let addition;
   const save=form.querySelector('button[type="submit"]');
   const cancel=dialog.querySelector('[data-transport-cancel]');
   const copyData=dialog.querySelector('[data-transport-copy-data]');
@@ -34,6 +42,21 @@
     title.textContent=label;
     title.htmlFor=control.field.id='vitrine-transport-'+key;
     wrap.replaceChildren(title,control.element);
+    if (addTitles[key]) {
+      const pickerRow=document.createElement('div');
+      pickerRow.className='vitrine-transport-picker';
+      const trigger=document.createElement('button');
+      trigger.type='button';
+      trigger.className='btn btn-secondary';
+      trigger.textContent='+';
+      trigger.title=addTitles[key];
+      trigger.setAttribute('aria-label',addTitles[key]);
+      trigger.setAttribute('aria-haspopup','dialog');
+      trigger.addEventListener('click',()=>openAddition(key,trigger));
+      pickerRow.append(control.element,trigger);
+      wrap.append(pickerRow);
+      control.addButton=trigger;
+    }
     return control;
   }
   function update(state) {
@@ -62,7 +85,9 @@
     copyData.disabled=state.saving || !state.preview || !window.VitrineTripDetails;
     state.tractor.field.disabled=state.saving || !state.fleet.tractors.length;
     state.trailer.field.disabled=state.saving || !state.fleet.trailers.length;
-    if (state.driver) state.driver.field.disabled=state.saving;
+    const hasCarrier=Boolean(carrierKey && carrierKey!=='legacy' && carrierKey===state.carrierId);
+    state.tractor.addButton.disabled=state.trailer.addButton.disabled=state.saving || !hasCarrier;
+    if (state.driver) state.driver.field.disabled=state.driver.addButton.disabled=state.saving;
   }
   function showFleet(state,tractor='',trailer='',initial=false) {
     const carrier=state.carrier.resolveValue();
@@ -81,6 +106,64 @@
     fleetStatus.hidden=!warnings.length;
     update(state);
   }
+
+  function openAddition(kind,trigger) {
+    const state=active;
+    if (!state || trigger.disabled || addition) return;
+    const driver=kind==='driver';
+    addForm.reset();
+    addDialog.querySelector('[data-transport-add-title]').textContent=addTitles[kind];
+    const carrierId=state.carrier.resolveValue();
+    addDialog.querySelector('[data-transport-add-carrier]').textContent=
+      state.data.carriers.find(option=>option.value===carrierId)?.label ?? '';
+    for (const [group,hidden] of [[addVehicle,driver],[addDriver,!driver]]) {
+      group.hidden=hidden;
+      for (const input of group.querySelectorAll('input')) input.disabled=hidden;
+    }
+    addition={state,kind,trigger,carrierId,busy:false};
+    addDialog.showModal();
+    (driver ? addDriver : addVehicle).querySelector('input').focus();
+  }
+
+  addForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (!addition || addition.busy) return;
+    const context=addition;
+    const {state,kind,carrierId}=context;
+    const input=Object.fromEntries(new FormData(addForm));
+    const payload={action:'addTripTransportOption',row:Number(state.origin.dataset.row),kind,
+      ...(kind==='driver' ? {driver:input} : {carrierId:Number(carrierId),vehicle:input})};
+    context.busy=addSave.disabled=addCancel.disabled=true;
+    try {
+      const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
+        method:'POST',credentials:'same-origin',signal:state.request.signal,
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(payload)
+      });
+      const result=await readResult(response);
+      if (kind==='driver') {
+        state.data.drivers.push(result.option);
+        state.driver.replaceOptions([text('Без водителя'),...state.data.drivers],result.option.value);
+        update(state);
+      } else {
+        state.data.fleets[carrierId]=result.fleet;
+        showFleet(state,kind==='tractor' ? result.option.value : state.tractor.resolveValue(),
+          kind==='trailer' ? result.option.value : state.trailer.resolveValue());
+      }
+      addDialog.close();
+      window.PlanexNotifications.show({tone:'success',message:kind==='driver' ? 'Водитель добавлен.' : 'Транспорт добавлен.'});
+    } catch (error) {
+      if (!state.request.signal.aborted) notify(error.message);
+    } finally {
+      context.busy=addSave.disabled=addCancel.disabled=false;
+    }
+  });
+  addCancel.addEventListener('click',()=>addDialog.close());
+  addDialog.addEventListener('cancel',event=>{if (addition?.busy) event.preventDefault();});
+  addDialog.addEventListener('close',()=>{
+    const trigger=addition?.trigger;
+    addition=null;
+    if (trigger?.isConnected && !trigger.disabled) trigger.focus({preventScroll:true});
+  });
 
   async function open(origin,firstCharacter=null) {
     if (!origin || active || window.VitrineGrid.editing()) return;

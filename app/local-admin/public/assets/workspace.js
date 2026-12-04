@@ -70,6 +70,44 @@
    details.setAttribute('aria-label','Операции сотрудника '+employee.name+', '+employee.operations);
    return details;
  }
+ const activityClock = new Intl.DateTimeFormat('ru-RU', {
+   timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit',second:'2-digit',
+ });
+ function activityLocalDate(value) {
+   return new Date(value+'T00:00:00Z').toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
+ }
+ function activityTimeButton(employee,query,dates) {
+   if (!employee.totalSeconds) return activityDuration(0);
+   const details=button(activityDuration(employee.totalSeconds),async()=>{
+     const {d,b}=modal('Время работы · '+employee.name);
+     const status=el('p','ws-muted','Загрузка…');
+     status.setAttribute('role','status');
+     d.addEventListener('close',()=>{if (details.isConnected) details.focus();},{once:true});
+     const employeeQuery=new URLSearchParams(query);
+     employeeQuery.set('user',String(employee.userId));
+     b.append(el('p','ws-muted',dates+' · МСК'),status);
+     try {
+       const {hours}=await api('employee-activity?'+employeeQuery);
+       if (!d.open) return;
+       status.remove();
+       if (!hours.length) {
+         b.append(el('p','ws-empty','За этот период время работы не зафиксировано.'));
+         return;
+       }
+       b.append(table(['Дата','Первая отметка','Последняя отметка','Просмотр таблиц','Активное время'],hours.map(hour=>[
+         activityLocalDate(hour.hour.slice(0,10)),activityClock.format(hour.firstSecond*1000),
+         activityClock.format(hour.lastSecond*1000),activityDuration(hour.readingSeconds),activityDuration(hour.activeSeconds),
+       ])));
+     } catch(e) {
+       if (!d.open) return;
+       status.textContent='Не удалось загрузить время работы.';
+       error(e);
+     }
+   });
+   details.setAttribute('aria-haspopup','dialog');
+   details.setAttribute('aria-label','Время работы сотрудника '+employee.name+', '+details.textContent);
+   return details;
+ }
  async function activity() {
    const toolbar=el('div','ws-toolbar');
    const period=select('Период',[{value:'day',label:'День'},{value:'week',label:'Неделя'}],
@@ -93,9 +131,6 @@
    window.VitrineCalendar.attachTrigger(date,calendar);
    toolbar.append(period.wrap,dateField);
    root.replaceChildren(toolbar,holder);
-   function localDate(value) {
-     return new Date(value+'T00:00:00Z').toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
-   }
    async function load() {
      const request=++generation;
      const query=new URLSearchParams({period:period.field.value});
@@ -104,9 +139,9 @@
      if (request!==generation) return;
      calendar.max=report.today;
      selected=report.date;
-     date.textContent=localDate(selected);
+     date.textContent=activityLocalDate(selected);
      date.setAttribute('aria-label','Дата, МСК · '+date.textContent);
-     const dates=report.from===report.to ? localDate(report.from) : localDate(report.from)+' – '+localDate(report.to);
+     const dates=report.from===report.to ? activityLocalDate(report.from) : activityLocalDate(report.from)+' – '+activityLocalDate(report.to);
      holder.replaceChildren(el('h2','',dates));
      if (!report.hasCoverage) {
        holder.append(el('p','ws-empty',report.startedAt
@@ -118,7 +153,7 @@
        holder.append(el('p','ws-empty','Сбор данных в этом периоде начат '+time(report.startedAt)+'.'));
      }
      holder.append(table(['Сотрудник','Итого работа в системе','Просмотр таблиц','Активное время','Операции'],
-       report.employees.map(employee=>[employee.name,activityDuration(employee.totalSeconds),
+       report.employees.map(employee=>[employee.name,activityTimeButton(employee,new URLSearchParams({period:period.field.value,date:report.date}),dates),
          activityDuration(employee.readingSeconds),activityDuration(employee.activeSeconds),activityOperationButton(employee)])));
    }
    period.wrap.addEventListener('change',()=>load().catch(error));
