@@ -49,6 +49,7 @@ ACTIVE_ACCOUNT = (
     "u.active=1 AND NOT EXISTS (SELECT 1 FROM workspace_meta p "
     "WHERE p.`key`=CONCAT('employee_access_paused_',u.id))"
 )
+RAW_EVENTS_ALLOWED = "NOT EXISTS (SELECT 1 FROM access_rules)"
 
 
 def authenticate(ticket):
@@ -60,7 +61,8 @@ def authenticate(ticket):
         with db.cursor() as cur:
             cur.execute('SELECT t.user_id,u.auth_version,u.name FROM ws_tickets t JOIN users u ON u.id=t.user_id '
                         'WHERE t.token_hash=%s AND t.consumed_at IS NULL AND t.expires_at>UTC_TIMESTAMP(6) AND '
-                        + ACTIVE_ACCOUNT + ' FOR UPDATE', (hashlib.sha256(ticket.encode()).hexdigest(),))
+                        + ACTIVE_ACCOUNT + ' AND ' + RAW_EVENTS_ALLOWED + ' FOR UPDATE',
+                        (hashlib.sha256(ticket.encode()).hexdigest(),))
             user = cur.fetchone()
             if user:
                 cur.execute('UPDATE ws_tickets SET consumed_at=UTC_TIMESTAMP(6) WHERE token_hash=%s', (hashlib.sha256(ticket.encode()).hexdigest(),))
@@ -93,7 +95,9 @@ def validate_target(cell):
     db = connection()
     try:
         with db.cursor() as cur:
-            cur.execute('SELECT t.columns_json FROM table_definitions t JOIN records r ON r.table_id=t.id WHERE t.slug=%s AND r.row_num=%s AND r.archived=0 AND NOT EXISTS(SELECT 1 FROM access_rules)', (cell['tableSlug'], cell['row']))
+            cur.execute('SELECT t.columns_json FROM table_definitions t JOIN records r ON r.table_id=t.id '
+                        'WHERE t.slug=%s AND r.row_num=%s AND r.archived=0 AND ' + RAW_EVENTS_ALLOWED,
+                        (cell['tableSlug'], cell['row']))
             row = cur.fetchone()
             return bool(row and any(c.get('letter') == cell['column'] for c in json.loads(row['columns_json'])))
     finally:
@@ -114,18 +118,19 @@ class Hub:
         try:
             self.db.ping(reconnect=True)
             with self.db.cursor() as cur:
+                cur.execute('SELECT ' + RAW_EVENTS_ALLOWED + ' AS raw_events_allowed')
+                if not cur.fetchone()['raw_events_allowed']:
+                    return [], None, True
                 users = None
-                restricted = False
                 if check_auth:
-                    cur.execute('SELECT EXISTS(SELECT 1 FROM access_rules) AS restricted')
-                    restricted = bool(cur.fetchone()['restricted'])
                     cur.execute('SELECT u.id,u.name,(' + ACTIVE_ACCOUNT + ') AS active,u.auth_version FROM users u')
                     users = {int(u['id']): u for u in cur.fetchall()}
                 columns = 'id,event_type,payload'
                 if self.diagnostics:
                     columns += ',TIMESTAMPDIFF(MICROSECOND,created_at,UTC_TIMESTAMP(6)) AS diagnostics_age_us'
-                cur.execute(f'SELECT {columns} FROM outbox_events WHERE id>%s ORDER BY id LIMIT 500', (after,))
-                return cur.fetchall(), users, restricted
+                cur.execute(f'SELECT {columns} FROM outbox_events WHERE id>%s AND {RAW_EVENTS_ALLOWED} '
+                            'ORDER BY id LIMIT 500', (after,))
+                return cur.fetchall(), users, False
         except Exception:
             with contextlib.suppress(Exception): self.db.close()
             self.db = None
@@ -225,11 +230,17 @@ class Hub:
                     elapsed = (time.monotonic() - snapshot_started) * 1000
                     if rows or elapsed >= 150:
                         self.diagnostics.record('live_snapshot', elapsed)
+                if restricted:
+                    restricted_clients = list(self.clients)
+                    self.clients.clear()
+                    await asyncio.gather(*(ws.close(1008, 'Scoped polling required') for ws in restricted_clients),
+                                         return_exceptions=True)
+                    continue
                 if check_auth:
                     self.next_auth_check = now + 1
                     for ws, client in list(self.clients.items()):
                         user = client['user']; current = users.get(int(user['user_id']))
-                        if restricted or not current or not current['active'] or current['auth_version'] != user['auth_version']:
+                        if not current or not current['active'] or current['auth_version'] != user['auth_version']:
                             self.clients.pop(ws, None)
                             await ws.close(1008, 'Session or access policy changed')
                         else:

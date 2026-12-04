@@ -127,18 +127,7 @@ function workspace_trip_claim_draft_slots(array $table,array $drafts,?string $re
     }
     if (!$claims) return;
 
-    $created=array_fill_keys(array_merge(...array_values($claims)),true);
-    $members=[];
-    $groups=[];
-    $records=workspace_trip_order_records($table);
-    foreach ($records as $record) {
-        $row=(int)$record['row_num'];
-        if (isset($created[$row])) continue;
-        $key=($record['placement']??'').'|'.($record['trip_date']??'null');
-        $day=$groups[$key]??=workspace_trip_record_group($record);
-        if (isset($claims[$day])) $members[$day][]=$row;
-    }
-    $records->closeCursor();
+    $members=workspace_trip_order_members($table,array_keys($claims),array_merge(...array_values($claims)));
 
     foreach ($claims as $day=>$assignments) {
         $previous=$ranks[$day]??[];
@@ -236,15 +225,7 @@ function workspace_trip_release_record_slots(array $table,array $records,bool $k
     if (!$byDay) return;
 
     $ranks=workspace_trip_row_order_ranks(array_keys($byDay),$table['id']);
-    $members=[];
-    $groups=[];
-    $cursor=workspace_trip_order_records($table);
-    foreach ($cursor as $record) {
-        $key=($record['placement']??'').'|'.($record['trip_date']??'null');
-        $day=$groups[$key]??=workspace_trip_record_group($record);
-        if (isset($byDay[$day])) $members[$day][]=(int)$record['row_num'];
-    }
-    $cursor->closeCursor();
+    $members=workspace_trip_order_members($table,array_keys($byDay));
 
     foreach ($byDay as $day=>$recordsForDay) {
         $current=$ranks[$day]??[];

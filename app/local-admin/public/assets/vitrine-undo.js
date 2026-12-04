@@ -150,8 +150,8 @@
     const catalogId = Number(params.get('id'));
     const tariffMatrix = document.querySelector('[data-terminal-tariff-filters]');
     const layout = window.VitrineDisplay?.layoutDefaultsKey;
-    const update = {rows:false,reloadRows:false,rowIds:new Set(),keepViewport:true,keepVisible:false,preferences:false,
-      statuses:false,reload:false,restoration:undefined};
+    const update = {rows:false,reloadRows:false,rowIds:new Set(),rowRangeSets:[],keepViewport:true,keepVisible:false,preferences:false,
+      statuses:false,statusDirectories:new Set(),reload:false,restoration:undefined};
     for (const change of changes) {
       const {viewChange:scope,actorId,restoration,refreshRows} = change;
       if (!scope) {
@@ -166,17 +166,23 @@
       update.preferences ||= scope.systemColor || scope.systemLayouts.includes(layout) ||
         (own && (scope.personalColor || scope.personalLayouts.includes(layout)));
       update.statuses ||= scope.statusTables?.includes(table) ?? false;
+      for (const directory of scope.statusDirectories??[]) update.statusDirectories.add(directory);
       const tariffGrid = scope.tariffs.includes(catalogId) &&
         ['terminals-main','terminal-discounts'].includes(document.body.dataset.vitrineCatalogKind);
       const tariffData = scope.tariffs.length>0 && (table==='vyvoz' || tariffGrid);
       const tableChange = scope.tables.find(change=>change.slug===table && (change.rowsChanged || params.get('archive')!=='1'));
-      if (scope.grid || tariffData || tableChange) {
+      const statusDirectoryChanged=scope.statusDirectories?.includes(catalog);
+      if (scope.grid || tariffData || tableChange || statusDirectoryChanged) {
         update.rows = true;
         if (tableChange && table==='vyvoz') update.keepViewport = false;
         if (tableChange && table==='vyvoz' && !restoration) update.keepVisible = true;
         const affectedRows = refreshRows ?? (table==='vyvoz' ? tableChange?.rowIds : undefined);
-        update.reloadRows ||= scope.grid || tariffData || (tableChange?.rowsChanged && !affectedRows?.length);
+        const rowRanges=table==='vyvoz' && !affectedRows?.length
+          ? window.VitrineRows?.readRowIdRanges?.(tableChange?.rowIdRanges) : null;
+        update.reloadRows ||= scope.grid || tariffData || statusDirectoryChanged ||
+          (tableChange?.rowsChanged && !affectedRows?.length && !rowRanges);
         for (const id of affectedRows??[]) update.rowIds.add(id);
+        if (rowRanges) update.rowRangeSets.push(rowRanges);
         if (restoration) update.restoration = restoration;
       }
       update.reload ||= Boolean(tariffMatrix && (scope.grid || tariffGrid));
@@ -185,7 +191,7 @@
   }
 
   async function updateView(changes, direction) {
-    const {rows,reloadRows,rowIds,keepViewport,keepVisible,preferences,statuses,reload,restoration} = currentViewUpdates(changes);
+    const {rows,reloadRows,rowIds,rowRangeSets,keepViewport,keepVisible,preferences,statuses,statusDirectories,reload,restoration} = currentViewUpdates(changes);
     if (reload) {
       if (direction) sessionStorage.setItem('vitrine-undo-success',direction);
       location.reload();
@@ -193,8 +199,11 @@
     }
     if (direction) notice(messages[direction].success,'success');
     try {
+      if (statusDirectories.size) window.VitrineGrid?.invalidateOrderStatusOptions?.(statusDirectories);
       const refreshPreferences = preferences && window.VitrineDisplay?.refreshPreferences?.();
-      const refreshRows = rows && window.VitrineRows?.refreshManifest({keepViewport,keepVisible,reloadRows,rowIds:[...rowIds],restoration});
+      const refreshRows = rows && window.VitrineRows?.refreshManifest({
+        keepViewport,keepVisible,reloadRows,rowIds:[...rowIds],rowRangeSets,restoration
+      });
       const refreshStatuses = statuses && window.VitrineStatuses?.refresh();
       await Promise.all([refreshPreferences,refreshRows,refreshStatuses]);
     } catch (error) {
@@ -300,6 +309,9 @@
     const own = String(data.actorId)===document.body.dataset.workspaceUser;
     if (own || data.viewChange?.permissions || !data.viewChange) scheduleStatusRefresh();
     const update = currentViewUpdates([data]);
+    if (update.statusDirectories.size) {
+      window.VitrineGrid?.invalidateOrderStatusOptions?.(update.statusDirectories);
+    }
     if (!update.rows && !update.preferences && !update.statuses && !update.reload) return;
     remoteRefresh.set(JSON.stringify([own,data.viewChange??data.reload]),data);
     scheduleRemoteRefresh();

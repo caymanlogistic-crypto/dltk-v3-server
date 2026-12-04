@@ -145,6 +145,12 @@
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
   function report(error){
     if (!usable() || error.name==='AbortError') return;
+    if (window.WorkspaceLive?.scoped && (error.status===401 || error.status===403)) {
+      window.WorkspaceLive.stop();
+      table.closest('#workspace')?.replaceChildren();
+      window.PlanexNotifications.show({tone:'danger',message:error.message});
+      return;
+    }
     if (preparingView) {
       viewError=error;
       failed(error);
@@ -323,7 +329,7 @@
     const hasRows=Array.isArray(result?.rowIds) && typeof result.html==='string';
     if (excelColumns!==null && ((response.ok && !result?.error && !hasRows) ||
       (response.status===400 && result?.error?.code==='invalid_columns'))) return fetchRows(wanted,search);
-    if(!response.ok||result?.error)throw new Error(result?.error?.message||'Не удалось загрузить строки.');
+    if(!response.ok||result?.error)throw Object.assign(new Error(result?.error?.message||'Не удалось загрузить строки.'),{status:response.status});
     if(!hasRows)throw new Error('Не удалось прочитать строки таблицы.');
     const template=document.createElement('template');
     template.innerHTML='<table><tbody>'+result.html+'</tbody></table>';
@@ -762,7 +768,7 @@
       prune();
       const upward=scroll.scrollTop<lastScrollTop;lastScrollTop=scroll.scrollTop;
       const ahead=upward?Math.floor(startRecord/pageSize)-1:Math.floor((endRecord-1)/pageSize)+1;
-      if(ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead).catch(()=>{});
+      if(!plan?.scopedRefresh&&ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead).catch(()=>{});
     }catch(error){if(ticket===generation)report(error);}
     finally{
       if(ticket===generation){
@@ -1110,6 +1116,29 @@
   }
   let rowsReloadGeneration=0,loadedReloadGeneration=0,mountedReloadGeneration=0,fullReloadGeneration=0;
   const rowsToReload=new Map();
+  const rowRangesToReload=new Map();
+  function readRowIdRanges(value) {
+    if (!Array.isArray(value) || !value.length) return null;
+    let previousEnd=0;
+    for (const range of value) {
+      if (!Array.isArray(range) || range.length!==2) return null;
+      const [start,end]=range;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start<=previousEnd || end<start) return null;
+      previousEnd=end;
+    }
+    return value;
+  }
+  function rangeContainsRow(ranges,id) {
+    let first=0,last=ranges.length-1;
+    while (first<=last) {
+      const index=Math.floor((first+last)/2);
+      const [start,end]=ranges[index];
+      if (id<start) last=index-1;
+      else if (id>end) first=index+1;
+      else return true;
+    }
+    return false;
+  }
   let pendingRestoration=null;
   const localRowWrites=new Map();
   const directoryView=Boolean(document.body.dataset.vitrineCatalog);
@@ -1130,19 +1159,55 @@
     // Another session or a failed local response still receives the event.
     return local.then(confirmed=>{if (!confirmed) return apply();});
   }
-  async function refreshManifest({keepViewport=false,keepVisible=false,removedRow=null,deletedRows=[],groupDeletion=false,filledDrafts=[],reloadRows=false,rowIds=[],reordered=false,groups=null,searchGroups=null,filtersChanged=false,restoration}={}){
+
+  async function projectTripOrder({row,target,order}) {
+    if (!activeTrips || !dateLayout || !manifestToday || !order || order.today!==manifestToday ||
+        order.today!==window.VitrineCalendar?.todayKey() || typeof order.after!=='boolean' ||
+        !Array.isArray(order.slots) || order.slots.length!==2 || !/^[0-9a-f]{64}$/.test(order.signature) || !crypto.subtle ||
+        requestedSearch || appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}') return null;
+    const sourceIndex=positions.get(String(row)),targetIndex=positions.get(String(target));
+    if (sourceIndex===undefined || targetIndex===undefined || row===target) return null;
+    const from=dateLayout.keyAt(sourceIndex),to=dateLayout.keyAt(targetIndex);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
+    function members(index,day) {
+      let start=index,end=index+1;
+      while (start && dateLayout.keyAt(start-1)===day) start--;
+      while (end<ids.length && dateLayout.keyAt(end)===day) end++;
+      return ids.slice(start,end);
+    }
+    const crosses=from!==to;
+    const fromBefore=members(sourceIndex,from),toBefore=crosses ? members(targetIndex,to) : null;
+    const fromAfter=fromBefore.filter(id=>id!==row),toAfter=toBefore?.slice()??fromAfter;
+    toAfter.splice(toAfter.indexOf(target)+Number(order.after),0,row);
+    // Both sides hash the complete transition without broadcasting the groups' membership or dates.
+    const snapshot=[from,to,fromBefore,toBefore,fromAfter,crosses ? toAfter : null,
+      [dateLayout.groupSlotProjection(from),crosses ? dateLayout.groupSlotProjection(to) : null],order.slots];
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(snapshot)));
+    if (Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')!==order.signature) return null;
+    const before={[from]:fromBefore},after={[from]:fromAfter},slots={};
+    if (order.slots[0]) slots[from]=order.slots[0];
+    if (crosses) {
+      before[to]=toBefore;
+      after[to]=toAfter;
+      if (order.slots[1]) slots[to]=order.slots[1];
+    }
+    return {before,after,slots};
+  }
+
+  async function refreshManifest({keepViewport=false,keepVisible=false,removedRow=null,deletedRows=[],groupDeletion=false,filledDrafts=[],reloadRows=false,rowIds=[],rowRangeSets=[],reordered=false,groups=null,searchGroups=null,orderToday=null,filtersChanged=false,restoration,scopedRefresh=false}={}){
     keepAbsoluteTop ||= keepViewport;
     keepLiveWindow ||= keepVisible;
-    if (reloadRows || rowIds.length || restoration) rowsReloadGeneration++;
+    if (reloadRows || rowIds.length || rowRangeSets.length || restoration) rowsReloadGeneration++;
     if (reloadRows) fullReloadGeneration=rowsReloadGeneration;
     for (const id of rowIds) rowsToReload.set(id,rowsReloadGeneration);
+    if (rowRangeSets.length) rowRangesToReload.set(rowsReloadGeneration,rowRangeSets);
     if (restoration!==undefined) pendingRestoration=restoration ? {
       values:restoration.values,generation:rowsReloadGeneration,slots:restoration.slots??[],
       targets:restoration.targets && new Map(restoration.targets.map(target=>[String(target.row),{
         columns:new Set(target.columns),restored:target.restored,fullRow:target.fullRow
       }]))
     } : null;
-    if (filledDrafts.length || filtersChanged || rowIds.length || restoration) manifestWriteEpoch++;
+    if (filledDrafts.length || filtersChanged || rowIds.length || rowRangeSets.length || restoration) manifestWriteEpoch++;
     const filledByDay=new Map();
     for (const key of filledDrafts) {
       const slot=dateLayout?.draft(String(key));
@@ -1159,7 +1224,7 @@
     if(refreshTask){refreshAgain=true;return refreshTask;}
     const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
     let updated=reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
-      appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && manifestToday &&
+      appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && manifestToday && (!orderToday || orderToday===manifestToday) &&
       dateLayout?.reorderedManifest(ids,reorderedGroups,manifestToday,Boolean(requestedSearch));
     if (updated && requestedSearch && updated.rowIds.length>=searchGroups.limit) updated=null;
     let requestedEpoch=manifestWriteEpoch;
@@ -1174,10 +1239,15 @@
         let result=updated;
         updated=null;
         if (!result) {
-          const response=await fetch(urlRequested,{credentials:'same-origin'});
+          const response=await fetch(urlRequested,{credentials:'same-origin',
+            ...(scopedRefresh ? {headers:{'X-DLTK-Scoped-Live':'1'}} : {})});
           if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
           result=await response.json();
-          if(!response.ok||result.error)throw new Error(result.error?.message||'Не удалось обновить список строк.');
+          if(!response.ok||result.error)throw Object.assign(new Error(result.error?.message||'Не удалось обновить список строк.'),{status:response.status});
+          if (scopedRefresh && Array.isArray(result.viewableColumns) &&
+              [...table.tHead.querySelectorAll('th[data-column]')].some(header=>!result.viewableColumns.includes(header.dataset.column))) {
+            throw Object.assign(new Error('Доступные столбцы изменились. Откройте таблицу заново.'),{status:403});
+          }
         } else if (query) {
           // Show the confirmed groups now, then reconcile other matching rows from the full list.
           refreshAgain=true;
@@ -1185,7 +1255,7 @@
         if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
         if(search&&search.value.trim()!==query)continue;
         if(!Array.isArray(result.rowIds)||result.rowIds.some(id=>!Number.isInteger(id)))throw new Error('Некорректный список строк.');
-        if(manifestEditorOpen()){manifestDeferred=true;return;}
+        if(manifestEditorOpen() || (scopedRefresh && document.querySelector('dialog[open]'))){manifestDeferred=true;return;}
         const next=[...new Set(result.rowIds)];
         const nextDateGroups=result.tripDateGroups??[];
         manifestToday=result.tripDateToday;
@@ -1237,8 +1307,10 @@
         manifestVersion++;generation++;navigationGeneration++;navigation=null;pending.clear();loaded.clear();first=last=-1;
         const allowed=new Set(ids);
         window.VitrineGrid?.clearUnavailableSelection?.(allowed);
-        for(const id of cache.keys())if(replaceAllRows||rowsToReload.has(id)||searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
+        const reloadRanges=[...rowRangesToReload.values()].flat();
+        for(const id of cache.keys())if(replaceAllRows||rowsToReload.has(id)||reloadRanges.some(ranges=>rangeContainsRow(ranges,id))||searchChanged||filterChanged||!allowed.has(id)||oldPositions&&oldPositions.get(String(id))!==positions.get(String(id)))cache.delete(id);
         for (const [id,ticket] of rowsToReload) if (ticket<=reloadGeneration) rowsToReload.delete(id);
+        for (const ticket of rowRangesToReload.keys()) if (ticket<=reloadGeneration) rowRangesToReload.delete(ticket);
         loadedReloadGeneration=reloadGeneration;
         if(searchChanged){
           appliedSearch=query;
@@ -1250,7 +1322,7 @@
         const top=hadRows && preserveViewport && !preserveLiveWindow && !searchChanged && !filterChanged
           ? physicalViewport.top : viewportTop(preserveLiveWindow ? physicalViewport : viewport);
         if (preserveLiveWindow && keepMountedTripWindow(previousWindow,top,reloadGeneration)) continue;
-        viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,keepFocus:preserveLiveWindow};
+        viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,keepFocus:preserveLiveWindow||scopedRefresh,scopedRefresh};
         await render();
       }while(refreshAgain);
     })().finally(()=>{
@@ -1270,6 +1342,21 @@
   async function refreshAfterViewRollback() {
     if (refreshTask) await refreshTask.catch(() => {});
     if (!scope?.inactive) await refreshManifest({reloadRows:true,keepViewport:true});
+  }
+  async function refreshScopedWindow() {
+    if (!usable() || preparingView || document.hidden || refreshTask || window.VitrineViewLifecycle?.busy ||
+        manifestEditorOpen() || document.querySelector('dialog[open]') || window.VitrineGrid?.rangeBusy()) return;
+    const mounted=[...body.querySelectorAll('tr[data-row-number]')].filter(row=>Number(row.dataset.rowNumber)>0);
+    const viewport=rowViewport();
+    const visible=mounted.filter(row=>visibleRowRect(row,viewport));
+    const rowIds=[...new Set([...visible,...mounted])].slice(0,100).map(row=>Number(row.dataset.rowNumber));
+    for (const [id,row] of cache) if (!row.isConnected) cache.delete(id);
+    loaded.clear();
+    try {
+      await refreshManifest({rowIds,keepViewport:true,keepVisible:true,scopedRefresh:true});
+      return table.isConnected && usable();
+    }
+    catch (error) { report(error); }
   }
   let tripDateFrame=0;
   function refreshTripDates(cell) {
@@ -1440,6 +1527,8 @@
   window.VitrineRows=Object.freeze({
     captureRestoration,
     refreshManifest,
+    projectTripOrder,
+    readRowIdRanges,
     syncSearchHistory,
     refreshAfterViewRollback,
     refreshActiveColumnFilters,
@@ -1454,7 +1543,7 @@
     moveRow,
     visibleRowRect,
     flashInsertedTrips,
-    refreshTripDates,rowViewport,resolvePasteCell,
+    refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>dateLayout?.pasteRows(anchor,count,insertBefore),

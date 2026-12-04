@@ -12,11 +12,11 @@ function workspace_trip_order_visible_groups(array $groups,array $matches): arra
         array_values(array_filter($rows,static fn(int $row): bool=>isset($matches[$row]))),$groups);
 }
 
-function workspace_trip_order_index_visible(): bool {
-    static $visible;
-    return $visible ??= (bool)wquery("SELECT 1 FROM information_schema.STATISTICS
-        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records' AND INDEX_NAME='idx_vyvoz_order_scan'
-            AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'")->fetchColumn();
+function workspace_trip_order_index_visible(string $index='idx_vyvoz_order_scan'): bool {
+    static $visible=[];
+    return $visible[$index] ??= (bool)wquery("SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='records' AND INDEX_NAME=?
+            AND SEQ_IN_INDEX=1 AND IS_VISIBLE='YES'",[$index])->fetchColumn();
 }
 
 function workspace_trip_projected_order_records(string $from,array $args): PDOStatement {
@@ -26,25 +26,39 @@ function workspace_trip_projected_order_records(string $from,array $args): PDOSt
         $from AND r.vyvoz_order_date_overflow=TRUE ORDER BY row_num",[...$args,...$args]);
 }
 
-function workspace_trip_order_records(array $table): PDOStatement {
-    if ($table['carrier_column']==='S' && workspace_trip_order_index_visible()) {
+function workspace_trip_order_records(array $table,array $days=[],?int $row=null): PDOStatement {
+    $args=$row===null ? [$table['id']] : [$table['id'],$row];
+    $rowScope=$row===null ? '' : ' AND r.row_num=?';
+    if ($table['carrier_column']==='S') {
+        $byDay=$days && !array_filter($days,static fn($day): bool=>!workspace_trip_move_date_valid($day))
+            && workspace_trip_order_index_visible('idx_vyvoz_order_day');
+        $index=$byDay ? 'idx_vyvoz_order_day' : 'idx_vyvoz_order_scan';
         // Cover the ordered scan. Rare long date cells still go through the full PHP date parser.
         $visible="(r.vyvoz_manifest_visible OR EXISTS (SELECT 1 FROM cell_versions v
             WHERE v.record_id=r.id AND v.field_key='S' AND v.revision>0 AND v.value=''))";
-        $from="FROM records r FORCE INDEX (idx_vyvoz_order_scan) WHERE r.table_id=? AND r.archived=FALSE AND $visible";
-        try {
-            return workspace_trip_projected_order_records($from,[$table['id']]);
-        } catch (PDOException $error) {
-            if (($error->errorInfo[1]??null)!==1176) throw $error;
+        if (workspace_trip_order_index_visible($index)) {
+            $from="FROM records r FORCE INDEX ($index) WHERE r.table_id=? AND r.archived=FALSE$rowScope AND $visible";
+            $indexedArgs=$args;
+            if ($byDay) {
+                // The NULL bucket retains overrides and formats the index cannot classify exactly.
+                $slots=implode(',',array_fill(0,count($days),'?'));
+                $from.=" AND (r.vyvoz_order_known_day IN ($slots) OR r.vyvoz_order_known_day IS NULL)";
+                array_push($indexedArgs,...$days);
+            }
+            try {
+                return workspace_trip_projected_order_records($from,$indexedArgs);
+            } catch (PDOException $error) {
+                if (($error->errorInfo[1]??null)!==1176) throw $error;
+            }
         }
     }
 
     return wquery("SELECT r.id,r.row_num,JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement
-        FROM records r WHERE r.table_id=? AND r.archived=FALSE
+        FROM records r WHERE r.table_id=? AND r.archived=FALSE$rowScope
             AND (r.metadata_zlib IS NULL OR REGEXP_LIKE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,?)),''),'[^[:space:] ]')
                 OR EXISTS (SELECT 1 FROM cell_versions v WHERE v.record_id=r.id AND v.field_key=? AND v.revision>0 AND v.value=''))
-        ORDER BY r.row_num",[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']]);
+        ORDER BY r.row_num",[...$args,'$.'.$table['carrier_column'],$table['carrier_column']]);
 }
 
 function workspace_trip_record_group(array $record): string {
@@ -80,7 +94,7 @@ function workspace_trip_order_members(array $table,array $days,array $excluded=[
     $groups=array_fill_keys($days,[]);
     $excluding=array_fill_keys($excluded,true);
     $parsed=[];
-    $records=workspace_trip_order_records($table);
+    $records=workspace_trip_order_records($table,$days);
     foreach ($records as $record) {
         $row=(int)$record['row_num'];
         if (isset($excluding[$row])) continue;
@@ -217,16 +231,20 @@ function workspace_trip_reorder_virtual_or_flat(array $table,int $source,string 
 function workspace_trip_insert_order(array $table,int $anchor,array $inserted,bool $after=false): void {
     $grid=workspace_trip_view_grid($table);
     $grouped=workspace_can('field','F','view',$table['id']) && workspace_preferences($grid)['settings']['groupTripsByDate'];
-    $records=[];
-    foreach (workspace_trip_order_records($table) as $record) $records[(int)$record['row_num']]=$record;
-    if (!isset($records[$anchor])) workspace_directory_conflict();
-    $group=$grouped ? workspace_trip_record_group($records[$anchor]) : 'flat';
-    $new=array_fill_keys($inserted,true);
-    $members=[];
-    foreach ($records as $row=>$record) {
-        if (!isset($new[$row]) && (!$grouped || workspace_trip_record_group($record)===$group)) $members[]=$row;
+    $group='flat';
+    if ($grouped) {
+        $anchorRows=workspace_trip_order_records($table,row:$anchor);
+        $record=$anchorRows->fetch();
+        $anchorRows->closeCursor();
+        if (!$record) workspace_directory_conflict();
+        $group=workspace_trip_record_group($record);
+        $members=workspace_trip_order_members($table,[$group],$inserted)[$group];
+        foreach ($inserted as $row) workspace_trip_set_display_day($table['id'],$row,$group);
+    } else {
+        $members=workspace_trip_order_members($table,[$group])[$group];
+        if (!in_array($anchor,$members,true)) workspace_directory_conflict();
+        $members=array_values(array_diff($members,$inserted));
     }
-    if ($grouped) foreach ($inserted as $row) workspace_trip_set_display_day($table['id'],$row,$group);
     $ranks=workspace_trip_row_order_ranks([$group],$table['id'])[$group]??[];
     $ordered=workspace_trip_slot_insert($ranks,$members,$inserted,$anchor,$after);
     workspace_trip_write_row_order($table['id'],$group,$ordered);
@@ -312,8 +330,8 @@ function workspace_trip_row_reorder(): never {
             wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$requestId,wjson($result)]);
             return $result;
         }
-        $records=workspace_trip_order_records($table);
         $groups=[$sourceDate=>[],$date=>[]];
+        $records=workspace_trip_order_records($table,array_keys($groups));
         $parsed=[];
         $recordId=null;
         $sourcePlacement=null;
@@ -390,9 +408,15 @@ function workspace_trip_row_reorder(): never {
             'before'=>$crossesDay ? ['date'=>$sourceDate,'position'=>$before] : $before,
             'after'=>$crossesDay ? ['date'=>$date,'position'=>$position+1] : $position+1,
             'action'=>'reorder','category'=>'row','requestId'=>$requestId]);
-        workspace_event('trip.row.reordered',['tableSlug'=>'vyvoz','row'=>$source,'target'=>$target,
-            'direction'=>$crossesDay ? ($date<=>$sourceDate) : ($position+1<=>$before),'requestId'=>$requestId]);
         $result['groups']=['before'=>$ordered,'after'=>$nextGroups,'slots'=>workspace_trip_reordered_slot_projections($nextRanks,$nextGroups)];
+        $event=['tableSlug'=>'vyvoz','row'=>$source,'target'=>$target,
+            'direction'=>$crossesDay ? ($date<=>$sourceDate) : ($position+1<=>$before),'requestId'=>$requestId];
+        if ($target!==null && !wquery('SELECT 1 FROM access_rules LIMIT 1')->fetchColumn()) {
+            $projection=workspace_trip_reorder_event_projection($sourceDate,$date,$after,$result['groups'],$ranks,
+                workspace_trip_today()->format('Y-m-d'));
+            if ($projection!==null) $event['order']=$projection;
+        }
+        workspace_event('trip.row.reordered',$event);
         if ($searchGroups!==null) {
             // Only the moved record's searchable values can change within this write.
             $movedMatches=$crossesDay ? workspace_trip_search_group_matches($table,[$source],$search) : [];
@@ -407,6 +431,22 @@ function workspace_trip_row_reorder(): never {
         return $result;
     },true);
     json_response($result);
+}
+
+/** Prove an order transition without putting group members or dated keys on the event stream. */
+function workspace_trip_reorder_event_projection(string $source,string $destination,bool $after,array $groups,
+    array $ranks,string $today): ?array {
+    if (array_sum(array_map('count',$groups['before']))>512) return null;
+    $crosses=$source!==$destination;
+    $beforeSlots=workspace_trip_reordered_slot_projections($ranks,$groups['before']);
+    $slotPair=static fn(array $slots): array=>[$slots[$source]??null,$crosses ? ($slots[$destination]??null) : null];
+    $before=$groups['before'];
+    $changed=$groups['after'];
+    $slots=$slotPair($groups['slots']);
+    $snapshot=[$source,$destination,$before[$source],$crosses ? $before[$destination] : null,
+        $changed[$source],$crosses ? $changed[$destination] : null,$slotPair($beforeSlots),$slots];
+    $projection=['today'=>$today,'after'=>$after,'slots'=>$slots,'signature'=>hash('sha256',wjson($snapshot))];
+    return strlen(wjson($projection))<=4096 ? $projection : null;
 }
 
 function workspace_trip_reordered_slot_projections(array $ranks,array $groups): array {
