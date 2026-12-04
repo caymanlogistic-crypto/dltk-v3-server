@@ -6,7 +6,7 @@ try {
     secure_request();
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
     $workspaceSection = $_GET['section'] ?? 'history';
-    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity'], true)) $workspaceSection = 'history';
+    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
     $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
@@ -70,6 +70,7 @@ try {
     if ($path==='/workspace') {
         $currentUser=workspace_current_user();
         if ($workspaceSection==='activity') workspace_activity_require_report();
+        if ($workspaceSection==='tickets') workspace_tickets_require_manage();
         require __DIR__.'/views/workspace.php';
         return;
     }

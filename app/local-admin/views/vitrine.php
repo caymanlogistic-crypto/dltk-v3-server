@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-client-menu-position'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=feedback-tickets'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl)) {
@@ -209,7 +209,10 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership')) ?>"></script><?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1')) ?>"></script>
-  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=feedback-tickets'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=origin-context')) ?>"></script>
+  <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1&unload-row-menu=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1')) ?>"></script>
@@ -327,6 +330,7 @@ if ($tripViewFragment) ob_start();
           <?php endforeach; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
           <?php if ($showActivityMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
+          <?php if (workspace_tickets_can_manage()): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
         </div>
       </details>
       <?php endif; ?>
@@ -512,6 +516,7 @@ if ($tripViewFragment) ob_start();
     <?php endif; ?>
     <?php endif; ?>
   </main>
+  <?php if (!$tripViewFragment && !$embeddedCatalog && workspace_tickets_can_create()) require __DIR__.'/vitrine-ticket-form.php'; ?>
   <?php if ($tripViewFragment) {
       json_response(['version'=>1,'view'=>$tripView,'cursor'=>$eventCursor,
           'userId'=>(int)$currentUser['id'],'session'=>hash('sha256','vitrine-view:'.csrf_token()),

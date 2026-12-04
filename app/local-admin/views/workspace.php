@@ -4,19 +4,32 @@ $escape=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_S
 $layoutUserId=(int)workspace_current_user()['id'];
 $canViewEmployees=workspace_employee_view_scope()!==null;
 $canViewActivity=workspace_activity_can_report();
+$canViewTickets=workspace_tickets_can_manage();
+$canCreateTicket=workspace_tickets_can_create() && $workspaceSection!=='tickets';
+$ticketsMarkup='';
+if ($workspaceSection==='tickets') {
+    ob_start();
+    try {
+        require __DIR__.'/workspace-tickets.php';
+        $ticketsMarkup=ob_get_contents();
+    } finally {
+        ob_end_clean();
+    }
+}
 $showUndo=$workspaceSection==='catalogs';
 $scriptSource = $showUndo ? 'data-src' : 'defer src';
 $asset = static fn(string $name): string => $escape(app_url_path('/assets/'.$name));
 $personalPreset=workspace_edits_layout_defaults($layoutUserId) ? null : workspace_read_color_preset($layoutUserId);
 $colorPreset=$personalPreset['value']??workspace_read_default_color_preset()['value']??null;
 $sectionTitle=match ($workspaceSection) {
-    'catalogs'=>'Справочники', 'reports'=>'Сводные', 'activity'=>'Активность сотрудников', default=>'Журнал изменений',
+    'catalogs'=>'Справочники', 'reports'=>'Сводные', 'activity'=>'Активность сотрудников',
+    'tickets'=>'Тикеты', default=>'Журнал изменений',
 };
 ?>
 <!doctype html><html lang="ru" data-color-preset="<?= $colorPreset==='night' ? 'night' : 'light' ?>"><head><meta name="app-base-path" content="<?= htmlspecialchars(runtime_config()['APP_BASE_PATH'],ENT_QUOTES,'UTF-8') ?>"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= $escape(csrf_token()) ?>"><meta name="workspace-event-cursor" content="<?= (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn() ?>"><title><?= $escape($sectionTitle) ?> — ЛК ДЛТК</title>
   <meta name="vitrine-navigation-account" content="<?= $layoutUserId ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
   <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>" data-session="<?= workspace_activity_session_key() ?>">
-  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=unload-client-menu-position')) ?>">
+  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=feedback-tickets')) ?>">
 
 <script src="<?= $asset('vitrine-page-navigation.js?v=1') ?>" <?= $showUndo ? 'data-await-tab' : 'data-await-page' ?>></script>
 <script src="<?= $asset('vitrine-theme.js') ?>"></script>
@@ -29,11 +42,14 @@ $sectionTitle=match ($workspaceSection) {
 <?php if ($workspaceSection==='activity'): ?>
 <script defer src="<?= $asset('vitrine-calendar.js?v=trip-day-jump') ?>"></script>
 <?php endif; ?>
-<?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=deduplicate-notices', 'vitrine-select.js',
-    'workspace-catalogs.js', 'workspace.js?v=employee-activity-calendar', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
+<?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=feedback-tickets', 'vitrine-select.js',
+    'workspace-catalogs.js', 'workspace.js?v=feedback-tickets', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
     'vitrine-clipboard-menu.js?v=trip-row-actions'] as $name): ?>
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
+<?php if ($canCreateTicket || $workspaceSection==='tickets'): ?>
+<script <?= $scriptSource ?>="<?= $asset('vitrine-tickets.js?v=origin-context') ?>"></script>
+<?php endif; ?>
 <?php if ($showUndo): ?>
 <script data-src="<?= $asset('vitrine-trip-delivered.js?v=delivered-trip-lock&view-mount=2') ?>"></script>
 <script data-src="<?= $asset('vitrine-undo.js?v=undo-redo&delivered-trip-lock=1&undo-scopes=2') ?>"></script>
@@ -51,8 +67,10 @@ $sectionTitle=match ($workspaceSection) {
   <a href="<?= $escape(app_url_path('/workspace?section=catalogs')) ?>">Справочники</a>
   <a href="<?= $escape(app_url_path('/workspace?section=reports')) ?>">Сводные</a>
   <?php if ($canViewActivity): ?><a href="<?= $escape(app_url_path('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
+  <?php if ($canViewTickets): ?><a href="<?= $escape(app_url_path('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
   <?php if ($canViewEmployees): ?><a href="<?= $escape(app_url_path('/vitrine?catalog=employees')) ?>">Учётные записи</a><?php endif; ?>
 </nav>
-<main class="ws-main"><div class="ws-caption"><h1 id="ws-title"><?= $escape($sectionTitle) ?></h1><?php if ($showUndo) require __DIR__.'/vitrine-undo-button.php'; ?><span id="ws-connection" data-live-status>Серверный стенд · БД</span></div><div id="ws-content" aria-live="polite"<?= $canViewEmployees ? ' data-employee-filter' : '' ?>></div></main>
+<main class="ws-main"><div class="ws-caption"><h1 id="ws-title"><?= $escape($sectionTitle) ?></h1><?php if ($showUndo) require __DIR__.'/vitrine-undo-button.php'; ?><span id="ws-connection" data-live-status>Серверный стенд · БД</span></div><div id="ws-content" aria-live="polite"<?= $canViewEmployees ? ' data-employee-filter' : '' ?>><?= $ticketsMarkup ?></div></main>
+<?php if ($canCreateTicket) require __DIR__.'/vitrine-ticket-form.php'; ?>
 <?php if ($showUndo): ?><?php require __DIR__.'/vitrine-trip-delivered-dialog.php'; ?></div><?php endif; ?>
 </body></html>
