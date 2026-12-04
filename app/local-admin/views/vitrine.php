@@ -49,6 +49,7 @@ $catalogFolders = [
             ? ['title'=>'Клиенты','url'=>'/vitrine?catalog=clients','current'=>$clientCatalog] : null,
         'carriers' => null,
         'fleet-vehicles' => null,
+        'fleet-drivers' => null,
         'edo-counterparties' => null,
     ],
     'Тех. справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
