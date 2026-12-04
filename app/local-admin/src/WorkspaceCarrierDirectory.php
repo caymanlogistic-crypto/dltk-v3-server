@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_CARRIER_REQUISITE_LABELS=[
+    'G'=>'Официальное наименование','H'=>'Рабочее название','I'=>'Исходные реквизиты',
+];
+
 function workspace_carrier_details(mixed $values): array {
     if (!is_array($values)) throw new ApiError('invalid_carrier','Проверьте реквизиты перевозчика.');
     $details=[];
@@ -29,9 +33,10 @@ function workspace_carrier_edo_operator(string $id): string {
     return workspace_edo_operator_names()[strtolower(substr($id,0,3))]??'';
 }
 
-function workspace_carrier_values(array $details,string $logist=''): array {
+function workspace_carrier_values(array $details,string $logist='',array $fleet=[]): array {
     return ['B'=>$details['B']??'', 'C'=>$details['edoId']??'',
-        'D'=>workspace_carrier_edo_operator($details['edoId']??''), 'E'=>$logist];
+        'D'=>workspace_carrier_edo_operator($details['edoId']??''), 'E'=>$logist,
+        'G'=>trim($fleet['legalName']??''), 'H'=>trim($fleet['workingName']??''), 'I'=>''];
 }
 
 function workspace_carrier_entry_details(int $entryId): array {
@@ -86,15 +91,34 @@ function workspace_carrier_logist_input(int $catalogId,int $carrierId,string $la
     throw new ApiError('invalid_logist','Выберите действующего логиста из учётных записей.');
 }
 
-function workspace_carrier_directory_values(int $catalogId): array {
+function workspace_carrier_source_requisites(array $source,int $id,array $current): string {
+    $fields=['Перевозчик'=>'A','ИНН'=>'B','Оператор ЭДО'=>'D','Логист'=>'E'];
+    $differences=[];
+    foreach ($source['entries'][$id]??[] as $occurrence) {
+        foreach ($source['columns']??[] as $index=>$label) {
+            $column=$fields[$label]??null;
+            $value=trim((string)($occurrence['values'][$index]??''));
+            if ($column===null || $value==='' || vitrine_catalog_key($value)===vitrine_catalog_key($current[$column])) continue;
+            $differences[$label.' — '.$value]=true;
+        }
+    }
+    return implode("\n",array_keys($differences));
+}
+
+function workspace_carrier_directory_values(int $catalogId,bool $showFleet=false): array {
     $logists=workspace_carrier_logist_values($catalogId);
+    $source=workspace_client_catalog_metadata('catalog_details_'.$catalogId);
     $values=[];
-    foreach (wquery("SELECT e.id,m.value FROM catalog_entries e
+    foreach (wquery("SELECT e.id,e.name,m.value,f.value AS fleet FROM catalog_entries e
         LEFT JOIN workspace_meta m ON m.`key`=CONCAT('carrier_details_',e.id)
+        LEFT JOIN workspace_meta f ON f.`key`=CONCAT('carrier_fleet_',e.id)
         WHERE e.catalog_id=?",[$catalogId])->fetchAll() as $row) {
         $id=(int)$row['id'];
         $details=$row['value']===null ? [] : (json_decode($row['value'],true)??[]);
-        $values[$id]=workspace_carrier_values(workspace_carrier_details($details),$logists[$id]??'');
+        $fleet=json_decode($row['fleet']??'{}',true)??[];
+        $values[$id]=workspace_carrier_values(workspace_carrier_details($details),$logists[$id]??'',$fleet);
+        $values[$id]['I']=workspace_carrier_source_requisites($source,$id,['A'=>$row['name']]+$values[$id]);
+        if ($showFleet) $values[$id]['F']=workspace_carrier_fleet_summary($fleet);
     }
     return $values;
 }

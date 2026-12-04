@@ -50,6 +50,9 @@
     if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-terminal-requisites]')) {
       params.set('terminalRequisites','1');
     }
+    if (path === '/api/vitrine/rows' && document.querySelector('.vitrine-table[data-carrier-fleet-columns]')) {
+      params.set('carrierFleetColumns','1');
+    }
     if (column) params.set('column',column);
     if (fleetDocuments) params.set('fleetDocuments','1');
     if (tripDriver) params.set('tripDriver','1');
