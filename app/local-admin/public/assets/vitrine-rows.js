@@ -40,6 +40,14 @@
   const drafts=Array.from(document.querySelectorAll('[data-draft-slot]:not([data-trip-day-slot])'));
   const tripDraftBody=document.querySelector('[data-trip-drafts]');
   const inlineDraftTemplate=tripDraftBody ? drafts[0]?.cloneNode(true) : null;
+  const initialDraftKeys=tripDraftBody?.dataset.initialDraftKeys;
+  let deferredDraftKeys=initialDraftKeys ? JSON.parse(initialDraftKeys).map(String) : null;
+  const generalDraftSpacer=deferredDraftKeys
+    ? (tripDraftBody.querySelector('[data-virtual-spacer]') ?? document.createElement('tr'))
+    : null;
+  let draftObserver;
+  const draftKeys=()=>deferredDraftKeys ?? drafts.map(row=>row.dataset.rowNumber);
+  const draftCount=()=>deferredDraftKeys?.length ?? drafts.length;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'));
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
   let manifestToday=tripDateMeta?.dataset.today;
@@ -76,11 +84,11 @@
     if (directoryRowCount && directoryRowCount.textContent!==table.dataset.totalRows) {
       directoryRowCount.textContent=table.dataset.totalRows;
     }
-    table.setAttribute('aria-rowcount',String(dataRowCount()+drafts.length+1));
+    table.setAttribute('aria-rowcount',String(dataRowCount()+draftCount()+1));
     drafts.forEach((row,index)=>row.setAttribute('aria-rowindex',String(dataRowCount()+index+2)));
     if (empty) {
       const filtered=appliedSearch || appliedColumnFilters!=='{}';
-      empty.hidden = Boolean(dateLayout?.length || ids.length || (drafts.length>0 && !filtered));
+      empty.hidden = Boolean(dateLayout?.length || ids.length || (draftCount()>0 && !filtered));
       empty.textContent = filtered ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.';
     }
   }
@@ -121,10 +129,17 @@
   let height=body.querySelector('[data-vitrine-row],[data-trip-date-divider]')?.getBoundingClientRect().height||32,headHeight=table.querySelector('thead').getBoundingClientRect().height,generation=0,frame=0,first=-1,last=-1,navigation=null,navigationGeneration=0,mounts=0,lastScrollTop=scroll.scrollTop,manifestVersion=0;
   const top=body.querySelector('[data-initial-top-spacer]')??document.createElement('tr');
   const bottom=body.querySelector('[data-initial-bottom-spacer]')??document.createElement('tr');
-  for(const spacer of [top,bottom])if(!spacer.firstElementChild){spacer.dataset.virtualSpacer='';spacer.setAttribute('aria-hidden','true');const cell=document.createElement('td');cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;spacer.append(cell);}
-  if (tripDraftBody?.dataset.initialDraftKeys) {
-    syncGeneralDrafts(JSON.parse(tripDraftBody.dataset.initialDraftKeys));
-    delete tripDraftBody.dataset.initialDraftKeys;
+  for (const spacer of [top,bottom,generalDraftSpacer]) {
+    if (!spacer || spacer.firstElementChild) continue;
+    spacer.dataset.virtualSpacer='';
+    spacer.setAttribute('aria-hidden','true');
+    const cell=document.createElement('td');
+    cell.colSpan=table.querySelectorAll('thead th:not([hidden])').length;
+    spacer.append(cell);
+  }
+  if (generalDraftSpacer) {
+    stamp(generalDraftSpacer,(deferredDraftKeys.length-drafts.length)*height);
+    tripDraftBody.append(generalDraftSpacer);
   }
   setCounts();
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
@@ -177,18 +192,36 @@
     row.setAttribute('aria-label','Новая строка на '+slot.key);
     return row;
   }
+  function createGeneralDraft(key) {
+    const row=inlineDraftTemplate.cloneNode(true);
+    setTripDraftKey(row,String(key),Math.abs(key));
+    return row;
+  }
   function syncGeneralDrafts(keys) {
-    if (!tripDraftBody || !keys || keys.join(',')===drafts.map(row=>row.dataset.rowNumber).join(',')) return;
+    if (!tripDraftBody || !keys || keys.join(',')===draftKeys().join(',')) return;
+    if (deferredDraftKeys) {
+      deferredDraftKeys=keys.map(String);
+      if (drafts[0] && drafts[0].dataset.rowNumber!==deferredDraftKeys[0]) drafts.pop().remove();
+      stamp(generalDraftSpacer,(deferredDraftKeys.length-drafts.length)*height);
+      return;
+    }
     const previous=new Map(drafts.map(row=>[Number(row.dataset.rowNumber),row]));
-    const next=keys.map(key=>{
-      if (previous.has(key)) return previous.get(key);
-      const row=inlineDraftTemplate.cloneNode(true);
-      setTripDraftKey(row,String(key),Math.abs(key));
-      window.VitrineDisplay?.prepareRows([row]);
-      return row;
-    });
+    const next=keys.map(key=>previous.get(key)??createGeneralDraft(key));
+    window.VitrineDisplay?.prepareRows(next.filter(row=>!row.isConnected));
     drafts.splice(0,drafts.length,...next);
     tripDraftBody.replaceChildren(...next);
+  }
+  function mountGeneralDrafts() {
+    if (!deferredDraftKeys) return;
+    const next=deferredDraftKeys.slice(drafts.length).map(createGeneralDraft);
+    deferredDraftKeys=null;
+    draftObserver?.disconnect();
+    delete tripDraftBody.dataset.initialDraftKeys;
+    window.VitrineDisplay?.prepareRows(next);
+    drafts.push(...next);
+    generalDraftSpacer.replaceWith(...next);
+    setCounts();
+    window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
   }
   function mountedInlineDraft(key) {
     const slot=dateLayout.draft(key);
@@ -828,9 +861,15 @@
     statusCatalogVersion++;
   });
   on(window,'vitrine-cell-selected',()=>{navigation=null;});
-  on(window,'vitrine-columns-updated',()=>{for(const spacer of [top,bottom])spacer.firstElementChild.colSpan=visibleColumns().length+1;first=-1;queue();});
-  const rangeRows=()=>[...(dateLayout?.rowKeys??ids.map(String)),...drafts.map(row=>row.dataset.rowNumber)];
+  on(window,'vitrine-columns-updated',()=>{
+    const colspan=visibleColumns().length+1;
+    for (const spacer of [top,bottom]) spacer.firstElementChild.colSpan=colspan;
+    if (deferredDraftKeys) generalDraftSpacer.firstElementChild.colSpan=colspan;
+    first=-1;queue();
+  });
+  const rangeRows=()=>[...(dateLayout?.rowKeys??ids.map(String)),...draftKeys()];
   function cachedRangeRows(keys){
+    if (deferredDraftKeys && keys.some(key=>deferredDraftKeys.includes(key))) mountGeneralDrafts();
     return keys.map(key=>Number(key)>0 ? cache.get(Number(key))
       : inlineDraftRows.get(key) ?? drafts.find(row=>row.dataset.rowNumber===key));
   }
@@ -856,7 +895,7 @@
   }
   async function resolvePasteCell(cell) {
     const {row,column}=cell.dataset;
-    if (!positions.has(row) && !dateLayout?.draft(row) && !drafts.some(draft=>draft.dataset.rowNumber===row)) {
+    if (!positions.has(row) && !dateLayout?.draft(row) && !draftKeys().includes(row)) {
       throw new Error('Строка вставки больше недоступна.');
     }
     const [target]=await readRangeRows([row]);
@@ -891,6 +930,10 @@
     else if(offset+height>scroll.scrollTop+available)scroll.scrollTop=Math.max(0,offset+height-available);
   }
   async function activate(cell,action){
+    if (deferredDraftKeys?.includes(cell.dataset.row)) {
+      const [row]=cachedRangeRows([cell.dataset.row]);
+      cell=row.querySelector('td[data-column="'+cell.dataset.column+'"]:not([hidden])')??cell;
+    }
     if(draftIndex(cell)>=0){
       window.VitrineGrid.select(cell);cell.focus({preventScroll:true});window.VitrineGrid.reveal(cell);action?.(cell);
       return cell;
@@ -907,8 +950,9 @@
     return target;
   }
   function go(cell,r,c){
-    const columns=visibleColumns(),count=dataRowCount();if(r<0||r>=count+drafts.length||c<0||c>=columns.length)return false;
+    const columns=visibleColumns(),count=dataRowCount();if(r<0||r>=count+draftCount()||c<0||c>=columns.length)return false;
     if(r>=count){
+      mountGeneralDrafts();
       const target=drafts[r-count].querySelector('td[data-column="'+columns[c]+'"]');
       if(!target)return false;
       navigationGeneration++;
@@ -1221,7 +1265,7 @@
         const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters;
         window.VitrineColumnFilters?.sync(result.columnFilters??{});
         const generalDraftsChanged=tripDraftBody && result.tripGeneralDrafts &&
-          result.tripGeneralDrafts.join(',')!==drafts.map(row=>row.dataset.rowNumber).join(',');
+          result.tripGeneralDrafts.join(',')!==draftKeys().join(',');
         const structureChanged=next.join(',')!==ids.join(',') || (dateLayout && !dateLayout.agrees(nextDateGroups));
         const replaceRows=reloadGeneration!==loadedReloadGeneration;
         const replaceAllRows=fullReloadGeneration>loadedReloadGeneration;
@@ -1505,6 +1549,7 @@
     dayPasteRows:(anchor,count,insertBefore)=>dateLayout?.pasteRows(anchor,count,insertBefore),
     neighboringTripTarget(row,down,canChangeDay) {
       if (!dateLayout) return null;
+      if (deferredDraftKeys?.includes(row)) mountGeneralDrafts();
       const index=drafts.findIndex(draft=>draft.dataset.rowNumber===row);
       if (index<0) return dateLayout.neighboringTarget(row,down,canChangeDay);
       const adjacent=drafts[index+(down ? 1 : -1)];
@@ -1536,6 +1581,7 @@
       const offset=(y-bounds.top)/height, unit=Math.floor(offset);
       function hit(at,after) {
         if (at>=first && at<last) return dateLayout?.dragTarget(at,after);
+        if (at>=(dateLayout?.length??0) && at<(dateLayout?.length??0)+draftCount()) mountGeneralDrafts();
         const draft=drafts[at-(dateLayout?.length??0)];
         return draft ? {unit:at,day:'general',row:null,slotKey:draft.dataset.rowNumber,boundary:at,after} : null;
       }
@@ -1564,7 +1610,7 @@
         : 'Скрытых поиском или фильтрами рейсов после вставки — '+hidden.length+'.';
       window.PlanexNotifications.show({tone:'info',message});
     },
-    tripDraftKeys:()=>tripDraftBody ? drafts.map(row=>row.dataset.rowNumber) : [],
+    tripDraftKeys:()=>tripDraftBody ? [...draftKeys()] : [],
     freshRangeRows:async keys=>Array.from((await fetchRows(keys.map(Number),appliedSearch)).rows),
     revealRangeEnd,
     invalidateRangeRows,
@@ -1604,7 +1650,7 @@
     activate:(cell,action)=>activate(cell,action).catch(report),
     resolveCell:cell=>cache.get(Number(cell.dataset.row))?.querySelector('td[data-column="'+cell.dataset.column+'"]')||cell,
     move(cell,dr,dc,wrap){const columns=visibleColumns();let r=(navigation?.r??rowIndex(cell))+dr,c=(navigation?.c??columns.indexOf(cell.dataset.column))+dc;if(wrap&&c<0){r--;c=columns.length-1;}if(wrap&&c>=columns.length){r++;c=0;}return go(cell,r,c);},
-    edge(cell,end,full){const columns=visibleColumns();return go(cell,full?(end?dataRowCount()+drafts.length-1:0):rowIndex(cell),end?columns.length-1:0);},
+    edge(cell,end,full){const columns=visibleColumns();return go(cell,full?(end?dataRowCount()+draftCount()-1:0):rowIndex(cell),end?columns.length-1:0);},
     async ready() {
       await initialView;
       if (viewError) throw viewError;
@@ -1615,6 +1661,14 @@
     },
     get total(){return ids.length;}
   });
+  if (deferredDraftKeys && typeof IntersectionObserver==='function') {
+    on(tripDraftBody,'focusin',mountGeneralDrafts);
+    draftObserver=new IntersectionObserver(entries=>{
+      if (usable() && entries.some(entry=>entry.isIntersecting)) mountGeneralDrafts();
+    },{root:scroll,rootMargin:'192px 0px'});
+    scope?.observe(draftObserver);
+    draftObserver.observe(tripDraftBody);
+  } else mountGeneralDrafts();
   if (startup && startup.length===windowLength() && body.children.length-2===startup.end-startup.start) {
     first=startup.start;last=startup.end;
     const startRecord=dateLayout?.firstRecord(first)??first;

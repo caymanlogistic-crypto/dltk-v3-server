@@ -1260,9 +1260,10 @@
     if (!cell || window.VitrineRangePaste?.busy()) return;
     open(cell);
   });
-  let cells = Array.from(document.querySelectorAll('td[data-edit-cell]'));
+  const editableCells = () => Array.from(document.querySelectorAll('td[data-edit-cell]'));
+  let cells = isTripGrid ? null : editableCells();
   const visibleRows = () => Array.from(document.querySelectorAll('[data-vitrine-row]')).map(row => Array.from(row.querySelectorAll('td[data-edit-cell]:not([hidden])')));
-  let rowCells = visibleRows();
+  let rowCells = isTripGrid ? null : visibleRows();
   const account=document.body.dataset.workspaceUser;
   const selectionKey=isTripGrid && account ? JSON.stringify([
     'vitrine.selection',document.querySelector('meta[name="app-base-path"]')?.content??'',account,
@@ -1272,7 +1273,7 @@
   let selected=isTripGrid ? null : cells.find(cell=>!cell.hidden)??null;
   let tabStop=selected;
   table?.setAttribute('role','grid');
-  cells.forEach(cell=>{cell.tabIndex=cell===tabStop ? 0 : -1;});
+  cells?.forEach(cell=>{cell.tabIndex=cell===tabStop ? 0 : -1;});
 
   function readTripSelection() {
     if (!selectionKey) return null;
@@ -1346,8 +1347,8 @@
   }
 
   function restoreTripSelection() {
-    const cell=remembered && cells.find(cell=>!cell.hidden && cell.isConnected &&
-      cell.dataset.row===remembered.row && cell.dataset.column===remembered.column);
+    const cell=remembered && table?.querySelector(
+      `td[data-edit-cell][data-row="${CSS.escape(remembered.row)}"][data-column="${CSS.escape(remembered.column)}"]:not([hidden])`);
     paintSelection(cell || null);
     setTabStop(visibleTripTabStop());
   }
@@ -1368,13 +1369,13 @@
 
   if (!isTripGrid) select(selected);
   on(window,'vitrine-columns-updated',()=>{
-    rowCells=visibleRows();
     if (isTripGrid) return restoreTripSelection();
+    rowCells=visibleRows();
     if (selected?.hidden) select(selected.parentElement.querySelector('td[data-edit-cell]:not([hidden])'));
   });
   on(window,'vitrine-rows-updated',()=>{
-    cells=Array.from(document.querySelectorAll('td[data-edit-cell]'));rowCells=visibleRows();
     if (isTripGrid) return restoreTripSelection();
+    cells=editableCells();rowCells=visibleRows();
     const replacement=selected && cells.find(cell=>cell.dataset.row===selected.dataset.row&&cell.dataset.column===selected.dataset.column);
     if (replacement) select(replacement);
     else if (!selected) {
@@ -1408,13 +1409,14 @@
       if (moved && isTripGrid) window.VitrineRange?.clearRows();
       return moved;
     }
-    const rowIndex = rowCells.findIndex(row => row.includes(cell));
+    const rows = rowCells ?? visibleRows();
+    const rowIndex = rows.findIndex(row => row.includes(cell));
     if (rowIndex < 0) return false;
-    let r = rowIndex + rowOffset, c = rowCells[rowIndex].indexOf(cell) + columnOffset;
-    if (!wrap && (c < 0 || c >= rowCells[rowIndex].length)) { reveal(cell); return false; }
-    if (columnOffset && c < 0) { r--; c = rowCells[0].length - 1; }
-    if (columnOffset && c >= rowCells[0].length) { r++; c = 0; }
-    const next = rowCells[r]?.[c];
+    let r = rowIndex + rowOffset, c = rows[rowIndex].indexOf(cell) + columnOffset;
+    if (!wrap && (c < 0 || c >= rows[rowIndex].length)) { reveal(cell); return false; }
+    if (columnOffset && c < 0) { r--; c = rows[0].length - 1; }
+    if (columnOffset && c >= rows[0].length) { r++; c = 0; }
+    const next = rows[r]?.[c];
     if (!next) return false;
     select(next); next.focus({preventScroll:true}); reveal(next); return true;
   }
@@ -1577,9 +1579,13 @@
         if (window.VitrineRows.edge(cell,event.key==='End',event.ctrlKey) && isTripGrid) window.VitrineRange?.clearRows();
         return;
       }
-      event.preventDefault(); const r = rowCells.findIndex(row => row.includes(cell));
-      const targetRow = event.ctrlKey ? (event.key === 'Home' ? 0 : rowCells.length-1) : r;
-      const next = rowCells[targetRow][event.key === 'Home' ? 0 : rowCells[targetRow].length-1];
+      event.preventDefault();
+      const rows = rowCells ?? visibleRows();
+      const r = rows.findIndex(row => row.includes(cell));
+      const targetRow = event.ctrlKey ? (event.key === 'Home' ? 0 : rows.length-1) : r;
+      const row = rows[targetRow];
+      const next = row?.[event.key === 'Home' ? 0 : row.length-1];
+      if (!next) return;
       select(next); next.focus({preventScroll:true}); reveal(next); return;
     }
     if (['Enter','F2'].includes(event.key)) { event.preventDefault(); const action=next=>{if(event.key==='Enter'&&next.dataset.kind==='time'&&!next.dataset.compactInput)editTime(next);else open(next);};if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,action);else action(cell); }
