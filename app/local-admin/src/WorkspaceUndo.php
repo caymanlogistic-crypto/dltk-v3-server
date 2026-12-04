@@ -360,7 +360,7 @@ function workspace_undo_trip_move_context(array $batch): ?array {
         WHERE h.id=? AND h.actor_id=? AND t.slug='vyvoz' AND h.category='row' AND h.action='reorder'
         AND h.record_id IS NOT NULL AND h.request_id IS NOT NULL",[$batch['audit_cursor'],$batch['actor_id']])->fetch();
     if (!$origin) return null;
-    require_once __DIR__.'/WorkspaceTripRowOrder.php';
+    require_once __DIR__.'/WorkspaceTripDates.php';
     $from=json_decode($origin['before_value'],true,512,JSON_THROW_ON_ERROR)['date']??null;
     $to=json_decode($origin['after_value'],true,512,JSON_THROW_ON_ERROR)['date']??null;
     if ($from===$to || !workspace_trip_move_date_valid($from) || !workspace_trip_move_date_valid($to)) return null;

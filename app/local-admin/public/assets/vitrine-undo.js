@@ -309,6 +309,9 @@
     const own = String(data.actorId)===document.body.dataset.workspaceUser;
     if (own || data.viewChange?.permissions || !data.viewChange) scheduleStatusRefresh();
     const update = currentViewUpdates([data]);
+    if (update.statusDirectories.size) {
+      window.VitrineGrid?.invalidateOrderStatusOptions?.(update.statusDirectories);
+    }
     if (!update.rows && !update.preferences && !update.statuses && !update.reload) return;
     remoteRefresh.set(JSON.stringify([own,data.viewChange??data.reload]),data);
     scheduleRemoteRefresh();
