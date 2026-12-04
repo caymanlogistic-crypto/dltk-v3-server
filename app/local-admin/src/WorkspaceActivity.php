@@ -155,10 +155,42 @@ function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable 
     return [$selected,$from,$from->modify($period === 'day' ? '+1 day' : '+1 week')];
 }
 
+function workspace_activity_hour_details(int $userId, DateTimeImmutable $from, DateTimeImmutable $to, int $since): array {
+    if (!wquery('SELECT 1 FROM users WHERE id=?',[$userId])->fetchColumn()) {
+        throw new ApiError('not_found','Сотрудник не найден.',404);
+    }
+    if ($since === 0 || $since >= $to->getTimestamp()) return [];
+    $minutes = wquery('SELECT minute_start,reading_mask | active_mask AS recorded_mask,
+        BIT_COUNT(active_mask) AS active_seconds, BIT_COUNT(reading_mask & ~active_mask) AS reading_seconds
+        FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? AND user_id=? ORDER BY minute_start',
+        [$from->getTimestamp(),$to->getTimestamp(),$userId]);
+    $hours = [];
+    $zone = workspace_activity_moscow();
+    foreach ($minutes as $minute) {
+        $mask = (int)$minute['recorded_mask'];
+        if (!$mask) continue;
+        $start = (int)$minute['minute_start'];
+        $hour = (new DateTimeImmutable('@'.$start))->setTimezone($zone)->format('Y-m-d H:00');
+        $firstSecond = $start + strlen(decbin($mask & -$mask)) - 1;
+        $lastSecond = $start + strlen(decbin($mask)) - 1;
+        $hours[$hour] ??= ['hour'=>$hour,'firstSecond'=>$firstSecond,'lastSecond'=>$lastSecond,
+            'readingSeconds'=>0,'activeSeconds'=>0];
+        $hours[$hour]['lastSecond'] = $lastSecond;
+        $hours[$hour]['readingSeconds'] += (int)$minute['reading_seconds'];
+        $hours[$hour]['activeSeconds'] += (int)$minute['active_seconds'];
+    }
+    return array_values($hours);
+}
+
 function workspace_activity_report(): never {
     workspace_activity_require_report();
     [$selected,$from,$to] = workspace_activity_period($_GET['date'] ?? null,$_GET['period'] ?? 'day');
     $since = workspace_activity_since();
+    if (isset($_GET['user'])) {
+        $userId = filter_var($_GET['user'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($userId === false) throw new ApiError('invalid_user','Выберите сотрудника.');
+        json_response(['hours'=>workspace_activity_hour_details($userId,$from,$to,$since)]);
+    }
     $employees = [];
     if ($since > 0 && $since < $to->getTimestamp()) {
         $timeRows = wquery('SELECT user_id,SUM(BIT_COUNT(active_mask)) active_seconds,
