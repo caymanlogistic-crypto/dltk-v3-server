@@ -34,25 +34,28 @@ function checkDayJumpLifecycle() {
   assert.equal(closed,2);
 }
 
-function manifestForScope(window, location, history, document, scope, fieldValue, initialQuery) {
+function manifestForScope(window, location, history, document, scope, fieldValue, initialQuery,options={}) {
   // Run the production response handler while the next view's server fragment is held.
   const rowsSource=read('vitrine-rows.js');
   const start=rowsSource.indexOf('async function refreshManifest(');
   const end=rowsSource.indexOf('\n  async function refreshAfterViewRollback(',start);
   assert.ok(start>=0 && end>start);
   const search={get value(){return fieldValue();}};
-  const fetch=async()=>({ok:true,json:async()=>({rowIds:[],columnFilters:{}})});
+  const fetch=options.fetch??(async()=>({ok:true,json:async()=>({rowIds:[],columnFilters:{}})}));
   const pending=new Map(),loaded=new Map(),positions=new Map(),cache=new Map(),dayRefills=new Map(),localDateEdits=new Set();
-  const dateLayout=null,tripDraftBody=null,tripFilterKey=()=>'',captureViewport=()=>({top:0}),rememberLiveViewport=()=>null;
+  const dateLayout=null,tripDraftBody=null,tripGrid=true,tripFilterKey=()=>'',captureViewport=()=>({top:0}),rememberLiveViewport=()=>null;
   const viewportTop=()=>0,setCounts=()=>{},render=async()=>{},preparingView=false;
   const rowsToReload=new Map(),rowRangesToReload=new Map(),manifestEditorOpen=()=>false;
   let requestedSearch=initialQuery,appliedSearch=requestedSearch,appliedTripFilter='',appliedColumnFilters='{}';
-  let noTripFilter='',ids=[],manifestToday,refreshTask,manifestDeferred,manifestWriteEpoch=0;
+  let noTripFilter='',ids=options.initialRows??[],manifestToday,refreshTask,manifestRead,manifestDeferred,manifestWriteEpoch=0;
+  ids.forEach((id,index)=>{positions.set(String(id),index);cache.set(id,{id});});
   let rowsReloadGeneration=0,loadedReloadGeneration=0,refreshAgain=false,keepAbsoluteTop=false;
   let keepLiveWindow=false,fullReloadGeneration=0;
   let manifestVersion=0,generation=0,navigationGeneration=0,navigation,first,last,viewportPlan;
   return eval(rowsSource.slice(start,end)+`\n({
-    apply(query){requestedSearch=query;return refreshManifest();},
+    apply(query){const replacePendingRead=query!==requestedSearch;requestedSearch=query;return refreshManifest({replacePendingRead});},
+    refresh: refreshManifest,
+    cached:()=>[...cache.keys()],
     applied:()=>appliedSearch,
     syncSearchHistory:typeof syncSearchHistory==='function' ? syncSearchHistory : ()=>{},
   })`);
@@ -70,6 +73,79 @@ async function waitFor(test) {
     await beat();
   }
   assert.fail('Navigation did not settle');
+}
+
+async function checkSupersededSelection() {
+  const requests=[],addresses=[];
+  let text='initial';
+  const location={href:address('',text)};
+  const manifest=manifestForScope({VitrineGridScope:{url:(_path,{search})=>address('',search)}},location,{
+    replaceState(_state,_title,url){location.href=url.href;addresses.push(url.searchParams.get('q'));},
+  },{body:{hasAttribute:()=>false}},null,()=>text,text,{
+    initialRows:[42,43],
+    fetch:(url,{signal})=>new Promise((resolve,reject)=>{
+      requests.push({url,signal,resolve});
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+    }),
+  });
+  text='outdated';
+  const first=manifest.apply(text);
+  text='current';
+  const second=manifest.apply(text);
+  await waitFor(()=>requests.length===2);
+  assert.equal(requests[0].signal.aborted,true);
+  assert.match(requests[1].url,/q=current/);
+  requests[1].resolve({ok:true,json:async()=>({rowIds:[43],columnFilters:{}})});
+  await Promise.all([first,second]);
+  assert.deepEqual(addresses,['current']);
+  assert.equal(manifest.applied(),'current');
+  assert.deepEqual(manifest.cached(),[43]);
+
+  const older=manifest.refresh({filtersChanged:true,replacePendingRead:true});
+  const newer=manifest.refresh({filtersChanged:true,replacePendingRead:true});
+  await waitFor(()=>requests.length===4);
+  assert.equal(requests[2].signal.aborted,true);
+  requests[3].resolve({ok:true,json:async()=>({rowIds:[43],columnFilters:{B:{mode:'equals',value:'Example'}}})});
+  await Promise.all([older,newer]);
+  assert.deepEqual(addresses,['current']);
+  assert.deepEqual(manifest.cached(),[43]);
+}
+
+async function checkFilterSaveAndRefreshAreSeparate() {
+  const source=read('vitrine-column-filters.js');
+  const start=source.indexOf('async function save('),end=source.indexOf('  function position(',start);
+  assert.ok(start>=0&&end>start);
+  const controls=[{disabled:false}],reports=[],refreshes=[],conditions=[];
+  const rowRead=deferred();
+  const reset={disabled:false,hidden:false};
+  let closed=0,focused=0,postCount=0;
+  class Element {focus(){focused++;}}
+  const field=new Element();
+  const editor={field,panel:{contains:node=>node===field,querySelectorAll:()=>controls}};
+  const run=vm.runInNewContext(source.slice(start,end)+'; ({save,isSaving:()=>saving})',{
+    editor,saving:false,latestSavedFilter:0,reset,triggers:[],csrf:'fixture',scope:{},HTMLElement:Element,
+    document:{activeElement:field},layer:{querySelectorAll:()=>[]},endpoint:()=>'/filters',
+    close:()=>closed++,sync:state=>conditions.push(state),report:message=>reports.push(message),
+    fetch:async()=>{
+      postCount++;
+      return postCount===1 ? {ok:true,json:async()=>({columnFilters:{B:[]}})} :
+        {ok:false,json:async()=>({error:{message:'Не удалось сохранить условие.'}})};
+    },
+    window:{VitrineRows:{refreshManifest:options=>{refreshes.push({...options});return rowRead.promise;}}},
+  });
+  await run.save({column:'B',filter:null});
+  assert.equal(closed,1);
+  assert.equal(run.isSaving(),false);
+  assert.equal(reset.disabled,false);
+  assert.equal(conditions.length,1);
+  assert.deepEqual(refreshes,[{filtersChanged:true,replacePendingRead:true}]);
+  await run.save({column:'E',filter:null});
+  assert.equal(postCount,2);
+  assert.equal(closed,1);
+  assert.equal(controls[0].disabled,false);
+  assert.equal(focused,1);
+  assert.deepEqual(reports,['Не удалось сохранить условие.']);
+  rowRead.resolve();
 }
 
 function fixture(initial = address('')) {
@@ -588,6 +664,8 @@ async function rollbackRefreshAfterCancelledRequest() {
     assert.deepEqual(ui.entries(),['main']);
   }
   await rollbackRefreshAfterCancelledRequest();
+  await checkSupersededSelection();
+  await checkFilterSaveAndRefreshAreSeparate();
   checkDayJumpLifecycle();
   await checkRetiredTab();
   await checkRetiredTabBeforeReconciliation();

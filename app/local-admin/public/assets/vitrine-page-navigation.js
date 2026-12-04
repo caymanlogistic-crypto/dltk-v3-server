@@ -148,12 +148,11 @@
   }
 
   const context = document.querySelector('meta[name="vitrine-navigation-account"]');
+  let importedTripViewport=false;
   if (context?.hasAttribute('data-initialize-trip')) {
     const target = new URL(location.href);
-    const imported = prepareTrip(target,Number(context.content),context.dataset.viewportCookie);
-    if (imported || target.href!==location.href) {
-      location.replace(target.href);
-    }
+    importedTripViewport=prepareTrip(target,Number(context.content),context.dataset.viewportCookie);
+    if (target.href!==location.href) location.replace(target.href);
   }
 
   document.addEventListener('click', event => {
@@ -168,6 +167,6 @@
   });
 
   window.VitrinePageNavigation = Object.freeze({
-    prepareTrip,rememberTripViewport,tripPreference,prepareTerminalTransition,awaiting,waitFor,ready,reveal
+    prepareTrip,rememberTripViewport,tripPreference,prepareTerminalTransition,awaiting,waitFor,ready,reveal,importedTripViewport
   });
 })();

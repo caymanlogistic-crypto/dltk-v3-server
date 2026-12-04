@@ -187,6 +187,28 @@ function workspace_column_filter_table_values(array $table,array $ids,bool $arch
 }
 
 function workspace_filter_table_rows(array $table,array $ids,bool $archive,array $filters): array {
+    if ($table['slug']==='vyvoz' && count($filters)>1 && count($ids)>192 &&
+        isset($filters['V']) && mb_strtolower(trim(workspace_column_filter_columns($table)['V']??''))==='комментарий') {
+        // Read the narrow comment projection first so a selective filter avoids full row calculations.
+        // Both passes must read the same row versions if another user edits a matching trip.
+        $db=workspace_db();
+        $ownsSnapshot=!$db->inTransaction();
+        if ($ownsSnapshot) $db->beginTransaction();
+        try {
+            $ids=workspace_match_filter_rows($table,$ids,$archive,['V'=>$filters['V']]);
+            unset($filters['V']);
+            $result=$ids ? workspace_match_filter_rows($table,$ids,$archive,$filters) : [];
+            if ($ownsSnapshot) $db->commit();
+            return $result;
+        } catch (Throwable $error) {
+            if ($ownsSnapshot && $db->inTransaction()) $db->rollBack();
+            throw $error;
+        }
+    }
+    return workspace_match_filter_rows($table,$ids,$archive,$filters);
+}
+
+function workspace_match_filter_rows(array $table,array $ids,bool $archive,array $filters): array {
     $matching=[];
     foreach (workspace_column_filter_table_values($table,$ids,$archive,$filters) as $id=>$values) {
         if (workspace_column_filter_matches($table,$values,$filters)) $matching[$id]=true;
