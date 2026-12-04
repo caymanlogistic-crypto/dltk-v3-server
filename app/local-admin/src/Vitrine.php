@@ -36,6 +36,7 @@ function vitrine_apply_trip_view(array $data): array {
 
 function vitrine_rows_endpoint(): never {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Доступен только просмотр.',405);
+    if (isset($_GET['statusOptions'])) vitrine_field_status_options_endpoint();
     if (isset($_GET['quickOptions'])) vitrine_quick_catalog_options();
     if (isset($_GET['tripTransportRow'])) {
         $row=filter_var($_GET['tripTransportRow'],FILTER_VALIDATE_INT);
@@ -466,7 +467,8 @@ function vitrine_save_cell(): never {
     json_response(vitrine_table_cell($body));
 }
 
-function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceRows=null): array {
+function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceRows=null,
+    bool $batchTripDateEvents=false): array {
     if (!is_array($body) || !is_int($body['row'] ?? null) || !is_string($body['column'] ?? null) || !is_string($body['value'] ?? null) || mb_strlen($body['value'])>20000 || !is_int($body['revision'] ?? null) || $body['revision']<0 || !is_string($body['baseHash'] ?? null) || !is_bool($body['reset'] ?? null)) throw new ApiError('invalid_edit','Некорректные данные ячейки или текст длиннее 20 000 символов.');
     $rangeEdit = $data !== null;
     $deliveryRequest=!$rangeEdit && isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$body['column']])
@@ -618,7 +620,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     if ($compactInteger) $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);
     $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'','compactKind'=>$compactKind]+$orderEdit+$fieldColorEdit+$comparison,table:$rangeEdit ? $data['table'] : null,
-        deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit);
+        deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit,batchTripDateEvents:$batchTripDateEvents);
     $result['value']=vitrine_compact_display($result['value'],$compactKind);
     if (($current['kinds'][$body['column']] ?? '') === 'slot') {
         $result['value'] = vitrine_slot_input($result['value']) ?? $result['value'];
@@ -650,7 +652,8 @@ function render_vitrine(bool $roleMatrixView=false): void {
         header('Cache-Control: no-store');
     }
     header('Vary: Accept',false);
-    $eventCursor=(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
+    $eventCursor=workspace_realtime_restricted() ? 0
+        : (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
     $error = null;
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = $roleMatrixView?'role-access':vitrine_directory_requested();

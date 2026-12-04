@@ -155,7 +155,9 @@ if ($tripViewFragment) ob_start();
   <meta name="vitrine-terminal-navigation" content="<?= $currentCatalogId ?>" data-view="<?= $escape($terminalView) ?>" data-session="<?= hash('sha256','vitrine-terminal-view:'.csrf_token()) ?>">
   <?php endif; ?>
   <meta id="vitrine-status-data" name="vitrine-status-data" content="<?= $escape(json_encode(['statuses'=>$data['statuses'] ?? [], 'palette'=>$data['palette'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>">
+  <?php if (!empty($data['orderStatusEnabled'])): ?>
   <meta id="vitrine-order-statuses" content="<?= $escape(wjson(workspace_active_client_order_statuses())) ?>">
+  <?php endif; ?>
   <?php if (!empty($data['fieldColorLists'])): ?>
   <meta id="vitrine-field-color-statuses" content="<?= $escape(wjson($data['fieldColorLists'])) ?>">
   <?php endif; ?>
@@ -237,9 +239,9 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1&delivered-trip-lock=1&undo-scopes=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1&delivered-trip-lock=1&undo-scopes=3')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-delivered.js?v=delivered-trip-lock&view-mount=2')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=1&live-color-options=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=remember-trip-selection&view-mount=1&trip-status=normal&delivered-trip-lock=1')) ?>"></script>
   <?php endif; ?>
@@ -253,19 +255,19 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=2&undated-drafts=1&live-window=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=2&undated-drafts=1&live-window=2&order-proof=1')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=2&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=2&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=2&row-ranges=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2&discount-rows=1&live-window=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2&discount-rows=1&live-window=2&order-proof=1')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=read-only-polling'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=read-only-polling&scoped-http=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=protected-columns&view-mount=1&container-paste=1&numbered-rows=2&row-feedback=2&invoice-forms=1&selected-delete=1&delivered-trip-lock=1&unload-points=1')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-range-paste.js?v=remember-trip-selection&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&delivered-trip-lock=1')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard-tab-ownership&trip-row-actions=1&row-feedback=2&invoice-forms=1&reorder-event=1&live-window=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/workspace-grid.js?v=row-clipboard-tab-ownership&trip-row-actions=1&row-feedback=2&invoice-forms=1&reorder-event=1&live-window=2&trip-range-events=1')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-row-clipboard.js?v=context-paste-anchor&view-mount=1&trip-status=normal&numbered-rows=2&selected-delete=1')) ?>"></script>
   <?php endif; ?>

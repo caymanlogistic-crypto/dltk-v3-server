@@ -170,6 +170,9 @@ function vitrine_save_range(?string $directory, array $body): array {
         $directoryRows = $directory === null ? [] :
             array_column(workspace_directory_grid_data($directory,array_keys($targets))['rows'],null,'rowIndex');
         $versions = $results = $updated = $refreshUnload = [];
+        $batchTripDates=($data['table']['slug']??null)==='vyvoz' &&
+            count(array_filter($targets,static fn(array $changes,int $row): bool=>$row>0 && isset($changes['F']),ARRAY_FILTER_USE_BOTH))>1;
+        $changedTripDates=[];
 
         $order = array_keys($cells);
         if ($directory === null) {
@@ -210,7 +213,9 @@ function vitrine_save_range(?string $directory, array $body): array {
                     // Refresh this destination after B may have replaced its choices and cleared K/L.
                     $state = $column==='K' && isset($refreshUnload[$row])
                         ? vitrine_data([$cell['row']],table:$data['table']) : $data;
-                    $result = vitrine_table_cell($cell,$state,$data['rows']);
+                    $batchTripDate=$batchTripDates && $row>0 && $column==='F';
+                    $result = vitrine_table_cell($cell,$state,$data['rows'],batchTripDateEvents:$batchTripDate);
+                    if ($batchTripDate && $result['revision']>$cell['revision']) $changedTripDates[]=$row;
                     if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
                     unset($result['emptyTripCandidate']);
                     if ($column==='B' && isset($targets[$row]['K'])) $refreshUnload[$row] = true;
@@ -291,6 +296,10 @@ function vitrine_save_range(?string $directory, array $body): array {
             workspace_trip_insert_order($data['table'],$anchorRow,array_values($inserted),$insertAfter!==null);
         }
         if ($newRows) workspace_publish_inserted_rows($data['table'],array_values($newRows),$user,$request);
+        if ($changedTripDates) {
+            workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'moveTripRange','actorId'=>$user,'requestId'=>$request]
+                +workspace_undo_broadcast_rows($changedTripDates));
+        }
         ksort($results);
         $result = ['cells'=>array_values($results),'createdRows'=>(object)$newRows];
         if ($removedRows) $result['removedRows']=$removedRows;

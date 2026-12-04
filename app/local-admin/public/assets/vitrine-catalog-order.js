@@ -429,21 +429,52 @@
     }
   }
   if (tripOrder) {
+    const remoteOrders=[];
+    let remoteOrderTask=false,remoteOrderTimer=null;
+    const blocked=()=>document.hidden || document.querySelector('dialog[open]') || window.VitrineGrid?.editing();
+    function scheduleRemoteOrders() {
+      if (!remoteOrders.length || remoteOrderTask || !active() || blocked()) return;
+      if (window.VitrineGrid?.rangeBusy()) {
+        if (remoteOrderTimer===null) remoteOrderTimer=setTimeout(()=>{
+          remoteOrderTimer=null;
+          scheduleRemoteOrders();
+        },120);
+        return;
+      }
+      const epoch=departure;
+      const current=()=>epoch===departure && active();
+      remoteOrderTask=true;
+      void (async()=>{
+        while (remoteOrders.length && current() && !blocked() && !window.VitrineGrid?.rangeBusy()) {
+          const move=remoteOrders[0];
+          const rows=window.VitrineRows;
+          const groups=await rows.projectTripOrder?.(move).catch(()=>null);
+          if (!current() || blocked() || window.VitrineGrid?.rangeBusy()) return;
+          // A complete read covers every queued event if the next projection cannot be verified.
+          const covered=remoteOrders.splice(0,groups ? 1 : remoteOrders.length);
+          for (const change of covered) rememberMove(change.row,change.direction);
+          await rows.refreshManifest({keepViewport:true,keepVisible:true,reordered:true,groups,orderToday:move.order?.today});
+        }
+      })().catch(error=>{
+        if (current()) window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
+      }).finally(()=>{remoteOrderTask=false;scheduleRemoteOrders();});
+    }
     on(window,'workspace:event',event=>{
       const move=event.detail?.data;
       if (!active() || event.detail?.event!=='trip.row.reordered' || move?.tableSlug!=='vyvoz' || !Number.isSafeInteger(move.row)) return;
       const epoch=departure;
       function applyRemoteMove() {
         if (epoch!==departure || !active()) return;
-        rememberMove(move.row,move.direction);
-        window.VitrineRows.refreshManifest({keepViewport:true,keepVisible:true,reordered:true}).catch(error=>{
-          if (epoch===departure && active()) window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
-        });
+        remoteOrders.push(move);
+        scheduleRemoteOrders();
       }
       const local=ownMoves.get(move.requestId);
       if (local) local.then(confirmed=>{if (!confirmed) applyRemoteMove();});
       else applyRemoteMove();
     });
+    on(window,'vitrine-editor-closed',scheduleRemoteOrders);
+    on(document,'close',scheduleRemoteOrders,true);
+    on(document,'visibilitychange',scheduleRemoteOrders);
   }
   on(window,'vitrine-rows-updated',animateMoves);
   on(window,'vitrine-rows-updated',decorate);

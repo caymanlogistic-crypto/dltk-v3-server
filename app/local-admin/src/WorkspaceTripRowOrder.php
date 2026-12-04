@@ -408,9 +408,15 @@ function workspace_trip_row_reorder(): never {
             'before'=>$crossesDay ? ['date'=>$sourceDate,'position'=>$before] : $before,
             'after'=>$crossesDay ? ['date'=>$date,'position'=>$position+1] : $position+1,
             'action'=>'reorder','category'=>'row','requestId'=>$requestId]);
-        workspace_event('trip.row.reordered',['tableSlug'=>'vyvoz','row'=>$source,'target'=>$target,
-            'direction'=>$crossesDay ? ($date<=>$sourceDate) : ($position+1<=>$before),'requestId'=>$requestId]);
         $result['groups']=['before'=>$ordered,'after'=>$nextGroups,'slots'=>workspace_trip_reordered_slot_projections($nextRanks,$nextGroups)];
+        $event=['tableSlug'=>'vyvoz','row'=>$source,'target'=>$target,
+            'direction'=>$crossesDay ? ($date<=>$sourceDate) : ($position+1<=>$before),'requestId'=>$requestId];
+        if ($target!==null && !wquery('SELECT 1 FROM access_rules LIMIT 1')->fetchColumn()) {
+            $projection=workspace_trip_reorder_event_projection($sourceDate,$date,$after,$result['groups'],$ranks,
+                workspace_trip_today()->format('Y-m-d'));
+            if ($projection!==null) $event['order']=$projection;
+        }
+        workspace_event('trip.row.reordered',$event);
         if ($searchGroups!==null) {
             // Only the moved record's searchable values can change within this write.
             $movedMatches=$crossesDay ? workspace_trip_search_group_matches($table,[$source],$search) : [];
@@ -425,6 +431,22 @@ function workspace_trip_row_reorder(): never {
         return $result;
     },true);
     json_response($result);
+}
+
+/** Prove an order transition without putting group members or dated keys on the event stream. */
+function workspace_trip_reorder_event_projection(string $source,string $destination,bool $after,array $groups,
+    array $ranks,string $today): ?array {
+    if (array_sum(array_map('count',$groups['before']))>512) return null;
+    $crosses=$source!==$destination;
+    $beforeSlots=workspace_trip_reordered_slot_projections($ranks,$groups['before']);
+    $slotPair=static fn(array $slots): array=>[$slots[$source]??null,$crosses ? ($slots[$destination]??null) : null];
+    $before=$groups['before'];
+    $changed=$groups['after'];
+    $slots=$slotPair($groups['slots']);
+    $snapshot=[$source,$destination,$before[$source],$crosses ? $before[$destination] : null,
+        $changed[$source],$crosses ? $changed[$destination] : null,$slotPair($beforeSlots),$slots];
+    $projection=['today'=>$today,'after'=>$after,'slots'=>$slots,'signature'=>hash('sha256',wjson($snapshot))];
+    return strlen(wjson($projection))<=4096 ? $projection : null;
 }
 
 function workspace_trip_reordered_slot_projections(array $ranks,array $groups): array {
