@@ -143,6 +143,7 @@ function workspace_role_matrix_state(bool $refresh=false): array {
     if ($refresh || $state===null) {
         $stored=wquery('SELECT value FROM workspace_meta WHERE `key`=?',[WORKSPACE_ROLE_MATRIX_KEY])->fetchColumn();
         $state=$stored===false ? ['version'=>0,'overrides'=>[]] : json_decode($stored,true,512,JSON_THROW_ON_ERROR);
+        $state['overrides']=array_intersect_key($state['overrides'],workspace_role_matrix_definitions());
     }
     return $state;
 }
