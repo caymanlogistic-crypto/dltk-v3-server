@@ -373,16 +373,24 @@ storage_check(array_column(workspace_project_trip_api_columns($settlementColumns
     ['CU','CV','CW','CX','DF','DC','DD','DE','CY','CZ','DA','DB','DG'],'Tabs from the first reconciliation release keep their column list');
 $_GET['tripInvoiceColumns']='5';
 storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
-    ['CU','CV','CW','CX','DF','DC','DD','DE','CY','CZ','DA','DB','DH','DG'],'Current tabs receive the terminal invoice margin');
+    ['CU','CV','CW','CX','DF','DC','DD','DE','CY','CZ','DA','DB','DH','DG'],
+    'Tabs from the terminal invoice margin release still omit downtime invoices');
+$_GET['tripInvoiceColumns']='6';
+storage_check(array_column(workspace_project_trip_api_columns($settlementColumns),'letter'),
+    ['CU','CV','CW','CX','DF','DC','DD','DE','CY','CZ','DA','DB','DH','DG','DI','DJ','DK','DL','DM'],
+    'Current tabs receive the downtime action and all four invoice fields');
 $_GET['tripView']='counterparty-settlements';
 $settlementGrid=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>$settlementColumns]);
 storage_check($settlementGrid['defaultHiddenColumns'],['CU','CV','CW','CX','DC','DD','DE','CY','DA'],
     'The compact settlement layout keeps additional invoice and calculation fields available');
+storage_check(array_intersect(['DJ','DK','DL','DM'],array_column($settlementGrid['columns'],'letter')),[],
+    'Downtime invoice numbers and amounts stay in the dialog');
 $settlementDefaults=workspace_trip_view_grid(['slug'=>'vyvoz','columns'=>[
     ...array_map(static fn(string $letter): array=>['letter'=>$letter],['A','B','E','F','H','I','X','Y','Z','BL']),...$settlementColumns,
 ]]);
 storage_check(array_values(array_diff(array_column($settlementDefaults['columns'],'letter'),$settlementDefaults['defaultHiddenColumns'])),
-    ['B','E','F','H','I','X','Y','Z','DF','CZ','DB','DH','DG'],'Default order matches the settlement view with terminal margin between totals and reconciliation');
+    ['B','E','F','H','I','X','Y','Z','DF','CZ','DB','DH','DG','DI'],
+    'Default order places downtime after terminal reconciliation');
 $savedBaseline=['columnOrderVersion'=>1,'settings'=>['hidden'=>['BL','A'],'widths'=>['B'=>190]]];
 storage_check(workspace_upgrade_settlement_default_visibility($settlementDefaults,$savedBaseline)['settings'],
     ['hidden'=>$settlementDefaults['defaultHiddenColumns'],'widths'=>['B'=>190]],'Saved system baseline gains the new default visibility without losing widths');
@@ -391,18 +399,19 @@ storage_check(workspace_upgrade_settlement_default_visibility($settlementDefault
     'Explicit system visibility differs from the baseline and stays in place');
 $priorOrder=['CW','CX','CU','CV','CY','CZ','DA','DB'];
 storage_check(workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>$priorOrder]])['settings']['order'],
-    ['CW','CX','DF','CU','CV','DC','DD','DE','CY','CZ','DA','DB','DH','DG'],'Extend old column orders around the existing anchors');
+    ['CW','CX','DF','CU','CV','DC','DD','DE','CY','CZ','DA','DB','DH','DG','DI'],
+    'Extend old column orders around the existing anchors');
 $oldOrder=workspace_upgrade_grid_order($settlementGrid,['settings'=>['order'=>[]]])['settings']['order'];
-storage_check(array_slice($oldOrder,array_search('DB',$oldOrder,true),3),['DB','DH','DG'],
-    'Supply the terminal invoice margin and action to orders saved before invoices');
+storage_check(array_slice($oldOrder,array_search('DB',$oldOrder,true),4),['DB','DH','DG','DI'],
+    'Supply terminal reconciliation and downtime to orders saved before invoices');
 storage_check(workspace_upgrade_grid_order($settlementGrid,['columnOrderVersion'=>2,'settings'=>[
     'order'=>['DG','CZ','DB','DF'],'hidden'=>['CY'],'pinned'=>['DG']]])['settings'],
-    ['order'=>['DG','CZ','DB','DH','DF'],'hidden'=>['CY'],'pinned'=>['DG']],
-    'Existing reconciliation layouts add the new margin without moving their configured columns');
+    ['order'=>['DG','DI','CZ','DB','DH','DF'],'hidden'=>['CY'],'pinned'=>['DG']],
+    'Existing reconciliation layouts add margin and downtime without moving their configured columns');
 $customOrder=['DC','DB','CU','DE','CX','DD','CY','CZ','CV','CW','DA'];
 $upgraded=workspace_upgrade_grid_order($settlementGrid,['columnOrderVersion'=>1,'settings'=>[
     'order'=>$customOrder,'hidden'=>['CU','CV'],'widths'=>['CY'=>121],'pinned'=>['DB']]]);
-storage_check($upgraded['settings'],['order'=>['DC','DB','DH','DG','CU','DE','CX','DF','DD','CY','CZ','CV','CW','DA'],
+storage_check($upgraded['settings'],['order'=>['DC','DB','DH','DG','DI','CU','DE','CX','DF','DD','CY','CZ','CV','CW','DA'],
     'hidden'=>['CU','CV'],'widths'=>['CY'=>121],'pinned'=>['DB']],'Personal order, visibility, widths and pins survive the settlement upgrade');
 storage_check(workspace_trip_invoice_margin(['CV'=>'123,45','CX'=>'150,01'],['CV','CX']),'-26,56',
     'Actual transport margin uses exact kopecks and preserves negative values');
