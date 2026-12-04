@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   const firstVacatedSlot=10000;
+  const daysAhead=Number(document.getElementById('vitrine-trip-date-groups')?.dataset.daysAhead ?? 0);
   function tailSize({canDraft,count,gaps,previousGaps}) {
     return canDraft ? Math.max(0,3-previousGaps,10-count-gaps) : 0;
   }
@@ -222,7 +223,7 @@
 
     function horizon(today) {
       const day=new Date(today+'T00:00:00Z');
-      day.setUTCDate(day.getUTCDate()+7);
+      day.setUTCDate(day.getUTCDate()+daysAhead);
       return day.toISOString().slice(0,10);
     }
 

@@ -139,7 +139,7 @@ function workspace_trip_delete_virtual_rows(array $table,array $rows,string $req
         workspace_require('field','F','edit',$table['id']);
         $groups=workspace_trip_order_members($table,array_keys($days));
         $ranks=workspace_trip_row_order_ranks(array_keys($days),$table['id']);
-        $horizon=workspace_trip_today()->modify('+7 days')->format('Y-m-d');
+        $horizon=workspace_trip_today()->modify('+'.WORKSPACE_TRIP_DAYS_AHEAD.' days')->format('Y-m-d');
         foreach ($days as $day=>$drafts) {
             $current=$ranks[$day]??[];
             $members=$groups[$day];
@@ -183,7 +183,7 @@ function workspace_trip_reorder_virtual_or_flat(array $table,int $source,string 
     $members=workspace_trip_order_members($table,[$date])[$date];
     $ranks=workspace_trip_row_order_ranks([$date],$table['id'])[$date]??[];
     if ($target!==null && !in_array($target,$members,true)) workspace_trip_slot_conflict();
-    if ($date>workspace_trip_today()->modify('+7 days')->format('Y-m-d') && workspace_trip_move_date_valid($date) &&
+    if ($date>workspace_trip_today()->modify('+'.WORKSPACE_TRIP_DAYS_AHEAD.' days')->format('Y-m-d') && workspace_trip_move_date_valid($date) &&
         !$members && ($draftTarget===null || !in_array(-(int)substr((string)$draftTarget,9),$ranks,true))) {
         workspace_trip_slot_conflict();
     }
@@ -350,7 +350,7 @@ function workspace_trip_row_reorder(): never {
         $ranks=workspace_trip_row_order_ranks(array_keys($groups),$table['id']);
         $slot=$draftTarget===null ? null : (int)substr((string)$draftTarget,9);
         if ($recordId===null || ($target!==null && !in_array($target,$groups[$date],true)) ||
-            ($target===null && !$groups[$date] && $date>workspace_trip_today()->modify('+7 days')->format('Y-m-d')
+            ($target===null && !$groups[$date] && $date>workspace_trip_today()->modify('+'.WORKSPACE_TRIP_DAYS_AHEAD.' days')->format('Y-m-d')
                 && ($slot===null || !in_array(-$slot,$ranks[$date]??[],true)))) {
             throw new ApiError('invalid_order','Строка или дата рейса изменилась. Обновите таблицу и повторите перенос.',409);
         }

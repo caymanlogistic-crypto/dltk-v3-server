@@ -5,6 +5,8 @@ require_once __DIR__.'/Format.php';
 require_once __DIR__.'/VitrineClipboard.php';
 require_once __DIR__.'/WorkspaceTripRowOrder.php';
 
+const WORKSPACE_TRIP_DAYS_AHEAD = 10;
+
 function workspace_trip_date_key(mixed $raw): ?string {
     if (is_int($raw) || is_float($raw)) {
         $raw=display_cell(['effectiveValue'=>['numberValue'=>floor($raw)],
@@ -93,7 +95,7 @@ function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?s
             FROM records WHERE table_id=? AND row_num=? AND archived=0",[$table['id'],$anchor])->fetch();
         $valid=$record && workspace_trip_record_group($record)===$date;
     } else {
-        $valid=$anchor===null && $date<=workspace_trip_today()->modify('+7 days')->format('Y-m-d');
+        $valid=$anchor===null && $date<=workspace_trip_today()->modify('+'.WORKSPACE_TRIP_DAYS_AHEAD.' days')->format('Y-m-d');
         if (!$valid && $anchor===null) {
             $ranks=workspace_trip_row_order_ranks([$date],$table['id'])[$date]??[];
             $valid=workspace_trip_slot_next($ranks)!==null && in_array(-(int)substr((string)$row,9),$ranks,true);
@@ -161,7 +163,7 @@ function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $
     if ($continuous) {
         $first=array_key_first($dates);
         $day=$first!==null && $first<$today->format('Y-m-d') ? new DateTimeImmutable($first,$today->getTimezone()) : $today;
-        $end=$today->modify('+7 days');
+        $end=$today->modify('+'.WORKSPACE_TRIP_DAYS_AHEAD.' days');
         for (; $day<=$end; $day=$day->modify('+1 day')) $dates[$day->format('Y-m-d')]??=[];
         ksort($dates,SORT_STRING);
     }
