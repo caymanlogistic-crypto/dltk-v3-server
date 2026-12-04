@@ -4373,6 +4373,20 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 @media (prefers-reduced-motion:reduce) { .vitrine .vitrine-ticket-drawer[open] { animation:none; } }
 .vitrine .vitrine-ticket-drawer textarea { min-height:9em; resize:vertical; }
 .vitrine .vitrine-ticket-drawer .modal-body p { font-size:12px; }
+.vitrine .vitrine-ticket-drawer .vitrine-import-file { flex-wrap:wrap; }
+.vitrine [data-ticket-file-names] { overflow-wrap:anywhere; }
+.ws-tickets-mine { margin:0; padding:16px; }
+.ws-tickets-mine h3 { margin:0; font-size:14px; }
+.ws-tickets-mine-list { margin:8px 0; padding:0; list-style:none; overflow-wrap:anywhere; }
+.ws-tickets-mine-list li { padding:7px 0; border-top:1px solid var(--line); }
+.ws-ticket-mine-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:3px; }
+.ws-ticket-status {
+  display:inline-block; padding:2px 6px; border-radius:2px; white-space:nowrap;
+  background-color:var(--vitrine-swatch-fill,var(--surface-muted)); color:var(--vitrine-swatch-ink,var(--text-main));
+}
+.ws-ticket-files { padding-inline-start:20px; overflow-wrap:anywhere; }
+.ws-ticket-files li { margin-block:8px; }
+.ws-ticket-image { display:block; max-width:min(100%,520px); max-height:320px; margin-top:4px; object-fit:contain; object-position:left; }
 .ws-tickets-statuses { margin-bottom:12px; }
 .ws-tickets-detail { margin-top:12px; padding:16px; }
 .ws-tickets-detail h2 { margin:0; }

@@ -16,6 +16,9 @@ if (isset($_GET['ticket'])):
         [workspace_ticket_id($_GET['ticket'])]
     )->fetch();
     if (!$ticket) throw new ApiError('ticket_missing', 'Тикет не найден.', 404);
+    $files = wquery(
+        'SELECT position,filename,mime FROM workspace_ticket_files WHERE ticket_id=? ORDER BY position', [(int)$ticket['id']]
+    )->fetchAll();
     $context = json_decode($ticket['context'], true, 16, JSON_THROW_ON_ERROR);
     $page = workspace_ticket_page($context['page'] ?? null);
     $snapshotLabels = [
@@ -27,14 +30,31 @@ if (isset($_GET['ticket'])):
   <article class="table-card ws-tickets-detail">
     <h2>Тикет №<?= (int)$ticket['id'] ?></h2>
     <p><?= $escape($ticket['author_name']) ?> · <?= $escape($ticketTime($ticket['created_at'])) ?> МСК ·
-      <?= $escape(WORKSPACE_TICKET_STATUSES[$ticket['status']]) ?></p>
-    <p class="ws-tickets-description"><?= $escape($ticket['description']) ?></p>
+      <span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(WORKSPACE_TICKET_STATUSES[$ticket['status']]) ?></span></p>
+    <?php if ($ticket['description']!==''): ?><p class="ws-tickets-description"><?= $escape($ticket['description']) ?></p><?php endif; ?>
     <form class="vitrine-catalog-actions" data-ticket-update data-ticket="<?= (int)$ticket['id'] ?>"
           data-status="<?= $escape($ticket['status']) ?>" aria-label="Изменить статус тикета">
       <?php foreach (WORKSPACE_TICKET_STATUSES as $key=>$label): if ($key!==$ticket['status']): ?>
-        <button type="submit" value="<?= $escape($key) ?>" class="btn <?= $key==='in_progress' ? 'btn-primary' : 'btn-secondary' ?>"><?= $escape($label) ?></button>
+        <button type="submit" value="<?= $escape($key) ?>" class="btn <?= $key==='in_progress' ? 'btn-primary' : 'btn-secondary' ?>" disabled><?= $escape($label) ?></button>
       <?php endif; endforeach; ?>
     </form>
+    <?php if ($files): ?>
+      <h3>Приложенные файлы</h3>
+      <ul class="ws-ticket-files">
+        <?php foreach ($files as $file):
+            $image = str_starts_with($file['mime'], 'image/');
+            $fileUrl = app_url_path('/api/workspace/ticket-file?'.http_build_query([
+                'ticket'=>(int)$ticket['id'],'position'=>(int)$file['position'],
+            ])); ?>
+          <li>
+            <a href="<?= $escape($fileUrl.($image ? '' : '&download=1')) ?>">
+              <?= $escape($file['filename']) ?>
+              <?php if ($image): ?><img class="ws-ticket-image" src="<?= $escape($fileUrl) ?>" alt="" loading="lazy"><?php endif; ?>
+            </a>
+          </li>
+        <?php endforeach; ?>
+      </ul>
+    <?php endif; ?>
     <h3>Технический контекст</h3>
     <ul class="ws-tickets-context">
       <?php if (isset($context['capturedAt'])): ?><li>Контекст снят <?= $escape($ticketTime($context['capturedAt'])) ?> МСК</li><?php endif; ?>
@@ -84,8 +104,9 @@ if (isset($_GET['ticket'])):
     $where = $before!==null ? ' AND id<?' : '';
     $args = $before!==null ? [$status,$before] : [$status];
     $tickets = wquery(
-        'SELECT id,author_name,created_at,LEFT(description,160) AS preview FROM workspace_tickets
-         WHERE status=?'.$where.' ORDER BY id DESC LIMIT 41', $args
+        'SELECT id,status,author_name,created_at,LEFT(description,160) AS preview,
+                (SELECT COUNT(*) FROM workspace_ticket_files f WHERE f.ticket_id=t.id) AS file_count
+         FROM workspace_tickets t WHERE status=?'.$where.' ORDER BY id DESC LIMIT 41', $args
     )->fetchAll();
     $more = count($tickets)>40;
     if ($more) array_pop($tickets);
@@ -100,12 +121,14 @@ if (isset($_GET['ticket'])):
   <?php else: ?>
     <div class="ws-scroll">
       <table class="ws-table">
-        <thead><tr><th scope="col">Номер</th><th scope="col">Описание</th><th scope="col">Автор</th><th scope="col">Создан, МСК</th></tr></thead>
+        <thead><tr><th scope="col">Номер</th><th scope="col">Описание</th><th scope="col">Статус</th><th scope="col">Файлы</th><th scope="col">Автор</th><th scope="col">Создан, МСК</th></tr></thead>
         <tbody>
           <?php foreach ($tickets as $ticket): ?>
             <tr>
               <td><a href="<?= $escape($queueUrl(['status'=>$status,'ticket'=>(int)$ticket['id']])) ?>">№<?= (int)$ticket['id'] ?></a></td>
-              <td><?= $escape($ticket['preview']) ?></td>
+              <td><?= $escape($ticket['preview']!=='' ? $ticket['preview'] : 'Файлы к тикету') ?></td>
+              <td><span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(WORKSPACE_TICKET_STATUSES[$ticket['status']]) ?></span></td>
+              <td><?= (int)$ticket['file_count'] ?: '—' ?></td>
               <td><?= $escape($ticket['author_name']) ?></td>
               <td><?= $escape($ticketTime($ticket['created_at'])) ?></td>
             </tr>
