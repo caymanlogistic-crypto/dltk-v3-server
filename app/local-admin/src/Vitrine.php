@@ -252,18 +252,32 @@ function vitrine_historical_catalog_copy(array $table,string $column,string $val
     return !vitrine_find_catalog_entry($binding,$value);
 }
 
-/** Returns server-verified data that travels with a copied cell. */
-function vitrine_validate_paste(array $body, array $data, array $target, ?array $sourceRows=null): array {
-    vitrine_require_manual_field($data['table'],$body['column']);
-    if ($body['column']==='M' && !empty($target['catalogBindings']['M'])) {
+function vitrine_copied_dropoff_terminal(array $table,int $catalogId,string $value,mixed $source,array $rows): array {
+    $row=vitrine_verified_trip_copy($table,'M',$value,$source,$rows);
+    $pointId=(int)($row['references']['M']['id']??0);
+    if (!$pointId || ($row['catalogBindings']['M']??null)!==$catalogId ||
+        !vitrine_trip_copy_row_visible($table,$row) || (int)(vitrine_find_catalog_entry($catalogId,$value)['id']??0)!==$pointId) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
     }
+    return $row;
+}
+
+/** Returns server-verified data that travels with a copied cell. */
+function vitrine_validate_paste(array $body, array $data, array $target, ?array $sourceRows=null): array {
+    $column=$body['column'];
+    vitrine_require_manual_field($data['table'],$column);
     $paste = $body['paste'] ?? null;
     if (!is_array($paste) || !array_key_exists('source',$paste)) throw new ApiError('invalid_clipboard','Не удалось определить содержимое буфера обмена.');
-    vitrine_validate_single_line($body['value'],$target,$body['column']);
+    vitrine_validate_single_line($body['value'],$target,$column);
+    if ($column==='M' && !empty($target['catalogBindings']['M'])) {
+        $sourceRow=vitrine_copied_dropoff_terminal($data['table'],$target['catalogBindings']['M'],
+            $body['value'],$paste['source'],$sourceRows??$data['rows']);
+        return isset($data['fieldColorLists']['M']) ? ['fieldColorStatus'=>$sourceRow['fieldColorStatuses']['M']??''] : [];
+    }
     $kind = $target['kinds'][$body['column']] ?? 'text';
     $compact = isset($target['compactInputs'][$body['column']]);
     if (!$compact && $kind === 'time') $body['value'] = vitrine_time_input($body['value']) ?? $body['value'];
+    $value=$body['value'];
     $labels = ['status'=>'Статус','text'=>'Текст','number'=>'Число','date'=>'Дата','datetime'=>'Дата и время','time'=>'Время','slot'=>'Слот','container'=>'Номер КТК','weight'=>'Вес','distance'=>'КМ','money'=>'Сумма','cargo-value'=>'Стоимость груза','cargo-places'=>'Места','boolean'=>'TRUE/FALSE'];
     $sourceRow = null;
     $source = $paste['source'];
@@ -272,8 +286,6 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         foreach ($sourceRows??$data['rows'] as $row) if ($row['rowIndex']===$source['row']) $sourceRow=$row;
         $sourceKind=$sourceRow['kinds'][$source['column']]??null;
         if ($sourceKind!==null && $sourceKind!==$kind) {
-            $column=$body['column'];
-            $value=$body['value'];
             // An imported cell may have a sheet format where the local field has only a text default.
             $importedValue=$kind==='text' && !$compact && ($target['choices'][$column]??[])===[] &&
                 (VITRINE_IMPORTED_COPY_KINDS[$column]??null)===$sourceKind &&
@@ -285,8 +297,6 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             }
         }
     }
-    $column=$body['column'];
-    $value=$body['value'];
     if ($data['table']['slug']==='vyvoz' && isset(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS[$column])) {
         vitrine_require_manual_field($data['table'],$column);
     }
@@ -466,6 +476,7 @@ function vitrine_save_cell(): never {
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
     if (isset($body['paste']['source']) && is_string($body['value']??null) && is_string($body['column']??null) && match ($body['column']) {
         'C'=>vitrine_legacy_slot_interval($body['value']),
+        'M'=>$body['value']!=='',
         'X','Y'=>vitrine_compact_input($body['value'],'money')===null,
         default=>$body['value']!=='' && (isset(VITRINE_HISTORICAL_COPY_CATALOGS[$body['column']])
             || isset(VITRINE_IMPORTED_COPY_KINDS[$body['column']])),
@@ -508,6 +519,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     if (array_key_exists('fieldColorStatus',$body)) {
         if (!is_string($body['fieldColorStatus']) || !workspace_trip_field_status_can($data['table'],$body['column'],'view')) {
             throw new ApiError('invalid_order_status','Статус поля недоступен.',403);
+        }
+        if ($body['column']==='M' && isset($body['paste'])) {
+            throw new ApiError('invalid_clipboard','Некорректный формат скопированной ячейки.');
         }
         $fieldColorEdit=['fieldColorStatus'=>$body['fieldColorStatus']];
     }
@@ -610,11 +624,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
         $comparison['tripChargeOption']=$option;
     }
-    if (!$clear && $body['column']==='M' && !empty($current['catalogBindings']['M']) && !array_key_exists('dropoffDetails',$body)) {
+    if (!$clear && $body['column']==='M' && !empty($current['catalogBindings']['M']) &&
+        $pasteData===null && !array_key_exists('dropoffDetails',$body)) {
         throw new ApiError('invalid_dropoff','Откройте поле «Сдача» и выберите точку из справочника.');
     }
     if (array_key_exists('dropoffDetails',$body)) {
-        if ($body['column']!=='M' || $body['reset'] || empty($current['catalogBindings']['M']) || $body['value']==='') {
+        if ($body['column']!=='M' || $body['reset'] || isset($body['paste']) || empty($current['catalogBindings']['M']) || $body['value']==='') {
             throw new ApiError('invalid_dropoff','Выберите точку сдачи.');
         }
         $comparison['dropoffDetails']=workspace_dropoff_flight_details($body['dropoffDetails']);
