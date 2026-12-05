@@ -77,8 +77,8 @@ function checkClipboardIdentity() {
   assert.equal(parse(clipboard.text,true)[0][0].source.row,7700);
 
   const terminal={value:'Учебный терминал',source:{row:7700,column:'M',revision:2,baseHash:'base',value:'Учебный терминал'}};
-  const marker='<span class="dltk-clipboard-dropoff-current"></span>';
-  Object.assign(clipboard,{text:terminal.value,rowColumns:null,dropoffCopyId:'current',values:[[terminal]]});
+  const marker='<span class="dltk-clipboard-linked-current"></span>';
+  Object.assign(clipboard,{text:terminal.value,rowColumns:null,linkedCopyId:'current',values:[[terminal]]});
   assert.equal(parse(terminal.value,false,{})[0][0].source,undefined);
   assert.equal(parse(terminal.value,false,{html:marker.replace('current','previous')})[0][0].source,undefined);
   assert.equal(parse(terminal.value,false,{html:marker})[0][0].source,terminal.source);
@@ -89,6 +89,14 @@ function checkClipboardIdentity() {
   assert.equal(parse(clipboard.text,false,{})[0][0].source,undefined);
   assert.equal(parse(clipboard.text,false,{})[0][1].source,adjacent.source);
   assert.equal(parse(clipboard.text,false,{html:marker})[0][0].source,terminal.source);
+  for (const column of ['O','S']) {
+    const ref={row:7700,column,revision:2,baseHash:'base',value:'Учебный транспорт'};
+    Object.assign(clipboard,{text:ref.value,values:[[{value:ref.value,source:ref}]]});
+    assert.equal(parse(ref.value,false,{})[0][0].source,undefined);
+    assert.equal(parse(ref.value,false,{html:marker})[0][0].source,ref);
+    assert.equal(parse(ref.value,false,{copiedCell:JSON.stringify(ref)})[0][0].source,ref);
+    assert.equal(parse(ref.value,false,{fromGrid:true})[0][0].source,ref);
+  }
 }
 
 async function checkSeries() {

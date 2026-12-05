@@ -38,10 +38,10 @@
       cell.dataset.draftType!=='password' && cell.dataset.kind!=='password';
   }
 
-  function check(cell) {
+  function check(cell,carrierCopy=false) {
     const delivered=window.VitrineTripDelivered;
     if (delivered?.blocked(cell,false)) throw Object.assign(new Error(delivered.message),{code:'trip_delivered_locked'});
-    if (!writable(cell)) {
+    if (!writable(cell) && !carrierCopy) {
       const address=cell ? cell.dataset.column+(cell.closest('tr').querySelector('th')?.firstChild?.textContent??'') : '';
       throw new Error([address,'Ячейка недоступна для вставки.'].filter(Boolean).join(' · '));
     }
@@ -151,11 +151,17 @@
       const byTarget=new Set();
       for (const [r,row] of loaded.entries()) {
         const copiedRow=source[r%source.length];
+        const vehicleOffset=columns.indexOf('O');
+        const copiedVehicle=vehicleOffset>=0 ? copiedRow[vehicleOffset%copiedRow.length] : null;
         for (const [c,column] of columns.entries()) {
           const cell=cellAt(row,column);
           const {value,source:ref}=copiedRow[c%copiedRow.length];
+          const carrierCopy=value!=='' && column==='S' && ref?.column==='S' && cell?.hasAttribute('data-trip-transport-editor');
+          const transportCopy=value!=='' && ['O','S'].includes(column) && ref?.column===column;
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
-          if (wholeRows && (!writable(cell) || requiresForm(cell))) continue;
+          if (wholeRows && ((!carrierCopy && !writable(cell)) || requiresForm(cell))) continue;
+          if (['P','Q','R','S'].includes(column) && ref?.column===column &&
+              copiedVehicle?.value && copiedVehicle.source?.column==='O' && copiedVehicle.source.row===ref.row) continue;
           if (ref?.column===column && cell?.matches('[data-trip-service-result],[data-trip-storage-date]')) {
             const tripInputs=cell.hasAttribute('data-trip-storage-date') ? ['E','I'] : ['E','I','BB'];
             if (copiedRow.some(other=>other.source?.row===ref.row && tripInputs.includes(other.source.column))) continue;
@@ -164,7 +170,7 @@
             const offset=columns.indexOf(primary);
             return offset>=0 && copiedRow[offset%copiedRow.length].source?.column===primary;
           })) continue;
-          check(cell);
+          check(cell,carrierCopy);
           const change=rememberBefore(cell);
           if (wholeRows && value===change.before) continue;
           if (value!=='' && requiresForm(cell) && ref?.column!==column) {
@@ -179,7 +185,8 @@
             const address=cellAt(row,'K');
             if (address && range.cellText(address)!=='') addressSnapshots.set(key,rememberBefore(address));
           }
-          changes.push({...change,payload:{...payload(cell,value),...(ref ? {source:ref} : {})}});
+          changes.push({...change,payload:{...payload(cell,value),...(ref ? {source:ref} : {}),
+            ...(transportCopy ? {transportRevisions:range.transportRevisions(row)} : {})}});
         }
       }
       if (!changes.length && !wholeRows) {
@@ -197,6 +204,7 @@
         const {initial,before,reset,fieldColorStatus}=change;
         const key=initial.row+':'+initial.column;
         const {cell,result}=saved.get(key);
+        if (result.transportCopied) blocked=true;
         const createdRow=createdRows[initial.row];
         if (createdRow) {
           history.push({row:createdRow,column:initial.column,value:'',reset:false,

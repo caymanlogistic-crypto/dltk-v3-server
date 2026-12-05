@@ -48,13 +48,14 @@ function vitrine_trip_driver_card(int $number,bool $archive): array {
     return ['sections'=>vitrine_trip_driver_sections($table,$row)];
 }
 
-function vitrine_trip_driver_sections(array $table,array $row,?int $selectedDriver=null): array {
+function vitrine_trip_driver_sections(array $table,array $row,?int $selectedDriver=null,?int $selectedCarrier=null): array {
     $canSeeDriver=workspace_can('field','P','view',$table['id']);
     $name=$canSeeDriver ? ($row['values']['P']??'') : '';
     $phones=workspace_can('field','Q','view',$table['id']) ? ($row['values']['Q']??'') : '';
     $transport=[];
     if (workspace_can('field','S','view',$table['id'])) $transport['Перевозчик']=$row['values']['S']??'';
     $transport['Машина']=$row['values']['O']??'';
+    if (isset($transport['Перевозчик'])) $transport+=workspace_trip_transport_brands($table,$row,$selectedCarrier);
     $sections=['Автотранспорт'=>$transport];
     if ($canSeeDriver) $sections['Водитель']=['ФИО'=>$name];
     if (workspace_can('field','Q','view',$table['id'])) $sections['Водитель']['Телефоны']=$phones;
@@ -419,6 +420,29 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $edits=[];if($records){$ids=array_column($records,'id');foreach(wquery('SELECT * FROM cell_versions WHERE record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $e)$edits[(int)$e['record_id']][$e['field_key']]=$e;}
     $refs=[];if($records){$ids=array_column($records,'id');foreach(wquery('SELECT rr.record_id,rr.field_key,e.id,e.catalog_id,e.name FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id WHERE rr.record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $ref)$refs[(int)$ref['record_id']][$ref['field_key']]=['id'=>(int)$ref['id'],'catalogId'=>(int)$ref['catalog_id'],'name'=>$ref['name']];}
+    $phoneColumn=$links['P']['phoneTarget']??null;
+    $driverCatalog=$links['P']['id']??null;
+    $readDriverPhones=$phoneColumn!==null && isset($visibleFields[$phoneColumn]) && (!$projecting || isset($filterColumns[$phoneColumn]));
+    if ($records && $driverCatalog!==null && ($readDriverPhones || (!$projecting && isset($visibleFields['P'])))) {
+        $ids=array_column($records,'id');
+        $originPlaceholders=implode(',',array_fill(0,count($ids),'?'));
+        foreach (wquery("SELECT o.record_id,e.id,e.catalog_id,e.name FROM fleet_trip_origins o
+            JOIN catalog_entries e ON e.id=o.entry_id
+            WHERE o.field_key='P' AND e.catalog_id=? AND o.record_id IN ($originPlaceholders)",[$driverCatalog,...$ids]) as $origin) {
+            $id=(int)$origin['record_id'];
+            if (!isset($refs[$id]['P']) && empty($edits[$id]['P']['active'])) {
+                $refs[$id]['P']=['id'=>(int)$origin['id'],'catalogId'=>$driverCatalog,'name'=>$origin['name']];
+            }
+        }
+    }
+    $driverPhones=[];
+    if ($readDriverPhones) {
+        $driverIds=[];
+        foreach (array_column($refs,'P') as $reference) {
+            if ($reference['catalogId']===$driverCatalog) $driverIds[$reference['id']]=$reference['id'];
+        }
+        $driverPhones=workspace_fleet_driver_phone_values(array_values($driverIds));
+    }
     $tripDraft=null;
     if ($filterColumns===null && $isAvtovyvoz && !$archive && $canManageRows &&
         ($requestedRows===null || min($requestedRows ?: [0])<0)) {
@@ -528,9 +552,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $services=$tripServices??workspace_trip_services_legacy($values,$tripChargeOptions);
             $values=array_replace($values,workspace_trip_service_operation_amounts($services,$operations));
         }
-        $phoneColumn=$links['P']['phoneTarget']??null;
-        if ($phoneColumn!==null && isset($values[$phoneColumn])) {
-            $values[$phoneColumn]=workspace_fleet_trip_phone_display($values[$phoneColumn]);
+        if ($phoneColumn!==null) {
+            $driverId=$refs[(int)$r['id']]['P']['id']??0;
+            if (isset($driverPhones[$driverId])) $values[$phoneColumn]=$driverPhones[$driverId];
+            elseif (isset($values[$phoneColumn])) $values[$phoneColumn]=workspace_fleet_trip_phone_display($values[$phoneColumn]);
         }
         if ($showMargin) {
             foreach (['X','Y'] as $key) {
@@ -788,7 +813,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $reference=null;$binding=null;$entry=null;$links=vitrine_catalog_links($t);$link=$links[$key]??null;
         $historicalCatalog=!empty($body['legacyCatalogPaste']);
         if ($t['slug']==='vyvoz' && $key==='O' && $value!=='' && $value!==$before
-            && !$fromTripTransport && !$body['reset'] && empty($body['copiedTripVehicle'])) {
+            && !$fromTripTransport && !$body['reset']) {
             $value=workspace_trip_transport_input($t,$r,$values,$links['S']??null,$value);
         }
         $checksCarrier=isset($links['S']) && in_array($key,['S','Y'],true);

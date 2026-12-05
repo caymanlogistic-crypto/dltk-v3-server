@@ -9,13 +9,19 @@ function workspace_trip_search_records(array $table,string $from,string $where,a
     $canViewDocuments=workspace_fleet_trip_documents_can_view($table['id']);
     $documents=$canViewDocuments ? 'd.document_text' : 'NULL';
     $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id' : '';
-    return wquery("SELECT r.row_num,r.values_json,$documents AS documents,
+    $canViewPhone=workspace_can('field','Q','view',$table['id']);
+    $phones=$canViewPhone ? 'p.phone,p.additional_phone' : 'NULL AS phone,NULL AS additional_phone';
+    $joinDriver=$canViewPhone ? "LEFT JOIN record_references dr ON dr.record_id=r.id AND dr.field_key='P'
+        LEFT JOIN cell_versions dp ON dp.record_id=r.id AND dp.field_key='P'
+        LEFT JOIN fleet_trip_origins os ON os.record_id=r.id AND os.field_key='P' AND COALESCE(dp.active,0)=0
+        LEFT JOIN fleet_driver_profiles p ON p.entry_id=COALESCE(dr.entry_id,os.entry_id)" : '';
+    return wquery("SELECT r.row_num,r.values_json,$documents AS documents,$phones,
         (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
          FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
          WHERE rr.record_id=r.id AND rr.field_key NOT IN ('O','P','Q','R')) AS cell_references, cv.status_id
         $from
         LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
-        $joinDocuments $where ORDER BY r.row_num DESC",$args);
+        $joinDocuments $joinDriver $where ORDER BY r.row_num DESC",$args);
 }
 
 function workspace_trip_search_group_matches(array $table,array $rows,string $search,bool $checkFilters=false): ?array {
@@ -49,7 +55,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $slots=array_fill_keys(array_column(array_filter($columns,static fn(array $column): bool=>
         mb_strtolower(trim($column['label']))==='слот'),'letter'),true);
     $links=vitrine_catalog_links($table);
-    $phoneColumn=$links['O']['phoneTarget']??null;
+    $phoneColumn=$links['P']['phoneTarget']??null;
     $margin=workspace_trip_margin_enabled($table);
     $storageCatalog=workspace_trip_storage_catalog($table,$columns,$links);
     $servicesEnabled=workspace_trip_services_enabled($table);
@@ -136,6 +142,9 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                 $values['L']=$pointContacts[$pointId]??=workspace_unload_trip_contact($point,$unloadPhones[$pointId]??[]);
             }
             if ($record['documents']!==null) $values['R']=$record['documents'];
+            if ($phoneColumn!==null && $record['phone']!==null) {
+                $values[$phoneColumn]=workspace_fleet_driver_phone_display($record['phone'],$record['additional_phone']);
+            }
             foreach ($references as $field=>$reference) {
                 if (!in_array($field,['K','O','P','Q','R'],true)) {
                     $values[$field]=vitrine_catalog_reference_label($reference,$links[$field]??null);

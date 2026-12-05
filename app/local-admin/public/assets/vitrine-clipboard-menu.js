@@ -79,7 +79,8 @@
     const copy = !target.closest('[data-no-copy]') && !(isField && target.type==='password');
     const edit = !target.matches(':disabled') && (isSelect || (isField &&
       (!target.readOnly || window.VitrineSelect?.canPasteOption(target))));
-    const cell = target.matches(gridCell) && !target.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]') &&
+    const carrierCopy = tripGrid && target.matches('td[data-column="S"][data-trip-transport-editor]');
+    const cell = target.matches(gridCell) && (carrierCopy || !target.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]')) &&
       !['client-managers','client-unload-points','unload-contacts'].includes(target.dataset.kind) &&
       target.dataset.draftType!=='password' && target.dataset.kind!=='password' && !window.VitrineRangePaste?.requiresForm(target);
     return {copy, paste:edit || cell};
