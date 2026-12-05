@@ -47,11 +47,27 @@ function workspace_trip_transport_options(?string $metadata): array {
             $key=workspace_fleet_plate_key($plate);
             if ($key==='') continue;
             $brand=mb_strtoupper($row['brand']);
-            $options[$key]=['value'=>$key,'plate'=>$plate,'label'=>$brand==='' ? $plate : "$plate · $brand",'search'=>$key];
+            $options[$key]=['value'=>$key,'plate'=>$plate,'brand'=>$brand,'label'=>$brand==='' ? $plate : "$plate · $brand",'search'=>$key];
         }
     }
     unset($options);
     return $lists;
+}
+
+function workspace_trip_transport_brands(array $table,array $row,?int $selectedCarrier): array {
+    $vehicle=$row['values']['O']??'';
+    $link=vitrine_catalog_links($table)['S']??null;
+    if ($vehicle==='' || !$link || !workspace_can('catalog',(string)$link['id'],'view',$table['id'])) return [];
+    $carrierId=$selectedCarrier??vitrine_trip_people_source_id($link,$row['references']['S']??null,
+        vitrine_trip_people_catalog_names($link['id']),$row['values']['S']??'');
+    if (!$carrierId) return [];
+    $metadata=workspace_client_catalog_metadata('carrier_fleet_'.$carrierId);
+    $fleet=workspace_trip_transport_options(wjson($metadata));
+    [$tractor,$trailer]=array_pad(preg_split('~\s*/\s*~u',$vehicle,2),2,'');
+    return array_filter([
+        'Марка тягача'=>$fleet['tractors'][workspace_fleet_plate_key($tractor)]['brand']??'',
+        'Марка полуприцепа'=>$fleet['trailers'][workspace_fleet_plate_key($trailer)]['brand']??'',
+    ],'strlen');
 }
 
 function workspace_trip_transport_read(int $number): array {
@@ -154,7 +170,7 @@ function workspace_trip_transport_preview(array $body): array {
         $row['values']['P']=$driver['value']??'';
         $row['values']['Q']=workspace_can('field','Q','view',$table['id']) ? workspace_fleet_driver_phones($driverId) : '';
     }
-    return ['sections'=>vitrine_trip_driver_sections($table,$row,$driverId)];
+    return ['sections'=>vitrine_trip_driver_sections($table,$row,$driverId,$transport['carrierId']??null)];
 }
 
 function workspace_trip_transport_driver(mixed $id,int $catalog): ?array {
@@ -188,7 +204,7 @@ function workspace_trip_transport_save(array $body): array {
     }
     $user=workspace_current_user()['id'];
     $deliveryRequest=workspace_trip_delivered_request('transport',$body);
-    $result=workspace_transaction(static function() use ($body,$table,$links,$number,$request,$base,$draftAnchor,$user,$revisions,$transportChanged,$driverChanged,$deliveryRequest) {
+    $result=workspace_transaction(static function() use ($body,$table,$links,$number,$request,$base,$user,$revisions,$transportChanged,$driverChanged,$deliveryRequest) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached!==false) return json_decode($cached,true);
         $row=workspace_trip_transport_row($number);
@@ -205,24 +221,7 @@ function workspace_trip_transport_save(array $body): array {
             $values['P']=$driver['value']??'';
         }
 
-        $write=['action'=>'save','reset'=>false,'baseHash'=>$base,'draftAnchor'=>$draftAnchor,
-            'draftDaySlot'=>($body['draftDaySlot']??null)===true];
-        $result=['patches'=>[],'carrierChanged'=>isset($values['S']) && $values['S']!==($row['values']['S']??'')];
-        foreach ($values as $field=>$value) {
-            $target=$result['createdRow']??$number;
-            if ($target<0 && $value==='') continue;
-            $original=$row['originalValues'][$field]??'';
-            $saved=vitrine_store($write+['row'=>$target,'column'=>$field,'revision'=>$revisions[$field],'value'=>$value,
-                'original'=>$original,'currentValue'=>$row['values'][$field]??'','requestId'=>$request.'.'.strtolower($field),
-                'editAction'=>$value==='' ? 'clear' : 'edit'],fromTripTransport:true,
-                deliveryRequest:$deliveryRequest);
-            $result['patches'][]=array_diff_key($saved,array_flip(['dependentCell','dependentCells']))+
-                ['column'=>$field,'row'=>$saved['createdRow']??$target,'tableSlug'=>$table['slug'],'original'=>$original,'baseHash'=>$base];
-            if (isset($saved['dependentCell'])) $result['patches'][]=$saved['dependentCell'];
-            foreach ($saved['dependentCells']??[] as $patch) $result['patches'][]=$patch;
-            if (isset($saved['createdRow'])) $result['createdRow']=$saved['createdRow'];
-            if (!empty($saved['fleetDocumentsChanged'])) $result['fleetDocumentsChanged']=true;
-        }
+        $result=workspace_trip_transport_write($table,$row,$values,$revisions,$request,$body,$deliveryRequest);
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user,$request,wjson($result)]);
         return $result;
     });
@@ -230,6 +229,109 @@ function workspace_trip_transport_save(array $body): array {
         header('Cache-Control: no-store');
         $result['fleetDocumentValue']=workspace_fleet_trip_documents_for_row($table['id'],$result['createdRow']??$number,false);
     }
+    return $result;
+}
+
+function workspace_trip_transport_write(array $table,array $row,array $values,array $revisions,string $request,array $body,
+    ?array $deliveryRequest,bool $rangeDeliveryChecked=false,bool $copied=false): array {
+    $write=['action'=>'save','reset'=>false,'baseHash'=>$row['baseHash'],'draftAnchor'=>$body['draftAnchor']??null,
+        'draftDaySlot'=>($body['draftDaySlot']??null)===true];
+    $result=['patches'=>[],'carrierChanged'=>isset($values['S']) && $values['S']!==($row['values']['S']??'')];
+    foreach ($values as $field=>$value) {
+        $target=$result['createdRow']??$row['rowIndex'];
+        if ($target<0 && $value==='') continue;
+        $original=$row['originalValues'][$field]??'';
+        $saved=vitrine_store($write+['row'=>$target,'column'=>$field,'revision'=>$revisions[$field],'value'=>$value,
+            'original'=>$original,'currentValue'=>$row['values'][$field]??'','requestId'=>$request.'.'.strtolower($field),
+            'editAction'=>$value==='' ? 'clear' : ($copied ? 'paste' : 'edit')],
+            fromTripTransport:true,table:$table,deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeDeliveryChecked);
+        $result['patches'][]=array_diff_key($saved,array_flip(['dependentCell','dependentCells']))+
+            ['column'=>$field,'row'=>$saved['createdRow']??$target,'tableSlug'=>$table['slug'],'original'=>$original,'baseHash'=>$row['baseHash']];
+        if (isset($saved['dependentCell'])) $result['patches'][]=$saved['dependentCell'];
+        foreach ($saved['dependentCells']??[] as $patch) $result['patches'][]=$patch;
+        if (isset($saved['createdRow'])) $result['createdRow']=$saved['createdRow'];
+        if (!empty($saved['fleetDocumentsChanged'])) $result['fleetDocumentsChanged']=true;
+    }
+    return $result;
+}
+
+function workspace_trip_transport_copy_source(mixed $source,string $column): bool {
+    return ($column==='O' || $column==='S') && is_array($source) && ($source['column']??null)===$column;
+}
+
+function workspace_trip_transport_copy_check(array $row,mixed $revisions,array $fields): void {
+    if ($revisions===null) return;
+    foreach ($fields as $field) {
+        if (!is_array($revisions) || ($revisions[$field]??null)!==(int)($row['edits'][$field]['revision']??0)) {
+            throw new ApiError('revision_conflict','Данные транспорта изменились. Скопируйте ячейку заново.',409);
+        }
+    }
+}
+
+function workspace_trip_transport_copy_values(array $table,array $row,array $source,array $target): array {
+    $links=workspace_trip_transport_links($table);
+    $carrierOnly=$source['column']==='S';
+    if (!$carrierOnly && !workspace_trip_transport_can_choose_driver($table,$links)) {
+        throw new ApiError('forbidden','Нет доступа к выбору водителя рейса.',403);
+    }
+    if (!$carrierOnly) workspace_trip_transport_copy_check($row,$source['transportRevisions']??null,['P','S']);
+    $carrier=$row['values']['S']??'';
+    $carrierFleet=null;
+    if ($carrier!=='') {
+        $carrierId=vitrine_trip_people_source_id($links['S'],$row['references']['S']??null,
+            vitrine_trip_people_catalog_names($links['S']['id']),$carrier);
+        $active=$carrierId ? (workspace_trip_transport_carriers($links['S']['id'],$carrierId)[0]??null) : null;
+        if (!$active) throw new ApiError('invalid_reference','Перевозчик исходного рейса недоступен. Проверьте его карточку.');
+        $carrier=$active['name'];
+        $carrierFleet=$active['value'];
+    }
+    if ($carrierOnly) {
+        $values=['S'=>$carrier];
+        $vehicle=$target['values']['O']??'';
+        if ($carrier!==($target['values']['S']??'') && $vehicle!=='') {
+            $fleet=workspace_trip_transport_options($carrierFleet);
+            [$tractor,$trailer]=array_map('workspace_fleet_plate_key',array_pad(preg_split('~\s*/\s*~u',$vehicle,2),2,''));
+            $tractor=isset($fleet['tractors'][$tractor]) ? $tractor : '';
+            $trailer=$tractor!=='' && isset($fleet['trailers'][$trailer]) ? $trailer : '';
+            $nextVehicle=workspace_trip_transport_vehicle($fleet,$tractor,$trailer);
+            if ($nextVehicle!==$vehicle) $values['O']=$nextVehicle;
+        }
+        return $values;
+    }
+    $driver=$row['values']['P']??'';
+    if ($driver!=='') {
+        $catalogId=$links['P']['id'];
+        $reference=$row['references']['P']??null;
+        $option=($reference['catalogId']??null)===$catalogId
+            ? (vitrine_trip_driver_options($catalogId)[$reference['id']]??null) : vitrine_find_trip_driver($catalogId,$driver);
+        if (!$option) throw new ApiError('invalid_reference','Водитель исходного рейса недоступен. Проверьте его карточку.');
+        $driver=$option['value'];
+    }
+    return ['O'=>$row['values']['O'],'S'=>$carrier,'P'=>$driver];
+}
+
+function workspace_trip_transport_copy_save(array $table,array $row,array $body,array $values,
+    ?array $deliveryRequest,bool $rangeDeliveryChecked): array {
+    $request=$body['requestId']??bin2hex(random_bytes(16));
+    if (!is_string($request) || !preg_match('/^[a-zA-Z0-9_.:-]{8,90}$/D',$request)) {
+        throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
+    }
+    $user=workspace_current_user()['id'];
+    $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
+    if ($cached!==false) return json_decode($cached,true);
+    if (!hash_equals($row['baseHash'],$body['baseHash'])) {
+        throw new ApiError('revision_conflict','Данные рейса изменились. Обновите таблицу.',409);
+    }
+    $fields=array_keys($values);
+    workspace_trip_transport_copy_check($row,$body['transportRevisions']??null,$fields);
+    $revisions=[$body['column']=>$body['revision']];
+    foreach ($fields as $field) $revisions[$field]??=(int)($row['edits'][$field]['revision']??0);
+    $written=workspace_trip_transport_write($table,$row,$values,$revisions,$request,$body,$deliveryRequest,$rangeDeliveryChecked,true);
+    $result=$written['patches'][0]+[
+        'dependentCells'=>array_slice($written['patches'],1),'transportCopied'=>true,
+        'fleetDocumentsChanged'=>!empty($written['fleetDocumentsChanged']),
+    ];
+    wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user,$request,wjson($result)]);
     return $result;
 }
 

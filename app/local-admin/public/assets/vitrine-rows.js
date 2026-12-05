@@ -1691,6 +1691,15 @@
       patch={...patch,aliases:[...new Set([...(old?.aliases||[]),patch.beforeName,patch.name])]};
       catalogPatches.set(key,patch);window.VitrineGrid?.patchSharedOptions(patch);
       for(const row of cache.values())applyCatalogPatch(row,patch);
+      if (patch.driverPhonesChanged && !directoryView && document.body.dataset.workspaceTable==='vyvoz') {
+        const rowIds=[];
+        for (const [id,row] of cache) {
+          if (!row.querySelector('td[data-column="Q"]')) continue;
+          const driver=row.querySelector('td[data-column="P"]');
+          if (!driver || Number(driver.dataset.referenceId)===Number(patch.id)) rowIds.push(id);
+        }
+        if (rowIds.length) refreshManifest({keepViewport:true,keepVisible:true,rowIds}).catch(report);
+      }
     },
     patch(patch){
       const key=patch.row+':'+patch.column,old=remotePatches.get(key);

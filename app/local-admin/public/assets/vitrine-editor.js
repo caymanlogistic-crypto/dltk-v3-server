@@ -302,7 +302,7 @@
   }
   function rememberPaste(before, result) {
     pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash,
-      tripChargeOption:result.previousTripChargeOption});
+      tripChargeOption:result.previousTripChargeOption,blocked:result.transportCopied});
   }
   function updatePreviousUndo(state) {
     for (let index=pasteUndo.length-1;index>=0;index--) {
@@ -322,6 +322,7 @@
     if (undoing || pendingCells.size) { report('Дождитесь сохранения ячейки.'); return; }
     const entry = pasteUndo.at(-1);
     if (!entry) return;
+    if (entry.blocked) { report('Используйте общую историю для отмены изменений транспорта.'); return; }
     if (entry.range) {
       try {
         const restored=await window.VitrineRangePaste.undo(entry.range);
@@ -504,6 +505,9 @@
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
       ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {}),
       ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...editFields};
+    if (isTripGrid && ['O','S'].includes(cell.dataset.column) && paste?.source?.column===cell.dataset.column) {
+      payload.transportRevisions=window.VitrineRange?.transportRevisions(cell.parentElement);
+    }
     const signature=draft ? JSON.stringify(payload) : null;
     const previous=tripDraftRequests.get(cell);
     const requestId=previous?.signature===signature ? previous.requestId : crypto.randomUUID();
@@ -1770,7 +1774,7 @@
           value=containers[0];
         } else {
           const data=literalCell && !selectedRange && !copiedRange && !range.isCopiedRange(value)
-            ? [[{value}]] : range.parse(value,false,{html,copiedCell});
+            ? [[{value}]] : range.parse(value,false,{html,copiedCell,fromGrid});
           if (data.length>1 || data[0].length>1 || selectedRange) {
             if (value === '' && !data[0][0].source) {
               report('В буфере обмена нет текста.','info'); return;
@@ -1795,11 +1799,13 @@
       return;
     }
     if (target.dataset.derivedSource) { notifyDerivedCell(target); return; }
-    if (target.hasAttribute('data-readonly-cell')) { report(target.dataset.readonlyCell, 'info'); return; }
-    if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
     if (!source) {
       try { source = JSON.parse(copiedCell || 'null'); } catch {}
     }
+    const carrierCopy=isActiveTripGrid && value!=='' && target.dataset.column==='S' &&
+      source?.column==='S' && target.hasAttribute('data-trip-transport-editor');
+    if (target.hasAttribute('data-readonly-cell') && !carrierCopy) { report(target.dataset.readonlyCell, 'info'); return; }
+    if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
     if (value.length > 20000) { report('Вставляйте одну ячейку размером до 20 000 символов.','danger'); return; }
     const paste = {source};
     if (inEditor) {
