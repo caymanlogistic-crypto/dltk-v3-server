@@ -1,5 +1,21 @@
 'use strict';
-(window.VitrineViewLifecycle?.register ?? (start => start()))(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const contactDialog=document.getElementById('trip-unload-contacts-dialog');
+  const contactList=contactDialog?.querySelector('[data-trip-unload-contact-list]');
+  let contactOrigin;
+  const on=scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  if (contactDialog) on(contactDialog,'close',() => {
+    contactList.textContent='';
+    const cell=window.VitrineRows?.resolveCell(contactOrigin) ?? contactOrigin;
+    contactOrigin=null;
+    if (cell?.isConnected) cell.focus({preventScroll:true});
+  });
+  function openContacts(cell) {
+    if (!contactDialog || contactDialog.open || !cell.dataset.unloadValue) return;
+    contactOrigin=cell;
+    contactList.textContent=cell.dataset.unloadValue;
+    contactDialog.showModal();
+  }
   function element(tag,className='',text='') {
     const node=document.createElement(tag);
     if (className) node.className=className;
@@ -114,5 +130,5 @@
       refresh:()=>rows.forEach(({control})=>control.replaceOptions(options(),control.resolveValue())),
     };
   }
-  window.VitrineTripUnload=Object.freeze({attach,update,initialAddress,addressLabel});
+  window.VitrineTripUnload=Object.freeze({attach,update,initialAddress,addressLabel,openContacts});
 }, ['VitrineTripUnload']);
