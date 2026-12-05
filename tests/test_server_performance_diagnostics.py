@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from performance_collector import Store, clean, packet_from_wire, percentile
+from performance_collector import OPERATIONS, Store, clean, packet_from_wire, percentile
 from performance_sources import ApacheSampler, LiveHostSampler, fpm_status
 from performance_wire import RealtimeDiagnostics
 
@@ -212,7 +212,7 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(24, self.store.counters['limited'])
         self.assertEqual(96, self.store.counters['unlinked'])
 
-    def test_reports_use_current_release_and_keep_previous_for_comparison(self):
+    def test_hour_uses_current_release_and_keeps_previous_for_comparison(self):
         self.store.record(event(), NOW, 'old')
         self.store.flush(NOW, None)
         self.store.record(event(request_id='a'*24, operation='save_date'), NOW+900, 'new')
@@ -221,6 +221,49 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual('save_date', result['summary'][0]['op'])
         self.assertEqual('old', result['comparison']['release'])
         self.assertEqual('load_rows', result['comparison']['day'][0]['op'])
+
+    def test_day_combines_reports_across_releases_from_existing_storage(self):
+        report_time = NOW + 17
+        cutoff = report_time - 86400
+        releases = [('too-old', NOW - 86401), ('first', cutoff), ('second', NOW - 1800), ('current', NOW)]
+        for index, (release, stamp) in enumerate(releases):
+            for actor, elapsed in ((11, 1800), (12, 230)):
+                for sample in range(4):
+                    request_id = f'{index * 100 + actor * 4 + sample:024x}'
+                    self.store.record(event(request_id=request_id, elapsed=elapsed, actor=actor, section='trips'),
+                                      stamp, release)
+            self.store.flush(stamp, None)
+
+        reopened = Store(Path(self.temp.name) / 'metrics.sqlite3')
+        self.addCleanup(reopened.db.close)
+        reopened.expire(report_time)
+        result = reopened.report(report_time, 'current', True, {})
+        hour, = result['summary']
+        day, = result['day']
+        self.assertEqual((8, 24), (hour['count'], day['count']))
+        self.assertEqual((300, 2000, 12), (day['p50'], day['p95'], day['slow']))
+        self.assertEqual({NOW}, {trace['recorded'] for trace in result['details']})
+        self.assertEqual({cutoff, NOW - 1800, NOW}, {trace['recorded'] for trace in result['dayDetails']})
+        self.assertFalse(result['overview']['hour']['comparable'])
+        action, = result['overview']['day']['actions']
+        person, = result['overview']['day']['people']
+        self.assertEqual((24, 12, 2000), (action['count'], action['slow'], action['tail']))
+        self.assertEqual((11, 12), (person['actor'], person['count']))
+        self.assertEqual('second', result['comparison']['release'])
+
+    def test_removed_operation_remains_in_daily_technical_report(self):
+        with patch.dict(OPERATIONS, {'retired': ['Retired operation', 500]}):
+            for actor, elapsed in ((11, 1800), (12, 230)):
+                for sample in range(10):
+                    self.store.record(event(request_id=f'{actor * 100 + sample:024x}', operation='retired',
+                                            elapsed=elapsed, actor=actor, section='trips'), NOW, 'previous')
+            self.store.flush(NOW, None)
+
+        result = self.store.report(NOW + 900, 'current', True, {})
+        operation, = result['day']
+        self.assertEqual(('retired', 20), (operation['op'], operation['count']))
+        self.assertFalse(result['overview']['day']['comparable'])
+        self.assertEqual([], result['overview']['day']['people'])
 
     def test_delayed_browser_flush_keeps_server_timestamp_for_host_correlation(self):
         self.store.record(event(elapsed=100), NOW, 'abc')
