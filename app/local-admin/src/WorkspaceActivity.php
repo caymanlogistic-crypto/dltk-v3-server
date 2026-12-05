@@ -166,10 +166,25 @@ function workspace_activity_accounts(): array {
         $id = (int)$row['id'];
         $accounts[$id] ??= ['name'=>$row['name'],'login'=>$row['login'],'active'=>$row['active'],'roles'=>[]];
         if ($row['role_code'] !== null) {
-            $accounts[$id]['roles'][] = $roleNames[$row['role_code']] ?? $row['role_name'];
+            $accounts[$id]['roles'][$row['role_code']] = $roleNames[$row['role_code']] ?? $row['role_name'];
         }
     }
-    return $accounts;
+    return array_filter($accounts,'workspace_activity_account_visible');
+}
+
+function workspace_activity_account_visible(array $account): bool {
+    return !in_array($account['name'],WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)
+        && !isset($account['roles']['directory_analytics'])
+        && workspace_activity_group($account['roles']) !== null;
+}
+
+function workspace_activity_group(array $roles): ?string {
+    return match (true) {
+        isset($roles['manager']) || isset($roles['directory_senior_manager']) => 'managers',
+        isset($roles['logist']) || isset($roles['directory_senior_logist']) => 'logists',
+        isset($roles['dispatcher']) => 'dispatchers',
+        default => null,
+    };
 }
 
 const WORKSPACE_ACTIVITY_DUPLICATE_LOGIN_FINGERPRINT = 'd4ea483644560d822aa0a46570409a3bfcfb32db59a9eca88324fbfedb644d4e';
@@ -239,7 +254,7 @@ function workspace_activity_report(): never {
     if (isset($_GET['user'])) {
         $userId = filter_var($_GET['user'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($userId === false) throw new ApiError('invalid_user','Выберите сотрудника.');
-        if (!isset($accounts[$userId]) || in_array($accounts[$userId]['name'],WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)) {
+        if (!isset($accounts[$userId])) {
             throw new ApiError('not_found','Сотрудник не найден.',404);
         }
         json_response(['hours'=>workspace_activity_hour_details(in_array($userId,$merged,true) ? $merged : [$userId],$from,$to,$since)]);
@@ -262,7 +277,7 @@ function workspace_activity_report(): never {
         if ($merged) {
             [$primary,$secondary] = $merged;
             $accounts[$primary]['active'] = $accounts[$primary]['active'] || $accounts[$secondary]['active'];
-            $accounts[$primary]['roles'] = array_values(array_unique([...$accounts[$primary]['roles'],...$accounts[$secondary]['roles']]));
+            $accounts[$primary]['roles'] += $accounts[$secondary]['roles'];
             if (isset($timeRows[$primary]) || isset($timeRows[$secondary])) {
                 $timeRows[$primary] = ['active_seconds'=>0,'reading_seconds'=>0];
                 foreach (workspace_activity_user_minutes($merged,$from,$to) as $minute) {
@@ -277,14 +292,14 @@ function workspace_activity_report(): never {
             }
             unset($accounts[$secondary],$timeRows[$secondary],$operations[$secondary]);
         }
-        foreach ($accounts + $timeRows + $operations as $id=>$row) {
-            if (in_array($row['name'] ?? null,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)) continue;
+        foreach ($accounts as $id=>$row) {
             if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
             $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
             $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
             $details = (object)($operations[$id] ?? []);
             $employees[] = [
-                'userId'=>$id,'name'=>$row['name'] ?? 'Учётная запись №'.$id,'roles'=>$row['roles'] ?? [],
+                'userId'=>$id,'name'=>$row['name'],'roles'=>array_values($row['roles']),
+                'group'=>workspace_activity_group($row['roles']),
                 'totalSeconds'=>$active+$reading,'readingSeconds'=>$reading,'activeSeconds'=>$active,
                 'operations'=>array_sum(array_column((array)$details,'count')),'details'=>$details,
             ];

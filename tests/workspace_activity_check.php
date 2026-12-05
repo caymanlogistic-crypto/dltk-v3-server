@@ -57,4 +57,11 @@ activity_expect(workspace_activity_merged_accounts($accounts),[]);
 $accounts[24]['login'] = 'another@example.test';
 activity_expect(workspace_activity_merged_accounts($accounts,$fingerprint),[]);
 
+activity_expect(workspace_activity_group(['directory_senior_manager'=>'Старший менеджер']),'managers');
+activity_expect(workspace_activity_group(['directory_senior_logist'=>'Старший логист']),'logists');
+activity_expect(workspace_activity_group(['dispatcher'=>'Диспетчер']),'dispatchers');
+activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>[]]),false);
+activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['directory_analytics'=>'Аналитика']]),false);
+activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['manager'=>'Менеджер']]),true);
+
 echo "Workspace activity checks passed.\n";
