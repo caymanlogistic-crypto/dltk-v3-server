@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the DLTK ticket notification queue every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
