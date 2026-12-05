@@ -4409,6 +4409,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   display:inline-block; padding:2px 6px; border-radius:2px; white-space:nowrap;
   background-color:var(--vitrine-swatch-fill,var(--surface-muted)); color:var(--vitrine-swatch-ink,var(--text-main));
 }
+.vitrine .vitrine-ticket-drawer .ws-ticket-status[data-ticket-status="review"] { white-space:normal; }
+.ws-ticket-mine-header strong { white-space:nowrap; }
 .ws-ticket-files { padding-inline-start:20px; overflow-wrap:anywhere; }
 .ws-ticket-files li { margin-block:8px; }
 .ws-ticket-image { display:block; max-width:min(100%,520px); max-height:320px; margin-top:4px; object-fit:contain; object-position:left; }

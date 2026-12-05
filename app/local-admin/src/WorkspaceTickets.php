@@ -4,8 +4,9 @@ require_once __DIR__.'/WorkspaceTicketFiles.php';
 require_once __DIR__.'/WorkspaceTicketMax.php';
 
 const WORKSPACE_TICKET_STATUSES = [
-    'new'=>'Новый', 'in_progress'=>'В работе', 'closed'=>'Выполнено',
-    'awaiting_reply'=>'Нужен ваш ответ', 'answered'=>'В работе', 'review'=>'На проверке',
+    'new'=>'Новый', 'in_progress'=>'В работе', 'closed'=>'Сделано',
+    'awaiting_reply'=>'Нужен ваш ответ', 'answered'=>'В работе',
+    'review'=>'Сделано. Подтвердите, что Вас устраивает результат',
     'rework'=>'На доработке', 'accepted'=>'Принято',
 ];
 const WORKSPACE_TICKET_STATUS_GROUPS = [
@@ -19,7 +20,9 @@ const WORKSPACE_TICKET_ACTIONS = [
     'ask'=>['manage'=>true, 'from'=>['new','in_progress','answered','rework'], 'to'=>'awaiting_reply',
         'label'=>'Задать вопрос', 'event'=>'Уточняющий вопрос', 'prompt'=>'Что нужно уточнить?'],
     'deliver'=>['manage'=>true, 'from'=>['in_progress','answered','rework'], 'to'=>'review',
-        'label'=>'Сдать на проверку', 'event'=>'Сдано на проверку', 'prompt'=>'Что сделано и где проверить?'],
+        'label'=>'Запросить подтверждение', 'event'=>'Запрошено подтверждение', 'prompt'=>'Что сделано и где проверить?'],
+    'close'=>['manage'=>true, 'from'=>['new','in_progress','awaiting_reply','answered','review','rework'],
+        'to'=>'closed', 'label'=>'Закрыть тикет', 'event'=>'Закрыто администратором'],
     'reply'=>['manage'=>false, 'from'=>['awaiting_reply'], 'to'=>'answered',
         'label'=>'Ответить', 'event'=>'Ответ на уточнение', 'prompt'=>'Ваш ответ'],
     'accept'=>['manage'=>false, 'from'=>['review'], 'to'=>'accepted',
@@ -148,6 +151,7 @@ function workspace_tickets_require_create(): void {
 function workspace_ticket_status_label(string $status, bool $manage = false): string {
     if ($manage && $status==='awaiting_reply') return 'Ждём ответ';
     if ($manage && $status==='answered') return 'Ответ получен';
+    if ($manage && $status==='review') return 'Ждём подтверждения';
     return WORKSPACE_TICKET_STATUSES[$status];
 }
 
