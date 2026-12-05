@@ -224,6 +224,17 @@
   function report(text, tone = 'warning') {
     window.PlanexNotifications.show({ tone, message:text });
   }
+  function reportReadOnly(cell) {
+    const tripAssignment = isTripGrid && (cell.dataset.column==='P' || cell.hasAttribute('data-expense-carrier-message'));
+    if (tripAssignment && window.VitrineTripDelivered?.tripOrderHint(cell.dataset.readonlyCell)) return;
+    report(cell.dataset.readonlyCell, tripAssignment ? 'danger' : 'info');
+  }
+  function reportTripChangeError(cell,error,fallback) {
+    if (error.tripOrderExplained || window.VitrineTripDelivered?.cancelled(error)) return;
+    const message=error.message || fallback;
+    if (isTripGrid && ['O','P','S','Y'].includes(cell?.dataset.column) && window.VitrineTripDelivered?.tripError(message)) return;
+    report(message,error.code==='trip_delivered_locked' ? 'info' : 'danger');
+  }
   function notifyDerivedCell(cell) {
     if (cell.hasAttribute('data-trip-logist-editor')) {
       report('Откройте ячейку, чтобы выбрать логиста или вернуться к назначению по перевозчику.','info');
@@ -757,8 +768,10 @@
       if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохранить';
       editor.panel.removeAttribute('aria-busy');
       editor.error.textContent = error instanceof TypeError ? 'Нет связи с сервером. Текст сохранён в поле — повторите попытку.' : error.message;
-      if (error.code?.startsWith('margin_rule_')) editor.error.hidden = false;
-      else if (!window.VitrineTripDelivered?.cancelled(error)) report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
+      if (!error.tripOrderExplained && !window.VitrineTripDelivered?.cancelled(error)) {
+        if (error.code?.startsWith('margin_rule_') || (isTripGrid && cell.dataset.column==='Y')) editor.error.hidden=false;
+        else report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
+      }
       position();
       if (!isTripGrid || editor.tripLogistRevision!==undefined || cell.dataset.compactInput==='decimal-weight' || window.VitrineTripDelivered?.cancelled(error)) {
         editor.field.focus({preventScroll:true});
@@ -947,7 +960,7 @@
       return;
     }
     if (cell.hasAttribute('data-readonly-cell') && !card) {
-      report(cell.dataset.readonlyCell, 'info');
+      reportReadOnly(cell);
       return;
     }
     if (!tripLogistEditor && cell.dataset.derivedSource && !cell.matches('[data-trip-unload-contacts][aria-haspopup]')) {
@@ -1537,11 +1550,24 @@
     if (!next) return false;
     select(next); next.focus({preventScroll:true}); reveal(next); return true;
   }
-  function reportClearError(error,fallback) {
+  function reportClearError(cell,error,fallback) {
+    if (error.tripOrderExplained) return;
+    if (isTripGrid && (['O','Y'].includes(cell.dataset.column) || clearRange?.some(item=>item.cell.dataset.column==='Y'))) {
+      if (clearDialog.open) {
+        const field=clearDialog.querySelector('[data-clear-cell-error]');
+        field.textContent=error.message || fallback;
+        field.hidden=false;
+        return;
+      }
+      if (window.VitrineTripDelivered?.tripError(error.message || fallback)) return;
+    }
     report(error.message || fallback,['trip_delivered_locked','readonly'].includes(error.code) ? 'info' : 'danger');
   }
   async function askClear(cell) {
     if (!clearDialog || clearTarget || clearDialog.open || pendingCells.has(cell)) return;
+    const consequence=clearDialog.querySelector('[data-clear-cell-consequence]');
+    consequence.hidden=true;
+    clearDialog.querySelector('[data-clear-cell-error]').hidden=true;
     const area=isTripGrid ? window.VitrineRange?.addresses(cell) : null;
     if (area && area.rowKeys.length*area.columns.length>1) {
       clearTarget=cell;
@@ -1549,7 +1575,7 @@
         clearRange=await window.VitrineRangePaste.prepareClear(area);
       } catch (error) {
         clearTarget=null;
-        reportClearError(error,'Не удалось подготовить диапазон к очистке.');
+        reportClearError(cell,error,'Не удалось подготовить диапазон к очистке.');
         window.dispatchEvent(new CustomEvent('vitrine-editor-closed'));
         return;
       }
@@ -1559,7 +1585,12 @@
       const columnWord={one:'столбец',few:'столбца',many:'столбцов'}[rangePlural.select(columns)];
       clearTitle.textContent='Очистить выделенные ячейки?';
       clearMessage.textContent=`В выделении ${rows} ${rowWord} и ${columns} ${columnWord}. Данные в выделенных ячейках будут удалены.`;
+      if (clearRange.some(item=>item.cell.dataset.column==='Y')) {
+        consequence.hidden=false;
+        consequence.textContent='Где расход будет удалён, ввод водителя, тягача и прицепа снова закроется.';
+      }
       clearDialog.showModal();
+      if (!consequence.hidden) clearDialog.querySelector('[data-clear-cell-cancel]').focus();
       return;
     }
     if (terminalFieldBlocked(cell)) return;
@@ -1573,17 +1604,24 @@
       return;
     }
     if (cell.hasAttribute('data-readonly-cell')) {
-      report(cell.dataset.readonlyCell,'info');
+      reportReadOnly(cell);
       return;
     }
     if (cell.closest('[data-draft-slot]') && !cell.textContent) return;
     clearTarget=cell;
-    clearTitle.textContent='Очистить ячейку?';
     const label=element('strong','',cell.dataset.label);
     const transport=isTripGrid && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
-    clearMessage.replaceChildren('Поле ',label,
-      transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
+    const expense=isTripGrid && cell.dataset.column==='Y';
+    clearTitle.textContent=expense ? 'Очистить расход?' : 'Очистить ячейку?';
+    if (expense) {
+      clearMessage.textContent='Сохранённая сумма будет удалена.';
+      consequence.textContent='Ввод водителя, тягача и прицепа снова закроется. Уже внесённые данные останутся в рейсе.';
+      consequence.hidden=false;
+    } else {
+      clearMessage.replaceChildren('Поле ',label,transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
+    }
     clearDialog.showModal();
+    if (expense) clearDialog.querySelector('[data-clear-cell-cancel]').focus();
   }
 
   clearDialog?.querySelector('[data-clear-cell-cancel]').addEventListener('click',()=>clearDialog.close());
@@ -1604,6 +1642,7 @@
     const previous=new Map(Array.from(cell.parentElement.querySelectorAll('td[data-edit-cell]'),
       peer=>[peer,peer.textContent]));
     const buttons=Array.from(clearDialog.querySelectorAll('button'));
+    clearDialog.querySelector('[data-clear-cell-error]').hidden=true;
     buttons.forEach(button=>button.disabled=true);
     pendingCells.add(cell);
     cell.setAttribute('aria-busy','true');
@@ -1619,7 +1658,7 @@
       succeeded=true;
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
-      if (!cancelled) reportClearError(error,clearRange ? 'Не удалось очистить диапазон.' : 'Не удалось очистить ячейку.');
+      if (!cancelled) reportClearError(cell,error,clearRange ? 'Не удалось очистить диапазон.' : 'Не удалось очистить ячейку.');
     } finally {
       pendingCells.delete(cell);
       cell.removeAttribute('aria-busy');
@@ -1821,7 +1860,7 @@
           source=data[0][0].source??null;
         }
       } catch (error) {
-        if (!window.VitrineTripDelivered?.cancelled(error)) report(error.message || 'Не удалось вставить диапазон.',error.code==='trip_delivered_locked' ? 'info' : 'danger');
+        reportTripChangeError(target,error,'Не удалось вставить диапазон.');
         return;
       }
     }
@@ -1839,7 +1878,7 @@
     }
     const carrierCopy=isActiveTripGrid && value!=='' && target.dataset.column==='S' &&
       source?.column==='S' && target.hasAttribute('data-trip-transport-editor');
-    if (target.hasAttribute('data-readonly-cell') && !carrierCopy) { report(target.dataset.readonlyCell, 'info'); return; }
+    if (target.hasAttribute('data-readonly-cell') && !carrierCopy) { reportReadOnly(target); return; }
     if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
     if (value.length > 20000) { report('Вставляйте одну ячейку размером до 20 000 символов.','danger'); return; }
     const paste = {source};
@@ -1880,7 +1919,8 @@
       if (result.draftSaved) await window.VitrineDirectoryDrafts.finish(target);
       if (!result.draft) { flash(target); rememberPaste(before,result); }
     } catch(error) {
-      if (!window.VitrineTripDelivered?.cancelled(error)) report(error instanceof TypeError ? 'Нет связи с сервером. Вставка не выполнена.' : error.message,error.code==='trip_delivered_locked' ? 'info' : 'danger');
+      if (error instanceof TypeError) error.message='Нет связи с сервером. Вставка не выполнена.';
+      reportTripChangeError(target,error,'Не удалось вставить значение.');
     }
     finally {
       await historyRefresh;
