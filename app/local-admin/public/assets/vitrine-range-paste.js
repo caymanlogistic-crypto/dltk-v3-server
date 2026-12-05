@@ -137,7 +137,9 @@
           check(cell);
           const change=rememberBefore(cell);
           if (wholeRows && value===change.before) continue;
-          if (value!=='' && requiresForm(cell)) throw new Error('Откройте форму «Сдача» для выбора точки.');
+          if (value!=='' && requiresForm(cell) && ref?.column!==column) {
+            throw new Error('Откройте форму «Сдача» для выбора точки.');
+          }
           const key=change.initial.row+':'+column;
           byTarget.add(key);
           if (column==='B' && cell.hasAttribute('data-order-status')) {

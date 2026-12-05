@@ -49,18 +49,18 @@ function checkClipboardIntent() {
   assert.equal(pasteValue(target,'QACU1411000\nQACU1411015',html),'queued');
 }
 
-function checkRowClipboardIdentity() {
+function checkClipboardIdentity() {
   const range=read('vitrine-grid-range.js');
   const mimeId='a-copy-id';
   const values=[[{value:'сдан',source:{row:7700}},{value:'QACU1411000'}]];
   const clipboard={text:'сдан\tQACU1411000',rowCopyId:mimeId,rowColumns:['A','H'],values};
   const helpers=range.slice(range.indexOf('  function matchesClipboard('),range.indexOf('  function isWholeRowText('));
   const {copiedRowColumns,parse}=vm.runInNewContext(helpers+'\n({copiedRowColumns,parse})',{
-    clipboard,
+    clipboard,isRangeData:data=>data.values.length>1 || data.values[0].length>1,
     rowClipboardClass:id=>'dltk-clipboard-rows-'+id,
     DOMParser:class {
       parseFromString(html) {
-        return {querySelector:selector=>html.includes(selector.slice(6))};
+        return {querySelector:selector=>html.includes(selector.split('.').at(-1))};
       }
     },
   });
@@ -71,6 +71,20 @@ function checkRowClipboardIdentity() {
   assert.equal(copiedRowColumns(clipboard.text,{html:'<table class="dltk-clipboard-rows-a-copy-id"></table>'}),clipboard.rowColumns);
   assert.equal(parse(clipboard.text)[0][0].source,undefined);
   assert.equal(parse(clipboard.text,true)[0][0].source.row,7700);
+
+  const terminal={value:'Учебный терминал',source:{row:7700,column:'M',revision:2,baseHash:'base',value:'Учебный терминал'}};
+  const marker='<span class="dltk-clipboard-dropoff-current"></span>';
+  Object.assign(clipboard,{text:terminal.value,rowColumns:null,dropoffCopyId:'current',values:[[terminal]]});
+  assert.equal(parse(terminal.value,false,{})[0][0].source,undefined);
+  assert.equal(parse(terminal.value,false,{html:marker.replace('current','previous')})[0][0].source,undefined);
+  assert.equal(parse(terminal.value,false,{html:marker})[0][0].source,terminal.source);
+  assert.equal(parse(terminal.value,false,{copiedCell:JSON.stringify(terminal.source)})[0][0].source,terminal.source);
+
+  const adjacent={value:'Слот 1',source:{row:7700,column:'N'}};
+  Object.assign(clipboard,{text:terminal.value+'\t'+adjacent.value,values:[[terminal,adjacent]]});
+  assert.equal(parse(clipboard.text,false,{})[0][0].source,undefined);
+  assert.equal(parse(clipboard.text,false,{})[0][1].source,adjacent.source);
+  assert.equal(parse(clipboard.text,false,{html:marker})[0][0].source,terminal.source);
 }
 
 async function checkSeries() {
@@ -163,7 +177,7 @@ async function checkSeries() {
 }
 
 checkClipboardIntent();
-checkRowClipboardIdentity();
+checkClipboardIdentity();
 checkSeries().then(()=>console.log('Container clipboard and series checks passed')).catch(error=>{
   console.error(error);
   process.exitCode=1;

@@ -1669,7 +1669,7 @@
           }
           value=containers[0];
         } else {
-          const data=range.parse(value);
+          const data=range.parse(value,false,{html,copiedCell});
           if (data.length>1 || data[0].length>1 || selectedRange) {
             if (value === '' && !data[0][0].source) {
               report('В буфере обмена нет текста.','info'); return;
