@@ -584,7 +584,18 @@ function workspace_api(string $path): never {
     if($path==='/api/workspace/history'&&$method==='GET'){
         workspace_role_matrix_require('journal.history');
         $where=[workspace_employee_history_filter()];$args=[];
-        if(!empty($_GET['table'])&&$_GET['table']!=='all'){$t=workspace_table((string)$_GET['table']);$where[]='h.table_id=?';$args[]=$t['id'];}
+        if (!empty($_GET['table']) && $_GET['table']!=='all') {
+            $table=workspace_table((string)$_GET['table']);
+            $where[]='h.table_id=?';
+            $args[]=$table['id'];
+        } else {
+            $tableIds=wquery('SELECT id FROM table_definitions')->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($tableIds as $tableId) {
+                if (workspace_can('table',(string)$tableId,'view',(int)$tableId)) $args[]=(int)$tableId;
+            }
+            $placeholders=implode(',',array_fill(0,count($args),'?'));
+            $where[]=$args ? "(h.table_id IS NULL OR h.table_id IN ($placeholders))" : 'h.table_id IS NULL';
+        }
         foreach(['row'=>'h.row_num','user'=>'h.actor_id'] as $key=>$field)if(isset($_GET[$key])&&$_GET[$key]!==''){$where[]="$field=?";$args[]=(int)$_GET[$key];}
         if(!empty($_GET['before'])){$where[]='h.id<?';$args[]=(int)$_GET['before'];}
         if(!empty($_GET['column'])){$where[]='h.field_key=?';$args[]=(string)$_GET['column'];}
