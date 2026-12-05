@@ -59,8 +59,9 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
     return $data;
 }
 
-function integration_key_valid(string $field, string $value): bool {
-    return preg_match($field==='token' ? '/^[0-9]{6,16}:[A-Za-z0-9_-]{20,128}$/D' : '/^[A-Za-z0-9_-]{8,256}$/D',$value)===1;
+function integration_key_valid(string $field, string $value, string $provider=''): bool {
+    $pattern=$field==='token' && $provider!=='max' ? '/^[0-9]{6,16}:[A-Za-z0-9_-]{20,128}$/D' : '/^[A-Za-z0-9_-]{8,256}$/D';
+    return preg_match($pattern,$value)===1;
 }
 
 function integration_telegram_request(string $token, string $method, ?array $payload, ?callable $transport): array {
@@ -92,6 +93,18 @@ function integration_telegram_send_message(string $token, int $chatId, string $t
         throw new IntegrationServiceError('response','Telegram не подтвердил отправку сообщения.');
     }
     return $message['message_id'];
+}
+
+function integration_max_get_me(string $token, ?callable $transport=null): array {
+    if (!integration_key_valid('token',$token,'max')) throw new IntegrationServiceError('credentials','Проверьте токен MAX.');
+    $transport??='integration_http_json';
+    $bot=$transport('MAX','https://platform-api2.max.ru/me',null,['Authorization: '.$token]);
+    $username=$bot['username']??null;
+    if (!is_int($bot['user_id']??null) || $bot['user_id']<=0 || ($bot['is_bot']??null)!==true
+        || ($username!==null && !is_string($username))) {
+        throw new IntegrationServiceError('response','MAX не подтвердил данные бота.');
+    }
+    return ['id'=>$bot['user_id'],'username'=>$username];
 }
 
 function integration_dadata_suggestions(string $apiKey, string $method, array $query, ?callable $transport): array {
