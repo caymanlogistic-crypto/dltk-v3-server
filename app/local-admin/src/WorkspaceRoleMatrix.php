@@ -58,6 +58,8 @@ function workspace_role_matrix_rows(): array {
                 'status.dropoff'=>['Сдача',null],
                 'status.load-date'=>['Дата загрузки',null],
                 'status.load-time'=>['Время загрузки',null],
+                'status.income'=>['Доход',null],
+                'status.expense'=>['Расход',null],
                 'status.assignment'=>['Поручения',null],
                 'status.etrn'=>['ЭТрН',null],
                 'status.etrn-signing'=>['Подписание ЭТРН',null],
@@ -213,6 +215,7 @@ function workspace_role_matrix_status(string $directory): ?string {
         'client-order-statuses'=>'status.clients', 'slot-color-statuses'=>'status.slot',
         'unload-color-statuses'=>'status.unload', 'dropoff-color-statuses'=>'status.dropoff',
         'load-date-color-statuses'=>'status.load-date', 'load-time-color-statuses'=>'status.load-time',
+        'income-color-statuses'=>'status.income', 'expense-color-statuses'=>'status.expense',
         'flight-statuses'=>'status.trips', 'assignment-statuses'=>'status.assignment',
         'etrn-statuses'=>'status.etrn', 'etrn-signing-statuses'=>'status.etrn-signing',
     ][$directory]??null;

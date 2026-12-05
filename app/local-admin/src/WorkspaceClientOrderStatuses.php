@@ -8,6 +8,8 @@ function workspace_trip_field_status_directories(): array {
         'M'=>['directory'=>'dropoff-color-statuses','title'=>'Статусы сдачи','label'=>'Статус сдачи'],
         'F'=>['directory'=>'load-date-color-statuses','title'=>'Статусы даты загрузки','label'=>'Статус даты загрузки'],
         'G'=>['directory'=>'load-time-color-statuses','title'=>'Статусы времени загрузки','label'=>'Статус времени загрузки'],
+        'X'=>['directory'=>'income-color-statuses','title'=>'Статусы дохода','label'=>'Статус дохода'],
+        'Y'=>['directory'=>'expense-color-statuses','title'=>'Статусы расхода','label'=>'Статус расхода'],
     ];
 }
 

@@ -778,6 +778,7 @@ function workspace_undo_delivered_targets(iterable $changes): array {
         $values=json_decode($entry['values_json'],true,512,JSON_THROW_ON_ERROR);
         return ['archived'=>(bool)$entry['archived'],'values'=>array_intersect_key($values,WORKSPACE_TRIP_DELIVERED_FIELDS),
             'formulas'=>array_intersect_key($values['tripFormulas']??[],WORKSPACE_TRIP_DELIVERED_FIELDS),
+            'fieldColors'=>array_intersect_key($values['fieldColorStatuses']??[],WORKSPACE_TRIP_DELIVERED_FIELDS),
             'orderStatus'=>$values['clientOrderStatus']??null];
     };
     foreach ($changes as $change) {
@@ -813,7 +814,8 @@ function workspace_undo_delivered_targets(iterable $changes): array {
         }
         foreach (array_keys(WORKSPACE_TRIP_DELIVERED_FIELDS) as $column) {
             if (($before['values'][$column]??null)!==($after['values'][$column]??null) ||
-                ($before['formulas'][$column]??null)!==($after['formulas'][$column]??null)) $targets[$rowId][$column]=true;
+                ($before['formulas'][$column]??null)!==($after['formulas'][$column]??null) ||
+                ($before['fieldColors'][$column]??null)!==($after['fieldColors'][$column]??null)) $targets[$rowId][$column]=true;
         }
         if ($before['orderStatus']!==$after['orderStatus']) $targets[$rowId]['B']=true;
     }
