@@ -3416,6 +3416,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   padding-block:4px; background:var(--p-surface); border:1px solid var(--vitrine-menu-border);
   border-radius:0 0 3px 3px; box-shadow:0 4px 10px rgb(0 0 0 / .15);
 }
+.vitrine #vitrine-display-menu .vitrine-dropdown:has([data-grid-layout-switch]) {
+  --vitrine-menu-width:216px;
+}
 .vitrine .vitrine-dropdown .nav-sub-item {
   display:block; box-sizing:border-box; inline-size:100%; height:28px; padding-inline:12px;
   font-size:13px; line-height:28px; color:var(--vitrine-menu-text); text-align:start;
@@ -3429,6 +3432,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-dropdown .nav-sub-item:focus-visible {
   outline:2px solid var(--p-accent); outline-offset:-2px;
 }
+.vitrine #vitrine-display-menu .nav-sub-item[aria-current] { cursor:default; }
 /* Редактор ячейки */
 .vitrine .vitrine-table { user-select:none; -webkit-user-select:none; }
 .vitrine td[data-edit-cell] { cursor:default; }
