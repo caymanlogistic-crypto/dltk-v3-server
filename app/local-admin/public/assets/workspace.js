@@ -190,8 +190,8 @@
      if (report.startedAt.slice(0,10)>=report.from && report.startedAt.slice(0,10)<=report.to) {
        holder.append(el('p','ws-empty','Сбор данных в этом периоде начат '+time(report.startedAt)+'.'));
      }
-     holder.append(table(['Сотрудник','Итого работа в системе','Просмотр таблиц','Активное время','Операции'],
-       report.employees.map(employee=>[employee.name,activityTimeButton(employee,new URLSearchParams({period:period.field.value,date:report.date}),dates),
+     holder.append(table(['Сотрудник','Роль','Итого работа в системе','Просмотр таблиц','Активное время','Операции'],
+       report.employees.map(employee=>[employee.name,employee.roles?.join(', ') || '—',activityTimeButton(employee,new URLSearchParams({period:period.field.value,date:report.date}),dates),
          activityDuration(employee.readingSeconds),activityDuration(employee.activeSeconds),activityOperationButton(employee)])));
    }
    period.wrap.addEventListener('change',()=>load().catch(error));

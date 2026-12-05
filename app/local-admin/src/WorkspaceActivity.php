@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WORKSPACE_ACTIVITY_BATCH_MINUTES = 6;
-const WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAME = 'Разработка';
+const WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES = ['Разработка','Администратор'];
 
 function workspace_activity_since(): int {
     static $since;
@@ -158,7 +158,7 @@ function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable 
 
 function workspace_activity_hour_details(int $userId, DateTimeImmutable $from, DateTimeImmutable $to, int $since): array {
     $name = wquery('SELECT name FROM users WHERE id=?',[$userId])->fetchColumn();
-    if ($name === false || $name === WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAME) {
+    if ($name === false || in_array($name,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)) {
         throw new ApiError('not_found','Сотрудник не найден.',404);
     }
     if ($since === 0 || $since >= $to->getTimestamp()) return [];
@@ -208,15 +208,26 @@ function workspace_activity_report(): never {
                 'count'=>(int)$row['operations'],'changedCells'=>(int)$row['changed_cells'],
             ];
         }
-        $accounts = wquery('SELECT id,name,active FROM users ORDER BY name,id')->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
+        $roleNames = workspace_employee_role_names();
+        $accounts = [];
+        $accountRows = wquery('SELECT u.id,u.name,u.active,r.code AS role_code,r.name AS role_name
+            FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id
+            ORDER BY u.name,u.id,r.id');
+        foreach ($accountRows as $row) {
+            $id = (int)$row['id'];
+            $accounts[$id] ??= ['name'=>$row['name'],'active'=>$row['active'],'roles'=>[]];
+            if ($row['role_code'] !== null) {
+                $accounts[$id]['roles'][] = $roleNames[$row['role_code']] ?? $row['role_name'];
+            }
+        }
         foreach ($accounts + $timeRows + $operations as $id=>$row) {
-            if (($row['name'] ?? null) === WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAME) continue;
+            if (in_array($row['name'] ?? null,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)) continue;
             if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
             $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
             $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
             $details = (object)($operations[$id] ?? []);
             $employees[] = [
-                'userId'=>$id,'name'=>$row['name'] ?? 'Учётная запись №'.$id,
+                'userId'=>$id,'name'=>$row['name'] ?? 'Учётная запись №'.$id,'roles'=>$row['roles'] ?? [],
                 'totalSeconds'=>$active+$reading,'readingSeconds'=>$reading,'activeSeconds'=>$active,
                 'operations'=>array_sum(array_column((array)$details,'count')),'details'=>$details,
             ];
