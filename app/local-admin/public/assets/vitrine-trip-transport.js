@@ -17,6 +17,8 @@
   const copyData=dialog.querySelector('[data-transport-copy-data]');
   const status=dialog.querySelector('[data-transport-status]');
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
+  const saveError=dialog.querySelector('[data-transport-error]');
+  const addError=addDialog.querySelector('[data-transport-add-error]');
   const fields=dialog.querySelector('[data-transport-fields]');
   const carrierLock=dialog.querySelector('[data-transport-carrier-delivered]');
   const driverGroup=dialog.querySelector('[data-transport-driver]');
@@ -44,18 +46,18 @@
   const emptyFleet={tractors:[],trailers:[]};
   let active;
 
-  function notify(message) {
-    window.PlanexNotifications.show({tone:'danger',message});
-  }
   function explainOrder(message) {
-    notify(message);
     window.VitrineTripDelivered?.tripOrderHint(message);
   }
+  function showError(field,message) {
+    field.textContent=message;
+    field.hidden=false;
+  }
   function assignmentWarning(state,carrierKey) {
-    if (carrierKey!==state.originalCarrier) return 'Сначала сохраните перевозчика, затем внесите сумму в столбец «Расход».';
-    if (!carrierKey) return 'Сначала назначьте перевозчика, затем внесите сумму в столбец «Расход».';
+    if (carrierKey!==state.originalCarrier) return 'Изменение перевозчика ещё не сохранено.';
+    if (!carrierKey) return 'Перевозчик пока не назначен.';
     return state.data.expenseSaved ? '' :
-      'Чтобы указать водителя, тягач или прицеп, сначала сохраните сумму в столбце «Расход».';
+      'Для выбранного перевозчика ещё нет сохранённого расхода.';
   }
   async function readResult(response) {
     const result=await response.json();
@@ -154,6 +156,7 @@
     if (!state || trigger.disabled || addition) return;
     const driver=kind==='driver';
     addForm.reset();
+    addError.hidden=true;
     addDialog.classList.toggle('is-driver-add',driver);
     addDialog.querySelector('[data-transport-add-title]').textContent=addTitles[kind];
     const carrierId=state.carrier.resolveValue();
@@ -177,6 +180,7 @@
     const payload={action:'addTripTransportOption',row:Number(state.origin.dataset.row),kind,
       ...(kind==='driver' ? {driver:input} : {carrierId:Number(carrierId),vehicle:input})};
     const focused=document.activeElement;
+    addError.hidden=true;
     context.busy=addSave.disabled=addCancel.disabled=true;
     try {
       const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
@@ -196,12 +200,13 @@
       addDialog.close();
       window.PlanexNotifications.show({tone:'success',message:kind==='driver' ? 'Водитель добавлен.' : 'Транспорт добавлен.'});
     } catch (error) {
+      let explained=false;
       if (error.code==='trip_transport_expense_required') {
         state.data.expenseSaved=false;
         update(state);
-        window.VitrineTripDelivered?.tripOrderHint(error.message);
+        explained=window.VitrineTripDelivered?.tripOrderHint(error.message);
       }
-      if (!state.request.signal.aborted) notify(error.message);
+      if (!explained && !state.request.signal.aborted) showError(addError,error.message);
     } finally {
       context.busy=addSave.disabled=addCancel.disabled=false;
       if (addDialog.open && addForm.contains(focused) && !addForm.contains(document.activeElement)) {
@@ -227,6 +232,7 @@
     active=state;
     window.VitrineGrid.select(origin);
     fields.hidden=true;
+    saveError.hidden=true;
     status.hidden=false;
     status.textContent='Загрузка…';
     save.disabled=true;
@@ -281,8 +287,8 @@
       if (state.assignmentWarning && origin.dataset.column==='O') explainOrder(state.assignmentWarning);
     } catch (error) {
       if (signal.aborted) return;
-      status.textContent='Не удалось загрузить транспорт рейса.';
-      notify(error.message);
+      status.hidden=true;
+      showError(saveError,error.message || 'Не удалось загрузить транспорт рейса.');
     }
   }
 
@@ -315,6 +321,7 @@
       state.requestId=crypto.randomUUID();
     }
     const returnFocus=document.activeElement;
+    saveError.hidden=true;
     state.saving=true;
     state.carrier.field.disabled=cancel.disabled=true;
     update(state);
@@ -344,9 +351,10 @@
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
       if (error.code==='trip_transport_expense_required') state.data.expenseSaved=false;
-      if (!cancelled) {
-        if (error.code==='trip_delivered_locked') window.PlanexNotifications.show({tone:'info',message:error.message});
-        else notify(result ? 'Рейс сохранён. Обновите таблицу.' : error.message);
+      if (!cancelled && !error.tripOrderExplained) {
+        const message=result ? 'Рейс сохранён. Обновите таблицу.' : error.message;
+        if (dialog.open) showError(saveError,message);
+        else window.VitrineTripDelivered?.tripError(message);
       }
     } finally {
       state.saving=false;

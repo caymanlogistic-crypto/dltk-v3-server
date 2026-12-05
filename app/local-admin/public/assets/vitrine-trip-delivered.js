@@ -8,6 +8,7 @@
   const orderTitle=orderDialog?.querySelector('.modal-title');
   const orderMessage=orderDialog?.querySelector('[data-trip-order-message]');
   const orderSteps=orderDialog?.querySelector('[data-trip-order-steps]');
+  const orderEffects=orderDialog?.querySelector('[data-trip-order-effects]');
   const orderCancel=orderDialog?.querySelector('[data-trip-order-cancel]');
   const orderConfirm=orderDialog?.querySelector('[data-trip-order-confirm]');
   const message='Рейс в статусе «Сдан». Редактирование ячеек заблокировано. Обратитесь к старшему менеджеру или старшему логисту.';
@@ -46,11 +47,18 @@
     return new Promise(resolve=>{settle=resolve;});
   }
 
-  function showOrder(title,message,confirmation='') {
+  function showOrder(title,message,{steps=false,effects=[],confirmation=''}={}) {
     if (!orderDialog || orderDialog.open || scope?.inactive) return false;
     orderTitle.textContent=title;
     orderMessage.textContent=message;
-    orderSteps.hidden=Boolean(confirmation);
+    orderMessage.hidden=!message;
+    orderSteps.hidden=!steps;
+    orderEffects.replaceChildren(...effects.map(effect=>{
+      const item=document.createElement('li');
+      item.textContent=effect;
+      return item;
+    }));
+    orderEffects.hidden=!effects.length;
     orderCancel.textContent=confirmation ? 'Отмена' : 'Понятно';
     orderCancel.classList.toggle('btn-secondary',Boolean(confirmation));
     orderCancel.classList.toggle('btn-primary',!confirmation);
@@ -63,7 +71,11 @@
   }
 
   function tripOrderHint(message) {
-    showOrder('Что сделать сначала',message);
+    return showOrder('Что сделать сначала',message,{steps:true});
+  }
+
+  function tripError(message) {
+    return showOrder('Не удалось внести данные',message);
   }
 
   function confirmCarrier(details) {
@@ -76,7 +88,7 @@
       'Тягач или прицеп, которых нет у нового перевозчика, снимутся с рейса.');
     const title=multiple ? 'Поменять перевозчиков?' : (remove ? 'Убрать перевозчика?' : 'Поменять перевозчика?');
     const action=remove ? 'Убрать перевозчика' : 'Поменять';
-    if (!showOrder(title,description.join(' '),action)) return Promise.resolve(false);
+    if (!showOrder(title,'',{effects:description,confirmation:action})) return Promise.resolve(false);
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
@@ -85,7 +97,9 @@
       const response=await fetch(endpoint,options);
       if (response.ok || typeof options.body!=='string') return response;
       const {error}=await response.clone().json().catch(()=>({}));
-      if (['trip_transport_expense_required','carrier_required'].includes(error?.code)) tripOrderHint(error.message);
+      if (['trip_transport_expense_required','carrier_required'].includes(error?.code) && tripOrderHint(error.message)) {
+        throw Object.assign(new Error(error.message),{code:error.code,tripOrderExplained:true});
+      }
       const delivered=error?.code==='trip_delivered_confirmation';
       const carrier=orderDialog && error?.code==='trip_carrier_expense_confirmation';
       if (response.status!==409 || (!delivered && !carrier) || attempt>=3 || typeof error.details?.token!=='string') return response;
@@ -121,5 +135,5 @@
     if (!blocked(cell)) window.VitrineGrid?.openDeliveredField(cell);
   });
 
-  window.VitrineTripDelivered={message,lockedRow,blocked,paint,write,cancelled,tripOrderHint};
+  window.VitrineTripDelivered={message,lockedRow,blocked,paint,write,cancelled,tripOrderHint,tripError};
 },['VitrineTripDelivered']);

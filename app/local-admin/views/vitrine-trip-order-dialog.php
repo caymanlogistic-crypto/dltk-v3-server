@@ -4,8 +4,15 @@
       <h2 class="modal-title" id="trip-order-title"></h2>
     </header>
     <div class="modal-body">
-      <p id="trip-order-message" data-trip-order-message></p>
-      <p data-trip-order-steps hidden>Сначала перевозчик, потом расход. После этого можно указать водителя, тягач и прицеп.</p>
+      <div id="trip-order-message">
+        <p data-trip-order-message></p>
+        <ul data-trip-order-effects hidden></ul>
+        <ol data-trip-order-steps hidden>
+          <li>Назначьте и сохраните перевозчика.</li>
+          <li>Внесите и сохраните расход.</li>
+          <li>Укажите водителя, тягач и прицеп.</li>
+        </ol>
+      </div>
     </div>
     <footer class="modal-foot">
       <button class="btn btn-secondary" type="submit" formnovalidate value="cancel" data-trip-order-cancel autofocus></button>

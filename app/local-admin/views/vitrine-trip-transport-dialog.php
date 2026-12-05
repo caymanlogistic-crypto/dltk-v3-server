@@ -15,6 +15,7 @@
         <p data-transport-fleet-status role="status" hidden></p>
         <div class="vitrine-editor-field-group" data-transport-driver hidden></div>
       </div>
+      <p class="vitrine-editor-error" data-transport-error role="alert" hidden></p>
     </div>
     <footer class="modal-foot is-spaced">
       <button class="btn btn-secondary" type="button" data-transport-copy-data disabled>Данные для копирования</button>
@@ -67,6 +68,7 @@
           </div>
         </fieldset>
       </div>
+      <p class="vitrine-editor-error" data-transport-add-error role="alert" hidden></p>
     </div>
     <footer class="modal-foot">
       <button class="btn btn-secondary" type="button" data-transport-add-cancel>Отмена</button>
