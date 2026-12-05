@@ -5,7 +5,11 @@
   const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   let active = null;
   let clearTarget = null;
+  let clearRange = null;
   const clearDialog = document.querySelector('[data-clear-cell-dialog]');
+  const clearTitle = clearDialog?.querySelector('#vitrine-clear-cell-title');
+  const clearMessage = clearDialog?.querySelector('[data-clear-cell-message]');
+  const rangePlural = new Intl.PluralRules('ru');
   const catalog = document.body.dataset.vitrineCatalog;
   const isTripGrid = !catalog && document.body.dataset.workspaceTable==='vyvoz';
   const isActiveTripGrid = isTripGrid && !['1','all'].includes(new URLSearchParams(location.search).get('archive'));
@@ -1438,7 +1442,31 @@
     if (!next) return false;
     select(next); next.focus({preventScroll:true}); reveal(next); return true;
   }
-  function askClear(cell) {
+  function reportClearError(error,fallback) {
+    report(error.message || fallback,['trip_delivered_locked','readonly'].includes(error.code) ? 'info' : 'danger');
+  }
+  async function askClear(cell) {
+    if (!clearDialog || clearTarget || clearDialog.open || pendingCells.has(cell)) return;
+    const area=isTripGrid ? window.VitrineRange?.addresses(cell) : null;
+    if (area && area.rowKeys.length*area.columns.length>1) {
+      clearTarget=cell;
+      try {
+        clearRange=await window.VitrineRangePaste.prepareClear(area);
+      } catch (error) {
+        clearTarget=null;
+        reportClearError(error,'Не удалось подготовить диапазон к очистке.');
+        window.dispatchEvent(new CustomEvent('vitrine-editor-closed'));
+        return;
+      }
+      if (scope?.inactive) return;
+      const {rowKeys:{length:rows},columns:{length:columns}}=area;
+      const rowWord={one:'строка',few:'строки',many:'строк'}[rangePlural.select(rows)];
+      const columnWord={one:'столбец',few:'столбца',many:'столбцов'}[rangePlural.select(columns)];
+      clearTitle.textContent='Очистить выделенные ячейки?';
+      clearMessage.textContent=`В выделении ${rows} ${rowWord} и ${columns} ${columnWord}. Данные в выделенных ячейках будут удалены.`;
+      clearDialog.showModal();
+      return;
+    }
     if (terminalFieldBlocked(cell)) return;
     if (window.VitrineTripDelivered?.blocked(cell)) return;
     if (cell.dataset.kind === 'password') {
@@ -1453,12 +1481,12 @@
       report(cell.dataset.readonlyCell,'info');
       return;
     }
-    if (!clearDialog || clearDialog.open || pendingCells.has(cell)) return;
     if (cell.closest('[data-draft-slot]') && !cell.textContent) return;
     clearTarget=cell;
+    clearTitle.textContent='Очистить ячейку?';
     const label=element('strong','',cell.dataset.label);
     const transport=isTripGrid && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
-    clearDialog.querySelector('[data-clear-cell-message]').replaceChildren('Поле ',label,
+    clearMessage.replaceChildren('Поле ',label,
       transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
     clearDialog.showModal();
   }
@@ -1470,6 +1498,7 @@
   clearDialog?.addEventListener('close',()=>{
     const cell=clearTarget;
     clearTarget=null;
+    clearRange=null;
     if (!isTripGrid && cell?.isConnected) cell.focus({preventScroll:true});
     window.dispatchEvent(new CustomEvent('vitrine-editor-closed'));
   });
@@ -1486,7 +1515,8 @@
     let succeeded=false;
     let cancelled=false;
     try {
-      if (cell.closest('[data-draft-slot]')) window.VitrineDirectoryDrafts.clear(cell);
+      if (clearRange) await window.VitrineRangePaste.clear(clearRange);
+      else if (cell.closest('[data-draft-slot]')) window.VitrineDirectoryDrafts.clear(cell);
       else applyResult(cell,await writeCell(cell,'',false,null,'clear'));
       for (const [peer,before] of previous) {
         if (before && peer.textContent==='' && !peer.classList.contains('just-cleared')) flash(peer,false,true);
@@ -1494,7 +1524,7 @@
       succeeded=true;
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
-      if (!cancelled) report(error.message || 'Не удалось очистить ячейку.',error.code==='trip_delivered_locked' ? 'info' : 'danger');
+      if (!cancelled) reportClearError(error,clearRange ? 'Не удалось очистить диапазон.' : 'Не удалось очистить ячейку.');
     } finally {
       pendingCells.delete(cell);
       cell.removeAttribute('aria-busy');
@@ -1774,10 +1804,10 @@
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,invalidateOrderStatusOptions,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),
-    applyRangeSave(cell,result){
-      applySavedEffects(cell,result);
+    applyRangeSave(cell,result,editAction){
+      applySavedEffects(cell,result,editAction);
       applyResult(cell,result);
-      if (cell.isConnected) flash(cell);
+      if (cell.isConnected) flash(cell,false,editAction==='clear');
     }
   });
 }, ['VitrineGrid']);

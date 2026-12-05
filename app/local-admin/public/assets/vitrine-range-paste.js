@@ -61,7 +61,10 @@
     const signature=JSON.stringify(operation);
     const requestId=retry?.signature===signature ? retry.id : crypto.randomUUID();
     const body=JSON.stringify({...operation,requestId});
-    if (new TextEncoder().encode(body).length>99000) throw new Error('Диапазон слишком большой. Вставьте его частями.');
+    const clearing=action==='clearRange';
+    if (new TextEncoder().encode(body).length>99000) {
+      throw new Error(clearing ? 'Диапазон слишком большой. Выберите меньше ячеек.' : 'Диапазон слишком большой. Вставьте его частями.');
+    }
     retry={signature,id:requestId};
     const scope=window.VitrineGridScope;
     const endpoint=scope.url('/api/vitrine/cell');
@@ -84,7 +87,7 @@
       const {cell,payload:target}=changes[i];
       if (item.row!==target.row || item.column!==target.column) throw new Error('Изменился состав диапазона. Обновите таблицу.');
       if (target.row<0 || !cell) continue;
-      grid.applyRangeSave(window.VitrineRows.resolveCell(cell),item.result);
+      grid.applyRangeSave(rows.resolveCell(cell),item.result,clearing ? 'clear' : undefined);
       keys.add(String(item.row));
     }
     retry=null;
@@ -100,6 +103,33 @@
     const rowKeys=slots.filter(key=>Number(key)<0 && key!==anchor.dataset.row).slice(0,source.length);
     if (rowKeys.length!==source.length) throw new Error('Вставьте строки частями.');
     return {rowKeys,columns};
+  }
+
+  async function prepareClear({rowKeys,columns}) {
+    const loaded=await rows.readRangeRows(rowKeys.filter(key=>Number(key)>0));
+    const changes=[];
+    for (const row of loaded) {
+      for (const column of columns) {
+        const cell=cellAt(row,column);
+        if (!cell) throw new Error('Состав таблицы изменился. Выберите диапазон заново.');
+        if (!(cell.dataset.formula ?? range.cellText(cell)) && !grid.fieldColorStatus(cell)) continue;
+        const delivered=window.VitrineTripDelivered;
+        if (delivered?.blocked(cell,false)) throw Object.assign(new Error(delivered.message),{code:'trip_delivered_locked'});
+        const terminalBlocked=cell.hasAttribute('data-trip-terminal-field') && row.hasAttribute('data-trip-terminal-fields-blocked');
+        if (terminalBlocked || !cell.hasAttribute('data-edit-cell') || !writable(cell)) {
+          const label=cell.dataset.readonlyCell || (terminalBlocked ? cell.dataset.emptyLabel : '');
+          const message=label || 'Ячейка доступна только для просмотра.';
+          throw Object.assign(new Error(`${column}${row.dataset.rowNumber} · ${message}`),{code:'readonly'});
+        }
+        changes.push({cell,payload:payload(cell,'')});
+      }
+    }
+    return changes;
+  }
+
+  function clear(changes) {
+    if (!changes.length) return;
+    return transaction(()=>send('clearRange',changes));
   }
 
   async function paste(anchor,source,options=null) {
@@ -233,5 +263,5 @@
       });
     });
   }
-  window.VitrineRangePaste=Object.freeze({busy:()=>busy,paste,undo,requiresForm});
+  window.VitrineRangePaste=Object.freeze({busy:()=>busy,paste,prepareClear,clear,undo,requiresForm});
 }, ['VitrineRangePaste']);

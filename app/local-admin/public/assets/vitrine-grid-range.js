@@ -602,7 +602,7 @@
   });
   window.VitrineRange=Object.freeze({
     blocksHover:()=>Boolean(drag || range || selectedRows.size), clearSelection, selectContext, headerRows, rowSelection, deletionRows, rowTarget, clearRows,
-    copy, copyHeader, parse, cellText, destination,
+    copy, copyHeader, parse, cellText, destination, addresses,
     pendingRowCopy:()=>rowCopyInFlight,
     clipboardText:()=>clipboard?.text,
     restoreClipboard(state,area) {
