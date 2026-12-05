@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-    <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-client-menu-position&role-access=1&trip-transport-add-fleet=1&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3'),ENT_QUOTES,'UTF-8') ?>">
+    <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-client-menu-position&role-access=1&trip-transport-add-fleet=1&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -362,9 +362,6 @@ if ($tripViewFragment) ob_start();
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">
-          <?php if (workspace_role_matrix_can('display.colors')): ?><a class="nav-sub-item" href="#color-presets" data-display-open="colors">Цветовые пресеты</a><?php endif; ?>
-          <?php if (workspace_role_matrix_can('display.lines')): ?><a class="nav-sub-item" href="#table-lines" data-display-open="lines">Линии таблицы</a><?php endif; ?>
-          <?php if (workspace_role_matrix_can('display.width')): ?><a class="nav-sub-item" href="#grid-width" data-display-open="width">Ширина блока</a><?php endif; ?>
           <?php if (!$roleMatrixView && $preferences && workspace_role_matrix_can('display.system')):
               $layoutQuery=$_GET;
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
@@ -372,9 +369,18 @@ if ($tripViewFragment) ob_start();
               if ($isIntegrationDirectory) unset($layoutQuery['catalog']);
               $layoutUrl=($isIntegrationDirectory ? '/system/integrations' : '/vitrine')
                   .($layoutQuery ? '?'.http_build_query($layoutQuery) : '');
+              foreach (['personal'=>'Только для меня','system'=>'Общие настройки'] as $scope=>$label):
+                  $current=$scope===($systemLayout ? 'system' : 'personal');
           ?>
-          <a class="nav-sub-item" href="<?= $escape($viewUrl($layoutUrl)) ?>" data-grid-layout-switch="<?= $systemLayout ? 'personal' : 'system' ?>"><?= $systemLayout ? 'Личные настройки столбцов' : 'Настройки столбцов' ?></a>
+          <?php if ($current): ?>
+          <span class="nav-sub-item" aria-current="true"><?= $escape($label) ?></span>
+          <?php else: ?>
+          <a class="nav-sub-item" href="<?= $escape($viewUrl($layoutUrl)) ?>" data-grid-layout-switch="<?= $scope ?>"><?= $escape($label) ?></a>
           <?php endif; ?>
+          <?php endforeach; endif; ?>
+          <?php if (workspace_role_matrix_can('display.colors')): ?><a class="nav-sub-item" href="#color-presets" data-display-open="colors">Цветовые пресеты</a><?php endif; ?>
+          <?php if (workspace_role_matrix_can('display.lines')): ?><a class="nav-sub-item" href="#table-lines" data-display-open="lines">Линии таблицы</a><?php endif; ?>
+          <?php if (workspace_role_matrix_can('display.width')): ?><a class="nav-sub-item" href="#grid-width" data-display-open="width">Ширина блока</a><?php endif; ?>
         </div>
       </details>
       <?php if ($canOpenStatuses || $canViewClientColors || $tripFieldColorMenu || $documentColorMenu): ?>
