@@ -7,11 +7,13 @@ const INTEGRATION_FIELDS=[
     'telegram'=>['token'],
     'dadata'=>['apiKey','secretKey'],
     'mail'=>['login','password'],
+    'max'=>['token'],
 ];
 const INTEGRATION_REQUIRED_FIELDS=[
     'telegram'=>['token'],
     'dadata'=>['apiKey'],
     'mail'=>['login','password'],
+    'max'=>['token'],
 ];
 
 function integrations_superadmin(): bool {
@@ -56,6 +58,7 @@ function integrations_read(): array {
         substr($envelope,0,12),substr($envelope,12,16),'dltk-integrations-v1');
     $state=is_string($data) ? json_decode($data,true,16) : null;
     if (is_array($state) && array_keys($state)===['telegram','dadata']) $state['mail']=$empty;
+    if (is_array($state) && array_keys($state)===['telegram','dadata','mail']) $state['max']=$empty;
     if (!is_array($state) || array_keys($state)!==array_keys(INTEGRATION_FIELDS)) integrations_storage_error();
     return $state;
 }
@@ -116,7 +119,7 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
         if (!is_string($value)) throw new ApiError('integration_input','Проверьте формат ключей.',422);
         if ($field!=='password') $value=trim($value);
         if ($value==='') continue;
-        $valid=$provider==='mail' ? integration_mail_field_valid($field,$value) : integration_key_valid($field,$value);
+        $valid=$provider==='mail' ? integration_mail_field_valid($field,$value) : integration_key_valid($field,$value,$provider);
         if (!$valid) {
             throw new ApiError('integration_input','Проверьте формат ключей.',422);
         }
@@ -171,10 +174,13 @@ function integrations_check(string $provider, int $version, ?callable $transport
         'telegram'=>'Telegram подтвердил данные бота.',
         'dadata'=>'DaData нашла организацию по проверочному ИНН.',
         'mail'=>'Почта подтвердила вход по IMAP и SMTP.',
+        'max'=>'MAX подтвердил данные бота.',
     };
     try {
         if ($provider==='telegram') {
             integration_telegram_get_me($keys['token'],$transport);
+        } elseif ($provider==='max') {
+            integration_max_get_me($keys['token'],$transport);
         } elseif ($provider==='mail') {
             integration_mail_check($keys['login'],$keys['password'],$mailAuthenticate);
         } elseif (!integration_dadata_find_company($keys['apiKey'],'7721581040',null,$transport)) {
