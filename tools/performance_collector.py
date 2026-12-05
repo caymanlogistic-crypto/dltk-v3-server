@@ -15,7 +15,7 @@ import socket
 import sqlite3
 import time
 
-from performance_overview import Overview, SECTIONS, actor_id
+from performance_overview import BUCKET_SECONDS, DAY_SECONDS, Overview, SECTIONS, actor_id
 from performance_sources import ApacheSampler, DatabaseSampler, HostSampler, LiveHostSampler
 
 OPERATIONS = json.loads((Path(__file__).resolve().parents[1] / 'config/diagnostics-operations.json').read_text(encoding='utf-8'))
@@ -207,7 +207,7 @@ class Store:
         ceiling = next(limit for limit in BUCKETS if elapsed <= limit)
         excess = max(0, elapsed - threshold)
         bad = event['outcome'] in ('error', 'timeout')
-        key = (now // 900 * 900, release, source, operation, ceiling)
+        key = (now // BUCKET_SECONDS * BUCKET_SECONDS, release, source, operation, ceiling)
         self.hist[key].update(hits=1, errors=int(bad), slow=int(excess > 0), excess=excess, total=elapsed)
         self.overview.record(event, now, release, ceiling, excess > 0)
         self.counters['received'] += 1
@@ -296,11 +296,11 @@ class Store:
             self.details.clear()
             self.overview.pending.clear()
 
-    def summary(self, since, release):
+    def summary(self, since, release=None):
         grouped = {}
         query = """SELECT source,op,ceiling,SUM(hits),SUM(errors),SUM(slow),SUM(excess),SUM(total)
-                   FROM histogram WHERE minute>=? AND release=? GROUP BY source,op,ceiling"""
-        for source, op, ceiling, hits, errors, slow, excess, elapsed in self.db.execute(query, (since, release)):
+                   FROM histogram WHERE minute>=? AND (? IS NULL OR release=?) GROUP BY source,op,ceiling"""
+        for source, op, ceiling, hits, errors, slow, excess, elapsed in self.db.execute(query, (since, release, release)):
             row = grouped.setdefault((op, source), dict(op=op, source=source, buckets=Counter(),
                 count=0, errors=0, slow=0, excess=0, total=0))
             row['buckets'][ceiling] += hits
@@ -314,15 +314,20 @@ class Store:
             row.update(p50=percentile(buckets, .5), p95=percentile(buckets, .95))
         return sorted(grouped.values(), key=lambda row: (-row['excess'], -row['errors'], -row['total']))
 
-    def report(self, now, release, health, system):
-        latest = self.db.execute("""SELECT id,source,recorded,event FROM detail WHERE release=?
-            AND recorded>=? ORDER BY recorded DESC LIMIT 80""", (release, now - DETAIL_DAYS * 86400))
+    def detail_traces(self, since, release=None):
+        latest = self.db.execute("""SELECT release,id,source,recorded,event FROM detail WHERE recorded>=?
+            AND (? IS NULL OR release=?) ORDER BY recorded DESC LIMIT 80""", (since, release, release))
         details = {}
-        for request_id, source, recorded, raw in latest:
-            trace = details.setdefault(request_id, {'recorded': recorded})
+        for event_release, request_id, source, recorded, raw in latest:
+            trace = details.setdefault((event_release, request_id), {'recorded': recorded})
             trace[source] = json.loads(raw)
             if source in ('server', 'ws', 'edge') and ('recorded_source' not in trace or source != 'edge'):
                 trace.update(recorded=recorded, recorded_source=source)
+        return sorted(details.values(), key=lambda detail: detail['recorded'], reverse=True)
+
+    def report(self, now, release, health, system):
+        bucket = now // BUCKET_SECONDS * BUCKET_SECONDS
+        hour_since, day_since = bucket - 3600, bucket - DAY_SECONDS
         system_history = self.db.execute("SELECT recorded,sample FROM host ORDER BY recorded DESC LIMIT 40")
         previous = self.db.execute('SELECT release,last_seen FROM releases WHERE release<>? ORDER BY last_seen DESC LIMIT 1',
                                    (release,)).fetchone()
@@ -330,14 +335,15 @@ class Store:
         if previous:
             older_release, last_seen = previous
             comparison = {'release':older_release, 'end':last_seen,
-                          'day':self.summary(last_seen // 900 * 900 - 86400, older_release)}
+                          'day':self.summary(last_seen // BUCKET_SECONDS * BUCKET_SECONDS - DAY_SECONDS, older_release)}
         return {
             'version': 1, 'release': release, 'timestamp': now, 'healthy': health, 'counts': dict(self.counters),
-            'summary': self.summary(now // 900 * 900 - 3600, release),
-            'day': self.summary(now // 900 * 900 - 86400, release),
-            'overview': {period: self.overview.report(now // 900 * 900 - seconds, release, OPERATIONS)
-                         for period, seconds in (('hour', 3600), ('day', 86400))},
-            'details': sorted(details.values(), key=lambda detail: detail['recorded'], reverse=True),
+            'summary': self.summary(hour_since, release),
+            'day': self.summary(day_since),
+            'overview': {'hour': self.overview.report(hour_since, release, OPERATIONS),
+                         'day': self.overview.report(day_since, None, OPERATIONS)},
+            'details': self.detail_traces(now - DETAIL_DAYS * DAY_SECONDS, release),
+            'dayDetails': self.detail_traces(now - DAY_SECONDS),
             'system': system, 'comparison':comparison,
             'history': [[stamp, json.loads(raw)] for stamp, raw in system_history],
         }
