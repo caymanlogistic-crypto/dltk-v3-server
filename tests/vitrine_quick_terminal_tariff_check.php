@@ -19,6 +19,11 @@ quick_tariff_check(workspace_terminal_tariff_directory_query(12)===$directory+['
     'Terminal links in row chunks, tariff forms and back navigation retain the linked iframe context');
 $_GET=$request;
 
+quick_tariff_check(workspace_catalog_display_title('trip-customs-modes','╨а╨╡╨╢╨╕╨╝')==='Режим',
+    'Customs mode uses the standard title even if the stored display title is malformed');
+quick_tariff_check(workspace_catalog_display_title('container-types','Типы контейнеров')==='Типы контейнеров',
+    'The title of an ordinary catalog comes from its stored name');
+
 $date='2026-12-01';
 $service='Крановые операции на терминале';
 $unit='₽';
