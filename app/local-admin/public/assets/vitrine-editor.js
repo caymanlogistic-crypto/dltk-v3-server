@@ -251,6 +251,28 @@
     if (top + height > window.innerHeight - 10) top = Math.max(10, rect.top - height - 4);
     panel.style.setProperty('--vitrine-editor-top',Math.max(10,Math.min(top,window.innerHeight-height-10))+'px');
   }
+  function bindWeightEditorPaste(field) {
+    field.addEventListener('paste',event=>{
+      if (event.defaultPrevented || !event.clipboardData) return;
+      event.preventDefault();
+      const editor=active;
+      if (editor?.field!==field || editor.saving || field.disabled || window.VitrineRangePaste?.busy()) return;
+      const digits=event.clipboardData.getData('text/plain').replace(/[^0-9]/g,'');
+      if (!digits || digits.length>15000) {
+        report('Вставьте вес, содержащий от 1 до 15 000 цифр.','danger');
+        return;
+      }
+      field.value=digits;
+      field.setSelectionRange(digits.length,digits.length);
+      editor.paste={source:null};
+      window.VitrineRange?.pasted();
+      fitEditor();
+    });
+    field.addEventListener('input',()=>{
+      if (active?.field===field) active.paste=null;
+    });
+  }
+
   function fitEditor() {
     if (!active) return;
     const {panel,field} = active;
@@ -1001,6 +1023,7 @@
       if (!replaceLegacyValue && cell.dataset.compactInput !== 'phone' && !cell.hasAttribute('data-formula')) initialValue = mask.format(digits);
       const digitsOnlyPaste = cell.dataset.compactInput === 'date';
       mask.bind(field,{digitsOnlyPaste,formula});
+      if (cell.dataset.compactInput==='decimal-weight') bindWeightEditorPaste(field);
     }
     field.autocomplete = password ? 'new-password' : 'off';
     if (password) {
@@ -1698,7 +1721,7 @@
     }
     const inEditor = active && event.target === active.field;
     if ((!cell && !inEditor) || !event.clipboardData) return;
-    if (inEditor && active.cell.dataset.compactInput!=='decimal-weight' && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
+    if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
     if (isActiveTripGrid && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
       event.preventDefault();
@@ -1787,8 +1810,7 @@
         const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || 'Не удалось проверить формат.');
         if (active !== editor) return;
         const editorValue = typeof result.editorValue === 'string' ? result.editorValue : value;
-        if (target.dataset.compactInput==='decimal-weight') active.field.value = editorValue;
-        else if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
+        if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
         else if (active.field.dataset.customSelect) active.field.value = value;
         else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
         active.paste = paste;
