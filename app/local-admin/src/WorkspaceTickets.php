@@ -19,6 +19,8 @@ const WORKSPACE_TICKET_ACTIONS = [
         'label'=>'Взять в работу', 'event'=>'Взято в работу'],
     'ask'=>['manage'=>true, 'from'=>['new','in_progress','answered','rework'], 'to'=>'awaiting_reply',
         'label'=>'Задать вопрос', 'event'=>'Уточняющий вопрос', 'prompt'=>'Что нужно уточнить?'],
+    'resume'=>['manage'=>true, 'from'=>['awaiting_reply'], 'to'=>'in_progress',
+        'label'=>'Вернуть в работу', 'event'=>'Уточнение отозвано. Возвращено в работу'],
     'deliver'=>['manage'=>true, 'from'=>['in_progress','answered','rework'], 'to'=>'review',
         'label'=>'Запросить подтверждение', 'event'=>'Запрошено подтверждение', 'prompt'=>'Что сделано и где проверить?'],
     'close'=>['manage'=>true, 'from'=>['new','in_progress','awaiting_reply','answered','review','rework'],
