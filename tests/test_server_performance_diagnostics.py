@@ -204,6 +204,17 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual('revision_conflict', selected['server']['failure'])
         self.assertEqual(1000, selected['resource']['ms'])
 
+    def test_day_details_keep_only_sources_inside_the_window(self):
+        cutoff = NOW - 86400
+        self.store.remember_detail(clean(event(elapsed=1000)), cutoff-1, 'abc')
+        self.store.remember_detail(clean(event(source='resource', elapsed=1000)), cutoff+1, 'abc')
+        self.store.flush(NOW, None)
+
+        trace, = self.store.report(NOW, 'abc', True, {})['dayDetails']
+        self.assertNotIn('server', trace)
+        self.assertEqual(cutoff+1, trace['recorded'])
+        self.assertIn('resource', trace)
+
     def test_histogram_counts_fast_and_slow_with_details_separate(self):
         for i in range(60):
             self.store.record(event(request_id=f"{i+65536:024x}", elapsed=450), NOW, 'abc')

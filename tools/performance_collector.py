@@ -333,8 +333,8 @@ class Store:
             )
             SELECT d.release,d.id,d.source,d.recorded,d.event
             FROM ranked r JOIN detail d ON d.id=r.id AND d.release=r.release
-            WHERE r.overall<=40 OR r.within_operation<=8
-            ORDER BY d.recorded DESC,d.id,d.source""", (since, release, release))
+            WHERE d.recorded>=? AND (r.overall<=40 OR r.within_operation<=8)
+            ORDER BY d.recorded DESC,d.id,d.source""", (since, release, release, since))
         details = {}
         for event_release, request_id, source, recorded, raw in latest:
             trace = details.setdefault((event_release, request_id), {'recorded': recorded})
