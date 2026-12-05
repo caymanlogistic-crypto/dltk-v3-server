@@ -4,7 +4,7 @@ $views = [
     'triage'=>['К разбору', ['new','answered','rework']],
     'in_progress'=>['В работе', ['in_progress']],
     'awaiting_reply'=>['Ждём ответа', ['awaiting_reply']],
-    'review'=>['На проверке', ['review']],
+    'review'=>['Ждём подтверждения', ['review']],
     'closed'=>['Закрытые', ['closed','accepted']],
 ];
 $status = $_GET['status'] ?? 'triage';

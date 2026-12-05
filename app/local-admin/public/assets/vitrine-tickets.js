@@ -269,7 +269,7 @@
       const count = counts[status];
       badge.hidden = !count;
       badge.textContent = count>99 ? '99+' : count || '';
-      if (count) labels.push((status==='review' ? 'на проверке ' : 'нужен ответ ')+count);
+      if (count) labels.push((status==='review' ? 'ждут подтверждения ' : 'нужен ответ ')+count);
     }
     trigger.setAttribute('aria-label', labels.join(', '));
   }
