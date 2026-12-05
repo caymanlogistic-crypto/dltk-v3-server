@@ -169,6 +169,11 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
             $norm=$partyProfile===null ? $old['normalized'] : workspace_edo_party_key($name,$partyProfile);
         }
         $partyChanged=$partyProfile!==null && $partyProfile!==$beforeParty;
+        if ($partyChanged && isset($partyProfile['operatorCode']) &&
+            $partyProfile['operatorCode']!==($beforeParty['operatorCode']??null) &&
+            !isset(workspace_edo_operator_names()[$partyProfile['operatorCode']])) {
+            throw new ApiError('invalid_edo_operator','Выберите оператора из справочника «Операторы ЭДО».');
+        }
         if ($partyChanged && $old) workspace_edo_party_assert_roles($beforeParty,$partyProfile,(int)$old['id']);
         $revision=$old?(int)$old['revision']+1:1;
         if($catalog['kind']==='terminals-main'&&!array_key_exists('color',$b))$color=$old['color']??null;

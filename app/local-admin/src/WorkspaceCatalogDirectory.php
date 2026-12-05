@@ -97,7 +97,7 @@ function workspace_catalog_directory_model(): array {
         if ($kind==='carriers' && $letter==='F') {
             $column+=['kind'=>'carrier-fleet','readOnly'=>'Откройте транспорт из ячейки.','export'=>false];
         }
-        if (in_array([$catalog['kind'],$letter],[['carriers','D'],['edo-counterparties','E']],true)) {
+        if ($catalog['kind']==='carriers' && $letter==='D') {
             $column['derivedSource']='По идентификатору ЭДО';
             $column['derivedEmptyLabel']='Оператор ЭДО не определён';
         }
@@ -141,6 +141,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     $canEditDocuments=$showDocuments && $canEdit && workspace_can('catalog',(string)$driverCatalog,'edit');
     $partyRoles=$kind==='edo-counterparties' ? workspace_edo_party_roles() : [];
     $partyProfiles=$partyRoles ? workspace_edo_party_profiles($id) : [];
+    $partyOperators=$partyRoles && $canEdit && !$archive ? array_values(array_unique(workspace_edo_operator_names())) : [];
     $roleFilter=!$ignoreToolbar && is_string($_GET['partyRole']??null) && isset($partyRoles[$_GET['partyRole']]) ? $_GET['partyRole'] : '';
     $marginRules=$kind==='margin-rules' ? workspace_margin_rule_profiles($id) : [];
     $dropoffProfiles=$kind==='dropoff-points' ? workspace_dropoff_profiles($id) : [];
@@ -218,6 +219,14 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         }
         if ($clientManagerCard) $row['kinds']['B']='client-managers';
         if ($logistChoices) $row['choices']['E']=$logistChoices;
+        if ($partyRoles) {
+            if ($partyOperators) {
+                $row['choices']['E']=$partyOperators;
+                $row['selectedChoices']['E']=isset($partyProfiles[$entryId]['operatorCode']) ? $values['E'] : '';
+            } else {
+                $row['readOnly']['E']='Выбор оператора из справочника недоступен.';
+            }
+        }
         if (workspace_catalog_has_palette($kind)) {
             if (workspace_is_document_status_catalog($kind)) $row['catalogFills']['B']=$entry['color'] ?? '';
             else $row['orderFill']=$entry['color'];
@@ -471,7 +480,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $value=$result['values'][$column];
         return $result+['value'=>$value,'original'=>$value,'baseHash'=>$baseHash,'edited'=>false];
     }
-    if (in_array([$kind,$column],[['carriers','D'],['edo-counterparties','E']],true)) {
+    if ($kind==='carriers' && $column==='D') {
         throw new ApiError('derived_field','Оператор определяется по идентификатору ЭДО.',403);
     }
     $payload = ['catalogId'=>$id,'id'=>$body['row'],'name'=>$entry['name'],'color'=>$entry['color']];
@@ -482,11 +491,13 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if ($kind==='edo-counterparties') {
         $profile=workspace_client_catalog_metadata('edo_party_'.$entry['id']);
         if ($column==='A') $payload['name']=$value=workspace_catalog_validate_name($value);
+        elseif ($column==='E') $profile=workspace_edo_party_select_operator($profile,$value);
         else $profile[$column]=$value;
         $payload['edoParty']=workspace_edo_party_profile($profile);
         $values=workspace_edo_party_values($payload['name'],$payload['edoParty']);
         $value=$values[$column];
         if ($column==='F') $updatedValues=['E'=>$values['E']];
+        if ($column==='E') $catalogStyle=['selectedChoice'=>isset($payload['edoParty']['operatorCode']) ? $value : ''];
         if (isset(workspace_edo_party_roles()[$column])) $catalogStyle=['catalogFill'=>workspace_edo_party_role_fill($value)];
     } elseif ($kind==='margin-rules') {
         $stored=workspace_client_catalog_metadata('margin_rule_'.$entry['id']);

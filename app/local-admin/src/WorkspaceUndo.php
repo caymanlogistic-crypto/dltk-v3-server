@@ -302,6 +302,11 @@ function workspace_undo_view_change(array $impact,?string $scope): array {
 }
 
 function workspace_undo_link_targets(string $table,?array $before,?array $after,array &$targets): void {
+    if ($table==='workspace_meta' && str_starts_with($key=($before??$after)['key']??'','edo_party_')) {
+        $previous=json_decode($before['value']??'null',true,512,JSON_THROW_ON_ERROR)['operatorCode']??'';
+        $current=json_decode($after['value']??'null',true,512,JSON_THROW_ON_ERROR)['operatorCode']??'';
+        if ($previous!==$current) $targets['edoOperators'][$key]=$previous;
+    }
     if ($table==='records' && isset($before['values_json'],$after['values_json']) && $before['values_json']!==$after['values_json']) {
         $previousValues = json_decode($before['values_json'],true,512,JSON_THROW_ON_ERROR);
         $currentValues = json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
@@ -337,6 +342,12 @@ function workspace_undo_link_targets(string $table,?array $before,?array $after,
 }
 
 function workspace_undo_validate_links(array $targets): void {
+    if (!empty($targets['edoOperators'])) {
+        $available=workspace_edo_operator_names();
+        foreach ($targets['edoOperators'] as $code) {
+            if ($code!=='' && !isset($available[$code])) workspace_undo_conflict();
+        }
+    }
     foreach (array_chunk(array_unique(array_values($targets['entries']??[])),100) as $ids) {
         $placeholders = implode(',',array_fill(0,count($ids),'?'));
         $available = (int)wquery("SELECT COUNT(*) FROM catalog_entries e WHERE e.active AND e.id IN ($placeholders)

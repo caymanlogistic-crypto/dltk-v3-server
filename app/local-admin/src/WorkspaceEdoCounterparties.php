@@ -27,6 +27,9 @@ function workspace_edo_party_profile(array $input): array {
         $profile[$column]=$value;
     }
     $profile['F']=workspace_carrier_edo_id($input['F']??'');
+    if (($input['operatorCode']??'')!=='') {
+        $profile['operatorCode']=strtolower(workspace_edo_operator_code($input['operatorCode']));
+    }
     foreach (workspace_edo_party_roles() as $column=>$label) {
         $value=is_string($input[$column]??'') ? mb_strtolower(trim($input[$column]??'')) : '?';
         if (!in_array($value,['','да','нет'],true)) throw new ApiError('invalid_edo_party','Для роли «'.$label.'» выберите «Да» или «Нет».');
@@ -42,7 +45,25 @@ function workspace_edo_party_key(string $name,array $profile): string {
 function workspace_edo_party_values(string $name,array $profile): array {
     $profile=workspace_edo_party_profile($profile);
     return ['A'=>$name,'B'=>$profile['B'],'C'=>$profile['C'],'D'=>$profile['D'],
-        'E'=>workspace_carrier_edo_operator($profile['F'])]+$profile;
+        'E'=>workspace_edo_party_operator($profile)]+array_diff_key($profile,['operatorCode'=>true]);
+}
+
+function workspace_edo_party_operator(array $profile): string {
+    $name=isset($profile['operatorCode']) ? (workspace_edo_operator_names()[$profile['operatorCode']]??null) : null;
+    return $name??workspace_carrier_edo_operator($profile['F']??'');
+}
+
+function workspace_edo_party_select_operator(array $profile,string $name): array {
+    if ($name==='') {
+        unset($profile['operatorCode']);
+        return $profile;
+    }
+    $names=workspace_edo_operator_names();
+    $current=$profile['operatorCode']??'';
+    $code=($names[$current]??null)===$name ? $current : array_search($name,$names,true);
+    if ($code===false) throw new ApiError('invalid_edo_operator','Выберите оператора из справочника «Операторы ЭДО».');
+    $profile['operatorCode']=$code;
+    return $profile;
 }
 
 function workspace_edo_party_label(string $name,array $profile): string {

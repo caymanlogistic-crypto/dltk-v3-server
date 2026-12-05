@@ -79,7 +79,7 @@ function vitrine_catalog_values(array $link): array {
     if($link['kind']==='clients')return workspace_client_manager_values($link['id']);
     if($link['kind']==='carriers')return workspace_carrier_logist_values($link['id']);
     if ($link['kind']==='edo-counterparties') {
-        return array_map(static fn(array $profile): string=>workspace_carrier_edo_operator($profile['F']),workspace_edo_party_profiles($link['id']));
+        return array_map('workspace_edo_party_operator',workspace_edo_party_profiles($link['id']));
     }
     $map=json_decode((string)wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$link['meta'].$link['id']])->fetchColumn(),true);
     return is_array($map)?$map:[];
