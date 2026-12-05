@@ -1,0 +1,15 @@
+[Unit]
+Description=Deliver DLTK ticket notifications to MAX
+After=network-online.target mysql.service
+Wants=network-online.target
+ConditionPathExists=/srv/dltk-v3-test/current/tools/send_max_tickets.php
+
+[Service]
+Type=oneshot
+User=dltk-v3-test
+Group=dltk-v3-test
+Environment=DLTK_CONFIG_FILE=/srv/dltk-v3-test/shared/runtime.ini
+ExecStart=/usr/bin/php8.4 /srv/dltk-v3-test/current/tools/send_max_tickets.php
+TimeoutStartSec=2min
+UMask=0077
+NoNewPrivileges=true
