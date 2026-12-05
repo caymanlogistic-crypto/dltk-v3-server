@@ -324,7 +324,7 @@
         first.field.value=firstCharacter;
         first.field.dispatchEvent(new Event('input',{bubbles:true}));
       }
-      if (state.assignmentWarning && origin.dataset.column==='O') explainOrder(state.assignmentWarning);
+      if (state.assignmentWarning && ['O','P'].includes(origin.dataset.column)) explainOrder(state.assignmentWarning);
     } catch (error) {
       if (signal.aborted) return;
       status.hidden=true;
