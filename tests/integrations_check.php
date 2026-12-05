@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/../app/local-admin/src/bootstrap.php';
 require __DIR__.'/../app/local-admin/src/Integrations.php';
+require __DIR__.'/../app/local-admin/src/WorkspaceTicketMax.php';
 
 function verify(bool $condition, string $test): void {
     if (!$condition) throw new RuntimeException($test);
@@ -131,6 +132,24 @@ try {
     };
     verify(integration_max_send_message($fakeMaxToken,$maxGroup,'Проверка MAX',false,$maxSend)==='qa-max-mid',
         'MAX returns the message ID for the requested group');
+    $ticketUrl='https://example.test/dltk-v3/workspace?section=tickets&ticket=17';
+    $shortTicket=workspace_ticket_max_message(17,"Строка 1\nСтрока 2",$ticketUrl);
+    verify($shortTicket===['text'=>"Новый тикет ЛК ДЛТК №17\n\nСтрока 1\nСтрока 2\n\n{$ticketUrl}",'attachments'=>[]],
+        'MAX ticket message includes its unchanged description and link');
+    $emptyTicket=workspace_ticket_max_message(17,'',$ticketUrl);
+    verify(str_contains($emptyTicket['text'],'Файлы к тикету') && str_contains($emptyTicket['text'],$ticketUrl),
+        'Attachment-only tickets keep a meaningful message and link');
+    $longDescription=str_repeat('Я',4000);
+    $longTicket=workspace_ticket_max_message(17,$longDescription,$ticketUrl);
+    $maxSendLong=static function($service,$url,$payload,$headers) use ($maxGroup,$longDescription,$ticketUrl): array {
+        verify($payload['text']===$longDescription && $payload['attachments']===[[
+            'type'=>'inline_keyboard',
+            'payload'=>['buttons'=>[[['type'=>'link','text'=>'Тикет ЛК №17','url'=>$ticketUrl]]]],
+        ]],'Full-length MAX tickets carry the original text and a link button in one message');
+        return ['message'=>['body'=>['mid'=>'qa-max-long'],'recipient'=>['chat_id'=>$maxGroup]]];
+    };
+    verify(integration_max_send_message($fakeMaxToken,$maxGroup,$longTicket['text'],true,$maxSendLong,$longTicket['attachments'])==='qa-max-long',
+        'MAX sends a full-length ticket to the explicit group');
     try { integration_max_send_message($fakeMaxToken,$maxGroup,'Проверка MAX',false,
         static fn()=>['message'=>['body'=>['mid'=>'qa-max-mid'],'recipient'=>['chat_id'=>-1]]]);
         throw new RuntimeException('Unexpected MAX group accepted'); }

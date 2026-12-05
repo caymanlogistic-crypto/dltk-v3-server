@@ -116,11 +116,13 @@ function integration_max_get_me(string $token, ?callable $transport=null): array
     return ['id'=>$bot['user_id'],'username'=>$username];
 }
 
-function integration_max_send_message(string $token, int $chatId, string $text, bool $notify=true, ?callable $transport=null): string {
+function integration_max_send_message(string $token, int $chatId, string $text, bool $notify=true, ?callable $transport=null, array $attachments=[]): string {
     if ($chatId===0 || trim($text)==='' || mb_strlen($text,'UTF-8')>4000) {
         throw new IntegrationServiceError('input','Укажите чат MAX и текст до 4000 символов.');
     }
-    $result=integration_max_request($token,'/messages?chat_id='.$chatId,['text'=>$text,'notify'=>$notify],$transport);
+    $payload=['text'=>$text,'notify'=>$notify];
+    if ($attachments) $payload['attachments']=$attachments;
+    $result=integration_max_request($token,'/messages?chat_id='.$chatId,$payload,$transport);
     $id=$result['message']['body']['mid']??null;
     if (($result['message']['recipient']['chat_id']??null)!==$chatId || !is_string($id) || $id==='') {
         throw new IntegrationServiceError('response','MAX не подтвердил отправку сообщения в указанный чат.');
