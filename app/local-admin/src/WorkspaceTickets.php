@@ -23,6 +23,8 @@ const WORKSPACE_TICKET_ACTIONS = [
         'label'=>'Запросить подтверждение', 'event'=>'Запрошено подтверждение', 'prompt'=>'Что сделано и где проверить?'],
     'close'=>['manage'=>true, 'from'=>['new','in_progress','awaiting_reply','answered','review','rework'],
         'to'=>'closed', 'label'=>'Закрыть тикет', 'event'=>'Закрыто администратором'],
+    'reopen'=>['manage'=>true, 'from'=>['closed','accepted'], 'to'=>'in_progress',
+        'label'=>'Вернуть в работу', 'event'=>'Возвращено в работу'],
     'reply'=>['manage'=>false, 'from'=>['awaiting_reply'], 'to'=>'answered',
         'label'=>'Ответить', 'event'=>'Ответ на уточнение', 'prompt'=>'Ваш ответ'],
     'accept'=>['manage'=>false, 'from'=>['review'], 'to'=>'accepted',
