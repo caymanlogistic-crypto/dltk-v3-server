@@ -190,9 +190,29 @@
      if (report.startedAt.slice(0,10)>=report.from && report.startedAt.slice(0,10)<=report.to) {
        holder.append(el('p','ws-empty','Сбор данных в этом периоде начат '+time(report.startedAt)+'.'));
      }
-     holder.append(table(['Сотрудник','Роль','Итого работа в системе','Просмотр таблиц','Активное время','Операции'],
+     const reportTable=table(['Сотрудник','Роль','Итого работа в системе','Просмотр таблиц','Активное время','Операции'],
        report.employees.map(employee=>[employee.name,employee.roles?.join(', ') || '—',activityTimeButton(employee,new URLSearchParams({period:period.field.value,date:report.date}),dates),
-         activityDuration(employee.readingSeconds),activityDuration(employee.activeSeconds),activityOperationButton(employee)])));
+         activityDuration(employee.readingSeconds),activityDuration(employee.activeSeconds),activityOperationButton(employee)]));
+     const totals={totalSeconds:0,readingSeconds:0,activeSeconds:0,operations:0};
+     for (const employee of report.employees) {
+       totals.totalSeconds+=employee.totalSeconds;
+       totals.readingSeconds+=employee.readingSeconds;
+       totals.activeSeconds+=employee.activeSeconds;
+       totals.operations+=employee.operations;
+     }
+     const footer=reportTable.querySelector('table').createTFoot();
+     const row=el('tr');
+     const label=el('th','','ИТОГО');
+     label.scope='row';
+     row.append(label,el('td'));
+     for (const value of [activityDuration(totals.totalSeconds),activityDuration(totals.readingSeconds),
+       activityDuration(totals.activeSeconds),totals.operations]) {
+       const cell=el('td');
+       cell.append(el('strong','',value));
+       row.append(cell);
+     }
+     footer.append(row);
+     holder.append(reportTable);
    }
    period.wrap.addEventListener('change',()=>load().catch(error));
    await load();
