@@ -6,6 +6,17 @@ function workspace_ticket_max_enqueue(int $ticketId): void {
     wquery('INSERT INTO workspace_ticket_max_outbox (ticket_id) VALUES (?)', [$ticketId]);
 }
 
+function workspace_ticket_max_message(int $id, string $description, string $url): array {
+    $body = $description!=='' ? $description : 'Файлы к тикету';
+    $text = "Новый тикет ЛК ДЛТК №{$id}\n\n{$body}\n\n{$url}";
+    if (mb_strlen($text, 'UTF-8')<=4000) return ['text'=>$text,'attachments'=>[]];
+
+    return ['text'=>$body,'attachments'=>[[
+        'type'=>'inline_keyboard',
+        'payload'=>['buttons'=>[[['type'=>'link','text'=>"Тикет ЛК №{$id}",'url'=>$url]]]],
+    ]]];
+}
+
 function workspace_ticket_max_run(?callable $transport=null): array {
     $config = runtime_config();
     $destination = $config['TICKETS_MAX_CHAT_ID']??'';
@@ -30,15 +41,17 @@ function workspace_ticket_max_run(?callable $transport=null): array {
             if ($wouldBlock) return $counts;
             throw new RuntimeException('Cannot lock the MAX ticket delivery queue.');
         }
-        $pending = wquery('SELECT ticket_id,attempts FROM workspace_ticket_max_outbox
-                          WHERE sent_at IS NULL AND next_attempt_at<=UTC_TIMESTAMP(6)
-                          ORDER BY next_attempt_at,ticket_id LIMIT 10')->fetchAll();
+        $pending = wquery('SELECT o.ticket_id,o.attempts,t.description FROM workspace_ticket_max_outbox o
+                          JOIN workspace_tickets t ON t.id=o.ticket_id
+                          WHERE o.sent_at IS NULL AND o.next_attempt_at<=UTC_TIMESTAMP(6)
+                          ORDER BY o.next_attempt_at,o.ticket_id LIMIT 10')->fetchAll();
         foreach ($pending as $index=>$notification) {
             if ($index>0) usleep(600000);
             $id = (int)$notification['ticket_id'];
             $url = configured_origin($config['APP_URL']).app_url_path(workspace_ticket_detail_path($id));
+            $message = workspace_ticket_max_message($id, $notification['description'], $url);
             try {
-                $messageId = integration_max_send_message($token, $chatId, "Новый тикет ЛК ДЛТК №{$id}\n{$url}", true, $transport);
+                $messageId = integration_max_send_message($token, $chatId, $message['text'], true, $transport, $message['attachments']);
             } catch (IntegrationServiceError $error) {
                 $delay = 30 * (2 ** min(7, (int)$notification['attempts']));
                 wquery('UPDATE workspace_ticket_max_outbox SET attempts=attempts+1,
