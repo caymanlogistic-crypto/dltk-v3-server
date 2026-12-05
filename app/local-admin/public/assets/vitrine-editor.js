@@ -327,7 +327,13 @@
     const tripValue = cell.querySelector('[data-trip-vehicle-value]');
     if (cell.hasAttribute('data-trip-unload-contacts')) {
       cell.dataset.unloadValue=String(displayValue ?? '');
-      cell.textContent=result.unloadContactPreview ?? displayValue;
+      const label=cell.querySelector('[data-unload-contact-label]');
+      const count=cell.querySelector('[data-unload-contact-count]');
+      if (label && count) {
+        label.textContent=result.unloadContactParts?.label ?? result.unloadContactPreview ?? displayValue;
+        count.textContent=result.unloadContactParts?.count ?? '';
+        count.hidden=!count.textContent;
+      } else cell.textContent=result.unloadContactPreview ?? displayValue;
       if (cell.dataset.unloadValue) cell.setAttribute('aria-haspopup','dialog');
       else cell.removeAttribute('aria-haspopup');
     } else if (cell.hasAttribute('data-trip-person-name')) {
