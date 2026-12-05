@@ -157,9 +157,9 @@
   const description = form.elements.description;
   const submit = form.querySelector('button[type="submit"]');
   const close = dialog.querySelector('[data-ticket-close]');
-  const create = dialog.querySelector('[data-ticket-new]');
-  const listPanel = dialog.querySelector('[data-ticket-list-panel]');
+  const overview = dialog.querySelector('[data-ticket-overview]');
   const detailPanel = dialog.querySelector('[data-ticket-detail-panel]');
+  const back = detailPanel.querySelector('[data-ticket-back]');
   const detail = dialog.querySelector('[data-ticket-detail]');
   const badges = [...trigger.querySelectorAll('.ws-ticket-count')];
   const picker = form.elements.attachments;
@@ -191,6 +191,7 @@
   let detailRequest = 0;
   let countRequest = 0;
   let currentDetail = null;
+  let detailChanged = false;
   const fileIdentity = file => JSON.stringify([file.name,file.size,file.lastModified]);
   const imageExtensions = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
 
@@ -257,7 +258,7 @@
   }
 
   function showPanel(panel) {
-    for (const view of [listPanel, form, detailPanel]) view.hidden = view!==panel;
+    for (const view of [overview, detailPanel]) view.hidden = view!==panel;
     dialog.scrollTop = 0;
   }
 
@@ -291,16 +292,16 @@
       const query = before ? '?'+new URLSearchParams({before:before.id,pending:before.pending}) : '';
       const result = await request(endpoint+query);
       if (countGeneration===countRequest) renderCounts(result.counts);
-      if (generation!==listRequest || !dialog.open || listPanel.hidden) return;
+      if (generation!==listRequest || !dialog.open || overview.hidden) return;
       const items = result.tickets.map(ticket => {
         const item = element('li');
-        const button = element('button', 'btn btn-secondary ws-ticket-open-detail');
+        const button = element('button', 'btn btn-ghost ws-ticket-open-detail');
         button.type = 'button';
         button.dataset.ticketId = ticket.id;
         const header = element('span', 'ws-ticket-mine-header');
         header.append(element('strong', '', '№'+ticket.id), ticketStatus(ticket));
         button.append(header, element('span', 'ws-ticket-preview', ticket.preview));
-        button.addEventListener('click', () => void openDetail(ticket.id));
+        button.addEventListener('click', () => { if (!busy) void openDetail(ticket.id); });
         item.append(button);
         return item;
       });
@@ -310,7 +311,7 @@
       more.hidden = !nextCursor;
       mineMessage.textContent = mineList.children.length ? '' : 'Отправленных тикетов пока нет.';
     } catch (error) {
-      if (generation!==listRequest || !dialog.open || listPanel.hidden) return;
+      if (generation!==listRequest || !dialog.open || overview.hidden) return;
       if (!mineList.children.length) mineMessage.textContent = 'Список пока недоступен.';
       notice('danger', error.name==='TimeoutError' ? 'Не удалось загрузить список тикетов.' : error.message);
     } finally {
@@ -325,7 +326,7 @@
     const generation = ++detailRequest;
     currentDetail = id;
     showPanel(detailPanel);
-    detailPanel.querySelector('[data-ticket-back]').focus();
+    back.focus();
     detail.replaceChildren(element('p', '', 'Загрузка…'));
     try {
       const ticket = await request(endpoint+'?ticket='+id);
@@ -359,10 +360,11 @@
       const actions = element('div');
       detail.append(actions);
       bindActions(actions, ticket, trigger.dataset.ticketAccount, () => {
+        detailChanged = true;
         void refreshCounts();
         void openDetail(id);
       });
-      if (document.activeElement===detailPanel.querySelector('[data-ticket-back]')) title.focus();
+      if (document.activeElement===back) title.focus();
     } catch (error) {
       if (generation!==detailRequest || !dialog.open || detailPanel.hidden) return;
       detail.replaceChildren();
@@ -377,11 +379,20 @@
     const previous = currentDetail;
     currentDetail = null;
     ++detailRequest;
-    showPanel(listPanel);
-    create.focus();
+    showPanel(overview);
+    const previousRow = restoreFocus && previous ? '[data-ticket-id="'+previous+'"]' : null;
+    if (previousRow && !detailChanged) {
+      const row = mineList.querySelector(previousRow);
+      if (row) {
+        row.focus();
+        return;
+      }
+    }
+    detailChanged = false;
+    description.focus();
     await loadMine();
-    if (restoreFocus && previous && dialog.open && document.activeElement===create) {
-      mineList.querySelector('[data-ticket-id="'+previous+'"]')?.focus();
+    if (previousRow && dialog.open && document.activeElement===description) {
+      mineList.querySelector(previousRow)?.focus();
     }
   }
 
@@ -434,14 +445,9 @@
     dialog.showModal();
     void openList();
   });
-  create.addEventListener('click', () => {
-    context = draft.context ?? snapshot();
-    showPanel(form);
-    description.focus();
-  });
-  dialog.querySelectorAll('[data-ticket-back]').forEach(button => button.addEventListener('click', () => {
+  back.addEventListener('click', () => {
     if (!busy && !detail.querySelector('[aria-busy]')) void openList(true);
-  }));
+  });
   void refreshCounts();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshCounts(); });
   window.setInterval(() => { if (!document.hidden) void refreshCounts(); }, 20000);
