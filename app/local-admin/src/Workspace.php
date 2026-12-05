@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceCatalogs.php';
 require_once __DIR__.'/WorkspaceRoleMatrix.php';
+require_once __DIR__.'/WorkspaceReports.php';
 require_once __DIR__.'/WorkspaceFleet.php';
 require_once __DIR__.'/WorkspaceFleetDetails.php';
 require_once __DIR__.'/WorkspaceFleetTripDocuments.php';
@@ -640,7 +641,7 @@ function workspace_api(string $path): never {
     if($path==='/api/workspace/catalogs')workspace_catalogs_endpoint($method);
     if($path==='/api/workspace/reports'&&$method==='GET'){
         workspace_role_matrix_require('journal.reports');
-        $tables=workspace_tables();json_response(['tables'=>$tables,'totals'=>['tables'=>count($tables),'rows'=>array_sum(array_column($tables,'rowCount')),'changes'=>(int)wquery('SELECT COUNT(*) FROM change_history')->fetchColumn()],'byUser'=>wquery("SELECT actor_name AS name,COUNT(*) AS count FROM change_history GROUP BY actor_name ORDER BY count DESC")->fetchAll(),'byTable'=>wquery('SELECT t.title,COUNT(h.id) AS count FROM table_definitions t LEFT JOIN change_history h ON h.table_id=t.id GROUP BY t.id ORDER BY t.id')->fetchAll()]);
+        json_response(workspace_reports(workspace_tables()));
     }
     if($path==='/api/workspace/row'&&$method==='POST'){
         $b=wbody();$t=workspace_table();workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_begin();try{
