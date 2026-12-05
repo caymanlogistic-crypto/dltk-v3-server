@@ -21,7 +21,7 @@
   const addError=addDialog.querySelector('[data-transport-add-error]');
   const fields=dialog.querySelector('[data-transport-fields]');
   const carrierLock=dialog.querySelector('[data-transport-carrier-delivered]');
-  const driverGroup=dialog.querySelector('[data-transport-driver]');
+  const driverGroup=dialog.querySelector('[data-transport-driver-row]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const restrictDates=document.querySelector('meta[name="workspace-date-restrictions"]')?.content!=='off';
   const driverCalendars=Array.from(addDriver.querySelectorAll('[data-calendar-kind]'),field=>{
@@ -110,7 +110,29 @@
       && (trailerKey==='' || Boolean(tractor && trailer)) && (!state.transportChanged || carrierKey!=='legacy');
     const validDriver=driverKey!==null && (!state.driverChanged || (!assignmentsLocked && driverKey!=='legacy'));
     const canSaveTransport=state.transportChanged && (!assignmentsLocked || carrierKey!==savedCarrier);
-    state.ready=(canSaveTransport || state.driverChanged) && validTransport && validDriver;
+    state.fieldStatuses={};
+    for (const [column,identity] of [['S',carrierKey],['P',driverKey]]) {
+      const entry=state.colors[column];
+      if (!entry) continue;
+      const initial=identity===entry.initialIdentity ? entry.initialStatus : '';
+      if (identity!==null && identity!==entry.identity) {
+        entry.identity=identity;
+        entry.picker.replaceOptions(entry.options(),initial);
+      }
+      const disabled=state.saving || !identity || (column==='S' && Boolean(carrierLocked));
+      const field=entry.picker.field;
+      field.disabled=disabled;
+      const code=entry.picker.resolveValue();
+      const fill=identity ? entry.colorFor(code) : '';
+      if (fill && field.dataset.displayColor!==fill) window.VitrineDisplay?.paint(field,fill);
+      if (!fill && Object.hasOwn(field.dataset,'displayColor')) {
+        delete field.dataset.displayColor;
+        field.style.removeProperty('--vitrine-swatch-fill');
+        field.style.removeProperty('--vitrine-swatch-ink');
+      }
+      if (!disabled && code!==null && code!==initial) state.fieldStatuses[column]=code;
+    }
+    state.ready=(canSaveTransport || state.driverChanged || Object.keys(state.fieldStatuses).length>0) && validTransport && validDriver;
     save.disabled=state.saving || !state.ready;
     const useSavedTransport=!state.transportChanged && (carrierKey==='legacy' || state.legacyVehicle);
     state.preview=validTransport && validDriver && (carrierKey || driverKey || useSavedTransport) ? {
@@ -138,6 +160,20 @@
     }
   },true);
 
+  function attachStatus(state,field,identity) {
+    const cell=state.origin.parentElement.querySelector('td[data-column="'+field+'"]');
+    if (!cell) return;
+    const color=window.VitrineGrid.colorStatusControl(cell,{
+      selected:state.data.fieldStatuses?.[field] ?? '',
+      inTransport:true,
+    });
+    if (!color) return;
+    state.colors[field]={...color,identity,initialIdentity:identity};
+    const slot=dialog.querySelector('[data-transport-party-status="'+field+'"]');
+    slot.replaceChildren(color.group);
+    slot.hidden=false;
+    color.picker.field.addEventListener('change',()=>update(state));
+  }
   function showFleet(state,tractor='',trailer='',initial=false) {
     const carrier=state.carrier.resolveValue();
     const fleet=state.data.fleets[carrier] ?? emptyFleet;
@@ -226,7 +262,7 @@
   async function open(origin,firstCharacter=null) {
     if (!origin || active || window.VitrineGrid.editing()) return;
     if (window.VitrineTripDelivered?.blocked(origin)) return;
-    const state={origin,request:new AbortController(),saving:false};
+    const state={origin,request:new AbortController(),saving:false,colors:{}};
     const signal=state.request.signal;
     const number=Number(origin.dataset.row);
     active=state;
@@ -247,7 +283,9 @@
       if (initial==='legacy') carriers.splice(1,0,text(data.carrierLabel,'legacy'));
       state.data=data;
       state.originalCarrier=initial;
+      for (const slot of fields.querySelectorAll('[data-transport-party-status]')) slot.hidden=true;
       state.carrier=picker('carrier','Перевозчик',carriers,initial);
+      attachStatus(state,'S',initial);
       state.tractor=picker('tractor','Тягач',[], '',true);
       state.trailer=picker('trailer','Полуприцеп',[], '',true);
       driverGroup.hidden=!data.drivers;
@@ -257,6 +295,7 @@
         if (driverId==='legacy') drivers.splice(1,0,text(data.driverLabel,'legacy'));
         state.driver=picker('driver','Водитель',drivers,driverId);
         state.driverOptions=drivers;
+        attachStatus(state,'P',driverId);
       }
       state.carrier.field.addEventListener('change',()=>{
         const next=state.carrier.resolveValue();
@@ -278,7 +317,8 @@
       state.initial={transport:[initial,state.tractor.resolveValue(),state.trailer.resolveValue()],
         driver:state.driver?.resolveValue() ?? ''};
       update(state);
-      const first=[state.carrier,state.tractor,state.trailer,state.driver].find(control=>control && !control.field.disabled);
+      const first=[...(origin.dataset.column==='P' ? [state.driver] : []),state.carrier,state.tractor,state.trailer,state.driver]
+        .find(control=>control && !control.field.disabled);
       (first?.field ?? cancel).focus();
       if (firstCharacter!==null && first===state.carrier) {
         first.field.value=firstCharacter;
@@ -313,6 +353,7 @@
       ...(state.transportChanged ? {vehicleRevision,carrierRevision,carrierId:Number(state.carrier.resolveValue()),
         tractor:state.tractor.resolveValue(),trailer:state.trailer.resolveValue()} : {}),
       ...(state.driverChanged ? {driverRevision,driverId:Number(state.driver.resolveValue())} : {}),
+      ...(Object.keys(state.fieldStatuses).length ? {fieldStatuses:state.fieldStatuses,carrierRevision,driverRevision} : {}),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
       ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
     const signature=JSON.stringify(payload);

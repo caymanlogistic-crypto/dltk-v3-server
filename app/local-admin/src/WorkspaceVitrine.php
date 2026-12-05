@@ -255,6 +255,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $documentsColumn=$links['P']['documentsTarget']??null;
     $canViewDocuments=$documentsColumn!==null && (!$projecting || isset($filterColumns[$documentsColumn])) && workspace_fleet_trip_documents_can_view($t['id']);
     $canEditTransport=!$projecting && !$archive && workspace_trip_transport_can_edit($t,$links);
+    $canChooseDriver=$canEditTransport && workspace_trip_transport_can_choose_driver($t,$links);
     foreach ($projecting ? [] : array_keys($columns) as $index) {
         $column=&$columns[$index];
         if ($servicesEnabled && (in_array($column['letter'],WORKSPACE_TRIP_SERVICE_FIELDS,true) || isset($column['tripServiceOperation']))) {
@@ -268,7 +269,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
         if ($servicesAccess && $column['letter']==='BL') $column['tripServicesCard']=true;
         if ($canEditTransport && $column['letter']==='O') $column['tripTransportCard']=true;
-        if ($canEditTransport && in_array($column['letter'],['O','S'],true)) {
+        if (($canEditTransport && in_array($column['letter'],['O','S'],true)) ||
+            ($canChooseDriver && $column['letter']==='P')) {
             $column['tripTransportEditor']=true;
         }
         if ($isAvtovyvoz && $column['letter']==='O') {
@@ -760,7 +762,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if($key==='A'&&!empty($old['status_id'])){$latestName=wquery('SELECT name FROM catalog_entries WHERE id=?',[$old['status_id']])->fetchColumn();if($latestName!==false)$before=$latestName;}
         $protectField=$t['slug']==='vyvoz' && $body['row']>0 && !$created && !$rangeDeliveryChecked
             && isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$key]);
-        if ($protectField && !$fromTripTransport) {
+        if ($protectField && (!$fromTripTransport || !empty($body['fieldColorOnly']))) {
             workspace_trip_require_delivered_confirmation($t,[$body['row']=>[$key=>true]],$deliveryRequest,records:[$r]);
         }
         if (!empty($body['fieldColorOnly'])) {
@@ -931,7 +933,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $carrierChanged=$previousCarrier!==$nextCarrier || (!$nextCarrier && $writeValue);
             $carrierResult=['expenseCarrierSelected'=>(bool)$nextCarrier];
         }
-        if ($protectField && $fromTripTransport && ($carrierChanged || $writeValue)) {
+        if ($protectField && $fromTripTransport && ($carrierChanged || $writeValue || $fieldColorChange['changed'])) {
             workspace_trip_require_delivered_confirmation($t,[$body['row']=>[$key=>true]],$deliveryRequest,records:[$r]);
         }
         $deliveryPatch=$t['slug']==='vyvoz' && $key==='A' && workspace_can('field','A','view',$t['id'])
@@ -992,6 +994,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $documentsChanged=workspace_fleet_trip_documents_save($t,$r,(int)$reference,$body['reset'],$action,$request,$operation);
         }
         $driverReferenceChanged=$driverField && (int)$reference!==$previousDriver;
+        if (!isset($body['fieldColorStatus']) && ($carrierChanged || $driverReferenceChanged || ($driverField && $writeValue)) &&
+            isset($values['fieldColorStatuses'][$key])) {
+            $fieldColorChange=workspace_trip_field_color_change($t,$key,$values,null,true);
+        }
         if(isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$value!==$before||(!empty($party)&&$body['reset'])||($key==='K'&&$body['reset']))){
             $shown=null;
             if ($key==='K') {

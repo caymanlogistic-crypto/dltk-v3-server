@@ -160,6 +160,7 @@ function workspace_trip_transport_read(int $number): array {
         'carrierLabel'=>$carrierLabel,'tractor'=>workspace_fleet_plate_key($tractor),'trailer'=>workspace_fleet_plate_key($trailer),
         'expenseSaved'=>workspace_trip_transport_expense_saved(workspace_trip_transport_saved_values($table,$number)),
         'vehicle'=>$vehicle,'baseHash'=>$row['baseHash'],
+        'fieldStatuses'=>(object)array_intersect_key($row['fieldColorStatuses']??[],['P'=>true,'S'=>true]),
         'vehicleRevision'=>(int)($row['edits']['O']['revision']??0),'carrierRevision'=>(int)($row['edits']['S']['revision']??0)]+$driver;
 }
 
@@ -249,25 +250,31 @@ function workspace_trip_transport_save(array $body): array {
     $number=$body['row']??null;
     $transportChanged=$body['transportChanged']??true;
     $driverChanged=array_key_exists('driverId',$body);
+    $fieldStatuses=$body['fieldStatuses']??[];
     $request=$body['requestId']??null;
     $base=$body['baseHash']??null;
     $draftAnchor=$body['draftAnchor']??null;
-    if (!is_int($number) || !is_bool($transportChanged) || (!$transportChanged && !$driverChanged)
+    if (!is_array($fieldStatuses) || array_diff_key($fieldStatuses,['P'=>true,'S'=>true]) ||
+        array_filter($fieldStatuses,static fn($code): bool=>!is_string($code))) {
+        throw new ApiError('invalid_order_status','Проверьте статусы водителя и перевозчика.');
+    }
+    if (!is_int($number) || !is_bool($transportChanged) || (!$transportChanged && !$driverChanged && !$fieldStatuses)
         || !is_string($base) || !is_string($request) || !preg_match('/^[a-zA-Z0-9_.:-]{8,90}$/D',$request)
         || ($draftAnchor!==null && !is_int($draftAnchor))) {
         throw new ApiError('invalid_edit','Проверьте данные транспорта и водителя рейса.');
     }
-    if ($driverChanged && !workspace_trip_transport_can_choose_driver($table,$links)) {
+    if (($driverChanged || isset($fieldStatuses['P'])) && !workspace_trip_transport_can_choose_driver($table,$links)) {
         throw new ApiError('forbidden','Нет доступа к выбору водителя рейса.',403);
     }
     $revisions=$transportChanged ? ['O'=>$body['vehicleRevision']??null,'S'=>$body['carrierRevision']??null] : [];
-    if ($driverChanged) $revisions['P']=$body['driverRevision']??null;
+    if ($driverChanged || isset($fieldStatuses['P'])) $revisions['P']=$body['driverRevision']??null;
+    if (isset($fieldStatuses['S'])) $revisions['S']=$body['carrierRevision']??null;
     foreach ($revisions as $revision) {
         if (!is_int($revision) || $revision<0) throw new ApiError('invalid_edit','Обновите данные рейса.');
     }
     $user=workspace_current_user()['id'];
     $deliveryRequest=workspace_trip_delivered_request('transport',$body);
-    $result=workspace_transaction(static function() use ($body,$table,$links,$number,$request,$base,$user,$revisions,$transportChanged,$driverChanged,$deliveryRequest) {
+    $result=workspace_transaction(static function() use ($body,$table,$links,$number,$request,$base,$user,$revisions,$transportChanged,$driverChanged,$deliveryRequest,$fieldStatuses) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached!==false) return json_decode($cached,true);
         $row=workspace_trip_transport_row($number);
@@ -283,8 +290,13 @@ function workspace_trip_transport_save(array $body): array {
             $driver=workspace_trip_transport_driver($body['driverId'],$links['P']['id']);
             $values['P']=$driver['value']??'';
         }
+        foreach ($fieldStatuses as $field=>$code) {
+            if ($code!=='' && ($values[$field]??$row['values'][$field]??'')==='') {
+                throw new ApiError('invalid_order_status','Сначала выберите водителя или перевозчика.');
+            }
+        }
 
-        $result=workspace_trip_transport_write($table,$row,$values,$revisions,$request,$body,$deliveryRequest);
+        $result=workspace_trip_transport_write($table,$row,$values,$revisions,$request,$body,$deliveryRequest,fieldStatuses:$fieldStatuses);
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user,$request,wjson($result)]);
         return $result;
     });
@@ -296,7 +308,8 @@ function workspace_trip_transport_save(array $body): array {
 }
 
 function workspace_trip_transport_write(array $table,array $row,array $values,array $revisions,string $request,array $body,
-    ?array $deliveryRequest,bool $rangeDeliveryChecked=false,bool $copied=false,?Closure $collectCarrierEffect=null): array {
+    ?array $deliveryRequest,bool $rangeDeliveryChecked=false,bool $copied=false,?Closure $collectCarrierEffect=null,
+    array $fieldStatuses=[]): array {
     $savedValues=workspace_trip_transport_saved_values($table,$row['rowIndex'],true);
     $carrierChanged=false;
     if (isset($values['S'])) {
@@ -321,13 +334,16 @@ function workspace_trip_transport_write(array $table,array $row,array $values,ar
     $write=['action'=>'save','reset'=>false,'baseHash'=>$row['baseHash'],'draftAnchor'=>$body['draftAnchor']??null,
         'draftDaySlot'=>($body['draftDaySlot']??null)===true];
     $result=['patches'=>[],'carrierChanged'=>$carrierChanged];
-    foreach ($values as $field=>$value) {
+    foreach ($values+array_intersect_key($row['values'],$fieldStatuses)+array_fill_keys(array_keys($fieldStatuses),'') as $field=>$value) {
         $target=$result['createdRow']??$row['rowIndex'];
         if ($target<0 && $value==='') continue;
         $original=$row['originalValues'][$field]??'';
+        $color=isset($fieldStatuses[$field]) ? [
+            'fieldColorStatus'=>$fieldStatuses[$field],'fieldColorOnly'=>!array_key_exists($field,$values)
+        ] : [];
         $saved=vitrine_store($write+['row'=>$target,'column'=>$field,'revision'=>$revisions[$field],'value'=>$value,
             'original'=>$original,'currentValue'=>$row['values'][$field]??'','requestId'=>$request.'.'.strtolower($field),
-            'editAction'=>$value==='' ? 'clear' : ($copied ? 'paste' : 'edit')],
+            'editAction'=>$value==='' ? 'clear' : ($copied ? 'paste' : 'edit')]+$color,
             fromTripTransport:true,table:$table,deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeDeliveryChecked);
         $result['patches'][]=array_diff_key($saved,array_flip(['dependentCell','dependentCells']))+
             ['column'=>$field,'row'=>$saved['createdRow']??$target,'tableSlug'=>$table['slug'],'original'=>$original,'baseHash'=>$row['baseHash']];

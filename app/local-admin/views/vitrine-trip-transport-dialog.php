@@ -6,14 +6,20 @@
     <div class="modal-body">
       <p data-transport-status role="status"></p>
       <div data-transport-fields hidden>
-        <div class="vitrine-editor-field-group" data-transport-carrier></div>
+        <div class="vitrine-transport-party">
+          <div class="vitrine-editor-field-group" data-transport-carrier></div>
+          <div data-transport-party-status="S" hidden></div>
+        </div>
         <p data-transport-carrier-delivered hidden>Рейс в статусе «Сдан». Перевозчик доступен только для просмотра.</p>
         <div class="vitrine-transport-pair">
           <div class="vitrine-editor-field-group" data-transport-tractor></div>
           <div class="vitrine-editor-field-group" data-transport-trailer></div>
         </div>
         <p data-transport-fleet-status role="status" hidden></p>
-        <div class="vitrine-editor-field-group" data-transport-driver hidden></div>
+        <div class="vitrine-transport-party" data-transport-driver-row hidden>
+          <div class="vitrine-editor-field-group" data-transport-driver></div>
+          <div data-transport-party-status="P" hidden></div>
+        </div>
       </div>
       <p class="vitrine-editor-error" data-transport-error role="alert" hidden></p>
     </div>
