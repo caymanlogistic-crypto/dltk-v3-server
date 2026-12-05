@@ -157,7 +157,12 @@ function workspace_terminal_tariff_matrix_value(string $raw,string $address,?arr
     return [$rate,$rate];
 }
 
-function workspace_terminal_tariff_matrix_workbook(array $offer,array $columns,array $terminals): string {
+function workspace_terminal_tariff_excel_visible_columns(array $columns,array $matrixTerminals): array {
+    return array_filter($columns,static fn(array $column): bool=>in_array($column['size'],
+        $matrixTerminals[$column['terminal']]['modes'][$column['mode']]??[],true));
+}
+
+function workspace_terminal_tariff_matrix_workbook(array $offer,array $columns,array $terminals,?array $visibleColumns=null): string {
     $template=base64_decode($offer['matrix']['workbook'],true);
     $originalColumns=$offer['matrix']['columns'];
     $scoped=(bool)array_diff_key($originalColumns,$columns);
@@ -225,7 +230,9 @@ function workspace_terminal_tariff_matrix_workbook(array $offer,array $columns,a
             }
         }
         if ($additional) workspace_terminal_tariff_matrix_add_columns($sheet,$additional,$offer['matrix']['addedMerges']);
-        if ($scoped) workspace_terminal_tariff_matrix_hide_columns($sheet,$columns);
+        if ($scoped || $visibleColumns!==null) {
+            workspace_terminal_tariff_matrix_hide_columns($sheet,$columns,$visibleColumns);
+        }
         workspace_terminal_tariff_matrix_remove_rows($sheet,workspace_terminal_tariff_matrix_omitted_rows($offer['matrix']));
         $sheet->getElementsByTagNameNS($ns,'legacyDrawing')->item(0)?->remove();
         workspace_terminal_tariff_matrix_remove_parts($zip,'xl/worksheets/_rels/sheet1.xml.rels',['comments','vmlDrawing']);
@@ -330,9 +337,13 @@ function workspace_terminal_tariff_matrix_clean_strings(ZipArchive $zip,DOMDocum
     $zip->addFromString('xl/sharedStrings.xml',$strings->saveXML());
 }
 
-function workspace_terminal_tariff_matrix_hide_columns(DOMDocument $sheet,array $columns): void {
+function workspace_terminal_tariff_matrix_hide_columns(DOMDocument $sheet,array $columns,?array $visibleColumns=null): void {
     $ns=$sheet->documentElement->namespaceURI;
     $container=$sheet->getElementsByTagNameNS($ns,'cols')->item(0);
+    if ($container===null) {
+        $container=$sheet->documentElement->insertBefore($sheet->createElementNS($ns,'cols'),
+            $sheet->getElementsByTagNameNS($ns,'sheetData')->item(0));
+    }
     $columnStyles=[];
     foreach (iterator_to_array($container->getElementsByTagNameNS($ns,'col')) as $col) {
         for ($num=(int)$col->getAttribute('min');$num<=(int)$col->getAttribute('max') && $num<=TERMINAL_TARIFF_EXCEL_MAX_COLUMNS;$num++) {
@@ -340,11 +351,13 @@ function workspace_terminal_tariff_matrix_hide_columns(DOMDocument $sheet,array 
         }
         $col->remove();
     }
-    for ($num=1;$num<=max(array_keys($columnStyles));$num++) {
+    $lastColumn=max([2,...array_keys($columnStyles),...array_keys($columns)]);
+    for ($num=1;$num<=$lastColumn;$num++) {
         $col=isset($columnStyles[$num]) ? $columnStyles[$num]->cloneNode() : $sheet->createElementNS($ns,'col');
         $col->setAttribute('min',(string)$num);
         $col->setAttribute('max',(string)$num);
-        if ($num>2 && !isset($columns[$num])) $col->setAttribute('hidden','1');
+        if ($num>2 && !isset(($visibleColumns??$columns)[$num])) $col->setAttribute('hidden','1');
+        elseif ($num>2 && $visibleColumns!==null) $col->removeAttribute('hidden');
         $container->appendChild($col);
     }
     $merges=$sheet->getElementsByTagNameNS($ns,'mergeCells')->item(0);

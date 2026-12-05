@@ -103,12 +103,19 @@
   window.VitrineTableExport = Object.freeze({download,downloadFile});
   if (!button || !table) return;
   button.addEventListener('click', async () => {
-    const columns = Array.from(table.querySelectorAll('thead th[data-column]:not([hidden]):not([data-no-export])'));
+    const directory = document.body.hasAttribute('data-vitrine-catalog');
+    const canExport = column => !column.hasAttribute('data-no-export');
+    const columns = Array.from(table.querySelectorAll('thead th[data-column]:not([hidden])'))
+      .filter(column => directory || canExport(column));
+    const exportColumns = columns.filter(canExport).map(column => column.dataset.column);
     const heading = ['Строка', ...columns.map(column => column.querySelector('.vitrine-column-label').textContent.trim())];
     button.disabled = true;
     try {
-      const rows = await window.VitrineRows.exportRows(columns.map(column => column.dataset.column));
-      download([heading,...rows],button.dataset.vitrineExport);
+      const rows = await window.VitrineRows.exportRows(exportColumns);
+      const exportPositions = new Map(exportColumns.map((column,index) => [column,index + 1]));
+      const sheetRows = exportColumns.length === columns.length ? rows : rows.map(row =>
+        [row[0],...columns.map(column => row[exportPositions.get(column.dataset.column)] ?? '')]);
+      download([heading,...sheetRows],button.dataset.vitrineExport);
     } catch (error) {
       window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось скачать Excel.'});
     } finally {
