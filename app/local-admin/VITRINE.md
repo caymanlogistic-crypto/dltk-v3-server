@@ -58,6 +58,8 @@ Use a distinct `APP_SESSION_COOKIE` in the private INI for each parallel instanc
 
 Авторская проверка `node tests/vitrine_tab_gate_check.cjs` охватывает два порядка открытия современной таблицы и старого справочника, две учётные записи, вложенный справочник, прямую ссылку, опрос без WebSocket, повторную сверку после смены сессии во время запроса, ошибку запуска и упорядочивание поздних ответов при уходе из рабочего документа. Для браузерного замера доступны локальные метки `vitrine-tab-acquired` и `vitrine-tab-ready`. К моменту второй метки загружены модули и рабочая оболочка принимает действия. Первая отрисовка строк и подключение к событиям измеряются отдельно.
 
+При открытии закрытого раздела по сохранённой ссылке браузер получает стандартное сообщение с причиной отказа и переходом к доступному «Автовывозу» или к форме входа. Статус ответа 403, правила доступа, формат API и ответы встроенных справочников сохраняются.
+
 Portable QA: all PHP and JavaScript syntax checks,66 format checks and9 HTTP integration checks passed locally using a dedicated temporary server process. The latter exercised health, distinct cookie, account login,6000-row grid,5 tables/6 roles, configured WebSocket URL, Host/Origin rejection and removed legacy route. No business values were written. Actual Linux deployment/performance remain separate acceptance steps.
 
 ## Стандарт интерфейса и согласование

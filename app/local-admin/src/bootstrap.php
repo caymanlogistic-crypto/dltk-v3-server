@@ -78,6 +78,11 @@ function app_route_path(string $path): string {
     if(!str_starts_with($path,$base.'/'))throw new ApiError('not_found','Страница не найдена.',404);
     return substr($path,strlen($base));
 }
+function app_is_html_navigation(): bool {
+    return ($_SERVER['REQUEST_METHOD']??'')==='GET'
+        && ($_SERVER['HTTP_SEC_FETCH_MODE']??'navigate')==='navigate'
+        && str_contains($_SERVER['HTTP_ACCEPT']??'','text/html');
+}
 function json_response(array $body,int $status=200): never {
     http_response_code($status);header('Content-Type: application/json; charset=utf-8');
     $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;

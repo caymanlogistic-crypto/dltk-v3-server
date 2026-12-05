@@ -6,7 +6,7 @@ $vitrineStylesheet = static function(): void {
     <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-client-menu-position&role-access=1&trip-transport-add-fleet=1&ticket-attachments=1&trip-driver-full-form=1&activity-day-chart=1'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
-if (isset($tabRetryUrl)) {
+if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
     require __DIR__.'/vitrine-tab-passive.php';
     return;
 }

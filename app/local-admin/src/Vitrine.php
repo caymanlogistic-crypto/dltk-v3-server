@@ -706,7 +706,8 @@ function render_vitrine(bool $roleMatrixView=false): void {
         }
     }
     catch (Throwable $e) {
-        if ($tripViewFragment) throw $e;
+        if ($tripViewFragment || (!$embeddedCatalog && $e instanceof ApiError
+            && $e->publicCode==='forbidden' && $e->httpStatus===403 && app_is_html_navigation())) throw $e;
         http_response_code($directory && $e instanceof ApiError ? $e->httpStatus : 503);
         $error = $e instanceof ApiError ? $e->publicMessage : 'Не удалось прочитать данные. Проверьте доступность локальной базы и обновите страницу.';
     }
