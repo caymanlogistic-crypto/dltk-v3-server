@@ -3508,7 +3508,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-table tbody tr:not([data-trip-draft]) > td:is([data-derived-source],[data-trip-storage-date],[data-trip-invoice-fact]):not(.is-current-cell),
 .vitrine .vitrine-table tbody tr.is-current-row:not([data-trip-draft]) > td:is([data-derived-source],[data-trip-storage-date],[data-trip-invoice-fact]):not(.is-current-cell),
 .vitrine[data-workspace-table="vyvoz"]:not([data-vitrine-catalog]) .vitrine-table tbody tr:not([data-trip-draft]) > td:is([data-column="P"],[data-column="S"])[data-readonly-cell]:not(.is-current-cell) {
-  background:var(--vitrine-readonly-fill,var(--vitrine-preset-gray));
+  background:var(--preset-cell-fill,var(--vitrine-readonly-fill,var(--vitrine-preset-gray)));
 }
 .vitrine tr:not([data-trip-draft]) > td[data-derived-source]:empty::before { content:"—"; color:var(--text-muted); }
 .vitrine .vitrine-derived-icon { position:relative; display:inline-flex; align-items:center; margin-inline-start:3px; vertical-align:middle; color:var(--text-muted); }

@@ -7,6 +7,8 @@ function workspace_trip_field_status_directories(): array {
         'K'=>['directory'=>'unload-color-statuses','title'=>'Статусы выгрузки','label'=>'Статус выгрузки'],
         'M'=>['directory'=>'dropoff-color-statuses','title'=>'Статусы сдачи','label'=>'Статус сдачи'],
         'N'=>['directory'=>'slot-application-color-statuses','title'=>'Статусы слота/заявки','label'=>'Статус слота/заявки'],
+        'P'=>['directory'=>'driver-color-statuses','title'=>'Статусы водителя','label'=>'Статус водителя'],
+        'S'=>['directory'=>'carrier-color-statuses','title'=>'Статусы перевозчика','label'=>'Статус перевозчика'],
         'F'=>['directory'=>'load-date-color-statuses','title'=>'Статусы даты загрузки','label'=>'Статус даты загрузки'],
         'G'=>['directory'=>'load-time-color-statuses','title'=>'Статусы времени загрузки','label'=>'Статус времени загрузки'],
         'X'=>['directory'=>'income-color-statuses','title'=>'Статусы дохода','label'=>'Статус дохода'],
@@ -43,10 +45,20 @@ function workspace_order_status_require(string $directory,string $action): void 
 function workspace_client_order_statuses(bool $refresh = false,string $directory = 'client-order-statuses'): array {
     static $statuses = [];
     if (isset($statuses[$directory]) && !$refresh) return $statuses[$directory];
-    $defaults = $directory==='client-order-statuses' ? [
-        'preliminary'=>['id'=>1,'label'=>'Предварительный заказ','color'=>workspace_directory_color('Жёлтый')],
-        'confirmed'=>['id'=>2,'label'=>'Подтверждённый заказ','color'=>workspace_directory_color('Зелёный')],
-    ] : [];
+    $defaults = match ($directory) {
+        'client-order-statuses'=>[
+            'preliminary'=>['id'=>1,'label'=>'Предварительный заказ','color'=>workspace_directory_color('Жёлтый')],
+            'confirmed'=>['id'=>2,'label'=>'Подтверждённый заказ','color'=>workspace_directory_color('Зелёный')],
+        ],
+        'driver-color-statuses'=>[
+            'confirmed'=>['id'=>1,'label'=>'Водитель подтверждён','color'=>workspace_directory_color('Жёлтый')],
+            'changed'=>['id'=>2,'label'=>'Водитель или данные изменены','color'=>workspace_directory_color('Зелёный')],
+        ],
+        'carrier-color-statuses'=>[
+            'confirmed'=>['id'=>1,'label'=>'Рейс подтверждён перевозчиком','color'=>workspace_directory_color('Жёлтый')],
+        ],
+        default=>[],
+    };
     $saved = workspace_client_catalog_metadata(str_replace('-','_',$directory));
     foreach ($defaults as $code=>$status) $saved[$code] = ($saved[$code] ?? []) + $status;
     foreach ($saved as &$status) $status += ['revision'=>0,'active'=>true];

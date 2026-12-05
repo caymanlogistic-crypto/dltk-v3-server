@@ -53,6 +53,32 @@
       if (cell) repaintFieldColor(cell,statusOptions[code]?.color || '');
     }
   }
+  function colorStatusControl(cell,selected,isCurrent) {
+    const column=cell.dataset.column;
+    const fieldColor=fieldColorLists[column];
+    if (!fieldColor && !cell.hasAttribute('data-order-status')) return null;
+    const statuses=fieldColor ? fieldColor.statuses : orderStatuses;
+    const initial=selected ?? (fieldColor ? fieldColorStatus(cell) : cell.dataset.orderStatus);
+    const label=fieldColor?.label || 'Статус заказа';
+    const options=()=>[{value:'',label:'Без статуса'},...Object.entries(statuses).map(([code,status])=>({
+      value:code,label:status.label,color:status.color
+    }))];
+    const initialStatus=statuses[initial] ? initial : '';
+    const picker=window.VitrineSelect.create(options(),initialStatus,{showColorSwatches:true,showLabels:true});
+    picker.field.setAttribute('aria-label',label);
+    picker.field.classList.add('vitrine-editor-field');
+    const group=element('div','vitrine-editor-field-group vitrine-editor-status-group');
+    group.append(element('div','field-label',label),picker.element);
+    window.VitrineQuickCatalog?.attach(picker,fieldColor ? 'fieldColor'+column : 'orderStatus',cell,data=>{
+      const current=picker.resolveValue();
+      for (const code of Object.keys(statuses)) delete statuses[code];
+      Object.assign(statuses,data.orderStatuses);
+      if (picker.field.isConnected) picker.replaceOptions(options(),current);
+      repaintFieldColors(column,statuses);
+    },isCurrent);
+    if (fieldColor) group.querySelector('[data-quick-open]')?.setAttribute('aria-label','Открыть справочник — '+label);
+    return {group,picker,options,initialStatus};
+  }
   let invalidateOrderStatusOptions;
   if (isTripGrid) {
     const statusColumns = {
@@ -61,6 +87,8 @@
       'unload-color-statuses':'K',
       'dropoff-color-statuses':'M',
       'slot-application-color-statuses':'N',
+      'driver-color-statuses':'P',
+      'carrier-color-statuses':'S',
       'load-date-color-statuses':'F',
       'load-time-color-statuses':'G',
       'income-color-statuses':'X',
@@ -1136,31 +1164,11 @@
       panel.append(label,multiplierGroup);
       tariff={multiplierGroup,checkbox,caption,multiplier};
     }
-    const fieldColor=fieldColorLists[cell.dataset.column];
-    if (fieldColor || cell.hasAttribute('data-order-status')) {
-      const statuses=fieldColor ? fieldColor.statuses : orderStatuses;
-      const initialStatus=fieldColor ? fieldColorStatus(cell) : cell.dataset.orderStatus;
-      const label=fieldColor?.label || 'Статус заказа';
-      const options=()=>[{value:'',label:'Без статуса'},...Object.entries(statuses).map(([code,status])=>({
-        value:code,label:status.label,color:status.color
-      }))];
-      const picker=window.VitrineSelect.create(options(),statuses[initialStatus] ? initialStatus : '',
-        {showColorSwatches:true,showLabels:true});
-      orderControl=picker;
-      orderField=picker.field;
-      orderField.setAttribute('aria-label',label);
-      orderField.classList.add('vitrine-editor-field');
-      const statusGroup=element('div','vitrine-editor-field-group vitrine-editor-status-group');
-      statusGroup.append(element('div','field-label',label),picker.element);
-      panel.append(statusGroup);
-      window.VitrineQuickCatalog?.attach(picker,fieldColor ? 'fieldColor'+cell.dataset.column : 'orderStatus',cell,data=>{
-        const selected=picker.resolveValue();
-        for (const code of Object.keys(statuses)) delete statuses[code];
-        Object.assign(statuses,data.orderStatuses);
-        if (picker.field.isConnected) picker.replaceOptions(options(),selected);
-        repaintFieldColors(cell.dataset.column,statuses);
-      });
-      if (fieldColor) statusGroup.querySelector('[data-quick-open]')?.setAttribute('aria-label','Открыть справочник — '+label);
+    const cellStatus=colorStatusControl(cell);
+    if (cellStatus) {
+      orderControl=cellStatus.picker;
+      orderField=orderControl.field;
+      panel.append(cellStatus.group);
     }
     if (control) window.VitrineQuickCatalog?.attach(control,cell.dataset.column,cell,data=>{
       if (isStatus) window.vitrineStatusCatalog={...window.vitrineStatusCatalog,statuses:data.statuses};
@@ -1864,7 +1872,7 @@
   window.VitrineGrid=Object.freeze({select,focusInitialTripCell,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
     openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),
-    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,invalidateOrderStatusOptions,
+    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,colorStatusControl,invalidateOrderStatusOptions,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),
     applyRangeSave(cell,result,editAction){
