@@ -28,6 +28,17 @@
     else cell.style.removeProperty('--order-status-fill');
     window.VitrineDisplay?.paintCell(cell);
   }
+  function applyFieldColor(cell,result) {
+    const column=cell.dataset.column;
+    if (!Object.hasOwn(result,'fieldColorStatus') || !Object.hasOwn(fieldColorLists,column)) return;
+    const row=cell.parentElement;
+    const statuses=JSON.parse(row.dataset.fieldColorStatuses || '{}');
+    if (result.fieldColorStatus) statuses[column]=result.fieldColorStatus;
+    else delete statuses[column];
+    if (Object.keys(statuses).length) row.dataset.fieldColorStatuses=JSON.stringify(statuses);
+    else delete row.dataset.fieldColorStatuses;
+    repaintFieldColor(cell,result.fieldColorFill || '');
+  }
   function repaintFieldColors(column,statusOptions) {
     if (column==='B') {
       for (const cell of document.querySelectorAll('td[data-column="B"][data-order-status]:not([data-order-status=""])')) {
@@ -51,6 +62,8 @@
       'dropoff-color-statuses':'M',
       'load-date-color-statuses':'F',
       'load-time-color-statuses':'G',
+      'income-color-statuses':'X',
+      'expense-color-statuses':'Y',
     };
     const pending = new Set(), refreshed = new Map();
     const delay = scope?.delay ?? window.setTimeout.bind(window);
@@ -321,6 +334,12 @@
   }
   function applyResult(cell, result) {
     if (Number(cell.dataset.revision || 0) > result.revision) return;
+    if (result.fieldColorOnly) {
+      cell.dataset.revision=String(result.revision);
+      cell.dataset.base=result.baseHash;
+      applyFieldColor(cell,result);
+      return;
+    }
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
     if ('formula' in result) {
@@ -329,7 +348,7 @@
     }
     window.VitrineDropoff?.update(cell,result);
     window.VitrineTripUnload?.update(cell,result);
-    const unloadLabel = result.tripUnload?.label ?? (result.fieldColorOnly && cell.dataset.unloadPoints ? cell.textContent : null);
+    const unloadLabel = result.tripUnload?.label;
     const slotRequested = cell.dataset.kind === 'slot' && window.VitrineSlot.isRequest(result.value);
     const integerMask = ['weight','distance','money','cargo-value','cargo-places'].includes(cell.dataset.kind)
       ? window.VitrineCompactInput[cell.dataset.kind] : null;
@@ -420,14 +439,7 @@
       cell.dataset.orderStatus = result.orderStatus;
       cell.style.setProperty('--order-status-fill',orderStatuses[result.orderStatus]?.color || '');
     }
-    if (Object.hasOwn(result,'fieldColorStatus') && Object.hasOwn(fieldColorLists,cell.dataset.column)) {
-      const statuses=JSON.parse(cell.parentElement.dataset.fieldColorStatuses || '{}');
-      if (result.fieldColorStatus) statuses[cell.dataset.column]=result.fieldColorStatus;
-      else delete statuses[cell.dataset.column];
-      if (Object.keys(statuses).length) cell.parentElement.dataset.fieldColorStatuses=JSON.stringify(statuses);
-      else delete cell.parentElement.dataset.fieldColorStatuses;
-      repaintFieldColor(cell,result.fieldColorFill || '');
-    }
+    applyFieldColor(cell,result);
     if (Object.hasOwn(result,'catalogFill')) {
       if (result.catalogFill) cell.style.setProperty('--catalog-fill',result.catalogFill);
       else cell.style.removeProperty('--catalog-fill');
@@ -496,20 +508,21 @@
     return result;
   }
   function applySavedEffects(cell,result,editAction) {
+    if (result.fieldColorOnly) return;
     if (result.removedRow) {
       window.VitrineRows?.refreshManifest({keepViewport:true,removedRow:result.removedRow})
         .catch(error=>report(error.message || 'Не удалось обновить список строк.','danger'));
       return;
     }
     if (!result.createdRow) window.VitrineRows?.refreshTripStorage(cell.dataset.row,cell.dataset.column);
-    if (cell.dataset.column==='F' && !result.createdRow && !result.fieldColorOnly) window.VitrineRows?.refreshTripDates(cell);
+    if (cell.dataset.column==='F' && !result.createdRow) window.VitrineRows?.refreshTripDates(cell);
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
     for (const patch of result.dependentCells ?? []) window.VitrineRows?.patch(patch);
     for (const patch of result.unloadCells ?? []) window.VitrineRows?.patch(patch);
     if (typeof result.fleetDocumentValue==='string') {
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
-    if (!result.createdRow && !result.fieldColorOnly && cell.dataset.column!=='F') window.VitrineRows?.refreshActiveColumnFilters();
+    if (!result.createdRow && cell.dataset.column!=='F') window.VitrineRows?.refreshActiveColumnFilters();
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
   async function showCreatedTrip(cell,row,pasted=false) {

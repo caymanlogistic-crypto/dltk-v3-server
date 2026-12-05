@@ -157,9 +157,11 @@ function vitrine_quick_catalog_options(): never {
 }
 
 function vitrine_field_status_options_endpoint(): never {
-    $columns=$_GET['statusOptions'];
     $directories=workspace_trip_field_status_directories();
-    if (!is_string($columns) || !preg_match('/^[BCFMGK](?:,[BCFMGK]){0,5}$/D',$columns)) {
+    $supported=['B'=>true]+$directories;
+    $columns=$_GET['statusOptions'];
+    $columns=is_string($columns) ? explode(',',$columns,count($supported)+1) : [];
+    if (!$columns || count($columns)>count($supported) || array_diff($columns,array_keys($supported))) {
         throw new ApiError('invalid_fields','Выберите поля со статусами.');
     }
     $table=workspace_table();
@@ -167,7 +169,7 @@ function vitrine_field_status_options_endpoint(): never {
         throw new ApiError('not_found','Справочник статусов не найден.',404);
     }
     $result=[];
-    foreach (array_unique(explode(',',$columns)) as $column) {
+    foreach (array_unique($columns) as $column) {
         if ($column==='B' ? workspace_client_order_status_can_view($table) && workspace_can('field','B','view',$table['id'])
                 && isset(vitrine_catalog_links($table)['B'])
             : workspace_trip_field_status_can($table,$column,'view')) {

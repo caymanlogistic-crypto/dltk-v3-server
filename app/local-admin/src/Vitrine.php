@@ -540,7 +540,8 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
         $result=vitrine_store(['action'=>'save','row'=>$body['row'],'column'=>$body['column'],'revision'=>$body['revision'],
             'original'=>$current['originalValues'][$body['column']]??'','requestId'=>$body['requestId']??null,
-            'currentValue'=>$current['values'][$body['column']]??'','fieldColorOnly'=>true]+$fieldColorEdit);
+            'currentValue'=>$current['values'][$body['column']]??'','fieldColorOnly'=>true]+$fieldColorEdit,
+            table:$data['table'],deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit);
         return $result+['original'=>$current['originalValues'][$body['column']]??'','baseHash'=>$current['baseHash'],'conflict'=>false];
     }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
