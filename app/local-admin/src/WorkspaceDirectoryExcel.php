@@ -139,7 +139,7 @@ function workspace_directory_excel_payload(array $schema,array $values,?array $o
     }
     if ($kind==='edo-counterparties') {
         $name=workspace_catalog_validate_name($values['A']);
-        $profile=workspace_edo_party_profile($values);
+        $profile=workspace_edo_party_profile($values+array_intersect_key($old['detail']??[],['operatorCode'=>true]));
         if ($old) workspace_edo_party_assert_roles($old['detail']??[],$profile,(int)$old['id']);
         return [workspace_edo_party_key($name,$profile),$payload+['name'=>$name,'edoParty'=>$profile]];
     }
@@ -240,6 +240,9 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
                 foreach (WORKSPACE_CLIENT_REQUISITE_LABELS as $column=>$label) {
                     if (!isset($positions[$label])) $values[$column]=$old['values'][$column]??'';
                 }
+            }
+            if ($kind==='edo-counterparties' && isset($old['detail']['operatorCode'])) {
+                $values['E']=workspace_edo_party_operator($values+['operatorCode'=>$old['detail']['operatorCode']]);
             }
             if ($kind==='terminals-main') {
                 foreach (array_intersect_key(WORKSPACE_TERMINAL_REQUISITE_LABELS,$schema['labels']) as $column=>$label) {

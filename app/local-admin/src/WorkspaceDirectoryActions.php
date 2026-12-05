@@ -75,7 +75,9 @@ function workspace_catalog_row_action(string $directory, array $body): array {
             $payload['marginRule']=$values;
             $name=$payload['name'];
         }
-        if ($kind==='edo-counterparties') $payload['edoParty']=workspace_edo_party_profile($values);
+        if ($kind==='edo-counterparties') {
+            $payload['edoParty']=workspace_edo_party_profile(workspace_edo_party_select_operator($values,$values['E']??''));
+        }
         if ($kind==='edo-operators') $payload['operatorCode']=workspace_edo_operator_code($values['A']??'');
         if ($kind==='dropoff-points') $payload['dropoffProfile']=workspace_dropoff_profile($values);
         if ($kind==='container-types') $payload['containerRule']=workspace_container_type_input($values,workspace_container_type_profile($name));

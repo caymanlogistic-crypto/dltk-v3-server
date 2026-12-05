@@ -163,12 +163,13 @@
   }
   function clipboardCellOptions(cell,html='',explicitRange=false) {
     const containerCell=isActiveTripGrid && cell?.dataset.column==='H';
-    const tables=containerCell && !explicitRange && html
+    const literalCell=isActiveTripGrid && cell?.dataset.column==='AJ';
+    const tables=(containerCell || literalCell) && !explicitRange && html
       ? new DOMParser().parseFromString(html,'text/html').querySelectorAll('table') : [];
-    const copiedRange=containerCell && (explicitRange || Array.from(tables).some(table=>
+    const copiedRange=(containerCell || literalCell) && (explicitRange || Array.from(tables).some(table=>
       table.classList.contains('dltk-clipboard-range') ||
       Array.from(table.rows).reduce((count,row)=>count+row.cells.length,0)>1));
-    return {containerCell,copiedRange};
+    return {containerCell,copiedRange,literalCell};
   }
   function isUnloadingCell(cell) {
     return cell.dataset.column==='K' && Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
@@ -340,6 +341,7 @@
       applyFieldColor(cell,result);
       return;
     }
+    if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
     if ('formula' in result) {
@@ -908,7 +910,7 @@
     const tripCharge = isTripGrid && ['BG','BH','BI','BJ','BK'].includes(cell.dataset.column) && Number(cell.dataset.row)>0;
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
     const slotApplicationEditor = !catalog && cell.dataset.column==='N' && document.body.dataset.workspaceTable==='vyvoz';
-    const commentEditor = !catalog && ['V','AK'].includes(cell.dataset.column) && document.body.dataset.workspaceTable==='vyvoz';
+    const commentEditor = !catalog && ['V','AJ','AK'].includes(cell.dataset.column) && document.body.dataset.workspaceTable==='vyvoz';
     const dialogName = cell.dataset.column + cell.dataset.row + (cell.dataset.label ? ' · ' + cell.dataset.label : '');
     const compactEditor = mask || isSingleLine || isStatus || catalogEditor || incomeEditor || tripModeEditor || commentEditor || slotApplicationEditor || catalog;
     if (compactEditor && !unloadEditor) {
@@ -940,18 +942,18 @@
     const searchableCatalog = isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
     const catalogOptions = () => {
       const required = cell.hasAttribute('data-required-choice');
-      const options = required ? [] : [{value:'',label:'Не выбран'}];
+      const options = required ? [] : [{value:'',label:cell.hasAttribute('data-selected-choice') ? 'По ID ЭДО' : 'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
         if (!option || typeof option !== 'object') return {value:String(option),label:unloadEditor ? window.VitrineTripUnload.addressLabel(String(option)) : String(option)};
         return option;
       });
-      const current=cell.textContent;
+      const current=cell.dataset.selectedChoice??cell.textContent;
       if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value !== ''));
       return options;
     };
     const initialChoice = unloadEditor ? window.VitrineTripUnload.initialAddress(cell,choices)
-      : tripModeEditor && !choices.includes(cell.textContent) ? '' : cell.textContent;
+      : tripModeEditor && !choices.includes(cell.textContent) ? '' : (cell.dataset.selectedChoice??cell.textContent);
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
         floating:unloadEditor,showLabels:unloadEditor || fleetEditor,
@@ -972,7 +974,7 @@
     field.setAttribute('aria-label', 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
-    if (tripModeEditor) initialValue=initialChoice;
+    if (tripModeEditor || cell.hasAttribute('data-selected-choice')) initialValue=initialChoice;
     if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
@@ -1679,7 +1681,7 @@
     }
     const inEditor = active && event.target === active.field;
     if ((!cell && !inEditor) || !event.clipboardData) return;
-    if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
+    if (inEditor && active.cell.dataset.compactInput!=='decimal-weight' && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
     if (isActiveTripGrid && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
       event.preventDefault();
@@ -1694,7 +1696,7 @@
     event.preventDefault();
     pasteText(cell,value,{inEditor,copiedCell,html,rowCopy,...options}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
   });
-  async function pasteText(cell,value,{inEditor=false,copiedCell='',containerCell=false,copiedRange=false,html='',rowCopy='',fromGrid=false}={}) {
+  async function pasteText(cell,value,{inEditor=false,copiedCell='',containerCell=false,copiedRange=false,literalCell=false,html='',rowCopy='',fromGrid=false}={}) {
     if (cell && !cell.isConnected && window.VitrineRows) {
       cell=await (isTripGrid ? window.VitrineRows.resolvePasteCell(cell) : window.VitrineRows.activate(cell));
       if (!cell) return;
@@ -1726,7 +1728,8 @@
           }
           value=containers[0];
         } else {
-          const data=range.parse(value,false,{html,copiedCell});
+          const data=literalCell && !selectedRange && !copiedRange && !range.isCopiedRange(value)
+            ? [[{value}]] : range.parse(value,false,{html,copiedCell});
           if (data.length>1 || data[0].length>1 || selectedRange) {
             if (value === '' && !data[0][0].source) {
               report('В буфере обмена нет текста.','info'); return;
@@ -1767,7 +1770,8 @@
         const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || 'Не удалось проверить формат.');
         if (active !== editor) return;
         const editorValue = typeof result.editorValue === 'string' ? result.editorValue : value;
-        if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
+        if (target.dataset.compactInput==='decimal-weight') active.field.value = editorValue;
+        else if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
         else if (active.field.dataset.customSelect) active.field.value = value;
         else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
         active.paste = paste;

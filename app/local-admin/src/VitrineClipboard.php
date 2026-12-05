@@ -151,6 +151,18 @@ function vitrine_weight_in_range(string $formatted): bool {
     return vitrine_compact_integer_in_range($formatted,vitrine_compact_integer_bounds('weight'));
 }
 
+function vitrine_trip_weight_paste(string $table,string $column): bool {
+    return $table==='vyvoz' && in_array($column,['J','AI'],true);
+}
+
+function vitrine_trip_weight_paste_value(string $value): string {
+    $digits=preg_replace('/[^0-9]/','',$value);
+    if (($digits==='' && $value!=='') || strlen($digits)>15000) {
+        throw new ApiError('invalid_weight','Вставьте вес, содержащий от 1 до 15 000 цифр.');
+    }
+    return $digits;
+}
+
 /** Validate pasted text without coercing it, evaluating formulas, or rewriting the source. */
 function vitrine_clipboard_accepts(string $value, string $kind, array $choices = []): bool {
     if (!mb_check_encoding($value, 'UTF-8') || mb_strlen($value, 'UTF-8') > 20000) return false;

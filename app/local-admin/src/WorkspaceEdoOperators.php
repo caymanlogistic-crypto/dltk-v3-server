@@ -16,7 +16,7 @@ function workspace_edo_operator_values(array $entry): array {
 function workspace_edo_operator_names(): array {
     static $names=null;
     return $names??=wquery("SELECT e.normalized,e.name FROM catalog_entries e
-        JOIN catalogs c ON c.id=e.catalog_id WHERE c.kind='edo-operators' AND e.active=TRUE"
+        JOIN catalogs c ON c.id=e.catalog_id WHERE c.kind='edo-operators' AND e.active=TRUE ORDER BY e.normalized"
     )->fetchAll(PDO::FETCH_KEY_PAIR);
 }
 
@@ -30,6 +30,8 @@ function workspace_edo_operator_assert_unused(string $code): void {
         JOIN workspace_meta m ON m.`key`=CONCAT('edo_party_',e.id)
         WHERE c.kind='edo-counterparties' AND NOT EXISTS (
             SELECT 1 FROM workspace_meta d WHERE d.`key`=CONCAT('catalog_deleted_client_',e.id))
-        AND UPPER(LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.F')),3))=?", [strtoupper($code)])->fetchColumn();
+        AND (UPPER(LEFT(JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.F')),3))=?
+            OR LOWER(JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.operatorCode')))=?)",
+        [strtoupper($code),strtolower($code)])->fetchColumn();
     if ($used || $parties) throw new ApiError('entry_in_use','Код используется в справочниках. Связанных записей — '.($used+$parties).'.',409);
 }
