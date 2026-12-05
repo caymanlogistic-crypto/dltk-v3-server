@@ -23,9 +23,11 @@ ID = re.compile(r'[0-9a-f]{24}\Z')
 VERSION = re.compile(r'[0-9a-f]{7,40}\Z')
 SOURCES = {'server', 'browser', 'resource', 'ws', 'edge'}
 OUTCOMES = {'ok', 'error', 'cancelled', 'timeout'}
+FAILURES = {'revision_conflict', 'conflict', 'access', 'validation', 'timeout', 'server', 'client'}
 STAGES = {'session', 'auth', 'handler', 'encode', 'cpu_php', 'db_connect', 'db_prepare', 'db_statement',
           'db_fetch', 'db_begin', 'db_commit', 'db_rollback', 'ttfb', 'download', 'wait', 'paint',
-          'input', 'render', 'delivery', 'dispatch', 'paint_after', 'browser_script', 'browser_layout', 'edge_response_kib'}
+          'input', 'render', 'delivery', 'dispatch', 'paint_after', 'browser_script', 'browser_layout', 'edge_response_kib',
+          'asset_kib', 'writer_wait', 'writer_hold'}
 BUCKETS = (10, 25, 50, 75, 100, 150, 200, 300, 500, 700, 1000, 1500, 2000, 3500,
            5000, 8000, 12000, 20000, 40000, 60000, 120000, 180000)
 HISTORY_DAYS = 30
@@ -73,6 +75,8 @@ def clean(packet):
     if source != 'resource' and (not isinstance(operation, str) or operation not in OPERATIONS):
         return None
     stages = packet.get('stages', {})
+    if stages == []:
+        stages = {}
     if not isinstance(stages, dict):
         return None
     stages = {name: value for name, raw in stages.items() if name in STAGES and (value := duration(raw)) is not None}
@@ -82,6 +86,9 @@ def clean(packet):
     if source == 'browser' and operation != 'request_incomplete':
         outcome = 'ok'
     result = dict(source=source, id=request_id, op=operation, ms=elapsed, outcome=outcome, stages=stages)
+    failure = packet.get('failure')
+    if source == 'server' and isinstance(failure, str) and failure in FAILURES:
+        result['failure'] = failure
     for name in ('status', 'sql_count'):
         value = packet.get(name)
         if type(value) is int and 0 <= value <= 100000:
@@ -375,8 +382,19 @@ class Store:
         return sorted(grouped.values(), key=lambda row: (-row['excess'], -row['errors'], -row['total']))
 
     def detail_traces(self, since, release=None):
-        latest = self.db.execute("""SELECT release,id,source,recorded,event FROM detail WHERE recorded>=?
-            AND (? IS NULL OR release=?) ORDER BY recorded DESC LIMIT 80""", (since, release, release))
+        latest = self.db.execute("""WITH candidates AS (
+                SELECT release,id,MAX(recorded) AS newest,MAX(json_extract(event,'$.op')) AS operation
+                FROM detail WHERE recorded>=? AND (? IS NULL OR release=?) GROUP BY release,id
+            ), ranked AS (
+                SELECT release,id,
+                    ROW_NUMBER() OVER (ORDER BY newest DESC,id) AS overall,
+                    ROW_NUMBER() OVER (PARTITION BY operation ORDER BY newest DESC,id) AS within_operation
+                FROM candidates
+            )
+            SELECT d.release,d.id,d.source,d.recorded,d.event
+            FROM ranked r JOIN detail d ON d.id=r.id AND d.release=r.release
+            WHERE r.overall<=40 OR r.within_operation<=8
+            ORDER BY d.recorded DESC,d.id,d.source""", (since, release, release))
         details = {}
         for event_release, request_id, source, recorded, raw in latest:
             trace = details.setdefault((event_release, request_id), {'recorded': recorded})
@@ -404,7 +422,7 @@ class Store:
             'day': self.summary(day_since),
             'overview': {'hour': self.overview.report(hour_since, release, OPERATIONS),
                          'day': self.overview.report(day_since, None, OPERATIONS)},
-            'details': self.detail_traces(now - DETAIL_DAYS * DAY_SECONDS, release),
+            'details': self.detail_traces(now - 3600, release),
             'dayDetails': self.detail_traces(now - DAY_SECONDS),
             'deviceProfiles': [dict(json.loads(profile), lastSeen=seen) for profile, seen in devices],
             'system': system, 'comparison':comparison,

@@ -2,15 +2,25 @@
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceClientAccountManagers.php';
 
-function workspace_client_manager_values(int $catalogId): array {
+function workspace_client_id_filter(string $column,int|array|null $ids,array &$args): string {
+    if ($ids===null) return '';
+    $ids=(array)$ids;
+    if ($ids===[]) return ' AND FALSE';
+    array_push($args,...$ids);
+    return ' AND '.$column.' IN ('.implode(',',array_fill(0,count($ids),'?')).')';
+}
+
+function workspace_client_manager_values(int $catalogId,?array $clientIds=null): array {
+    if ($clientIds===[]) return [];
     $accounts=workspace_client_account_managers_enabled();
     if ($accounts || workspace_manager_catalog_id()) {
         $names=[];
-        $links=$accounts ? workspace_client_account_manager_links($catalogId) : workspace_client_manager_links($catalogId);
+        $links=$accounts ? workspace_client_account_manager_links($catalogId,$clientIds) : workspace_client_manager_links($catalogId,$clientIds);
         foreach ($links as $row) $names[$row['client_id']][]=$row['name'];
         return array_map(static fn(array $value): string=>implode(', ',$value),$names);
     }
-    return workspace_client_manager_legacy_values($catalogId);
+    $names=workspace_client_manager_legacy_values($catalogId);
+    return $clientIds===null ? $names : array_intersect_key($names,array_fill_keys($clientIds,true));
 }
 
 function workspace_client_manager_legacy_values(int $catalogId): array {
@@ -73,9 +83,9 @@ function workspace_client_manager_ids(string $manager,?int $catalogId=null,?int 
     return array_values(array_unique($ids));
 }
 
-function workspace_client_manager_links(int $catalogId,?int $entryId=null): array {
-    $filter=$entryId===null ? '' : ' AND client.id=?';
-    $args=$entryId===null ? [$catalogId] : [$catalogId,$entryId];
+function workspace_client_manager_links(int $catalogId,int|array|null $entryId=null): array {
+    $args=[$catalogId];
+    $filter=workspace_client_id_filter('l.client_id',$entryId,$args);
     return wquery('SELECT l.client_id,l.manager_id,m.name FROM client_manager_links l
         JOIN catalog_entries client ON client.id=l.client_id JOIN catalog_entries m ON m.id=l.manager_id
         WHERE client.catalog_id=?'.$filter.' ORDER BY l.client_id,l.position',$args)->fetchAll();

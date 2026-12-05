@@ -123,4 +123,7 @@ try {
     if ($e->details) $public['details']=$e->details;
     json_response(['error'=>$public],$e->httpStatus);
 }
-catch(Throwable $e){json_response(['error'=>['code'=>'server_error','message'=>'Не удалось выполнить запрос. Проверьте рабочую БД сервера.']],503);}
+catch(Throwable $e){
+    log_workspace_failure($e);
+    json_response(['error'=>['code'=>'server_error','message'=>'Не удалось выполнить запрос. Проверьте рабочую БД сервера.']],503);
+}

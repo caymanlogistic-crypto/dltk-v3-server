@@ -343,7 +343,7 @@
   const pasteUndo = [];
   let undoing = false;
   function snapshot(cell) {
-    return {cell, value:cell.dataset.formula??cell.textContent, edited:cell.classList.contains('local-edited'), beforeRevision:Number(cell.dataset.revision), beforeHash:cell.dataset.base};
+    return {cell, value:cell.dataset.formula??cell.textContent, edited:cell.classList.contains('local-edited'), beforeRevision:Number(cell.dataset.revision), beforeHash:window.VitrineGridScope.baseHash(cell)};
   }
   function rememberPaste(before, result) {
     pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash,
@@ -378,7 +378,7 @@
       return;
     }
     const cell = window.VitrineRows?.resolveCell(entry.cell) || entry.cell;
-    if (Number(cell.dataset.revision) !== entry.revision || (catalog === 'employees' && cell.dataset.base !== entry.baseHash)) {
+    if (Number(cell.dataset.revision) !== entry.revision || (catalog === 'employees' && window.VitrineGridScope.baseHash(cell) !== entry.baseHash)) {
       report('Ячейка изменилась после вставки. Отмена не выполнена.', 'danger'); return;
     }
     undoing = true; pendingCells.add(cell); cell.setAttribute('aria-busy','true');
@@ -548,7 +548,7 @@
     const payload=editFields?.tripLogistRevision!==undefined
       ? {action:'saveTripLogist',row:Number(cell.dataset.row),accountId:Number(value),revision:editFields.tripLogistRevision}
       : {row:Number(cell.dataset.row),column:cell.dataset.column,value,
-      revision:Number(cell.dataset.revision || 0),baseHash:cell.dataset.base,reset,editAction:editAction||(reset?'reset':paste?'paste':'edit'),
+      revision:Number(cell.dataset.revision || 0),baseHash:window.VitrineGridScope.baseHash(cell),reset,editAction:editAction||(reset?'reset':paste?'paste':'edit'),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
       ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {}),
       ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...editFields};
@@ -636,8 +636,15 @@
       window.dispatchEvent(new CustomEvent('vitrine-remote-change',{detail:{...result,cell}}));
     }
   }
-  function editTime(cell, firstDigit = null) {
+  function beginEditorOpening(cell, commandTime) {
+    const now=performance.now();
+    const opening={startedAt:Number.isFinite(commandTime) && commandTime>=0 && commandTime<=now ? commandTime : now};
+    window.dispatchEvent(new CustomEvent('vitrine-editor-starting',{detail:{cell,opening}}));
+    return opening;
+  }
+  function editTime(cell, firstDigit = null, commandTime) {
     if (active || pendingCells.has(cell)) return;
+    const opening=beginEditorOpening(cell,commandTime);
     select(cell);
     const panel = element('div','vitrine-time-inline');
     const field = element('input','field-input vitrine-time-inline-field');
@@ -650,7 +657,7 @@
     panel.append(field); document.body.append(panel);
     cell.classList.add('is-editing'); table?.classList.add('has-editor');
     active = {panel,cell,field,initialValue:cell.textContent,buttons:[],saveButton,error,saving:false,inline:true};
-    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column}}));
+    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,opening}}));
     panel.addEventListener('keydown',event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); save(); }
@@ -935,7 +942,7 @@
       }
     }
   }
-  function open(cell, firstCharacter = null) {
+  function open(cell, firstCharacter = null, commandTime) {
     const tripLogistEditor=cell.hasAttribute('data-trip-logist-editor');
     if (terminalFieldBlocked(cell)) return;
     if (window.VitrineTripDelivered?.blocked(cell)) return;
@@ -986,6 +993,7 @@
       card.open(cell);
       return;
     }
+    const opening=beginEditorOpening(cell,commandTime);
     document.querySelectorAll('.vitrine-folder[open]').forEach(folder => { folder.open = false; });
     const draftType = cell.dataset.draftType;
     const accountPassword = cell.dataset.kind === 'password';
@@ -1277,7 +1285,7 @@
     select(cell);
     active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
-    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
+    window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField,opening}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
@@ -1370,7 +1378,7 @@
   table?.addEventListener('click', event => {
     const passwordAction = event.target.closest('[data-password-cell-action]');
     if (passwordAction && !window.VitrineRangePaste?.busy()) {
-      open(passwordAction.closest('td[data-edit-cell]'));
+      open(passwordAction.closest('td[data-edit-cell]'),null,event.timeStamp);
       return;
     }
     const cell = clickedCell(event);
@@ -1381,7 +1389,7 @@
   table?.addEventListener('dblclick', event => {
     const cell = clickedCell(event);
     if (!cell || window.VitrineRangePaste?.busy()) return;
-    open(cell);
+    open(cell,null,event.timeStamp);
   });
   const editableCells = () => Array.from(document.querySelectorAll('td[data-edit-cell]'));
   let cells = isTripGrid ? null : editableCells();
@@ -1694,8 +1702,9 @@
     }
     if (event.key==='Enter' && event.altKey && cell.closest('[data-trip-delivered]') && cell.hasAttribute('data-trip-delivered-field')) {
       event.preventDefault();
-      if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,open);
-      else open(cell);
+      const start=target=>open(target,null,event.timeStamp);
+      if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,start);
+      else start(cell);
       return;
     }
     if (event.key==='Enter' && event.altKey) {
@@ -1708,7 +1717,7 @@
     }
     if (event.key === 'Enter' && event.altKey && (cell.dataset.tripInvoiceGroup || cell.querySelector('[data-password-cell-action]'))) {
       event.preventDefault();
-      open(cell);
+      open(cell,null,event.timeStamp);
       return;
     }
     if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]')) {
@@ -1736,7 +1745,7 @@
       && !cell.hasAttribute('data-readonly-cell') && !event.defaultPrevented && !event.isComposing
       && (!event.ctrlKey && !event.metaKey && !event.altKey || event.getModifierState('AltGraph'))) {
       event.preventDefault();
-      const startTyping = target => open(target,event.key);
+      const startTyping = target => open(target,event.key,event.timeStamp);
       if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,startTyping);
       else startTyping(cell);
       return;
@@ -1746,13 +1755,17 @@
         (event.key==='=' && cell.hasAttribute('data-formula-input'))) && !cell.hasAttribute('data-readonly-cell')
       && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
       event.preventDefault();
-      const start = target=>open(target,event.key);
+      const start = target=>open(target,event.key,event.timeStamp);
       if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,start);
       else start(cell);
       return;
     }
     if (cell.dataset.kind === 'time' && /^[0-9]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault(); if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,next=>editTime(next,event.key));else editTime(cell,event.key); return;
+      event.preventDefault();
+      const start=target=>editTime(target,event.key,event.timeStamp);
+      if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,start);
+      else start(cell);
+      return;
     }
     const arrows = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
     if (arrows[event.key] && !event.ctrlKey && !event.metaKey) { event.preventDefault(); move(cell,...arrows[event.key],false); return; }
@@ -1773,7 +1786,15 @@
       if (!next) return;
       select(next); next.focus({preventScroll:true}); reveal(next); return;
     }
-    if (['Enter','F2'].includes(event.key)) { event.preventDefault(); const action=next=>{if(event.key==='Enter'&&next.dataset.kind==='time'&&!next.dataset.compactInput)editTime(next);else open(next);};if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,action);else action(cell); }
+    if (['Enter','F2'].includes(event.key)) {
+      event.preventDefault();
+      const action=next=>{
+        if (event.key==='Enter' && next.dataset.kind==='time' && !next.dataset.compactInput) editTime(next,null,event.timeStamp);
+        else open(next,null,event.timeStamp);
+      };
+      if (window.VitrineRows && !cell.isConnected) window.VitrineRows.activate(cell,action);
+      else action(cell);
+    }
   });
   function clipboardRowContext(event) {
     if (!isTripGrid || event.target.closest('input,textarea,select,[contenteditable="true"]')) return false;
@@ -1886,7 +1907,7 @@
       const editor = active;
       try {
         const response = await fetch(window.VitrineGridScope.url('/api/vitrine/paste-check'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({row:Number(target.dataset.row),column:target.dataset.column,value,paste,
-          revision:Number(target.dataset.revision || 0),baseHash:target.dataset.base,
+          revision:Number(target.dataset.revision || 0),baseHash:window.VitrineGridScope.baseHash(target),
           ...(fleetGroups.length && target.dataset.column==='P' ? {fleetGroup:{P:value},birthRevision:fleetBirthRevision(target)} : {})})});
         const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || 'Не удалось проверить формат.');
         if (active !== editor) return;

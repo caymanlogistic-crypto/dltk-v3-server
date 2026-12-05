@@ -283,7 +283,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
             $tableId=wquery('SELECT table_id FROM catalog_bindings WHERE catalog_id=? ORDER BY table_id LIMIT 1',[$cid])->fetchColumn();
             if ($tableId) $audit['tableId']=(int)$tableId;
         }
-        workspace_audit($audit+['before'=>$before,'after'=>$after,'action'=>$action]);
+        workspace_audit($audit+['before'=>$before,'after'=>$after+['_historyCatalogId'=>$cid],'action'=>$action]);
         $event=['catalogId'=>$cid,'id'=>$id,'name'=>$name,'beforeName'=>$old['name']??null,'kind'=>$catalog['kind'],'color'=>$color,'active'=>$active,'revision'=>$revision,'bindings'=>wquery('SELECT b.table_id AS tableId,t.slug AS tableSlug,b.field_key AS fieldKey FROM catalog_bindings b JOIN table_definitions t ON t.id=b.table_id WHERE b.catalog_id=?',[$cid])->fetchAll()];
         if ($catalog['kind']==='container-types') {
             $event['containerRule']=$containerRule??workspace_container_type_profile($name,workspace_client_catalog_metadata('container_type_rule_'.$id));

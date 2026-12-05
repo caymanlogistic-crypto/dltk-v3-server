@@ -18,7 +18,7 @@
     const draft=cell.closest('[data-trip-draft]');
     const anchor=draft?.dataset.tripDraftAnchor;
     return {row:Number(cell.dataset.row),column:cell.dataset.column,value,
-      revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,
+      revision:Number(cell.dataset.revision),baseHash:window.VitrineGridScope.baseHash(cell),
       ...(anchor ? {draftAnchor:Number(anchor)} : {}),
       ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
   }
@@ -260,7 +260,7 @@
         if (removed.has(item.row)) return {cell:null,payload:item};
         const cell=cellAt(byId.get(String(item.row)),item.column);
         check(cell);
-        if (Number(cell.dataset.revision)!==item.revision || cell.dataset.base!==item.baseHash) {
+        if (Number(cell.dataset.revision)!==item.revision || window.VitrineGridScope.baseHash(cell)!==item.baseHash) {
           throw new Error('После вставки диапазон изменился. Отмена не выполнена.');
         }
         return {cell,payload:item};

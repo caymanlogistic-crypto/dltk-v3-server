@@ -67,32 +67,55 @@
       }
       const normalize = value => value.trim().replace(/\s+/g,' ').toLocaleLowerCase('ru').replace(/ё/g,'е');
       let opened = false, activeIndex = -1, typed = '', typedAt = 0, filtering = false;
+      let selectedDisplay = field.value;
+      const byDisplay = new Map();
       let visible = options.map((_,index)=>index);
-      const renderOptions = () => options.map((option,index) => {
-        const node = document.createElement('div'); node.className = 'cs-option'; node.id = id + '-' + index;
-        node.setAttribute('role','option'); node.setAttribute('aria-selected',String(displayValue(option) === field.value));
-        if (withSwatches) {
-          const chip = document.createElement('span');
-          chip.className = 'vitrine-select-chip';
-          if (/^#[0-9a-f]{6}$/i.test(option.color || '')) window.VitrineDisplay.paint(chip,option.color);
-          chip.setAttribute('aria-hidden','true');
-          node.append(chip);
-        }
-        const label = document.createElement('span'); label.className = 'cs-value'; label.textContent = option.label; node.append(label);
-        node.addEventListener('mousedown',event => event.preventDefault());
-        node.addEventListener('click',event => { event.stopPropagation(); choose(index); });
-        node.addEventListener('pointermove',() => activate(index));
-        list.append(node); return node;
-      });
+      function renderOptions() {
+        byDisplay.clear();
+        selectedDisplay=field.value;
+        activeIndex=-1;
+        return options.map((option,index) => {
+          const node = document.createElement('div'); node.className = 'cs-option'; node.id = id + '-' + index;
+          const display=displayValue(option);
+          const group=byDisplay.get(display)??[];
+          group.push(node);
+          byDisplay.set(display,group);
+          node.setAttribute('role','option');
+          node.classList.toggle('is-selected',display===selectedDisplay);
+          node.setAttribute('aria-selected',String(display===selectedDisplay));
+          if (withSwatches) {
+            const chip = document.createElement('span');
+            chip.className = 'vitrine-select-chip';
+            if (/^#[0-9a-f]{6}$/i.test(option.color || '')) window.VitrineDisplay.paint(chip,option.color);
+            chip.setAttribute('aria-hidden','true');
+            node.append(chip);
+          }
+          const label = document.createElement('span'); label.className = 'cs-value'; label.textContent = option.label; node.append(label);
+          node.addEventListener('mousedown',event => event.preventDefault());
+          node.addEventListener('click',event => { event.stopPropagation(); choose(index); });
+          node.addEventListener('pointermove',() => { if (index!==activeIndex || selectedDisplay!==field.value) activate(index); });
+          list.append(node); return node;
+        });
+      }
       let nodes = renderOptions();
       function selectedIndex() { return options.findIndex(option => displayValue(option) === field.value); }
       function activate(index) {
+        if (selectedDisplay!==field.value) {
+          for (const node of byDisplay.get(selectedDisplay)??[]) {
+            node.classList.remove('is-selected');
+            node.setAttribute('aria-selected','false');
+          }
+          selectedDisplay=field.value;
+          for (const node of byDisplay.get(selectedDisplay)??[]) {
+            node.classList.add('is-selected');
+            node.setAttribute('aria-selected','true');
+          }
+        }
+        if (activeIndex!==index) {
+          nodes[activeIndex]?.classList.remove('is-active');
+          nodes[index]?.classList.add('is-active');
+        }
         activeIndex = index;
-        nodes.forEach((node,i) => {
-          const selected = displayValue(options[i]) === field.value;
-          node.classList.toggle('is-selected',selected); node.setAttribute('aria-selected',String(selected));
-          node.classList.toggle('is-active',i === index);
-        });
         const node=nodes[index];
         if (!node) {
           field.removeAttribute('aria-activedescendant');

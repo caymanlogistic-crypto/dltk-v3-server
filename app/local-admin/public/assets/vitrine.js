@@ -5,11 +5,21 @@ function fitTimeColumn() {
   const style = getComputedStyle(header);
   const label = header.querySelector('.vitrine-column-label');
   const width = Math.ceil(label.getBoundingClientRect().width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
-  header.closest('table').style.setProperty('--time-column-width',width + 'px');
+  const table=header.closest('table');
+  const size=width+'px';
+  if (table.style.getPropertyValue('--time-column-width')!==size) table.style.setProperty('--time-column-width',size);
 }
 fitTimeColumn();
-document.fonts.ready.then(fitTimeColumn);
-window.addEventListener('vitrine-columns-updated',fitTimeColumn);
+let timeColumnFrame=0;
+function scheduleTimeColumn() {
+  if (timeColumnFrame) return;
+  timeColumnFrame=requestAnimationFrame(()=>{
+    timeColumnFrame=0;
+    fitTimeColumn();
+  });
+}
+document.fonts.ready.then(scheduleTimeColumn);
+window.addEventListener('vitrine-columns-updated',scheduleTimeColumn);
 const folders = Array.from(document.querySelectorAll('.vitrine-folder'));
 function placeMenu(folder, trigger) {
   const {bottom, left} = trigger.getBoundingClientRect();

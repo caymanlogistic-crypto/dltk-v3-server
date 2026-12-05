@@ -8,7 +8,7 @@
   const supported = PerformanceObserver.supportedEntryTypes || [];
   const recentInteractions = new Set();
   let lastFlush = -2000;
-  let editorInput = null;
+  let editorAttempt = null;
   let liveSince = null;
   let disconnected = false;
   let sending = false;
@@ -42,8 +42,8 @@
     pending.push(record);
   }
 
-  function flush() {
-    if (!pending.length || sending || performance.now() - lastFlush < 2000) return;
+  function flush(final = false) {
+    if (!pending.length || (!final && (sending || performance.now() - lastFlush < 2000))) return;
     lastFlush = performance.now();
     const records = pending.splice(0, 24);
     records[0] = {...records[0], device};
@@ -147,21 +147,43 @@
     recordBrowser(operation, entry.duration, stages);
   });
 
-  function editorStarted(event) {
-    if (event.target instanceof Element && event.target.closest('.vitrine-table')) {
-      editorInput = event.timeStamp;
-    }
+  function abandonEditor(attempt) {
+    if (!editorAttempt || editorAttempt.opening !== attempt) return;
+    clearTimeout(editorAttempt.timer);
+    recordBrowser('editor_incomplete',performance.now()-editorAttempt.time);
+    editorAttempt=null;
   }
-
-  window.addEventListener('keydown', editorStarted, {capture:true, passive:true});
-  window.addEventListener('dblclick', editorStarted, {capture:true, passive:true});
-  window.addEventListener('vitrine-editor-opened', () => {
-    const started = editorInput;
-    editorInput = null;
-    if (started !== null && performance.now() - started <= 1000) {
-      afterPaint(time => recordBrowser('open_editor', time - started));
-    }
+  window.addEventListener('vitrine-editor-starting', ({detail:{opening}}) => {
+    if (!opening) return;
+    if (editorAttempt) abandonEditor(editorAttempt.opening);
+    editorAttempt={opening,time:opening.startedAt,timer:setTimeout(()=>abandonEditor(opening),30000)};
   });
+  window.addEventListener('vitrine-editor-opened', ({detail:{opening}}) => {
+    if (!editorAttempt || editorAttempt.opening !== opening) return;
+    const {time,timer}=editorAttempt;
+    clearTimeout(timer);
+    editorAttempt=null;
+    afterPaint(visible => recordBrowser('open_editor',visible-time));
+  });
+
+  window.addEventListener('vitrine-document-revealed', async () => {
+    try { await window.VitrineRows?.ready(); }
+    catch { return; }
+    afterPaint(visible=>recordBrowser('grid_interactive',visible));
+  },{once:true});
+
+  window.addEventListener('vitrine-tab-ready', () => {
+    const mark=performance.getEntriesByName('vitrine-tab-ready','mark').at(-1);
+    if (!mark) return;
+    const assets=performance.getEntriesByType('resource').filter(entry=>{
+      if (!['link','script','css'].includes(entry.initiatorType) || entry.responseEnd>mark.startTime) return false;
+      const url=new URL(entry.name,location.href);
+      return url.origin===location.origin && url.pathname.startsWith(base+'/assets/') && /\.(css|js)$/.test(url.pathname);
+    });
+    if (assets.length) recordBrowser('startup_assets',
+      Math.max(...assets.map(entry=>entry.responseEnd))-Math.min(...assets.map(entry=>entry.startTime)),
+      {asset_kib:rounded(assets.reduce((total,entry)=>total+entry.transferSize,0)/1024)});
+  },{once:true});
 
   function measureNavigation(time) {
     if (navigationMeasured) return;
@@ -195,5 +217,8 @@
   });
   setInterval(flush, 30000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-  window.addEventListener('pagehide', flush);
+  window.addEventListener('pagehide', () => {
+    if (editorAttempt) abandonEditor(editorAttempt.opening);
+    flush(true);
+  });
 })();

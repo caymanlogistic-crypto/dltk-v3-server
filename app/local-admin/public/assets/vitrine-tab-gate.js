@@ -163,6 +163,7 @@
     workspace.inert = false;
     if (skip) skip.hidden = false;
     performance.mark('vitrine-tab-ready');
+    window.dispatchEvent(new Event('vitrine-tab-ready'));
     window.VitrinePageNavigation?.waitFor(window.VitrineRows?.ready());
     window.VitrinePageNavigation?.ready();
   }

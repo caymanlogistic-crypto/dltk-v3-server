@@ -172,7 +172,7 @@
     button.setAttribute('aria-busy','true');
     try {
       const state = await request('set_access',{
-        row:Number(cell.dataset.row),revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,
+        row:Number(cell.dataset.row),revision:Number(cell.dataset.revision),baseHash:window.VitrineGridScope.baseHash(cell),
         paused:button.dataset.employeeAccessIndicator==='active'
       });
       for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
@@ -347,7 +347,7 @@
     if (!cell || pending) return;
     const tr = cell.closest('tr');
     const action = forcedAction || archiveActionFor(tr);
-    const row = {row:Number(cell.dataset.row),revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,rowToken:tr.dataset.rowToken};
+    const row = {row:Number(cell.dataset.row),revision:Number(cell.dataset.revision),baseHash:window.VitrineGridScope.baseHash(cell),rowToken:tr.dataset.rowToken};
     if (action==='change_discount_row') {
       row.discountRow=rowDiscount(tr);
       if (!row.discountRow) return;

@@ -38,10 +38,13 @@ function workspace_client_validate_requisites(array $values): array {
     return $requisites;
 }
 
-function workspace_client_requisites(int $catalogId): array {
+function workspace_client_requisites(int $catalogId,?array $clientIds=null): array {
+    if ($clientIds===[]) return [];
+    $args=[$catalogId];
+    $filter=workspace_client_id_filter('e.id',$clientIds,$args);
     $rows=wquery("SELECT e.id,m.value FROM catalog_entries e
         JOIN workspace_meta m ON m.key=CONCAT('client_requisites_',e.id)
-        WHERE e.catalog_id=?",[$catalogId])->fetchAll();
+        WHERE e.catalog_id=?".$filter,$args)->fetchAll();
     $requisites=[];
     foreach ($rows as $row) $requisites[(int)$row['id']]=json_decode($row['value'],true) ?? [];
     return $requisites;
@@ -96,10 +99,7 @@ function workspace_client_grid_data(?array $requestedRows=null,bool $complete=fa
     $clientFilter=workspace_directory_client_filter($catalogId);
     $unloadCatalog=$table['unloadCatalogId'];
     $canViewUnload=$unloadCatalog!==null;
-    $pointCounts=$canViewUnload ? workspace_client_unload_counts($unloadCatalog) : [];
     $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 160) : '';
-    $managers = workspace_client_manager_values($catalogId);
-    $requisites = workspace_client_requisites($catalogId);
     $emptyRequisites = array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
     $entries = wquery(
         "SELECT id,name,revision,active FROM catalog_entries e WHERE catalog_id=?
@@ -108,19 +108,36 @@ function workspace_client_grid_data(?array $requestedRows=null,bool $complete=fa
         $showAll ? [$catalogId] : [$catalogId, (int)!$archive],
     )->fetchAll();
     if (!$archive) $entries=workspace_directory_order_entries($entries,$catalogId);
+    if ($clientFilter) {
+        $entries=array_values(array_filter($entries,static fn(array $entry): bool=>(int)$entry['id']===(int)$clientFilter['id']));
+    }
+    $requested = $requestedRows === null ? null : array_fill_keys($requestedRows,true);
+    $detailIds=null;
+    if (!$complete && $search==='') {
+        $entryIds=array_column($entries,'id');
+        $detailIds=$requested===null ? array_slice($entryIds,0,100) : array_values(array_filter(
+            $entryIds,static fn(int $id): bool=>isset($requested[$id])));
+    }
+    $managers=workspace_client_manager_values($catalogId,$detailIds);
+    $requisites=workspace_client_requisites($catalogId,$detailIds);
+    $pointCounts=$canViewUnload ? workspace_client_unload_counts($unloadCatalog,$detailIds) : [];
     $rows = [];
     $rowIds = [];
-    $requested = $requestedRows === null ? null : array_fill_keys($requestedRows, true);
     foreach ($entries as $entry) {
         $entryId = (int)$entry['id'];
-        if ($clientFilter && $entryId!==(int)$clientFilter['id']) continue;
+        if ($search==='') {
+            $rowIds[]=$entryId;
+            if (!$complete && ($requested===null ? count($rows)>=100 : !isset($requested[$entryId]))) continue;
+        }
         $manager = $managers[$entryId] ?? '';
         $name = $entry['name'];
         $clientRequisites = ($requisites[$entryId] ?? []) + $emptyRequisites;
         $values = ['A'=>$name, 'B'=>$manager] + $clientRequisites;
-        if ($search !== '' && mb_stripos(implode(' ', $values), $search) === false) continue;
-        $rowIds[] = $entryId;
-        if (!$complete && ($requested === null ? count($rows) >= 100 : !isset($requested[$entryId]))) continue;
+        if ($search !== '') {
+            if (mb_stripos(implode(' ', $values), $search) === false) continue;
+            $rowIds[]=$entryId;
+            if (!$complete && ($requested===null ? count($rows)>=100 : !isset($requested[$entryId]))) continue;
+        }
         if ($canViewUnload) $values['C']=workspace_client_unload_count_label($pointCounts[$entryId]??0);
         $kinds = ['A'=>'text','B'=>$table['hasManagerCard']?'client-managers':'text'];
         $version = ['revision'=>(int)$entry['revision']];

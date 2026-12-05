@@ -177,6 +177,33 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIsNone(clean(event(elapsed=True)))
         self.assertIsNone(clean(event(source={})))
 
+    def test_failure_category_is_safe_and_does_not_change_existing_error_counts(self):
+        classified = clean(event(status=409, outcome='error', failure='revision_conflict',
+                                 stages={'writer_wait':30, 'writer_hold':50}))
+        self.assertEqual('revision_conflict', classified['failure'])
+        self.assertEqual({'writer_wait':30, 'writer_hold':50}, classified['stages'])
+        self.assertNotIn('failure', clean(event(status=503, failure='private server message')))
+
+    def test_browser_event_without_phases_is_collected_from_older_packet_shape(self):
+        sample=clean(event(source='browser',operation='grid_interactive',elapsed=650,stages=[]))
+        self.assertEqual('grid_interactive', sample['op'])
+        self.assertEqual({}, sample['stages'])
+
+    def test_detail_quota_keeps_an_operation_and_its_correlated_samples(self):
+        rare = 'f'*24
+        self.store.record(event(request_id=rare, operation='save_cell', elapsed=800,
+                                outcome='error', status=409, failure='revision_conflict'), NOW, 'abc')
+        self.store.record(event(request_id=rare, source='resource', operation=None, elapsed=1000),
+                          NOW+1, 'abc')
+        for i in range(90):
+            self.store.record(event(request_id=f"{i+1:024x}", operation='load_rows', elapsed=1000),
+                              NOW+2+i, 'abc')
+        self.store.flush(NOW+100, None)
+        details = self.store.report(NOW+100, 'abc', True, {})['details']
+        selected, = (trace for trace in details if trace.get('server',{}).get('id')==rare)
+        self.assertEqual('revision_conflict', selected['server']['failure'])
+        self.assertEqual(1000, selected['resource']['ms'])
+
     def test_histogram_counts_fast_and_slow_with_details_separate(self):
         for i in range(60):
             self.store.record(event(request_id=f"{i+65536:024x}", elapsed=450), NOW, 'abc')

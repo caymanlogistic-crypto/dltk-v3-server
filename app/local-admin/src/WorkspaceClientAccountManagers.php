@@ -30,10 +30,10 @@ function workspace_client_guard_manager_cell(array $body,bool $pasteCheck): void
     if ($legacyCatalog) workspace_require('catalog',(string)$legacyCatalog,'view');
 }
 
-function workspace_client_account_manager_links(int $catalogId,?int $clientId=null,?array $accounts=null): array {
+function workspace_client_account_manager_links(int $catalogId,int|array|null $clientId=null,?array $accounts=null): array {
     $accounts ??= array_column(workspace_employee_records(),null,'id');
-    $filter=$clientId===null ? '' : ' AND l.client_id=?';
-    $args=$clientId===null ? [$catalogId] : [$catalogId,$clientId];
+    $args=[$catalogId];
+    $filter=workspace_client_id_filter('l.client_id',$clientId,$args);
     $rows=wquery('SELECT l.client_id,l.account_id,l.legacy_manager_id,l.position,l.fallback_label
         FROM client_account_manager_links l JOIN catalog_entries c ON c.id=l.client_id
         WHERE c.catalog_id=?'.$filter.' ORDER BY l.client_id,l.position',$args)->fetchAll();

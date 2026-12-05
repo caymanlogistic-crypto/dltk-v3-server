@@ -121,13 +121,15 @@ function page(locks, settings = {}) {
     navigation:{activation:settings.activation ?? null},
     setTimeout(callback) { const id = Symbol(); timers.set(id,callback); return id; },
     clearTimeout(id) { timers.delete(id); }});
+  state.readySignals=0;
+  window.addEventListener('vitrine-tab-ready',()=>state.readySignals++);
   window.parent = settings.frame || window;
   if (settings.pageTransition) window.VitrinePageNavigation = {
     awaiting:() => true, reveal:() => {}, waitFor:() => {}, ready:() => {},
   };
   if (settings.initialLive) window.WorkspaceLive = {stop:() => state.stopped++};
   const context = {
-    window, document, navigator:{locks}, URL, AbortController,
+    window, document, navigator:{locks}, URL, AbortController, Event:class {constructor(type) { this.type=type; }},
     location:{href:settings.legacy ? 'https://example.test/dltk-v3/workspace?section=catalogs'
       : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH' + (settings.login ? '&from=login' : ''),
     reload:() => state.reloads++, replace:url => { state.replacement = url.toString(); }},
@@ -398,6 +400,7 @@ async function check() {
   await flush();
   assert.deepEqual(primary.state.loaded, ['/assets/editor.js', '/assets/workspace-live.js']);
   assert.deepEqual(primary.state.marks, ['vitrine-tab-acquired', 'vitrine-tab-ready']);
+  assert.equal(primary.state.readySignals,1);
   assert.equal(primary.shell.inert, false);
   assert.match(duplicate.heading.textContent, /другой вкладке/);
   assert.deepEqual([duplicate.shell.hidden, duplicate.state.loaded.length, duplicate.state.requests], [true,0,0]);

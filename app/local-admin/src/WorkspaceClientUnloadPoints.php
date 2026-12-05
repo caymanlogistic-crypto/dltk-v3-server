@@ -12,11 +12,14 @@ function workspace_client_unload_count_label(int $count): string {
     return $count.' '.$word.' выгрузки';
 }
 
-function workspace_client_unload_counts(int $catalogId): array {
+function workspace_client_unload_counts(int $catalogId,?array $clientIds=null): array {
+    if ($clientIds===[]) return [];
     $review=workspace_unload_review_ids($catalogId);
     $counts=[];
+    $args=[$catalogId];
+    $filter=workspace_client_id_filter('p.client_id',$clientIds,$args);
     $rows=wquery('SELECT e.id,p.client_id FROM catalog_entries e JOIN unload_points p ON p.entry_id=e.id
-        WHERE e.catalog_id=? AND e.active=TRUE AND p.client_id IS NOT NULL',[$catalogId])->fetchAll();
+        WHERE e.catalog_id=? AND e.active=TRUE AND p.client_id IS NOT NULL'.$filter,$args)->fetchAll();
     foreach ($rows as $row) {
         if (!isset($review[$row['id']])) $counts[$row['client_id']]=($counts[$row['client_id']]??0)+1;
     }

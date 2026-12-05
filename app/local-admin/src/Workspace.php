@@ -25,6 +25,7 @@ require_once __DIR__.'/WorkspaceTripInitialWindow.php';
 require_once __DIR__.'/WorkspaceUndo.php';
 require_once __DIR__.'/WorkspaceActivity.php';
 require_once __DIR__.'/WorkspaceTickets.php';
+require_once __DIR__.'/WorkspaceHistoryAccess.php';
 
 function workspace_database_dsn(array $config): string {
     $endpoint=($config['DB_SOCKET']??'')!==''?'unix_socket='.$config['DB_SOCKET']:'host='.$config['DB_HOST'].';port='.$config['DB_PORT'];
@@ -465,7 +466,14 @@ function workspace_create_record(array $table,?string $tripDate=null,?string $di
 function workspace_begin(): void {
     workspace_db()->beginTransaction();
     // One short writer lock gives outbox IDs commit order. No locks while the user types.
-    wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
+    $diagnostics=class_exists(DiagnosticsRequest::class,false) ? DiagnosticsRequest::$active : null;
+    $lockStart=$diagnostics ? hrtime(true) : null;
+    try {
+        wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
+    } finally {
+        $diagnostics?->add('writer_wait',$lockStart);
+    }
+    $diagnostics?->writerAcquired();
     workspace_undo_begin();
     WorkspaceActivityOperation::begin();
 }
@@ -627,6 +635,7 @@ function workspace_api(string $path): never {
         $limit=max(1,min(100,(int)($_GET['limit']??50)));$rows=wquery('SELECT h.*,t.title AS table_title,t.slug AS table_slug FROM change_history h LEFT JOIN table_definitions t ON t.id=h.table_id WHERE '.implode(' AND ',$where).' ORDER BY h.id DESC LIMIT '.($limit+1),$args)->fetchAll();$more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$events=[];
         $fleetDocuments=workspace_fleet_catalog('fleet-drivers')>0;
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
+            if ($r['field_key'] !== null && $r['table_id'] && !workspace_history_field_visible($r,$r['field_key'])) continue;
             if ($r['table_slug']==='vyvoz') {
                 if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) continue;
                 if (in_array($r['field_key'],[...WORKSPACE_TRIP_INVOICE_COLUMNS,'X','Y'],true) &&
@@ -663,7 +672,22 @@ function workspace_api(string $path): never {
                 && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
                 $r['before_value']=$r['after_value']=null;
             }
-            $events[]=['id'=>(int)$r['id'],'createdAt'=>utc_iso($r['created_at']),'actorName'=>$r['actor_name'],'actorId'=>$r['actor_id'],'tableTitle'=>$r['table_title']??'Система / справочники','rowNumber'=>$r['row_num'],'recordId'=>$r['record_id'],'columnLabel'=>$r['column_label'],'column'=>$r['field_key'],'beforeValue'=>json_decode($r['before_value']??'null',true),'afterValue'=>json_decode($r['after_value']??'null',true),'action'=>$r['action'],'category'=>$r['category'],'operationId'=>$r['operation_id']];}
+            $before=json_decode($r['before_value']??'null',true);
+            $after=json_decode($r['after_value']??'null',true);
+            if (!workspace_history_catalog_visible($r,$before,$after)) continue;
+            if ($r['category']==='catalog-order' && is_array($after['_historySource']??null)
+                && $r['column_label']==='Порядок строк справочника') {
+                $after=$after['position'];
+            }
+            if (is_array($before)) unset($before['_historyCatalogId'],$before['_historySource']);
+            if (is_array($after)) unset($after['_historyCatalogId'],$after['_historySource']);
+            if ($r['table_id'] && $r['field_key']===null && $r['category']==='row') {
+                $hideTripDate=workspace_history_trip_date_hidden($r);
+                $before=workspace_history_row_values($r,$before,$hideTripDate);
+                $after=workspace_history_row_values($r,$after,$hideTripDate);
+                if ($hideTripDate && workspace_history_dated_draft($r['row_num'])) $r['row_num']=null;
+            }
+            $events[]=['id'=>(int)$r['id'],'createdAt'=>utc_iso($r['created_at']),'actorName'=>$r['actor_name'],'actorId'=>$r['actor_id'],'tableTitle'=>$r['table_title']??'Система / справочники','rowNumber'=>$r['row_num'],'recordId'=>$r['record_id'],'columnLabel'=>$r['column_label'],'column'=>$r['field_key'],'beforeValue'=>$before,'afterValue'=>$after,'action'=>$r['action'],'category'=>$r['category'],'operationId'=>$r['operation_id']];}
         json_response(['events'=>$events,'nextCursor'=>$more&&$rows?(int)end($rows)['id']:null]);
     }
     if($path==='/api/workspace/users')workspace_employees_endpoint($method);

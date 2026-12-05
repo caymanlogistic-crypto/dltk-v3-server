@@ -340,7 +340,7 @@
   }
   async function fetchRows(wanted, search, excelColumns=null){
     const url=window.VitrineGridScope.url('/api/vitrine/rows',{rowFilters:true,ids:wanted,search})+
-      (excelColumns===null ? '' : '&excelColumns='+encodeURIComponent(excelColumns.join(',')));
+      (excelColumns===null ? '&rowBase=1' : '&excelColumns='+encodeURIComponent(excelColumns.join(',')));
     const response=await fetch(url,{credentials:'same-origin'});
     const result=await response.json().catch(() => null);
     const hasRows=Array.isArray(result?.rowIds) && typeof result.html==='string';
