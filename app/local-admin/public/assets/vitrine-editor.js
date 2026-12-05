@@ -53,7 +53,7 @@
       if (cell) repaintFieldColor(cell,statusOptions[code]?.color || '');
     }
   }
-  function colorStatusControl(cell,selected,isCurrent) {
+  function colorStatusControl(cell,{selected,inTransport=false}={}) {
     const column=cell.dataset.column;
     const fieldColor=fieldColorLists[column];
     if (!fieldColor && !cell.hasAttribute('data-order-status')) return null;
@@ -64,18 +64,20 @@
       value:code,label:status.label,color:status.color
     }))];
     const initialStatus=statuses[initial] ? initial : '';
-    const picker=window.VitrineSelect.create(options(),initialStatus,{showColorSwatches:true,showLabels:true});
+    const picker=window.VitrineSelect.create(options(),initialStatus,{showColorSwatches:true,showLabels:true,floating:inTransport});
     picker.field.setAttribute('aria-label',label);
-    picker.field.classList.add('vitrine-editor-field');
-    const group=element('div','vitrine-editor-field-group vitrine-editor-status-group');
+    const group=element('div','vitrine-editor-field-group');
     group.append(element('div','field-label',label),picker.element);
+    if (inTransport) return {group,picker,options,initialStatus};
+    picker.field.classList.add('vitrine-editor-field');
+    group.classList.add('vitrine-editor-status-group');
     window.VitrineQuickCatalog?.attach(picker,fieldColor ? 'fieldColor'+column : 'orderStatus',cell,data=>{
       const current=picker.resolveValue();
       for (const code of Object.keys(statuses)) delete statuses[code];
       Object.assign(statuses,data.orderStatuses);
       if (picker.field.isConnected) picker.replaceOptions(options(),current);
       repaintFieldColors(column,statuses);
-    },isCurrent);
+    });
     if (fieldColor) group.querySelector('[data-quick-open]')?.setAttribute('aria-label','Открыть справочник — '+label);
     return {group,picker,options,initialStatus};
   }

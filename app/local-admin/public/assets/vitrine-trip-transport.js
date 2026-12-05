@@ -19,7 +19,7 @@
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
   const fields=dialog.querySelector('[data-transport-fields]');
   const carrierLock=dialog.querySelector('[data-transport-carrier-delivered]');
-  const driverGroup=dialog.querySelector('[data-transport-driver]');
+  const driverGroup=dialog.querySelector('[data-transport-driver-row]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   const restrictDates=document.querySelector('meta[name="workspace-date-restrictions"]')?.content!=='off';
   const driverCalendars=Array.from(addDriver.querySelectorAll('[data-calendar-kind]'),field=>{
@@ -122,13 +122,18 @@
     state.tractor.addButton.disabled=state.trailer.addButton.disabled=state.saving || !hasCarrier;
     if (state.driver) state.driver.field.disabled=state.driver.addButton.disabled=state.saving;
   }
-  function attachStatus(state,field,slot,identity) {
+  function attachStatus(state,field,identity) {
     const cell=state.origin.parentElement.querySelector('td[data-column="'+field+'"]');
     if (!cell) return;
-    const color=window.VitrineGrid.colorStatusControl(cell,state.data.fieldStatuses?.[field] ?? '',()=>active===state && dialog.open);
+    const color=window.VitrineGrid.colorStatusControl(cell,{
+      selected:state.data.fieldStatuses?.[field] ?? '',
+      inTransport:true,
+    });
     if (!color) return;
     state.colors[field]={...color,identity,initialIdentity:identity};
-    dialog.querySelector('[data-transport-'+slot+']').append(color.group);
+    const slot=dialog.querySelector('[data-transport-party-status="'+field+'"]');
+    slot.replaceChildren(color.group);
+    slot.hidden=false;
     color.picker.field.addEventListener('change',()=>update(state));
   }
   function showFleet(state,tractor='',trailer='',initial=false) {
@@ -235,8 +240,9 @@
       const initial=data.carrierId || (data.carrierLabel ? 'legacy' : '');
       if (initial==='legacy') carriers.splice(1,0,text(data.carrierLabel,'legacy'));
       state.data=data;
+      for (const slot of fields.querySelectorAll('[data-transport-party-status]')) slot.hidden=true;
       state.carrier=picker('carrier','Перевозчик',carriers,initial);
-      attachStatus(state,'S','carrier',initial);
+      attachStatus(state,'S',initial);
       state.tractor=picker('tractor','Тягач',[], '',true);
       state.trailer=picker('trailer','Полуприцеп',[], '',true);
       driverGroup.hidden=!data.drivers;
@@ -245,7 +251,7 @@
         const driverId=data.driverId || (data.driverLabel ? 'legacy' : '');
         if (driverId==='legacy') drivers.splice(1,0,text(data.driverLabel,'legacy'));
         state.driver=picker('driver','Водитель',drivers,driverId);
-        attachStatus(state,'P','driver',driverId);
+        attachStatus(state,'P',driverId);
       }
       state.carrier.field.addEventListener('change',()=>{
         const next=state.carrier.resolveValue();
