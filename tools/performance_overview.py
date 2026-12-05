@@ -8,6 +8,8 @@ MEASUREMENTS = ('visible', 'resource', 'server')
 MIN_SAMPLES = 10
 MAX_PENDING = 1024
 MAX_STORED = 24000
+BUCKET_SECONDS = 900
+DAY_SECONDS = 86400
 
 
 def actor_id(value):
@@ -38,7 +40,7 @@ class Overview:
         actor, section, source = (event.get(key) for key in ('actor', 'section', 'source'))
         if not actor or section not in SECTIONS or source not in MEASUREMENTS or event['outcome'] != 'ok':
             return
-        minute = now // 900 * 900
+        minute = now // BUCKET_SECONDS * BUCKET_SECONDS
         key = (minute, release, section, event['op'], source, actor, ceiling)
         if key in self.pending or len(self.pending) < MAX_PENDING:
             row = self.pending.setdefault(key, [0, 0])
@@ -51,7 +53,8 @@ class Overview:
             ((*key, *hits) for key, hits in self.pending.items()))
 
     def expire(self, now):
-        self.db.execute('DELETE FROM overview WHERE minute < ?', (now - 86400,))
+        cutoff = (now - DAY_SECONDS) // BUCKET_SECONDS * BUCKET_SECONDS
+        self.db.execute('DELETE FROM overview WHERE minute < ?', (cutoff,))
         self.db.execute("""DELETE FROM overview WHERE (minute,release,section,op,source,actor,ceiling) IN
             (SELECT minute,release,section,op,source,actor,ceiling FROM overview
              ORDER BY minute DESC,release,section,op,source,actor,ceiling LIMIT -1 OFFSET ?)""", (MAX_STORED,))
@@ -62,8 +65,10 @@ class Overview:
     def report(self, since, release, operations):
         by_group = defaultdict(dict)
         for section, op, source, actor, ceiling, hits, slow in self.db.execute("""SELECT section,op,source,actor,
-            ceiling,SUM(hits),SUM(slow) FROM overview WHERE minute>=? AND release=?
-            GROUP BY section,op,source,actor,ceiling""", (since, release)):
+            ceiling,SUM(hits),SUM(slow) FROM overview WHERE minute>=? AND (? IS NULL OR release=?)
+            GROUP BY section,op,source,actor,ceiling""", (since, release, release)):
+            if op not in operations:
+                continue
             person = by_group[section, op, source].setdefault(actor, [Counter(), 0, 0])
             person[0][ceiling] += hits
             person[1] += hits

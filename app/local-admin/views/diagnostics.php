@@ -42,7 +42,8 @@ $stageNames = ['session'=>'Начало PHP и сессия', 'auth'=>'Авто�
 $comparison = $report['comparison'] ?? null;
 $summary = $report[$day ? 'day' : 'summary'] ?? [];
 $cutoff = ($report['timestamp'] ?? time()) - ($day ? 86400 : 3600);
-$details = array_filter($report['details'] ?? [], static fn(array $trace): bool => $trace['recorded'] >= $cutoff);
+$periodDetails = $day ? ($report['dayDetails'] ?? $report['details'] ?? []) : ($report['details'] ?? []);
+$details = array_filter($periodDetails, static fn(array $trace): bool => $trace['recorded'] >= $cutoff);
 if ($filter !== null) {
     $summary = array_filter($summary, static fn(array $row): bool => $row['op'] === $filter);
     $details = array_filter($details, static fn(array $trace): bool => in_array($filter,
