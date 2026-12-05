@@ -90,15 +90,6 @@ function vitrine_save_range(?string $directory, array $body): array {
             $result['createdRows']=(object)($result['createdRows']??[]);
             return $result;
         }
-        if ($directory===null) {
-            $protectedTargets=[];
-            foreach ($targets as $row=>$changes) {
-                if ($row>0 && ($protected=array_intersect_key($changes,WORKSPACE_TRIP_DELIVERED_FIELDS))) {
-                    $protectedTargets[$row]=$protected;
-                }
-            }
-            if ($protectedTargets) workspace_trip_require_delivered_confirmation(workspace_table(),$protectedTargets,$deliveryRequest);
-        }
         $activity = WorkspaceActivityOperation::$current;
         if ($activity !== null) $activity->range = $clearing ? 'clear' : ($paste ? 'paste' : 'undo');
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
@@ -172,6 +163,21 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
         }
         $data = $directory === null ? vitrine_data(array_values($ids)) : null;
+        if (($data['table']['slug']??null)==='vyvoz') {
+            $protectedTargets=[];
+            $byRow=array_column($data['rows'],null,'rowIndex');
+            foreach ($targets as $row=>$changes) {
+                if ($row<=0) continue;
+                $protected=array_intersect_key($changes,WORKSPACE_TRIP_DELIVERED_FIELDS);
+                $vehicle=$changes['O']??null;
+                if ($paste && ($vehicle['value']??'')!=='' && workspace_trip_transport_copy_source($vehicle['source']??null,'O')) {
+                    $source=$byRow[$vehicle['source']['row']??0]??null;
+                    if ($source!==null && ($source['values']['S']??'')!==($byRow[$row]['values']['S']??'')) $protected['S']=true;
+                }
+                if ($protected) $protectedTargets[$row]=$protected;
+            }
+            if ($protectedTargets) workspace_trip_require_delivered_confirmation($data['table'],$protectedTargets,$deliveryRequest);
+        }
         $directoryRows = $directory === null ? [] :
             array_column(workspace_directory_grid_data($directory,array_keys($targets))['rows'],null,'rowIndex');
         $versions = $results = $updated = $refreshUnload = [];
@@ -196,7 +202,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             if ($row<0 && trim($value)==='') continue;
             $reset = !$paste && $directory === null && ($cell['reset']??false) === true;
             $clear = $value === '' && !$reset;
-            $cell = array_intersect_key($cell,array_flip(['row','column','value','revision','baseHash','source']));
+            $cell = array_intersect_key($cell,array_flip(['row','column','value','revision','baseHash','source','transportRevisions']));
             $cell['requestId'] = $request.':'.$index;
             $cell['reset'] = $reset;
             $cell['editAction'] = $clear ? 'clear' : ($paste ? 'paste' : 'undo');

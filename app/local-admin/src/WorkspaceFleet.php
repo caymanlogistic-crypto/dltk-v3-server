@@ -182,8 +182,11 @@ function workspace_fleet_write_entry(string $kind,int $catalogId,array $values,?
         }
         workspace_audit(['category'=>'catalog','label'=>$kind==='fleet-drivers'?'Водители':'Автотранспорт',
             'before'=>$old?['id'=>$id]+$before:null,'after'=>['id'=>$id]+$next['values'],'action'=>$old?'edit':'create']);
-        workspace_event('catalog.changed',['catalogId'=>$catalogId,'id'=>$id,'name'=>$next['name'],
-            'beforeName'=>$old['name']??null,'active'=>true,'revision'=>$rev]);
+        $event=['catalogId'=>$catalogId,'id'=>$id,'name'=>$next['name'],
+            'beforeName'=>$old['name']??null,'active'=>true,'revision'=>$rev];
+        if ($kind==='fleet-drivers' && (($before['D']??'')!==$next['values']['D'] ||
+            ($before['E']??'')!==$next['values']['E'])) $event['driverPhonesChanged']=true;
+        workspace_event('catalog.changed',$event);
         return ['id'=>$id,'revision'=>$rev,'values'=>$next['values']];
     } catch (PDOException $error) {
         if ($error->getCode()==='23000') throw new ApiError('duplicate_catalog','Такая запись уже есть в справочнике.',409);
@@ -219,11 +222,21 @@ function workspace_fleet_driver_id(int $vehicle): int {
 }
 
 function workspace_fleet_driver_phones(int $driver): string {
-    if (!$driver) return '';
-    $profile=wquery('SELECT phone,additional_phone FROM fleet_driver_profiles WHERE entry_id=?',[$driver])->fetch();
-    if (!$profile) return '';
-    $phones=workspace_fleet_phone_pair($profile['phone'],$profile['additional_phone']);
-    $phones=array_map('workspace_phone_display',$phones);
+    return workspace_fleet_driver_phone_values($driver ? [$driver] : [])[$driver]??'';
+}
+
+function workspace_fleet_driver_phone_values(array $ids): array {
+    if (!$ids) return [];
+    $values=[];
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    foreach (wquery("SELECT entry_id,phone,additional_phone FROM fleet_driver_profiles WHERE entry_id IN ($slots)",$ids) as $profile) {
+        $values[(int)$profile['entry_id']]=workspace_fleet_driver_phone_display($profile['phone'],$profile['additional_phone']);
+    }
+    return $values;
+}
+
+function workspace_fleet_driver_phone_display(string $phone,string $additional): string {
+    $phones=array_map('workspace_phone_display',workspace_fleet_phone_pair($phone,$additional));
     return implode(', ',array_unique(array_filter($phones,'strlen')));
 }
 
