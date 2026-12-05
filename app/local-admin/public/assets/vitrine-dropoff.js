@@ -60,7 +60,10 @@
   function update(cell,result) {
     if (!result.dropoffDetails) return;
     const previous=Object.keys(result.dropoffDetails).length ? details(cell) : {};
-    cell.parentElement.dataset.dropoffDetails=JSON.stringify({...previous,...result.dropoffDetails});
+    const updated={...previous,...result.dropoffDetails};
+    cell.parentElement.dataset.dropoffDetails=JSON.stringify(updated);
+    if (updated.release) cell.dataset.dropoffRelease=updated.release;
+    else delete cell.dataset.dropoffRelease;
   }
   window.VitrineDropoff=Object.freeze({supports,attach,update,replaceOptions:options=>{catalog=options;}});
 }, ['VitrineDropoff']);

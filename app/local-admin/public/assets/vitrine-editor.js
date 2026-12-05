@@ -60,6 +60,7 @@
       'slot-color-statuses':'C',
       'unload-color-statuses':'K',
       'dropoff-color-statuses':'M',
+      'slot-application-color-statuses':'N',
       'load-date-color-statuses':'F',
       'load-time-color-statuses':'G',
       'income-color-statuses':'X',
