@@ -115,7 +115,7 @@ final class DiagnosticsRequest {
     public function classify(array $body): void {
         if (!in_array($this->operation, ['save_cell', 'row_action'], true)) return;
         $classified = match ($body['action'] ?? null) {
-            'pasteRange', 'undoRange', 'pasteRows' => 'save_range',
+            'pasteRange', 'clearRange', 'undoRange', 'pasteRows' => 'save_range',
             'deleteRows', 'delete' => 'delete_rows',
             'moveRows', 'moveRow', 'reorderRows', 'reorder', 'moveTripRow' => 'move_row',
             'previewTripStorage', 'saveTripServices' => 'trip_services',

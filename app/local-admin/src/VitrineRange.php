@@ -5,6 +5,7 @@ function vitrine_save_range(?string $directory, array $body): array {
     $cells = $body['cells'] ?? null;
     $request = $body['requestId'] ?? null;
     $paste = $body['action'] === 'pasteRange';
+    $clearing = $body['action'] === 'clearRange';
     $insertBefore=$body['insertBefore']??null;
     $insertAfter=$body['insertAfter']??null;
     $insertAnchor=$insertBefore??$insertAfter;
@@ -14,6 +15,9 @@ function vitrine_save_range(?string $directory, array $body): array {
     if (!is_array($cells) || !array_is_list($cells) || (!$cells && $wholeRows===null) ||
         !is_string($request) || !preg_match('/^[a-z0-9-]{8,48}$/Di',$request)) {
         throw new ApiError('invalid_range','Проверьте данные диапазона.');
+    }
+    if ($clearing && ($directory!==null || workspace_table()['slug']!=='vyvoz' || isset($body['pasteRequestId']))) {
+        throw new ApiError('invalid_range','Выберите ячейки в «Автовывозе».');
     }
     if ($insertAnchor!==null && (!$paste || $directory!==null || !is_int($insertAnchor)
         || ($insertBefore!==null && ($insertAfter!==null || ($insertBefore<2 && $wholeRows===null)))
@@ -48,7 +52,8 @@ function vitrine_save_range(?string $directory, array $body): array {
             !is_string($cell['column']??null) || !preg_match('/^(?:[A-Z]{1,3}|U2)$/D',$cell['column']) ||
             !is_string($cell['value']??null) || mb_strlen($cell['value'])>20000 ||
             !is_int($cell['revision']??null) || $cell['revision']<0 ||
-            !is_string($cell['baseHash']??null) || !preg_match('/^[0-9a-f]{64}$/D',$cell['baseHash'])) {
+            !is_string($cell['baseHash']??null) || !preg_match('/^[0-9a-f]{64}$/D',$cell['baseHash']) ||
+            ($clearing && ($cell['value']!=='' || isset($cell['reset']) || isset($cell['source'])))) {
             throw new ApiError('invalid_range','Проверьте данные и длину значений в диапазоне.');
         }
         $row = $cell['row'];
@@ -78,7 +83,7 @@ function vitrine_save_range(?string $directory, array $body): array {
     $user = workspace_current_user()['id'];
     $pasteRequest=$body['pasteRequestId']??null;
     $deliveryRequest=$directory===null ? workspace_trip_delivered_request($body['action'],$body) : null;
-    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$ids,$targets,$user,$pasteRequest,$insertAnchor,$insertAfter,$pasteDay,$wholeRows,$draftAnchor,$deliveryRequest) {
+    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$clearing,$ids,$targets,$user,$pasteRequest,$insertAnchor,$insertAfter,$pasteDay,$wholeRows,$draftAnchor,$deliveryRequest) {
         $cached = wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached) {
             $result=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
@@ -95,7 +100,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             if ($protectedTargets) workspace_trip_require_delivered_confirmation(workspace_table(),$protectedTargets,$deliveryRequest);
         }
         $activity = WorkspaceActivityOperation::$current;
-        if ($activity !== null) $activity->range = $paste ? 'paste' : 'undo';
+        if ($activity !== null) $activity->range = $clearing ? 'clear' : ($paste ? 'paste' : 'undo');
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
         $draftDays=$draftAssignments=[];
         $wholeRowDay=$wholeRows===null ? null : workspace_trip_whole_row_day(workspace_table(),$insertAnchor,$draftAnchor);
@@ -258,7 +263,10 @@ function vitrine_save_range(?string $directory, array $body): array {
                 $label = $row<0
                     ? 'Новая строка '.($day===null ? abs($row) : 'на '.vitrine_compact_display($day,'date')).', столбец '.$column
                     : $column.($directoryRows[$row]['rowLabel']??$row);
-                throw new ApiError($error->publicCode,$label.' · '.$error->publicMessage,$error->httpStatus);
+                $message = $clearing && $error->publicCode==='revision_conflict'
+                    ? 'Ячейку изменил коллега. Закройте подтверждение и выделите диапазон заново.'
+                    : $error->publicMessage;
+                throw new ApiError($error->publicCode,$label.' · '.$message,$error->httpStatus);
             }
             $results[$index] = ['row'=>$row,'column'=>$column,'result'=>$result];
         }
