@@ -7,6 +7,8 @@ final class IntegrationServiceError extends RuntimeException {
     }
 }
 
+const INTEGRATION_MAX_API='https://platform-api2.max.ru';
+
 // Adapted from the isolated DLTK API Tests/check-all.php HTTP transport.
 function integration_http_json(string $service, string $url, ?array $payload, array $headers): array {
     if (!function_exists('curl_init')) {
@@ -45,6 +47,9 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
         throw new IntegrationServiceError('unavailable',"Не удалось подключиться к $service.");
     }
     $status=curl_getinfo($connection,CURLINFO_RESPONSE_CODE);
+    if ($status===403 && $service==='MAX' && $payload!==null) {
+        throw new IntegrationServiceError('forbidden','MAX не разрешил боту отправить сообщение в этот чат.');
+    }
     if (in_array($status,[401,403],true)) {
         throw new IntegrationServiceError('credentials',"$service отклонил учётные данные.");
     }
@@ -95,16 +100,32 @@ function integration_telegram_send_message(string $token, int $chatId, string $t
     return $message['message_id'];
 }
 
-function integration_max_get_me(string $token, ?callable $transport=null): array {
+function integration_max_request(string $token, string $path, ?array $payload, ?callable $transport): array {
     if (!integration_key_valid('token',$token,'max')) throw new IntegrationServiceError('credentials','Проверьте токен MAX.');
     $transport??='integration_http_json';
-    $bot=$transport('MAX','https://platform-api2.max.ru/me',null,['Authorization: '.$token]);
+    return $transport('MAX',INTEGRATION_MAX_API.$path,$payload,['Authorization: '.$token]);
+}
+
+function integration_max_get_me(string $token, ?callable $transport=null): array {
+    $bot=integration_max_request($token,'/me',null,$transport);
     $username=$bot['username']??null;
     if (!is_int($bot['user_id']??null) || $bot['user_id']<=0 || ($bot['is_bot']??null)!==true
         || ($username!==null && !is_string($username))) {
         throw new IntegrationServiceError('response','MAX не подтвердил данные бота.');
     }
     return ['id'=>$bot['user_id'],'username'=>$username];
+}
+
+function integration_max_send_message(string $token, int $chatId, string $text, bool $notify=true, ?callable $transport=null): string {
+    if ($chatId===0 || trim($text)==='' || mb_strlen($text,'UTF-8')>4000) {
+        throw new IntegrationServiceError('input','Укажите чат MAX и текст до 4000 символов.');
+    }
+    $result=integration_max_request($token,'/messages?chat_id='.$chatId,['text'=>$text,'notify'=>$notify],$transport);
+    $id=$result['message']['body']['mid']??null;
+    if (($result['message']['recipient']['chat_id']??null)!==$chatId || !is_string($id) || $id==='') {
+        throw new IntegrationServiceError('response','MAX не подтвердил отправку сообщения в указанный чат.');
+    }
+    return $id;
 }
 
 function integration_dadata_suggestions(string $apiKey, string $method, array $query, ?callable $transport): array {
