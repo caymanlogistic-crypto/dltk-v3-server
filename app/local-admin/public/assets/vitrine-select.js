@@ -31,7 +31,7 @@
       letter => 'ABEIKMHOPCTYX'['АВЕІКМНОРСТУХ'.indexOf(letter)]).replace(/[\s\p{Pd}]+/gu,''),
     create(sourceOptions, initialValue = '', {searchable = false, searchKey = value => value, showLabels = false, showColorSwatches = false, floating = false, floatingBoundary, floatingGap = 3, preferBelow = false, showEmpty = false, highlightOnOpen = true, onSelect} = {}) {
       const withSwatches = showColorSwatches || sourceOptions.some(option => Object.hasOwn(option, 'color'));
-      const normalizeOptions = items => items.map(option => ({value:String(option.value ?? ''),label:String(option.label ?? option.value ?? ''),color:option.color,search:String(option.search ?? '')}));
+      const normalizeOptions = items => items.map(option => ({value:String(option.value ?? ''),label:String(option.label ?? option.value ?? ''),display:option.display,color:option.color,search:String(option.search ?? '')}));
       let options = normalizeOptions(sourceOptions);
       const id = 'vitrine-select-' + (++sequence);
       const element = document.createElement('div');
@@ -40,7 +40,7 @@
       const field = document.createElement('input');
       field.type = 'text'; field.readOnly = !searchable;
       field.className = 'cs-trigger vitrine-select-field';
-      const displayValue = option => showLabels && option.value !== '' ? option.label : option.value;
+      const displayValue = option => option.display ?? (showLabels && option.value !== '' ? option.label : option.value);
       const initialOption = options.find(option=>option.value === String(initialValue));
       const initialDisplay = initialOption ? displayValue(initialOption) : String(initialValue);
       field.value = initialDisplay;

@@ -242,7 +242,7 @@ function vitrine_require_manual_field(array $table,string $column): void {
             || isset(array_column($table['columns'],null,'letter')[$column]['tripServiceOperation']))) {
         throw new ApiError('derived_field',WORKSPACE_TRIP_SERVICE_RESULT_NOTE,403);
     }
-    if (isset(vitrine_derived_catalog_columns(vitrine_catalog_links($table))[$column])) {
+    if (($table['slug']==='vyvoz' && $column==='AM') || isset(vitrine_derived_catalog_columns(vitrine_catalog_links($table))[$column])) {
         throw new ApiError('derived_field','Данные берутся из справочника. Эту ячейку нельзя редактировать.',403);
     }
 }
