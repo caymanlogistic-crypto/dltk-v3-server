@@ -97,7 +97,7 @@ function workspace_terminal_tariff_archive_plan(array $sheet,array $archive): ar
     return $plan;
 }
 
-function workspace_terminal_tariff_archive_workbook(array $archive): string {
+function workspace_terminal_tariff_archive_workbook(array $archive,?array $visibleColumns=null): string {
     $ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     $types='http://schemas.openxmlformats.org/package/2006/content-types';
     $office='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -142,6 +142,9 @@ function workspace_terminal_tariff_archive_workbook(array $archive): string {
         foreach ($archive['merges'] as $range) {
             $merged->appendChild($doc->createElementNS($ns,'mergeCell'))->setAttribute('ref',$range);
         }
+    }
+    if ($visibleColumns!==null) {
+        workspace_terminal_tariff_matrix_hide_columns($doc,$archive['columns'],$visibleColumns);
     }
     $styles=<<<XML
     <styleSheet xmlns="$ns">

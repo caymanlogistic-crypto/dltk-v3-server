@@ -31,13 +31,15 @@ foreach ([20=>['C5',90.0],40=>['D5',145.50]] as $size=>[$address,$amount]) {
 }
 $group=['key'=>'qa-common','label'=>'QA Terminal','terminalId'=>42,'sheet'=>'Терминалы',
     'effectiveFrom'=>$date,'rows'=>$legacyRows];
-$columns=[3=>['size'=>20,'mode'=>'Общий','label'=>'QA Terminal'],4=>['size'=>40,'mode'=>'Общий','label'=>'QA Terminal']];
-$structure=[4=>[1=>'Вид услуги',2=>'Ед.',3=>'20ф',4=>'40ф'],5=>[1=>$service,2=>$unit]];
+$columns=[3=>['size'=>20,'mode'=>'Общий','label'=>'QA Terminal'],4=>['size'=>40,'mode'=>'Общий','label'=>'QA Terminal'],
+    5=>['size'=>45,'mode'=>'Общий','label'=>'QA Terminal']];
+$structure=[4=>[1=>'Вид услуги',2=>'Ед.',3=>'20ф',4=>'40ф',5=>'45ф'],5=>[1=>$service,2=>$unit]];
 $matrix=['structure'=>$structure,'columns'=>$columns,'services'=>[5=>['service'=>$service,'unit'=>$unit,
     'sourceSection'=>$section,'storage'=>null]]];
 $xml='<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
   <row r="4"><c r="A4" t="inlineStr"><is><t>Вид услуги</t></is></c><c r="B4" t="inlineStr"><is><t>Ед.</t></is></c>
-  <c r="C4" t="inlineStr"><is><t>20ф</t></is></c><c r="D4" t="inlineStr"><is><t>40ф</t></is></c></row>
+  <c r="C4" t="inlineStr"><is><t>20ф</t></is></c><c r="D4" t="inlineStr"><is><t>40ф</t></is></c>
+  <c r="E4" t="inlineStr"><is><t>45ф</t></is></c></row>
   <row r="5"><c r="A5" t="inlineStr"><is><t>'.$service.'</t></is></c><c r="B5" t="inlineStr"><is><t>'.$unit.'</t></is></c>
   <c r="C5"><v>90</v></c><c r="D5"><v>145.5</v></c></row></sheetData></worksheet>';
 
@@ -91,11 +93,20 @@ try {
         empty($data['terminals'][42]['revised']),'Patch replaces only chosen size of the original tariff');
 
     [$template,$selected]=workspace_terminal_tariff_excel_layout($data,42);
-    $export=workspace_terminal_tariff_matrix_workbook($template,$selected,$data['terminals']);
+    $matrixView=workspace_terminal_tariff_matrix($data,42,'','')['matrixTerminals'];
+    $visible=workspace_terminal_tariff_excel_visible_columns($selected,$matrixView);
+    quick_tariff_check(array_keys($visible)===[3,4],'The visible workbook omits an unused 45-foot size');
+    $export=workspace_terminal_tariff_matrix_workbook($template,$selected,$data['terminals'],$visible);
     file_put_contents($file,$export);
     quick_tariff_check($zip->open($file)===true,'Open the generated Excel workbook');
     $sheet=directory_xlsx_xml($zip,'xl/worksheets/sheet1.xml');
     $zip->close();
+    $columnsByIndex=[];
+    foreach ($sheet->getElementsByTagName('col') as $column) {
+        $columnsByIndex[(int)$column->getAttribute('min')]=$column->getAttribute('hidden');
+    }
+    quick_tariff_check($columnsByIndex===[1=>'',2=>'',3=>'',4=>'',5=>'1'],
+        'The downloadable sheet keeps the original address of each rate and hides only the absent size');
     $values=[];
     foreach ($sheet->getElementsByTagNameNS($sheet->documentElement->namespaceURI,'row') as $row) {
         $number=(int)$row->getAttribute('r');
@@ -105,7 +116,12 @@ try {
         }
     }
     $plan=workspace_terminal_tariff_matrix_plan($values,$matrix,$selected);
-    quick_tariff_check($plan[42]['rows'][0]['rawRates']===[20=>90.0,40=>175.25],'Excel read validates both the amended and original prices');
+    quick_tariff_check($plan[42]['rows'][0]['rawRates']===[20=>90.0,40=>175.25,45=>null],
+        'The workbook with hidden sizes can still be imported at its original cell addresses');
+    $data['terminals'][42]['rows'][0]['rates'][45]=220.0;
+    $matrixView=workspace_terminal_tariff_matrix($data,42,'','')['matrixTerminals'];
+    quick_tariff_check(workspace_terminal_tariff_excel_visible_columns($selected,$matrixView)===$selected,
+        'A 45-foot size with a price remains visible');
     $later=$offer;
     $later['hash']='qa-newer';
     $later['auditVersion']=3;
