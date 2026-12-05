@@ -4,8 +4,8 @@ require_once __DIR__.'/Workspace.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 require_once __DIR__.'/WorkspaceMarginRules.php';
 
-const VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED = 'Сначала выберите перевозчика.';
-const VITRINE_TRIP_DRIVER_READ_ONLY = 'Водитель выбирается в окне «Транспорт рейса».';
+const VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED = 'Сначала назначьте и сохраните перевозчика, затем внесите расход.';
+const VITRINE_TRIP_DRIVER_READ_ONLY = 'ФИО указывается после сохранения расхода. Откройте «Транспорт рейса» из столбца «Перевозчик».';
 const VITRINE_TRIP_CARRIER_READ_ONLY = 'Перевозчик выбирается в окне «Транспорт рейса».';
 
 function vitrine_catalog_links(array $table): array {

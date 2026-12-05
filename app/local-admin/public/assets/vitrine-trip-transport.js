@@ -17,6 +17,8 @@
   const copyData=dialog.querySelector('[data-transport-copy-data]');
   const status=dialog.querySelector('[data-transport-status]');
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
+  const saveError=dialog.querySelector('[data-transport-error]');
+  const addError=addDialog.querySelector('[data-transport-add-error]');
   const fields=dialog.querySelector('[data-transport-fields]');
   const carrierLock=dialog.querySelector('[data-transport-carrier-delivered]');
   const driverGroup=dialog.querySelector('[data-transport-driver-row]');
@@ -44,8 +46,18 @@
   const emptyFleet={tractors:[],trailers:[]};
   let active;
 
-  function notify(message) {
-    window.PlanexNotifications.show({tone:'danger',message});
+  function explainOrder(message) {
+    window.VitrineTripDelivered?.tripOrderHint(message);
+  }
+  function showError(field,message) {
+    field.textContent=message;
+    field.hidden=false;
+  }
+  function assignmentWarning(state,carrierKey) {
+    if (carrierKey!==state.originalCarrier) return 'Изменение перевозчика ещё не сохранено.';
+    if (!carrierKey) return 'Перевозчик пока не назначен.';
+    return state.data.expenseSaved ? '' :
+      'Для выбранного перевозчика ещё нет сохранённого расхода.';
   }
   async function readResult(response) {
     const result=await response.json();
@@ -88,12 +100,16 @@
     const driverKey=state.driver ? state.driver.resolveValue() : '';
     const tractor=state.fleet.tractors.find(option=>option.value===tractorKey);
     const trailer=state.fleet.trailers.find(option=>option.value===trailerKey);
+    const savedCarrier=state.originalCarrier;
+    state.assignmentWarning=assignmentWarning(state,carrierKey);
+    const assignmentsLocked=Boolean(state.assignmentWarning);
     const transport=[carrierKey,tractorKey,trailerKey];
     state.transportChanged=Boolean(state.initial && transport.some((value,index)=>value!==state.initial.transport[index]));
     state.driverChanged=Boolean(state.initial && driverKey!==state.initial.driver);
     const validTransport=carrierKey!==null && carrierKey===state.carrierId && (tractorKey==='' || Boolean(tractor))
       && (trailerKey==='' || Boolean(tractor && trailer)) && (!state.transportChanged || carrierKey!=='legacy');
-    const validDriver=driverKey!==null && (!state.driverChanged || driverKey!=='legacy');
+    const validDriver=driverKey!==null && (!state.driverChanged || (!assignmentsLocked && driverKey!=='legacy'));
+    const canSaveTransport=state.transportChanged && (!assignmentsLocked || carrierKey!==savedCarrier);
     state.fieldStatuses={};
     for (const [column,identity] of [['S',carrierKey],['P',driverKey]]) {
       const entry=state.colors[column];
@@ -116,7 +132,7 @@
       }
       if (!disabled && code!==null && code!==initial) state.fieldStatuses[column]=code;
     }
-    state.ready=(state.transportChanged || state.driverChanged || Object.keys(state.fieldStatuses).length>0) && validTransport && validDriver;
+    state.ready=(canSaveTransport || state.driverChanged || Object.keys(state.fieldStatuses).length>0) && validTransport && validDriver;
     save.disabled=state.saving || !state.ready;
     const useSavedTransport=!state.transportChanged && (carrierKey==='legacy' || state.legacyVehicle);
     state.preview=validTransport && validDriver && (carrierKey || driverKey || useSavedTransport) ? {
@@ -124,12 +140,26 @@
       ...(state.driver && driverKey!=='legacy' ? {driverId:Number(driverKey)} : {}),
     } : null;
     copyData.disabled=state.saving || !state.preview || !window.VitrineTripDetails;
-    state.tractor.field.disabled=state.saving || !state.fleet.tractors.length;
-    state.trailer.field.disabled=state.saving || !state.fleet.trailers.length;
+    state.tractor.field.disabled=state.saving || assignmentsLocked || !state.fleet.tractors.length;
+    state.trailer.field.disabled=state.saving || assignmentsLocked || !state.fleet.trailers.length;
     const hasCarrier=Boolean(carrierKey && carrierKey!=='legacy' && carrierKey===state.carrierId);
-    state.tractor.addButton.disabled=state.trailer.addButton.disabled=state.saving || !hasCarrier;
-    if (state.driver) state.driver.field.disabled=state.driver.addButton.disabled=state.saving;
+    state.tractor.addButton.disabled=state.trailer.addButton.disabled=state.saving || assignmentsLocked || !hasCarrier;
+    if (state.driver) state.driver.field.disabled=state.driver.addButton.disabled=state.saving || assignmentsLocked;
+    const warnings=[];
+    if (assignmentsLocked) warnings.push(state.assignmentWarning);
+    if (state.legacyVehicle) warnings.push('Сейчас в рейсе: '+state.data.vehicle+'.');
+    if (hasCarrier && !state.fleet.tractors.length) warnings.push('У перевозчика нет тягачей в справочнике.');
+    fleetStatus.textContent=warnings.join(' ');
+    fleetStatus.hidden=!warnings.length;
   }
+  fields.addEventListener('pointerdown',event=>{
+    if (event.button===0 && active?.assignmentWarning &&
+      event.target.closest('[data-transport-tractor],[data-transport-trailer],[data-transport-driver]')) {
+      event.preventDefault();
+      explainOrder(active.assignmentWarning);
+    }
+  },true);
+
   function attachStatus(state,field,identity) {
     const cell=state.origin.parentElement.querySelector('td[data-column="'+field+'"]');
     if (!cell) return;
@@ -154,11 +184,6 @@
     state.trailer.replaceOptions([text('Без полуприцепа'),...fleet.trailers],state.tractor.resolveValue() ? trailer : '');
     state.legacyVehicle=initial && state.data.vehicle
       && (state.tractor.resolveValue()!==tractor || state.trailer.resolveValue()!==trailer);
-    const warnings=[];
-    if (state.legacyVehicle) warnings.push('Сейчас в рейсе: '+state.data.vehicle+'.');
-    if (carrier && carrier!=='legacy' && !fleet.tractors.length) warnings.push('У перевозчика нет тягачей в справочнике.');
-    fleetStatus.textContent=warnings.join(' ');
-    fleetStatus.hidden=!warnings.length;
     update(state);
   }
 
@@ -167,6 +192,7 @@
     if (!state || trigger.disabled || addition) return;
     const driver=kind==='driver';
     addForm.reset();
+    addError.hidden=true;
     addDialog.classList.toggle('is-driver-add',driver);
     addDialog.querySelector('[data-transport-add-title]').textContent=addTitles[kind];
     const carrierId=state.carrier.resolveValue();
@@ -190,6 +216,7 @@
     const payload={action:'addTripTransportOption',row:Number(state.origin.dataset.row),kind,
       ...(kind==='driver' ? {driver:input} : {carrierId:Number(carrierId),vehicle:input})};
     const focused=document.activeElement;
+    addError.hidden=true;
     context.busy=addSave.disabled=addCancel.disabled=true;
     try {
       const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{
@@ -198,8 +225,8 @@
       });
       const result=await readResult(response);
       if (kind==='driver') {
-        state.data.drivers.push(result.option);
-        state.driver.replaceOptions([text('Без водителя'),...state.data.drivers],result.option.value);
+        state.driverOptions.push(result.option);
+        state.driver.replaceOptions(state.driverOptions,result.option.value);
         update(state);
       } else {
         state.data.fleets[carrierId]=result.fleet;
@@ -209,7 +236,13 @@
       addDialog.close();
       window.PlanexNotifications.show({tone:'success',message:kind==='driver' ? 'Водитель добавлен.' : 'Транспорт добавлен.'});
     } catch (error) {
-      if (!state.request.signal.aborted) notify(error.message);
+      let explained=false;
+      if (error.code==='trip_transport_expense_required') {
+        state.data.expenseSaved=false;
+        update(state);
+        explained=window.VitrineTripDelivered?.tripOrderHint(error.message);
+      }
+      if (!explained && !state.request.signal.aborted) showError(addError,error.message);
     } finally {
       context.busy=addSave.disabled=addCancel.disabled=false;
       if (addDialog.open && addForm.contains(focused) && !addForm.contains(document.activeElement)) {
@@ -235,6 +268,7 @@
     active=state;
     window.VitrineGrid.select(origin);
     fields.hidden=true;
+    saveError.hidden=true;
     status.hidden=false;
     status.textContent='Загрузка…';
     save.disabled=true;
@@ -248,6 +282,7 @@
       const initial=data.carrierId || (data.carrierLabel ? 'legacy' : '');
       if (initial==='legacy') carriers.splice(1,0,text(data.carrierLabel,'legacy'));
       state.data=data;
+      state.originalCarrier=initial;
       for (const slot of fields.querySelectorAll('[data-transport-party-status]')) slot.hidden=true;
       state.carrier=picker('carrier','Перевозчик',carriers,initial);
       attachStatus(state,'S',initial);
@@ -259,14 +294,15 @@
         const driverId=data.driverId || (data.driverLabel ? 'legacy' : '');
         if (driverId==='legacy') drivers.splice(1,0,text(data.driverLabel,'legacy'));
         state.driver=picker('driver','Водитель',drivers,driverId);
+        state.driverOptions=drivers;
         attachStatus(state,'P',driverId);
       }
       state.carrier.field.addEventListener('change',()=>{
         const next=state.carrier.resolveValue();
         if (next===null || next===state.carrierId) return;
         const sameAsOriginal=next===initial;
-        showFleet(state,sameAsOriginal ? data.tractor : state.tractor.resolveValue(),
-          sameAsOriginal ? data.trailer : state.trailer.resolveValue(),sameAsOriginal);
+        if (state.driver && !sameAsOriginal) state.driver.replaceOptions(state.driverOptions,state.initial.driver);
+        showFleet(state,data.tractor,data.trailer,sameAsOriginal);
       });
       state.tractor.field.addEventListener('change',()=>{
         if (state.tractor.resolveValue()==='') state.trailer.field.value='';
@@ -288,10 +324,11 @@
         first.field.value=firstCharacter;
         first.field.dispatchEvent(new Event('input',{bubbles:true}));
       }
+      if (state.assignmentWarning && ['O','P'].includes(origin.dataset.column)) explainOrder(state.assignmentWarning);
     } catch (error) {
       if (signal.aborted) return;
-      status.textContent='Не удалось загрузить транспорт рейса.';
-      notify(error.message);
+      status.hidden=true;
+      showError(saveError,error.message || 'Не удалось загрузить транспорт рейса.');
     }
   }
 
@@ -325,6 +362,7 @@
       state.requestId=crypto.randomUUID();
     }
     const returnFocus=document.activeElement;
+    saveError.hidden=true;
     state.saving=true;
     state.carrier.field.disabled=cancel.disabled=true;
     update(state);
@@ -353,9 +391,11 @@
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
-      if (!cancelled) {
-        if (error.code==='trip_delivered_locked') window.PlanexNotifications.show({tone:'info',message:error.message});
-        else notify(result ? 'Рейс сохранён. Обновите таблицу.' : error.message);
+      if (error.code==='trip_transport_expense_required') state.data.expenseSaved=false;
+      if (!cancelled && !error.tripOrderExplained) {
+        const message=result ? 'Рейс сохранён. Обновите таблицу.' : error.message;
+        if (dialog.open) showError(saveError,message);
+        else window.VitrineTripDelivered?.tripError(message);
       }
     } finally {
       state.saving=false;

@@ -4,8 +4,16 @@
   if (!dialog) return;
   const on=scope?.on ?? ((target,...event) => target.addEventListener(...event));
   const override=dialog.hasAttribute('data-trip-delivered-override');
+  const orderDialog=document.querySelector('[data-trip-order-dialog]');
+  const orderTitle=orderDialog?.querySelector('.modal-title');
+  const orderMessage=orderDialog?.querySelector('[data-trip-order-message]');
+  const orderSteps=orderDialog?.querySelector('[data-trip-order-steps]');
+  const orderEffects=orderDialog?.querySelector('[data-trip-order-effects]');
+  const orderCancel=orderDialog?.querySelector('[data-trip-order-cancel]');
+  const orderConfirm=orderDialog?.querySelector('[data-trip-order-confirm]');
   const message='Рейс в статусе «Сдан». Редактирование ячеек заблокировано. Обратитесь к старшему менеджеру или старшему логисту.';
   let settle=null;
+  let settleOrder=null;
 
   function lockedRow(row) {
     return !override && row?.hasAttribute('data-trip-delivered');
@@ -39,14 +47,70 @@
     return new Promise(resolve=>{settle=resolve;});
   }
 
+  function showOrder(title,message,{steps=false,effects=[],confirmation=''}={}) {
+    if (!orderDialog || orderDialog.open || scope?.inactive) return false;
+    orderTitle.textContent=title;
+    orderMessage.textContent=message;
+    orderMessage.hidden=!message;
+    orderSteps.hidden=!steps;
+    orderEffects.replaceChildren(...effects.map(effect=>{
+      const item=document.createElement('li');
+      item.textContent=effect;
+      return item;
+    }));
+    orderEffects.hidden=!effects.length;
+    orderCancel.textContent=confirmation ? 'Отмена' : 'Понятно';
+    orderCancel.classList.toggle('btn-secondary',Boolean(confirmation));
+    orderCancel.classList.toggle('btn-primary',!confirmation);
+    orderConfirm.hidden=!confirmation;
+    orderConfirm.textContent=confirmation;
+    orderDialog.returnValue='';
+    orderDialog.showModal();
+    orderCancel.focus({preventScroll:true});
+    return true;
+  }
+
+  function tripOrderHint(message) {
+    return showOrder('Что сделать сначала',message,{steps:true});
+  }
+
+  function tripError(message) {
+    return showOrder('Не удалось внести данные',message);
+  }
+
+  function confirmCarrier(details) {
+    const multiple=details.count>1;
+    const remove=details.removeCarrier;
+    const description=[];
+    if (details.expense) description.push(multiple ? 'Сохранённые расходы по заменяемым перевозчикам будут удалены.' :
+      'Ранее введённый расход будет удалён.');
+    if (details.transport) description.push(remove ? 'Транспорт перевозчика будет снят с рейса.' :
+      'Тягач или прицеп, которых нет у нового перевозчика, снимутся с рейса.');
+    const title=multiple ? 'Поменять перевозчиков?' : (remove ? 'Убрать перевозчика?' : 'Поменять перевозчика?');
+    const action=remove ? 'Убрать перевозчика' : 'Поменять';
+    if (!showOrder(title,'',{effects:description,confirmation:action})) return Promise.resolve(false);
+    return new Promise(resolve=>{settleOrder=resolve;});
+  }
+
   async function write(fetch,endpoint,options) {
-    const response=await fetch(endpoint,options);
-    if (response.status!==409 || typeof options.body!=='string') return response;
-    const {error}=await response.clone().json().catch(()=>({}));
-    if (error?.code!=='trip_delivered_confirmation' || typeof error.details?.token!=='string') return response;
-    if (!await confirm()) throw Object.assign(new Error('Изменение отменено.'),{code:'trip_delivered_cancelled'});
-    const body=JSON.stringify({...JSON.parse(options.body),deliveredConfirmation:error.details.token});
-    return fetch(endpoint,{...options,body});
+    for (let attempt=0;;attempt++) {
+      const response=await fetch(endpoint,options);
+      if (response.ok || typeof options.body!=='string') return response;
+      const {error}=await response.clone().json().catch(()=>({}));
+      if (['trip_transport_expense_required','carrier_required'].includes(error?.code) && tripOrderHint(error.message)) {
+        throw Object.assign(new Error(error.message),{code:error.code,tripOrderExplained:true});
+      }
+      const delivered=error?.code==='trip_delivered_confirmation';
+      const carrier=orderDialog && error?.code==='trip_carrier_expense_confirmation';
+      if (response.status!==409 || (!delivered && !carrier) || attempt>=3 || typeof error.details?.token!=='string') return response;
+      const key=delivered ? 'deliveredConfirmation' : 'carrierExpenseConfirmation';
+      const body=JSON.parse(options.body);
+      if (body[key]===error.details.token) return response;
+      if (!await (delivered ? confirm() : confirmCarrier(error.details))) {
+        throw Object.assign(new Error('Изменение отменено.'),{code:'trip_delivered_cancelled'});
+      }
+      options={...options,body:JSON.stringify({...body,[key]:error.details.token})};
+    }
   }
 
   on(dialog,'click',event=>{
@@ -58,7 +122,12 @@
     settle=null;
     resolve?.(dialog.returnValue==='confirm');
   });
-  scope?.cleanup(()=>{settle?.(false);settle=null;});
+  if (orderDialog) on(orderDialog,'close',()=>{
+    const resolve=settleOrder;
+    settleOrder=null;
+    resolve?.(orderDialog.returnValue==='confirm');
+  });
+  scope?.cleanup(()=>{settle?.(false);settleOrder?.(false);settle=settleOrder=null;});
   on(document,'click',event=>{
     const button=event.target.closest('[data-trip-delivered-lock]');
     if (!button) return;
@@ -66,5 +135,5 @@
     if (!blocked(cell)) window.VitrineGrid?.openDeliveredField(cell);
   });
 
-  window.VitrineTripDelivered={message,lockedRow,blocked,paint,write,cancelled};
+  window.VitrineTripDelivered={message,lockedRow,blocked,paint,write,cancelled,tripOrderHint,tripError};
 },['VitrineTripDelivered']);
