@@ -38,6 +38,8 @@ jobs:
           php tests/runtime_config_check.php
           php tests/workspace_activity_check.php
           php tests/workspace_role_matrix_check.php
+          php tests/workspace_undo_delivery_check.php
+          php tests/vitrine_terminal_storage_check.php
           node tests/workspace_activity_client_check.cjs
           node tests/vitrine_tab_gate_check.cjs
           node tests/vitrine_realtime_projection_check.cjs
