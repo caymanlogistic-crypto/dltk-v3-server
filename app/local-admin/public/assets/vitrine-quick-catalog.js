@@ -60,7 +60,7 @@
     }
   });
 
-  function attach(control,key,cell,refresh,isCurrent=()=>window.VitrineGrid.editingCell()===cell) {
+  function attach(control,key,cell,refresh) {
     const catalog=catalogs[key];
     if (!catalog) return;
     const wrapper=document.createElement('div');
@@ -75,7 +75,7 @@
     control.element.before(wrapper);
     wrapper.append(control.element,button);
     button.addEventListener('click',async()=>{
-      if (control.field.disabled || !isCurrent()) return;
+      if (control.field.disabled || window.VitrineGrid.editingCell()!==cell) return;
       const params=new URLSearchParams({table:window.VitrineGridScope.tableSlug,catalog:catalog.directory,quickCatalog:key});
       if (catalog.directory==='entries') params.set('id',String(catalog.id));
       if (key==='K') {
@@ -94,7 +94,7 @@
           }
         }
         if (!(client>0)) {notify('Выберите клиента из справочника.','warning');return;}
-        if (!isCurrent()) return;
+        if (window.VitrineGrid.editingCell()!==cell) return;
         params.set('client',String(client));
       }
       session={control,key,cell,button,refresh};
