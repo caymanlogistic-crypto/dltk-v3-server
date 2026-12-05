@@ -492,6 +492,7 @@ function vitrine_save_cell(): never {
     }
     if (($body['action']??null)==='addTripTransportOption') json_response(workspace_trip_transport_add_option($body));
     if (($body['action']??null)==='saveTripTransport') json_response(workspace_trip_transport_save($body));
+    if (($body['action']??null)==='saveTripLogist') json_response(workspace_trip_logist_save($body));
     if (in_array($body['action']??null,['pasteRange','clearRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
     if (($body['action']??null)==='deleteRows') json_response(workspace_delete_trip_rows($body));
     if (($body['action']??null)==='setRowGrey') json_response(workspace_set_trip_row_grey($body));

@@ -225,6 +225,10 @@
     window.PlanexNotifications.show({ tone, message:text });
   }
   function notifyDerivedCell(cell) {
+    if (cell.hasAttribute('data-trip-logist-editor')) {
+      report('Откройте ячейку, чтобы выбрать логиста или вернуться к назначению по перевозчику.','info');
+      return;
+    }
     if (!catalog && ['Тарифы терминалов','Расчёт рейса','Услуги терминала'].includes(cell.dataset.derivedSource)) {
       report(cell.dataset.emptyLabel,'info');
       return;
@@ -520,7 +524,7 @@
   function fleetBirthRevision(cell) {
     return Number(cell.parentElement.querySelector('td[data-column="J"]')?.dataset.revision || 0);
   }
-  const tripDraftRequests=new WeakMap();
+  const retryableCellRequests=new WeakMap();
   async function writeCell(cell, value, reset = false, paste = null, editAction = null, orderStatus = undefined, dropoffDetails = undefined, fleetGroup = undefined, birthRevision = undefined, editFields = undefined) {
     const pendingCopy=window.VitrineClipboardHistory?.settled();
     if (pendingCopy) await pendingCopy;
@@ -530,7 +534,9 @@
       fleetGroup={P:value};
       birthRevision=fleetBirthRevision(cell);
     }
-    const payload={row:Number(cell.dataset.row),column:cell.dataset.column,value,
+    const payload=editFields?.tripLogistRevision!==undefined
+      ? {action:'saveTripLogist',row:Number(cell.dataset.row),accountId:Number(value),revision:editFields.tripLogistRevision}
+      : {row:Number(cell.dataset.row),column:cell.dataset.column,value,
       revision:Number(cell.dataset.revision || 0),baseHash:cell.dataset.base,reset,editAction:editAction||(reset?'reset':paste?'paste':'edit'),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
       ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {}),
@@ -538,10 +544,11 @@
     if (isTripGrid && ['O','S'].includes(cell.dataset.column) && paste?.source?.column===cell.dataset.column) {
       payload.transportRevisions=window.VitrineRange?.transportRevisions(cell.parentElement);
     }
-    const signature=draft ? JSON.stringify(payload) : null;
-    const previous=tripDraftRequests.get(cell);
+    const retryable=draft || payload.action==='saveTripLogist';
+    const signature=retryable ? JSON.stringify(payload) : null;
+    const previous=retryableCellRequests.get(cell);
     const requestId=previous?.signature===signature ? previous.requestId : crypto.randomUUID();
-    if(draft)tripDraftRequests.set(cell,{signature,requestId});
+    if(retryable)retryableCellRequests.set(cell,{signature,requestId});
     const url=window.VitrineGridScope.url('/api/vitrine/cell');
     const options={
       method:'POST', credentials:'same-origin',
@@ -562,7 +569,7 @@
       ));
     }
     const result = await save;
-    if(draft)tripDraftRequests.delete(cell);
+    if(retryable)retryableCellRequests.delete(cell);
     applySavedEffects(cell,result,editAction);
     return result;
   }
@@ -676,6 +683,11 @@
     const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
       : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
+    if (editor.tripLogistRevision!==undefined && (value===null || !/^\d+$/.test(value))) {
+      report('Выберите логиста из списка.','danger');
+      editor.field.focus({preventScroll:true});
+      return;
+    }
     if (editor.dropoff && !colorOnly && !value) {
       report('Выберите точку сдачи из списка.','info');
       if (!isTripGrid) editor.field.focus();
@@ -714,7 +726,8 @@
       const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
         colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
-        {...fieldColorEdit,unloadPoints,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption});
+        {...fieldColorEdit,unloadPoints,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption,
+          tripLogistRevision:editor.tripLogistRevision});
       if(result.createdRow){
         editor.saving=false;
         close(false);
@@ -747,7 +760,7 @@
       if (error.code?.startsWith('margin_rule_')) editor.error.hidden = false;
       else if (!window.VitrineTripDelivered?.cancelled(error)) report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       position();
-      if (!isTripGrid || cell.dataset.compactInput==='decimal-weight' || window.VitrineTripDelivered?.cancelled(error)) {
+      if (!isTripGrid || editor.tripLogistRevision!==undefined || cell.dataset.compactInput==='decimal-weight' || window.VitrineTripDelivered?.cancelled(error)) {
         editor.field.focus({preventScroll:true});
       }
     }
@@ -910,6 +923,7 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    const tripLogistEditor=cell.hasAttribute('data-trip-logist-editor');
     if (terminalFieldBlocked(cell)) return;
     if (window.VitrineTripDelivered?.blocked(cell)) return;
     if (cell.dataset.tripInvoiceGroup && window.VitrineTripInvoices) {
@@ -936,7 +950,7 @@
       report(cell.dataset.readonlyCell, 'info');
       return;
     }
-    if (cell.dataset.derivedSource && !cell.matches('[data-trip-unload-contacts][aria-haspopup]')) {
+    if (!tripLogistEditor && cell.dataset.derivedSource && !cell.matches('[data-trip-unload-contacts][aria-haspopup]')) {
       notifyDerivedCell(cell);
       return;
     }
@@ -979,7 +993,7 @@
     const fleetEditor = !catalog && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
     const documentStatusEditor = !catalog && ['T','U','U2'].includes(cell.dataset.column) &&
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
-    const catalogEditor = documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
+    const catalogEditor = tripLogistEditor || documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
     const incomeEditor = !catalog && cell.dataset.column==='X' && document.body.dataset.workspaceTable==='vyvoz';
     const tripCharge = isTripGrid && ['BG','BH','BI','BJ','BK'].includes(cell.dataset.column) && Number(cell.dataset.row)>0;
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
@@ -1009,12 +1023,21 @@
         : JSON.parse(cell.dataset.choices || '[]');
     } catch {}
     if (!Array.isArray(choices)) choices = [];
-    const useCustom = !mask && (catalog || !isSingleLine) && (isStatus || choices.length > 0 || Number(cell.dataset.catalogId) > 0);
+    const useCustom = tripLogistEditor || (!mask && (catalog || !isSingleLine) && (isStatus || choices.length > 0 || Number(cell.dataset.catalogId) > 0));
     const typeEditor = isContainerTypeCell(cell);
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
     const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
-    const searchableCatalog = isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
+    const searchableCatalog = tripLogistEditor || isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
     const catalogOptions = () => {
+      if (tripLogistEditor) {
+        const selected=cell.dataset.selectedChoice;
+        const currentName=cell.dataset.tripPersonName;
+        const automatic={value:'0',label:'По перевозчику',
+          display:selected==='0' && currentName ? currentName+' · По перевозчику' : undefined};
+        const previous=selected!=='0' && !choices.some(option=>option.value===selected)
+          ? [{value:selected,label:currentName || 'Учётная запись №'+selected}] : [];
+        return [automatic,...choices,...previous];
+      }
       const required = cell.hasAttribute('data-required-choice');
       const options = required ? [] : [{value:'',label:cell.hasAttribute('data-selected-choice') ? 'По ID ЭДО' : 'Не выбран'}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
@@ -1030,7 +1053,7 @@
       : tripModeEditor && !choices.includes(cell.textContent) ? '' : (cell.dataset.selectedChoice??cell.textContent);
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
-        floating:unloadEditor,showLabels:unloadEditor || fleetEditor,
+        floating:unloadEditor,showLabels:unloadEditor || fleetEditor || tripLogistEditor,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
         ...(fleetEditor ? {searchKey:fleetSearchKey} : {})})
       : null;
@@ -1051,6 +1074,7 @@
     if (tripModeEditor || cell.hasAttribute('data-selected-choice')) initialValue=initialChoice;
     if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
+    if (tripLogistEditor) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     if (mask) {
       const digits = mask.read(initialValue);
@@ -1212,7 +1236,7 @@
       clearButton.addEventListener('click',() => save(false,true));
       buttons.push(clearButton);
       actions.append(clearButton);
-    } else if (!password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
+    } else if (!tripLogistEditor && !password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
       const resetButton = element('button', 'btn btn-secondary vitrine-editor-reset', 'Исходное');
       resetButton.type = 'button'; resetButton.addEventListener('click', () => save(true));
       buttons.push(resetButton); actions.append(resetButton);
@@ -1239,6 +1263,7 @@
     cell.classList.add('is-editing');
     select(cell);
     active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
     panel.addEventListener('keydown', event => {
