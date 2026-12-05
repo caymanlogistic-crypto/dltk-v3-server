@@ -97,7 +97,7 @@ function vitrine_trip_compact_inputs(array $columns): array {
         'Y'=>['расход','money'],'Z'=>['маржа','money']] as $letter=>[$label,$kind]) {
         if (mb_strtolower(trim($labels[$letter]??''))===$label) $compactInputs[$letter]=$kind;
     }
-    foreach (['AH'=>'cargo-value','AI'=>'decimal-weight','AJ'=>'cargo-places'] as $letter=>$kind) {
+    foreach (['AH'=>'cargo-value','AI'=>'decimal-weight'] as $letter=>$kind) {
         if (isset($labels[$letter])) $compactInputs[$letter]=$kind;
     }
     foreach (WORKSPACE_TRIP_STORAGE_DATES as $letter=>$label) {
@@ -469,7 +469,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if (in_array($key,['E','I','K','M','P','T','U','U2',...$partyColumns],true) && isset($links[$key])) $kinds[$key]='text';
             if (isset($slots[$key])) $kinds[$key]='slot';
             if (isset($singleLine[$key])) $kinds[$key]='text';
-            $plainTripText=$isAvtovyvoz && in_array($key,['O','AK'],true);
+            $plainTripText=$isAvtovyvoz && in_array($key,['O','AJ','AK'],true);
             if ($plainTripText) $kinds[$key]='text';
             if (!$plainTripText && ($cell['dataValidation']['condition']['type']??'')==='ONE_OF_LIST') {
                 foreach ($cell['dataValidation']['condition']['values']??[] as $o) {
@@ -979,10 +979,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 }
             } elseif (!empty($party)) {
                 $target=$link['target'];
-                $previous=$oldPartyId ? workspace_carrier_edo_operator($partyProfiles[$oldPartyId]['F']??'')
+                $previous=$oldPartyId ? workspace_edo_party_operator($partyProfiles[$oldPartyId]??[])
                     : vitrine_catalog_original_value($r,$target);
                 $next=$body['reset'] ? vitrine_catalog_original_value($r,$target)
-                    : workspace_carrier_edo_operator($partyProfiles[$reference]['F']??'');
+                    : workspace_edo_party_operator($partyProfiles[$reference]??[]);
             } else {
                 $entries=vitrine_catalog_values($link);
                 if (in_array($link['kind'],['clients','carriers'],true)) {

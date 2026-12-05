@@ -33,6 +33,10 @@ function checkClipboardIntent() {
   assert.equal(clipboardCellOptions(target,html).copiedRange,true);
   assert.equal(clipboardCellOptions(target,'',true).copiedRange,true);
   assert.equal(clipboardCellOptions({dataset:{column:'J'}},html).containerCell,false);
+  assert.equal(clipboardCellOptions({dataset:{column:'J'}}).literalCell,false);
+  assert.equal(clipboardCellOptions({dataset:{column:'AI'}}).literalCell,false);
+  assert.equal(clipboardCellOptions({dataset:{column:'AJ'}}).literalCell,true);
+  assert.equal(clipboardCellOptions({dataset:{column:'AJ'}},html).copiedRange,true);
   const menu=read('vitrine-clipboard-menu.js');
   const pasteValue=vm.runInNewContext(menu.slice(menu.indexOf('  function pasteValue('),menu.indexOf('    const data = new DataTransfer();',menu.indexOf('  function pasteValue(')))+'\n}\npasteValue',{
     tripGrid:true,gridCell:'td',textField:'input',

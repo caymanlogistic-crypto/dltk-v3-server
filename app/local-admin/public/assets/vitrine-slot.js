@@ -258,13 +258,6 @@
         field.value='=';
         field.dispatchEvent(new Event('input',{bubbles:true}));
       });
-      field.addEventListener('paste',event=>{
-        const text=event.clipboardData.getData('text/plain').trim();
-        if (!text.startsWith('=')) return;
-        event.preventDefault();
-        field.value=text;
-        field.dispatchEvent(new Event('input',{bubbles:true}));
-      });
     }},
     distance:mask(15000,'1 250',formatInteger,readInteger),
     'cargo-value':mask(15000,'1 000 000',formatInteger,readInteger),
