@@ -156,19 +156,68 @@ function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable 
     return [$selected,$from,$from->modify($period === 'day' ? '+1 day' : '+1 week')];
 }
 
-function workspace_activity_hour_details(int $userId, DateTimeImmutable $from, DateTimeImmutable $to, int $since): array {
-    $name = wquery('SELECT name FROM users WHERE id=?',[$userId])->fetchColumn();
-    if ($name === false || in_array($name,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)) {
-        throw new ApiError('not_found','Сотрудник не найден.',404);
+function workspace_activity_accounts(): array {
+    $roleNames = workspace_employee_role_names();
+    $accounts = [];
+    $rows = wquery('SELECT u.id,u.name,u.active,r.code AS role_code,r.name AS role_name
+        FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id
+        ORDER BY u.name,u.id,r.id');
+    foreach ($rows as $row) {
+        $id = (int)$row['id'];
+        $accounts[$id] ??= ['name'=>$row['name'],'active'=>$row['active'],'roles'=>[]];
+        if ($row['role_code'] !== null) {
+            $accounts[$id]['roles'][$row['role_code']] = $roleNames[$row['role_code']] ?? $row['role_name'];
+        }
     }
+    return $accounts;
+}
+
+function workspace_activity_account_visible(array $account): bool {
+    return !in_array($account['name'] ?? null,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)
+        && !isset($account['roles']['directory_analytics']);
+}
+
+function workspace_activity_group(array $roles): ?string {
+    return match (true) {
+        isset($roles['manager']) || isset($roles['directory_senior_manager']) => 'managers',
+        isset($roles['logist']) || isset($roles['directory_senior_logist']) => 'logists',
+        isset($roles['dispatcher']) => 'dispatchers',
+        default => null,
+    };
+}
+
+function workspace_activity_merged_accounts(array $accounts, mixed $setting): array {
+    if (!is_string($setting) || !preg_match('/^([1-9][0-9]*),\s*([1-9][0-9]*)$/D',trim($setting),$matches)) return [];
+    $primary = filter_var($matches[1],FILTER_VALIDATE_INT);
+    $secondary = filter_var($matches[2],FILTER_VALIDATE_INT);
+    if ($primary === false || $secondary === false || $primary === $secondary ||
+        !isset($accounts[$primary],$accounts[$secondary])) return [];
+    $first = $accounts[$primary];
+    $second = $accounts[$secondary];
+    if (!workspace_activity_account_visible($first) || !workspace_activity_account_visible($second) ||
+        $first['name'] !== $second['name'] || workspace_activity_group($first['roles']) !== workspace_activity_group($second['roles'])) {
+        return [];
+    }
+    return [$primary,$secondary];
+}
+
+function workspace_activity_user_minutes(array $userIds, DateTimeImmutable $from, DateTimeImmutable $to): PDOStatement {
+    $slots = implode(',',array_fill(0,count($userIds),'?'));
+    // Merge simultaneous sessions before counting seconds, with activity taking precedence over reading.
+    return wquery("SELECT minute_start,reading_mask | active_mask AS recorded_mask,
+        BIT_COUNT(active_mask) AS active_seconds,BIT_COUNT(reading_mask & ~active_mask) AS reading_seconds
+        FROM (
+            SELECT minute_start,BIT_OR(reading_mask) AS reading_mask,BIT_OR(active_mask) AS active_mask
+            FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? AND user_id IN ($slots)
+            GROUP BY minute_start
+        ) minutes ORDER BY minute_start",[$from->getTimestamp(),$to->getTimestamp(),...$userIds]);
+}
+
+function workspace_activity_hour_details(array $userIds, DateTimeImmutable $from, DateTimeImmutable $to, int $since): array {
     if ($since === 0 || $since >= $to->getTimestamp()) return [];
-    $minutes = wquery('SELECT minute_start,reading_mask | active_mask AS recorded_mask,
-        BIT_COUNT(active_mask) AS active_seconds, BIT_COUNT(reading_mask & ~active_mask) AS reading_seconds
-        FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? AND user_id=? ORDER BY minute_start',
-        [$from->getTimestamp(),$to->getTimestamp(),$userId]);
     $hours = [];
     $zone = workspace_activity_moscow();
-    foreach ($minutes as $minute) {
+    foreach (workspace_activity_user_minutes($userIds,$from,$to) as $minute) {
         $mask = (int)$minute['recorded_mask'];
         if (!$mask) continue;
         $start = (int)$minute['minute_start'];
@@ -188,13 +237,20 @@ function workspace_activity_report(): never {
     workspace_activity_require_report();
     [$selected,$from,$to] = workspace_activity_period($_GET['date'] ?? null,$_GET['period'] ?? 'day');
     $since = workspace_activity_since();
+    $hasCoverage = $since > 0 && $since < $to->getTimestamp();
+    $accounts = $hasCoverage || isset($_GET['user']) ? workspace_activity_accounts() : [];
+    $merged = workspace_activity_merged_accounts($accounts,runtime_config()['WORKSPACE_ACTIVITY_MERGED_ACCOUNT_IDS'] ?? null);
     if (isset($_GET['user'])) {
         $userId = filter_var($_GET['user'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($userId === false) throw new ApiError('invalid_user','Выберите сотрудника.');
-        json_response(['hours'=>workspace_activity_hour_details($userId,$from,$to,$since)]);
+        if (!isset($accounts[$userId]) || !workspace_activity_account_visible($accounts[$userId])) {
+            throw new ApiError('not_found','Сотрудник не найден.',404);
+        }
+        $userIds = in_array($userId,$merged,true) ? $merged : [$userId];
+        json_response(['hours'=>workspace_activity_hour_details($userIds,$from,$to,$since)]);
     }
     $employees = [];
-    if ($since > 0 && $since < $to->getTimestamp()) {
+    if ($hasCoverage) {
         $timeRows = wquery('SELECT user_id,SUM(BIT_COUNT(active_mask)) active_seconds,
             SUM(BIT_COUNT(reading_mask & ~active_mask)) reading_seconds
             FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? GROUP BY user_id',
@@ -208,26 +264,34 @@ function workspace_activity_report(): never {
                 'count'=>(int)$row['operations'],'changedCells'=>(int)$row['changed_cells'],
             ];
         }
-        $roleNames = workspace_employee_role_names();
-        $accounts = [];
-        $accountRows = wquery('SELECT u.id,u.name,u.active,r.code AS role_code,r.name AS role_name
-            FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id
-            ORDER BY u.name,u.id,r.id');
-        foreach ($accountRows as $row) {
-            $id = (int)$row['id'];
-            $accounts[$id] ??= ['name'=>$row['name'],'active'=>$row['active'],'roles'=>[]];
-            if ($row['role_code'] !== null) {
-                $accounts[$id]['roles'][] = $roleNames[$row['role_code']] ?? $row['role_name'];
+        if ($merged) {
+            [$primary,$secondary] = $merged;
+            $accounts[$primary]['active'] = $accounts[$primary]['active'] || $accounts[$secondary]['active'];
+            $accounts[$primary]['roles'] += $accounts[$secondary]['roles'];
+            if (isset($timeRows[$primary]) || isset($timeRows[$secondary])) {
+                $timeRows[$primary] = ['active_seconds'=>0,'reading_seconds'=>0];
+                foreach (workspace_activity_user_minutes($merged,$from,$to) as $minute) {
+                    $timeRows[$primary]['active_seconds'] += (int)$minute['active_seconds'];
+                    $timeRows[$primary]['reading_seconds'] += (int)$minute['reading_seconds'];
+                }
             }
+            foreach ($operations[$secondary] ?? [] as $kind=>$detail) {
+                $operations[$primary][$kind] ??= ['count'=>0,'changedCells'=>0];
+                $operations[$primary][$kind]['count'] += $detail['count'];
+                $operations[$primary][$kind]['changedCells'] += $detail['changedCells'];
+            }
+            unset($accounts[$secondary],$timeRows[$secondary],$operations[$secondary]);
         }
         foreach ($accounts + $timeRows + $operations as $id=>$row) {
-            if (in_array($row['name'] ?? null,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)) continue;
+            if (!workspace_activity_account_visible($row)) continue;
             if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
             $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
             $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
             $details = (object)($operations[$id] ?? []);
+            $roles = $row['roles'] ?? [];
             $employees[] = [
-                'userId'=>$id,'name'=>$row['name'] ?? 'Учётная запись №'.$id,'roles'=>$row['roles'] ?? [],
+                'userId'=>$id,'name'=>$row['name'] ?? 'Учётная запись №'.$id,'roles'=>array_values($roles),
+                'group'=>workspace_activity_group($roles),
                 'totalSeconds'=>$active+$reading,'readingSeconds'=>$reading,'activeSeconds'=>$active,
                 'operations'=>array_sum(array_column((array)$details,'count')),'details'=>$details,
             ];
@@ -237,7 +301,7 @@ function workspace_activity_report(): never {
     json_response([
         'date'=>$selected->format('Y-m-d'),'from'=>$from->format('Y-m-d'),
         'to'=>$to->modify('-1 day')->format('Y-m-d'),'today'=>(new DateTimeImmutable('now',workspace_activity_moscow()))->format('Y-m-d'),
-        'startedAt'=>$started?->format(DATE_ATOM),'hasCoverage'=>$since > 0 && $since < $to->getTimestamp(),
+        'startedAt'=>$started?->format(DATE_ATOM),'hasCoverage'=>$hasCoverage,
         'employees'=>$employees,
     ]);
 }

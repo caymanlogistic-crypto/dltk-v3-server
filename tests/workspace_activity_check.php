@@ -44,4 +44,17 @@ foreach (['2026-02-31','2026-12-04'] as $date) {
         activity_expect($error->publicCode,'invalid_date');
     }
 }
+$seniorLogist = ['name'=>'Сотрудник Тест','roles'=>['directory_senior_logist'=>'Старший логист']];
+$accounts = [
+    11=>$seniorLogist,
+    12=>$seniorLogist,
+    13=>array_replace($seniorLogist,['name'=>'Другой Тест']),
+    14=>array_replace($seniorLogist,['roles'=>['directory_senior_manager'=>'Старший менеджер']]),
+    15=>array_replace($seniorLogist,['roles'=>$seniorLogist['roles']+['directory_analytics'=>'Аналитика']]),
+];
+activity_expect(workspace_activity_merged_accounts($accounts,'12, 11'),[12,11]);
+foreach ([null,'11','11,11','11,13','11,14','11,15','11,16','11,999999999999999999999'] as $setting) {
+    activity_expect(workspace_activity_merged_accounts($accounts,$setting),[]);
+}
+
 echo "Workspace activity checks passed.\n";
