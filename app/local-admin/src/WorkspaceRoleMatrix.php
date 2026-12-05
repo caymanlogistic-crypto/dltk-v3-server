@@ -30,6 +30,13 @@ function workspace_role_matrix_rows(): array {
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
+            'Автовывоз · меню строки'=>[
+                'trip.row-menu.history'=>['История строки',null],
+                'trip.row-menu.archive'=>['Переместить в архив',null],
+                'trip.row-menu.grey'=>['Закрасить строку серым / Снять серую заливку',null],
+                'trip.row-menu.delete'=>['Удалить строку',null],
+                'trip.row-menu.restore'=>['Восстановить строку',null],
+            ],
             'Система'=>[
                 'users.view'=>['Учётные записи',[...$accounts,'head']],
                 'roles.view'=>['Роли',['head','directory_analytics',...$admin]],
@@ -167,6 +174,17 @@ function workspace_role_matrix_can(string $permission): bool {
     return workspace_role_matrix_effective($permission,workspace_current_role_codes(),workspace_role_matrix_state()['overrides']);
 }
 
+function workspace_trip_row_menu(bool $canEdit,bool $archive): array {
+    $archiveAction=$archive ? 'restore' : 'archive';
+    return [
+        'history'=>workspace_role_matrix_can('journal.history') && workspace_role_matrix_can('trip.row-menu.history'),
+        'archiveToggle'=>$canEdit && workspace_role_matrix_can('trip.'.$archiveAction)
+            && workspace_role_matrix_can('trip.row-menu.'.$archiveAction),
+        'grey'=>$canEdit && !$archive && workspace_role_matrix_can('trip.row-menu.grey'),
+        'delete'=>$canEdit && workspace_role_matrix_can('trip.delete') && workspace_role_matrix_can('trip.row-menu.delete'),
+    ];
+}
+
 function workspace_role_matrix_undo_delta(array $roles): array {
     $current=workspace_role_matrix_state()['overrides'];
     $legacy=[];
@@ -178,6 +196,7 @@ function workspace_role_matrix_undo_delta(array $roles): array {
     }
     $delta=[];
     foreach ($current+$legacy as $permission=>$_) {
+        if (str_starts_with($permission,'trip.row-menu.')) continue;
         $allowed=workspace_role_matrix_effective($permission,$roles,$current);
         if ($allowed!==workspace_role_matrix_effective($permission,$roles,$legacy)) $delta[$permission]=$allowed;
     }

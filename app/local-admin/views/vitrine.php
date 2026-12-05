@@ -29,8 +29,15 @@ $canManageRows = $canManageDirectory || (!$directory && !empty($data['table']['i
     workspace_can('table',(string)$data['table']['id'],'edit',$data['table']['id']));
 $canDeleteRows = $canManageRows || !empty($catalogGrid['canDelete']);
 $rowArchive = $catalogGrid['archive'] ?? (($_GET['archive']??null)==='1');
+$tripRowMenu = $data['tripRowMenu'] ?? null;
 $rowRelatedLabel = $directory ? ($catalogGrid['relatedLabel']??null)
-    : (workspace_role_matrix_can('journal.history')?'История строки':null);
+    : (($tripRowMenu['history']??workspace_role_matrix_can('journal.history'))?'История строки':null);
+$showRowActions = $tripRowMenu===null ? ($canManageRows || $canDeleteRows || $rowRelatedLabel
+    || $isIntegrationDirectory || $canManageDiscountRows) : in_array(true,$tripRowMenu,true);
+if ($tripRowMenu!==null) {
+    $canDeleteRows = $canDeleteRows && ($_GET['archive']??null)!=='all' && workspace_role_matrix_can('trip.delete');
+}
+$showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu['archiveToggle']);
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
@@ -116,7 +123,6 @@ $isColorDirectory = $directory==='flight-statuses' || ($directory!==null && work
 $preferences=empty($error) ? ($data['preferences']??workspace_preferences($currentTable)) : [];
 $systemLayout=!empty($preferences['editsLayoutDefaults']);
 $isAvtovyvoz = !$directory && $currentTable['slug']==='vyvoz';
-$canEditActiveTripRows = $isAvtovyvoz && $canManageRows && !in_array($_GET['archive']??null,['1','all'],true);
 $tripView = $currentTable['tripView'] ?? '';
 $tripViewFragment = $tripViewFragment ?? false;
 $showTripRowOrder = $isAvtovyvoz && !$rowArchive && empty($error) &&
@@ -262,9 +268,9 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=2&undated-drafts=1&live-window=2&order-proof=1&days-ahead=1&trip-opening=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=3&undated-drafts=1&live-window=2&order-proof=1&days-ahead=1&trip-opening=2')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=2&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=3&row-ranges=1&latest-query=2&trip-opening=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=3&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=3&row-ranges=1&latest-query=2&trip-opening=2')) ?>"></script>
   <?php if ($isAvtovyvoz && !$rowArchive): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>
@@ -292,8 +298,8 @@ if ($tripViewFragment) ob_start();
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
-  <?php if ($canDeleteRows || $rowRelatedLabel || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess']) || $isIntegrationDirectory || $canManageDiscountRows): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2')) ?>"></script>
+  <?php if ($showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=check-result-reconcile')) ?>"></script>
@@ -515,8 +521,8 @@ if ($tripViewFragment) ob_start();
       <?php endif; ?>
     </section>
     <?php endif; ?>
-    <?php if ($canDeleteRows || $rowRelatedLabel || $isIntegrationDirectory || $canManageDiscountRows) require __DIR__.'/vitrine-directory-row-actions.php';
-    if ($canDeleteRows || $canManageDiscountRows) require __DIR__.'/vitrine-directory-row-dialogs.php';
+    <?php if ($showRowActions) require __DIR__.'/vitrine-directory-row-actions.php';
+    if ($showRowDialog) require __DIR__.'/vitrine-directory-row-dialogs.php';
     require __DIR__.'/vitrine-clear-cell-dialog.php';
     require __DIR__.'/vitrine-trip-delivered-dialog.php';
     require __DIR__.'/vitrine-hide-column-dialog.php';

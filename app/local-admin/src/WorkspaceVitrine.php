@@ -315,6 +315,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $manifest=$needsManifest ? workspace_manifest_payload($t,$archive,$preferences['settings']['groupTripsByDate']??null) : ['rowIds'=>[]];
     $rowIds=$manifest['rowIds'];
     $canManageRows=!$projecting && workspace_can('table',(string)$t['id'],'edit',$t['id']);
+    $tripRowMenu=$isAvtovyvoz && !$projecting ? workspace_trip_row_menu($canManageRows,$archive) : null;
+    if ($tripRowMenu!==null && ($_GET['archive']??null)==='all') {
+        $tripRowMenu['grey']=$tripRowMenu['delete']=false;
+    }
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;
     $viewportHint=$initialGrid ? workspace_trip_viewport_hint($initialGrid) : null;
     $firstTodayRow=null;
@@ -644,8 +648,12 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             }
             continue;
         }
-        $rows[array_key_last($rows)]+=['rowActions'=>true,'rowToken'=>$canManageRows ? workspace_table_row_token($r) : null,
-            'archived'=>$archive,'readOnly'=>$archive ? [] : $readOnly,'relatedUrl'=>'/workspace?section=history&table='.rawurlencode($t['slug']).'&row='.(int)$r['row_num']];
+        $rows[array_key_last($rows)]+=['rowActions'=>$tripRowMenu===null || in_array(true,$tripRowMenu,true),
+            'rowToken'=>$canManageRows ? workspace_table_row_token($r) : null,
+            'archived'=>$archive,'readOnly'=>$archive ? [] : $readOnly];
+        if ($tripRowMenu===null || $tripRowMenu['history']) {
+            $rows[array_key_last($rows)]['relatedUrl']='/workspace?section=history&table='.rawurlencode($t['slug']).'&row='.(int)$r['row_num'];
+        }
         if ($isAvtovyvoz && !$archive) $rows[array_key_last($rows)]['tripRowVersion']=$r['updated_at'];
         if ($isAvtovyvoz && !$archive && isset($visibleFields['A'])) {
             $rows[array_key_last($rows)]['tripDelivered']=workspace_trip_delivered_name($values['A']??'');
@@ -657,7 +665,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     return ['rowIds'=>$rowIds,'columnFilters'=>$manifest['columnFilters']??(object)[],'tripDateGroups'=>$manifest['tripDateGroups']??[],'tripDateToday'=>$manifest['tripDateToday']??null,'columns'=>$columns,'rows'=>$rows,'tripDraft'=>$tripDraft,'lastSuccess'=>null,'sheetTitle'=>$t['title'],'sourceKey'=>'workspace','sheetKey'=>$t['slug'],'table'=>$t,'statuses'=>$catalog['statuses'],'palette'=>$catalog['palette'],'sharedOptions'=>$sharedOptions,'sharedOptionCatalogs'=>$sharedCatalogs,'dropoffOptions'=>$dropoffOptions,'dropoffEnabled'=>(bool)$dropoffCatalog,
         'unloadOptions'=>$unloadOptions,'unloadClients'=>$entriesByName['B']??[],'containerTypeRules'=>$containerTypeRules,
         'orderStatusEnabled'=>$orderStatusEnabled,'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences,'initialTripWindow'=>$initialWindow,
-        'tripGeneralDrafts'=>$manifest['tripGeneralDrafts']??[],
+        'tripGeneralDrafts'=>$manifest['tripGeneralDrafts']??[],'tripRowMenu'=>$tripRowMenu,
         'tripDeliveredOverride'=>$isAvtovyvoz && !$archive && workspace_trip_delivered_can_confirm()];
 }
 

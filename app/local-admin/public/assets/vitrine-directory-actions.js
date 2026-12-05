@@ -6,7 +6,8 @@
   const draftBody = document.getElementById('vitrine-draft-rows');
   const isEmployeeDirectory = document.body.dataset.vitrineCatalog === 'employees';
   const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
-  if (!actions && !draftBody && !isEmployeeDirectory) return;
+  const deleteDialog = document.querySelector('[data-directory-delete-dialog]');
+  if (!actions && !deleteDialog && !draftBody && !isEmployeeDirectory) return;
   const remove = actions?.querySelector('[data-directory-delete]');
   const discountRowChange = actions?.querySelector('[data-discount-row-change]');
   const archiveToggle = actions?.querySelector('[data-directory-archive-toggle]');
@@ -18,8 +19,7 @@
       (!control.matches('input') || !control.closest('[hidden]')));
   const archive = actions?.hasAttribute('data-archive');
   const archiveActionFor = row => archive || row.hasAttribute('data-directory-archived') ? 'restore' : 'archive';
-  const deleteDialog = document.querySelector('[data-directory-delete-dialog]');
-  const canDeleteTripRows = Boolean(isTripGrid && !archive && remove && deleteDialog);
+  const canDeleteTripRows = Boolean(deleteDialog?.hasAttribute('data-trip-selection-delete'));
   const reasonField = deleteDialog?.querySelector('[data-directory-reason-field]');
   const reason = reasonField?.querySelector('textarea');
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
