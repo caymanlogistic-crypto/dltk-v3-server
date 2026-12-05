@@ -3647,6 +3647,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   background-color:var(--preset-cell-fill);
   color:var(--preset-cell-text);
 }
+.vitrine .vitrine-unload-contact-preview { display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.vitrine-unload-contact-preview > span { min-inline-size:0; overflow:hidden; text-overflow:ellipsis; }
+.vitrine-unload-contact-preview > [data-unload-contact-count] { margin-inline-start:auto; flex:none; max-inline-size:100%; text-align:end; }
 .vitrine .vitrine-dropoff-profile { white-space:pre-wrap; overflow-wrap:anywhere; max-height:min(20vh,130px); overflow:auto; }
 .vitrine td:is([data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell],[data-trip-invoice-group]):not([data-frozen-column]) { position:relative; }
 .vitrine [data-trip-services-value]:empty::before { content:"—"; color:var(--text-muted); }
