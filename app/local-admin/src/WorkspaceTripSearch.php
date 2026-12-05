@@ -7,21 +7,28 @@ require_once __DIR__.'/WorkspaceTripDates.php';
 
 function workspace_trip_search_records(array $table,string $from,string $where,array $args): PDOStatement {
     $canViewDocuments=workspace_fleet_trip_documents_can_view($table['id']);
-    $documents=$canViewDocuments ? 'd.document_text' : 'NULL';
-    $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id' : '';
     $canViewPhone=workspace_can('field','Q','view',$table['id']);
+    $canViewDriver=workspace_can('field','P','view',$table['id']);
+    $driverCatalog=workspace_fleet_catalog('fleet-drivers');
+    $documents=$canViewDocuments
+        ? 'd.document_text,doc.driver_id AS document_driver_id,doc.'.implode(',doc.',workspace_fleet_document_fields())
+        : 'NULL AS document_text,NULL AS document_driver_id';
+    $joinDocuments=$canViewDocuments ? 'LEFT JOIN fleet_trip_documents d ON d.record_id=r.id
+        LEFT JOIN fleet_driver_documents doc ON doc.driver_id=driver.id' : '';
     $phones=$canViewPhone ? 'p.phone,p.additional_phone' : 'NULL AS phone,NULL AS additional_phone';
-    $joinDriver=$canViewPhone ? "LEFT JOIN record_references dr ON dr.record_id=r.id AND dr.field_key='P'
+    $joinPhones=$canViewPhone ? 'LEFT JOIN fleet_driver_profiles p ON p.entry_id=driver.id' : '';
+    $driverName=$canViewDriver ? 'driver.name' : 'NULL';
+    $joinDriver=($canViewDriver || $canViewDocuments || $canViewPhone) ? "LEFT JOIN record_references dr ON dr.record_id=r.id AND dr.field_key='P'
         LEFT JOIN cell_versions dp ON dp.record_id=r.id AND dp.field_key='P'
         LEFT JOIN fleet_trip_origins os ON os.record_id=r.id AND os.field_key='P' AND COALESCE(dp.active,0)=0
-        LEFT JOIN fleet_driver_profiles p ON p.entry_id=COALESCE(dr.entry_id,os.entry_id)" : '';
-    return wquery("SELECT r.row_num,r.values_json,$documents AS documents,$phones,
+        LEFT JOIN catalog_entries driver ON driver.id=COALESCE(dr.entry_id,os.entry_id) AND driver.catalog_id=$driverCatalog" : '';
+    return wquery("SELECT r.row_num,r.values_json,$documents,$phones,$driverName AS driver_name,
         (SELECT JSON_OBJECTAGG(rr.field_key,JSON_OBJECT('id',e.id,'catalogId',e.catalog_id,'name',e.name))
          FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
          WHERE rr.record_id=r.id AND rr.field_key NOT IN ('O','P','Q','R')) AS cell_references, cv.status_id
         $from
         LEFT JOIN cell_versions cv ON cv.record_id=r.id AND cv.field_key='A'
-        $joinDocuments $joinDriver $where ORDER BY r.row_num DESC",$args);
+        $joinDriver $joinPhones $joinDocuments $where ORDER BY r.row_num DESC",$args);
 }
 
 function workspace_trip_search_group_matches(array $table,array $rows,string $search,bool $checkFilters=false): ?array {
@@ -142,7 +149,9 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                 $values['K']=$point['address'];
                 $values['L']=$pointContacts[$pointId]??=workspace_unload_trip_contact($point,$unloadPhones[$pointId]??[]);
             }
-            if ($record['documents']!==null) $values['R']=$record['documents'];
+            if ($record['driver_name']!==null) $values['P']=$record['driver_name'];
+            if ($record['document_driver_id']!==null) $values['R']=workspace_fleet_trip_documents_text($record);
+            elseif ($record['document_text']!==null) $values['R']=$record['document_text'];
             if ($phoneColumn!==null && $record['phone']!==null) {
                 $values[$phoneColumn]=workspace_fleet_driver_phone_display($record['phone'],$record['additional_phone']);
             }

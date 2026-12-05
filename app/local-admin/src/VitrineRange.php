@@ -234,9 +234,9 @@ function vitrine_save_range(?string $directory, array $body): array {
                     if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
                     unset($result['emptyTripCandidate']);
                     if ($column==='B' && isset($targets[$row]['K'])) $refreshUnload[$row] = true;
-                    foreach ($result['unloadCells']??[] as $patch) {
+                    foreach (array_merge($result['unloadCells']??[],$result['dependentCells']??[]) as $patch) {
                         $next = $targets[$row][$patch['column']]??null;
-                        if ($next && $next['revision']+1===$patch['revision']) {
+                        if ($next && ($updated[$row][$patch['column']]??$next['revision'])+1===$patch['revision']) {
                             $updated[$row][$patch['column']] = $patch['revision'];
                         }
                     }
