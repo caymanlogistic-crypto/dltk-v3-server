@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const trigger = document.querySelector('[data-ticket-open]');
-  const updateForm = document.querySelector('[data-ticket-update]');
+  const adminActions = document.querySelector('[data-ticket-admin-actions]');
   const dialog = document.getElementById('vitrine-ticket-form');
   const endpoint = window.DltkPaths.path('/api/workspace/tickets');
   const colors = document.querySelector('meta[name="workspace-ticket-colors"]');
@@ -13,6 +13,7 @@
   function paintStatus(element) {
     const index = palette.findIndex(entry => entry.name===groups[element.dataset.ticketStatus]);
     if (index<0) return;
+    element.dataset.displayColor = baseFills[index];
     if (window.VitrineDisplay && document.querySelector('.vitrine-table, .vitrine-tariff-matrix, [data-tariff-empty-grid]')) {
       window.VitrineDisplay.paint(element, baseFills[index]);
       return;
@@ -42,33 +43,125 @@
     return result;
   }
 
-  if (updateForm) {
-    const controls = Array.from(updateForm.querySelectorAll('button'));
-    updateForm.addEventListener('submit', async event => {
-      event.preventDefault();
-      const button = event.submitter;
-      if (!button || updateForm.hasAttribute('aria-busy')) return;
-      updateForm.setAttribute('aria-busy', 'true');
-      controls.forEach(control => { control.disabled = true; });
-      try {
-        await request(endpoint, {action:'update', id:Number(updateForm.dataset.ticket),
-          expected:updateForm.dataset.status, status:button.value});
-        location.reload();
-      } catch (error) {
-        notice('danger', error.name==='TimeoutError' ? 'Сервер не ответил. Повторите действие.' : error.message);
-        updateForm.removeAttribute('aria-busy');
-        controls.forEach(control => { control.disabled = false; });
-        button.focus();
+  function element(tag, className = '', value = '') {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = value;
+    return node;
+  }
+
+  function actionButton(label, primary = false) {
+    const button = element('button', 'btn '+(primary ? 'btn-primary' : 'btn-secondary'), label);
+    button.type = 'button';
+    return button;
+  }
+
+  function bindActions(container, ticket, account, onSaved) {
+    if (!ticket.actions.length) return;
+    const buttons = element('div', 'ws-ticket-actions');
+    const panel = element('div');
+    let saving = false;
+    container.replaceChildren(buttons, panel);
+
+    for (const action of ticket.actions) {
+      const choose = actionButton(action.label, ['take','deliver','reply','accept'].includes(action.code));
+      const draftName = 'dltk-ticket-action:'+window.DltkPaths.base+':'+account+':'+ticket.id+':'+action.code;
+      buttons.append(choose);
+
+      async function send(input) {
+        if (saving) return;
+        const message = input?.value.trim() ?? '';
+        if (input && !message) {
+          notice('danger', 'Введите текст.');
+          input.focus();
+          return;
+        }
+        saving = true;
+        container.setAttribute('aria-busy', 'true');
+        const controls = Array.from(container.querySelectorAll('button,textarea'));
+        controls.forEach(control => { control.disabled = true; });
+        const draft = read(draftName);
+        const requestId = draft.message===message && draft.key ? draft.key : requestKey();
+        store(draftName, {message, key:requestId});
+        let saved = false;
+        try {
+          await request(endpoint, {action:'transition', id:ticket.id, revision:ticket.revision,
+            operation:action.code, key:requestId, message});
+          store(draftName, null);
+          saved = true;
+        } catch (error) {
+          notice('danger', error.name==='TimeoutError' || error instanceof TypeError
+            ? 'Сервер не ответил. Повторите действие.' : error.message);
+        } finally {
+          saving = false;
+          container.removeAttribute('aria-busy');
+          controls.forEach(control => { control.disabled = false; });
+        }
+        if (saved) {
+          notice('success', 'Тикет обновлён.');
+          onSaved();
+        } else {
+          (input ?? choose).focus();
+        }
       }
-    });
-    controls.forEach(control => { control.disabled = false; });
+
+      choose.addEventListener('click', () => {
+        if (!action.prompt) {
+          void send();
+          return;
+        }
+        const editor = element('form', 'ws-ticket-action-editor');
+        const input = element('textarea', 'field-input');
+        input.rows = 3;
+        input.maxLength = 4000;
+        input.required = true;
+        input.value = read(draftName).message ?? '';
+        input.id = 'ws-ticket-action-message';
+        const label = element('label', 'field-label', action.prompt);
+        label.htmlFor = input.id;
+        const controls = element('div', 'ws-ticket-actions');
+        const cancel = actionButton('Отмена');
+        const submit = actionButton('Отправить', true);
+        submit.type = 'submit';
+        controls.append(cancel, submit);
+        editor.append(label, input, controls);
+        panel.replaceChildren(editor);
+        input.addEventListener('input', () => store(draftName, {message:input.value}));
+        cancel.addEventListener('click', () => {
+          store(draftName, null);
+          editor.remove();
+          choose.focus();
+        });
+        editor.addEventListener('submit', event => { event.preventDefault(); void send(input); });
+        input.focus();
+      });
+    }
+  }
+
+  if (adminActions) {
+    bindActions(adminActions, {
+      id:Number(adminActions.dataset.ticket), revision:Number(adminActions.dataset.revision),
+      actions:JSON.parse(adminActions.dataset.actions)
+    }, adminActions.dataset.account, () => location.reload());
+  }
+
+  function ticketStatus(ticket) {
+    const status = element('span', 'ws-ticket-status', ticket.label);
+    status.dataset.ticketStatus = ticket.status;
+    paintStatus(status);
+    return status;
   }
 
   if (!trigger || !dialog) return;
   const form = dialog.querySelector('[data-ticket-create]');
   const description = form.elements.description;
   const submit = form.querySelector('button[type="submit"]');
-  const close = form.querySelector('[data-ticket-close]');
+  const close = dialog.querySelector('[data-ticket-close]');
+  const overview = dialog.querySelector('[data-ticket-overview]');
+  const detailPanel = dialog.querySelector('[data-ticket-detail-panel]');
+  const back = detailPanel.querySelector('[data-ticket-back]');
+  const detail = dialog.querySelector('[data-ticket-detail]');
+  const badges = [...trigger.querySelectorAll('.ws-ticket-count')];
   const picker = form.elements.attachments;
   const pick = form.querySelector('[data-ticket-file-pick]');
   const clearFiles = form.querySelector('[data-ticket-file-clear]');
@@ -95,6 +188,10 @@
   let attachments = [];
   let nextCursor = null;
   let listRequest = 0;
+  let detailRequest = 0;
+  let countRequest = 0;
+  let currentDetail = null;
+  let detailChanged = false;
   const fileIdentity = file => JSON.stringify([file.name,file.size,file.lastModified]);
   const imageExtensions = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
 
@@ -160,29 +257,52 @@
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2,'0')).join('');
   }
 
+  function showPanel(panel) {
+    for (const view of [overview, detailPanel]) view.hidden = view!==panel;
+    dialog.scrollTop = 0;
+  }
+
+  function renderCounts(counts) {
+    const labels = ['Тикеты'];
+    for (const badge of badges) {
+      const status = badge.dataset.ticketStatus;
+      const count = counts[status];
+      badge.hidden = !count;
+      badge.textContent = count>99 ? '99+' : count || '';
+      if (count) labels.push((status==='review' ? 'ждут подтверждения ' : 'нужен ответ ')+count);
+    }
+    trigger.setAttribute('aria-label', labels.join(', '));
+  }
+
+  async function refreshCounts() {
+    const generation = ++countRequest;
+    try {
+      const result = await request(endpoint+'?summary=1');
+      if (generation===countRequest) renderCounts(result.counts);
+    } catch { /* The next visible refresh retries without interrupting work in the table. */ }
+  }
+
   async function loadMine(before = null) {
     const generation = ++listRequest;
+    const countGeneration = ++countRequest;
     mine.setAttribute('aria-busy', 'true');
     more.disabled = true;
     if (!mineList.children.length) mineMessage.textContent = 'Загрузка…';
     try {
-      const result = await request(endpoint+(before ? '?before='+before : ''));
-      if (generation!==listRequest || !dialog.open) return;
+      const query = before ? '?'+new URLSearchParams({before:before.id,pending:before.pending}) : '';
+      const result = await request(endpoint+query);
+      if (countGeneration===countRequest) renderCounts(result.counts);
+      if (generation!==listRequest || !dialog.open || overview.hidden) return;
       const items = result.tickets.map(ticket => {
-        const item = document.createElement('li');
-        const header = document.createElement('div');
-        const number = document.createElement('strong');
-        const status = document.createElement('span');
-        const preview = document.createElement('span');
-        header.className = 'ws-ticket-mine-header';
-        number.textContent = '№'+ticket.id;
-        status.className = 'ws-ticket-status';
-        status.dataset.ticketStatus = ticket.status;
-        status.textContent = ticket.label;
-        paintStatus(status);
-        preview.textContent = ticket.preview;
-        header.append(number, status);
-        item.append(header, preview);
+        const item = element('li');
+        const button = element('button', 'btn btn-ghost ws-ticket-open-detail');
+        button.type = 'button';
+        button.dataset.ticketId = ticket.id;
+        const header = element('span', 'ws-ticket-mine-header');
+        header.append(element('strong', '', '№'+ticket.id), ticketStatus(ticket));
+        button.append(header, element('span', 'ws-ticket-preview', ticket.preview));
+        button.addEventListener('click', () => { if (!busy) void openDetail(ticket.id); });
+        item.append(button);
         return item;
       });
       if (before) mineList.append(...items);
@@ -191,7 +311,7 @@
       more.hidden = !nextCursor;
       mineMessage.textContent = mineList.children.length ? '' : 'Отправленных тикетов пока нет.';
     } catch (error) {
-      if (generation!==listRequest || !dialog.open) return;
+      if (generation!==listRequest || !dialog.open || overview.hidden) return;
       if (!mineList.children.length) mineMessage.textContent = 'Список пока недоступен.';
       notice('danger', error.name==='TimeoutError' ? 'Не удалось загрузить список тикетов.' : error.message);
     } finally {
@@ -199,6 +319,80 @@
         mine.removeAttribute('aria-busy');
         more.disabled = false;
       }
+    }
+  }
+
+  async function openDetail(id) {
+    const generation = ++detailRequest;
+    currentDetail = id;
+    showPanel(detailPanel);
+    back.focus();
+    detail.replaceChildren(element('p', '', 'Загрузка…'));
+    try {
+      const ticket = await request(endpoint+'?ticket='+id);
+      if (generation!==detailRequest || !dialog.open || detailPanel.hidden) return;
+      const title = element('h3', '', 'Тикет №'+ticket.id);
+      title.tabIndex = -1;
+      detail.replaceChildren(title, ticketStatus(ticket));
+      if (ticket.description) detail.append(element('p', 'ws-tickets-description', ticket.description));
+      if (ticket.files.length) {
+        const files = element('ul', 'ws-ticket-files');
+        for (const file of ticket.files) {
+          const item = element('li');
+          const link = element('a', '', file.name);
+          link.href = file.url;
+          item.append(link);
+          files.append(item);
+        }
+        detail.append(files);
+      }
+      if (ticket.events.length) {
+        const events = element('ol', 'ws-ticket-events');
+        for (const event of ticket.events) {
+          const item = element('li');
+          item.append(element('strong', '', event.label),
+            element('div', 'ws-ticket-event-meta', event.author+' · '+event.time+' МСК'));
+          if (event.message) item.append(element('p', 'ws-tickets-description', event.message));
+          events.append(item);
+        }
+        detail.append(element('h4', '', 'История тикета'), events);
+      }
+      const actions = element('div');
+      detail.append(actions);
+      bindActions(actions, ticket, trigger.dataset.ticketAccount, () => {
+        detailChanged = true;
+        void refreshCounts();
+        void openDetail(id);
+      });
+      if (document.activeElement===back) title.focus();
+    } catch (error) {
+      if (generation!==detailRequest || !dialog.open || detailPanel.hidden) return;
+      detail.replaceChildren();
+      const retry = actionButton('Повторить загрузку');
+      retry.addEventListener('click', () => void openDetail(id));
+      detail.append(retry);
+      notice('danger', error.name==='TimeoutError' ? 'Не удалось открыть тикет.' : error.message);
+    }
+  }
+
+  async function openList(restoreFocus = false) {
+    const previous = currentDetail;
+    currentDetail = null;
+    ++detailRequest;
+    showPanel(overview);
+    const previousRow = restoreFocus && previous ? '[data-ticket-id="'+previous+'"]' : null;
+    if (previousRow && !detailChanged) {
+      const row = mineList.querySelector(previousRow);
+      if (row) {
+        row.focus();
+        return;
+      }
+    }
+    detailChanged = false;
+    description.focus();
+    await loadMine();
+    if (previousRow && dialog.open && document.activeElement===description) {
+      mineList.querySelector(previousRow)?.focus();
     }
   }
 
@@ -249,10 +443,18 @@
   trigger.addEventListener('click', () => {
     context = draft.context ?? snapshot();
     dialog.showModal();
-    void loadMine();
+    void openList();
   });
-  close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  back.addEventListener('click', () => {
+    if (!busy && !detail.querySelector('[aria-busy]')) void openList(true);
+  });
+  void refreshCounts();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshCounts(); });
+  window.setInterval(() => { if (!document.hidden) void refreshCounts(); }, 20000);
+  close.addEventListener('click', () => {
+    if (!busy && !detail.querySelector('[aria-busy]')) dialog.close();
+  });
+  dialog.addEventListener('cancel', event => { if (busy || detail.querySelector('[aria-busy]')) event.preventDefault(); });
   dialog.addEventListener('close', () => { trigger.focus({preventScroll:true}); });
   more.addEventListener('click', () => { if (nextCursor) void loadMine(nextCursor); });
   pick.addEventListener('click', () => picker.click());
@@ -321,8 +523,7 @@
       renderFiles();
       context = snapshot();
       notice('success', 'Тикет №'+result.id+' отправлен.');
-      void loadMine();
-      description.focus({preventScroll:true});
+      void openList();
     } catch (error) {
       notice('danger', error.name==='TimeoutError' || error instanceof TypeError
         ? 'Сервер не ответил. Повторите отправку.' : error.message);

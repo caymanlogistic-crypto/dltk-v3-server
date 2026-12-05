@@ -4367,30 +4367,50 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-catalog-dialog::backdrop { background:rgb(0 0 0 / .25); }
 .vitrine .vitrine-ticket-tab {
   position:fixed; z-index:12; top:42%; right:0;
-  min-width:32px; min-height:82px; padding:10px 6px; writing-mode:vertical-rl;
+  min-width:32px; min-height:82px; height:auto; padding:10px 6px; writing-mode:vertical-rl;
+  display:flex; align-items:center; justify-content:center; gap:5px;
   border-top-right-radius:0; border-bottom-right-radius:0;
 }
 .vitrine .vitrine-ticket-tab[hidden] { display:none; }
+.vitrine .ws-ticket-count {
+  display:grid; place-items:center; min-inline-size:19px; min-block-size:19px; padding-inline:2px;
+  border-radius:999px; writing-mode:horizontal-tb; font-size:11px; font-weight:700;
+  background-color:var(--vitrine-swatch-fill,var(--surface-muted)); color:var(--vitrine-swatch-ink,var(--text-main));
+}
+.vitrine .ws-ticket-count[hidden], .vitrine .vitrine-ticket-drawer [data-ticket-mine-more][hidden] { display:none; }
 .vitrine .vitrine-ticket-drawer {
   inset:0 0 0 auto; margin:0; width:min(400px,100%); max-width:100%;
-  height:100dvh; max-height:100dvh; border-radius:0;
+  height:100dvh; max-height:100dvh; border-radius:0; overflow:auto;
 }
 .vitrine .vitrine-ticket-drawer[open] { animation:vitrine-ticket-slide-in .18s ease-out; }
 @keyframes vitrine-ticket-slide-in { from { transform:translateX(100%); } to { transform:translateX(0); } }
 @media (prefers-reduced-motion:reduce) { .vitrine .vitrine-ticket-drawer[open] { animation:none; } }
-.vitrine .vitrine-ticket-drawer textarea { min-height:9em; resize:vertical; }
+.vitrine .vitrine-ticket-drawer [data-ticket-create] .modal-body { gap:8px; padding-block:12px; }
+.vitrine .vitrine-ticket-drawer [data-ticket-create] textarea { min-height:4.5em; resize:vertical; }
 .vitrine .vitrine-ticket-drawer .modal-body p { font-size:12px; }
 .vitrine .vitrine-ticket-drawer .vitrine-import-file { flex-wrap:wrap; }
 .vitrine [data-ticket-file-names] { overflow-wrap:anywhere; }
-.ws-tickets-mine { margin:0; padding:16px; }
+.ws-ticket-form-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; }
+.vitrine .vitrine-ticket-drawer .ws-ticket-compact,
+.vitrine .vitrine-ticket-drawer .ws-ticket-actions .btn { height:auto; min-height:28px; padding-inline:8px; }
+.ws-tickets-mine { margin:0; padding:12px 16px; }
+.vitrine .vitrine-ticket-drawer [data-ticket-overview] .ws-tickets-mine { border-top:1px solid var(--line); }
 .ws-tickets-mine h3 { margin:0; font-size:14px; }
 .ws-tickets-mine-list { margin:8px 0; padding:0; list-style:none; overflow-wrap:anywhere; }
-.ws-tickets-mine-list li { padding:7px 0; border-top:1px solid var(--line); }
-.ws-ticket-mine-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:3px; }
+.ws-tickets-mine-list li { border-top:1px solid var(--line); }
+.ws-ticket-mine-header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.vitrine .vitrine-ticket-drawer .ws-ticket-open-detail {
+  display:grid; grid-template-columns:minmax(0,1fr); align-content:center; gap:2px;
+  width:100%; height:auto; min-height:42px; min-width:0; max-width:100%;
+  text-align:start; padding:4px 6px; color:var(--text-main);
+}
+.ws-ticket-preview { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ws-ticket-status {
   display:inline-block; padding:2px 6px; border-radius:2px; white-space:nowrap;
   background-color:var(--vitrine-swatch-fill,var(--surface-muted)); color:var(--vitrine-swatch-ink,var(--text-main));
 }
+.vitrine .vitrine-ticket-drawer .ws-ticket-status[data-ticket-status="review"] { white-space:normal; }
+.ws-ticket-mine-header strong { white-space:nowrap; }
 .ws-ticket-files { padding-inline-start:20px; overflow-wrap:anywhere; }
 .ws-ticket-files li { margin-block:8px; }
 .ws-ticket-image { display:block; max-width:min(100%,520px); max-height:320px; margin-top:4px; object-fit:contain; object-position:left; }
@@ -4400,6 +4420,15 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .ws-tickets-description { white-space:pre-wrap; overflow-wrap:anywhere; }
 .ws-tickets-context { padding-inline-start:20px; overflow-wrap:anywhere; }
 .ws-tickets-context li { margin-block:4px; }
+.ws-ticket-context-details { margin-top:16px; }
+.ws-ticket-events { padding:0; list-style:none; }
+.ws-ticket-events li { border-top:1px solid var(--line); padding-block:8px; }
+.ws-ticket-events p { margin:4px 0 0; }
+.ws-ticket-event-meta { color:var(--text-muted); overflow-wrap:anywhere; }
+.ws-ticket-action-editor { display:grid; gap:8px; margin-top:10px; }
+.vitrine .ws-ticket-action-editor textarea { width:100%; min-height:5em; resize:vertical; }
+.ws-ticket-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.ws-ticket-actions button { white-space:normal; }
 .vitrine .vitrine-catalog-dialog .modal-body { display:grid; gap:12px; padding:16px; }
 .vitrine .vitrine-catalog-dialog .modal-body p { margin:0; color:var(--text-muted); }
 .vitrine.vitrine-catalog-page .vitrine-table { --vitrine-default-width-C:180px; }
