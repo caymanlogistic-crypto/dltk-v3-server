@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 ?>
-<dialog class="vitrine-catalog-dialog" data-directory-delete-dialog aria-labelledby="directory-delete-title">
+<dialog class="vitrine-catalog-dialog" data-directory-delete-dialog<?= $tripRowMenu!==null && $canDeleteRows && !$rowArchive ? ' data-trip-selection-delete' : '' ?>
+        aria-labelledby="directory-delete-title">
   <form>
     <header class="modal-head"><h2 class="modal-title" id="directory-delete-title"></h2></header>
     <div class="modal-body">

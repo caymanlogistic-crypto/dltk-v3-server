@@ -37,9 +37,25 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
         $gaps = $dated ? ($marker['slots']['before'] ?? []) : [];
         $previousGaps = count(array_filter($gaps,static fn(array $gap): bool=>$gap[1]<WORKSPACE_TRIP_FIRST_VACATED_SLOT));
         $tail = $dated ? max(0,3-$previousGaps,10-$marker['count']-count($gaps)) : 0;
-        $addDraft = static function(int $slot) use (&$entries,&$ariaRow,$day,$marker): void {
+        $next = $marker['slots']['next'] ?? 1;
+        $tail = min($tail,max(0,WORKSPACE_TRIP_FIRST_VACATED_SLOT-$next));
+        $vacatedLabels = [];
+        if ($previousGaps<count($gaps)) {
+            $reserved = array_column($gaps,1);
+            sort($reserved,SORT_NUMERIC);
+            $used = array_fill_keys($reserved,true);
+            for ($slot=$next;$slot<$next+$tail;$slot++) $used[$slot]=true;
+            $label=1;
+            foreach ($reserved as $slot) {
+                if ($slot<WORKSPACE_TRIP_FIRST_VACATED_SLOT) continue;
+                while (isset($used[$label])) $label++;
+                $vacatedLabels[$slot]=$label++;
+            }
+        }
+        $addDraft = static function(int $slot) use (&$entries,&$ariaRow,$day,$marker,$vacatedLabels): void {
             $key = (int)('-'.str_replace('-','',$day).str_pad((string)$slot,$slot<=10 ? 2 : 4,'0',STR_PAD_LEFT));
-            $entries[] = ['draft'=>$key,'day'=>$day,'anchor'=>$marker['rowId'],'ariaRow'=>$ariaRow++];
+            $entries[] = ['draft'=>$key,'draftLabel'=>$vacatedLabels[$slot]??$slot,
+                'day'=>$day,'anchor'=>$marker['rowId'],'ariaRow'=>$ariaRow++];
         };
         $gap = 0;
         for ($before=0;$before<=$marker['count'];$before++) {
@@ -49,8 +65,7 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
             $byRow[$id] = count($entries);
             $entries[] = ['row'=>$id,'day'=>$day,'ariaRow'=>$ariaRow++];
         }
-        $next = $marker['slots']['next'] ?? 1;
-        for ($i=0;$i<$tail && $next<WORKSPACE_TRIP_FIRST_VACATED_SLOT;$i++) $addDraft($next++);
+        for ($i=0;$i<$tail;$i++) $addDraft($next++);
         $dayEnd[$day] = count($entries);
     }
     for (;$record<count($ids);$record++) {

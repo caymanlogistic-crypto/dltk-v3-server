@@ -32,6 +32,21 @@ const projectFor=({search='',slots=oldSlots,active=true}={})=>vm.runInNewContext
 const signature=input=>createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const plain=value=>JSON.parse(JSON.stringify(value));
 
+const dateGroups=fs.readFileSync(path.join(__dirname,'../app/local-admin/public/assets/vitrine-trip-date-groups.js'),'utf8');
+const dateWindow={};
+vm.runInNewContext(dateGroups,{window:dateWindow,document:{getElementById:()=>null}});
+const dateLayout=dateWindow.VitrineTripDateGroups.create([],true);
+const emptyDay={key:'2026-12-07',label:'7 декабря',count:0,rowId:null};
+dateLayout.replace([],[{...emptyDay,slots:{before:[[0,10000]],next:1}}]);
+assert.equal(dateLayout.draft('-2026120710000').number,10000);
+assert.deepEqual(Array.from(dateLayout.rowKeys,key=>dateLayout.draft(key).label),[10,1,2,3,4,5,6,7,8,9]);
+const extended=dateLayout.pasteRows('-2026120710000',12,false);
+assert.deepEqual(Array.from(extended.extra.values(),slot=>slot.label),[11,12]);
+dateLayout.replace([],[{...emptyDay,slots:{before:[[0,10001],[0,2],[0,10000]],next:3}}]);
+assert.equal(dateLayout.draft('-2026120710000').label,1);
+assert.equal(dateLayout.draft('-2026120710001').label,10);
+assert.equal(dateLayout.draft('-2026120702').label,2);
+
 async function checkOrder() {
   const project=projectFor();
   const order={today:to,after:true,slots:[newSlots,null],

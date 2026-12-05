@@ -9,8 +9,9 @@ foreach ($initialTripWindow['entries'] as $entry) {
         $initialTripRows[] = $entry;
     } elseif (isset($entry['draft'])) {
         $initialTripRows[] = array_replace($tripDraft,[
-            'rowIndex'=>$entry['draft'],'rowLabel'=>'П'.(int)substr((string)$entry['draft'],9),'draftSlot'=>true,'tripDraft'=>true,
-            'rowActions'=>true,'rowToken'=>$tripDraft['baseHash'],'tripDate'=>$entry['day'],
+            'rowIndex'=>$entry['draft'],'rowLabel'=>'П'.$entry['draftLabel'],'draftSlot'=>true,'tripDraft'=>true,
+            'rowActions'=>!empty($tripRowMenu['grey']) || !empty($tripRowMenu['delete']),
+            'rowToken'=>$tripDraft['baseHash'],'tripDate'=>$entry['day'],
             'tripDraftDate'=>$entry['day'],'tripDraftAnchor'=>$entry['anchor'],'ariaRow'=>$entry['ariaRow'],
         ]);
     } elseif (isset($recordsByRow[$entry['row']])) {
