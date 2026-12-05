@@ -10,6 +10,7 @@ require_once __DIR__.'/WorkspaceTripChargeRates.php';
 require_once __DIR__.'/WorkspaceTripServices.php';
 require_once __DIR__.'/WorkspaceTripInvoices.php';
 require_once __DIR__.'/WorkspaceTripTransport.php';
+require_once __DIR__.'/WorkspaceTripLogist.php';
 require_once __DIR__.'/WorkspaceVitrineImportDisplay.php';
 
 const WORKSPACE_AVTOVYVOZ_PAGE_SIZE = 32;
@@ -194,6 +195,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $terminalTotalsRequested=$terminalTotalColumns && ($projecting
         ? array_intersect_key($terminalTotalColumns,$filterColumns)!==[] : ($_GET['tripView']??null)==='counterparty-settlements');
     $visibleFields=array_fill_keys(array_column($columns,'letter'),true);
+    $readTripLogist=$isAvtovyvoz && isset($visibleFields['AM']) && (!$projecting || isset($filterColumns['AM']));
+    $editTripLogist=$readTripLogist && !$projecting && !$archive;
     $invoiceMargins=$isAvtovyvoz && ($projecting || ($_GET['tripView']??null)==='counterparty-settlements')
         ? array_intersect_key(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS,$visibleFields,$filterColumns??$visibleFields) : [];
     $invoiceComparisons=$isAvtovyvoz && !$projecting && ($_GET['tripView']??null)==='counterparty-settlements'
@@ -276,6 +279,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
         if ($servicesAccess && $column['letter']==='BL') $column['tripServicesCard']=true;
         if ($canEditTransport && $column['letter']==='O') $column['tripTransportCard']=true;
+        if ($editTripLogist && $column['letter']==='AM') $column['tripLogistEditor']=true;
         if (($canEditTransport && in_array($column['letter'],['O','S'],true)) ||
             ($canChooseDriver && $column['letter']==='P')) {
             $column['tripTransportEditor']=true;
@@ -399,6 +403,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $unloadOptions=$canChooseUnload ? workspace_unload_options_by_client($unloadPoints,$unloadLink['id']) : [];
     if ($canChooseUnload) $boundCatalogs['K']=$unloadLink['id'];
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
+    $logistPeople=$readTripLogist ? workspace_carrier_logist_people() : [];
     $colorLinks=$projecting ? [] : array_filter(array_intersect_key($links,$boundCatalogs),
         static fn(array $link): bool=>vitrine_catalog_uses_cell_fill($link['kind']));
     $colorCatalogIds=array_column($colorLinks,'id');
@@ -407,9 +412,11 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             AND color IS NOT NULL',$colorCatalogIds)->fetchAll(PDO::FETCH_KEY_PAIR)
         : [];
     $sharedOptions=[];
+    if ($editTripLogist) $sharedChoices['AM']='AM';
     $containerTypeRules=null;
     if ($includeViewOptions) {
         $sharedOptions=array_intersect_key($boundChoices,$sharedCatalogs+array_fill_keys($partyColumns,true));
+        if ($editTripLogist) $sharedOptions['AM']=workspace_trip_logist_options($logistPeople);
         if (isset($sharedOptions['I'],$boundCatalogs['I'])) {
             $catalogId=(int)$boundCatalogs['I'];
             $names=$entriesByName['I']??[];
@@ -473,6 +480,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $commissionOverrides=$servicesEnabled ? ($values['tripServiceCommissionOverrides']??[]) : [];
         $serviceDateEdits=array_intersect_key($values['tripServiceDateEdits']??[],$servicesAccess,WORKSPACE_TRIP_STORAGE_DATES);
         $manualGrey=$isAvtovyvoz && ($values['tripManualGrey']??null)===true;
+        $logistAccountId=$readTripLogist ? (int)($values['tripLogistAccountId']??0) : 0;
+        unset($values['tripLogistAccountId']);
         unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices'],$values['tripStorageOverrides'],
             $values['tripServiceCommissionOverrides'],
             $values['tripServiceDateEdits'],$values['tripManualGrey']);
@@ -582,6 +591,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $values['Z']=workspace_trip_margin($values);
         }
         vitrine_apply_catalog_dependents($values,$refs[(int)$r['id']]??[],$dependentLinks,$entriesByName,$dependentValues);
+        if ($logistAccountId) $values['AM']=$logistPeople[$logistAccountId]['label']??'';
         if (!$projecting) {
             $choices=array_diff_key(array_replace($choices,$boundChoices),$slots,$singleLine,$compactInputs);
             if ($storageEnabled && !isset($links['AZ'])) $choices['AZ']=TERMINAL_STORAGE_MODES;
@@ -646,6 +656,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($tripVehicleBrands!==null && isset($visibleFields['S'],$visibleFields['O'])) {
             $rows[array_key_last($rows)]['tripVehicleBrands']=$tripVehicleBrands;
         }
+        if ($editTripLogist && $r['id']!==0) $rows[array_key_last($rows)]['selectedChoices']['AM']=(string)$logistAccountId;
         if ($invoiceComparisons && $r['id']!==0) {
             foreach ($invoiceComparisons as $group=>$definitions) {
                 $sides=array_map(static fn(array $definition): array=>[
@@ -726,7 +737,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
 }
 
 function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=null,?array $deliveryRequest=null,
-    bool $rangeDeliveryChecked=false,bool $batchTripDateEvents=false,bool $carrierOnlyPaste=false): array {
+    bool $rangeDeliveryChecked=false,bool $batchTripDateEvents=false,bool $clearCarrierAssignment=false): array {
     $t=$table??workspace_table();
     if($body['action']==='statuses_list')return workspace_status_catalog($t);
     if($body['action']==='status_save'){
@@ -736,7 +747,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
     if (!$fromTripTransport || !in_array($body['column'],['P','S'],true)) vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
-    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$carrierOnlyPaste) {
+    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$clearCarrierAssignment) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
         $activity = !$fromTripTransport && empty($body['tripMove']) ? WorkspaceActivityOperation::$current : null;
         if ($activity !== null) $activity->directTable = true;
@@ -829,6 +840,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $fieldColorChange=workspace_trip_field_color_change($t,$key,$values,$body['fieldColorStatus']??null,$clear);
         $reference=null;$binding=null;$entry=null;$links=vitrine_catalog_links($t);$link=$links[$key]??null;
         $historicalCatalog=!empty($body['legacyCatalogPaste']);
+        if ($t['slug']==='vyvoz' && $key==='O' && !$fromTripTransport && $value!==workspace_string($values['O']??'')) {
+            workspace_trip_transport_require_expense($values);
+        }
         if ($t['slug']==='vyvoz' && $key==='O' && $value!=='' && $value!==$before
             && !$fromTripTransport && !$body['reset']) {
             $value=workspace_trip_transport_input($t,$r,$values,$links['S']??null,$value);
@@ -1010,7 +1024,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             isset($values['fieldColorStatuses'][$key])) {
             $fieldColorChange=workspace_trip_field_color_change($t,$key,$values,null,true);
         }
-        if(isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$value!==$before||(!empty($party)&&$body['reset'])||($key==='K'&&$body['reset']))){
+        $keepTripLogist=$t['slug']==='vyvoz' && $key==='S' && !empty($values['tripLogistAccountId']);
+        if(!$keepTripLogist&&isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$value!==$before||(!empty($party)&&$body['reset'])||($key==='K'&&$body['reset']))){
             $shown=null;
             if ($key==='K') {
                 $previous=workspace_string($values['L']??'');
@@ -1046,7 +1061,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 }
             }
             $dependentPatch=vitrine_update_catalog_value($t,$r,$values,$link['target'],$next,$previous,$u,$action,$request,$operation,
-                !$clear&&empty($party)&&$key!=='K',shown:$shown,forceRevision:$shown!==null && $tripUnloadChanged);
+                !$clear&&empty($party)&&$key!=='K'&&$link['target']!=='AM',shown:$shown,forceRevision:$shown!==null && $tripUnloadChanged);
         }
         $catalogStyle=[];
         if(vitrine_catalog_uses_cell_fill($link['kind']??'')){
@@ -1056,10 +1071,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $derived=$created+($dependentPatch&&workspace_can('field',$link['target'],'view',$t['id'])?['dependentCell'=>$dependentPatch]:[]);
         if ($phonePatch && workspace_can('field',$phonePatch['column'],'view',$t['id'])) $derived['dependentCells']=[$phonePatch];
         if ($documentsChanged) $derived['fleetDocumentsChanged']=true;
-        $clearCarrierExpense=$carrierChanged && !$carrierOnlyPaste;
-        $updateMargin=workspace_trip_margin_enabled($t) && ($clearCarrierExpense || ($writeValue && in_array($key,['X','Y'],true)));
+        if ($carrierChanged && $clearCarrierAssignment) {
+            $assignment=workspace_trip_transport_clear_assignment($t,$r,$values,$links['P']??null,$u,$request,$operation);
+            if ($assignment['patches']) $derived['dependentCells']=$assignment['patches'];
+            if ($assignment['documentsChanged']) $derived['fleetDocumentsChanged']=true;
+        }
+        $updateMargin=workspace_trip_margin_enabled($t) && ($carrierChanged || ($writeValue && in_array($key,['X','Y'],true)));
         $previousMargin=$updateMargin ? workspace_trip_margin($values) : '';
-        if ($clearCarrierExpense) {
+        if ($carrierChanged) {
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y','',workspace_string($values['Y']??''),
                 $u,'clear',$request,$operation,false,forceRevision:true);
             if (workspace_can('field','Y','view',$t['id'])) $derived['dependentCells'][]=$expensePatch;

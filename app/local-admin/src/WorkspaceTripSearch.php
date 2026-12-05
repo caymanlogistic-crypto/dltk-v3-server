@@ -77,6 +77,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         $link['kind']!=='unload-points');
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
+    $logistPeople=isset($visible['AM']) ? workspace_carrier_logist_people() : [];
     $names=array_map(static fn(array $link): array=>vitrine_trip_people_catalog_names($link['id']),
         array_intersect_key($dependentLinks,['B'=>true,'S'=>true]));
     $statuses=isset($visible['A']) ? array_column(workspace_status_catalog($table)['statuses'],'name','id') : [];
@@ -160,6 +161,9 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                 }
             }
             vitrine_apply_catalog_dependents($values,$references,$dependentLinks,$names,$dependentValues);
+            if (isset($visible['AM']) && !empty($values['tripLogistAccountId'])) {
+                $values['AM']=$logistPeople[(int)$values['tripLogistAccountId']]['label']??'';
+            }
             if ($storageEnabled && workspace_trip_terminal_fields_blocked($values['E']??null)) {
                 $values=array_replace($values,array_fill_keys(array_keys(WORKSPACE_TRIP_TERMINAL_FIELDS),
                     WORKSPACE_TRIP_TERMINAL_FIELDS_PLACEHOLDER));

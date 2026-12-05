@@ -83,7 +83,7 @@ function vitrine_save_range(?string $directory, array $body): array {
     $user = workspace_current_user()['id'];
     $pasteRequest=$body['pasteRequestId']??null;
     $deliveryRequest=$directory===null ? workspace_trip_delivered_request($body['action'],$body) : null;
-    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$clearing,$ids,$targets,$user,$pasteRequest,$insertAnchor,$insertAfter,$pasteDay,$wholeRows,$draftAnchor,$deliveryRequest) {
+    return workspace_transaction(static function() use ($directory,$cells,$request,$paste,$clearing,$ids,$targets,$user,$pasteRequest,$insertAnchor,$insertAfter,$pasteDay,$wholeRows,$draftAnchor,$deliveryRequest,$body) {
         $cached = wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user,$request])->fetchColumn();
         if ($cached) {
             $result=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
@@ -184,6 +184,10 @@ function vitrine_save_range(?string $directory, array $body): array {
         $batchTripDates=($data['table']['slug']??null)==='vyvoz' &&
             count(array_filter($targets,static fn(array $changes,int $row): bool=>$row>0 && isset($changes['F']),ARRAY_FILTER_USE_BOTH))>1;
         $changedTripDates=[];
+        $carrierEffects=[];
+        $collectCarrierEffect=static function(int $row,array $effect) use (&$carrierEffects): void {
+            $carrierEffects[$row]=$effect;
+        };
 
         $order = array_keys($cells);
         if ($directory === null) {
@@ -225,14 +229,14 @@ function vitrine_save_range(?string $directory, array $body): array {
                     $state = $column==='K' && isset($refreshUnload[$row])
                         ? vitrine_data([$cell['row']],table:$data['table']) : $data;
                     $batchTripDate=$batchTripDates && $row>0 && $column==='F';
-                    $result = vitrine_table_cell($cell,$state,$data['rows'],batchTripDateEvents:$batchTripDate);
+                    $result = vitrine_table_cell($cell,$state,$data['rows'],batchTripDateEvents:$batchTripDate,collectCarrierEffect:$collectCarrierEffect);
                     if ($batchTripDate && $result['revision']>$cell['revision']) $changedTripDates[]=$row;
                     if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
                     unset($result['emptyTripCandidate']);
                     if ($column==='B' && isset($targets[$row]['K'])) $refreshUnload[$row] = true;
-                    foreach ($result['unloadCells']??[] as $patch) {
+                    foreach (array_merge($result['unloadCells']??[],$result['dependentCells']??[]) as $patch) {
                         $next = $targets[$row][$patch['column']]??null;
-                        if ($next && $next['revision']+1===$patch['revision']) {
+                        if ($next && ($updated[$row][$patch['column']]??$next['revision'])+1===$patch['revision']) {
                             $updated[$row][$patch['column']] = $patch['revision'];
                         }
                     }
@@ -276,6 +280,7 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
             $results[$index] = ['row'=>$row,'column'=>$column,'result'=>$result];
         }
+        if ($carrierEffects) workspace_trip_transport_confirm_carrier($data['table'],$carrierEffects,$body);
         if ($emptyCandidates) {
             $table=$data['table'];
             $numbers=array_keys($emptyCandidates);
