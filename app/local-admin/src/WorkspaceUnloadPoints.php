@@ -80,6 +80,19 @@ function workspace_unload_trip_contact(array $point,array $additionalPhones): st
     return implode(' · ',array_filter([$point['contact_name'],implode(', ',$phones),$point['email']]));
 }
 
+function workspace_unload_contact_preview(string $value): string {
+    if ($value==='') return '';
+    // Match complete phones inside contact labels without treating route numbers or short extensions as phones.
+    $separator='[\p{Zs}\p{Pd}\t().]*';
+    $pattern='~(?<![+\p{L}\d])(?:\+?375'.$separator.'[1-4]\d(?:'.$separator.'\d){7}|'.
+        '(?:(?:\+?7|8)'.$separator.')?[3489]\d{2}(?:'.$separator.'\d){7}|\+[1-9]\d{6,14})(?![\p{L}\d])~u';
+    $contactText=preg_replace('/[^\s,;·]+@[^\s,;·]+/u',' ',$value);
+    preg_match_all($pattern,$contactText??$value,$phones);
+    if (!$phones[0]) return workspace_unload_contact_line($value);
+    $extra=count($phones[0])-1;
+    return workspace_phone_display($phones[0][0]).($extra ? ' · +'.$extra : '');
+}
+
 function workspace_trip_unload_input(mixed $input): array {
     if (!is_array($input) || !array_is_list($input) || count($input)>50) {
         throw new ApiError('invalid_unload_points','Проверьте список точек выгрузки. Можно добавить до 50 адресов.');

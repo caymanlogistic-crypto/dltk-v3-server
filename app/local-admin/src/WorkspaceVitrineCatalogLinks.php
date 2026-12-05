@@ -303,6 +303,7 @@ function vitrine_update_catalog_value(array $table,array $record,array &$values,
     if ($changed) workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],'column'=>$column,'label'=>next_label($table['columns'],$column),'before'=>$previous!==$value?$previous:$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
     $patch=['tableSlug'=>$table['slug'],'row'=>(int)$record['row_num'],'column'=>$column,'value'=>$shown??$value,'revision'=>$revision,'edited'=>$edited,'original'=>$original,'baseHash'=>hash('sha256',$record['baseline_json']),'actorId'=>$user['id'],'actorName'=>$user['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation];
     if ($column==='K') $patch['referenceId']=0;
+    if ($column==='L' && $table['slug']==='vyvoz') $patch['unloadContactPreview']=workspace_unload_contact_preview($patch['value']);
     if ($publish) workspace_event('cell.changed',$patch);
     return $patch;
 }

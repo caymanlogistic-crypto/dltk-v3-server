@@ -325,7 +325,12 @@
     const displayValue = slotRequested ? window.VitrineSlot.requestLabel
       : integerDigits ? integerMask.format(integerDigits) : (unloadLabel ?? result.value);
     const tripValue = cell.querySelector('[data-trip-vehicle-value]');
-    if (cell.hasAttribute('data-trip-person-name')) {
+    if (cell.hasAttribute('data-trip-unload-contacts')) {
+      cell.dataset.unloadValue=String(displayValue ?? '');
+      cell.textContent=result.unloadContactPreview ?? displayValue;
+      if (cell.dataset.unloadValue) cell.setAttribute('aria-haspopup','dialog');
+      else cell.removeAttribute('aria-haspopup');
+    } else if (cell.hasAttribute('data-trip-person-name')) {
       const fullName = String(displayValue ?? '');
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
@@ -838,7 +843,7 @@
       report(cell.dataset.readonlyCell, 'info');
       return;
     }
-    if (cell.dataset.derivedSource) {
+    if (cell.dataset.derivedSource && !cell.matches('[data-trip-unload-contacts][aria-haspopup]')) {
       notifyDerivedCell(cell);
       return;
     }
@@ -847,6 +852,12 @@
       if (active.cell === cell) { active.field.focus(); return; }
       report('Сначала сохраните правку или нажмите «Отмена»');
       active.field.focus();
+      return;
+    }
+    if (cell.matches('[data-trip-unload-contacts][aria-haspopup]')) {
+      select(cell);
+      cell.focus({preventScroll:true});
+      window.VitrineTripUnload?.openContacts(cell);
       return;
     }
     if (card) {

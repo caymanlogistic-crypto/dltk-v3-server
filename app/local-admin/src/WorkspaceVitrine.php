@@ -285,7 +285,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $column['derivedSource']=$link['source'];
             $column['derivedEmptyLabel']=$link['empty'];
             $column['derivedFrom']=$link['field'];
-            if ($link['kind']==='unload-points') $column['multiline']=true;
+            if ($link['kind']==='unload-points') $column['tripUnloadContacts']=true;
         }
     }
     unset($column);
