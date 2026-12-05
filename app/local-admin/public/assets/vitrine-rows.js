@@ -637,7 +637,7 @@
   }
   const restorationCells=()=>body.querySelectorAll('tr[data-vitrine-row]:not([data-draft-slot]) td[data-edit-cell]:not([hidden])');
   const restorationKey=cell=>cell.dataset.row+':'+cell.dataset.column;
-  const restorationValue=cell=>JSON.stringify([cell.textContent,cell.style.getPropertyValue('--order-status-fill'),
+  const restorationValue=cell=>JSON.stringify([cell.dataset.unloadValue ?? cell.textContent,cell.style.getPropertyValue('--order-status-fill'),
     cell.style.getPropertyValue('--catalog-fill'),cell.style.getPropertyValue('--status-fill')]);
   function captureRestoration() {
     return new Map(Array.from(restorationCells(),cell=>[restorationKey(cell),restorationValue(cell)]));

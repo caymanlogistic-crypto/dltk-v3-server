@@ -60,6 +60,7 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             in_array(true,array_column($columns,'tripServiceSubtotal'),true)) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
     $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
+    $unloadPhones=isset($visible['L']) ? workspace_unload_additional_phones($unloadPoints) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         $link['kind']!=='unload-points');
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
@@ -127,12 +128,12 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             $pointId=$references['K']['id']??0;
             $point=$unloadPoints[$pointId]??null;
             if (!empty($values['tripUnloadPoints'])) {
-                $view=workspace_trip_unload_view($values['tripUnloadPoints'],$unloadPoints);
+                $view=workspace_trip_unload_view($values['tripUnloadPoints'],$unloadPoints,$unloadPhones);
                 $values['K']=$view['value'];
                 $values['L']=$view['contact'];
             } elseif ($point!==null) {
                 $values['K']=$point['address'];
-                $values['L']=$pointContacts[$pointId]??=workspace_unload_primary($point);
+                $values['L']=$pointContacts[$pointId]??=workspace_unload_trip_contact($point,$unloadPhones[$pointId]??[]);
             }
             if ($record['documents']!==null) $values['R']=$record['documents'];
             foreach ($references as $field=>$reference) {

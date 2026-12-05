@@ -190,7 +190,7 @@ function vitrine_trip_unload_selection(array $table,array $record,array $values,
         $points[$id]=$point;
         $selections[]=['pointId'=>$id,'redirected'=>$item['redirected']];
     }
-    $view=workspace_trip_unload_view($selections,$points);
+    $view=workspace_trip_unload_view($selections,$points,workspace_unload_additional_phones($points));
     if (mb_strlen($view['value'])>20000) throw new ApiError('invalid_unload_points','Суммарная длина адресов превышает 20 000 символов.');
     return [$selections,$view];
 }
@@ -303,6 +303,11 @@ function vitrine_update_catalog_value(array $table,array $record,array &$values,
     if ($changed) workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],'column'=>$column,'label'=>next_label($table['columns'],$column),'before'=>$previous!==$value?$previous:$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
     $patch=['tableSlug'=>$table['slug'],'row'=>(int)$record['row_num'],'column'=>$column,'value'=>$shown??$value,'revision'=>$revision,'edited'=>$edited,'original'=>$original,'baseHash'=>hash('sha256',$record['baseline_json']),'actorId'=>$user['id'],'actorName'=>$user['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation];
     if ($column==='K') $patch['referenceId']=0;
+    if ($column==='L' && $table['slug']==='vyvoz') {
+        $parts=workspace_unload_contact_preview($patch['value']);
+        $patch['unloadContactParts']=$parts;
+        $patch['unloadContactPreview']=implode(' · ',array_filter($parts,'strlen'));
+    }
     if ($publish) workspace_event('cell.changed',$patch);
     return $patch;
 }
