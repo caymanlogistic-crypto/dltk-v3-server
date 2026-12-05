@@ -34,6 +34,21 @@ MAX_DETAILS = 10000
 MAX_RECENT = 4096
 MAX_DATAGRAM = 8192
 MAX_DATABASE_BYTES = 108 * 1024 * 1024
+DEVICE_OS = {'Windows', 'macOS', 'Linux', 'ChromeOS', 'Android', 'iOS'}
+
+
+def device_profile(value):
+    if not isinstance(value, dict):
+        return {}
+    profile = {}
+    os_family = value.get('os')
+    if isinstance(os_family, str) and os_family in DEVICE_OS:
+        profile['os'] = os_family
+    for field, buckets in (('cores', (2, 4, 8, 16, 32)), ('memory', (2, 4, 8, 16))):
+        number = value.get(field)
+        if type(number) is int and number in buckets:
+            profile[field] = number
+    return profile
 
 
 def read_config(path, section):
@@ -106,12 +121,16 @@ class Store:
                 recorded INTEGER PRIMARY KEY, sample TEXT);
             CREATE TABLE IF NOT EXISTS releases(
                 release TEXT PRIMARY KEY, last_seen INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS browser_devices(
+                profile TEXT PRIMARY KEY, last_seen INTEGER NOT NULL);
         """)
         self.overview = Overview(self.db, BUCKETS)
         self.hist = defaultdict(Counter)
         self.details = {}
+        self.devices = {}
         self.recent = OrderedDict()
         self.pending = OrderedDict()
+        self.pending_edge = OrderedDict()
         self.browser_seen = OrderedDict()
         self.limits = OrderedDict()
         self.counters = Counter()
@@ -143,17 +162,24 @@ class Store:
             self.counters['limited'] += len(items)
             return
         self._remember(self.limits, session, (window, count + len(items)))
+        actor = actor_id(packet.get('actor'))
+        device = device_profile(packet.get('device')) if actor else {}
         for item in items:
             if isinstance(item, dict) and item.get('source') in ('browser', 'resource'):
-                self.record(item, now, release, actor=actor_id(packet.get('actor')))
+                self.record(item, now, release, actor=actor, device=device)
+        if device:
+            self.devices[json.dumps(device, sort_keys=True, separators=(',', ':'))] = now
 
-    def record(self, packet, now, release, actor=None):
+    def record(self, packet, now, release, actor=None, device=None):
         event = clean(packet)
         if event is None:
             self.counters['invalid'] += 1
             return
         source, request_id = event['source'], event['id']
         if source == 'server':
+            start_us = packet.get('php_start_us')
+            if type(start_us) is int and abs(start_us - now * 1_000_000) <= 300_000_000:
+                event['php_start_us'] = start_us
             section = packet.get('section')
             if (200 <= event.get('status', 200) < 300 and isinstance(section, str)
                     and section in SECTIONS and (server_actor := actor_id(packet.get('actor')))):
@@ -161,6 +187,8 @@ class Store:
         if source == 'resource' and actor:
             event['actor'] = actor
         if source in ('browser', 'resource'):
+            if device:
+                event['device'] = device
             seen = (source, request_id)
             if seen in self.browser_seen:
                 self.counters['duplicates'] += 1
@@ -168,6 +196,17 @@ class Store:
             self._remember(self.browser_seen, seen, now)
         if source in ('server', 'ws'):
             self._remember(self.recent, request_id, (now, release, event))
+        if source == 'edge' and type(packet.get('apache_start_us')) is int:
+            match = self.recent.get(request_id)
+            start = packet['apache_start_us']
+            if match is not None and match[2]['source'] == 'server':
+                self.link_edge(event, start, *match)
+            else:
+                if len(self.pending_edge) >= MAX_RECENT:
+                    _, (seen, tag, waiting, _) = self.pending_edge.popitem(last=False)
+                    self.aggregate(waiting, seen, tag)
+                self.pending_edge[request_id] = (now, release, event, start)
+            return
         if source == 'resource':
             match = self.recent.get(request_id)
             if match is None:
@@ -188,17 +227,29 @@ class Store:
         self.aggregate(event, now, release)
         if source == 'server' and (waiting := self.pending.pop(request_id, None)):
             self.link(waiting[1], event, now, release)
+        if source == 'server' and (waiting_edge := self.pending_edge.pop(request_id, None)):
+            self.link_edge(waiting_edge[2], waiting_edge[3], now, release, event)
 
     def link(self, event, server, now, release):
         actor = event.pop('actor', None)
         if actor is not None and actor == server.get('actor'):
             event.update(actor=actor, section=server.get('section'))
+        elif server.get('actor') is not None:
+            event.pop('device', None)
         event.update(op=server['op'], outcome=server['outcome'])
         retain = self.aggregate(event, now, release)
         first_paint = event['stages'].get('paint')
         if first_paint is not None:
             retain = self.aggregate(dict(event, source='visible', ms=first_paint), now, release) or retain
         if retain:
+            self.remember_detail(server, now, release)
+
+    def link_edge(self, event, apache_start_us, now, release, server):
+        if event['op'] == server['op'] and 'php_start_us' in server:
+            elapsed = (server['php_start_us'] - apache_start_us) / 1000
+            if 0 <= elapsed <= event['ms'] + 0.1:
+                event['stages']['apache_to_php'] = round(elapsed, 1)
+        if self.aggregate(event, now, release):
             self.remember_detail(server, now, release)
 
     def aggregate(self, event, now, release):
@@ -224,12 +275,16 @@ class Store:
         if self.detail_budget >= (150 if priority else 30):
             self.counters['details_limited'] += 1
             return False
-        detail = {name: value for name, value in event.items() if name not in ('actor', 'section')}
+        detail = {name: value for name, value in event.items() if name not in ('actor', 'section', 'php_start_us')}
         self.details[key] = (now, release, json.dumps(detail, separators=(',', ':')))
         self.detail_budget += 1
         return True
 
     def prune_recent(self, now):
+        for request_id, (seen, release, edge, _) in list(self.pending_edge.items()):
+            if seen < now - 5:
+                self.pending_edge.pop(request_id)
+                self.aggregate(edge, seen, release)
         for cache, get_timestamp, ttl in ((self.pending, lambda item: item[0], 20),
                                            (self.recent, lambda item: item[0], 120),
                                            (self.browser_seen, lambda item: item, 300)):
@@ -244,6 +299,7 @@ class Store:
             self.db.execute('DELETE FROM histogram WHERE minute < ?', (now - HISTORY_DAYS * 86400,))
             self.db.execute('DELETE FROM releases WHERE last_seen < ?', (now - HISTORY_DAYS * 86400,))
             self.db.execute('DELETE FROM host WHERE recorded < ?', (now - 86400,))
+            self.db.execute('DELETE FROM browser_devices WHERE last_seen < ?', (now - DAY_SECONDS,))
             self.db.execute('DELETE FROM detail WHERE recorded < ?', (now - DETAIL_DAYS * 86400,))
             self.db.execute("""DELETE FROM detail WHERE (id,source) IN
                 (SELECT id,source FROM detail ORDER BY recorded DESC,id,source LIMIT -1 OFFSET ?)""", (MAX_DETAILS,))
@@ -277,6 +333,9 @@ class Store:
                 self.overview.flush()
                 self.db.executemany('INSERT OR IGNORE INTO detail VALUES(?,?,?,?,?)',
                                     ((*key, *row) for key, row in self.details.items()))
+                self.db.executemany('''INSERT INTO browser_devices VALUES(?,?)
+                    ON CONFLICT DO UPDATE SET last_seen=MAX(browser_devices.last_seen, excluded.last_seen)''',
+                                    self.devices.items())
                 releases = {key[1] for key in self.hist}
                 self.db.executemany('INSERT OR REPLACE INTO releases VALUES(?,?)', ((release, now) for release in releases))
                 if snapshot:
@@ -294,6 +353,7 @@ class Store:
         finally:
             self.hist.clear()
             self.details.clear()
+            self.devices.clear()
             self.overview.pending.clear()
 
     def summary(self, since, release=None):
@@ -329,6 +389,8 @@ class Store:
         bucket = now // BUCKET_SECONDS * BUCKET_SECONDS
         hour_since, day_since = bucket - 3600, bucket - DAY_SECONDS
         system_history = self.db.execute("SELECT recorded,sample FROM host ORDER BY recorded DESC LIMIT 40")
+        devices = self.db.execute('SELECT profile,last_seen FROM browser_devices WHERE last_seen>=? ORDER BY last_seen DESC,profile',
+                                  (now - DAY_SECONDS,))
         previous = self.db.execute('SELECT release,last_seen FROM releases WHERE release<>? ORDER BY last_seen DESC LIMIT 1',
                                    (release,)).fetchone()
         comparison = None
@@ -344,6 +406,7 @@ class Store:
                          'day': self.overview.report(day_since, None, OPERATIONS)},
             'details': self.detail_traces(now - DETAIL_DAYS * DAY_SECONDS, release),
             'dayDetails': self.detail_traces(now - DAY_SECONDS),
+            'deviceProfiles': [dict(json.loads(profile), lastSeen=seen) for profile, seen in devices],
             'system': system, 'comparison':comparison,
             'history': [[stamp, json.loads(raw)] for stamp, raw in system_history],
         }
@@ -439,8 +502,8 @@ def main():
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--database-read-config', type=Path)
     parser.add_argument('--release', default='unknown')
-    parser.add_argument('--fpm-status-socket', type=Path)
-    parser.add_argument('--apache-timing-log', type=Path)
+    parser.add_argument('--fpm-status-socket', type=Path, default=os.getenv('DLTK_DIAGNOSTICS_FPM_STATUS_SOCKET') or None)
+    parser.add_argument('--apache-timing-log', type=Path, default=os.getenv('DLTK_DIAGNOSTICS_APACHE_TIMING_LOG') or None)
     args = parser.parse_args()
     if args.release != 'unknown' and not VERSION.fullmatch(args.release):
         parser.error('release must be the hexadecimal Git SHA')

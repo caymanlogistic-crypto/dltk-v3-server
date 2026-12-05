@@ -296,21 +296,54 @@ class DiagnosticsTest(unittest.TestCase):
         now = int(time.time())
         identifier = 'a'*24
         with path.open('a') as log:
-            log.write(f'{now}\t902733\t200\t40311\tdltk;desc="{identifier}.load_rows"\n')
+            log.write(f'{now * 1_000_000 + 271}\t902733\t200\t40311\tdltk;desc="{identifier}.load_rows"\n')
             log.write(f'{now}\t3800\t504\t0\t-\n')
             log.write('full request with private arguments\n')
         rows = sampler.read()
         self.assertEqual(2, len(rows))
         self.assertEqual((identifier,'load_rows',902.7), tuple(rows[0][0][key] for key in ('id','op','ms')))
+        self.assertEqual(now * 1_000_000 + 271, rows[0][0]['apache_start_us'])
+        self.assertEqual(now, rows[0][1])
         self.assertEqual('edge_error', rows[1][0]['op'])
         self.assertEqual('timeout', rows[1][0]['outcome'])
         self.assertEqual(1, sampler.discarded)
+
+    def test_apache_detail_measures_time_before_php_in_either_arrival_order(self):
+        for index, edge_first in enumerate((True, False)):
+            identifier = f'{index:024x}'
+            server = event(request_id=identifier, elapsed=100, php_start_us=NOW * 1_000_000 + 750_000)
+            apache = event(source='edge', request_id=identifier, elapsed=900, apache_start_us=NOW * 1_000_000)
+            for sample in ((apache, server) if edge_first else (server, apache)):
+                self.store.record(sample, NOW, 'abc')
+        self.store.flush(NOW, None)
+        traces = self.store.report(NOW, 'abc', True, {})['dayDetails']
+        self.assertEqual(2, len(traces))
+        for trace in traces:
+            self.assertEqual(750, trace['edge']['stages']['apache_to_php'])
+            self.assertNotIn('apache_start_us', trace['edge'])
+            self.assertNotIn('php_start_us', trace['server'])
+
+    def test_device_profile_is_kept_on_paired_browser_measurements(self):
+        identifier = 'a'*24
+        self.store.record(event(request_id=identifier, elapsed=100, actor=11, section='directory'), NOW, 'abc')
+        batch = {'source': 'client_batch', 'actor': 11, 'session': 'b'*24,
+                 'device': {'os':'Windows', 'cores':8, 'memory':128, 'userAgent':'private'},
+                 'events': [event(source='resource', request_id=identifier, operation=None, elapsed=800)]}
+        self.store.accept(batch, NOW, 'abc')
+        self.store.flush(NOW, None)
+        report = self.store.report(NOW, 'abc', True, {})
+        trace, = report['dayDetails']
+        self.assertEqual({'os':'Windows', 'cores':8}, trace['resource']['device'])
+        self.assertEqual([{'os':'Windows', 'cores':8, 'lastSeen':NOW}], report['deviceProfiles'])
+        self.assertEqual([], self.store.report(NOW + 86401, 'abc', True, {})['deviceProfiles'])
+        self.assertNotIn('actor', trace['resource'])
+        self.assertNotIn('device', trace['server'])
 
     @patch('performance_sources.socket.socket')
     def test_fpm_keeps_only_small_numeric_status(self, make_socket):
         socket = make_socket.return_value.__enter__.return_value
         payload = (b'Content-Type: application/json\r\n\r\n{"listen queue":3,"active processes":8,'
-                   b'"idle processes":0,"max children reached":12,"slow requests":1,"start time":60,'
+                   b'"idle processes":0,"max children reached":12,"slow requests":1,"start time":60,"max listen queue":7,'
                    b'"ignored request URI":"/query?private"}')
         header = struct.pack('!BBHHBB', 1, 6, 1, len(payload), 0, 0)
         end = struct.pack('!BBHHBB', 1, 3, 1, 0, 0, 0)
@@ -318,7 +351,8 @@ class DiagnosticsTest(unittest.TestCase):
         with patch('performance_sources.socket.AF_UNIX', 1, create=True):
             result = fpm_status(Path('private.sock'))
         self.assertEqual(3, result['listen queue'])
-        self.assertEqual(6, len(result))
+        self.assertEqual(7, result['max listen queue'])
+        self.assertEqual(7, len(result))
         request = socket.sendall.call_args.args[0]
         self.assertIn(b'/dltk-status', request)
         self.assertNotIn(b'full', request)

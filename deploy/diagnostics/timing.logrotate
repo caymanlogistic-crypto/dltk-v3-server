@@ -1,0 +1,13 @@
+/var/log/dltk-v3-diagnostics/timing.log {
+    daily
+    maxsize 8M
+    rotate 4
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0600 dltk-v3-metrics root
+    postrotate
+        /usr/bin/systemctl reload apache2
+    endscript
+}

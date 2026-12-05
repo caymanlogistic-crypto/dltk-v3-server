@@ -50,8 +50,11 @@ def fpm_status(path):
                     break
     _, separator, body = data.partition(b'\r\n\r\n')
     values = json.loads(body if separator else data.split(b'\n\n', 1)[-1])
-    return {key: int(values[key]) for key in ('listen queue', 'active processes', 'idle processes',
-                                             'max children reached', 'slow requests', 'start time')}
+    fields = ('listen queue', 'active processes', 'idle processes', 'max children reached', 'slow requests', 'start time')
+    status = {key: int(values[key]) for key in fields}
+    if 'max listen queue' in values:
+        status['max listen queue'] = int(values['max listen queue'])
+    return status
 
 
 class HostSampler:
@@ -377,6 +380,9 @@ class ApacheSampler:
             try:
                 stamp, microseconds, status, size, header = line.split(b'\t', 4)
                 stamp, micros, status, size = map(int, (stamp, microseconds, status, size))
+                start_us = stamp if stamp >= 10**14 else None
+                if start_us is not None:
+                    stamp = start_us // 1_000_000
                 if abs(time.time() - stamp) > 300 or not 0 <= micros <= 180_000_000 or not 100 <= status <= 599:
                     continue
                 tag = self.HEADER.search(header)
@@ -388,9 +394,12 @@ class ApacheSampler:
                     request_id, operation = token_hex(12), 'edge_error'
                 else:
                     continue
-                events.append((dict(source='edge', id=request_id, op=operation, ms=round(micros/1000, 1),
+                event = dict(source='edge', id=request_id, op=operation, ms=round(micros/1000, 1),
                     outcome='timeout' if status == 504 else ('error' if status >= 400 else 'ok'),
-                    status=status, stages={'edge_response_kib':round(size/1024, 1)}), stamp))
+                    status=status, stages={'edge_response_kib':round(size/1024, 1)})
+                if tag and start_us is not None:
+                    event['apache_start_us'] = start_us
+                events.append((event, stamp))
             except ValueError:
                 self.discarded += 1
         return events

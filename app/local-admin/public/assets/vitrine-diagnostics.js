@@ -14,6 +14,20 @@
   let sending = false;
   let navigationMeasured = false;
 
+  function deviceProfile() {
+    const platform = navigator.userAgentData?.platform || navigator.userAgent || navigator.platform || '';
+    const families = [['Android', /android/i], ['iOS', /ios|iphone|ipad|ipod/i],
+      ['ChromeOS', /chrome\s?os|cros/i], ['Windows', /windows|^win32$/i],
+      ['macOS', /macintosh|mac os|macos|^macintel$/i], ['Linux', /linux/i]];
+    const os = families.find(([, match]) => match.test(platform))?.[0];
+    const bucket = (value, limits) => Number.isFinite(value) && value > 0
+      ? limits.find(limit => value <= limit) ?? limits.at(-1) : undefined;
+    return {os, cores: bucket(navigator.hardwareConcurrency, [2, 4, 8, 16, 32]),
+      memory: bucket(navigator.deviceMemory, [2, 4, 8, 16])};
+  }
+
+  const device = deviceProfile();
+
   function id() {
     const bytes = crypto.getRandomValues(new Uint8Array(12));
     return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -32,6 +46,7 @@
     if (!pending.length || sending || performance.now() - lastFlush < 2000) return;
     lastFlush = performance.now();
     const records = pending.splice(0, 24);
+    records[0] = {...records[0], device};
     sending = true;
     fetch(endpoint, {
       method: 'POST', credentials: 'same-origin', keepalive: true,

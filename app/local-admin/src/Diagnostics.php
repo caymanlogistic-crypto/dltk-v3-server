@@ -38,11 +38,13 @@ final class DiagnosticsRequest {
     private int $databaseCalls = 0;
     private ?int $actor = null;
     private ?int $cpuStarted;
+    private int $startedUs;
 
     private function __construct(private string $operation, private readonly int $start,
         private readonly ?string $section) {
         $this->id = bin2hex(random_bytes(12));
         $this->cpuStarted = self::cpuMicroseconds();
+        $this->startedUs = (int) round(microtime(true) * 1_000_000 - (hrtime(true) - $start) / 1000);
         $this->writeHeader();
     }
 
@@ -167,6 +169,7 @@ final class DiagnosticsRequest {
             'ms' => min(180000, round(($end - $this->start) / 1e6, 2)),
             'outcome' => $status === 504 ? 'timeout' : ($status >= 400 ? 'error' : 'ok'),
             'status' => $status,
+            'php_start_us' => $this->startedUs,
             'sql_count' => $this->databaseCalls,
             'actor' => $this->actor,
             'section' => $this->section,
@@ -177,6 +180,17 @@ final class DiagnosticsRequest {
 
 const DIAGNOSTICS_CLIENT_ACTIONS = ['interaction', 'live_apply', 'live_disconnect', 'open_editor',
     'request_incomplete', 'long_frame', 'long_frame_rows', 'long_frame_editor', 'long_frame_filters', 'long_frame_live'];
+
+function diagnostics_device_profile(mixed $profile): array {
+    if (!is_array($profile)) return [];
+    $allowed = [
+        'os'=>['Windows', 'macOS', 'Linux', 'ChromeOS', 'Android', 'iOS'],
+        'cores'=>[2, 4, 8, 16, 32],
+        'memory'=>[2, 4, 8, 16],
+    ];
+    return array_filter(array_intersect_key($profile, $allowed),
+        static fn(mixed $value, string $key): bool => in_array($value, $allowed[$key], true), ARRAY_FILTER_USE_BOTH);
+}
 
 function diagnostics_ingest(): never {
     if (!diagnostics_enabled()) throw new ApiError('not_found', 'Страница не найдена.', 404);
@@ -189,6 +203,7 @@ function diagnostics_ingest(): never {
     if (!is_array($input) || !array_is_list($input) || count($input) > 24) {
         throw new ApiError('diagnostics_packet', 'Неверный формат пакета.', 400);
     }
+    $device = diagnostics_device_profile($input[0]['device'] ?? null);
     $events = [];
     foreach ($input as $event) {
         if (!is_array($event)) continue;
@@ -216,7 +231,8 @@ function diagnostics_ingest(): never {
         }
     }
     if ($events) diagnostics_emit(['source'=>'client_batch', 'actor'=>$actor,
-        'session'=>substr(hash_hmac('sha256', session_id(), runtime_config()['DIAGNOSTICS_KEY']), 0, 24), 'events'=>$events]);
+        'session'=>substr(hash_hmac('sha256', session_id(), runtime_config()['DIAGNOSTICS_KEY']), 0, 24),
+        'events'=>$events] + ($device ? ['device'=>$device] : []));
     http_response_code(204);
     exit;
 }

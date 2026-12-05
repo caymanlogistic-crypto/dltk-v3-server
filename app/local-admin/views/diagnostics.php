@@ -36,7 +36,7 @@ $stageNames = ['session'=>'Начало PHP и сессия', 'auth'=>'Авто�
     'db_commit'=>'Коммит', 'db_rollback'=>'Откат', 'ttfb'=>'Время до заголовков',
     'download'=>'Загрузка тела', 'wait'=>'До отправки запроса', 'paint'=>'До кадра после загрузки',
     'paint_after'=>'От получения ответа до кадра', 'browser_script'=>'Самый долгий вызов JS в кадре',
-    'browser_layout'=>'Стили и отрисовка', 'edge_response_kib'=>'Размер тела ответа',
+    'browser_layout'=>'Стили и отрисовка', 'edge_response_kib'=>'Размер тела ответа', 'apache_to_php'=>'От входа Apache до начала PHP',
     'input'=>'Ожидание обработки ввода', 'render'=>'Обработка и отрисовка',
     'delivery'=>'Возраст события на сервере', 'dispatch'=>'Отправка пакета'];
 $comparison = $report['comparison'] ?? null;
