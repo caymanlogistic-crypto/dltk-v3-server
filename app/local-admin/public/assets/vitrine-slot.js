@@ -201,6 +201,17 @@
     return groups.join(' ');
   }
 
+  function readDecimalWeight(value) {
+    const input=value.trim();
+    if (!/^(?:[0-9]+|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+)(?:[.,][0-9]{1,2})?$/.test(input)) return '';
+    return input.replace(/[ \u00a0\u202f]/g,'').replace('.',',');
+  }
+
+  function formatDecimalWeight(value) {
+    const [whole,fraction]=value.split(',');
+    return formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
+  }
+
   function bindDecimalMoney(field,{allowSign=false}={}) {
     field.inputMode='decimal';
     field.addEventListener('input',()=>{
@@ -236,6 +247,25 @@
     time:mask(4,'08:00',digits=>digits.length>2
       ? digits.slice(0,-2)+':'+digits.slice(-2) : digits,readTime),
     weight:mask(15000,'25 990',formatInteger,readInteger),
+    'decimal-weight':{read:readDecimalWeight,format:formatDecimalWeight,bind:(field,{formula=false}={})=>{
+      bindDecimalMoney(field);
+      field.placeholder=formula ? '=' : '25 990,5';
+      if (!formula) return;
+      field.inputMode='text';
+      field.addEventListener('beforeinput',event=>{
+        if (event.inputType!=='insertText' || event.data!=='=' || field.value.trimStart().startsWith('=')) return;
+        event.preventDefault();
+        field.value='=';
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      field.addEventListener('paste',event=>{
+        const text=event.clipboardData.getData('text/plain').trim();
+        if (!text.startsWith('=')) return;
+        event.preventDefault();
+        field.value=text;
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+    }},
     distance:mask(15000,'1 250',formatInteger,readInteger),
     'cargo-value':mask(15000,'1 000 000',formatInteger,readInteger),
     'cargo-places':mask(15000,'1 250',formatInteger,readInteger),

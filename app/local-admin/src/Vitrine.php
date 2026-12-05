@@ -171,7 +171,15 @@ function vitrine_validate_single_line(string $value, array $row, string $column)
     }
 }
 
-function vitrine_require_compact_integer_range(string $value,string $kind): void {
+function vitrine_require_compact_numeric_range(string $value,string $kind): void {
+    if ($kind==='decimal-weight') {
+        [$min,$max]=vitrine_compact_integer_bounds('weight');
+        $weight=str_replace([' ', ','],['','.'],$value);
+        if ($weight!=='' && ($weight<$min || $weight>$max)) {
+            throw new ApiError('weight_out_of_range','Введите вес от 1 000 до 50 000 кг.');
+        }
+        return;
+    }
     $bounds=vitrine_compact_integer_bounds($kind);
     if ($bounds===null || vitrine_compact_integer_in_range($value,$bounds)) return;
     $message=match ($kind) {
@@ -275,7 +283,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         return isset($data['fieldColorLists']['M']) ? ['fieldColorStatus'=>$sourceRow['fieldColorStatuses']['M']??''] : [];
     }
     $kind = $target['kinds'][$body['column']] ?? 'text';
-    $compact = isset($target['compactInputs'][$body['column']]);
+    $compactKind=$target['compactInputs'][$column]??null;
+    $compact=$compactKind!==null;
     if (!$compact && $kind === 'time') $body['value'] = vitrine_time_input($body['value']) ?? $body['value'];
     $value=$body['value'];
     $labels = ['status'=>'Статус','text'=>'Текст','number'=>'Число','date'=>'Дата','datetime'=>'Дата и время','time'=>'Время','slot'=>'Слот','container'=>'Номер КТК','weight'=>'Вес','distance'=>'КМ','money'=>'Сумма','cargo-value'=>'Стоимость груза','cargo-places'=>'Места','boolean'=>'TRUE/FALSE'];
@@ -321,7 +330,7 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     }
     if ($compact && workspace_trip_supports_formula($data['table']['slug'],$column) && str_starts_with(ltrim($value),'=')) {
         $value=WorkspaceTripFormula::evaluate($value);
-        vitrine_require_compact_integer_range($value,$kind);
+        vitrine_require_compact_numeric_range($value,$kind);
     }
     if ($kind==='slot' && $column==='C' && $sourceRow!==null &&
         vitrine_historical_slot_copy($data['table'],$value,$source,[$sourceRow])) return [];
@@ -340,10 +349,10 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             }
         }
     }
-    $normalized = $compact ? vitrine_compact_input($value,$kind) : null;
+    $normalized = $compact ? vitrine_compact_input($value,$compactKind) : null;
     if ($compact && $kind==='money' && $normalized===null && $sourceRow!==null
         && vitrine_historical_transport_amount($data['table'],$column,$body['value'],$source,[$sourceRow])!==null) return [];
-    if ($normalized !== null) vitrine_require_compact_integer_range($normalized,$kind);
+    if ($normalized !== null) vitrine_require_compact_numeric_range($normalized,$compactKind);
     $accepted = $compact ? $normalized !== null
         : vitrine_clipboard_accepts($body['value'],$kind,$target['choices'][$body['column']]??[]);
     if (!$accepted) throw new ApiError('clipboard_value_mismatch','Значение не подходит для формата «'.$labels[$kind].'» или заданного списка. Вставка отменена.');
@@ -541,18 +550,19 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $formula=$formulaField && !$body['reset'] && !$clear && str_starts_with(ltrim($submittedValue),'=')
         ? trim($submittedValue) : null;
     $numericInput=$formula===null ? $submittedValue : WorkspaceTripFormula::evaluate($formula);
-    if ($formula!==null && $compactKind!==null) vitrine_require_compact_integer_range($numericInput,$compactKind);
+    if ($formula!==null && $compactKind!==null) vitrine_require_compact_numeric_range($numericInput,$compactKind);
     $compactInteger=$compactKind!==null && vitrine_compact_integer_bounds($compactKind)!==null;
     if (!$clear && !$body['reset'] && $compactKind !== null) {
         $normalized = vitrine_compact_input($numericInput,$compactKind);
         $historicalAmount=$normalized===null && $compactKind==='money' && $formula===null
             ? vitrine_historical_transport_amount($data['table'],$body['column'],$numericInput,
                 $body['paste']['source']??null,$pasteSourceRows??$data['rows']) : null;
-        if ($normalized === null && $historicalAmount===null && (($compactKind==='container' || $compactInteger)
+        if ($normalized === null && $historicalAmount===null && ((in_array($compactKind,['container','decimal-weight'],true) || $compactInteger)
             || $body['value'] !== ($current['values'][$body['column']] ?? ''))) {
             $message = match ($compactKind) {
                 'container'=>'Введите номер ISO 6346: три латинские буквы, U и семь цифр. Проверьте последнюю цифру.',
                 'weight'=>'Введите вес целым числом, только цифрами.',
+                'decimal-weight'=>'Введите один вес с точностью до двух знаков после запятой.',
                 'distance'=>'Введите пробег целым числом, только цифрами.',
                 'money'=>'Введите сумму целым числом, только цифрами.',
                 'cargo-value'=>'Введите стоимость груза целым числом, только цифрами.',
@@ -560,10 +570,10 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
                 'date'=>'Введите действительную дату в формате ДДММГГ.',
                 'time'=>'Введите время в формате ЧЧММ. Часы 00–23, минуты 00–59.',
             };
-            throw new ApiError('invalid_'.$compactKind,$message);
+            throw new ApiError($compactKind==='decimal-weight' ? 'invalid_weight' : 'invalid_'.$compactKind,$message);
         }
         if ($normalized !== null) {
-            vitrine_require_compact_integer_range($normalized,$compactKind);
+            vitrine_require_compact_numeric_range($normalized,$compactKind);
             $body['value'] = $normalized;
         } elseif ($historicalAmount!==null) {
             $body['value'] = $historicalAmount;
@@ -641,7 +651,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
         $comparison['unloadPoints']=workspace_trip_unload_input($body['unloadPoints']);
     }
-    if ($compactInteger) $comparison['comparisonOriginal']=$body['reset']
+    if ($compactInteger || $compactKind==='decimal-weight') $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);
     $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'','compactKind'=>$compactKind]+$orderEdit+$fieldColorEdit+$comparison,table:$rangeEdit ? $data['table'] : null,
         deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit,batchTripDateEvents:$batchTripDateEvents);

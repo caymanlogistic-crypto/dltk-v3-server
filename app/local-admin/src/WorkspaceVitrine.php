@@ -93,11 +93,11 @@ function vitrine_trip_compact_inputs(array $columns): array {
     $compactInputs=[];
     $labels=array_column($columns,'label','letter');
     foreach (['F'=>['дата','date'],'G'=>['время','time'],'H'=>['номер ктк','container'],
-        'J'=>['вес (брутто)','weight'],'W'=>['км','distance'],'X'=>['доход','money'],
+        'J'=>['вес (брутто)','decimal-weight'],'W'=>['км','distance'],'X'=>['доход','money'],
         'Y'=>['расход','money'],'Z'=>['маржа','money']] as $letter=>[$label,$kind]) {
         if (mb_strtolower(trim($labels[$letter]??''))===$label) $compactInputs[$letter]=$kind;
     }
-    foreach (['AH'=>'cargo-value','AI'=>'weight','AJ'=>'cargo-places'] as $letter=>$kind) {
+    foreach (['AH'=>'cargo-value','AI'=>'decimal-weight','AJ'=>'cargo-places'] as $letter=>$kind) {
         if (isset($labels[$letter])) $compactInputs[$letter]=$kind;
     }
     foreach (WORKSPACE_TRIP_STORAGE_DATES as $letter=>$label) {
@@ -460,7 +460,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if ($projecting) continue;
             $kinds[$key]=$key==='A'?'status':(mb_strtolower(trim($f['label']))==='время'?'time':vitrine_clipboard_kind($cell,$key));
             if(!$raw){$kinds[$key]=match(mb_strtolower($f['label'])){'дата'=>'date','время'=>'time',default=>$key==='A'?'status':'text'};}
-            if (isset($compactInputs[$key])) $kinds[$key]=$compactInputs[$key];
+            if (isset($compactInputs[$key])) $kinds[$key]=$compactInputs[$key]==='decimal-weight' ? 'weight' : $compactInputs[$key];
             if (isset($calculated[$key])) $kinds[$key]=in_array($key,['BC','BE'],true) ? 'number' : 'money';
             if (isset($numericInputs[$key])) $kinds[$key]=$numericInputs[$key];
             if (!empty($f['tripServiceResult'])) $kinds[$key]='money';
