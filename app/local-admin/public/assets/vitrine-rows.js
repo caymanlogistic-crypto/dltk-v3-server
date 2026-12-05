@@ -360,7 +360,8 @@
       const cells=new Map(Array.from(row.querySelectorAll('td[data-column]:not([data-no-export])'),cell=>{
         const value=cell.dataset.unloadValue ?? cell.dataset.tripPersonName
           ?? cell.querySelector('[data-trip-vehicle-value],[data-integration-public-value]')?.textContent ?? cell.textContent;
-        if (cell.dataset.compactInput==='decimalMoney' && value.trim()!=='') {
+        const weight=cell.dataset.compactInput==='decimal-weight' && /^[0-9 ]+(?:,[0-9]{1,2})?$/.test(value);
+        if ((cell.dataset.compactInput==='decimalMoney' || weight) && value.trim()!=='') {
           const amount=Number(value.replace(/[ \u00a0\u202f]/g,'').replace(',','.'));
           if (Number.isFinite(amount)) return [cell.dataset.column,amount];
         }

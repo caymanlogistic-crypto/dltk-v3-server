@@ -66,6 +66,13 @@ function vitrine_compact_input(string $value, string $kind): ?string {
     $value = trim($value);
     if ($value === '') return '';
     if ($kind === 'container') return vitrine_container_input($value);
+    if ($kind === 'decimal-weight') {
+        if (!preg_match('/^([0-9]+|[0-9]{1,3}(?:[ \x{00A0}\x{202F}][0-9]{3})+)(?:[.,]([0-9]{1,2}))?$/uD',$value,$match)) return null;
+        $whole=vitrine_compact_input($match[1],'weight');
+        if ($whole===null) return null;
+        $fraction=rtrim($match[2]??'','0');
+        return $whole.($fraction==='' ? '' : ','.$fraction);
+    }
     if (vitrine_compact_integer_bounds($kind)!==null) {
         if (!preg_match('/^(?:[0-9]+|[0-9]{1,3}(?:[ \x{00A0}\x{202F}][0-9]{3})+)$/uD',$value)) return null;
         $digits = str_replace([' ',"\u{00A0}","\u{202F}"],'',$value);
@@ -118,7 +125,7 @@ function vitrine_date_in_window(string $normalized, int $daysBack, int $daysAhea
 }
 
 function vitrine_compact_display(string $value,?string $kind): string {
-    if ($kind===null || (!in_array($kind,['date','time'],true) && vitrine_compact_integer_bounds($kind)===null)) {
+    if ($kind===null || (!in_array($kind,['date','time','decimal-weight'],true) && vitrine_compact_integer_bounds($kind)===null)) {
         return $value;
     }
     return vitrine_compact_input($value,$kind)??$value;
