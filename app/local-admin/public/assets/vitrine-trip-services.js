@@ -801,7 +801,7 @@
 
   on(document,'click',event=>{
     const trigger=event.target.closest('[data-trip-services-button]');
-    if (!trigger || dialog.open || window.VitrineGrid?.editing() || window.VitrineGrid?.rangeBusy()) return;
+    if (!trigger || trigger.hidden || dialog.open || window.VitrineGrid?.editing() || window.VitrineGrid?.rangeBusy()) return;
     const origin=trigger.closest('td');
     if (origin) load(origin);
   });

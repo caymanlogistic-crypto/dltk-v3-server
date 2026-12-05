@@ -54,7 +54,8 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $storageCatalog=workspace_trip_storage_catalog($table,$columns,$links);
     $servicesEnabled=workspace_trip_services_enabled($table);
     $operations=array_filter($columns,static fn(array $column): bool=>isset($column['tripServiceOperation']));
-    $calculated=workspace_trip_storage_enabled($table)
+    $storageEnabled=workspace_trip_storage_enabled($table);
+    $calculated=$storageEnabled
         ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible),$servicesEnabled,
             in_array(true,array_column($columns,'tripServiceSubtotal'),true)) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
@@ -141,6 +142,10 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
                 }
             }
             vitrine_apply_catalog_dependents($values,$references,$dependentLinks,$names,$dependentValues);
+            if ($storageEnabled && workspace_trip_terminal_fields_blocked($values['E']??null)) {
+                $values=array_replace($values,array_fill_keys(array_keys(WORKSPACE_TRIP_TERMINAL_FIELDS),
+                    WORKSPACE_TRIP_TERMINAL_FIELDS_PLACEHOLDER));
+            }
             $rawValues=array_intersect_key($values,$visible);
             $matched=!$shortQuery && ($contains(workspace_string($rawValues['A']??'')) || $contains(workspace_string($rawValues['B']??'')));
             $strings=[];

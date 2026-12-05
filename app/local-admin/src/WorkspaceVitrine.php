@@ -294,6 +294,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $valueFields=$filterColumns;
     if ($projecting) {
         $valueFields+=$dependentLinks;
+        if ($storageEnabled && array_intersect_key($filterColumns,WORKSPACE_TRIP_TERMINAL_FIELDS)) $valueFields['E']=true;
         foreach ($invoiceMarginInputs as $inputs) $valueFields+=$inputs;
         if ($showMargin) $valueFields+=['X'=>true,'Y'=>true];
         if ($calculateProjection) {
@@ -583,9 +584,14 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         foreach ($invoiceMargins as $field=>$margin) {
             $values[$field]=isset($invoiceMarginInputs[$field]) ? workspace_trip_invoice_margin($values,$margin['input']) : '';
         }
+        $terminalFieldsBlocked=$storageEnabled && workspace_trip_terminal_fields_blocked($values['E']??null);
+        $terminalPlaceholders=$terminalFieldsBlocked
+            ? array_fill_keys(array_keys(array_intersect_key($visibleFields,WORKSPACE_TRIP_TERMINAL_FIELDS)),
+                WORKSPACE_TRIP_TERMINAL_FIELDS_PLACEHOLDER) : [];
+        $displayValues=array_replace($values,$terminalPlaceholders);
         if ($projecting) {
-            $projection=array_intersect_key($values,$filterColumns,$visibleFields);
-            if ($clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;
+            $projection=array_intersect_key($displayValues,$filterColumns,$visibleFields);
+            if (!$terminalFieldsBlocked && $clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;
             $rows[]=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
             continue;
         }
@@ -595,8 +601,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $entryId=$refs[(int)$r['id']][$column]['id']??($entriesByName[$column][vitrine_catalog_key($values[$column]??'')]??0);
             $catalogFills[$column]=$catalogColors[$entryId]??'';
         }
-        $rows[]=['catalogFills'=>$catalogFills,'references'=>$refs[(int)$r['id']]??[],'catalogBindings'=>$boundCatalogs,'recordId'=>(int)$r['id'],'rowIndex'=>(int)$r['row_num'],'values'=>$values,'originalValues'=>$baseline,'baseHash'=>hash('sha256',$r['baseline_json']),'choices'=>$choices,'kinds'=>$kinds,'compactInputs'=>$compactInputs,'singleLine'=>$singleLine,'edits'=>$rowEdits,'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,'orderStatus'=>$orderStatus,'tripDate'=>$tripDate,
-            'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills];
+        $rows[]=['catalogFills'=>$catalogFills,'references'=>$refs[(int)$r['id']]??[],'catalogBindings'=>$boundCatalogs,'recordId'=>(int)$r['id'],'rowIndex'=>(int)$r['row_num'],'values'=>$displayValues,'originalValues'=>$baseline,'baseHash'=>hash('sha256',$r['baseline_json']),'choices'=>$choices,'kinds'=>$kinds,'compactInputs'=>$compactInputs,'singleLine'=>$singleLine,'edits'=>$rowEdits,'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,'orderStatus'=>$orderStatus,'tripDate'=>$tripDate,
+            'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills,
+            'tripTerminalFieldsBlocked'=>$storageEnabled ? $terminalFieldsBlocked : null];
         if ($invoiceComparisons && $r['id']!==0) {
             foreach ($invoiceComparisons as $group=>$definitions) {
                 $sides=array_map(static fn(array $definition): array=>[
@@ -620,7 +627,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
         if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
         if ($commissionOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripServiceCommissionOverrides']=$commissionOverrides;
-        if ($clientTotal!==null) $rows[array_key_last($rows)]['tripServicesClientTotal']=$clientTotal;
+        if (!$terminalFieldsBlocked && $clientTotal!==null) $rows[array_key_last($rows)]['tripServicesClientTotal']=$clientTotal;
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;
         $derivedLabels=[];
@@ -638,6 +645,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             foreach ([...WORKSPACE_TRIP_SERVICE_FIELDS,...array_column($operations,'letter')] as $field) {
                 if (isset($kinds[$field])) $derivedLabels[$field]=WORKSPACE_TRIP_SERVICE_RESULT_NOTE;
             }
+        }
+        if ($terminalFieldsBlocked) {
+            $derivedLabels=array_replace($derivedLabels,array_fill_keys(array_keys($terminalPlaceholders),
+                WORKSPACE_TRIP_TERMINAL_FIELDS_NOTE));
         }
         if ($derivedLabels) $rows[array_key_last($rows)]['derivedLabels']=$derivedLabels;
         if ($r['id']===0) {
@@ -707,6 +718,12 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $old=wquery('SELECT * FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$r['id'],$body['column']])->fetch();$revision=$old?(int)$old['revision']:0;
         if($revision!==$body['revision'])throw new ApiError('revision_conflict','Коллега уже изменил эту ячейку. Ваш ввод сохранён; откройте актуальное значение перед повторным сохранением.',409);
         $values=json_decode($r['values_json'],true);$key=$body['column'];$before=$body['currentValue']??($old?$old['value']:workspace_string($values[$key]??''));
+        if (isset(WORKSPACE_TRIP_TERMINAL_FIELDS[$key]) && workspace_trip_storage_enabled($t)) {
+            $terminal=wquery("SELECT e.name FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+                WHERE rr.record_id=? AND rr.field_key='E'",[$r['id']])->fetchColumn();
+            workspace_trip_terminal_fields_require(workspace_trip_terminal_fields_blocked(
+                $terminal===false ? ($values['E']??null) : $terminal));
+        }
         if ($t['slug']==='vyvoz' && !isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$key]) &&
             !workspace_role_matrix_can('trip.delivered-other')) {
             $statusVersion=wquery("SELECT v.*,e.name AS status_name FROM cell_versions v

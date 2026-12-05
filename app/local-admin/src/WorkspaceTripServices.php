@@ -300,6 +300,7 @@ function workspace_trip_services_row(int $number,bool $archive): array {
     if ($row===null || $row['rowIndex']!==$number) throw new ApiError('not_found','Рейс не найден.',404);
     $access=workspace_trip_services_access($data['table'],$archive);
     if (!$access) throw new ApiError('forbidden','Терминальные услуги недоступны.',403);
+    workspace_trip_terminal_fields_require($row['tripTerminalFieldsBlocked']);
     return [$data['table'],$row,$access,$data['columns']];
 }
 
