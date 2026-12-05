@@ -47,6 +47,39 @@ function workspace_unload_primary(array $point): string {
     return (string)($point['original'] ?: implode(' · ',array_filter([$point['contact_name'],workspace_phone_display((string)$point['phone']),$point['email']])));
 }
 
+function workspace_unload_additional_phones(array $points): array {
+    $pointIds=array_keys(array_filter($points,static fn(array $point): bool=>(int)$point['contact_count']>1));
+    $phones=[];
+    foreach (array_chunk($pointIds,1000) as $ids) {
+        $placeholders=implode(',',array_fill(0,count($ids),'?'));
+        $contacts=wquery("SELECT entry_id,phone,original FROM unload_point_contacts
+            WHERE entry_id IN ($placeholders) AND is_primary=FALSE AND (phone<>'' OR original<>'') ORDER BY entry_id,id",$ids);
+        foreach ($contacts as $contact) {
+            $original=$contact['original'];
+            $numbers=$original==='' ? null : workspace_fleet_phone_list($original);
+            $values=$numbers ?: [workspace_unload_contact_line($original) ?: workspace_phone_display($contact['phone'])];
+            foreach ($values as $value) {
+                if ($value!=='') $phones[(int)$contact['entry_id']][]=$value;
+            }
+        }
+    }
+    return $phones;
+}
+
+function workspace_unload_trip_contact(array $point,array $additionalPhones): string {
+    $original=(string)$point['original'];
+    if ($original!=='') {
+        // Directory imports can refresh the original text without changing the structured phone.
+        $numbers=workspace_fleet_phone_list($original);
+        if (!$additionalPhones && count($numbers??[])<2) return $original;
+        $primary=$numbers ?: [workspace_unload_contact_line($original)];
+        return implode(', ',array_unique(array_filter([...$primary,...$additionalPhones],'strlen')));
+    }
+    if (!$additionalPhones) return workspace_unload_primary($point);
+    $phones=array_unique(array_filter([workspace_phone_display((string)$point['phone']),...$additionalPhones],'strlen'));
+    return implode(' · ',array_filter([$point['contact_name'],implode(', ',$phones),$point['email']]));
+}
+
 function workspace_trip_unload_input(mixed $input): array {
     if (!is_array($input) || !array_is_list($input) || count($input)>50) {
         throw new ApiError('invalid_unload_points','Проверьте список точек выгрузки. Можно добавить до 50 адресов.');
@@ -60,7 +93,7 @@ function workspace_trip_unload_input(mixed $input): array {
     return $input;
 }
 
-function workspace_trip_unload_view(array $selections,array $points): array {
+function workspace_trip_unload_view(array $selections,array $points,array $additionalPhones): array {
     $details=[];$contactLines=[];$addressLines=[];
     $redirected=false;$hasContact=false;
     foreach ($selections as $selection) {
@@ -70,7 +103,7 @@ function workspace_trip_unload_view(array $selections,array $points): array {
         $address=$point['address'];
         $details[]=['address'=>$address,'redirected'=>$mark];
         $addressLines[]=($mark ? 'ПЕРАДР ' : '').$address;
-        $contact=workspace_unload_primary($point);
+        $contact=workspace_unload_trip_contact($point,$additionalPhones[$point['id']]??[]);
         $contactLines[]=$contact;
         $hasContact=$hasContact || $contact!=='';
         $redirected=$redirected || $mark;
@@ -87,7 +120,7 @@ function workspace_trip_unload_view(array $selections,array $points): array {
         $numbered=static fn(array $lines): string=>implode("\n",array_map(
             static fn(int $i,string $text): string=>($i+1).'. '.($text==='' ? '—' : $text),array_keys($lines),$lines));
         $address=$numbered($addressLines);
-        $contact=$hasContact ? $numbered($contactLines) : '';
+        $contact=$hasContact ? $numbered(array_map('workspace_unload_contact_line',$contactLines)) : '';
     }
     return ['details'=>$details,'label'=>$label,'value'=>$address,'contact'=>$contact,'redirected'=>$redirected];
 }

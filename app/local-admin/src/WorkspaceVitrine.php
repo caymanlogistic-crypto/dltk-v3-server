@@ -285,6 +285,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $column['derivedSource']=$link['source'];
             $column['derivedEmptyLabel']=$link['empty'];
             $column['derivedFrom']=$link['field'];
+            if ($link['kind']==='unload-points') $column['multiline']=true;
         }
     }
     unset($column);
@@ -382,6 +383,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $unloadLink=!$projecting || isset($filterColumns['K']) || isset($filterColumns['L']) ? ($links['K']??null) : null;
     $canChooseUnload=!$projecting && $unloadLink && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']);
     $unloadPoints=$unloadLink ? workspace_unload_points($unloadLink['id']) : [];
+    $unloadPhones=isset($visibleFields['L']) && (!$projecting || isset($filterColumns['L']))
+        ? workspace_unload_additional_phones($unloadPoints) : [];
     $unloadOptions=$canChooseUnload ? workspace_unload_options_by_client($unloadPoints,$unloadLink['id']) : [];
     if ($canChooseUnload) $boundCatalogs['K']=$unloadLink['id'];
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
@@ -546,12 +549,12 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($unloadLink) {
             $point=$unloadPoints[$refs[(int)$r['id']]['K']['id']??0]??null;
             if ($tripUnloadPoints) {
-                $tripUnloadView=workspace_trip_unload_view($tripUnloadPoints,$unloadPoints);
+                $tripUnloadView=workspace_trip_unload_view($tripUnloadPoints,$unloadPoints,$unloadPhones);
                 $values['K']=$tripUnloadView['value'];
                 $values['L']=$tripUnloadView['contact'];
             } elseif ($point) {
                 $values['K']=$point['address'];
-                $values['L']=workspace_unload_primary($point);
+                $values['L']=workspace_unload_trip_contact($point,$unloadPhones[$point['id']]??[]);
             }
             if ($canChooseUnload) {
                 $clientName=$values['B']??'';
@@ -945,10 +948,18 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $driverReferenceChanged=$driverField && (int)$reference!==$previousDriver;
         if(isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$value!==$before||(!empty($party)&&$body['reset'])||($key==='K'&&$body['reset']))){
+            $shown=null;
             if ($key==='K') {
                 $previous=workspace_string($values['L']??'');
+                $pointPhones=$entry ? workspace_unload_additional_phones([$entry['id']=>$entry]) : [];
                 $next=$tripUnloadView['contact']??($historicalUnload ? $copiedUnload['contact'] :
-                    ($resetUnload && $sameClient ? vitrine_catalog_original_value($r,'L') : ($entry?workspace_unload_primary($entry):'')));
+                    ($resetUnload && $sameClient ? vitrine_catalog_original_value($r,'L') :
+                        ($entry ? workspace_unload_trip_contact($entry,$pointPhones[$entry['id']]??[]) : '')));
+                // A long route can exceed the TEXT limit of the saved fallback. The linked view still reads every phone.
+                if ($nextTripUnload && strlen($next)>65535) {
+                    $shown=$next;
+                    $next=mb_strcut($next,0,65535,'UTF-8');
+                }
             } elseif (!empty($party)) {
                 $target=$link['target'];
                 $previous=$oldPartyId ? workspace_carrier_edo_operator($partyProfiles[$oldPartyId]['F']??'')
@@ -971,7 +982,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     $next=$entries[$reference]??'';
                 }
             }
-            $dependentPatch=vitrine_update_catalog_value($t,$r,$values,$link['target'],$next,$previous,$u,$action,$request,$operation,!$clear&&empty($party)&&$key!=='K');
+            $dependentPatch=vitrine_update_catalog_value($t,$r,$values,$link['target'],$next,$previous,$u,$action,$request,$operation,
+                !$clear&&empty($party)&&$key!=='K',shown:$shown,forceRevision:$shown!==null && $tripUnloadChanged);
         }
         $catalogStyle=[];
         if(vitrine_catalog_uses_cell_fill($link['kind']??'')){

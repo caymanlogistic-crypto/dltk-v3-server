@@ -190,7 +190,7 @@ function vitrine_trip_unload_selection(array $table,array $record,array $values,
         $points[$id]=$point;
         $selections[]=['pointId'=>$id,'redirected'=>$item['redirected']];
     }
-    $view=workspace_trip_unload_view($selections,$points);
+    $view=workspace_trip_unload_view($selections,$points,workspace_unload_additional_phones($points));
     if (mb_strlen($view['value'])>20000) throw new ApiError('invalid_unload_points','Суммарная длина адресов превышает 20 000 символов.');
     return [$selections,$view];
 }
