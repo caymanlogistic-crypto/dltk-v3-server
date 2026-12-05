@@ -184,6 +184,11 @@
     report(margin ? 'Маржа рассчитывается автоматически. Эту ячейку нельзя редактировать.'
       : 'Данные берутся из справочника. Эту ячейку нельзя редактировать.', 'info');
   }
+  function terminalFieldBlocked(cell) {
+    if (!cell.matches('[data-trip-terminal-field]') || !cell.closest('[data-trip-terminal-fields-blocked]')) return false;
+    report(cell.dataset.emptyLabel,'info');
+    return true;
+  }
   const loadError = document.querySelector('meta[name="vitrine-load-error"]')?.content;
   if (loadError) report(loadError,'danger');
   function element(tag, className, text) {
@@ -818,6 +823,7 @@
     }
   }
   function open(cell, firstCharacter = null) {
+    if (terminalFieldBlocked(cell)) return;
     if (window.VitrineTripDelivered?.blocked(cell)) return;
     if (cell.dataset.tripInvoiceGroup && window.VitrineTripInvoices) {
       window.VitrineTripInvoices.open(cell);
@@ -1433,6 +1439,7 @@
     select(next); next.focus({preventScroll:true}); reveal(next); return true;
   }
   function askClear(cell) {
+    if (terminalFieldBlocked(cell)) return;
     if (window.VitrineTripDelivered?.blocked(cell)) return;
     if (cell.dataset.kind === 'password') {
       report('Откройте редактор ячейки для смены пароля.', 'info');
@@ -1542,7 +1549,9 @@
     }
     if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]')) {
       event.preventDefault();
-      cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]')?.click();
+      if (!terminalFieldBlocked(cell)) {
+        cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]:not([hidden])')?.click();
+      }
       return;
     }
     if (event.key==='Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey

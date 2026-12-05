@@ -1497,12 +1497,13 @@
     const element=cache.get(row);
     if (row<=0 || !element) return;
     const wantServices=['B','BL','AZ'].includes(column);
-    const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"]')];
     const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
-    calculated.push(...element.querySelectorAll(serviceFields));
+    const terminalField='td[data-trip-terminal-field]';
+    const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"],'+serviceFields+','+terminalField)];
     const invoiceComparison=element.querySelector('[data-invoice-comparison]') &&
         ['X','Y','B','E','I','AZ','BA','BB','BD','BL','CV','CX','CZ','DB'].includes(column);
     if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column)
+      || (column==='E' && cell.matches(terminalField))
       || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields)))) && !invoiceComparison) return;
     storageRequests.set(row,{element,calculated});
     if (storageFrame) return;
@@ -1519,6 +1520,10 @@
           if (!response.ok) throw new Error(data.error?.message || 'Не удалось обновить сумму хранения.');
           for (const [id,request] of batch) {
             if (storageRequests.get(id)!==request || cache.get(id)!==request.element) continue;
+            const terminalBlocked=data.terminalFieldsBlocked?.[id]===true;
+            request.element.toggleAttribute('data-trip-terminal-fields-blocked',terminalBlocked);
+            const terminalButton=request.element.querySelector('[data-trip-services-button]');
+            if (terminalButton) terminalButton.hidden=terminalBlocked;
             const comparison=data.invoiceComparisons?.[id];
             for (const [group,state] of Object.entries(comparison?.groups??{})) {
               patchInvoiceComparison(id,group,state,comparison.rowVersion);
@@ -1526,6 +1531,10 @@
             for (const cell of request.calculated) {
               const result=data.calculations?.[id]?.[cell.dataset.column];
               if (!result || (result.revision!==undefined && Number(cell.dataset.revision)>result.revision)) continue;
+              if (cell.matches(terminalField) && !cell.matches('[data-derived-source],[data-readonly-cell]')) {
+                cell.toggleAttribute('aria-readonly',terminalBlocked);
+                if (terminalBlocked) cell.setAttribute('aria-readonly','true');
+              }
               if (result.revision!==undefined) {
                 cell.dataset.revision=String(result.revision);
                 cell.classList.toggle('local-edited',result.edited);

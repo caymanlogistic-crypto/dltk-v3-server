@@ -98,16 +98,16 @@ function vitrine_rows_endpoint(): never {
         if ($directory!==null || !workspace_trip_storage_enabled($data['table'])) {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
         }
-        $amounts=$storage=$invoiceComparisons=[];
-        $datesManaged=workspace_trip_services_enabled($data['table']);
+        $amounts=$storage=$invoiceComparisons=$terminalFieldsBlocked=[];
         foreach ($data['rows'] as $row) {
             $rowId=$row['rowIndex'];
+            $terminalFieldsBlocked[$rowId]=$row['tripTerminalFieldsBlocked'];
             if (isset($row['tripInvoiceComparisons'])) {
                 $invoiceComparisons[$rowId]=['groups'=>$row['tripInvoiceComparisons'],'rowVersion'=>$row['tripRowVersion']??null];
             }
             foreach ($row['derivedLabels']??[] as $field=>$label) {
                 $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'','label'=>$label];
-                if ($label===WORKSPACE_TRIP_SERVICE_RESULT_NOTE) {
+                if (in_array($field,WORKSPACE_TRIP_SERVICE_FIELDS,true) || $label===WORKSPACE_TRIP_SERVICE_RESULT_NOTE) {
                     $amounts[$rowId][$field]+=['revision'=>$row['edits'][$field]['revision']??0,
                         'edited'=>$row['edits'][$field]['active']??false];
                 }
@@ -115,15 +115,14 @@ function vitrine_rows_endpoint(): never {
             if (isset($amounts[$rowId]['BL'])) {
                 $amounts[$rowId]['BL']['clientTotal']=$row['tripServicesClientTotal']??null;
             }
-            if ($datesManaged) {
-                foreach (array_intersect_key(WORKSPACE_TRIP_STORAGE_DATES,$row['kinds']) as $field=>$_) {
-                    $amounts[$rowId][$field]=['value'=>$row['values'][$field]??'',
-                        'revision'=>$row['edits'][$field]['revision']??0,'edited'=>$row['edits'][$field]['active']??false];
-                }
+            foreach (array_intersect_key(WORKSPACE_TRIP_TERMINAL_FIELDS,$row['kinds']) as $field=>$_) {
+                $amounts[$rowId][$field]=($amounts[$rowId][$field]??[])+['value'=>$row['values'][$field]??'',
+                    'revision'=>$row['edits'][$field]['revision']??0,'edited'=>$row['edits'][$field]['active']??false];
             }
             if (isset($amounts[$rowId]['BF'])) $storage[$rowId]=$amounts[$rowId]['BF'];
         }
-        json_response(['storage'=>(object)$storage,'calculations'=>(object)$amounts,'invoiceComparisons'=>(object)$invoiceComparisons]);
+        json_response(['storage'=>(object)$storage,'calculations'=>(object)$amounts,'invoiceComparisons'=>(object)$invoiceComparisons,
+            'terminalFieldsBlocked'=>(object)$terminalFieldsBlocked]);
     }
     $catalogGrid = $data['catalogGrid'] ?? null;
     $columns=$data['columns']; $rows=$data['rows'];

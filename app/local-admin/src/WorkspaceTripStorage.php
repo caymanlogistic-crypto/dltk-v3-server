@@ -4,6 +4,12 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTerminalStorage.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
+const WORKSPACE_TRIP_TERMINAL_FIELDS = [
+    'BA'=>true,'BB'=>true,'BC'=>true,'BD'=>true,'BE'=>true,'BF'=>true,
+    'BG'=>true,'BH'=>true,'BI'=>true,'BJ'=>true,'BK'=>true,'BL'=>true,
+];
+const WORKSPACE_TRIP_TERMINAL_FIELDS_NOTE = 'Терминальные поля доступны для постановки с «(Д)».';
+const WORKSPACE_TRIP_TERMINAL_FIELDS_PLACEHOLDER = '—';
 const WORKSPACE_TRIP_STORAGE_DATES = ['BA'=>'закрытие','BB'=>'выпуск','BD'=>'убытие'];
 const WORKSPACE_TRIP_SVH_INPUTS = ['E','I','BA','BB','AZ'];
 const WORKSPACE_TRIP_STORAGE_INPUTS = [...WORKSPACE_TRIP_SVH_INPUTS,'BD'];
@@ -37,6 +43,15 @@ function workspace_trip_storage_enabled(array $table): bool {
         if (mb_strtolower(trim($labels[$key]??''))!==$label) return false;
     }
     return in_array(mb_strtolower(trim($labels['BF']??'')),['хранен','хранение'],true);
+}
+
+function workspace_trip_terminal_fields_blocked(mixed $label): bool {
+    $name=trim(workspace_string($label));
+    return $name!=='' && workspace_terminal_tariff_base($name)===$name;
+}
+
+function workspace_trip_terminal_fields_require(bool $blocked): void {
+    if ($blocked) throw new ApiError('terminal_fields_unavailable',WORKSPACE_TRIP_TERMINAL_FIELDS_NOTE,403);
 }
 
 function workspace_trip_calc_input(string $value): string {
