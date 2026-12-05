@@ -44,4 +44,17 @@ foreach (['2026-02-31','2026-12-04'] as $date) {
         activity_expect($error->publicCode,'invalid_date');
     }
 }
+$fingerprint = hash('sha256',"first@example.test\nsecond@example.test");
+$accounts = [
+    21=>['name'=>'Сотрудник Тест','login'=>'second@example.test'],
+    22=>['name'=>'Однофамилец Тест','login'=>'other@example.test'],
+    23=>['name'=>'Однофамилец Тест','login'=>'different@example.test'],
+    24=>['name'=>'Сотрудник Тест','login'=>'first@example.test'],
+    25=>['name'=>'Сотрудник Тест','login'=>'third@example.test'],
+];
+activity_expect(workspace_activity_merged_accounts($accounts,$fingerprint),[21,24]);
+activity_expect(workspace_activity_merged_accounts($accounts),[]);
+$accounts[24]['login'] = 'another@example.test';
+activity_expect(workspace_activity_merged_accounts($accounts,$fingerprint),[]);
+
 echo "Workspace activity checks passed.\n";
