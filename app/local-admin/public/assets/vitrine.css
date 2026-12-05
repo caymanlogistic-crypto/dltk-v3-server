@@ -4395,6 +4395,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-ticket-drawer .modal-body p { font-size:12px; }
 .vitrine .vitrine-ticket-drawer .vitrine-import-file { flex-wrap:wrap; }
 .vitrine [data-ticket-file-names] { overflow-wrap:anywhere; }
+.vitrine .vitrine-ticket-drawer [data-ticket-file-names].is-attached { color:var(--success-text); font-weight:700; }
 .ws-ticket-form-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 8px; }
 .vitrine .vitrine-ticket-drawer .ws-ticket-compact,
 .vitrine .vitrine-ticket-drawer .ws-ticket-actions .btn { height:auto; min-height:28px; padding-inline:8px; }
