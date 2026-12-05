@@ -37,6 +37,7 @@ jobs:
           php tests/vitrine_realtime_projection_check.php
           php tests/vitrine_quick_terminal_tariff_check.php
           php tests/runtime_config_check.php
+          php tests/workspace_access_page_check.php
           php tests/workspace_activity_check.php
           php tests/workspace_reports_check.php
           node tests/workspace_activity_client_check.cjs

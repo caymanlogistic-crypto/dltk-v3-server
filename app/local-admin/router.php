@@ -102,6 +102,23 @@ try {
     }
     throw new ApiError('not_found','Страница не найдена.',404);
 }catch(ApiError $e){
+    if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
+        && !isset($_GET['quickCatalog'])
+        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access'],true)) {
+        $tripTableId=wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn();
+        $canOpenTrips=$tripTableId!==false && workspace_can('table',(string)$tripTableId,'view',(int)$tripTableId)
+            && workspace_role_matrix_can('trip.main');
+        http_response_code(403);
+        header('Content-Type: text/html; charset=utf-8');
+        $vitrinePageMessage=[
+            'title'=>'Доступ к разделу закрыт',
+            'description'=>$e->publicMessage,
+            'url'=>app_url_path($canOpenTrips ? '/vitrine?table=vyvoz&tripView=main' : '/login'),
+            'link'=>$canOpenTrips ? 'К рабочей таблице' : 'Войти под другой учётной записью',
+        ];
+        require __DIR__.'/views/vitrine.php';
+        return;
+    }
     $public=['code'=>$e->publicCode,'message'=>$e->publicMessage];
     if ($e->details) $public['details']=$e->details;
     json_response(['error'=>$public],$e->httpStatus);
