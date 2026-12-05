@@ -84,8 +84,9 @@
     const description=[];
     if (details.expense) description.push(multiple ? 'Сохранённые расходы по заменяемым перевозчикам будут удалены.' :
       'Ранее введённый расход будет удалён.');
-    if (details.transport) description.push(remove ? 'Транспорт перевозчика будет снят с рейса.' :
+    if (details.transport) description.push(remove || details.allTransport ? 'Тягач и полуприцеп будут сняты с рейса.' :
       'Тягач или прицеп, которых нет у нового перевозчика, снимутся с рейса.');
+    if (details.driver) description.push('Водитель будет снят с рейса. Его телефон и документы в рейсе будут очищены.');
     const title=multiple ? 'Поменять перевозчиков?' : (remove ? 'Убрать перевозчика?' : 'Поменять перевозчика?');
     const action=remove ? 'Убрать перевозчика' : 'Поменять';
     if (!showOrder(title,'',{effects:description,confirmation:action})) return Promise.resolve(false);

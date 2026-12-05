@@ -177,6 +177,10 @@ function workspace_undo_collect_view_change(array &$impact,array $change,int $ac
         case 'unload_point_origins':
             $impact['relatedRecords'][(int)$row['record_id']]=true;
             return;
+        case 'fleet_driver_profiles':
+        case 'fleet_driver_documents':
+            $impact['driverIds'][(int)($row['driver_id']??$row['entry_id'])]=true;
+            return;
         case 'user_view_preferences':
             if ((int)$row['user_id']===$actorId) $impact['personalLayouts']['table_layout_defaults_'.$row['table_id']]=true;
             return;
@@ -298,6 +302,7 @@ function workspace_undo_view_change(array $impact,?string $scope): array {
         'systemColor'=>$impact['systemColor']??false,
         'personalColor'=>$impact['personalColor']??false,
         'tariffs'=>array_keys($impact['tariffs']??[]),
+        'driverIds'=>array_keys($impact['driverIds']??[]),
     ],$refreshRows];
 }
 

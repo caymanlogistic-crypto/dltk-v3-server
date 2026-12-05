@@ -88,7 +88,7 @@ function vitrine_rows_endpoint(): never {
             throw new ApiError('forbidden','Нет доступа к ПД рейса.',403);
         }
         header('Cache-Control: no-store');
-        $value=workspace_fleet_trip_documents_for_row($table['id'],$ids[0],($_GET['archive']??null)==='1');
+        $value=workspace_fleet_trip_documents_for_row($ids[0],($_GET['archive']??null)==='1');
         if ($value===null) throw new ApiError('not_found','Рейс не найден.',404);
         json_response(['value'=>$value]);
     }
@@ -346,7 +346,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             !vitrine_trip_copy_row_visible($data['table'],$sourceRow)) {
             throw new ApiError('revision_conflict','Данные исходного рейса изменились. Скопируйте ячейку заново.',409);
         }
-        return ['copiedTripTransport'=>workspace_trip_transport_copy_values($data['table'],$sourceRow,$source,$target)];
+        return ['copiedTripTransport'=>workspace_trip_transport_copy_values($data['table'],$sourceRow,$source),
+            'copiedTripBrands'=>$column==='O' ? workspace_trip_transport_saved_brands($sourceRow) : []];
     }
     if ($value!=='' && isset(VITRINE_HISTORICAL_COPY_CATALOGS[$column])) {
         $link=vitrine_catalog_links($data['table'])[$column]??null;
@@ -677,7 +678,8 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     if ($compactInteger || $compactKind==='decimal-weight') $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);
     if (isset($pasteData['copiedTripTransport'])) {
-        $result=workspace_trip_transport_copy_save($data['table'],$current,$body,$pasteData['copiedTripTransport'],$deliveryRequest,$rangeEdit,$collectCarrierEffect);
+        $result=workspace_trip_transport_copy_save($data['table'],$current,$body,$pasteData['copiedTripTransport'],
+            $deliveryRequest,$rangeEdit,$pasteData['copiedTripBrands'],$collectCarrierEffect);
     } else {
         $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'','compactKind'=>$compactKind]+$orderEdit+$fieldColorEdit+$comparison,table:$rangeEdit ? $data['table'] : null,
             deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit,batchTripDateEvents:$batchTripDateEvents);
@@ -688,10 +690,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     }
     if (!empty($result['fleetDocumentsChanged']) && workspace_fleet_trip_documents_can_view($data['table']['id'])) {
         header('Cache-Control: no-store');
-        $recordId=isset($result['createdRow']) ? (int)wquery('SELECT id FROM records WHERE table_id=? AND row_num=?',
-            [$data['table']['id'],$result['createdRow']])->fetchColumn() : $current['recordId'];
-        $documents=workspace_fleet_trip_documents_values([$recordId]);
-        $result['fleetDocumentValue']=$documents[$recordId]??($current['originalValues']['R']??'');
+        $result['fleetDocumentValue']=workspace_fleet_trip_documents_for_row($result['createdRow']??$body['row'],false)??'';
     }
     $statusColor = null; $resultStatusId = null;
     if ($body['column']==='A') foreach ($data['statuses'] as $status) if (vitrine_status_key($status['name'])===vitrine_status_key($result['value'])) { $statusColor=$status['color']; $resultStatusId=$status['id']; }

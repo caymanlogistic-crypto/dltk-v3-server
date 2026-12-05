@@ -10,6 +10,8 @@
   let clipboardText = '';
   let request;
   let origin;
+  let previewSelection;
+  let shownSections;
   let resumeEditor;
   let editRequested = false;
 
@@ -20,28 +22,37 @@
 
   copyButton.addEventListener('click', async () => {
     if (!clipboardText) return;
-    const copiedCard = request;
+    const copiedCard = origin;
     try {
       await navigator.clipboard.writeText(clipboardText);
     } catch {
       window.PlanexNotifications.show({tone:'danger',message:'Не удалось скопировать данные в буфер обмена.'});
       return;
     }
-    if (dialog.open && request===copiedCard) dialog.close();
+    if (dialog.open && origin===copiedCard) dialog.close();
     window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
   });
 
-  async function open(cell, {onClose=null, preview=null}={}) {
+  function open(cell, {onClose=null, preview=null}={}) {
     if (!cell || origin || window.VitrineGrid?.editing()) return;
     origin = cell;
+    previewSelection = preview;
     resumeEditor = onClose;
     editButton.hidden=!origin.hasAttribute('data-trip-transport-editor');
     if (!resumeEditor) window.VitrineGrid?.select(origin);
-    request = new AbortController();
-    const {signal} = request;
     content.textContent = 'Загрузка…';
     content.setAttribute('aria-busy','true');
     dialog.showModal();
+    load();
+  }
+
+  async function load() {
+    if (!origin || !dialog.open) return;
+    const cell = origin;
+    const preview = previewSelection;
+    request?.abort();
+    request = new AbortController();
+    const {signal} = request;
     try {
       const row = Number(cell.dataset.row);
       const options = {signal,cache:'no-store'};
@@ -61,8 +72,13 @@
       }
       const response = await fetch(url,options);
       const result = await response.json();
-      if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось открыть данные рейса.');
+      if (!response.ok || result.error) {
+        throw Object.assign(new Error(result.error?.message || 'Не удалось открыть данные рейса.'),{status:response.status});
+      }
       if (signal.aborted) return;
+      const nextSections = JSON.stringify(result.sections);
+      if (nextSections===shownSections) return;
+      shownSections = nextSections;
       content.replaceChildren();
       const clipboardSections = [];
       for (const [heading,fields] of Object.entries(result.sections)) {
@@ -85,6 +101,10 @@
       copyButton.disabled = !clipboardText;
     } catch (error) {
       if (signal.aborted) return;
+      if (shownSections && ![401,403,404].includes(error.status)) return;
+      shownSections = null;
+      clipboardText = '';
+      copyButton.disabled = true;
       content.replaceChildren();
       window.PlanexNotifications.show({tone:'danger',message:error.message});
     } finally {
@@ -96,17 +116,40 @@
     const button = event.target.closest('[data-trip-driver-button]');
     if (button) open(button.closest('td'));
   });
+  on(window,'workspace:scoped-read',load);
+  on(window,'workspace:event',({detail})=>{
+    if (!origin || !dialog.open) return;
+    const patch=detail?.data;
+    if (!patch) return;
+    const driverId=detail.event==='fleet.driver_documents.changed' ? patch.driverId
+      : detail.event==='catalog.changed' && (patch.driverPhonesChanged || patch.kind==='fleet-drivers') ? patch.id : null;
+    if (driverId) {
+      const selected=previewSelection?.driverId ??
+        Number(currentCell()?.closest('tr')?.querySelector('[data-column="P"]')?.dataset.referenceId);
+      if (!selected || selected===Number(driverId)) load();
+    } else if (detail.event==='workspace.undo' && patch.viewChange?.driverIds?.length) {
+      load();
+    } else if (!previewSelection && patch.tableSlug==='vyvoz' && Number(patch.row)===Number(origin.dataset.row) &&
+      (detail.event==='fleet.trip_vehicle_brands.changed' ||
+        detail.event==='cell.changed' && ['O','P','Q','S'].includes(patch.column))) load();
+  });
   window.VitrineTripDetails=Object.freeze({open});
+
+  function currentCell() {
+    return origin && (window.VitrineRows?.resolveCell(origin) ?? origin);
+  }
 
   dialog.addEventListener('close', () => {
     request?.abort();
     clipboardText = '';
     copyButton.disabled = true;
     content.replaceChildren();
-    const cell = origin;
+    const cell = currentCell();
     const resume = resumeEditor;
     const edit = editRequested;
     origin = null;
+    previewSelection = null;
+    shownSections = null;
     resumeEditor = null;
     editRequested = false;
     if (resume) resume();
