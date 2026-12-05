@@ -159,21 +159,21 @@ function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable 
 function workspace_activity_accounts(): array {
     $roleNames = workspace_employee_role_names();
     $accounts = [];
-    $rows = wquery('SELECT u.id,u.name,u.active,r.code AS role_code,r.name AS role_name
+    $rows = wquery('SELECT u.id,u.name,u.login,u.active,r.code AS role_code,r.name AS role_name
         FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id
         ORDER BY u.name,u.id,r.id');
     foreach ($rows as $row) {
         $id = (int)$row['id'];
-        $accounts[$id] ??= ['name'=>$row['name'],'active'=>$row['active'],'roles'=>[]];
+        $accounts[$id] ??= ['name'=>$row['name'],'login'=>$row['login'],'active'=>$row['active'],'roles'=>[]];
         if ($row['role_code'] !== null) {
             $accounts[$id]['roles'][$row['role_code']] = $roleNames[$row['role_code']] ?? $row['role_name'];
         }
     }
-    return $accounts;
+    return array_filter($accounts,'workspace_activity_account_visible');
 }
 
 function workspace_activity_account_visible(array $account): bool {
-    return !in_array($account['name'] ?? null,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)
+    return !in_array($account['name'],WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)
         && !isset($account['roles']['directory_analytics'])
         && workspace_activity_group($account['roles']) !== null;
 }
@@ -187,24 +187,34 @@ function workspace_activity_group(array $roles): ?string {
     };
 }
 
-function workspace_activity_merged_accounts(array $accounts, mixed $setting): array {
-    if (!is_string($setting) || !preg_match('/^([1-9][0-9]*),\s*([1-9][0-9]*)$/D',trim($setting),$matches)) return [];
-    $primary = filter_var($matches[1],FILTER_VALIDATE_INT);
-    $secondary = filter_var($matches[2],FILTER_VALIDATE_INT);
-    if ($primary === false || $secondary === false || $primary === $secondary ||
-        !isset($accounts[$primary],$accounts[$secondary])) return [];
-    $first = $accounts[$primary];
-    $second = $accounts[$secondary];
-    if (!workspace_activity_account_visible($first) || !workspace_activity_account_visible($second) ||
-        $first['name'] !== $second['name'] || workspace_activity_group($first['roles']) !== workspace_activity_group($second['roles'])) {
-        return [];
+const WORKSPACE_ACTIVITY_DUPLICATE_LOGIN_FINGERPRINT = 'd4ea483644560d822aa0a46570409a3bfcfb32db59a9eca88324fbfedb644d4e';
+
+function workspace_activity_merged_accounts(array $accounts, string $fingerprint = WORKSPACE_ACTIVITY_DUPLICATE_LOGIN_FINGERPRINT): array {
+    // Pin the verified pair by the two login identities without publishing the logins.
+    $names = [];
+    foreach ($accounts as $id=>$account) {
+        if (!in_array($account['name'],WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)) {
+            $names[$account['name']][$id] = strtolower($account['login']);
+        }
     }
-    return [$primary,$secondary];
+    foreach ($names as $logins) {
+        asort($logins,SORT_STRING);
+        $ids = array_keys($logins);
+        $sorted = array_values($logins);
+        for ($first = 0; $first < count($sorted); $first++) {
+            for ($second = $first + 1; $second < count($sorted); $second++) {
+                if (hash('sha256',$sorted[$first]."\n".$sorted[$second]) !== $fingerprint) continue;
+                $pair = [$ids[$first],$ids[$second]];
+                sort($pair,SORT_NUMERIC);
+                return $pair;
+            }
+        }
+    }
+    return [];
 }
 
 function workspace_activity_user_minutes(array $userIds, DateTimeImmutable $from, DateTimeImmutable $to): PDOStatement {
     $slots = implode(',',array_fill(0,count($userIds),'?'));
-    // Merge simultaneous sessions before counting seconds, with activity taking precedence over reading.
     return wquery("SELECT minute_start,reading_mask | active_mask AS recorded_mask,
         BIT_COUNT(active_mask) AS active_seconds,BIT_COUNT(reading_mask & ~active_mask) AS reading_seconds
         FROM (
@@ -240,15 +250,14 @@ function workspace_activity_report(): never {
     $since = workspace_activity_since();
     $hasCoverage = $since > 0 && $since < $to->getTimestamp();
     $accounts = $hasCoverage || isset($_GET['user']) ? workspace_activity_accounts() : [];
-    $merged = workspace_activity_merged_accounts($accounts,runtime_config()['WORKSPACE_ACTIVITY_MERGED_ACCOUNT_IDS'] ?? null);
+    $merged = workspace_activity_merged_accounts($accounts);
     if (isset($_GET['user'])) {
         $userId = filter_var($_GET['user'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($userId === false) throw new ApiError('invalid_user','Выберите сотрудника.');
-        if (!isset($accounts[$userId]) || !workspace_activity_account_visible($accounts[$userId])) {
+        if (!isset($accounts[$userId])) {
             throw new ApiError('not_found','Сотрудник не найден.',404);
         }
-        $userIds = in_array($userId,$merged,true) ? $merged : [$userId];
-        json_response(['hours'=>workspace_activity_hour_details($userIds,$from,$to,$since)]);
+        json_response(['hours'=>workspace_activity_hour_details(in_array($userId,$merged,true) ? $merged : [$userId],$from,$to,$since)]);
     }
     $employees = [];
     if ($hasCoverage) {
@@ -284,15 +293,13 @@ function workspace_activity_report(): never {
             unset($accounts[$secondary],$timeRows[$secondary],$operations[$secondary]);
         }
         foreach ($accounts as $id=>$row) {
-            if (!workspace_activity_account_visible($row)) continue;
             if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
             $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
             $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
             $details = (object)($operations[$id] ?? []);
-            $roles = $row['roles'];
             $employees[] = [
-                'userId'=>$id,'name'=>$row['name'],'roles'=>array_values($roles),
-                'group'=>workspace_activity_group($roles),
+                'userId'=>$id,'name'=>$row['name'],'roles'=>array_values($row['roles']),
+                'group'=>workspace_activity_group($row['roles']),
                 'totalSeconds'=>$active+$reading,'readingSeconds'=>$reading,'activeSeconds'=>$active,
                 'operations'=>array_sum(array_column((array)$details,'count')),'details'=>$details,
             ];

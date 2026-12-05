@@ -44,20 +44,24 @@ foreach (['2026-02-31','2026-12-04'] as $date) {
         activity_expect($error->publicCode,'invalid_date');
     }
 }
-$seniorLogist = ['name'=>'Сотрудник Тест','roles'=>['directory_senior_logist'=>'Старший логист']];
+$fingerprint = hash('sha256',"first@example.test\nsecond@example.test");
 $accounts = [
-    11=>$seniorLogist,
-    12=>$seniorLogist,
-    13=>array_replace($seniorLogist,['name'=>'Другой Тест']),
-    14=>array_replace($seniorLogist,['roles'=>['directory_senior_manager'=>'Старший менеджер']]),
-    15=>array_replace($seniorLogist,['roles'=>$seniorLogist['roles']+['directory_analytics'=>'Аналитика']]),
+    21=>['name'=>'Сотрудник Тест','login'=>'second@example.test'],
+    22=>['name'=>'Однофамилец Тест','login'=>'other@example.test'],
+    23=>['name'=>'Однофамилец Тест','login'=>'different@example.test'],
+    24=>['name'=>'Сотрудник Тест','login'=>'first@example.test'],
+    25=>['name'=>'Сотрудник Тест','login'=>'third@example.test'],
 ];
-activity_expect(workspace_activity_merged_accounts($accounts,'12, 11'),[12,11]);
-activity_expect(workspace_activity_account_visible($seniorLogist),true);
+activity_expect(workspace_activity_merged_accounts($accounts,$fingerprint),[21,24]);
+activity_expect(workspace_activity_merged_accounts($accounts),[]);
+$accounts[24]['login'] = 'another@example.test';
+activity_expect(workspace_activity_merged_accounts($accounts,$fingerprint),[]);
+
+activity_expect(workspace_activity_group(['directory_senior_manager'=>'Старший менеджер']),'managers');
+activity_expect(workspace_activity_group(['directory_senior_logist'=>'Старший логист']),'logists');
+activity_expect(workspace_activity_group(['dispatcher'=>'Диспетчер']),'dispatchers');
 activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>[]]),false);
-activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['head'=>'Руководитель']]),false);
-foreach ([null,'11','11,11','11,13','11,14','11,15','11,16','11,999999999999999999999'] as $setting) {
-    activity_expect(workspace_activity_merged_accounts($accounts,$setting),[]);
-}
+activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['directory_analytics'=>'Аналитика']]),false);
+activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['manager'=>'Менеджер']]),true);
 
 echo "Workspace activity checks passed.\n";

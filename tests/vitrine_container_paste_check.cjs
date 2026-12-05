@@ -180,6 +180,55 @@ async function checkSeries() {
   assert.deepEqual(writes[4].cells,[]);
 }
 
+function checkWeightEditorClipboard() {
+  const editor=read('vitrine-editor.js');
+  const bindStart=editor.indexOf('  function bindWeightEditorPaste(');
+  const bindEnd=editor.indexOf('  function fitEditor(',bindStart);
+  assert.ok(bindStart>=0 && bindEnd>bindStart);
+  assert.match(editor,/if \(cell\.dataset\.compactInput==='decimal-weight'\) bindWeightEditorPaste\(field\)/);
+  for (const column of ['J','AI']) {
+    const field=new EventTarget();
+    field.value='10 000';
+    field.setSelectionRange=(start,end)=>assert.equal(start,end);
+    const active={field,cell:{dataset:{column,compactInput:'decimal-weight'}}};
+    let fit=0;
+    const errors=[];
+    vm.runInNewContext(editor.slice(bindStart,bindEnd)+'\nbindWeightEditorPaste(active.field)',{
+      active,
+      window:{},
+      fitEditor:()=>fit++,
+      report:(message,tone)=>errors.push([message,tone]),
+    });
+    const paste=(value)=>{
+      const event=new Event('paste',{cancelable:true});
+      event.clipboardData={getData:type=>{
+        assert.equal(type,'text/plain');
+        return value;
+      }};
+      assert.equal(field.dispatchEvent(event),false);
+    };
+    paste('"Вес 12 500 кг');
+    assert.equal(field.value,'12500');
+    assert.equal(active.paste.source,null);
+    assert.equal(fit,1);
+    paste('12 500,5 кг');
+    assert.equal(field.value,'125005');
+    assert.equal(fit,2);
+    paste('кг');
+    assert.equal(field.value,'125005');
+    assert.equal(errors.length,1);
+    active.saving=true;
+    paste('50 000 кг');
+    assert.equal(field.value,'125005');
+    active.saving=false;
+    field.value='12 500,5';
+    field.dispatchEvent(new Event('input'));
+    assert.equal(active.paste,null);
+    assert.equal(field.value,'12 500,5');
+  }
+}
+
+checkWeightEditorClipboard();
 checkClipboardIntent();
 checkClipboardIdentity();
 checkSeries().then(()=>console.log('Container clipboard and series checks passed')).catch(error=>{
