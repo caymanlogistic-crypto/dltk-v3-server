@@ -293,7 +293,7 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     $initialTripWindow=['start'=>0,'end'=>3,'length'=>3,'entries'=>[
         ['divider'=>['key'=>'2026-12-03','label'=>'3 декабря']],
         ['row'=>41,'day'=>'2026-12-03','ariaRow'=>2],
-        ['draft'=>-2026120301,'day'=>'2026-12-03','anchor'=>41,'ariaRow'=>3],
+        ['draft'=>-2026120301,'draftLabel'=>1,'day'=>'2026-12-03','anchor'=>41,'ariaRow'=>3],
     ]];
     $catalogGrid=$directory=null;
     $columnFilters=$filterColumns=[];
@@ -334,6 +334,14 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     $window=workspace_trip_initial_window($manifest,true,0,null,320);
     verify($window['entries'][0]['row']===42 && isset($window['entries'][1]['divider']),
         'An existing undated trip remains visible without an undated divider');
+    $vacatedDay=['rowIds'=>[],'tripDateToday'=>'2026-12-07','tripDateGroups'=>[
+        ['key'=>'2026-12-07','label'=>'7 декабря','rowId'=>null,'count'=>0,'slots'=>['before'=>[[0,10000]],'next'=>1]],
+    ]];
+    $vacatedWindow=workspace_trip_initial_window($vacatedDay,true,0,null,640);
+    $vacatedDrafts=array_slice($vacatedWindow['entries'],1);
+    verify(array_column($vacatedDrafts,'draftLabel')===[10,...range(1,9)]
+        && $vacatedDrafts[0]['draft']===-2026120710000,
+        'Initial day view displays an ordinary unused number and keeps the original vacancy key');
 
     unset($data['tripDateToday']);
     $data['tripGeneralDrafts']=[-1,-2];

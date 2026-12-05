@@ -14,13 +14,13 @@ declare(strict_types=1);
   <?php if ($rowRelatedLabel): ?>
   <a class="ctx-item" role="menuitem" data-directory-related hidden><?= $escape($rowRelatedLabel) ?></a>
   <?php endif; ?>
-  <?php if ($canManageRows): ?>
+  <?php if ($tripRowMenu['archiveToggle']??$canManageRows): ?>
   <button class="ctx-item" type="button" role="menuitem" data-directory-archive-toggle></button>
   <?php endif; ?>
-  <?php if ($canEditActiveTripRows): ?>
+  <?php if (!empty($tripRowMenu['grey'])): ?>
   <button class="ctx-item" type="button" role="menuitem" data-trip-row-grey-toggle hidden>Закрасить строку серым</button>
   <?php endif; ?>
-  <?php if ($canDeleteRows): ?>
+  <?php if ($tripRowMenu['delete']??$canDeleteRows): ?>
   <button class="ctx-item is-danger" type="button" role="menuitem" data-directory-delete>Удалить строку</button>
   <?php endif; ?>
 </div>

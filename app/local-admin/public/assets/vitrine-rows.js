@@ -185,12 +185,16 @@
     }
     for(const [key,row] of inlineDraftRows) if(!row.isConnected) inlineDraftRows.delete(key);
   }
-  function setTripDraftKey(row,key,number) {
-    row.dataset.rowNumber=key;
+  function setTripDraftLabel(row,number) {
     const label='П'+number;
     const header=row.querySelector('th');
+    if (header.firstChild.textContent===label) return;
     header.firstChild.textContent=label;
-    header.querySelector('[data-directory-row-menu]').setAttribute('aria-label','Действия со строкой '+label);
+    header.querySelector('[data-directory-row-menu]')?.setAttribute('aria-label','Действия со строкой '+label);
+  }
+  function setTripDraftKey(row,key,number) {
+    row.dataset.rowNumber=key;
+    setTripDraftLabel(row,number);
     for (const cell of row.querySelectorAll('td[data-edit-cell]')) {
       cell.dataset.row=key;
       cell.tabIndex=-1;
@@ -198,7 +202,7 @@
   }
   function buildInlineDraft(key,slot) {
     const row=inlineDraftTemplate.cloneNode(true);
-    setTripDraftKey(row,key,slot.number??Number(key.slice(9)));
+    setTripDraftKey(row,key,slot.label);
     row.dataset.tripDate=row.dataset.tripDraftDate=slot.key;
     row.dataset.tripDaySlot='';
     row.setAttribute('aria-label','Новая строка на '+slot.key);
@@ -238,6 +242,7 @@
   function mountedInlineDraft(key) {
     const slot=dateLayout.draft(key);
     const row=inlineDraftRows.get(key) ?? buildInlineDraft(key,slot);
+    setTripDraftLabel(row,slot.label);
     const anchor=slot.anchor===null ? undefined : String(slot.anchor);
     if (row.dataset.tripDraftAnchor!==anchor) {
       if (anchor===undefined) delete row.dataset.tripDraftAnchor;

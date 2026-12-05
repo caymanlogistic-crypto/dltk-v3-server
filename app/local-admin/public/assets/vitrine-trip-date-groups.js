@@ -40,12 +40,25 @@
         const gaps=canDraft ? marker.slots?.before??[] : [];
         const geometry={start:days.get(marker.key),count:marker.count,canDraft,gaps:gaps.length,
           previousGaps:gaps.filter(([,slot])=>slot<firstVacatedSlot).length,next:marker.slots?.next??1};
-        const tail=tailSize(geometry);
+        const tail=Math.min(tailSize(geometry),Math.max(0,firstVacatedSlot-geometry.next));
         const free=gaps.length+tail;
+        const vacatedLabels=new Map();
+        if (geometry.previousGaps<gaps.length) {
+          const reserved=gaps.map(([,slot])=>slot).sort((a,b)=>a-b);
+          const used=new Set(reserved);
+          for (let slot=geometry.next;slot<geometry.next+tail;slot++) used.add(slot);
+          let label=1;
+          for (const slot of reserved) {
+            if (slot<firstVacatedSlot) continue;
+            while (used.has(label)) label++;
+            vacatedLabels.set(slot,label++);
+          }
+        }
         let gap=0, empty=0, next=marker.slots?.next??1;
         function addSlot(number) {
           const key=slotKey(marker.key,number);
-          slots.set(key,{key:marker.key,anchor:marker.rowId,index:first,units:entries.length,slot:++empty,free,number});
+          slots.set(key,{key:marker.key,anchor:marker.rowId,index:first,units:entries.length,slot:++empty,free,number,
+            label:vacatedLabels.get(number)??number});
           addRow(key);
         }
         for (let before=0;before<=marker.count;before++) {
@@ -58,7 +71,7 @@
           addRow(key);
         }
         geometry.tailStart=entries.length;
-        for (let i=0;i<tail && next<firstVacatedSlot;i++) addSlot(next++);
+        for (let i=0;i<tail;i++) addSlot(next++);
         geometry.end=entries.length;
         dayGeometry.set(marker.key,geometry);
         if (/^\d{4}-\d{2}-\d{2}$/.test(marker.key) && (geometry.count || geometry.gaps)) datedRequired.push(marker.key);
@@ -289,10 +302,14 @@
       const keys=insertBefore ? saved.filter(key=>slots.has(key)) : [...saved];
       const extra=new Map();
       const start=insertBefore ? 0 : keys.indexOf(anchor);
-      for (let slot=tailStarts.get(day);withDayDrafts && slot<firstVacatedSlot && keys.length<start+count;slot++) {
+      const firstExtra=tailStarts.get(day);
+      const usedLabels=new Set(saved.map(key=>slots.get(key)?.label));
+      let label=firstExtra;
+      for (let slot=firstExtra;withDayDrafts && slot<firstVacatedSlot && keys.length<start+count;slot++) {
         const key=slotKey(day,slot);
         keys.push(key);
-        extra.set(key,{key:day,anchor:marker.rowId});
+        while (usedLabels.has(label)) label++;
+        extra.set(key,{key:day,anchor:marker.rowId,label:label++});
       }
       return {day,keys,extra};
     }
