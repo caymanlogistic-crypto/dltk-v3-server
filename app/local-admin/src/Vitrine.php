@@ -275,6 +275,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     vitrine_require_manual_field($data['table'],$column);
     $paste = $body['paste'] ?? null;
     if (!is_array($paste) || !array_key_exists('source',$paste)) throw new ApiError('invalid_clipboard','Не удалось определить содержимое буфера обмена.');
+    $weightPaste=vitrine_trip_weight_paste($data['table']['slug'],$column);
+    $places=$data['table']['slug']==='vyvoz' && $column==='AJ';
     vitrine_validate_single_line($body['value'],$target,$column);
     if ($column==='M' && !empty($target['catalogBindings']['M'])) {
         $sourceRow=vitrine_copied_dropoff_terminal($data['table'],$target['catalogBindings']['M'],
@@ -293,7 +295,7 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         if (!is_array($source) || !is_int($source['row']??null) || !is_string($source['column']??null) || !is_int($source['revision']??null) || !is_string($source['baseHash']??null) || !is_string($source['value']??null)) throw new ApiError('invalid_clipboard','Некорректный формат скопированной ячейки.');
         foreach ($sourceRows??$data['rows'] as $row) if ($row['rowIndex']===$source['row']) $sourceRow=$row;
         $sourceKind=$sourceRow['kinds'][$source['column']]??null;
-        if ($sourceKind!==null && $sourceKind!==$kind) {
+        if (!$weightPaste && !$places && $sourceKind!==null && $sourceKind!==$kind) {
             // An imported cell may have a sheet format where the local field has only a text default.
             $importedValue=$kind==='text' && !$compact && ($target['choices'][$column]??[])===[] &&
                 (VITRINE_IMPORTED_COPY_KINDS[$column]??null)===$sourceKind &&
@@ -304,6 +306,10 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
                 throw new ApiError('clipboard_type_mismatch','Форматы ячеек не совпадают: '.$labels[$sourceKind].' → '.$labels[$kind].'. Вставка отменена.');
             }
         }
+    }
+    if ($weightPaste) {
+        vitrine_trip_weight_paste_value($value);
+        return [];
     }
     if ($data['table']['slug']==='vyvoz' && isset(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS[$column])) {
         vitrine_require_manual_field($data['table'],$column);
@@ -422,7 +428,11 @@ function vitrine_paste_check(): never {
         throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
     }
     vitrine_validate_paste($body,$data,$target);
-    json_response(['accepted'=>true]);
+    $result=['accepted'=>true];
+    if (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
+        $result['editorValue']=vitrine_trip_weight_paste_value($body['value']);
+    }
+    json_response($result);
 }
 
 function vitrine_save_cell(): never {
@@ -546,13 +556,15 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
     $submittedValue=$body['value'];
+    $weightPaste=isset($body['paste']) && !$body['reset'] && vitrine_trip_weight_paste($data['table']['slug'],$body['column']);
+    if ($weightPaste) $body['value']=vitrine_trip_weight_paste_value($submittedValue);
     $formulaField=workspace_trip_supports_formula($data['table']['slug'],$body['column']);
-    $formula=$formulaField && !$body['reset'] && !$clear && str_starts_with(ltrim($submittedValue),'=')
+    $formula=$formulaField && !$weightPaste && !$body['reset'] && !$clear && str_starts_with(ltrim($submittedValue),'=')
         ? trim($submittedValue) : null;
     $numericInput=$formula===null ? $submittedValue : WorkspaceTripFormula::evaluate($formula);
     if ($formula!==null && $compactKind!==null) vitrine_require_compact_numeric_range($numericInput,$compactKind);
     $compactInteger=$compactKind!==null && vitrine_compact_integer_bounds($compactKind)!==null;
-    if (!$clear && !$body['reset'] && $compactKind !== null) {
+    if (!$weightPaste && !$clear && !$body['reset'] && $compactKind !== null) {
         $normalized = vitrine_compact_input($numericInput,$compactKind);
         $historicalAmount=$normalized===null && $compactKind==='money' && $formula===null
             ? vitrine_historical_transport_amount($data['table'],$body['column'],$numericInput,
@@ -573,7 +585,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             throw new ApiError($compactKind==='decimal-weight' ? 'invalid_weight' : 'invalid_'.$compactKind,$message);
         }
         if ($normalized !== null) {
-            vitrine_require_compact_numeric_range($normalized,$compactKind);
+            if (!($compactKind==='decimal-weight' && ($body['editAction']??null)==='undo')) {
+                vitrine_require_compact_numeric_range($normalized,$compactKind);
+            }
             $body['value'] = $normalized;
         } elseif ($historicalAmount!==null) {
             $body['value'] = $historicalAmount;
