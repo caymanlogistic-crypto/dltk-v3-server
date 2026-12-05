@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+function workspace_string(mixed $value): string {
+    if (is_bool($value)) return $value ? 'TRUE' : 'FALSE';
+    return (string)(visible_value($value)??'');
+}
+
 function vitrine_status_key(string $name): string {
     return mb_strtolower(trim(preg_replace('/[\s\p{Z}]+/u',' ',$name)), 'UTF-8');
 }

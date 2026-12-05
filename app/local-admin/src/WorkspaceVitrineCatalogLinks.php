@@ -8,8 +8,6 @@ const VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED = 'Сначала выберите �
 const VITRINE_TRIP_DRIVER_READ_ONLY = 'Водитель выбирается в окне «Транспорт рейса».';
 const VITRINE_TRIP_CARRIER_READ_ONLY = 'Перевозчик выбирается в окне «Транспорт рейса».';
 
-function workspace_string(mixed $v): string {if(is_bool($v))return $v?'TRUE':'FALSE';return (string)(visible_value($v)??'');}
-
 function vitrine_catalog_links(array $table): array {
     if($table['slug']!=='vyvoz')return [];
     static $byTable=[];
