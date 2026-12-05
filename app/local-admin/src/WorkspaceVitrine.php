@@ -730,16 +730,16 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             }
         }
         if($key==='A'&&!empty($old['status_id'])){$latestName=wquery('SELECT name FROM catalog_entries WHERE id=?',[$old['status_id']])->fetchColumn();if($latestName!==false)$before=$latestName;}
+        $protectField=$t['slug']==='vyvoz' && $body['row']>0 && !$created && !$rangeDeliveryChecked
+            && isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$key]);
+        if ($protectField && !$fromTripTransport) {
+            workspace_trip_require_delivered_confirmation($t,[$body['row']=>[$key=>true]],$deliveryRequest,records:[$r]);
+        }
         if (!empty($body['fieldColorOnly'])) {
             $result=workspace_save_trip_field_color_only($body,$t,$r,$u,$request,$old,$values);
             if ($result['revision'] !== $revision) $activity?->cell('edit',false);
             wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);
             return $result;
-        }
-        $protectField=$t['slug']==='vyvoz' && $body['row']>0 && !$created && !$rangeDeliveryChecked
-            && isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$key]);
-        if ($protectField && !$fromTripTransport) {
-            workspace_trip_require_delivered_confirmation($t,[$body['row']=>[$key=>true]],$deliveryRequest,records:[$r]);
         }
         $value=$body['reset']?$body['original']:$body['value'];
         if ($key==='AZ' && !$body['reset'] && workspace_trip_storage_enabled($t)) {
