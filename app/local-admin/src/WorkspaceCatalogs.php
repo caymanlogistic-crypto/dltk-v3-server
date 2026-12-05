@@ -19,7 +19,11 @@ const WORKSPACE_TECHNICAL_CATALOG_KINDS = ['edo-operators','container-types','tr
 const WORKSPACE_TERMINAL_DIRECTORY_TITLE = 'Терминалы';
 
 function workspace_catalog_display_title(string $kind,string $title): string {
-    return $kind==='terminals-main' ? WORKSPACE_TERMINAL_DIRECTORY_TITLE : $title;
+    return match ($kind) {
+        'terminals-main'=>WORKSPACE_TERMINAL_DIRECTORY_TITLE,
+        'trip-customs-modes'=>'Режим',
+        default=>$title,
+    };
 }
 
 function workspace_catalog_directory_available(string $kind): bool {
