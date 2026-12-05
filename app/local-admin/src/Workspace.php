@@ -655,6 +655,7 @@ function workspace_api(string $path): never {
                 $action=$b['action']??'';
                 if (!in_array($action,['archive','restore'],true)) throw new ApiError('invalid_action','Неизвестное действие.');
                 if ($t['slug']==='vyvoz') {
+                    workspace_role_matrix_require('trip.'.$action);
                     workspace_write_table_row_state($t,$r,$action,null,publish:false);
                 } else {
                     $archived=$action==='archive';
