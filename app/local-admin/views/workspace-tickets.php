@@ -1,26 +1,26 @@
 <?php
 declare(strict_types=1);
-$status = $_GET['status'] ?? 'new';
-if (!is_string($status) || !isset(WORKSPACE_TICKET_STATUSES[$status])) $status = 'new';
+$views = [
+    'triage'=>['К разбору', ['new','answered','rework']],
+    'in_progress'=>['В работе', ['in_progress']],
+    'awaiting_reply'=>['Ждём ответа', ['awaiting_reply']],
+    'review'=>['На проверке', ['review']],
+    'closed'=>['Закрытые', ['closed','accepted']],
+];
+$status = $_GET['status'] ?? 'triage';
+if (!is_string($status) || !isset($views[$status])) $status = 'triage';
 $queueUrl = static fn(array $params=[]): string => app_url_path('/workspace?'.http_build_query(
     ['section'=>'tickets', ...$params]
 ));
-$ticketTime = static function (string $value): string {
-    return (new DateTimeImmutable($value, new DateTimeZone('UTC')))
-        ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i');
-};
 $ticketAuthor = static function (array $ticket): string {
     $account = $ticket['author_login'] ?? 'учётная запись №'.(int)$ticket['author_id'];
     return $ticket['author_name']===$account ? $account : $ticket['author_name'].' ('.$account.')';
 };
 $ageLabel = static fn(int $seconds): string => $seconds < 60 ? $seconds.' с' : intdiv($seconds, 60).' мин';
 if (isset($_GET['ticket'])):
-    $ticket = wquery(
-        'SELECT t.id,t.author_id,t.author_name,u.login AS author_login,t.status,t.description,t.context,t.created_at
-         FROM workspace_tickets t LEFT JOIN users u ON u.id=t.author_id WHERE t.id=?',
-        [workspace_ticket_id($_GET['ticket'])]
-    )->fetch();
-    if (!$ticket) throw new ApiError('ticket_missing', 'Тикет не найден.', 404);
+    $ticket = workspace_ticket_select(workspace_ticket_id($_GET['ticket']));
+    $actions = workspace_ticket_actions($ticket['status'], true);
+    $events = workspace_ticket_events($ticket);
     $files = wquery(
         'SELECT position,filename,mime FROM workspace_ticket_files WHERE ticket_id=? ORDER BY position', [(int)$ticket['id']]
     )->fetchAll();
@@ -34,15 +34,9 @@ if (isset($_GET['ticket'])):
   <a class="vitrine-tariff-back" href="<?= $escape($queueUrl(['status'=>$status])) ?>">К очереди тикетов</a>
   <article class="table-card ws-tickets-detail">
     <h2>Тикет №<?= (int)$ticket['id'] ?></h2>
-    <p><?= $escape($ticketAuthor($ticket)) ?> · <?= $escape($ticketTime($ticket['created_at'])) ?> МСК ·
-      <span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(WORKSPACE_TICKET_STATUSES[$ticket['status']]) ?></span></p>
+    <p><?= $escape($ticketAuthor($ticket)) ?> · <?= $escape(workspace_ticket_time($ticket['created_at'])) ?> МСК ·
+      <span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(workspace_ticket_status_label($ticket['status'], true)) ?></span></p>
     <?php if ($ticket['description']!==''): ?><p class="ws-tickets-description"><?= $escape($ticket['description']) ?></p><?php endif; ?>
-    <form class="vitrine-catalog-actions" data-ticket-update data-ticket="<?= (int)$ticket['id'] ?>"
-          data-status="<?= $escape($ticket['status']) ?>" aria-label="Изменить статус тикета">
-      <?php foreach (WORKSPACE_TICKET_STATUSES as $key=>$label): if ($key!==$ticket['status']): ?>
-        <button type="submit" value="<?= $escape($key) ?>" class="btn <?= $key==='in_progress' ? 'btn-primary' : 'btn-secondary' ?>" disabled><?= $escape($label) ?></button>
-      <?php endif; endforeach; ?>
-    </form>
     <?php if ($files): ?>
       <h3>Приложенные файлы</h3>
       <ul class="ws-ticket-files">
@@ -60,9 +54,25 @@ if (isset($_GET['ticket'])):
         <?php endforeach; ?>
       </ul>
     <?php endif; ?>
-    <h3>Технический контекст</h3>
+    <?php if ($events): ?>
+      <h3>История тикета</h3>
+      <ol class="ws-ticket-events">
+        <?php foreach ($events as $event): ?>
+          <li>
+            <strong><?= $escape($event['label']) ?></strong>
+            <div class="ws-ticket-event-meta"><?= $escape($event['author'].' · '.$event['time']) ?> МСК</div>
+            <?php if ($event['message']!==''): ?><p class="ws-tickets-description"><?= $escape($event['message']) ?></p><?php endif; ?>
+          </li>
+        <?php endforeach; ?>
+      </ol>
+    <?php endif; ?>
+    <?php if ($actions): ?>
+      <div data-ticket-admin-actions data-ticket="<?= (int)$ticket['id'] ?>" data-revision="<?= (int)$ticket['revision'] ?>"
+           data-account="<?= (int)workspace_current_user()['id'] ?>" data-actions="<?= $escape(wjson($actions)) ?>"></div>
+    <?php endif; ?>
+    <details class="ws-ticket-context-details"><summary>Технический контекст</summary>
     <ul class="ws-tickets-context">
-      <?php if (isset($context['capturedAt'])): ?><li>Контекст снят <?= $escape($ticketTime($context['capturedAt'])) ?> МСК</li><?php endif; ?>
+      <?php if (isset($context['capturedAt'])): ?><li>Контекст снят <?= $escape(workspace_ticket_time($context['capturedAt'])) ?> МСК</li><?php endif; ?>
       <?php if ($page!==null): ?><li>Страница <a href="<?= $escape(app_url_path($page)) ?>"><?= $escape($page) ?></a></li><?php endif; ?>
       <?php if (isset($context['row'])): ?><li>Строка <?= (int)$context['row'] ?><?= isset($context['column']) ? ' · Столбец '.$escape($context['column']) : '' ?></li>
       <?php elseif (isset($context['column'])): ?><li>Столбец <?= $escape($context['column']) ?></li><?php endif; ?>
@@ -94,7 +104,7 @@ if (isset($_GET['ticket'])):
       <h3>Последние записи журнала за 30 минут</h3>
       <ul class="ws-tickets-context">
         <?php foreach ($context['audit'] as $entry): ?>
-          <li><?= $escape($ticketTime($entry['created_at'])) ?> · №<?= (int)$entry['id'] ?> ·
+          <li><?= $escape(workspace_ticket_time($entry['created_at'])) ?> · №<?= (int)$entry['id'] ?> ·
             <?= $escape($entry['action'].' / '.$entry['category']) ?>
             <?php if ($entry['table_slug']): ?> · <?= $escape($entry['table_slug']) ?><?php endif; ?>
             <?php if ($entry['row_num']): ?> · строка <?= (int)$entry['row_num'] ?><?php endif; ?>
@@ -103,23 +113,33 @@ if (isset($_GET['ticket'])):
         <?php endforeach; ?>
       </ul>
     <?php endif; ?>
+    </details>
   </article>
 <?php else:
-    $before = isset($_GET['before']) ? workspace_ticket_id($_GET['before']) : null;
-    $where = $before!==null ? ' AND t.id<?' : '';
-    $args = $before!==null ? [$status,$before] : [$status];
+    $before = $_GET['beforeAt'] ?? null;
+    $where = '';
+    $args = $views[$status][1];
+    $placeholders = implode(',', array_fill(0, count($args), '?'));
+    if (is_string($before) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}$/D', $before)) {
+        $where = ' AND (t.updated_at,t.id)<(?,?)';
+        $args[] = $before;
+        $args[] = workspace_ticket_id($_GET['before'] ?? null);
+    }
+    $counts = wquery('SELECT status,COUNT(*) AS total FROM workspace_tickets GROUP BY status')->fetchAll(PDO::FETCH_KEY_PAIR);
     $tickets = wquery(
-        'SELECT t.id,t.status,t.author_id,t.author_name,u.login AS author_login,t.created_at,LEFT(t.description,160) AS preview,
-                (SELECT COUNT(*) FROM workspace_ticket_files f WHERE f.ticket_id=t.id) AS file_count
+        'SELECT t.id,t.status,t.author_id,t.author_name,u.login AS author_login,t.updated_at,LEFT(t.description,160) AS preview,
+                (SELECT COUNT(*) FROM workspace_ticket_files f WHERE f.ticket_id=t.id) AS file_count,
+                (SELECT LEFT(e.message,160) FROM workspace_ticket_events e WHERE e.ticket_id=t.id ORDER BY e.id DESC LIMIT 1) AS latest_message
          FROM workspace_tickets t LEFT JOIN users u ON u.id=t.author_id
-         WHERE t.status=?'.$where.' ORDER BY t.id DESC LIMIT 41', $args
+         WHERE t.status IN ('.$placeholders.')'.$where.' ORDER BY t.updated_at DESC,t.id DESC LIMIT 41', $args
     )->fetchAll();
     $more = count($tickets)>40;
     if ($more) array_pop($tickets);
 ?>
   <nav class="ws-sections ws-tickets-statuses" aria-label="Статус тикетов">
-    <?php foreach (WORKSPACE_TICKET_STATUSES as $key=>$label): ?>
-      <a href="<?= $escape($queueUrl(['status'=>$key])) ?>"<?= $key===$status ? ' aria-current="page"' : '' ?>><?= $escape($label) ?></a>
+    <?php foreach ($views as $key=>[$label,$states]):
+        $count = array_sum(array_intersect_key($counts, array_flip($states))); ?>
+      <a href="<?= $escape($queueUrl(['status'=>$key])) ?>"<?= $key===$status ? ' aria-current="page"' : '' ?>><?= $escape($label.($count ? ' · '.$count : '')) ?></a>
     <?php endforeach; ?>
   </nav>
   <?php if (!$tickets): ?>
@@ -127,21 +147,27 @@ if (isset($_GET['ticket'])):
   <?php else: ?>
     <div class="ws-scroll">
       <table class="ws-table">
-        <thead><tr><th scope="col">Номер</th><th scope="col">Описание</th><th scope="col">Статус</th><th scope="col">Файлы</th><th scope="col">Автор</th><th scope="col">Создан, МСК</th></tr></thead>
+        <thead><tr><th scope="col">Номер</th><th scope="col">Описание</th><th scope="col">Статус</th><th scope="col">Автор</th><th scope="col">Файлы</th><th scope="col">Обновлён, МСК</th></tr></thead>
         <tbody>
           <?php foreach ($tickets as $ticket): ?>
             <tr>
               <td><a href="<?= $escape($queueUrl(['status'=>$status,'ticket'=>(int)$ticket['id']])) ?>">№<?= (int)$ticket['id'] ?></a></td>
-              <td><?= $escape($ticket['preview']!=='' ? $ticket['preview'] : 'Файлы к тикету') ?></td>
-              <td><span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(WORKSPACE_TICKET_STATUSES[$ticket['status']]) ?></span></td>
-              <td><?= (int)$ticket['file_count'] ?: '—' ?></td>
+              <td><?= $escape($ticket['preview']!=='' ? $ticket['preview'] : 'Файлы к тикету') ?>
+                <?php if ($ticket['latest_message'] && in_array($ticket['status'], ['answered','rework'], true)): ?>
+                  <div class="ws-ticket-event-meta"><?= $escape($ticket['latest_message']) ?></div>
+                <?php endif; ?>
+              </td>
+              <td><span class="ws-ticket-status" data-ticket-status="<?= $escape($ticket['status']) ?>"><?= $escape(workspace_ticket_status_label($ticket['status'], true)) ?></span></td>
               <td><?= $escape($ticketAuthor($ticket)) ?></td>
-              <td><?= $escape($ticketTime($ticket['created_at'])) ?></td>
+              <td><?= (int)$ticket['file_count'] ?: '—' ?></td>
+              <td><?= $escape(workspace_ticket_time($ticket['updated_at'])) ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>
       </table>
     </div>
-    <?php if ($more): ?><a class="vitrine-tariff-back" href="<?= $escape($queueUrl(['status'=>$status,'before'=>(int)end($tickets)['id']])) ?>">Более ранние тикеты</a><?php endif; ?>
+    <?php if ($more): $last = end($tickets); ?>
+      <a class="vitrine-tariff-back" href="<?= $escape($queueUrl(['status'=>$status,'before'=>(int)$last['id'],'beforeAt'=>$last['updated_at']])) ?>">Более ранние тикеты</a>
+    <?php endif; ?>
   <?php endif; ?>
 <?php endif; ?>
