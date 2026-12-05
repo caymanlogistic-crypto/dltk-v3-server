@@ -6,6 +6,7 @@ function workspace_trip_field_status_directories(): array {
         'C'=>['directory'=>'slot-color-statuses','title'=>'Статусы слота','label'=>'Статус слота'],
         'K'=>['directory'=>'unload-color-statuses','title'=>'Статусы выгрузки','label'=>'Статус выгрузки'],
         'M'=>['directory'=>'dropoff-color-statuses','title'=>'Статусы сдачи','label'=>'Статус сдачи'],
+        'N'=>['directory'=>'slot-application-color-statuses','title'=>'Статусы слота/заявки','label'=>'Статус слота/заявки'],
         'F'=>['directory'=>'load-date-color-statuses','title'=>'Статусы даты загрузки','label'=>'Статус даты загрузки'],
         'G'=>['directory'=>'load-time-color-statuses','title'=>'Статусы времени загрузки','label'=>'Статус времени загрузки'],
         'X'=>['directory'=>'income-color-statuses','title'=>'Статусы дохода','label'=>'Статус дохода'],
