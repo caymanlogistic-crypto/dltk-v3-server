@@ -130,7 +130,7 @@ async function checkSeries() {
       applyRangeSave:()=>{},rememberCreatedTripRows:()=>{},
       rememberRange:entry=>history.push(entry),
     },
-    VitrineGridScope:{url:()=>'/api/vitrine/cell',currentTripView:'main'},
+    VitrineGridScope:{url:()=>'/api/vitrine/cell',currentTripView:'main',baseHash:cell=>cell.dataset.base},
     VitrineRange:{
       cellText:()=>'',pasted:()=>{},
       destination(anchor,source,keys) {

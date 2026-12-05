@@ -63,7 +63,7 @@ function workspace_terminal_tariff_discount_row_change(array $body,bool $preview
         workspace_audit(['category'=>'management','action'=>'edit','label'=>$plan['action']==='stop'
             ? 'Снятие скидки на терминальную обработку' : 'Отмена запланированной скидки',
             'before'=>['terminalId'=>$terminal,'rate'=>$cell,'from'=>$date,'discount'=>$versions[$date]/100],
-            'after'=>['terminalId'=>$terminal,'rate'=>$cell,'from'=>$plan['date'],'discount'=>null]]);
+            'after'=>['_historyCatalogId'=>$catalogId,'terminalId'=>$terminal,'rate'=>$cell,'from'=>$plan['date'],'discount'=>null]]);
         workspace_event('terminal-tariffs.changed',['catalogId'=>$catalogId,'terminals'=>[$terminal],'from'=>$plan['date']]);
         return $plan;
     };

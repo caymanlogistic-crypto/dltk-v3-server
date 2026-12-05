@@ -36,9 +36,13 @@ $stageNames = ['session'=>'Начало PHP и сессия', 'auth'=>'Авто�
     'db_commit'=>'Коммит', 'db_rollback'=>'Откат', 'ttfb'=>'Время до заголовков',
     'download'=>'Загрузка тела', 'wait'=>'До отправки запроса', 'paint'=>'До кадра после загрузки',
     'paint_after'=>'От получения ответа до кадра', 'browser_script'=>'Самый долгий вызов JS в кадре',
-    'browser_layout'=>'Стили и отрисовка', 'edge_response_kib'=>'Размер тела ответа',
+    'browser_layout'=>'Стили и отрисовка', 'edge_response_kib'=>'Размер тела ответа', 'asset_kib'=>'Переданные ресурсы',
+    'writer_wait'=>'Ожидание общей блокировки записи', 'writer_hold'=>'Удержание блокировки записи',
     'input'=>'Ожидание обработки ввода', 'render'=>'Обработка и отрисовка',
     'delivery'=>'Возраст события на сервере', 'dispatch'=>'Отправка пакета'];
+$failureNames = ['revision_conflict'=>'Конфликт версий', 'conflict'=>'Конфликт операции', 'access'=>'Отказ в доступе',
+    'validation'=>'Ошибка валидации', 'timeout'=>'Истёк срок ожидания', 'server'=>'Сбой сервера',
+    'client'=>'Запрос отклонён'];
 $comparison = $report['comparison'] ?? null;
 $summary = $report[$day ? 'day' : 'summary'] ?? [];
 $cutoff = ($report['timestamp'] ?? time()) - ($day ? 86400 : 3600);
@@ -267,11 +271,12 @@ $classify = static function(array $trace): string {
           <?php foreach ($sources as $source=>$label): $entry=$trace[$source] ?? null; if (!$entry) continue; ?>
             <p><strong><?= $esc($label) ?> · <?= $number($entry['ms']) ?> мс</strong>
             <?php if (isset($entry['status'])): ?> · HTTP <?= $esc($entry['status']) ?><?php endif; ?>
+            <?php if (isset($failureNames[$entry['failure']??''])): ?> · <?= $esc($failureNames[$entry['failure']]) ?><?php endif; ?>
             <?php if (isset($entry['sql_count'])): ?> · <?= $esc($entry['sql_count']) ?> вызовов SQL<?php endif; ?>
             <?php if ($source === 'server' && isset($operations[$entry['op']][2])): ?> · <code><?= $esc($operations[$entry['op']][2]) ?></code><?php endif; ?></p>
             <dl>
               <?php foreach ($entry['stages'] as $name=>$duration): ?>
-                <dt><?= $esc($stageNames[$name] ?? $name) ?></dt><dd><?= $number($duration) ?> <?= $name === 'edge_response_kib' ? 'КиБ' : 'мс' ?></dd>
+                <dt><?= $esc($stageNames[$name] ?? $name) ?></dt><dd><?= $number($duration) ?> <?= in_array($name,['edge_response_kib','asset_kib'],true) ? 'КиБ' : 'мс' ?></dd>
               <?php endforeach; ?>
             </dl>
           <?php endforeach; ?>

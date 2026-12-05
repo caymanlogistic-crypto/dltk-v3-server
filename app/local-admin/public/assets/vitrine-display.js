@@ -279,7 +279,10 @@
     const hiddenColumns = new Set(state.hidden);
     if (!alreadyRendered) {
       applyOrder(displayOrder());
-      table.querySelectorAll('[data-column]').forEach(node=>{node.hidden=hiddenColumns.has(node.dataset.column);});
+      table.querySelectorAll('[data-column]').forEach(node=>{
+        const hidden=hiddenColumns.has(node.dataset.column);
+        if (node.hidden!==hidden) node.hidden=hidden;
+      });
       if (freezeColumns) {
         for (const [letter,header] of headersByColumn) {
           header.querySelector('[data-column-pin]').setAttribute('aria-pressed',String(state.pinned.includes(letter)));

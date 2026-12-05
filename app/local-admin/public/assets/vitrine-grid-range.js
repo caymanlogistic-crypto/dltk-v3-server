@@ -350,7 +350,7 @@
       const cell=row.querySelector('td[data-column="'+column+'"]');
       const value=cellText(cell);
       const ref=!cell.hasAttribute('data-no-copy') && Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
-        baseHash:cell.dataset.base,value} : null;
+        baseHash:window.VitrineGridScope.baseHash(cell),value} : null;
       if (ref && tripGrid && column==='O') ref.transportRevisions=transportRevisions(row);
       return {value,source:ref};
     }));

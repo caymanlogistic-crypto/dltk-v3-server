@@ -257,7 +257,7 @@ function workspace_terminal_tariff_discount_endpoint(): never {
         wquery('INSERT INTO workspace_meta VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',[$key,wjson($saved)]);
         workspace_audit(['category'=>'management','label'=>'Скидка на терминальную обработку',
             'before'=>['discount'=>$previous===null ? null : $previous/100],
-            'after'=>['terminalId'=>$terminal,'service'=>$rate['service'].' · '.$rate['size'].'ф · '.$rate['mode'],
+            'after'=>['_historyCatalogId'=>$catalogId,'terminalId'=>$terminal,'service'=>$rate['service'].' · '.$rate['size'].'ф · '.$rate['mode'],
                 'from'=>$date,'discount'=>$discount===null ? null : $discount/100]]);
         workspace_event('terminal-tariffs.changed',['catalogId'=>$catalogId,'terminals'=>[$terminal],'from'=>$date]);
     });

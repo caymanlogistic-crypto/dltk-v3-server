@@ -86,10 +86,26 @@ function app_is_html_navigation(): bool {
 function json_response(array $body,int $status=200): never {
     http_response_code($status);header('Content-Type: application/json; charset=utf-8');
     $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    if ($status>=400) $diagnostics?->classifyFailure($status,$body['error']['code']??null);
     $encodingStart = $diagnostics ? hrtime(true) : null;
     $output = json_encode($body,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
     $diagnostics?->add('encode', $encodingStart);
     echo $output;exit;
+}
+function log_workspace_failure(Throwable $error): void {
+    try {
+        $request=class_exists(DiagnosticsRequest::class,false) ? DiagnosticsRequest::$active : null;
+        $id=$request?->id() ?? bin2hex(random_bytes(12));
+        $kind=match (true) {
+            $error instanceof PDOException=>'database',
+            $error instanceof TypeError || $error instanceof LogicException=>'application',
+            default=>'unexpected',
+        };
+        error_log(sprintf('DLTK request=%s status=503 category=%s at=%s:%d',
+            $id,$kind,basename($error->getFile()),$error->getLine()));
+    } catch (Throwable) {
+        // Failure handling must still return the stable client response.
+    }
 }
 function app_frame_headers(bool $embeddedCatalog=false): void {
     $ancestors=$embeddedCatalog ? "'self'" : "'none'";

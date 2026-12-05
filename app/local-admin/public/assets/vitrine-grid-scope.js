@@ -82,5 +82,8 @@
     on(window,'vitrine:view-mounted',updateLayoutLink);
     for (const type of ['pointerdown','contextmenu','click']) on(layoutSwitch,type,updateLayoutLink);
   }
-  window.VitrineGridScope = Object.freeze({tableSlug,url,currentTripView,viewUrl});
+  function baseHash(cell) {
+    return cell.dataset.base ?? cell.closest('tr[data-row-base]')?.dataset.rowBase;
+  }
+  window.VitrineGridScope = Object.freeze({tableSlug,url,currentTripView,viewUrl,baseHash});
 }, ['VitrineGridScope']);

@@ -105,12 +105,20 @@ function vitrine_quick_catalog_reorder(): never {
             if ($employeeOrder) {
                 workspace_audit(['label'=>'Сотрудник','before'=>['id'=>$source,'position'=>$previousPosition],
                     'after'=>['id'=>$source,'position'=>$position+1],'row'=>$source,'action'=>'reorder','category'=>'management']);
-            } elseif ($directory==='terminal-discounts') {
-                workspace_audit(['label'=>'Порядок строк скидок','before'=>['discountRow'=>$source,'position'=>$previousPosition],
-                    'after'=>['discountRow'=>$source,'position'=>$position+1],'action'=>'reorder','category'=>'catalog-order']);
             } else {
-                workspace_audit(['label'=>'Порядок строк справочника','before'=>$previousPosition,
-                    'after'=>$position+1,'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
+                $auditSource=['directory'=>$directory,'catalogId'=>$grid['id']??(is_int($orderKey) ? $orderKey : null)];
+                if ($quick || $directory==='flight-statuses') {
+                    $auditSource['tableId']=workspace_table($data['table']['sourceTable']??null)['id'];
+                }
+                if ($directory==='terminal-discounts') {
+                    workspace_audit(['label'=>'Порядок строк скидок','before'=>['discountRow'=>$source,'position'=>$previousPosition],
+                        'after'=>['discountRow'=>$source,'position'=>$position+1,'_historySource'=>$auditSource],
+                        'action'=>'reorder','category'=>'catalog-order']);
+                } else {
+                    workspace_audit(['label'=>'Порядок строк справочника','before'=>$previousPosition,
+                        'after'=>['position'=>$position+1,'_historySource'=>$auditSource],
+                        'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
+                }
             }
             workspace_event('directory.changed',['key'=>$orderKey]);
         }
