@@ -5,9 +5,27 @@ require_once __DIR__.'/WorkspaceTicketMax.php';
 
 const WORKSPACE_TICKET_STATUSES = [
     'new'=>'Новый', 'in_progress'=>'В работе', 'closed'=>'Выполнено',
+    'awaiting_reply'=>'Нужен ваш ответ', 'answered'=>'В работе', 'review'=>'На проверке',
+    'rework'=>'На доработке', 'accepted'=>'Принято',
 ];
 const WORKSPACE_TICKET_STATUS_GROUPS = [
     'new'=>'Красный', 'in_progress'=>'Жёлтый', 'closed'=>'Зелёный',
+    'awaiting_reply'=>'Жёлтый', 'answered'=>'Жёлтый', 'review'=>'Зелёный',
+    'rework'=>'Жёлтый', 'accepted'=>'Зелёный',
+];
+const WORKSPACE_TICKET_ACTIONS = [
+    'take'=>['manage'=>true, 'from'=>['new','answered','rework'], 'to'=>'in_progress',
+        'label'=>'Взять в работу', 'event'=>'Взято в работу'],
+    'ask'=>['manage'=>true, 'from'=>['new','in_progress','answered','rework'], 'to'=>'awaiting_reply',
+        'label'=>'Задать вопрос', 'event'=>'Уточняющий вопрос', 'prompt'=>'Что нужно уточнить?'],
+    'deliver'=>['manage'=>true, 'from'=>['in_progress','answered','rework'], 'to'=>'review',
+        'label'=>'Сдать на проверку', 'event'=>'Сдано на проверку', 'prompt'=>'Что сделано и где проверить?'],
+    'reply'=>['manage'=>false, 'from'=>['awaiting_reply'], 'to'=>'answered',
+        'label'=>'Ответить', 'event'=>'Ответ на уточнение', 'prompt'=>'Ваш ответ'],
+    'accept'=>['manage'=>false, 'from'=>['review'], 'to'=>'accepted',
+        'label'=>'Подтвердить выполнение', 'event'=>'Выполнение подтверждено'],
+    'return'=>['manage'=>false, 'from'=>['review'], 'to'=>'rework',
+        'label'=>'Попросить доработку', 'event'=>'Запрошена доработка', 'prompt'=>'Что нужно доработать?'],
 ];
 
 function workspace_tickets_can_manage(): bool {
@@ -127,25 +145,102 @@ function workspace_tickets_require_create(): void {
     }
 }
 
+function workspace_ticket_status_label(string $status, bool $manage = false): string {
+    if ($manage && $status==='awaiting_reply') return 'Ждём ответ';
+    if ($manage && $status==='answered') return 'Ответ получен';
+    return WORKSPACE_TICKET_STATUSES[$status];
+}
+
+function workspace_ticket_actions(string $status, bool $manage): array {
+    $actions = [];
+    foreach (WORKSPACE_TICKET_ACTIONS as $code=>$action) {
+        if ($action['manage']===$manage && in_array($status, $action['from'], true)) {
+            $actions[] = ['code'=>$code, 'label'=>$action['label'], 'prompt'=>$action['prompt'] ?? null];
+        }
+    }
+    return $actions;
+}
+
+function workspace_ticket_select(int $id, ?int $authorId = null): array {
+    $ticket = wquery(
+        'SELECT t.*,(SELECT COALESCE(MAX(e.id),0) FROM workspace_ticket_events e WHERE e.ticket_id=t.id) AS revision,
+                u.login AS author_login
+         FROM workspace_tickets t LEFT JOIN users u ON u.id=t.author_id
+         WHERE t.id=?'.($authorId===null ? '' : ' AND t.author_id=?'),
+        $authorId===null ? [$id] : [$id,$authorId]
+    )->fetch();
+    if (!$ticket) throw new ApiError('ticket_missing', 'Тикет не найден.', 404);
+    return $ticket;
+}
+
+function workspace_ticket_events(array $ticket): array {
+    $rows = wquery(
+        'SELECT actor_name,action,message,created_at FROM workspace_ticket_events
+         WHERE ticket_id=? AND id<=? ORDER BY id', [$ticket['id'],$ticket['revision']]
+    )->fetchAll();
+    return array_map(static fn(array $row): array => [
+        'author'=>$row['actor_name'], 'label'=>WORKSPACE_TICKET_ACTIONS[$row['action']]['event'],
+        'message'=>$row['message'], 'time'=>workspace_ticket_time($row['created_at']),
+    ], $rows);
+}
+
+function workspace_ticket_time(string $value): string {
+    return (new DateTimeImmutable($value, new DateTimeZone('UTC')))
+        ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i');
+}
+
+function workspace_ticket_counts(int $authorId): array {
+    $counts = ['review'=>0, 'awaiting_reply'=>0];
+    foreach (wquery(
+        "SELECT status,COUNT(*) AS total FROM workspace_tickets
+         WHERE author_id=? AND status IN ('review','awaiting_reply') GROUP BY status", [$authorId]
+    )->fetchAll() as $row) {
+        $counts[$row['status']] = (int)$row['total'];
+    }
+    return $counts;
+}
+
 function workspace_ticket_recent(): never {
     workspace_tickets_require_create();
-    $args = [workspace_current_user()['id']];
+    $authorId = workspace_current_user()['id'];
+    if (isset($_GET['summary'])) json_response(['counts'=>workspace_ticket_counts($authorId)]);
+    if (isset($_GET['ticket'])) {
+        $ticket = workspace_ticket_select(workspace_ticket_id($_GET['ticket']), $authorId);
+        $files = wquery('SELECT position,filename,mime FROM workspace_ticket_files WHERE ticket_id=? ORDER BY position',
+            [$ticket['id']])->fetchAll();
+        json_response(['id'=>(int)$ticket['id'], 'revision'=>(int)$ticket['revision'],
+            'status'=>$ticket['status'], 'label'=>workspace_ticket_status_label($ticket['status']),
+            'description'=>$ticket['description'],
+            'actions'=>workspace_ticket_actions($ticket['status'], false), 'events'=>workspace_ticket_events($ticket),
+            'files'=>array_map(static fn(array $file): array => ['name'=>$file['filename'],
+                'url'=>app_url_path('/api/workspace/ticket-file?'.http_build_query([
+                    'ticket'=>$ticket['id'], 'position'=>$file['position'],
+                    ...(!str_starts_with($file['mime'], 'image/') ? ['download'=>1] : []),
+                ]))], $files),
+        ]);
+    }
+    $args = [$authorId];
     $where = '';
     if (isset($_GET['before'])) {
-        $where = ' AND id<?';
+        $where = ' WHERE (pending,id)<(?,?)';
+        $args[] = ($_GET['pending'] ?? null)==='1' ? 1 : 0;
         $args[] = workspace_ticket_id($_GET['before']);
     }
     $rows = wquery(
-        'SELECT id,status,LEFT(description,120) AS preview FROM workspace_tickets
-         WHERE author_id=?'.$where.' ORDER BY id DESC LIMIT 6', $args
+        "SELECT * FROM (
+            SELECT id,status,LEFT(description,120) AS preview,status IN ('review','awaiting_reply') AS pending
+            FROM workspace_tickets WHERE author_id=?
+         ) AS my_tickets".$where.' ORDER BY pending DESC,id DESC LIMIT 6', $args
     )->fetchAll();
     $more = count($rows)>5;
     if ($more) array_pop($rows);
     $tickets = array_map(static fn(array $row): array => [
-        'id'=>(int)$row['id'], 'status'=>$row['status'], 'label'=>WORKSPACE_TICKET_STATUSES[$row['status']],
+        'id'=>(int)$row['id'], 'status'=>$row['status'], 'label'=>workspace_ticket_status_label($row['status']),
         'preview'=>$row['preview']!=='' ? $row['preview'] : 'Файлы к тикету',
     ], $rows);
-    json_response(['tickets'=>$tickets,'nextCursor'=>$more ? (int)end($rows)['id'] : null]);
+    $last = end($rows);
+    json_response(['tickets'=>$tickets,'nextCursor'=>$more ? ['id'=>(int)$last['id'],'pending'=>(int)$last['pending']] : null,
+        'counts'=>workspace_ticket_counts($authorId)]);
 }
 
 function workspace_ticket_create(array $body, bool $multipart): never {
@@ -207,23 +302,54 @@ function workspace_ticket_create(array $body, bool $multipart): never {
     json_response(['id'=>(int)$ticket['id']]);
 }
 
-function workspace_ticket_update(array $body): never {
-    workspace_tickets_require_manage();
+function workspace_ticket_transition(array $body): never {
     $id = workspace_ticket_id($body['id'] ?? null);
-    $status = $body['status'] ?? null;
-    $expected = $body['expected'] ?? null;
-    if (!is_string($status) || !isset(WORKSPACE_TICKET_STATUSES[$status])
-        || !is_string($expected) || !isset(WORKSPACE_TICKET_STATUSES[$expected]) || $expected===$status) {
-        throw new ApiError('invalid_ticket_status', 'Выберите другой статус тикета.');
+    $code = $body['operation'] ?? null;
+    $action = is_string($code) ? (WORKSPACE_TICKET_ACTIONS[$code] ?? null) : null;
+    $revision = $body['revision'] ?? null;
+    $key = $body['key'] ?? null;
+    if (!$action || !is_int($revision) || $revision<0 || !is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
+        throw new ApiError('invalid_ticket_action', 'Некорректное действие с тикетом.');
     }
-    wquery('UPDATE workspace_tickets SET status=?,updated_by=? WHERE id=? AND status=?',
-        [$status,workspace_current_user()['id'],$id,$expected]);
-    $current = wquery('SELECT status FROM workspace_tickets WHERE id=?', [$id])->fetchColumn();
-    if ($current===false) throw new ApiError('ticket_missing', 'Тикет не найден.', 404);
-    if ($current!==$status) {
-        throw new ApiError('ticket_changed', 'Статус изменился. Обновите страницу и повторите действие.', 409);
+    if ($action['manage']) workspace_tickets_require_manage();
+    else workspace_tickets_require_create();
+    $actor = workspace_current_user();
+    $message = is_string($body['message'] ?? null) ? trim($body['message']) : '';
+    if (isset($action['prompt']) && (!preg_match('/\S/u', $message) || mb_strlen($message)>4000)) {
+        throw new ApiError('invalid_ticket_message', 'Введите текст до 4000 символов.');
     }
-    json_response(['id'=>$id,'status'=>$status]);
+    if (!isset($action['prompt'])) $message = '';
+
+    $db = workspace_db();
+    $db->beginTransaction();
+    try {
+        // The ticket row serializes all changes, including retries and repeated review cycles.
+        $authorId = $action['manage'] ? null : $actor['id'];
+        $locked = wquery('SELECT id FROM workspace_tickets WHERE id=?'.($authorId===null ? '' : ' AND author_id=?').' FOR UPDATE',
+            $authorId===null ? [$id] : [$id,$authorId])->fetchColumn();
+        if ($locked===false) throw new ApiError('ticket_missing', 'Тикет не найден.', 404);
+        $ticket = workspace_ticket_select($id, $authorId);
+        $receipt = wquery('SELECT actor_id,action,message FROM workspace_ticket_events WHERE ticket_id=? AND request_key=?',
+            [$id,$key])->fetch();
+        if ($receipt) {
+            if ((int)$receipt['actor_id']!==(int)$actor['id'] || $receipt['action']!==$code || $receipt['message']!==$message) {
+                throw new ApiError('request_conflict', 'Текст изменился. Повторите отправку.', 409);
+            }
+        } else {
+            if ((int)$ticket['revision']!==$revision || !in_array($ticket['status'], $action['from'], true)) {
+                throw new ApiError('ticket_changed', 'Тикет изменился. Откройте его заново. Черновик сохранён.', 409);
+            }
+            wquery('INSERT INTO workspace_ticket_events (ticket_id,request_key,actor_id,actor_name,action,message)
+                    VALUES (?,?,?,?,?,?)', [$id,$key,$actor['id'],$actor['name'],$code,$message]);
+            wquery('UPDATE workspace_tickets SET status=?,updated_by=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?',
+                [$action['to'],$actor['id'],$id]);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
+    json_response(['id'=>$id]);
 }
 
 function workspace_ticket_endpoint(string $method): never {
@@ -240,7 +366,7 @@ function workspace_ticket_endpoint(string $method): never {
     if (!is_array($body)) throw new ApiError('invalid_body', 'Некорректный запрос.');
     match ($body['action'] ?? null) {
         'create'=>workspace_ticket_create($body, $multipart),
-        'update'=>workspace_ticket_update($body),
+        'transition'=>workspace_ticket_transition($body),
         default=>throw new ApiError('invalid_ticket_action', 'Некорректное действие с тикетом.'),
     };
 }
