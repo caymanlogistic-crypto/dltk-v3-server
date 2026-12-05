@@ -232,7 +232,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices&feedback-tickets=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
   <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments-highlight')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments-highlight&reopen=1')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1&unload-row-menu=1&carrier-fleet=1&transport-copy=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right'),ENT_QUOTES,'UTF-8') ?>"></script>

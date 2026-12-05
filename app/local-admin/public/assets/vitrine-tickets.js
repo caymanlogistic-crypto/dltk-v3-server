@@ -64,7 +64,7 @@
     container.replaceChildren(buttons, panel);
 
     for (const action of ticket.actions) {
-      const choose = actionButton(action.label, ['take','deliver','reply','accept'].includes(action.code));
+      const choose = actionButton(action.label, ['take','reopen','deliver','reply','accept'].includes(action.code));
       const draftName = 'dltk-ticket-action:'+window.DltkPaths.base+':'+account+':'+ticket.id+':'+action.code;
       buttons.append(choose);
 
