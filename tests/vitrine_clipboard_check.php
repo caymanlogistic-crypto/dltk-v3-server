@@ -197,6 +197,19 @@ foreach (['25990'=>'25 990','25 990'=>'25 990',"25\u{202F}990"=>'25 990','0000'=
 foreach (['25.5','25,5','25кг','-25','+25','1 00'] as $input) {
     verify(vitrine_compact_input($input,'weight')===null,'Non-integer weight rejected '.$input);
 }
+foreach ([
+    '25 273,5'=>'25 273,5',
+    '26327.9'=>'26 327,9',
+    "5\u{00A0}560.89"=>'5 560,89',
+    '5 071,30'=>'5 071,3',
+    '24500'=>'24 500',
+    ''=>'',
+] as $input=>$expected) {
+    verify(vitrine_compact_input((string)$input,'decimal-weight')===$expected,'Decimal weight formats '.$input);
+}
+foreach (['5 071,355','5 071 / 5 560','1,000.00'] as $input) {
+    verify(vitrine_compact_input($input,'decimal-weight')===null,'Invalid decimal weight rejected '.$input);
+}
 foreach ([''=>'', '0'=>'0','999'=>'999','1 000'=>'1 000','50 000'=>'50 000','50 001'=>'50 001'] as $input=>$expected) {
     $formatted = vitrine_compact_input((string)$input,'weight');
     verify($formatted===$expected,'Weights stay formatted for existing rows '.$input);

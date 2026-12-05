@@ -200,7 +200,10 @@
     active = null;
     table?.classList.remove('has-editor');
     table?.classList.add('keyboard-navigation');
-    if (restoreFocus && !isTripGrid) cell.focus({ preventScroll:true });
+    if (restoreFocus && (!isTripGrid || cell.dataset.compactInput==='decimal-weight')) {
+      const target=window.VitrineRows?.resolveCell(cell) ?? cell;
+      target.focus({preventScroll:true});
+    }
     window.dispatchEvent(new CustomEvent('vitrine-editor-closed'));
   }
   function position() {
@@ -652,7 +655,9 @@
       if (error.code?.startsWith('margin_rule_')) editor.error.hidden = false;
       else if (!window.VitrineTripDelivered?.cancelled(error)) report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       position();
-      if (!isTripGrid || window.VitrineTripDelivered?.cancelled(error)) editor.field.focus({preventScroll:true});
+      if (!isTripGrid || cell.dataset.compactInput==='decimal-weight' || window.VitrineTripDelivered?.cancelled(error)) {
+        editor.field.focus({preventScroll:true});
+      }
     }
   }
   function fleetGroupFields(panel, cell, field, group) {
