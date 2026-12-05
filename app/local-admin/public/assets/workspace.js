@@ -100,42 +100,111 @@
  function activityLocalDate(value) {
    return new Date(value+'T00:00:00Z').toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
  }
- function activityDayChart(hours,date) {
-   const day=Array(24).fill(0);
-   for (const hour of hours) {
-     if (hour.hour.startsWith(date+' ')) day[Number(hour.hour.slice(11,13))]=hour.readingSeconds+hour.activeSeconds;
-   }
+ const activityGroupLabels=new Map([
+   ['managers','Менеджеры'],['logists','Логисты'],['dispatchers','Диспетчеры'],
+ ]);
+ function activityHourLabel(hour) { return String(hour).padStart(2,'0')+':00'; }
+ function activityGroupMark(group) {
+   const mark=el('span','ws-activity-chart-swatch');
+   mark.dataset.activityGroup=group;
+   mark.setAttribute('aria-hidden','true');
+   return mark;
+ }
+ function activityHourlyChart(day,title,{step=15,legend,openHour}={}) {
    const figure=el('figure','ws-activity-chart');
-   const caption=el('figcaption','','Время в системе · '+activityLocalDate(date));
+   const caption=el('figcaption','',title);
    const scales=el('div','ws-activity-chart-scales');
    const minutes=el('div','ws-activity-chart-minutes');
    const plot=el('div','ws-activity-chart-plot');
    const times=el('div','ws-activity-chart-times');
-   const selected=el('div','ws-muted','Итого за день · '+activityDuration(day.reduce((total,seconds)=>total+seconds,0)));
+   const maxSeconds=step*4*60;
+   const totals=day.map(segments=>segments.reduce((total,segment)=>total+segment.seconds,0));
+   const dailyTotal=totals.reduce((total,seconds)=>total+seconds,0);
+   const selected=el('div','ws-muted',dailyTotal || !openHour
+     ? 'Итого за день · '+activityDuration(dailyTotal) : 'За эту дату время работы не зафиксировано.');
    selected.setAttribute('aria-live','polite');
    minutes.setAttribute('aria-hidden','true');
    times.setAttribute('aria-hidden','true');
-   for (const tick of ['60 мин','45','30','15','0']) minutes.append(el('span','',tick));
-   function hourLabel(hour) { return String(hour).padStart(2,'0')+':00'; }
-   for (let hour=0;hour<=24;hour+=4) times.append(el('span','',hourLabel(hour)));
-   day.forEach((seconds,hour)=>{
+   for (let tick=4;tick>=0;tick--) minutes.append(el('span','',tick*step+(tick===4?' мин':'')));
+   for (let hour=0;hour<=24;hour+=4) times.append(el('span','',activityHourLabel(hour)));
+   day.forEach((segments,hour)=>{
+     const seconds=totals[hour];
      if (seconds===0) {
        plot.append(el('span'));
        return;
      }
-     const label=hourLabel(hour)+'–'+hourLabel(hour+1)+' · '+activityDuration(seconds);
+     const label=activityHourLabel(hour)+'–'+activityHourLabel(hour+1)+' · '+activityDuration(seconds);
      const bar=el('button','ws-activity-chart-bar');
-     const fill=el('span');
+     const fill=el('span','ws-activity-chart-fill');
      bar.type='button';
-     bar.setAttribute('aria-label',label);
-     bar.style.setProperty('--hour-use',(seconds/36)+'%');
+     const groupTimes=segments.filter(segment=>segment.group).map(({group,seconds})=>
+       activityGroupLabels.get(group)+' · '+activityDuration(seconds));
+     bar.title=[label,...groupTimes].join('\n');
+     bar.setAttribute('aria-label',[label,...groupTimes].join(', '));
+     bar.style.setProperty('--hour-use',(seconds/maxSeconds*100)+'%');
+     for (const {group,seconds:segmentSeconds} of segments) {
+       const segment=el('span','ws-activity-chart-segment');
+       if (group) segment.dataset.activityGroup=group;
+       segment.style.setProperty('--segment-seconds',String(segmentSeconds));
+       fill.append(segment);
+     }
+     fill.setAttribute('aria-hidden','true');
      bar.append(fill);
-     bar.addEventListener('click',()=>{selected.textContent=label;});
+     if (openHour) bar.setAttribute('aria-haspopup','dialog');
+     bar.addEventListener('click',()=>{
+       if (openHour) openHour(hour,label,bar);
+       else selected.textContent=label;
+     });
      plot.append(bar);
    });
    scales.append(minutes,plot,times);
-   figure.append(caption,scales,selected);
+   figure.append(caption);
+   if (legend) figure.append(legend);
+   figure.append(scales,selected);
    return figure;
+ }
+ function activityDayChart(hours,date) {
+   const day=Array.from({length:24},()=>[]);
+   for (const hour of hours) {
+     if (hour.hour.startsWith(date+' ')) {
+       day[Number(hour.hour.slice(11,13))].push({seconds:hour.readingSeconds+hour.activeSeconds});
+     }
+   }
+   return activityHourlyChart(day,'Время в системе · '+activityLocalDate(date));
+ }
+ function activityGroupChart(groups,date) {
+   const legend=el('ul','ws-activity-chart-legend');
+   const day=Array.from({length:24},()=>[]);
+   for (const [group,title] of activityGroupLabels) {
+     const item=el('li');
+     item.append(activityGroupMark(group),title);
+     legend.append(item);
+     const members=groups.get(group);
+     day.forEach((segments,hour)=>{
+       const seconds=members.reduce((total,employee)=>total+employee.dayHours[hour],0);
+       if (seconds) segments.push({group,seconds});
+     });
+   }
+   const peak=Math.max(...day.map(segments=>segments.reduce((total,segment)=>total+segment.seconds,0)));
+   const step=15*Math.max(1,Math.ceil(peak/3600));
+   const displayDate=activityLocalDate(date);
+   const chart=activityHourlyChart(day,'Время в системе по отделам · '+displayDate+' · МСК',{
+     step,legend,
+     openHour(hour,label,bar) {
+       const {d,b}=modal(label);
+       d.addEventListener('close',()=>{if (bar.isConnected) bar.focus();},{once:true});
+       const rows=[];
+       for (const [group,members] of groups) {
+         for (const employee of members) {
+           const seconds=employee.dayHours[hour];
+           if (seconds) rows.push([employee.name,activityGroupLabels.get(group),activityDuration(seconds)]);
+         }
+       }
+       b.append(el('p','ws-muted',displayDate+' · МСК'),table(['Сотрудник','Отдел','Время в системе'],rows));
+     },
+   });
+   chart.classList.add('ws-activity-chart-overview');
+   return chart;
  }
  function activityTimeButton(employee,query,dates) {
    if (!employee.totalSeconds) return activityDuration(0);
@@ -187,21 +256,14 @@
    }
    return row;
  }
- function activityReportTable(employees,query,dates) {
+ function activityReportTable(groups,query,dates) {
    const headers=['Сотрудник','Роль','Итого работа в системе','Просмотр таблиц','Активное время','Операции'];
-   const groups=new Map([
-     ['managers',{title:'Менеджеры',employees:[]}],
-     ['logists',{title:'Логисты',employees:[]}],
-     ['dispatchers',{title:'Диспетчеры',employees:[]}],
-   ]);
-   const visible=employees.filter(employee=>groups.has(employee.group));
+   const visible=[...groups.values()].flat();
    const wrap=table(headers,visible.length ? undefined : []);
    const report=wrap.querySelector('table');
-   for (const employee of visible) {
-     groups.get(employee.group).employees.push(employee);
-   }
-   for (const {title,employees:members} of groups.values()) {
+   for (const [group,members] of groups) {
      if (!members.length) continue;
+     const title=activityGroupLabels.get(group);
      const body=report.createTBody();
      const heading=el('th','',title);
      heading.scope='rowgroup';
@@ -262,7 +324,9 @@
        holder.append(el('p','ws-empty','Сбор данных в этом периоде начат '+time(report.startedAt)+'.'));
      }
      query.set('date',report.date);
-     holder.append(activityReportTable(report.employees,query,dates));
+     const groups=new Map([...activityGroupLabels.keys()].map(group=>[group,[]]));
+     for (const employee of report.employees) groups.get(employee.group)?.push(employee);
+     holder.append(activityGroupChart(groups,report.date),activityReportTable(groups,query,dates));
    }
    period.wrap.addEventListener('change',()=>load().catch(error));
    await load();

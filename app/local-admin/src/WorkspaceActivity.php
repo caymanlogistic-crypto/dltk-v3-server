@@ -261,10 +261,26 @@ function workspace_activity_report(): never {
     }
     $employees = [];
     if ($hasCoverage) {
-        $timeRows = wquery('SELECT user_id,SUM(BIT_COUNT(active_mask)) active_seconds,
+        $dayStart = $selected->getTimestamp();
+        $dayEnd = $selected->modify('+1 day')->getTimestamp();
+        $emptyTime = ['active'=>0,'reading'=>0,'dayHours'=>array_fill(0,24,0)];
+        $timeRows = [];
+        $hourRows = wquery('SELECT user_id,
+            CASE WHEN minute_start>=? AND minute_start<? THEN (CAST(minute_start AS SIGNED)-?) DIV 3600 ELSE -1 END AS hour_index,
+            SUM(BIT_COUNT(active_mask)) active_seconds,
             SUM(BIT_COUNT(reading_mask & ~active_mask)) reading_seconds
-            FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? GROUP BY user_id',
-            [$from->getTimestamp(),$to->getTimestamp()])->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
+            FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? GROUP BY user_id,hour_index',
+            [$dayStart,$dayEnd,$dayStart,$from->getTimestamp(),$to->getTimestamp()]);
+        foreach ($hourRows as $row) {
+            $id = (int)$row['user_id'];
+            $hour = (int)$row['hour_index'];
+            $active = (int)$row['active_seconds'];
+            $reading = (int)$row['reading_seconds'];
+            $timeRows[$id] ??= $emptyTime;
+            $timeRows[$id]['active'] += $active;
+            $timeRows[$id]['reading'] += $reading;
+            if ($hour >= 0) $timeRows[$id]['dayHours'][$hour] = $active + $reading;
+        }
         $operationRows = wquery('SELECT user_id,kind,SUM(operations) operations,SUM(changed_cells) changed_cells
             FROM workspace_activity_operation_days WHERE work_date>=? AND work_date<? GROUP BY user_id,kind',
             [$from->format('Y-m-d'),$to->format('Y-m-d')])->fetchAll();
@@ -279,10 +295,17 @@ function workspace_activity_report(): never {
             $accounts[$primary]['active'] = $accounts[$primary]['active'] || $accounts[$secondary]['active'];
             $accounts[$primary]['roles'] += $accounts[$secondary]['roles'];
             if (isset($timeRows[$primary]) || isset($timeRows[$secondary])) {
-                $timeRows[$primary] = ['active_seconds'=>0,'reading_seconds'=>0];
+                $timeRows[$primary] = $emptyTime;
                 foreach (workspace_activity_user_minutes($merged,$from,$to) as $minute) {
-                    $timeRows[$primary]['active_seconds'] += (int)$minute['active_seconds'];
-                    $timeRows[$primary]['reading_seconds'] += (int)$minute['reading_seconds'];
+                    $active = (int)$minute['active_seconds'];
+                    $reading = (int)$minute['reading_seconds'];
+                    $timeRows[$primary]['active'] += $active;
+                    $timeRows[$primary]['reading'] += $reading;
+                    $start = (int)$minute['minute_start'];
+                    if ($start >= $dayStart && $start < $dayEnd) {
+                        $hour = intdiv($start - $dayStart,3600);
+                        $timeRows[$primary]['dayHours'][$hour] += $active + $reading;
+                    }
                 }
             }
             foreach ($operations[$secondary] ?? [] as $kind=>$detail) {
@@ -294,13 +317,13 @@ function workspace_activity_report(): never {
         }
         foreach ($accounts as $id=>$row) {
             if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
-            $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
-            $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
+            ['active'=>$active,'reading'=>$reading,'dayHours'=>$dayHours] = $timeRows[$id] ?? $emptyTime;
             $details = (object)($operations[$id] ?? []);
             $employees[] = [
                 'userId'=>$id,'name'=>$row['name'],'roles'=>array_values($row['roles']),
                 'group'=>workspace_activity_group($row['roles']),
                 'totalSeconds'=>$active+$reading,'readingSeconds'=>$reading,'activeSeconds'=>$active,
+                'dayHours'=>$dayHours,
                 'operations'=>array_sum(array_column((array)$details,'count')),'details'=>$details,
             ];
         }
