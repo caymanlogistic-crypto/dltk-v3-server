@@ -10,8 +10,10 @@ function workspace_fleet_trip_documents_can_view(int $tableId): bool {
 }
 
 function workspace_fleet_trip_documents_summary(int $driver): string {
-    if (!$driver) return '';
-    $data=workspace_fleet_documents($driver);
+    return $driver ? workspace_fleet_trip_documents_text(workspace_fleet_documents($driver)) : '';
+}
+
+function workspace_fleet_trip_documents_text(array $data): string {
     $date=static fn(string $key): string=>empty($data[$key]) ? '' : implode('.',array_reverse(explode('-',$data[$key])));
     $parts=[];
     $passport=array_filter([$data['passport_number'], $data['passport_issuer'] ? 'выдан '.$data['passport_issuer'] : '',
@@ -116,13 +118,9 @@ function workspace_fleet_trip_documents_values(array $recordIds): array {
         ->fetchAll(PDO::FETCH_KEY_PAIR);
 }
 
-function workspace_fleet_trip_documents_for_row(int $table,int $row,bool $archive): ?string {
-    $record=wquery('SELECT d.document_text,IF(d.record_id IS NULL,r.baseline_json,NULL) AS baseline_json,
-        IF(d.record_id IS NULL,r.metadata_zlib,NULL) AS metadata_zlib FROM records r
-        LEFT JOIN fleet_trip_documents d ON d.record_id=r.id
-        WHERE r.table_id=? AND r.row_num=? AND r.archived=?',[$table,$row,(int)$archive])->fetch();
-    if (!$record) return null;
-    return $record['document_text']??vitrine_catalog_original_value($record,'R');
+function workspace_fleet_trip_documents_for_row(int $row,bool $archive): ?string {
+    $record=vitrine_data([$row],$archive,includeViewOptions:false)['rows'][0]??null;
+    return ($record['rowIndex']??null)===$row ? ($record['values']['R']??'') : null;
 }
 
 function workspace_fleet_trip_documents_save(array $table,array $record,int $driver,bool $reset,

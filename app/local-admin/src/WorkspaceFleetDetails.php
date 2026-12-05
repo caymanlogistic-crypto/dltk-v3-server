@@ -197,10 +197,15 @@ function workspace_fleet_document_target(int $vehicle): array {
     return $target;
 }
 
-function workspace_fleet_documents(?int $driver=null): array {
+function workspace_fleet_documents(int|array|null $driver=null): array {
     $fields=workspace_fleet_document_fields();
     $sql='SELECT driver_id,revision,'.implode(',',$fields).' FROM fleet_driver_documents';
     if ($driver===null) return array_column(wquery($sql)->fetchAll(),null,'driver_id');
+    if (is_array($driver)) {
+        if (!$driver) return [];
+        $slots=implode(',',array_fill(0,count($driver),'?'));
+        return array_column(wquery("$sql WHERE driver_id IN ($slots)",$driver)->fetchAll(),null,'driver_id');
+    }
     return wquery($sql.' WHERE driver_id=?',[$driver])->fetch()
         ?: ['revision'=>0]+array_fill_keys(array_keys(workspace_fleet_document_text_limits()),'')+array_fill_keys($fields,null);
 }
@@ -307,5 +312,6 @@ function workspace_fleet_store_documents(int $driver,array $previous,array $next
         [$driver,...array_map(static fn(string $name): mixed=>$next[$name],$columns)]);
     workspace_audit(['category'=>'catalog','label'=>'Документы водителя','action'=>'edit',
         'after'=>['driverId'=>$driver,'revision'=>$next['revision']]]);
+    workspace_event('fleet.driver_documents.changed',['driverId'=>$driver]);
     return $next;
 }
