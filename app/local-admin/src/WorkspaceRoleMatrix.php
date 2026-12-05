@@ -66,7 +66,6 @@ function workspace_role_matrix_rows(): array {
             'Контрагенты'=>[
                 'catalog.clients'=>['Клиенты',null],
                 'catalog.carriers'=>['Перевозчики',null],
-                'catalog.fleet'=>['Автотранспорт',null],
                 'catalog.edo-parties'=>['Контрагенты ЭДО',null],
             ],
             'Тех. справочники'=>[
@@ -144,6 +143,7 @@ function workspace_role_matrix_state(bool $refresh=false): array {
     if ($refresh || $state===null) {
         $stored=wquery('SELECT value FROM workspace_meta WHERE `key`=?',[WORKSPACE_ROLE_MATRIX_KEY])->fetchColumn();
         $state=$stored===false ? ['version'=>0,'overrides'=>[]] : json_decode($stored,true,512,JSON_THROW_ON_ERROR);
+        $state['overrides']=array_intersect_key($state['overrides'],workspace_role_matrix_definitions());
     }
     return $state;
 }
@@ -152,7 +152,8 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
     $definition=workspace_role_matrix_definitions()[$permission]??null;
     if ($definition===null) throw new LogicException('Unknown role permission: '.$permission);
     if ($permission==='account.logout') return true;
-    return $overrides[$permission][$role]??($definition[1]===null || in_array($role,$definition[1],true));
+    return $overrides[$permission][$role]??($role==='superadmin' || $definition[1]===null ||
+        in_array($role,$definition[1],true));
 }
 
 function workspace_role_matrix_effective(string $permission,array $roles,array $overrides): bool {
@@ -203,7 +204,7 @@ function workspace_role_matrix_catalog(string $kind): ?string {
         'terminals-main'=>'terminal.main', 'unload-points'=>'catalog.unload',
         'dropoff-points'=>'catalog.dropoff', 'margin-rules'=>'catalog.margin',
         'clients'=>'catalog.clients', 'carriers'=>'catalog.carriers',
-        'fleet-vehicles'=>'catalog.fleet', 'edo-counterparties'=>'catalog.edo-parties',
+        'edo-counterparties'=>'catalog.edo-parties',
         'edo-operators'=>'catalog.edo', 'container-types'=>'catalog.container',
         'trip-customs-modes'=>'catalog.customs', 'status'=>'status.trips',
     ][$kind]??null;
@@ -220,7 +221,7 @@ function workspace_role_matrix_journal(string $section): ?string {
 }
 
 function workspace_role_matrix_is_admin(): bool {
-    return (runtime_config()['ROLE_MATRIX_EDITOR_ENABLED']??'')==='1' &&
+    return (runtime_config()['ROLE_MATRIX_EDITOR_ENABLED']??'1')==='1' &&
         in_array('superadmin',workspace_current_role_codes(),true);
 }
 
