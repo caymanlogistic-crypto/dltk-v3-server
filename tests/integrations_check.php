@@ -122,6 +122,19 @@ try {
     verify($maxCalls===1 && $maxCheck['lastCheck']['outcome']==='ok','MAX accepts a bot with a nullable username');
     $notBot=integrations_check('max',1,static fn()=>['user_id'=>1,'is_bot'=>false,'username'=>'example']);
     verify($notBot['lastCheck']['outcome']==='response','MAX must confirm a bot identity');
+    $maxGroup=-12345678901234;
+    $maxSend=static function($service,$url,$payload,$headers) use ($fakeMaxToken,$maxGroup): array {
+        verify($service==='MAX' && $url==='https://platform-api2.max.ru/messages?chat_id='.$maxGroup
+            && $payload===['text'=>'Проверка MAX','notify'=>false] && $headers===['Authorization: '.$fakeMaxToken],
+            'MAX sends text only to the explicit group');
+        return ['message'=>['body'=>['mid'=>'qa-max-mid'],'recipient'=>['chat_id'=>$maxGroup]]];
+    };
+    verify(integration_max_send_message($fakeMaxToken,$maxGroup,'Проверка MAX',false,$maxSend)==='qa-max-mid',
+        'MAX returns the message ID for the requested group');
+    try { integration_max_send_message($fakeMaxToken,$maxGroup,'Проверка MAX',false,
+        static fn()=>['message'=>['body'=>['mid'=>'qa-max-mid'],'recipient'=>['chat_id'=>-1]]]);
+        throw new RuntimeException('Unexpected MAX group accepted'); }
+    catch (IntegrationServiceError $error) { verify($error->kind==='response','MAX must confirm the requested group'); }
     verify(integrations_save('max',1,true,['token'=>str_repeat('n',34)])['lastCheck']===null,
         'Replacing the MAX token resets its check');
     verify(array_intersect_key(integrations_read(),$legacy)===$legacy,'MAX changes leave existing providers intact');
