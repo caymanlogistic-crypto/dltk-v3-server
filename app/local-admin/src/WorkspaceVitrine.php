@@ -812,6 +812,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $fieldColorChange=workspace_trip_field_color_change($t,$key,$values,$body['fieldColorStatus']??null,$clear);
         $reference=null;$binding=null;$entry=null;$links=vitrine_catalog_links($t);$link=$links[$key]??null;
         $historicalCatalog=!empty($body['legacyCatalogPaste']);
+        if ($t['slug']==='vyvoz' && $key==='O' && !$fromTripTransport && $value!==workspace_string($values['O']??'')) {
+            workspace_trip_transport_require_expense($values);
+        }
         if ($t['slug']==='vyvoz' && $key==='O' && $value!=='' && $value!==$before
             && !$fromTripTransport && !$body['reset']) {
             $value=workspace_trip_transport_input($t,$r,$values,$links['S']??null,$value);

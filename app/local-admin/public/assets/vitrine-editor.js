@@ -194,6 +194,10 @@
   function report(text, tone = 'warning') {
     window.PlanexNotifications.show({ tone, message:text });
   }
+  function reportReadOnly(cell) {
+    const tripAssignment = isTripGrid && (cell.dataset.column==='P' || cell.hasAttribute('data-expense-carrier-message'));
+    report(cell.dataset.readonlyCell, tripAssignment ? 'danger' : 'info');
+  }
   function notifyDerivedCell(cell) {
     if (!catalog && ['Тарифы терминалов','Расчёт рейса','Услуги терминала'].includes(cell.dataset.derivedSource)) {
       report(cell.dataset.emptyLabel,'info');
@@ -903,7 +907,7 @@
       return;
     }
     if (cell.hasAttribute('data-readonly-cell') && !card) {
-      report(cell.dataset.readonlyCell, 'info');
+      reportReadOnly(cell);
       return;
     }
     if (cell.dataset.derivedSource && !cell.matches('[data-trip-unload-contacts][aria-haspopup]')) {
@@ -1538,7 +1542,7 @@
       return;
     }
     if (cell.hasAttribute('data-readonly-cell')) {
-      report(cell.dataset.readonlyCell,'info');
+      reportReadOnly(cell);
       return;
     }
     if (cell.closest('[data-draft-slot]') && !cell.textContent) return;
@@ -1804,7 +1808,7 @@
     }
     const carrierCopy=isActiveTripGrid && value!=='' && target.dataset.column==='S' &&
       source?.column==='S' && target.hasAttribute('data-trip-transport-editor');
-    if (target.hasAttribute('data-readonly-cell') && !carrierCopy) { report(target.dataset.readonlyCell, 'info'); return; }
+    if (target.hasAttribute('data-readonly-cell') && !carrierCopy) { reportReadOnly(target); return; }
     if (pendingCells.has(target) || active?.saving) { report('Дождитесь сохранения ячейки.'); return; }
     if (value.length > 20000) { report('Вставляйте одну ячейку размером до 20 000 символов.','danger'); return; }
     const paste = {source};
