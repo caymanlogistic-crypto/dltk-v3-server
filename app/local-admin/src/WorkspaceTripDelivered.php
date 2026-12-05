@@ -25,7 +25,7 @@ function workspace_trip_delivered_can_confirm(): bool {
 
 function workspace_trip_delivered_request(string $operation,array $body): array {
     $token=$body['deliveredConfirmation']??null;
-    unset($body['deliveredConfirmation']);
+    unset($body['deliveredConfirmation'],$body['carrierExpenseConfirmation']);
     return ['operation'=>$operation,'payload'=>hash('sha256',wjson($body)),'token'=>$token,
         'id'=>$operation==='undo' ? ($body['action']??null) : ($body['requestId']??null)];
 }
@@ -93,17 +93,23 @@ function workspace_trip_require_delivered_confirmation(array $table,array $targe
         throw new ApiError('invalid_request','Укажите идентификатор сохранения.',422);
     }
     ksort($protected,SORT_NUMERIC);
+    $claim=['dltk-trip-delivered-v1',$userId,csrf_token(),(int)$table['id'],$request['operation'],$request['payload'],$protected];
+    $token=workspace_trip_confirmation_token($claim,$request['token']);
+    if ($token===null) return;
+    throw new ApiError('trip_delivered_confirmation','Подтвердите изменение защищённых полей.',409,
+        ['token'=>$token,'rows'=>array_keys($protected)]);
+}
+
+/** Returns a challenge if the saved changes have not been confirmed. */
+function workspace_trip_confirmation_token(array $claim,mixed $token): ?string {
     $secret=vitrine_tab_lock_secret();
     if ($secret==='') throw new ApiError('trip_delivered_unavailable','Подтверждение изменения временно недоступно.',503);
-    $claim=['dltk-trip-delivered-v1',$userId,csrf_token(),(int)$table['id'],$request['operation'],$request['payload'],$protected];
     $signature=static fn(int $expires): string=>hash_hmac('sha256',wjson([...$claim,$expires]),$secret);
     $now=time();
-    $token=$request['token'];
     if (is_string($token) && preg_match('/^([1-9][0-9]{0,10})\.([a-f0-9]{64})$/D',$token,$parts)) {
         $expires=(int)$parts[1];
-        if ($expires>=$now && $expires<=$now+300 && hash_equals($signature($expires),$parts[2])) return;
+        if ($expires>=$now && $expires<=$now+300 && hash_equals($signature($expires),$parts[2])) return null;
     }
     $expires=$now+300;
-    throw new ApiError('trip_delivered_confirmation','Подтвердите изменение защищённых полей.',409,
-        ['token'=>$expires.'.'.$signature($expires),'rows'=>array_keys($protected)]);
+    return $expires.'.'.$signature($expires);
 }

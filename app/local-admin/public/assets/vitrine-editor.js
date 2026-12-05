@@ -197,6 +197,7 @@
   function reportReadOnly(cell) {
     const tripAssignment = isTripGrid && (cell.dataset.column==='P' || cell.hasAttribute('data-expense-carrier-message'));
     report(cell.dataset.readonlyCell, tripAssignment ? 'danger' : 'info');
+    if (tripAssignment) window.VitrineTripDelivered?.tripOrderHint(cell.dataset.readonlyCell);
   }
   function notifyDerivedCell(cell) {
     if (!catalog && ['Тарифы терминалов','Расчёт рейса','Услуги терминала'].includes(cell.dataset.derivedSource)) {
@@ -1528,6 +1529,9 @@
       const columnWord={one:'столбец',few:'столбца',many:'столбцов'}[rangePlural.select(columns)];
       clearTitle.textContent='Очистить выделенные ячейки?';
       clearMessage.textContent=`В выделении ${rows} ${rowWord} и ${columns} ${columnWord}. Данные в выделенных ячейках будут удалены.`;
+      if (clearRange.some(item=>item.cell.dataset.column==='Y')) {
+        clearMessage.append(' Где расход будет удалён, ввод водителя, тягача и прицепа снова закроется.');
+      }
       clearDialog.showModal();
       return;
     }
@@ -1550,8 +1554,10 @@
     clearTitle.textContent='Очистить ячейку?';
     const label=element('strong','',cell.dataset.label);
     const transport=isTripGrid && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
-    clearMessage.replaceChildren('Поле ',label,
-      transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
+    const expense=isTripGrid && cell.dataset.column==='Y';
+    const consequences=expense ? ' будет очищено. Ввод водителя, тягача и прицепа снова закроется.' :
+      (transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
+    clearMessage.replaceChildren('Поле ',label,consequences);
     clearDialog.showModal();
   }
 

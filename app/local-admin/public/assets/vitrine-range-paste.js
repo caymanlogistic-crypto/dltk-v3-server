@@ -42,6 +42,11 @@
     const delivered=window.VitrineTripDelivered;
     if (delivered?.blocked(cell,false)) throw Object.assign(new Error(delivered.message),{code:'trip_delivered_locked'});
     if (!writable(cell) && !carrierCopy) {
+      if (cell?.dataset.readonlyCell && (cell.hasAttribute('data-expense-carrier-message') ||
+        (document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog && cell.dataset.column==='P'))) {
+        delivered?.tripOrderHint(cell.dataset.readonlyCell);
+        throw new Error(cell.dataset.readonlyCell);
+      }
       const address=cell ? cell.dataset.column+(cell.closest('tr').querySelector('th')?.firstChild?.textContent??'') : '';
       throw new Error([address,'Ячейка недоступна для вставки.'].filter(Boolean).join(' · '));
     }

@@ -47,6 +47,10 @@
   function notify(message) {
     window.PlanexNotifications.show({tone:'danger',message});
   }
+  function explainOrder(message) {
+    notify(message);
+    window.VitrineTripDelivered?.tripOrderHint(message);
+  }
   function assignmentWarning(state,carrierKey) {
     if (carrierKey!==state.originalCarrier) return 'Сначала сохраните перевозчика, затем внесите сумму в столбец «Расход».';
     if (!carrierKey) return 'Сначала назначьте перевозчика, затем внесите сумму в столбец «Расход».';
@@ -127,7 +131,8 @@
   fields.addEventListener('pointerdown',event=>{
     if (event.button===0 && active?.assignmentWarning &&
       event.target.closest('[data-transport-tractor],[data-transport-trailer],[data-transport-driver]')) {
-      notify(active.assignmentWarning);
+      event.preventDefault();
+      explainOrder(active.assignmentWarning);
     }
   },true);
 
@@ -194,6 +199,7 @@
       if (error.code==='trip_transport_expense_required') {
         state.data.expenseSaved=false;
         update(state);
+        window.VitrineTripDelivered?.tripOrderHint(error.message);
       }
       if (!state.request.signal.aborted) notify(error.message);
     } finally {
@@ -272,7 +278,7 @@
         first.field.value=firstCharacter;
         first.field.dispatchEvent(new Event('input',{bubbles:true}));
       }
-      if (state.assignmentWarning && origin.dataset.column==='O') notify(state.assignmentWarning);
+      if (state.assignmentWarning && origin.dataset.column==='O') explainOrder(state.assignmentWarning);
     } catch (error) {
       if (signal.aborted) return;
       status.textContent='Не удалось загрузить транспорт рейса.';
