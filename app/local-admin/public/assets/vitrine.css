@@ -3677,6 +3677,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-transport-party:has(> [data-transport-party-status]:not([hidden])) {
   display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:12px;
 }
+.vitrine [data-transport-party-status] .vitrine-select-field[data-display-color] {
+  background:var(--vitrine-swatch-fill); color:var(--vitrine-swatch-ink,var(--text-main));
+}
 .vitrine-transport-pair {
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding-block-start:10px; border-top:1px solid var(--line-hair);
 }
