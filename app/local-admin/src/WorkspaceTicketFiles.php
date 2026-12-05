@@ -2,8 +2,7 @@
 declare(strict_types=1);
 
 const WORKSPACE_TICKET_FILE_LIMIT = 3;
-const WORKSPACE_TICKET_BYTES_LIMIT = 10_000_000;
-const WORKSPACE_TICKET_MULTIPART_LIMIT = 11_000_000;
+const WORKSPACE_TICKET_BYTES_LIMIT = 1800000;
 const WORKSPACE_TICKET_IMAGE_TYPES = [
     'png'=>[IMAGETYPE_PNG,'image/png'],
     'jpg'=>[IMAGETYPE_JPEG,'image/jpeg'],
@@ -52,7 +51,7 @@ function workspace_ticket_uploaded_files(): array {
     foreach ($names as $position=>$name) {
         $error = $uploads['error'][$position] ?? UPLOAD_ERR_NO_FILE;
         if (in_array($error, [UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE], true)) {
-            throw workspace_ticket_size_error();
+            throw new ApiError('attachments_too_large', 'Общий размер файлов должен быть не больше 1,8 МБ.', 413);
         }
         $path = $uploads['tmp_name'][$position] ?? null;
         if ($error!==UPLOAD_ERR_OK || !is_string($name) || !is_string($path) || !is_uploaded_file($path)) {
@@ -64,7 +63,7 @@ function workspace_ticket_uploaded_files(): array {
         }
         $total += strlen($contents);
         if ($total>WORKSPACE_TICKET_BYTES_LIMIT) {
-            throw workspace_ticket_size_error();
+            throw new ApiError('attachments_too_large', 'Общий размер файлов должен быть не больше 1,8 МБ.', 413);
         }
         $name = basename(str_replace(chr(92), '/', $name));
         $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
@@ -77,11 +76,6 @@ function workspace_ticket_uploaded_files(): array {
         $files[] = ['filename'=>$filename,'mime'=>$mime,'sha256'=>hash('sha256', $contents),'contents'=>$contents];
     }
     return $files;
-}
-
-function workspace_ticket_size_error(): ApiError {
-    $megabytes = intdiv(WORKSPACE_TICKET_BYTES_LIMIT, 1_000_000);
-    return new ApiError('attachments_too_large', "Общий размер файлов должен быть не больше $megabytes МБ.", 413);
 }
 
 function workspace_ticket_file_response(string $method): never {

@@ -163,8 +163,6 @@
   const detail = dialog.querySelector('[data-ticket-detail]');
   const badges = [...trigger.querySelectorAll('.ws-ticket-count')];
   const picker = form.elements.attachments;
-  const maxFiles = Number(form.dataset.maxFiles);
-  const maxFileBytes = Number(form.dataset.maxFileBytes);
   const pick = form.querySelector('[data-ticket-file-pick]');
   const dropzone = form.querySelector('[data-ticket-dropzone]');
   const clearFiles = form.querySelector('[data-ticket-file-clear]');
@@ -416,8 +414,8 @@
     const next = new Map(attachments.map(file => [fileIdentity(file),file]));
     for (const file of incoming) next.set(fileIdentity(file),file);
     const chosen = Array.from(next.values());
-    if (chosen.length>maxFiles || chosen.reduce((sum,file) => sum+file.size,0)>maxFileBytes) {
-      notice('danger', `Прикрепите до ${maxFiles} файлов общим размером до ${maxFileBytes/1000000} МБ.`);
+    if (chosen.length>3 || chosen.reduce((sum,file) => sum+file.size,0)>1800000) {
+      notice('danger', 'Прикрепите до трёх файлов общим размером до 1,8 МБ.');
       return;
     }
     if (chosen.some(file => !file.size || !/\.(?:png|jpe?g|webp|pdf|docx|xlsx|csv|txt)$/i.test(file.name))) {
