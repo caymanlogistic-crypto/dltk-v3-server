@@ -33,11 +33,14 @@ function workspace_directory_excel_schema(string $directory): array {
     }
     if (!$id && !in_array($kind,['order-statuses','roles','employees'],true)) throw new ApiError('not_found','Справочник не найден.',404);
     if ($kind==='fleet-vehicles') workspace_require('catalog',(string)workspace_fleet_catalog('fleet-drivers'),'view');
-    $labels=array_column(array_filter($model['columns'],
-        static fn(array $column): bool=>($column['export']??true)!==false),'label','letter');
+    $labels=$displayOnlyLabels=[];
+    foreach ($model['columns'] as $column) {
+        if (($column['export']??true)===false) $displayOnlyLabels[]=$column['label'];
+        else $labels[$column['letter']]=$column['label'];
+    }
     if ($kind==='clients') unset($labels['C']);
     if ($kind==='unload-points') $labels['C']='Основной контакт';
-    return ['id'=>$id,'kind'=>$kind,'labels'=>$labels,'orderKey'=>$id ?: $directory];
+    return ['id'=>$id,'kind'=>$kind,'labels'=>$labels,'displayOnlyLabels'=>$displayOnlyLabels,'orderKey'=>$id ?: $directory];
 }
 
 function workspace_directory_excel_entries(array $schema): array {
@@ -102,11 +105,11 @@ function workspace_directory_excel_entries(array $schema): array {
     return $entries;
 }
 
-function workspace_directory_excel_header(array $labels,array $sheet,string $kind): array {
+function workspace_directory_excel_header(array $labels,array $sheet,string $kind,array $displayOnlyLabels): array {
     $header=array_filter(array_map('trim',$sheet[1]??[]),'strlen');
     $exportedContacts=($labels['C']??'')==='Основной контакт' && in_array('Контакты',$header,true);
     if ($exportedContacts) $labels['C']='Контакты';
-    $allowed=[...array_values($labels),'ID записи','Версия записи','Строка'];
+    $allowed=[...array_values($labels),...$displayOnlyLabels,'ID записи','Версия записи','Строка'];
     if (in_array('Клиент',$labels,true) && in_array('Менеджер',$labels,true)) $allowed[]='Точки выгрузки';
     if ($kind==='fleet-vehicles') $allowed[]='Тип транспорта';
     if ($kind==='employees') $allowed[]='Email';
@@ -180,7 +183,8 @@ function workspace_directory_excel_payload(array $schema,array $values,?array $o
 
 function workspace_directory_excel_plan(array $schema,array $entries,array $sheet): array {
     $kind=$schema['kind'];
-    [$positions,$header,$exportedContacts]=workspace_directory_excel_header($schema['labels'],$sheet,$kind);
+    [$positions,$header,$exportedContacts]=workspace_directory_excel_header(
+        $schema['labels'],$sheet,$kind,$schema['displayOnlyLabels']??[]);
     unset($sheet[1]);
     $keys=[];
     foreach ($entries as $id=>$entry) {

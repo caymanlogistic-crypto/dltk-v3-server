@@ -40,6 +40,8 @@ jobs:
           node tests/workspace_activity_client_check.cjs
           node tests/vitrine_tab_gate_check.cjs
           node tests/vitrine_realtime_projection_check.cjs
+          node tests/vitrine_directory_export_check.cjs
+          php tests/workspace_directory_excel_header_check.php
           .ci-venv/bin/python -m unittest discover -s tests -p 'test_server_*.py'
       - name: Package exact Git source
         if: github.event_name != 'pull_request'
