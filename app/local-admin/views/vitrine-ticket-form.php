@@ -12,11 +12,15 @@
     <button type="button" class="btn btn-ghost ws-ticket-compact" data-ticket-close>Закрыть</button>
   </header>
   <div data-ticket-overview>
-    <form data-ticket-create>
+    <form data-ticket-create data-max-files="<?= WORKSPACE_TICKET_FILE_LIMIT ?>" data-max-file-bytes="<?= WORKSPACE_TICKET_BYTES_LIMIT ?>">
       <div class="modal-body">
         <label class="field-label" for="vitrine-ticket-description">Что произошло и как должно быть?</label>
         <textarea class="field-input" id="vitrine-ticket-description" name="description"
                   rows="3" maxlength="4000"></textarea>
+        <div class="file-dropzone text-center" data-ticket-dropzone>
+          <strong>Перетащите файлы сюда</strong>
+          <span class="field-msg" id="vitrine-ticket-file-limit">Ctrl+V для картинки. До <?= WORKSPACE_TICKET_FILE_LIMIT ?> файлов, суммарно до <?= intdiv(WORKSPACE_TICKET_BYTES_LIMIT, 1_000_000) ?> МБ.</span>
+        </div>
         <div class="ws-ticket-form-actions">
           <div class="vitrine-import-file">
             <input name="attachments" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.xlsx,.csv,.txt" multiple hidden>
@@ -25,7 +29,6 @@
           </div>
           <button type="submit" class="btn btn-primary ws-ticket-compact">Отправить</button>
         </div>
-        <p id="vitrine-ticket-file-limit">До 3 файлов, суммарно до 1,8 МБ.</p>
         <p data-ticket-file-names role="status" hidden></p>
       </div>
     </form>

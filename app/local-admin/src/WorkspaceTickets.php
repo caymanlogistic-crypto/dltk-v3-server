@@ -38,7 +38,10 @@ function workspace_tickets_can_manage(): bool {
 }
 
 function workspace_tickets_can_create(): bool {
-    return (bool)array_intersect(['manager','directory_senior_manager','superadmin'], workspace_current_role_codes());
+    return (bool)array_intersect(
+        ['manager','directory_senior_manager','logist','directory_senior_logist','superadmin'],
+        workspace_current_role_codes()
+    );
 }
 
 function workspace_tickets_require_manage(): void {
@@ -362,8 +365,8 @@ function workspace_ticket_endpoint(string $method): never {
     if ($method==='GET') workspace_ticket_recent();
     if ($method!=='POST') throw new ApiError('method', 'Метод не поддерживается.', 405);
     $multipart = str_starts_with(strtolower($_SERVER['CONTENT_TYPE'] ?? ''), 'multipart/form-data;');
-    if ($multipart && (int)($_SERVER['CONTENT_LENGTH'] ?? 0)>2000000) {
-        throw new ApiError('attachments_too_large', 'Общий размер файлов должен быть не больше 1,8 МБ.', 413);
+    if ($multipart && (int)($_SERVER['CONTENT_LENGTH'] ?? 0)>WORKSPACE_TICKET_MULTIPART_LIMIT) {
+        throw workspace_ticket_size_error();
     }
     $raw = $multipart ? ($_POST['ticket'] ?? null) : file_get_contents('php://input', false, null, 0, 24577);
     if (!is_string($raw)) throw new ApiError('invalid_body', 'Некорректный запрос.');

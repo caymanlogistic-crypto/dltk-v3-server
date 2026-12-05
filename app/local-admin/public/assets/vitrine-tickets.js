@@ -163,7 +163,10 @@
   const detail = dialog.querySelector('[data-ticket-detail]');
   const badges = [...trigger.querySelectorAll('.ws-ticket-count')];
   const picker = form.elements.attachments;
+  const maxFiles = Number(form.dataset.maxFiles);
+  const maxFileBytes = Number(form.dataset.maxFileBytes);
   const pick = form.querySelector('[data-ticket-file-pick]');
+  const dropzone = form.querySelector('[data-ticket-dropzone]');
   const clearFiles = form.querySelector('[data-ticket-file-clear]');
   const fileNames = form.querySelector('[data-ticket-file-names]');
   const mine = dialog.querySelector('[data-ticket-mine]');
@@ -400,6 +403,7 @@
     const needsFiles = !attachments.length && draft.files?.length;
     fileNames.textContent = needsFiles ? 'Выберите файлы заново или уберите их.'
       : attachments.map(file => file.name).join(', ');
+    fileNames.classList.toggle('is-attached', attachments.length>0);
     fileNames.hidden = !fileNames.textContent;
     clearFiles.hidden = !fileNames.textContent;
   }
@@ -412,8 +416,8 @@
     const next = new Map(attachments.map(file => [fileIdentity(file),file]));
     for (const file of incoming) next.set(fileIdentity(file),file);
     const chosen = Array.from(next.values());
-    if (chosen.length>3 || chosen.reduce((sum,file) => sum+file.size,0)>1800000) {
-      notice('danger', 'Прикрепите до трёх файлов общим размером до 1,8 МБ.');
+    if (chosen.length>maxFiles || chosen.reduce((sum,file) => sum+file.size,0)>maxFileBytes) {
+      notice('danger', `Прикрепите до ${maxFiles} файлов общим размером до ${maxFileBytes/1000000} МБ.`);
       return;
     }
     if (chosen.some(file => !file.size || !/\.(?:png|jpe?g|webp|pdf|docx|xlsx|csv|txt)$/i.test(file.name))) {
@@ -462,13 +466,29 @@
     if (!busy && picker.files.length) chooseFiles(picker.files);
     picker.value = '';
   });
-  description.addEventListener('paste', event => {
-    if (busy) return;
+  document.addEventListener('paste', event => {
+    if (!dialog.open || overview.hidden || busy) return;
     const images = Array.from(event.clipboardData?.files ?? []).filter(file => Object.hasOwn(imageExtensions,file.type));
     if (!images.length) return;
     event.preventDefault();
     chooseFiles(images.map((file, index) => new File([file],
       'Скриншот '+(attachments.length+index+1)+'.'+imageExtensions[file.type], {type:file.type})));
+  });
+  dropzone.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+    dropzone.classList.toggle('is-dragover', !busy);
+  });
+  dropzone.addEventListener('dragleave', event => {
+    if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove('is-dragover');
+  });
+  dropzone.addEventListener('drop', event => {
+    dropzone.classList.remove('is-dragover');
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
+    event.preventDefault();
+    if (!busy) chooseFiles(files);
   });
   clearFiles.addEventListener('click', () => {
     attachments = [];
