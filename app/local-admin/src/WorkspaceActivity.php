@@ -174,7 +174,8 @@ function workspace_activity_accounts(): array {
 
 function workspace_activity_account_visible(array $account): bool {
     return !in_array($account['name'] ?? null,WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES,true)
-        && !isset($account['roles']['directory_analytics']);
+        && !isset($account['roles']['directory_analytics'])
+        && workspace_activity_group($account['roles']) !== null;
 }
 
 function workspace_activity_group(array $roles): ?string {
@@ -282,15 +283,15 @@ function workspace_activity_report(): never {
             }
             unset($accounts[$secondary],$timeRows[$secondary],$operations[$secondary]);
         }
-        foreach ($accounts + $timeRows + $operations as $id=>$row) {
+        foreach ($accounts as $id=>$row) {
             if (!workspace_activity_account_visible($row)) continue;
             if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
             $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
             $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
             $details = (object)($operations[$id] ?? []);
-            $roles = $row['roles'] ?? [];
+            $roles = $row['roles'];
             $employees[] = [
-                'userId'=>$id,'name'=>$row['name'] ?? 'Учётная запись №'.$id,'roles'=>array_values($roles),
+                'userId'=>$id,'name'=>$row['name'],'roles'=>array_values($roles),
                 'group'=>workspace_activity_group($roles),
                 'totalSeconds'=>$active+$reading,'readingSeconds'=>$reading,'activeSeconds'=>$active,
                 'operations'=>array_sum(array_column((array)$details,'count')),'details'=>$details,

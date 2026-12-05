@@ -189,36 +189,32 @@
  }
  function activityReportTable(employees,query,dates) {
    const headers=['Сотрудник','Роль','Итого работа в системе','Просмотр таблиц','Активное время','Операции'];
-   const wrap=table(headers,employees.length ? undefined : []);
-   const report=wrap.querySelector('table');
    const groups=new Map([
      ['managers',{title:'Менеджеры',employees:[]}],
      ['logists',{title:'Логисты',employees:[]}],
      ['dispatchers',{title:'Диспетчеры',employees:[]}],
-     [null,{title:'',employees:[]}],
    ]);
-   for (const employee of employees) {
-     (groups.get(employee.group) ?? groups.get(null)).employees.push(employee);
+   const visible=employees.filter(employee=>groups.has(employee.group));
+   const wrap=table(headers,visible.length ? undefined : []);
+   const report=wrap.querySelector('table');
+   for (const employee of visible) {
+     groups.get(employee.group).employees.push(employee);
    }
    for (const {title,employees:members} of groups.values()) {
      if (!members.length) continue;
      const body=report.createTBody();
-     if (title) {
-       const heading=el('th','',title);
-       heading.scope='rowgroup';
-       heading.colSpan=headers.length;
-       body.insertRow().append(heading);
-     }
+     const heading=el('th','',title);
+     heading.scope='rowgroup';
+     heading.colSpan=headers.length;
+     body.insertRow().append(heading);
      appendTableRows(body,members.map(employee=>[employee.name,employee.roles.join(', ') || '—',
        activityTimeButton(employee,query,dates),activityDuration(employee.readingSeconds),
        activityDuration(employee.activeSeconds),activityOperationButton(employee)]));
-     if (title) {
-       const subtotal=activityTotalsRow('Итого · '+title,members);
-       subtotal.classList.add('ws-activity-subtotal');
-       body.append(subtotal);
-     }
+     const subtotal=activityTotalsRow('Итого · '+title,members);
+     subtotal.classList.add('ws-activity-subtotal');
+     body.append(subtotal);
    }
-   report.createTFoot().append(activityTotalsRow('ИТОГО',employees));
+   report.createTFoot().append(activityTotalsRow('ИТОГО',visible));
    return wrap;
  }
  async function activity() {

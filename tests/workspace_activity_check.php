@@ -53,6 +53,9 @@ $accounts = [
     15=>array_replace($seniorLogist,['roles'=>$seniorLogist['roles']+['directory_analytics'=>'Аналитика']]),
 ];
 activity_expect(workspace_activity_merged_accounts($accounts,'12, 11'),[12,11]);
+activity_expect(workspace_activity_account_visible($seniorLogist),true);
+activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>[]]),false);
+activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['head'=>'Руководитель']]),false);
 foreach ([null,'11','11,11','11,13','11,14','11,15','11,16','11,999999999999999999999'] as $setting) {
     activity_expect(workspace_activity_merged_accounts($accounts,$setting),[]);
 }
