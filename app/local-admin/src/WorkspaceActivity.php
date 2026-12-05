@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 const WORKSPACE_ACTIVITY_BATCH_MINUTES = 6;
+const WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAME = 'Разработка';
 
 function workspace_activity_since(): int {
     static $since;
@@ -156,7 +157,8 @@ function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable 
 }
 
 function workspace_activity_hour_details(int $userId, DateTimeImmutable $from, DateTimeImmutable $to, int $since): array {
-    if (!wquery('SELECT 1 FROM users WHERE id=?',[$userId])->fetchColumn()) {
+    $name = wquery('SELECT name FROM users WHERE id=?',[$userId])->fetchColumn();
+    if ($name === false || $name === WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAME) {
         throw new ApiError('not_found','Сотрудник не найден.',404);
     }
     if ($since === 0 || $since >= $to->getTimestamp()) return [];
@@ -208,6 +210,7 @@ function workspace_activity_report(): never {
         }
         $accounts = wquery('SELECT id,name,active FROM users ORDER BY name,id')->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
         foreach ($accounts + $timeRows + $operations as $id=>$row) {
+            if (($row['name'] ?? null) === WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAME) continue;
             if (empty($row['active']) && !isset($timeRows[$id]) && !isset($operations[$id])) continue;
             $active = (int)($timeRows[$id]['active_seconds'] ?? 0);
             $reading = (int)($timeRows[$id]['reading_seconds'] ?? 0);
