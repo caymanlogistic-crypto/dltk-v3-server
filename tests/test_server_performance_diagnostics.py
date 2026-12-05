@@ -204,6 +204,25 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual('revision_conflict', selected['server']['failure'])
         self.assertEqual(1000, selected['resource']['ms'])
 
+    def test_details_keep_only_sources_inside_each_report_window(self):
+        windows = (('details', 3600, 'abc'), ('dayDetails', 86400, 'previous'))
+        source_pairs = (('server', 'resource'), ('resource', 'server'))
+        for window_index, (key, duration, release) in enumerate(windows):
+            cutoff = NOW - duration
+            for source_index, (stale, recent) in enumerate(source_pairs):
+                with self.subTest(window=key, stale=stale):
+                    request_id = f'{window_index * len(source_pairs) + source_index + 1:024x}'
+                    self.store.remember_detail(clean(event(source=stale, request_id=request_id)),
+                                               cutoff - 1, release)
+                    self.store.remember_detail(clean(event(source=recent, request_id=request_id)),
+                                               cutoff, release)
+                    self.store.flush(NOW, None)
+
+                    traces = self.store.report(NOW, 'abc', True, {})[key]
+                    trace, = (item for item in traces if item.get(recent, {}).get('id') == request_id)
+                    self.assertNotIn(stale, trace)
+                    self.assertEqual(cutoff, trace['recorded'])
+
     def test_histogram_counts_fast_and_slow_with_details_separate(self):
         for i in range(60):
             self.store.record(event(request_id=f"{i+65536:024x}", elapsed=450), NOW, 'abc')
