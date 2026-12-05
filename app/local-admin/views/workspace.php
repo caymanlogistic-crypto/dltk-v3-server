@@ -47,7 +47,7 @@ $sectionTitle=match ($workspaceSection) {
 <script defer src="<?= $asset('vitrine-calendar.js?v=trip-day-jump') ?>"></script>
 <?php endif; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=deduplicate-notices&feedback-tickets=1', 'vitrine-select.js',
-    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
+    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&activity-roles=1', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
     'vitrine-clipboard-menu.js?v=trip-row-actions'] as $name): ?>
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
