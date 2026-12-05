@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/../app/local-admin/src/bootstrap.php';
 require __DIR__.'/../app/local-admin/src/Integrations.php';
+require __DIR__.'/../app/local-admin/src/WorkspaceTicketMax.php';
 
 function verify(bool $condition, string $test): void {
     if (!$condition) throw new RuntimeException($test);
@@ -33,6 +34,7 @@ putenv('DLTK_CONFIG_FILE='.$config);
 
 try {
     $fakeToken='1000000000:'.str_repeat('t',30);
+    $fakeMaxToken=str_repeat('m',34);
     $fakeApiKey=str_repeat('a',32);
     $fakeSecret=str_repeat('s',32);
     verify(integrations_status('telegram',integrations_read()['telegram'])['saved']['token']===false,'Fresh configuration exposes no credential');
@@ -40,13 +42,14 @@ try {
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
     $legacy=integrations_read();
-    unset($legacy['mail']);
+    unset($legacy['mail'],$legacy['max']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
     $legacyEnvelope=base64_encode($iv.$tag.$cipher);
     file_put_contents($directory.'/integrations.enc',$legacyEnvelope);
     verify(integrations_status('mail',integrations_read()['mail'])['canCheck']===false,'Legacy store adds empty mail on read');
+    verify(integrations_status('max',integrations_read()['max'])['saved']['token']===false,'Legacy store adds empty MAX on read');
     verify(file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,'Legacy envelope is unmodified by read');
     $stored=file_get_contents($directory.'/integrations.enc');
     foreach ([$fakeToken,$fakeApiKey,$fakeSecret] as $credential) {
@@ -89,6 +92,71 @@ try {
     $mailDisabled=integrations_save('mail',2,false,[]);
     verify($mailDisabled['keys']===$mail['keys'] && $mailDisabled['lastCheck']===$partial['lastCheck'],
         'Turning mail off keeps credentials and status');
+
+    $previous=integrations_read();
+    $legacy=$previous;
+    unset($legacy['max']);
+    $iv=random_bytes(12);
+    $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
+        OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
+    $legacyEnvelope=base64_encode($iv.$tag.$cipher);
+    file_put_contents($directory.'/integrations.enc',$legacyEnvelope);
+    verify(integrations_read()===$previous && file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,
+        'Three-provider store loads with empty MAX without rewriting existing settings');
+    foreach ([$fakeToken, $fakeMaxToken."\r\nX-Test: value"] as $invalidToken) {
+        try { integrations_save('max',0,false,['token'=>$invalidToken]); throw new RuntimeException('Invalid MAX token accepted'); }
+        catch (ApiError $error) { verify($error->httpStatus===422,'MAX rejects a Telegram token or header injection'); }
+    }
+    $max=integrations_save('max',0,false,['token'=>' '.$fakeMaxToken.' ']);
+    $maxStatus=integrations_status('max',$max);
+    verify(!$maxStatus['enabled'] && $maxStatus['saved']['token'] && $maxStatus['canCheck']
+        && !str_contains(json_encode($maxStatus),$fakeMaxToken), 'MAX settings redact its token and allow a check while paused');
+    verify(integrations_reveal('max','token',1)===$fakeMaxToken
+        && !str_contains(file_get_contents($directory.'/integrations.enc'),$fakeMaxToken),'MAX token uses encrypted storage');
+    $maxCalls=0;
+    $maxCheck=integrations_check('max',1,static function($service,$url,$payload,$headers) use ($fakeMaxToken,&$maxCalls): array {
+        $maxCalls++;
+        verify($service==='MAX' && $url==='https://platform-api2.max.ru/me' && $payload===null
+            && $headers===['Authorization: '.$fakeMaxToken],'MAX uses only GET /me with header authorization');
+        return ['user_id'=>12345678901,'is_bot'=>true,'username'=>null];
+    });
+    verify($maxCalls===1 && $maxCheck['lastCheck']['outcome']==='ok','MAX accepts a bot with a nullable username');
+    $notBot=integrations_check('max',1,static fn()=>['user_id'=>1,'is_bot'=>false,'username'=>'example']);
+    verify($notBot['lastCheck']['outcome']==='response','MAX must confirm a bot identity');
+    $maxGroup=-12345678901234;
+    $maxSend=static function($service,$url,$payload,$headers) use ($fakeMaxToken,$maxGroup): array {
+        verify($service==='MAX' && $url==='https://platform-api2.max.ru/messages?chat_id='.$maxGroup
+            && $payload===['text'=>'Проверка MAX','notify'=>false] && $headers===['Authorization: '.$fakeMaxToken],
+            'MAX sends text only to the explicit group');
+        return ['message'=>['body'=>['mid'=>'qa-max-mid'],'recipient'=>['chat_id'=>$maxGroup]]];
+    };
+    verify(integration_max_send_message($fakeMaxToken,$maxGroup,'Проверка MAX',false,$maxSend)==='qa-max-mid',
+        'MAX returns the message ID for the requested group');
+    $ticketUrl='https://example.test/dltk-v3/workspace?section=tickets&ticket=17';
+    $shortTicket=workspace_ticket_max_message(17,"Строка 1\nСтрока 2",$ticketUrl);
+    verify($shortTicket===['text'=>"Новый тикет ЛК ДЛТК №17\n\nСтрока 1\nСтрока 2\n\n{$ticketUrl}",'attachments'=>[]],
+        'MAX ticket message includes its unchanged description and link');
+    $emptyTicket=workspace_ticket_max_message(17,'',$ticketUrl);
+    verify(str_contains($emptyTicket['text'],'Файлы к тикету') && str_contains($emptyTicket['text'],$ticketUrl),
+        'Attachment-only tickets keep a meaningful message and link');
+    $longDescription=str_repeat('Я',4000);
+    $longTicket=workspace_ticket_max_message(17,$longDescription,$ticketUrl);
+    $maxSendLong=static function($service,$url,$payload,$headers) use ($maxGroup,$longDescription,$ticketUrl): array {
+        verify($payload['text']===$longDescription && $payload['attachments']===[[
+            'type'=>'inline_keyboard',
+            'payload'=>['buttons'=>[[['type'=>'link','text'=>'Тикет ЛК №17','url'=>$ticketUrl]]]],
+        ]],'Full-length MAX tickets carry the original text and a link button in one message');
+        return ['message'=>['body'=>['mid'=>'qa-max-long'],'recipient'=>['chat_id'=>$maxGroup]]];
+    };
+    verify(integration_max_send_message($fakeMaxToken,$maxGroup,$longTicket['text'],true,$maxSendLong,$longTicket['attachments'])==='qa-max-long',
+        'MAX sends a full-length ticket to the explicit group');
+    try { integration_max_send_message($fakeMaxToken,$maxGroup,'Проверка MAX',false,
+        static fn()=>['message'=>['body'=>['mid'=>'qa-max-mid'],'recipient'=>['chat_id'=>-1]]]);
+        throw new RuntimeException('Unexpected MAX group accepted'); }
+    catch (IntegrationServiceError $error) { verify($error->kind==='response','MAX must confirm the requested group'); }
+    verify(integrations_save('max',1,true,['token'=>str_repeat('n',34)])['lastCheck']===null,
+        'Replacing the MAX token resets its check');
+    verify(array_intersect_key(integrations_read(),$legacy)===$legacy,'MAX changes leave existing providers intact');
 
     $commands=mail_commands('IMAP',$fakeMailLogin,$fakeMailPassword,['* OK greeting','* CAPABILITY IMAP4rev1','A001 OK authenticated']);
     verify(count($commands)===1 && preg_match('/^A001 LOGIN "/',$commands[0])===1,'IMAP authenticates without selecting a mailbox');

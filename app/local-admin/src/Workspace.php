@@ -86,7 +86,14 @@ function workspace_auth_route(string $path): void {
                 ' AS access_paused FROM users u WHERE u.login=?',[$login])->fetch();
             if(!$u||!$u['active']||$u['access_paused']||!workspace_password_verify($password,$u['password_hash']))throw new ApiError('invalid_login','Неверный логин или пароль.',401);
             wquery('DELETE FROM login_attempts WHERE login_key=?',[$attemptKey]);
-            session_start();session_regenerate_id(true);$_SESSION['user_id']=(int)$u['id'];$_SESSION['auth_version']=(int)$u['auth_version'];$_SESSION['csrf']=bin2hex(random_bytes(32));session_write_close();
+            session_start();
+            $ticketAfterLogin=$_SESSION['ticket_after_login']??null;
+            unset($_SESSION['ticket_after_login']);
+            session_regenerate_id(true);$_SESSION['user_id']=(int)$u['id'];$_SESSION['auth_version']=(int)$u['auth_version'];$_SESSION['csrf']=bin2hex(random_bytes(32));session_write_close();
+            if (is_int($ticketAfterLogin) && workspace_tickets_can_manage()) {
+                json_response(['redirect'=>app_url_path(workspace_ticket_detail_path($ticketAfterLogin)),
+                    'account'=>(int)$u['id'],'viewportCookie'=>workspace_trip_viewport_cookie()]);
+            }
             $landing='/workspace?section=history';
             $tables=wquery("SELECT id,slug FROM table_definitions WHERE is_demo=FALSE ORDER BY (slug='vyvoz') DESC,id");
             foreach ($tables as $table) {
@@ -99,13 +106,29 @@ function workspace_auth_route(string $path): void {
                 'viewportCookie'=>workspace_trip_viewport_cookie()]);
         }
         if($_SERVER['REQUEST_METHOD']!=='GET')throw new ApiError('method','Метод не поддерживается.',405);
+        $ticket = filter_var($_GET['ticket']??null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if ($ticket!==false || isset($_SESSION['ticket_after_login'])) {
+            session_start();
+            unset($_SESSION['ticket_after_login']);
+            if ($ticket!==false) $_SESSION['ticket_after_login']=$ticket;
+            session_write_close();
+        }
         header('Content-Type:text/html;charset=utf-8');require __DIR__.'/../views/login.php';exit;
     }
     if($path==='/logout'){
         if($_SERVER['REQUEST_METHOD']!=='POST')throw new ApiError('method','Выход выполняется кнопкой «Выйти».',405);
         session_start();$_SESSION=[];session_destroy();json_response(['redirect'=>app_url_path('/login')]);
     }
-    try{workspace_current_user();}catch(ApiError $e){if($e->httpStatus!==401||str_starts_with($path,'/api/'))throw $e;header('Location: '.app_url_path('/login'),true,302);exit;}
+    try { workspace_current_user(); } catch (ApiError $e) {
+        if ($e->httpStatus!==401 || str_starts_with($path,'/api/')) throw $e;
+        $login='/login';
+        if ($_SERVER['REQUEST_METHOD']==='GET' && $path==='/workspace' && ($_GET['section']??null)==='tickets') {
+            $ticket = filter_var($_GET['ticket']??null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+            if ($ticket!==false) $login.='?ticket='.$ticket;
+        }
+        header('Location: '.app_url_path($login), true, 302);
+        exit;
+    }
 }
 function workspace_can(string $type,string $resource,string $action,?int $tableId=null): bool {
     $u=workspace_current_user();

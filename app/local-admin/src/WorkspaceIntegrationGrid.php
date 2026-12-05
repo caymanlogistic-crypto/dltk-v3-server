@@ -7,6 +7,7 @@ const WORKSPACE_INTEGRATION_ROWS=[
     1=>['provider'=>'telegram','title'=>'Telegram','fields'=>['B'=>['token','Токен бота']]],
     2=>['provider'=>'dadata','title'=>'DaData','fields'=>['B'=>['apiKey','API-ключ'],'C'=>['secretKey','Секрет для стандартизации']]],
     3=>['provider'=>'mail','title'=>'Системная почта','fields'=>['B'=>['login','Логин'],'C'=>['password','Пароль']]],
+    4=>['provider'=>'max','title'=>'MAX','fields'=>['B'=>['token','Токен бота']]],
 ];
 
 function workspace_integration_require(): void {

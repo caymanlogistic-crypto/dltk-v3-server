@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTicketFiles.php';
+require_once __DIR__.'/WorkspaceTicketMax.php';
 
 const WORKSPACE_TICKET_STATUSES = [
     'new'=>'Новый', 'in_progress'=>'В работе', 'closed'=>'Выполнено',
@@ -116,6 +117,10 @@ function workspace_ticket_id(mixed $value): int {
     return $id;
 }
 
+function workspace_ticket_detail_path(int $id): string {
+    return '/workspace?section=tickets&ticket='.$id;
+}
+
 function workspace_tickets_require_create(): void {
     if (!workspace_tickets_can_create()) {
         throw new ApiError('forbidden', 'Для этого действия нет доступа.', 403);
@@ -186,6 +191,7 @@ function workspace_ticket_create(array $body, bool $multipart): never {
                     $query->bindValue(6, $file['contents'], PDO::PARAM_LOB);
                     $query->execute();
                 }
+                workspace_ticket_max_enqueue((int)$ticket['id']);
             }
             $db->commit();
         } catch (Throwable $error) {
