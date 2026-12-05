@@ -87,8 +87,20 @@ function workspace_terminal_tariff_excel_endpoint(): never {
         $data=workspace_terminal_tariff_data($id,$date);
         $selected=workspace_terminal_tariff_excel_selected($data['catalog'],$data['options']);
         [$offer,$columns]=workspace_terminal_tariff_excel_layout($data,$selected,($_GET['tariffScheme']??null)==='split');
-        $workbook=$columns ? workspace_terminal_tariff_matrix_workbook($offer,$columns,$data['terminals']) :
-            workspace_terminal_tariff_archive_workbook(workspace_terminal_tariff_archive_excel($data,$selected));
+        $visible=null;
+        if (($_GET['visibleColumns']??null)==='1') {
+            $sheet=is_string($_GET['tariffSheet']??null) ? mb_substr(trim($_GET['tariffSheet']),0,160) : '';
+            $search=is_string($_GET['tariffQuery']??null) ? mb_substr(trim($_GET['tariffQuery']),0,160) : '';
+            $visible=workspace_terminal_tariff_matrix($data,$selected ?: '',$sheet,$search)['matrixTerminals'];
+        }
+        if ($columns) {
+            $displayed=$visible===null ? null : workspace_terminal_tariff_excel_visible_columns($columns,$visible);
+            $workbook=workspace_terminal_tariff_matrix_workbook($offer,$columns,$data['terminals'],$displayed);
+        } else {
+            $archive=workspace_terminal_tariff_archive_excel($data,$selected);
+            $displayed=$visible===null ? null : workspace_terminal_tariff_excel_visible_columns($archive['columns'],$visible);
+            $workbook=workspace_terminal_tariff_archive_workbook($archive,$displayed);
+        }
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="terminal-tariffs.xlsx"');
         header('Cache-Control: private, no-store');

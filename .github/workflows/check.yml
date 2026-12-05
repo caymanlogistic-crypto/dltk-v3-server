@@ -35,6 +35,7 @@ jobs:
           php -r 'exit(class_exists("ZipArchive") && class_exists("DOMDocument") ? 0 : 1);'
           php tests/vitrine_clipboard_check.php
           php tests/vitrine_realtime_projection_check.php
+          php tests/vitrine_quick_terminal_tariff_check.php
           php tests/runtime_config_check.php
           php tests/workspace_activity_check.php
           node tests/workspace_activity_client_check.cjs
