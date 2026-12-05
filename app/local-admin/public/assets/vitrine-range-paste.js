@@ -177,7 +177,7 @@
           })) continue;
           check(cell,carrierCopy);
           const change=rememberBefore(cell);
-          if (wholeRows && value===change.before) continue;
+          if (wholeRows && value===change.before && !(transportCopy && column==='O')) continue;
           if (value!=='' && requiresForm(cell) && ref?.column!==column) {
             throw new Error('Откройте форму «Сдача» для выбора точки.');
           }

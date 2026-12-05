@@ -184,8 +184,12 @@ function workspace_fleet_write_entry(string $kind,int $catalogId,array $values,?
             'before'=>$old?['id'=>$id]+$before:null,'after'=>['id'=>$id]+$next['values'],'action'=>$old?'edit':'create']);
         $event=['catalogId'=>$catalogId,'id'=>$id,'name'=>$next['name'],
             'beforeName'=>$old['name']??null,'active'=>true,'revision'=>$rev];
-        if ($kind==='fleet-drivers' && (($before['D']??'')!==$next['values']['D'] ||
-            ($before['E']??'')!==$next['values']['E'])) $event['driverPhonesChanged']=true;
+        if ($kind==='fleet-drivers') {
+            $event['kind']=$kind;
+            if (($before['D']??'')!==$next['values']['D'] || ($before['E']??'')!==$next['values']['E']) {
+                $event['driverPhonesChanged']=true;
+            }
+        }
         workspace_event('catalog.changed',$event);
         return ['id'=>$id,'revision'=>$rev,'values'=>$next['values']];
     } catch (PDOException $error) {

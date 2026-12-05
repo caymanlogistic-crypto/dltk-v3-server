@@ -50,6 +50,8 @@
       }
     }
     if(envelope.event==='fleet.trip_documents.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshFleetDocuments(patch.row,patch.action==='clear').catch(e=>error(e.message));
+    if(envelope.event==='fleet.driver_documents.changed'&&slug==='vyvoz')window.VitrineRows?.refreshDriverProfiles([patch.driverId]);
+    if(envelope.event==='workspace.undo'&&patch.viewChange?.driverIds?.length)window.VitrineRows?.refreshDriverProfiles(patch.viewChange.driverIds,{undone:true});
     if(envelope.event==='terminal-tariffs.changed'&&slug==='vyvoz')window.VitrineRows?.refreshTripStorageTariffs(Number(patch.catalogId));
     if(envelope.event==='trip.services.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshTripStorage(patch.row,'BL');
     if (envelope.event==='row.changed' && patch.tableSlug===slug) {

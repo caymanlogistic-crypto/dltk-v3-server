@@ -39,22 +39,53 @@ function workspace_trip_transport_confirm_carrier(array $table,array $effects,ar
     throw new ApiError('trip_carrier_expense_confirmation','Подтвердите смену перевозчика.',409,[
         'token'=>$challenge,'count'=>count($effects),'expense'=>in_array(true,array_column($effects,'expense'),true),
         'transport'=>in_array(true,array_column($effects,'transport'),true),
+        'allTransport'=>in_array(true,array_column($effects,'allTransport'),true),
+        'driver'=>in_array(true,array_column($effects,'driver'),true),
         'removeCarrier'=>count($effects)===1 && (reset($effects)['nextCarrier']===''),
     ]);
 }
 
-function workspace_trip_transport_carrier_effect(array $row,array $saved,array $values): ?array {
-    $expense=workspace_string($saved['Y']??'');
-    $vehicle=workspace_string($saved['O']??'');
+function workspace_trip_transport_carrier_effect(array $row,array $saved,array $values,bool $clearAssignment): ?array {
+    $expense=workspace_string($row['values']['Y']??$saved['Y']??'');
+    $vehicle=workspace_string($row['values']['O']??$saved['O']??'');
+    $nextVehicle=$clearAssignment ? '' : ($values['O']??$vehicle);
     $clearsExpense=trim($expense)!=='';
-    $changesTransport=isset($values['O']) && $vehicle!=='' &&
-        workspace_fleet_plate_key($vehicle)!==workspace_fleet_plate_key($values['O']);
-    if (!$clearsExpense && !$changesTransport) return null;
-    $revisions=wquery("SELECT field_key,revision FROM cell_versions WHERE record_id=? AND field_key IN ('O','S','Y') ORDER BY field_key",
-        [$row['recordId']])->fetchAll();
+    $changesTransport=$vehicle!=='' && workspace_fleet_plate_key($vehicle)!==workspace_fleet_plate_key($nextVehicle);
+    $driver=false;
+    if ($clearAssignment) {
+        $id=$row['recordId'];
+        $documents=workspace_fleet_trip_documents_values([$id])[$id]??($saved['R']??'');
+        $driver=($row['values']['P']??$saved['P']??'')!=='' || ($row['values']['Q']??$saved['Q']??'')!=='' || $documents!=='' ||
+            (bool)wquery("SELECT EXISTS(SELECT 1 FROM record_references WHERE record_id=? AND field_key='P')
+                OR EXISTS(SELECT 1 FROM fleet_trip_origins WHERE record_id=? AND field_key='P')",[$id,$id])->fetchColumn();
+    }
+    if (!$clearsExpense && !$changesTransport && !$driver) return null;
+    $revisions=wquery("SELECT field_key,revision FROM cell_versions WHERE record_id=? AND field_key IN ('O','P','Q','S','Y')
+        ORDER BY field_key",[$row['recordId']])->fetchAll();
     return ['record'=>(int)$row['recordId'],'carrier'=>$saved['S']??'','nextCarrier'=>$values['S'],
-        'amount'=>$expense,'vehicle'=>$vehicle,'nextVehicle'=>$values['O']??$vehicle,'revisions'=>$revisions,
-        'expense'=>$clearsExpense,'transport'=>$changesTransport];
+        'amount'=>$expense,'vehicle'=>$vehicle,'nextVehicle'=>$nextVehicle,'revisions'=>$revisions,
+        'expense'=>$clearsExpense,'transport'=>$changesTransport,'allTransport'=>$clearAssignment && $changesTransport,'driver'=>$driver];
+}
+
+function workspace_trip_transport_clear_assignment(array $table,array $record,array &$values,?array $driverLink,
+    array $user,string $request,string $operation): array {
+    unset($values['tripVehicleBrands']);
+    $id=(int)$record['id'];
+    $removed=wquery("DELETE FROM record_references WHERE record_id=? AND field_key IN ('O','P')",[$id])->rowCount();
+    $removed+=wquery("DELETE FROM fleet_trip_origins WHERE record_id=? AND field_key='P'",[$id])->rowCount();
+    $color=workspace_trip_field_color_change($table,'P',$values,null,true);
+    workspace_trip_field_color_audit($color,$table,$record,'P','clear',$request,$operation);
+    $patches=[];
+    foreach (['O','P',$driverLink['phoneTarget']??'Q'] as $column) {
+        $patch=vitrine_update_catalog_value($table,$record,$values,$column,'',workspace_string($values[$column]??''),
+            $user,'clear',$request,$operation,false,publish:false,forceRevision:$column==='P' && ($removed || $color['changed']));
+        if (!$patch) continue;
+        if ($column==='P') $patch+=['referenceId'=>0,'catalogId'=>$driverLink['id']??0]+$color['result'];
+        workspace_event('cell.changed',$patch);
+        if (workspace_can('field',$column,'view',$table['id'])) $patches[]=$patch;
+    }
+    return ['patches'=>$patches,
+        'documentsChanged'=>$driverLink!==null && workspace_fleet_trip_documents_save($table,$record,0,false,'clear',$request,$operation)];
 }
 
 function workspace_trip_transport_can_edit(array $table,array $links): bool {
@@ -114,6 +145,7 @@ function workspace_trip_transport_brands(array $table,array $row,?int $selectedC
     $vehicle=$row['values']['O']??'';
     $link=vitrine_catalog_links($table)['S']??null;
     if ($vehicle==='' || !$link || !workspace_can('catalog',(string)$link['id'],'view',$table['id'])) return [];
+    if ($selectedCarrier===null && ($saved=workspace_trip_transport_saved_brands($row))) return $saved;
     $carrierId=$selectedCarrier??vitrine_trip_people_source_id($link,$row['references']['S']??null,
         vitrine_trip_people_catalog_names($link['id']),$row['values']['S']??'');
     if (!$carrierId) return [];
@@ -124,6 +156,24 @@ function workspace_trip_transport_brands(array $table,array $row,?int $selectedC
         'Марка тягача'=>$fleet['tractors'][workspace_fleet_plate_key($tractor)]['brand']??'',
         'Марка полуприцепа'=>$fleet['trailers'][workspace_fleet_plate_key($trailer)]['brand']??'',
     ],'strlen');
+}
+
+function workspace_trip_transport_saved_brands(array $row): array {
+    $snapshot=$row['tripVehicleBrands']??null;
+    return ($snapshot['vehicle']??null)===($row['values']['O']??'') ? $snapshot['brands'] : [];
+}
+
+function workspace_trip_transport_store_brands(array $table,int $row,string $vehicle,array $brands): void {
+    if ($vehicle!=='' && $brands) {
+        $change=wquery("UPDATE records SET values_json=JSON_SET(values_json,'$.tripVehicleBrands',CAST(? AS JSON))
+            WHERE table_id=? AND row_num=? AND archived=0",
+            [wjson(['vehicle'=>$vehicle,'brands'=>$brands]),$table['id'],$row]);
+    } else {
+        $change=wquery("UPDATE records SET values_json=JSON_REMOVE(values_json,'$.tripVehicleBrands')
+            WHERE table_id=? AND row_num=? AND archived=0 AND JSON_CONTAINS_PATH(values_json,'one','$.tripVehicleBrands')",
+            [$table['id'],$row]);
+    }
+    if ($change->rowCount()) workspace_event('fleet.trip_vehicle_brands.changed',['tableSlug'=>$table['slug'],'row'=>$row]);
 }
 
 function workspace_trip_transport_read(int $number): array {
@@ -297,12 +347,15 @@ function workspace_trip_transport_save(array $body): array {
         }
 
         $result=workspace_trip_transport_write($table,$row,$values,$revisions,$request,$body,$deliveryRequest,fieldStatuses:$fieldStatuses);
+        if ($transportChanged && isset($row['tripVehicleBrands'])) {
+            workspace_trip_transport_store_brands($table,$result['createdRow']??$number,'',[]);
+        }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user,$request,wjson($result)]);
         return $result;
     });
     if (!empty($result['fleetDocumentsChanged']) && workspace_fleet_trip_documents_can_view($table['id'])) {
         header('Cache-Control: no-store');
-        $result['fleetDocumentValue']=workspace_fleet_trip_documents_for_row($table['id'],$result['createdRow']??$number,false);
+        $result['fleetDocumentValue']=workspace_fleet_trip_documents_for_row($result['createdRow']??$number,false);
     }
     return $result;
 }
@@ -327,7 +380,13 @@ function workspace_trip_transport_write(array $table,array $row,array $values,ar
         $carrierOnly=$carrierChanged && $values['O']===workspace_trip_transport_retained_vehicle($table,$values['S'],$savedVehicle);
         if (!$carrierOnly) workspace_trip_transport_require_expense($savedValues,!$carrierChanged);
     }
-    if ($carrierChanged && $row['rowIndex']>0 && ($effect=workspace_trip_transport_carrier_effect($row,$savedValues,$values))) {
+    $clearAssignment=$carrierChanged && $copied && array_keys($values)===['S'] && $row['rowIndex']>0;
+    if ($clearAssignment && !$rangeDeliveryChecked) {
+        workspace_trip_require_delivered_confirmation($table,[$row['rowIndex']=>['S'=>true]],$deliveryRequest);
+    }
+    if ($clearAssignment) workspace_trip_transport_copy_check($row,$body['transportRevisions']??null,['O','P']);
+    if ($carrierChanged && $row['rowIndex']>0 &&
+        ($effect=workspace_trip_transport_carrier_effect($row,$savedValues,$values,$clearAssignment))) {
         if ($collectCarrierEffect) $collectCarrierEffect($row['rowIndex'],$effect);
         else workspace_trip_transport_confirm_carrier($table,[$row['rowIndex']=>$effect],$body);
     }
@@ -344,7 +403,9 @@ function workspace_trip_transport_write(array $table,array $row,array $values,ar
         $saved=vitrine_store($write+['row'=>$target,'column'=>$field,'revision'=>$revisions[$field],'value'=>$value,
             'original'=>$original,'currentValue'=>$row['values'][$field]??'','requestId'=>$request.'.'.strtolower($field),
             'editAction'=>$value==='' ? 'clear' : ($copied ? 'paste' : 'edit')]+$color,
-            fromTripTransport:true,table:$table,deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeDeliveryChecked);
+             fromTripTransport:true,table:$table,deliveryRequest:$deliveryRequest,
+             rangeDeliveryChecked:$rangeDeliveryChecked || $clearAssignment,
+             clearCarrierAssignment:$clearAssignment);
         $result['patches'][]=array_diff_key($saved,array_flip(['dependentCell','dependentCells']))+
             ['column'=>$field,'row'=>$saved['createdRow']??$target,'tableSlug'=>$table['slug'],'original'=>$original,'baseHash'=>$row['baseHash']];
         if (isset($saved['dependentCell'])) $result['patches'][]=$saved['dependentCell'];
@@ -368,7 +429,7 @@ function workspace_trip_transport_copy_check(array $row,mixed $revisions,array $
     }
 }
 
-function workspace_trip_transport_copy_values(array $table,array $row,array $source,array $target): array {
+function workspace_trip_transport_copy_values(array $table,array $row,array $source): array {
     $links=workspace_trip_transport_links($table);
     $carrierOnly=$source['column']==='S';
     if (!$carrierOnly && !workspace_trip_transport_can_choose_driver($table,$links)) {
@@ -383,15 +444,7 @@ function workspace_trip_transport_copy_values(array $table,array $row,array $sou
         if (!$active) throw new ApiError('invalid_reference','Перевозчик исходного рейса недоступен. Проверьте его карточку.');
         $carrier=$active['name'];
     }
-    if ($carrierOnly) {
-        $values=['S'=>$carrier];
-        $vehicle=$target['values']['O']??'';
-        if ($carrier!==($target['values']['S']??'') && $vehicle!=='') {
-            $nextVehicle=workspace_trip_transport_retained_vehicle($table,$carrier,$vehicle);
-            if ($nextVehicle!==$vehicle) $values['O']=$nextVehicle;
-        }
-        return $values;
-    }
+    if ($carrierOnly) return ['S'=>$carrier];
     $driver=$row['values']['P']??'';
     if ($driver!=='') {
         $catalogId=$links['P']['id'];
@@ -416,7 +469,7 @@ function workspace_trip_transport_retained_vehicle(array $table,string $carrier,
 }
 
 function workspace_trip_transport_copy_save(array $table,array $row,array $body,array $values,
-    ?array $deliveryRequest,bool $rangeDeliveryChecked,?Closure $collectCarrierEffect=null): array {
+    ?array $deliveryRequest,bool $rangeDeliveryChecked,array $copiedBrands,?Closure $collectCarrierEffect): array {
     $request=$body['requestId']??bin2hex(random_bytes(16));
     if (!is_string($request) || !preg_match('/^[a-zA-Z0-9_.:-]{8,90}$/D',$request)) {
         throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
@@ -431,7 +484,12 @@ function workspace_trip_transport_copy_save(array $table,array $row,array $body,
     workspace_trip_transport_copy_check($row,$body['transportRevisions']??null,$fields);
     $revisions=[$body['column']=>$body['revision']];
     foreach ($fields as $field) $revisions[$field]??=(int)($row['edits'][$field]['revision']??0);
-    $written=workspace_trip_transport_write($table,$row,$values,$revisions,$request,$body,$deliveryRequest,$rangeDeliveryChecked,true,$collectCarrierEffect);
+    $written=workspace_trip_transport_write($table,$row,$values,$revisions,$request,$body,$deliveryRequest,
+        $rangeDeliveryChecked,true,$collectCarrierEffect);
+    $target=$written['createdRow']??$row['rowIndex'];
+    if (isset($values['O'])) {
+        workspace_trip_transport_store_brands($table,$target,$values['O'],$copiedBrands);
+    }
     $result=$written['patches'][0]+[
         'dependentCells'=>array_slice($written['patches'],1),'transportCopied'=>true,
         'fleetDocumentsChanged'=>!empty($written['fleetDocumentsChanged']),

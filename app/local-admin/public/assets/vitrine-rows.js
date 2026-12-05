@@ -1168,6 +1168,7 @@
   const localRowWrites=new Map();
   const directoryView=Boolean(document.body.dataset.vitrineCatalog);
   const manifestEditorOpen=()=>window.VitrineGrid?.editing() || (directoryView && document.querySelector('dialog[open]'));
+  const scopedRefreshBlocked=()=>manifestEditorOpen() || document.querySelector('dialog[open]:not(.vitrine-trip-driver-dialog)');
   function trackRowWrite(requestId,result) {
     localRowWrites.set(requestId,result);
     result.then(()=>setTimeout(()=>{
@@ -1293,7 +1294,7 @@
         if(query!==requestedSearch||urlRequested!==manifestUrl()||requestedEpoch!==manifestWriteEpoch){refreshAgain=true;continue;}
         if(search&&search.value.trim()!==query)continue;
         if(!Array.isArray(result.rowIds)||result.rowIds.some(id=>!Number.isInteger(id)))throw new Error('Некорректный список строк.');
-        if(manifestEditorOpen() || (scopedRefresh && document.querySelector('dialog[open]'))){manifestDeferred=true;return;}
+        if(manifestEditorOpen() || (scopedRefresh && scopedRefreshBlocked())){manifestDeferred=true;return;}
         const next=[...new Set(result.rowIds)];
         const nextDateGroups=result.tripDateGroups??[];
         manifestToday=result.tripDateToday;
@@ -1387,7 +1388,7 @@
   }
   async function refreshScopedWindow() {
     if (!usable() || preparingView || document.hidden || refreshTask || window.VitrineViewLifecycle?.busy ||
-        manifestEditorOpen() || document.querySelector('dialog[open]') || window.VitrineGrid?.rangeBusy()) return;
+        scopedRefreshBlocked() || window.VitrineGrid?.rangeBusy()) return;
     const mounted=[...body.querySelectorAll('tr[data-row-number]')].filter(row=>Number(row.dataset.rowNumber)>0);
     const viewport=rowViewport();
     const visible=mounted.filter(row=>visibleRowRect(row,viewport));
@@ -1399,6 +1400,22 @@
       return table.isConnected && usable();
     }
     catch (error) { report(error); }
+  }
+  function refreshDriverProfiles(driverIds,{undone=false}={}) {
+    if (directoryView || document.body.dataset.workspaceTable!=='vyvoz') return;
+    const changed=new Set(driverIds.map(Number));
+    if (undone) {
+      for (const [key,patch] of catalogPatches) {
+        if (patch.kind==='fleet-drivers' && changed.has(Number(patch.id))) catalogPatches.delete(key);
+      }
+    }
+    const rowIds=[];
+    for (const [id,row] of cache) {
+      if (!row.querySelector('td[data-column="O"],td[data-column="P"],td[data-column="Q"],td[data-column="R"]')) continue;
+      const driver=Number(row.querySelector('td[data-column="P"]')?.dataset.referenceId);
+      if (!driver || changed.has(driver)) rowIds.push(id);
+    }
+    if (rowIds.length || requestedSearch) refreshManifest({keepViewport:true,keepVisible:true,rowIds}).catch(report);
   }
   let tripDateFrame=0;
   function refreshTripDates(cell) {
@@ -1594,7 +1611,7 @@
     moveRow,
     visibleRowRect,
     flashInsertedTrips,
-    refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,
+    refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>dateLayout?.pasteRows(anchor,count,insertBefore),
@@ -1691,15 +1708,7 @@
       patch={...patch,aliases:[...new Set([...(old?.aliases||[]),patch.beforeName,patch.name])]};
       catalogPatches.set(key,patch);window.VitrineGrid?.patchSharedOptions(patch);
       for(const row of cache.values())applyCatalogPatch(row,patch);
-      if (patch.driverPhonesChanged && !directoryView && document.body.dataset.workspaceTable==='vyvoz') {
-        const rowIds=[];
-        for (const [id,row] of cache) {
-          if (!row.querySelector('td[data-column="Q"]')) continue;
-          const driver=row.querySelector('td[data-column="P"]');
-          if (!driver || Number(driver.dataset.referenceId)===Number(patch.id)) rowIds.push(id);
-        }
-        if (rowIds.length) refreshManifest({keepViewport:true,keepVisible:true,rowIds}).catch(report);
-      }
+      if (patch.driverPhonesChanged || patch.kind==='fleet-drivers' && patch.beforeName!==patch.name) refreshDriverProfiles([patch.id]);
     },
     patch(patch){
       const key=patch.row+':'+patch.column,old=remotePatches.get(key);
