@@ -87,6 +87,10 @@ function workspace_terminal_tariff_meta(string $prefix): array {
             [$pattern])->fetchAll(PDO::FETCH_COLUMN));
 }
 
+function workspace_terminal_tariff_base(string $name): string {
+    return preg_replace('/\s*\(д\)$/iuD','',$name);
+}
+
 function workspace_terminal_tariff_catalog(int $catalogId): array {
     $entries=wquery("SELECT id,name,active FROM catalog_entries e WHERE catalog_id=?
         AND NOT EXISTS (SELECT 1 FROM workspace_meta WHERE `key`=CONCAT('catalog_deleted_client_',e.id))
@@ -107,7 +111,7 @@ function workspace_terminal_tariff_catalog(int $catalogId): array {
     $owners=$ownersByBase=[];
     foreach ($labels as $id=>$label) {
         $name=$norm($label);
-        $base=preg_replace('/\s*\(д\)$/u','',$name);
+        $base=workspace_terminal_tariff_base($name);
         if ($base===$name) continue;
         $owners[$id]=$label;
         $ownersByBase[$base]??=$id;
@@ -121,7 +125,7 @@ function workspace_terminal_tariff_catalog(int $catalogId): array {
     }
     foreach ($names as $name=>$id) {
         if (!isset($owners[$id])) continue;
-        $base=preg_replace('/\s*\(д\)$/u','',$name);
+        $base=workspace_terminal_tariff_base($name);
         if ($base!==$name) $ownersByBase[$base]??=$id;
     }
     foreach ($names as $name=>$id) {
