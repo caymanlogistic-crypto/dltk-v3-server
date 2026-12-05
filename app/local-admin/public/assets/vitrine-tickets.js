@@ -164,6 +164,7 @@
   const badges = [...trigger.querySelectorAll('.ws-ticket-count')];
   const picker = form.elements.attachments;
   const pick = form.querySelector('[data-ticket-file-pick]');
+  const dropzone = form.querySelector('[data-ticket-dropzone]');
   const clearFiles = form.querySelector('[data-ticket-file-clear]');
   const fileNames = form.querySelector('[data-ticket-file-names]');
   const mine = dialog.querySelector('[data-ticket-mine]');
@@ -462,13 +463,29 @@
     if (!busy && picker.files.length) chooseFiles(picker.files);
     picker.value = '';
   });
-  description.addEventListener('paste', event => {
-    if (busy) return;
+  document.addEventListener('paste', event => {
+    if (!dialog.open || overview.hidden || busy) return;
     const images = Array.from(event.clipboardData?.files ?? []).filter(file => Object.hasOwn(imageExtensions,file.type));
     if (!images.length) return;
     event.preventDefault();
     chooseFiles(images.map((file, index) => new File([file],
       'Скриншот '+(attachments.length+index+1)+'.'+imageExtensions[file.type], {type:file.type})));
+  });
+  dropzone.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+    dropzone.classList.toggle('is-dragover', !busy);
+  });
+  dropzone.addEventListener('dragleave', event => {
+    if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove('is-dragover');
+  });
+  dropzone.addEventListener('drop', event => {
+    dropzone.classList.remove('is-dragover');
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
+    event.preventDefault();
+    if (!busy) chooseFiles(files);
   });
   clearFiles.addEventListener('click', () => {
     attachments = [];
