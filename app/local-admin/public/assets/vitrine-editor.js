@@ -68,7 +68,7 @@
     picker.field.setAttribute('aria-label',label);
     const group=element('div','vitrine-editor-field-group');
     group.append(element('div','field-label',label),picker.element);
-    if (inTransport) return {group,picker,options,initialStatus};
+    if (inTransport) return {group,picker,options,initialStatus,colorFor:code=>statuses[code]?.color ?? ''};
     picker.field.classList.add('vitrine-editor-field');
     group.classList.add('vitrine-editor-status-group');
     window.VitrineQuickCatalog?.attach(picker,fieldColor ? 'fieldColor'+column : 'orderStatus',cell,data=>{

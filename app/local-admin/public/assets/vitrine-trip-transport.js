@@ -104,8 +104,16 @@
         entry.picker.replaceOptions(entry.options(),initial);
       }
       const disabled=state.saving || !identity || (column==='S' && Boolean(carrierLocked));
-      entry.picker.field.disabled=disabled;
+      const field=entry.picker.field;
+      field.disabled=disabled;
       const code=entry.picker.resolveValue();
+      const fill=identity ? entry.colorFor(code) : '';
+      if (fill && field.dataset.displayColor!==fill) window.VitrineDisplay?.paint(field,fill);
+      if (!fill && Object.hasOwn(field.dataset,'displayColor')) {
+        delete field.dataset.displayColor;
+        field.style.removeProperty('--vitrine-swatch-fill');
+        field.style.removeProperty('--vitrine-swatch-ink');
+      }
       if (!disabled && code!==null && code!==initial) state.fieldStatuses[column]=code;
     }
     state.ready=(state.transportChanged || state.driverChanged || Object.keys(state.fieldStatuses).length>0) && validTransport && validDriver;
