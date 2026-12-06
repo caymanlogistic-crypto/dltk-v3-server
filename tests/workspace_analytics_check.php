@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalytics.php';
 
 if (workspace_analytics_status('УНВ','Сдан',false)!=='Сдан · исходный статус' ||
@@ -31,12 +32,26 @@ $start=new DateTimeImmutable('2026-12-07',new DateTimeZone('Europe/Moscow'));
 $end=$start->modify('+6 days');
 $undelivered=[$trips[2]+['date'=>'2026-12-08','values'=>['B'=>'Учебный клиент']]];
 $week=workspace_analytics_loading_week($start,$end,$undelivered,workspace_analytics_totals($undelivered));
-if (count($week['rows'])!==8 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
+if (count($week['rows'])!==7 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
     $week['rows'][0][1]!==0 || $week['rows'][1][1]!==1 ||
     $week['rows'][1][3]!==workspace_analytics_money(900000) || $week['rows'][1][4]!==workspace_analytics_money(0) ||
-    $week['rows'][7][1]!==1 || $week['rows'][7][5]!==workspace_analytics_money(900000) ||
+    $week['footer'][1]!==1 || $week['footer'][5]!==workspace_analytics_money(900000) ||
     workspace_analytics_loading_week($start,$end,[],workspace_analytics_totals([]))['rows']!==[]) {
     throw new RuntimeException('The weekly table shows seven loading days and matching totals even with no delivered trips');
+}
+if (workspace_analytics_business_metrics($trips,'freight')!==
+    [3,2,2,1,workspace_analytics_money(1150000),workspace_analytics_money(575000)] ||
+    workspace_analytics_money_totals([[null,0],[null,-50]],2)!==[null,workspace_analytics_money(-50)]) {
+    throw new RuntimeException('Footers must use the number of comparable trips and preserve explicit zero');
+}
+$unknownTerminal=['terminal'=>null,'amounts'=>['DC'=>null,'DD'=>null],'values'=>['DC'=>'','DD'=>'']];
+foreach ([''=>'Постановка не указана','Учебный терминал'=>'Постановка без «(Д)»',
+    'Учебный терминал (Д)'=>'Нет расчёта ТО'] as $label=>$expected) {
+    $trip=$unknownTerminal;
+    $trip['values']['E']=$label;
+    if (workspace_analytics_terminal_status($trip)!==$expected) {
+        throw new RuntimeException('Terminal rows must explain why charges are unavailable');
+    }
 }
 if (workspace_margin_rule_minimum(7800050,['rubles'=>5000,'basis'=>1000])!==780005 ||
     workspace_margin_rule_minimum(7800051,['rubles'=>5000,'basis'=>1000])!==780006) {

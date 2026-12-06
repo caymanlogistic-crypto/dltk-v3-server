@@ -176,20 +176,22 @@
         const table = el('table','ws-table');
         const head = el('thead');
         const header = el('tr');
-        for (const label of detail.headers) {
-          const th = el('th');
+        detail.headers.forEach((label,index) => {
+          const th = el('th',detail.numericColumns.includes(index) ? 'analytics-amount' : '');
           th.scope = 'col';
           th.append(el('span','vitrine-column-label',label));
           header.append(th);
-        }
+        });
         head.append(header);
         if (detail.headers.length) table.append(head);
         const body = el('tbody');
-        for (const row of detail.rows) {
+        function renderRow(row, isFooter = false) {
           const tr = el('tr');
           row.forEach((value,index) => {
-            const td = el(rowHeaders && index===0 ? 'th' : 'td');
+            const td = el((rowHeaders || isFooter) && index===0 ? 'th' : 'td');
             if (td.tagName==='TH') td.scope = 'row';
+            const numericColumn = detail.numericColumns.includes(index);
+            if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value && typeof value==='object') {
               if (value.href) td.append(externalLink(value));
               if (value.query) {
@@ -206,15 +208,14 @@
               }
             } else {
               const duration = detail.durationColumns?.includes(index);
-              const numeric = duration || typeof value==='number' || typeof value==='string' && /(?: ₽| %)$/.test(value);
-              const moneyHeader = /^(?:Клиенту|Терминалу|Всего|Маржа|Расчётный доход|Прямые расходы)/.test(detail.headers[index]??'');
-              if (td.tagName==='TD' && (rowHeaders || numeric || moneyHeader)) td.className = 'analytics-amount';
-              td.textContent = duration && value!=null ? activityDuration(value) : value??'—';
+              td.textContent = duration && value!=null ? activityDuration(value)
+                : value==null || !isFooter && value==='' ? '—' : value;
             }
             tr.append(td);
           });
-          body.append(tr);
+          return tr;
         }
+        for (const row of detail.rows) body.append(renderRow(row));
         if (!detail.rows.length) {
           const row = el('tr');
           const message = location==='panel' && params.has('loadingDay')
@@ -225,6 +226,9 @@
           body.append(row);
         }
         table.append(body);
+        const footer = el('tfoot');
+        footer.append(renderRow(detail.footer,true));
+        table.append(footer);
         wrap.append(table);
         return wrap;
       }
@@ -257,11 +261,6 @@
         }
         for (const link of detail.links??[]) tools.append(externalLink(link));
         if (tools.childElementCount) part.append(tools);
-        if (detail.totals) {
-          const totals = el('dl','analytics-totals');
-          for (const [label,value] of detail.totals) totals.append(el('dt','',label),el('dd','',value??'—'));
-          part.append(totals);
-        }
         part.append(renderTable(detail,location));
         if (detail.appendix) {
           part.append(el('h3','analytics-appendix-title',detail.appendix.title),renderTable(detail.appendix,location,true));
