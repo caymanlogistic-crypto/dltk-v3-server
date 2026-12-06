@@ -1,0 +1,45 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/WorkspaceUndo.php';
+
+function scope_change(string $table,?array $before,?array $after): array {
+    return ['table_name'=>$table,'before_row'=>$before===null ? null : json_encode($before),
+        'after_row'=>$after===null ? null : json_encode($after)];
+}
+
+function wquery(string $sql,array $args=[]): ArrayIterator {
+    $recordOwners=[22=>1,33=>7];
+    if (str_starts_with($sql,'SELECT id,table_id FROM records')) {
+        $records=[];
+        foreach ($args as $id) {
+            if (isset($recordOwners[$id])) $records[]=['id'=>$id,'table_id'=>$recordOwners[$id]];
+        }
+        return new ArrayIterator($records);
+    }
+    if (!str_starts_with($sql,'SELECT table_name,before_row,after_row FROM workspace_undo_changes')) {
+        throw new RuntimeException($sql);
+    }
+    return new ArrayIterator($GLOBALS['scopeChanges']);
+}
+
+function scope_check(array $changes,int $expected): void {
+    $GLOBALS['scopeChanges']=$changes;
+    $result=workspace_undo_scope_table_id(10);
+    if ($result!==$expected) throw new RuntimeException("Expected $expected, got $result");
+}
+
+$international=scope_change('records',['table_id'=>'1'],['table_id'=>'1']);
+$avtoNote=scope_change('cell_versions',null,['record_id'=>'33','field_key'=>'V']);
+scope_check([$international,scope_change('cell_versions',null,['record_id'=>'22'])],1);
+scope_check([$avtoNote],7);
+scope_check([$international,$avtoNote],0);
+scope_check([scope_change('workspace_meta',null,['key'=>'trip-row-order-1-2026-12-06'])],1);
+scope_check([scope_change('workspace_meta',null,['key'=>'directory_deleted_record_22'])],1);
+scope_check([scope_change('workspace_meta',null,['key'=>'table_layout_defaults_7'])],7);
+scope_check([scope_change('user_view_preferences',null,['table_id'=>'7'])],7);
+scope_check([scope_change('workspace_meta',null,['key'=>'grid_color_preset_default'])],0);
+scope_check([$international,scope_change('workspace_meta',null,['key'=>'grid_color_preset_default'])],0);
+scope_check([scope_change('cell_versions',null,['record_id'=>'42'])],0);
+scope_check([scope_change('records',['table_id'=>'1'],['table_id'=>'7'])],0);
+fwrite(STDOUT,"Undo scope checks passed.\n");

@@ -38,7 +38,9 @@ $db->exec('CREATE TABLE IF NOT EXISTS workspace_undo_batches (
     audit_cursor BIGINT UNSIGNED NOT NULL DEFAULT 0,
     undone BOOLEAN NOT NULL DEFAULT FALSE,
     transition BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    INDEX actor_latest(actor_id,id)
+    scope_table_id BIGINT UNSIGNED DEFAULT NULL,
+    INDEX actor_latest(actor_id,id),
+    INDEX actor_scope_latest(actor_id,scope_table_id,id)
 ) ENGINE=InnoDB');
 $db->exec('CREATE TABLE IF NOT EXISTS workspace_undo_changes (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -55,7 +57,7 @@ $db->exec('CREATE TABLE IF NOT EXISTS workspace_undo_changes (
 
 foreach ([
     'workspace_undo_batches'=>['undone'=>'BOOLEAN NOT NULL DEFAULT FALSE',
-        'transition'=>'BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+        'transition'=>'BIGINT UNSIGNED NOT NULL DEFAULT 0','scope_table_id'=>'BIGINT UNSIGNED DEFAULT NULL'],
     'workspace_undo_changes'=>['expected_row'=>'JSON'],
 ] as $table=>$definitions) {
     $name = workspace_undo_identifier($table);
@@ -65,6 +67,19 @@ foreach ([
         $db->exec("ALTER TABLE $name ADD COLUMN $column $definition");
     }
 }
+
+if (!wquery("SHOW INDEX FROM workspace_undo_batches WHERE Key_name='actor_scope_latest'")->fetch()) {
+    $db->exec('ALTER TABLE workspace_undo_batches ADD INDEX actor_scope_latest(actor_id,scope_table_id,id)');
+}
+
+do {
+    $legacy=wquery('SELECT id FROM workspace_undo_batches WHERE scope_table_id IS NULL ORDER BY id LIMIT 200')
+        ->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($legacy as $batch) {
+        wquery('UPDATE workspace_undo_batches SET scope_table_id=? WHERE id=? AND scope_table_id IS NULL',
+            [workspace_undo_scope_table_id($batch),$batch]);
+    }
+} while (count($legacy)===200);
 
 function undo_projection(string $source,array $columns): string {
     $fields = [];

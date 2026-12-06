@@ -369,6 +369,7 @@ async function checkPendingGrid(retire, pause = false) {
     viewportPlan:null, loadedReloadGeneration:0, mountedReloadGeneration:0,
     windowLength:() => ids.length, windowCovers:() => false, prepared:undefined,
     availableHeight:() => 60, scroll:{scrollTop:0}, height:10,
+    compactDateDividers:false, unitOffset:unit=>unit*10, unitAtOffset:position=>Math.floor(position/10),
     first:-1, last:-1, refillMargin:0, bufferBefore:0, bufferAfter:0, compactWindow:false,
     dateLayout:null, generation:0, pageSize:6, windowStartPage:0, windowEndPage:0,
     statusCatalogVersion:0, ids, cache, body, removedRows:new Set(),
