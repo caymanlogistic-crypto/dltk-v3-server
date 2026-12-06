@@ -4879,6 +4879,15 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   background:var(--tone-eeeae3);
   font-weight:700;
 }
+.analytics-page .ws-table tbody .analytics-group-heading > th {
+  border-block-start:1px solid var(--line);
+  background:var(--surface-muted);
+  font-weight:700;
+}
+.analytics-page .ws-table tbody .analytics-group-subtotal > :is(th,td) {
+  background:var(--tone-eeeae3);
+  font-weight:700;
+}
 .analytics-page .ws-table .analytics-amount {
   text-align:right;
   white-space:nowrap;

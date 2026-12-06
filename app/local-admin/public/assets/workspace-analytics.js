@@ -214,7 +214,6 @@
         });
         head.append(header);
         if (detail.headers.length) table.append(head);
-        const body = el('tbody');
         function renderRow(row, isFooter = false) {
           const tr = el('tr');
           let labelSpan = 1;
@@ -254,20 +253,43 @@
           });
           return tr;
         }
-        for (const row of detail.rows) body.append(renderRow(row));
-        if (!detail.rows.length) {
-          const row = el('tr');
-          const activityDay = params.get('report')==='activity' &&
-            (params.has('activityDay') || location==='panel' && params.has('activityHourDay'));
-          let message = 'За выбранную неделю записей нет.';
-          if (activityDay) message = 'За выбранный день время работы не зафиксировано.';
-          else if (location==='panel' && params.has('loadingDay')) message = 'За выбранный день рейсов нет.';
-          const cell = el('td','ws-empty',message);
-          cell.colSpan = detail.headers.length;
-          row.append(cell);
-          body.append(row);
+        if (detail.rowGroups?.length) {
+          let offset = 0;
+          for (const group of detail.rowGroups) {
+            const body = el('tbody');
+            const heading = el('tr','analytics-group-heading');
+            const cell = el('th','',group.title);
+            cell.scope = 'rowgroup';
+            cell.colSpan = detail.headers.length;
+            cell.title = group.title;
+            heading.append(cell);
+            body.append(heading);
+            for (const row of detail.rows.slice(offset,offset+group.count)) body.append(renderRow(row));
+            if (group.footer) {
+              const subtotal = renderRow(group.footer,true);
+              subtotal.className = 'analytics-group-subtotal';
+              body.append(subtotal);
+            }
+            offset += group.count;
+            table.append(body);
+          }
+        } else {
+          const body = el('tbody');
+          for (const row of detail.rows) body.append(renderRow(row));
+          if (!detail.rows.length) {
+            const row = el('tr');
+            const activityDay = params.get('report')==='activity' &&
+              (params.has('activityDay') || location==='panel' && params.has('activityHourDay'));
+            let message = 'За выбранную неделю записей нет.';
+            if (activityDay) message = 'За выбранный день время работы не зафиксировано.';
+            else if (location==='panel' && params.has('loadingDay')) message = 'За выбранный день рейсов нет.';
+            const cell = el('td','ws-empty',message);
+            cell.colSpan = detail.headers.length;
+            row.append(cell);
+            body.append(row);
+          }
+          table.append(body);
         }
-        table.append(body);
         const footer = el('tfoot');
         footer.append(renderRow(detail.footer,true));
         table.append(footer);

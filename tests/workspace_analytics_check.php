@@ -90,4 +90,19 @@ $activity=workspace_analytics_activity_table('Время работы',['Сот�
 if ($activity['footer']!==['Итого','',40,20,20,2] || $activity['durationColumns']!==[2,3,4]) {
     throw new RuntimeException('Activity table totals must separate viewing time, active time and operations');
 }
+$person=static fn(int $id,int $n): array=>['userId'=>$id,'name'=>'Одинаковое имя','totalSeconds'=>$n*10,
+    'readingSeconds'=>$n*3,'activeSeconds'=>$n*7,'operations'=>$n];
+$people=workspace_analytics_activity_accounts([$person(8,3),$person(4,4),$person(3,5),$person(9,8)],[4],[3,8]);
+$grouped=workspace_analytics_activity_groups(['Отдел логистики'=>[$people[0]],'Диспетчеры'=>[$people[1]]],'');
+if (array_column($people,'userId')!==[3,9] || $people[0]['sourceIds']!==[8,3] ||
+    $grouped['rowGroups'][0]['footer']!==['Итого · сотрудников: 1',80,24,56,8] ||
+    $grouped['footer']!==['Общий итог · сотрудников: 2',160,48,112,16] ||
+    workspace_analytics_department(['logist','dispatcher'])!=='Диспетчеры') {
+    throw new RuntimeException('Activity must exclude and merge only configured IDs and count dispatcher accounts once');
+}
+$groups=[['title'=>'Отдел','count'=>3,'footer'=>['Итого',100]]];
+if (workspace_analytics_activity_page_groups($groups,0,2)!==[['title'=>'Отдел','count'=>2]] ||
+    workspace_analytics_activity_page_groups($groups,2,2)!==[['title'=>'Отдел','count'=>1,'footer'=>['Итого',100]]]) {
+    throw new RuntimeException('A department subtotal must follow its final employee across pages');
+}
 echo "Owner analytics coverage, original status and margin rule passed\n";
