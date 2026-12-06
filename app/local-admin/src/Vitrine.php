@@ -456,6 +456,15 @@ function vitrine_paste_check(): never {
 }
 
 function vitrine_save_cell(): never {
+    try {
+        vitrine_save_cell_request();
+    } catch (ApiError $error) {
+        if ($error->publicCode==='margin_rule_rejected') WorkspaceTripExpenseAttempts::saveRejection();
+        throw $error;
+    }
+}
+
+function vitrine_save_cell_request(): never {
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if (isset($_GET['quickOrder'])) vitrine_quick_catalog_reorder();
