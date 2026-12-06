@@ -58,7 +58,7 @@ function vitrine_login_preview_table(): ?array {
     return $table;
 }
 
-function vitrine_preview_catalog_menu(int $tableId): array {
+function vitrine_attached_catalog_menu(int $tableId): array {
     $catalogs = wquery('SELECT DISTINCT c.id,c.title,c.kind FROM catalogs c
         JOIN catalog_bindings b ON b.catalog_id=c.id WHERE b.table_id=? ORDER BY c.id', [$tableId])->fetchAll();
     $menu = [];
