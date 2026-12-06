@@ -720,12 +720,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
+    $tripViewFragment=!$analyticsView && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
         if (($_GET['table']??null)!=='vyvoz' || isset($_GET['catalog']) || isset($_GET['quickCatalog'])
@@ -739,8 +739,10 @@ function render_vitrine(bool $roleMatrixView=false): void {
         : (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
     $error = null;
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
-    $directory = $roleMatrixView?'role-access':vitrine_directory_requested();
-    $embeddedCatalog = isset($_GET['quickCatalog']);
+    $directory = match(true) {
+        $roleMatrixView=>'role-access', $analyticsView=>'analytics', default=>vitrine_directory_requested(),
+    };
+    $embeddedCatalog = !$analyticsView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {
@@ -750,6 +752,14 @@ function render_vitrine(bool $roleMatrixView=false): void {
     }
     if ($directory==='entries' && is_scalar($_GET['id']??null)) {
         $kind=wquery('SELECT kind FROM catalogs WHERE id=?',[(int)$_GET['id']])->fetchColumn();
+        $analyticsWeek=$_GET['analyticsWeek']??null;
+        if (!$embeddedCatalog && $kind==='margin-rules' && workspace_trip_move_date_valid($analyticsWeek)
+            && workspace_role_matrix_can('analytics.view')
+            && vitrine_analytics_margin_catalog(vitrine_bound_catalog_menu(workspace_tables()))===(int)$_GET['id']) {
+            header('Cache-Control: no-store');
+            header('Location: '.app_url_path('/analytics?report=exceptions&date='.$analyticsWeek.'&editMarginRules=1'),true,302);
+            return;
+        }
         if (is_string($kind) && workspace_fleet_retired_kind($kind)) {
             $catalogKind=in_array($kind,['drivers-detailed','drivers-legacy'],true) ? 'fleet-drivers' : 'carriers';
             $url='/vitrine?catalog=entries&id='.workspace_fleet_catalog($catalogKind);
@@ -760,6 +770,8 @@ function render_vitrine(bool $roleMatrixView=false): void {
     try {
         if ($roleMatrixView) {
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
+        } elseif ($analyticsView) {
+            $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
         } else {
             $data = $directory ? workspace_column_filtered_directory($directory)
                 : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));

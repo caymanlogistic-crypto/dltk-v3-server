@@ -156,7 +156,7 @@ function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable 
     return [$selected,$from,$from->modify($period === 'day' ? '+1 day' : '+1 week')];
 }
 
-function workspace_activity_accounts(): array {
+function workspace_activity_accounts(bool $perAccount=false): array {
     $roleNames = workspace_employee_role_names();
     $accounts = [];
     $rows = wquery('SELECT u.id,u.name,u.login,u.active,r.code AS role_code,r.name AS role_name
@@ -169,7 +169,7 @@ function workspace_activity_accounts(): array {
             $accounts[$id]['roles'][$row['role_code']] = $roleNames[$row['role_code']] ?? $row['role_name'];
         }
     }
-    return array_filter($accounts,'workspace_activity_account_visible');
+    return $perAccount ? $accounts : array_filter($accounts,'workspace_activity_account_visible');
 }
 
 function workspace_activity_account_visible(array $account): bool {
@@ -248,10 +248,9 @@ function workspace_activity_report(): never {
     workspace_activity_require_report();
     [$selected,$from,$to] = workspace_activity_period($_GET['date'] ?? null,$_GET['period'] ?? 'day');
     $since = workspace_activity_since();
-    $hasCoverage = $since > 0 && $since < $to->getTimestamp();
-    $accounts = $hasCoverage || isset($_GET['user']) ? workspace_activity_accounts() : [];
-    $merged = workspace_activity_merged_accounts($accounts);
     if (isset($_GET['user'])) {
+        $accounts = workspace_activity_accounts();
+        $merged = workspace_activity_merged_accounts($accounts);
         $userId = filter_var($_GET['user'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($userId === false) throw new ApiError('invalid_user','Выберите сотрудника.');
         if (!isset($accounts[$userId])) {
@@ -259,8 +258,16 @@ function workspace_activity_report(): never {
         }
         json_response(['hours'=>workspace_activity_hour_details(in_array($userId,$merged,true) ? $merged : [$userId],$from,$to,$since)]);
     }
+    json_response(workspace_activity_summary($selected,$from,$to,$since));
+}
+
+function workspace_activity_summary(DateTimeImmutable $selected, DateTimeImmutable $from, DateTimeImmutable $to, int $since,
+    bool $perAccount=false): array {
+    $hasCoverage = $since > 0 && $since < $to->getTimestamp();
     $employees = [];
     if ($hasCoverage) {
+        $accounts = workspace_activity_accounts($perAccount);
+        $merged = $perAccount ? [] : workspace_activity_merged_accounts($accounts);
         $dayStart = $selected->getTimestamp();
         $dayEnd = $selected->modify('+1 day')->getTimestamp();
         $emptyTime = ['active'=>0,'reading'=>0,'dayHours'=>array_fill(0,24,0)];
@@ -329,10 +336,10 @@ function workspace_activity_report(): never {
         }
     }
     $started = $since > 0 ? (new DateTimeImmutable('@'.$since))->setTimezone(workspace_activity_moscow()) : null;
-    json_response([
+    return [
         'date'=>$selected->format('Y-m-d'),'from'=>$from->format('Y-m-d'),
         'to'=>$to->modify('-1 day')->format('Y-m-d'),'today'=>(new DateTimeImmutable('now',workspace_activity_moscow()))->format('Y-m-d'),
         'startedAt'=>$started?->format(DATE_ATOM),'hasCoverage'=>$hasCoverage,
         'employees'=>$employees,
-    ]);
+    ];
 }

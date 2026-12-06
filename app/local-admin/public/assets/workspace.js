@@ -60,6 +60,12 @@
    }
    return wrap;
  }
+ if (root.dataset?.vitrineAnalytics!==undefined) {
+   const analytics=window.WorkspaceAnalytics.create({root,api,el,table,button,select,activityDuration,error});
+   const ready=analytics().catch(error);
+   window.VitrinePageNavigation?.waitFor(ready);
+   return;
+ }
  function modal(title){const d=el('dialog','ws-dialog'),h=el('header','modal-head'),b=el('div','modal-body'),f=el('footer','modal-foot');h.append(el('h2','',title),button('Закрыть',()=>d.close()));d.append(h,b,f);document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();return{d,b,f};}
  const roleName=r=>typeof r==='string'?r:r.name;
  async function history(){let cursor=null,loadVersion=0;root.replaceChildren();const toolbar=el('div','ws-toolbar'),tab=select('Таблица',[{value:'',label:'Все таблицы'},...boot.tables.map(t=>({value:t.slug,label:t.title}))],params.get('table')||''),row=input('Номер строки','number',params.get('row')||'');row.field.min='1';const users=root.hasAttribute('data-employee-filter') ? await api('users') : null;
