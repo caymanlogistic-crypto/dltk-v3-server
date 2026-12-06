@@ -78,9 +78,9 @@ function workspace_margin_rule_check_expense(int $tableId,array $values,string $
     if ($date===null) throw new ApiError('margin_rule_missing_date','Укажите одну дату рейса в F, чтобы проверить минимальную маржу.');
     foreach ($rules as $rule) {
         if ($rule['starts']>$date) continue;
-        $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);
         $income=workspace_trip_amount_minor($values['X']??null);
-        if ($income===null) throw new ApiError('margin_rule_missing_income','Укажите доход в X, чтобы проверить минимальную маржу.');
+        if ($income===null) return;
+        $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);
         $minimum=max($profile['rubles']*100,intdiv($income*$profile['basis']+9999,10000));
         $max=$income-$minimum;
         $cost=workspace_trip_amount_minor($expense);
