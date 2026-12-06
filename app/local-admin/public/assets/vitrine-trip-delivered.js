@@ -93,12 +93,13 @@
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
-  async function write(fetch,endpoint,options) {
+  async function write(fetch,endpoint,options,{inlineExpenseHint=false}={}) {
     for (let attempt=0;;attempt++) {
       const response=await fetch(endpoint,options);
       if (response.ok || typeof options.body!=='string') return response;
       const {error}=await response.clone().json().catch(()=>({}));
-      if (['trip_transport_expense_required','carrier_required'].includes(error?.code) && tripOrderHint(error.message)) {
+      const showOrderHint=error?.code==='carrier_required' || (!inlineExpenseHint && error?.code==='trip_transport_expense_required');
+      if (showOrderHint && tripOrderHint(error.message)) {
         throw Object.assign(new Error(error.message),{code:error.code,tripOrderExplained:true});
       }
       const delivered=error?.code==='trip_delivered_confirmation';
