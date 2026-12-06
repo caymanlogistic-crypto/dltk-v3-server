@@ -22,10 +22,26 @@
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const marginCatalogUrl = document.querySelector('[data-analytics-margin-catalog]')?.dataset.analyticsMarginCatalog;
+      const marginMenu = document.querySelector('[data-analytics-margin-menu]');
       let params = new URLSearchParams(location.search);
       const openMarginRules = params.get('editMarginRules')==='1';
       params.delete('editMarginRules');
       let sequence = 0;
+
+      function openMarginCatalog(trigger,focus) {
+        window.VitrineQuickCatalog.open(marginCatalogUrl,() => {
+          trigger.focus();
+          if (params.get('report')==='exceptions') load(params,{focus}).catch(error);
+        });
+      }
+
+      marginMenu?.addEventListener('click',() => {
+        const folder = marginMenu.closest('details');
+        const trigger = folder.querySelector('summary');
+        folder.open = false;
+        trigger.focus();
+        openMarginCatalog(trigger);
+      });
 
       function mainQuery(state, report) {
         const query = new URLSearchParams({report});
@@ -299,12 +315,7 @@
         const title = el('header','analytics-report-heading');
         title.append(heading);
         if (location==='main' && report==='exceptions' && marginCatalogUrl) {
-          const editRules = button('Редактировать правила минимальной маржи',() => {
-            window.VitrineQuickCatalog.open(marginCatalogUrl,() => {
-              editRules.focus();
-              if (params.get('report')==='exceptions') load(params,{focus:'margin-rules'}).catch(error);
-            });
-          });
+          const editRules = button('Редактировать правила минимальной маржи',() => openMarginCatalog(editRules,'margin-rules'));
           editRules.classList.add('btn-toolbar');
           editRules.dataset.analyticsMarginRules = '';
           editRules.setAttribute('aria-haspopup','dialog');

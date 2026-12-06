@@ -78,9 +78,13 @@
           <?php endif; ?>
           <?php foreach ($boundCatalogMenu as $item):
             $current=$currentCatalogId===(int)$item['id'];
+            if ($analyticsView && $item['kind']==='margin-rules'):
+              if (($marginCatalogId??null)===(int)$item['id']):
           ?>
+          <button type="button" class="nav-sub-item" data-analytics-margin-menu aria-haspopup="dialog"><?= $escape($item['title']) ?></button>
+          <?php endif; else: ?>
           <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl($item['url']??('/vitrine?catalog=entries&id='.$item['id']))) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
-          <?php endforeach; ?>
+          <?php endif; endforeach; ?>
         </div>
       </details>
       <?php foreach ($catalogFolders as $folder => $links):
