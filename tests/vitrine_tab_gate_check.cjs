@@ -173,23 +173,29 @@ async function checkAnalyticsCatalogLock() {
   let open = true;
   const dialog = {analyticsFrame:true,embedded:true,frame:parent,analyticsDialog:() => open};
   const owner = page(locks);
-  await flush();
-  const blocked = page(locks,dialog);
-  await flush();
-  assert.match(blocked.heading.textContent,/другой вкладке/);
-  assert.equal(blocked.state.requests,0);
-
-  owner.window.emit('pagehide');
-  await flush();
   const editor = page(locks,dialog);
   await flush();
+  assert.equal(owner.window.VitrineTabGate.active(),true);
   assert.equal(editor.window.VitrineTabGate.active(),true);
   assert.equal(editor.window.VitrineTabGate.usesParentLive(),false);
   assert.equal(editor.state.requests,1);
-  assert.equal(locks.held.size,1);
+  assert.deepEqual([...locks.held].sort(),['dltk-vitrine-margin-rules:' + key,'dltk-vitrine:' + key]);
+
+  const secondWorkspace = page(locks);
+  const secondEditor = page(locks,dialog);
+  await flush();
+  assert.match(secondWorkspace.heading.textContent,/Витрина уже открыта/);
+  assert.match(secondEditor.heading.textContent,/Редактор минимальной маржи уже открыт/);
+  assert.equal(secondWorkspace.state.requests,0);
+  assert.equal(secondEditor.state.requests,0);
+
   open = false;
   assert.equal(editor.window.VitrineTabGate.active(),false);
   editor.window.emit('pagehide');
+  await flush();
+  assert.equal(owner.window.VitrineTabGate.active(),true);
+  assert.deepEqual([...locks.held],['dltk-vitrine:' + key]);
+  owner.window.emit('pagehide');
   await flush();
   assert.equal(locks.held.size,0);
 }

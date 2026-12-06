@@ -214,7 +214,7 @@
     closeDiscardedDialogs();
     if (retirementUrl) location.replace(retirementUrl);
     else {
-      resumingHandoff = comesFromHandoff();
+      resumingHandoff = !analyticsFrame && comesFromHandoff();
       location.reload();
     }
   });
@@ -239,19 +239,23 @@
 
   async function acquire() {
     if (!window.isSecureContext || typeof navigator.locks?.request !== 'function') return unavailable();
-    const name = 'dltk-vitrine:' + key;
+    const name = (analyticsFrame ? 'dltk-vitrine-margin-rules:' : 'dltk-vitrine:') + key;
     const lockGranted = held => {
       if (phase !== 'waiting') return;
       if (!held) {
         phase = 'blocked';
-        lockMessage('Витрина уже открыта в другой вкладке', 'Закройте рабочую вкладку и нажмите «Повторить».');
+        if (analyticsFrame) {
+          lockMessage('Редактор минимальной маржи уже открыт', 'Закройте окно редактора в другой вкладке и нажмите «Повторить».');
+        } else {
+          lockMessage('Витрина уже открыта в другой вкладке', 'Закройте рабочую вкладку и нажмите «Повторить».');
+        }
         return;
       }
       const lifetime = new Promise(resolve => { release = resolve; });
       void start().catch(startupFailed);
       return lifetime;
     };
-    if (comesFromHandoff()) {
+    if (!analyticsFrame && comesFromHandoff()) {
       const controller = new AbortController();
       acquiring = controller;
       const timeout = window.setTimeout(() => controller.abort(), handoffTimeout);
