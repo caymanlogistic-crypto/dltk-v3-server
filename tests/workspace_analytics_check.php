@@ -22,4 +22,14 @@ if (workspace_margin_rule_minimum(7800050,['rubles'=>5000,'basis'=>1000])!==7800
     workspace_margin_rule_minimum(7800051,['rubles'=>5000,'basis'=>1000])!==780006) {
     throw new RuntimeException('Analytics and active enforcement must use the same rounding for the minimum margin');
 }
+foreach (['2026-12-07','2026-12-10','2026-12-13'] as $date) {
+    [$from,$to]=workspace_analytics_week(new DateTimeImmutable($date,new DateTimeZone('Europe/Moscow')));
+    if ($from->format('Y-m-d')!=='2026-12-07' || $to->format('Y-m-d')!=='2026-12-13') {
+        throw new RuntimeException('Any selected day must cover the whole Monday–Sunday week');
+    }
+}
+[$from,$to]=workspace_analytics_week(new DateTimeImmutable('2027-01-01',new DateTimeZone('Europe/Moscow')));
+if ($from->format('Y-m-d')!=='2026-12-28' || $to->format('Y-m-d')!=='2027-01-03') {
+    throw new RuntimeException('The week must continue through Sunday across a year boundary');
+}
 echo "Owner analytics coverage, original status and margin rule passed\n";

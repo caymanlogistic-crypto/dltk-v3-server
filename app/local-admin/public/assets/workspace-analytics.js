@@ -17,6 +17,7 @@
         const data = await api('analytics?'+next);
         if (request!==sequence) return;
         params = next;
+        params.delete('period');
         params.set('date',data.date);
         if (push) {
           params.set('section','analytics');
@@ -40,37 +41,35 @@
       function render(data, focus) {
         const {selected,labels,cards,detail} = data;
         const toolbar = el('div','ws-toolbar');
-        const period = select('Период',[{value:'month',label:'С начала месяца'},{value:'week',label:'С начала недели'}],params.get('period')??'month');
         const dateField = el('div','ws-field');
         const date = button(dateLabel(data.date),() => {});
         date.onclick = null;
         date.setAttribute('aria-haspopup','dialog');
         date.setAttribute('aria-expanded','false');
-        const dateText = el('span','','Дата отчёта, МСК');
-        date.setAttribute('aria-label','Дата отчёта, МСК: '+dateLabel(data.date));
+        const dateText = el('span','','Дата в неделе, МСК');
+        date.setAttribute('aria-label','Дата в неделе, МСК: '+dateLabel(data.date));
         dateField.append(dateText,date);
         let picked = data.date;
-        function applyPeriod(value = picked, periodValue = period.field.value) {
+        function applyPeriod(value = picked) {
           const next = new URLSearchParams(params);
           for (const key of reportKeys) if (key!=='report') next.delete(key);
           if (selected==='trip') next.delete('report');
-          next.set('period',periodValue);
           next.set('date',value);
           return load(next,{push:true});
         }
         window.VitrineCalendar.attachTrigger(date,{
-          label:'Дата отчёта, МСК',min:'2000-01-01',max:data.today,value:() => picked,
+          label:'Дата в неделе, МСК',min:'2000-01-01',max:data.latestDate,value:() => picked,
           onSelect(value) {
             picked = value;
             date.textContent = dateLabel(value);
-            date.setAttribute('aria-label','Дата отчёта, МСК: '+dateLabel(value));
+            date.setAttribute('aria-label','Дата в неделе, МСК: '+dateLabel(value));
           }
         });
-        toolbar.append(period.wrap,dateField,button('Показать',() => applyPeriod(),true),
-          el('span','ws-muted',dateLabel(data.from)+' – '+dateLabel(data.date)));
+        toolbar.append(dateField,button('Показать неделю',() => applyPeriod(),true),
+          el('span','ws-muted',dateLabel(data.from)+' – '+dateLabel(data.to)));
         if (data.latestCompleted && data.latestCompleted!==data.date) {
-          toolbar.append(button('Последний период со сданными рейсами · '+dateLabel(data.latestCompleted),
-            () => applyPeriod(data.latestCompleted,'month')));
+          toolbar.append(button('Неделя последнего сданного рейса · '+dateLabel(data.latestCompleted),
+            () => applyPeriod(data.latestCompleted)));
         }
 
         const cardsGroup = el('div','ws-cards');
@@ -78,7 +77,8 @@
           const card = el('div','ws-card');
           const control = button(labels[report],() => openReport(report),selected===report);
           control.setAttribute('aria-pressed',String(selected===report));
-          card.append(control,el('strong','',report==='activity' ? activityDuration(data.activitySeconds) : value??'—'));
+          const metric = report==='activity' && data.activitySeconds!==null ? activityDuration(data.activitySeconds) : value;
+          card.append(control,el('strong','',metric??'—'));
           if (note) card.append(el('span','ws-muted',note));
           cardsGroup.append(card);
         }

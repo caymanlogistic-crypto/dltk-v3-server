@@ -47,7 +47,7 @@ $sectionTitle=match ($workspaceSection) {
 <script defer src="<?= $asset('vitrine-calendar.js?v=trip-day-jump') ?>"></script>
 <?php endif; ?>
 <?php if ($workspaceSection==='analytics'): ?>
-<script defer src="<?= $asset('workspace-analytics.js?v=1') ?>"></script>
+<script defer src="<?= $asset('workspace-analytics.js?v=2') ?>"></script>
 <?php endif; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=feedback-tickets', 'vitrine-select.js',
     'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&analytics=1', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',

@@ -15,6 +15,11 @@ function workspace_analytics_date(string $value): string {
     return implode('.',array_reverse(explode('-',$value)));
 }
 
+function workspace_analytics_week(DateTimeImmutable $day): array {
+    $start=$day->modify('monday this week');
+    return [$start,$start->modify('+6 days')];
+}
+
 function workspace_analytics_status(?string $projected,?string $stored,bool $edited): ?string {
     if (!$edited && !workspace_trip_delivered_name($projected??'') && workspace_trip_delivered_name($stored??'')) {
         return 'Сдан · исходный статус';
@@ -151,10 +156,9 @@ function workspace_analytics_table(string $title,array $headers,array $rows,stri
     return compact('title','headers','rows','note');
 }
 
-function workspace_analytics_trip_link(array $trip,bool $terminal=false,bool $operating=false): array {
+function workspace_analytics_trip_link(array $trip,bool $terminal=false): array {
     $params=['report'=>'trip','trip'=>(string)$trip['id']];
     if ($terminal) $params['view']='terminal';
-    if ($operating) $params['operating']='1';
     return workspace_analytics_drill('№'.$trip['row'],$params);
 }
 
@@ -173,7 +177,7 @@ function workspace_analytics_trip_table(string $title,array $trips,string $mode=
     foreach ($trips as $trip) {
         $v=$trip['values']; $a=$trip['amounts'];
         $freight=workspace_analytics_money($trip['freight']); $terminal=workspace_analytics_money($trip['terminal']);
-        $rows[]=[workspace_analytics_trip_link($trip,$mode==='terminal',$mode==='operations'),workspace_analytics_date($trip['date']),$v['H']??null,$v['B']??null,
+        $rows[]=[workspace_analytics_trip_link($trip,$mode==='terminal'),workspace_analytics_date($trip['date']),$v['H']??null,$v['B']??null,
             ($v['A']??'').($trip['archive'] ? ' · Архив' : ''),...match($mode) {
                 'operations'=>[$v['C']??null,$v['S']??null,$v['AM']??null],
                 'incomplete'=>[implode(', ',array_keys(array_filter(['Доход перевозки'=>$a['X'],'Расход перевозки'=>$a['Y'],
@@ -395,6 +399,19 @@ function workspace_analytics_department(array $roles): string {
 }
 
 function workspace_analytics_activity(string $date,string $period,?string $department,?string $employee,bool $details): array {
+    $today=workspace_trip_today()->format('Y-m-d');
+    $day=new DateTimeImmutable($date,workspace_activity_moscow());
+    [$sinceDay,$untilDay]=$period==='day' ? [$day,$day] : workspace_analytics_week($day);
+    if ($sinceDay->format('Y-m-d')>$today) {
+        $label=$sinceDay->format('d.m.Y');
+        if ($period==='week') $label.=' – '.$untilDay->format('d.m.Y');
+        $result=['total'=>null,'label'=>$label];
+        if ($details) $result['detail']=workspace_analytics_table('Время работы в ЛК',
+            ['Отдел','Пользователи','Итого в ЛК','Просмотр','Активное время','Операции'],[],
+            $label.' · МСК · Сбор за выбранный период ещё не начался.');
+        return $result;
+    }
+    $date=min($date,$today);
     [$selected,$from,$to]=workspace_activity_period($date,$period);
     $since=workspace_activity_since();
     $summary=workspace_activity_summary($selected,$from,$to,$since);
@@ -453,15 +470,13 @@ function workspace_analytics_selection(array $query,string $key): ?string {
     return is_string($value) && mb_strlen($value)<=512 ? $value : null;
 }
 
-function workspace_analytics_operations(array $table,array $done,string $filter): array {
-    $today=workspace_trip_today();
-    $options=['upcoming'=>'Сегодня и завтра','slot'=>'Слот пуст или запрошен',
+function workspace_analytics_operations(array $trips,array $done,string $filter): array {
+    $options=['upcoming'=>'Рейсы недели','slot'=>'Слот пуст или запрошен',
         'carrier'=>'Без перевозчика','storage'=>'Начислено хранение'];
     if ($filter==='storage') {
         $trips=array_values(array_filter($done,static fn(array $trip): bool=>$trip['amounts']['BF']>0));
         $detail=workspace_analytics_trip_table($options[$filter],$trips,'terminal');
     } else {
-        $trips=workspace_analytics_trip_source($table,$today->format('Y-m-d'),$today->modify('+1 day')->format('Y-m-d'));
         $trips=array_values(array_filter($trips,static fn(array $trip): bool=>!$trip['archive'] && match($filter) {
             'slot'=>!$trip['done'] && in_array(vitrine_status_key($trip['values']['C']??''),['','слот?','слот ?'],true),
             'carrier'=>!$trip['done'] && trim($trip['values']['S']??'')==='',
@@ -475,17 +490,21 @@ function workspace_analytics_operations(array $table,array $done,string $filter)
 function workspace_analytics_report(array $query): array {
     $selected=workspace_analytics_selection($query,'report')??'exceptions';
     if (!isset(WORKSPACE_ANALYTICS_REPORTS[$selected])) throw new ApiError('analytics_report','Отчёт не найден.',404);
-    $period=($query['period']??null)==='week' ? 'week' : 'month';
     $activityPeriod=($query['activityPeriod']??null)==='day' ? 'day' : 'week';
-    $today=workspace_trip_today();
-    $date=workspace_analytics_selection($query,'date')??$today->format('Y-m-d');
-    if (workspace_margin_calendar_date($date)!==$date || $date<'2000-01-01' || $date>$today->format('Y-m-d')) {
-        throw new ApiError('analytics_date','Выберите прошедшую дату или сегодня.',422);
+    $today=workspace_trip_today()->format('Y-m-d');
+    $latest='2099-12-31';
+    $initial=runtime_config()['OWNER_ANALYTICS_FIRST_WEEK']??null;
+    $default=workspace_margin_calendar_date($initial)===$initial && $initial!==null && $initial<=$latest ? max($today,$initial) : $today;
+    $date=$query['date']??$default;
+    if (!is_string($date) || workspace_margin_calendar_date($date)!==$date || $date<'2000-01-01' || $date>$latest) {
+        throw new ApiError('analytics_date','Выберите действительную дату недели.',422);
     }
     $day=new DateTimeImmutable($date,workspace_activity_moscow());
-    $start=$period==='week' ? $day->modify('monday this week') : $day->modify('first day of this month');
+    [$start,$end]=workspace_analytics_week($day);
+    $from=$start->format('Y-m-d');
+    $to=$end->format('Y-m-d');
     $table=workspace_table('vyvoz');
-    $trips=workspace_analytics_trip_source($table,$start->format('Y-m-d'),$date);
+    $trips=workspace_analytics_trip_source($table,$from,$to);
     $done=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['done']));
     $comparable=array_values(array_filter($done,static fn(array $trip): bool=>$trip['freight']!==null || $trip['terminal']!==null));
     $incomplete=array_values(array_filter($done,static fn(array $trip): bool=>!$trip['full']));
@@ -533,9 +552,7 @@ function workspace_analytics_report(array $query): array {
         $detail+=['options'=>$options,'selectedOption'=>$filter];
     } elseif ($selected==='trip') {
         $id=workspace_analytics_selection($query,'trip');
-        $detailTrips=($query['operating']??null)==='1'
-            ? workspace_analytics_trip_source($table,$today->format('Y-m-d'),$today->modify('+1 day')->format('Y-m-d')) : $trips;
-        $trip=array_column($detailTrips,null,'id')[$id]??null;
+        $trip=array_column($trips,null,'id')[$id]??null;
         if (!$trip) throw new ApiError('analytics_trip','Рейс не найден в выбранном периоде.',404);
         $detail=workspace_analytics_trip_detail($table,$trip,workspace_analytics_selection($query,'view')??'',workspace_analytics_selection($query,'side'));
     } else {
@@ -543,7 +560,7 @@ function workspace_analytics_report(array $query): array {
             'completed'=>workspace_analytics_trip_table('Сданные рейсы',$done),
             'income','cost','margin'=>workspace_analytics_trip_table(WORKSPACE_ANALYTICS_REPORTS[$selected],$comparable,$selected),
             'incomplete'=>workspace_analytics_trip_table('Рейсы с неполным расчётом',$incomplete,'incomplete'),
-            'operations'=>workspace_analytics_operations($table,$done,$filter??'upcoming'),
+            'operations'=>workspace_analytics_operations($trips,$done,$filter??'upcoming'),
             'exceptions'=>workspace_analytics_exception_table($exceptions),
             'activity'=>$activity['detail'],
             default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary),
@@ -555,7 +572,7 @@ function workspace_analytics_report(array $query): array {
     $detail['pages']=max(1,(int)ceil($detail['count']/$pageSize));
     $detail['page']=min($page,$detail['pages']);
     $detail['rows']=array_slice($detail['rows'],($detail['page']-1)*$pageSize,$pageSize);
-    return ['date'=>$date,'from'=>$start->format('Y-m-d'),'today'=>$today->format('Y-m-d'),
-        'latestCompleted'=>$done ? null : workspace_analytics_latest_completed($table,$date),
+    return ['date'=>$date,'from'=>$from,'to'=>$to,'latestDate'=>$latest,
+        'latestCompleted'=>$done ? null : workspace_analytics_latest_completed($table,min($today,$to)),
         'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'activitySeconds'=>$activity['total']??null,'detail'=>$detail];
 }
