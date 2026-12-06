@@ -254,10 +254,10 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-person-names.js?v=trip-card-expense')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1&delivered-trip-lock=1&undo-scopes=4')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-delivered.js?v=trip-order-structured&view-mount=2&carrier-only=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-delivered.js?v=trip-order-structured&view-mount=2&carrier-only=1&inline-expense-hint=1')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&unload-contacts=2&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&audit-v1=1&margin-override=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-order-structured-2&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=3&transport-statuses=3')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-order-structured-2&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=3&transport-statuses=3&inline-expense-hint=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1&carrier-only=1&ticket-25=1')) ?>"></script>
