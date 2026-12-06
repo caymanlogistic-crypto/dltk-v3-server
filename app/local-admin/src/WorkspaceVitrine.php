@@ -899,8 +899,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $expenseMarginOverride=false;
         $expenseMarginResult=[];
+        $expenseMarginRule=null;
         if ($key==='Y' && $value!=='' && $value!==$before && workspace_trip_margin_enabled($t)) {
-            $expenseMarginOverride=WorkspaceTripExpenseAttempts::check($t['id'],(int)$r['id'],$u,$request,$values,$value);
+            $expenseMarginOverride=WorkspaceTripExpenseAttempts::check($t['id'],(int)$r['id'],$u,$request,$values,$value,$expenseMarginRule);
         }
         $driverField=($link['kind']??null)==='fleet-drivers';
         $previousDriver=$driverField ? (int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$r['id']])->fetchColumn() : 0;
@@ -1176,7 +1177,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         workspace_trip_field_color_audit($fieldColorChange,$t,$r,$key,$action,$request,$operation);
         if ($orderChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>'B','label'=>'Статус заказа','before'=>workspace_client_order_status($oldOrderStatus)['label'],'after'=>workspace_client_order_status($nextOrderStatus)['label'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         if ($writeValue && $expenseMarginOverride) {
-            workspace_trip_expense_max_enqueue($body['row'],$u['name']);
+            workspace_trip_expense_max_enqueue($r,$u['name'],$values,$before,$expenseMarginRule);
         }
         if ($before!==$value) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>$key,'label'=>$label,'before'=>$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         elseif ($driverReferenceChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],
