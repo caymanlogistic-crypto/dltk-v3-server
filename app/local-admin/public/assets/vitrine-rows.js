@@ -19,10 +19,14 @@
   const tripGrid=document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const archive=pageParams.get('archive')==='1';
   const activeTrips=tripGrid && !archive;
+  const internationalRegister=document.body.dataset.workspaceTable==='international'
+    && !document.body.dataset.vitrineCatalog && !archive;
   const tripView=window.VitrineGridScope.currentTripView;
+  const viewportView=internationalRegister ? 'international' : tripView;
   const account=document.body.dataset.workspaceUser;
   const basePath=document.querySelector('meta[name="app-base-path"]')?.content ?? '';
-  const positionKey=tripGrid && account ? JSON.stringify([archive ? 'vitrine.position' : 'vitrine.position.v2',basePath,account,tripView,archive]) : null;
+  const positionKey=(tripGrid || internationalRegister) && account
+    ? JSON.stringify([archive ? 'vitrine.position' : 'vitrine.position.v2',basePath,account,viewportView,archive]) : null;
   const lastViewKey=activeTrips && account ? JSON.stringify(['vitrine.last-trip-view',basePath,account]) : null;
   function readPosition(key) {
     if (!key) return null;
@@ -51,7 +55,7 @@
   const draftCount=()=>deferredDraftKeys?.length ?? drafts.length;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'));
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
-  const compactDateDividers=Boolean(tripDateMeta?.dataset.dividerHeight);
+  const monthSummaryColumns=tripDateMeta?.dataset.monthSummaryColumns?.split(' ')??[];
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
@@ -81,7 +85,13 @@
   const unfilteredTrips=()=>!appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}';
 
   function focusFirstTripRow() {
-    if (!usable() || !activeTrips || !unfilteredTrips() || window.VitrinePageNavigation?.awaiting()) return;
+    if (!usable() || !unfilteredTrips() || window.VitrinePageNavigation?.awaiting()) return;
+    if (internationalRegister && startup?.openAtEnd && !savedViewport) {
+      const row=[...body.querySelectorAll('tr[data-row-number]')].at(-1);
+      window.VitrineGrid?.focusInitialTripCell(row?.querySelector('td[data-edit-cell]:not([hidden])'));
+      return;
+    }
+    if (!activeTrips) return;
     const row=manifestToday
       ? body.querySelector('tr[data-row-number][data-trip-date="'+manifestToday+'"]')
       : table.querySelector(startup?.firstTodayRow
@@ -139,7 +149,7 @@
   for (let page=Math.floor(initialStart/pageSize);page*pageSize<initialStart+initial.length;page++) {
     if (ids.slice(page*pageSize,(page+1)*pageSize).every(id=>cache.has(id))) loaded.set(page,true);
   }
-  let height=body.querySelector(compactDateDividers ? '[data-vitrine-row]' : '[data-vitrine-row],[data-trip-date-divider]')?.getBoundingClientRect().height||32,headHeight=table.querySelector('thead').getBoundingClientRect().height,generation=0,frame=0,first=-1,last=-1,navigation=null,navigationGeneration=0,mounts=0,lastScrollTop=scroll.scrollTop,manifestVersion=0;
+  let height=body.querySelector('[data-vitrine-row],[data-trip-date-divider]')?.getBoundingClientRect().height||32,headHeight=table.querySelector('thead').getBoundingClientRect().height,generation=0,frame=0,first=-1,last=-1,navigation=null,navigationGeneration=0,mounts=0,lastScrollTop=scroll.scrollTop,manifestVersion=0;
   const top=body.querySelector('[data-initial-top-spacer]')??document.createElement('tr');
   const bottom=body.querySelector('[data-initial-bottom-spacer]')??document.createElement('tr');
   for (const spacer of [top,bottom,generalDraftSpacer]) {
@@ -724,8 +734,7 @@
     const length=windowLength();
     const visible=Math.max(1,Math.ceil(availableHeight()/height));
     const viewportStart=Math.max(0,Math.min(length-1,unitAtOffset(displayTop)));
-    const viewportEnd=Math.min(length,compactDateDividers
-      ? unitAtOffset(displayTop+Math.max(0,availableHeight()))+1 : viewportStart+visible+1);
+    const viewportEnd=Math.min(length,viewportStart+visible+1);
     if (windowCovers(viewportStart,viewportEnd,length)) {
       if (plan) {
         viewportPlan=null;
@@ -736,7 +745,7 @@
       return;
     }
     const start=Math.max(0,viewportStart-bufferBefore);
-    const end=Math.min(length,compactWindow || compactDateDividers ? viewportEnd+bufferAfter : start+visible+bufferBefore+bufferAfter);
+    const end=Math.min(length,compactWindow ? viewportEnd+bufferAfter : start+visible+bufferBefore+bufferAfter);
     const startRecord=dateLayout?.firstRecord(start)??start;
     const endRecord=dateLayout?.firstRecord(end)??end;
     const ticket=++generation;
@@ -816,7 +825,7 @@
   function rememberPosition() {
     if (!positionKey || preparingView) return;
     rememberView();
-    const viewport=viewportPlan ? lastLiveViewport : rememberLiveViewport(captureViewport());
+    const viewport=viewportPlan || !scroll.clientHeight ? lastLiveViewport : rememberLiveViewport(captureViewport());
     saveViewport(viewport);
   }
   let tripDayJump=0;
@@ -839,7 +848,7 @@
       left:scroll.scrollLeft,
     };
     const start=Math.min(length-1,unitAtOffset(plan.top));
-    const end=Math.min(length,compactDateDividers ? unitAtOffset(plan.top+available)+1 : start+visible+1);
+    const end=Math.min(length,start+visible+1);
     if (!viewportPlan && windowCovers(start,end,length)) {
       applyViewport(plan);
     } else {
@@ -866,7 +875,8 @@
     rememberPosition();
   });
   if (startup) on(document,'click',event=>{
-    if (event.target.closest?.('[data-trip-view-link]')) rememberPosition();
+    if (event.target.closest?.('[data-trip-view-link]') ||
+        (internationalRegister && event.target.closest?.('#workspace-logout'))) rememberPosition();
   },true);
   let previousWidth=scroll.clientWidth,previousHeight=scroll.clientHeight;
   const resize = () => {
@@ -1254,7 +1264,7 @@
     if(replacePendingRead) manifestRead?.abort();
     if(refreshTask){refreshAgain=true;return refreshTask;}
     const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
-    let updated=reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
+    let updated=!internationalRegister && reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
       appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && manifestToday && (!orderToday || orderToday===manifestToday) &&
       dateLayout?.reorderedManifest(ids,reorderedGroups,manifestToday,Boolean(requestedSearch));
     if (updated && requestedSearch && updated.rowIds.length>=searchGroups.limit) updated=null;
@@ -1424,8 +1434,15 @@
   let tripDateFrame=0;
   function refreshTripDates(cell) {
     if (!dateLayout) return;
-    const row=Number(cell.dataset.row);
-    localDateEdits.add(row);
+    localDateEdits.add(Number(cell.dataset.row));
+    queueTripManifestRefresh();
+  }
+  function refreshMonthSummary(column) {
+    if (!monthSummaryColumns.includes(column)) return false;
+    queueTripManifestRefresh();
+    return true;
+  }
+  function queueTripManifestRefresh() {
     manifestWriteEpoch++;
     if (tripDateFrame) return;
     tripDateFrame=requestAnimationFrame(()=>{
@@ -1615,7 +1632,7 @@
     moveRow,
     visibleRowRect,
     flashInsertedTrips,
-    refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
+    refreshTripDates,refreshMonthSummary,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>activeTrips ? dateLayout?.pasteRows(anchor,count,insertBefore) : undefined,
@@ -1753,7 +1770,8 @@
     windowStartPage=Math.floor(startRecord/pageSize);
     windowEndPage=endRecord>startRecord ? Math.floor((endRecord-1)/pageSize) : windowStartPage-1;
     dateLayout?.refreshToday(body);
-    if (!preparingView && lastLiveViewport && window.VitrinePageNavigation?.importedTripViewport) {
+    if (!preparingView && lastLiveViewport && (window.VitrinePageNavigation?.importedTripViewport
+      || (internationalRegister && startup.openAtEnd))) {
       viewportPlan={top:viewportTop(lastLiveViewport),left:lastLiveViewport.left};
     } else {
       applyViewport(startup);

@@ -47,6 +47,7 @@ function manifestForScope(window, location, history, document, scope, fieldValue
   const viewportTop=()=>0,setCounts=()=>{},render=async()=>{},preparingView=false;
   const rowsToReload=new Map(),rowRangesToReload=new Map(),manifestEditorOpen=()=>false;
   let requestedSearch=initialQuery,appliedSearch=requestedSearch,appliedTripFilter='',appliedColumnFilters='{}';
+  const internationalRegister=false;
   let noTripFilter='',ids=options.initialRows??[],manifestToday,refreshTask,manifestRead,manifestDeferred,manifestWriteEpoch=0;
   ids.forEach((id,index)=>{positions.set(String(id),index);cache.set(id,{id});});
   let rowsReloadGeneration=0,loadedReloadGeneration=0,refreshAgain=false,keepAbsoluteTop=false;

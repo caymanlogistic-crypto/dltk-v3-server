@@ -6,6 +6,7 @@ require dirname(__DIR__).'/app/local-admin/src/WorkspaceFleetDetails.php';
 require dirname(__DIR__).'/app/local-admin/src/bootstrap.php';
 require dirname(__DIR__).'/app/local-admin/src/WorkspaceTripFormula.php';
 require dirname(__DIR__).'/app/local-admin/src/WorkspaceCatalogs.php';
+require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalDates.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceTripDates.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceVitrine.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceColumnFilters.php';
@@ -365,6 +366,17 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     $window=workspace_trip_initial_window($manifest,true,0,null,320);
     verify($window['entries'][0]['row']===42 && isset($window['entries'][1]['divider']),
         'An existing undated trip remains visible without an undated divider');
+    $monthly=['rowIds'=>[42,41,43,44],'tripDateToday'=>'2026-12-07','tripDateGroups'=>[
+        ['key'=>'undated','label'=>'','rowId'=>42,'count'=>1],
+        ['key'=>'2026-11-03','month'=>'2026-11','label'=>'НОЯБРЬ 26','rowId'=>41,'count'=>1],
+        ['key'=>'2026-11-28','month'=>'2026-11','label'=>'НОЯБРЬ 26','rowId'=>43,'count'=>1],
+        ['key'=>'2026-12-07','month'=>'2026-12','label'=>'ДЕКАБРЬ 26','rowId'=>44,'count'=>1],
+    ]];
+    $monthWindow=workspace_trip_initial_window($monthly,false,10,
+        ['top'=>1,'row'=>'43','day'=>'2026-11-28','offset'=>4],320,groupByMonth:true);
+    verify(array_column(array_column($monthWindow['entries'],'divider'),'label')===['НОЯБРЬ 26','ДЕКАБРЬ 26']
+        && array_column($monthWindow['entries'],'row')===$monthly['rowIds'] && $monthWindow['top']===100,
+        'Initial month view keeps each exact date, adds only one header per month and restores the row offset');
     $vacatedDay=['rowIds'=>[],'tripDateToday'=>'2026-12-07','tripDateGroups'=>[
         ['key'=>'2026-12-07','label'=>'7 декабря','rowId'=>null,'count'=>0,'slots'=>['before'=>[[0,10000]],'next'=>1]],
     ]];
@@ -397,4 +409,16 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
         && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/@data-initial-draft-keys)')===0,
         'View fragments retain all draft rows for older open tabs');
 })();
+$activity=[];
+workspace_international_add_month_activity($activity,['M'=>'2','L'=>'40','R'=>'RAIL','W'=>'Да']);
+workspace_international_add_month_activity($activity,['M'=>3,'L'=>'20','R'=>'rail','W'=>'Нет']);
+workspace_international_add_month_activity($activity,['M'=>'1/2','L'=>'40','R'=>'SEA','W'=>'']);
+workspace_international_add_month_activity($activity,['M'=>1,'L'=>'','R'=>'','W'=>'']);
+verify($activity['containers']===6 && $activity['containerTypes']===['40′'=>2,'20′'=>3,'Тип не указан'=>1] &&
+    $activity['transport']===['ЖД'=>2,'Море'=>1,'Тип не указан'=>1] && $activity['pickup']===1,
+    'International totals count valid quantities, transport types and explicit pickup marks');
+verify(workspace_international_month_summary(2,[],[])=== 'Заявок 2' &&
+    workspace_international_month_summary(2,[],['M','W'])=== 'Заявок 2 · Контейнеров — · Автовывоз ДЛТК —',
+    'International totals omit inaccessible fields and distinguish missing data from zero');
+
 echo 'PASS '.$checks." clipboard format, arithmetic and column filter checks\n";
