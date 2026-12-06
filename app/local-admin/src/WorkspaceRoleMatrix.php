@@ -43,6 +43,7 @@ function workspace_role_matrix_rows(): array {
                 'integrations.view'=>['Интеграции',$super],
                 'diagnostics.view'=>['Производительность',$super],
                 'activity.top'=>['Активность сотрудников',$activity],
+                'analytics.view'=>['Кабинет аналитика',['directory_analytics','superadmin']],
             ],
             'Отображение данных'=>[
                 'display.colors'=>['Цветовые пресеты',null],
@@ -244,7 +245,8 @@ function workspace_role_matrix_trip_view(string $view): string {
 }
 
 function workspace_role_matrix_journal(string $section): ?string {
-    return ['history'=>'journal.history','reports'=>'journal.reports','catalogs'=>'journal.catalogs'][$section]??null;
+    return ['history'=>'journal.history','reports'=>'journal.reports','catalogs'=>'journal.catalogs',
+        'analytics'=>'analytics.view'][$section]??null;
 }
 
 function workspace_role_matrix_is_admin(): bool {

@@ -107,6 +107,7 @@ $isSystemDirectory = $roleMatrixView || isset($systemDirectoryLinks[$directory])
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
 $showActivityMenu = workspace_role_matrix_can('activity.top');
+$showAnalyticsMenu = workspace_role_matrix_can('analytics.view');
 $canOpenStatuses = workspace_role_matrix_can('status.trips') &&
     (!$directory || in_array('vyvoz',array_column($workspaceTables,'slug'),true));
 $canViewClientColors = workspace_can('system','client-order-statuses','view');
@@ -345,7 +346,7 @@ if ($tripViewFragment) ob_start();
         <a class="nav-item <?= $currentTable['id']===$table['id']?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
       <?php endforeach; ?>
       </div>
-      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showRoleMatrix): ?>
+      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showAnalyticsMenu || $showRoleMatrix): ?>
       <details class="vitrine-folder">
         <summary class="nav-item is-parent<?= $isSystemDirectory ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Система</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Система">
@@ -355,6 +356,7 @@ if ($tripViewFragment) ob_start();
           <?php if ($showRoleMatrix): ?><a class="nav-sub-item<?= $roleMatrixView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/role-access')) ?>"<?= $roleMatrixView ? ' aria-current="page"' : '' ?>>Права доступа</a><?php endif; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
           <?php if ($showActivityMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
+          <?php if ($showAnalyticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=analytics')) ?>">Кабинет аналитика</a><?php endif; ?>
           <?php if (workspace_tickets_can_manage()): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
         </div>
       </details>

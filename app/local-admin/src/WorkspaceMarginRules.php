@@ -71,13 +71,21 @@ function workspace_trip_can_override_minimum_margin(): bool {
     return in_array('directory_senior_logist',workspace_current_role_codes(),true);
 }
 
-// True means an otherwise rejected expense was allowed as an exception.
-function workspace_margin_rule_check_expense(int $tableId,array $values,string $expense): bool {
-    $rules=wquery("SELECT e.name AS starts,m.value FROM catalog_bindings b
+function workspace_margin_rule_editions(int $tableId): array {
+    return wquery("SELECT e.name AS starts,m.value FROM catalog_bindings b
         JOIN catalogs c ON c.id=b.catalog_id AND c.kind='margin-rules'
         JOIN catalog_entries e ON e.catalog_id=c.id AND e.active=TRUE
         JOIN workspace_meta m ON m.`key`=CONCAT('margin_rule_',e.id)
         WHERE b.table_id=? AND b.field_key='' ORDER BY e.normalized DESC",[$tableId])->fetchAll();
+}
+
+function workspace_margin_rule_minimum(int $income,array $profile): int {
+    return max($profile['rubles']*100,intdiv($income*$profile['basis']+9999,10000));
+}
+
+// True means an otherwise rejected expense was allowed as an exception.
+function workspace_margin_rule_check_expense(int $tableId,array $values,string $expense): bool {
+    $rules=workspace_margin_rule_editions($tableId);
     if (!$rules) return false;
     $date=workspace_margin_trip_date($values['F']??null);
     if ($date===null) throw new ApiError('margin_rule_missing_date','Укажите одну дату рейса в F, чтобы проверить минимальную маржу.');
@@ -86,7 +94,7 @@ function workspace_margin_rule_check_expense(int $tableId,array $values,string $
         $income=workspace_trip_amount_minor($values['X']??null);
         if ($income===null) return false;
         $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);
-        $minimum=max($profile['rubles']*100,intdiv($income*$profile['basis']+9999,10000));
+        $minimum=workspace_margin_rule_minimum($income,$profile);
         $max=$income-$minimum;
         $cost=workspace_trip_amount_minor($expense);
         if ($cost!==null && $cost<=$max) return false;

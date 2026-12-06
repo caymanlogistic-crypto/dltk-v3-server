@@ -41,6 +41,7 @@ jobs:
           php tests/workspace_access_page_check.php
           php tests/workspace_activity_check.php
           php tests/workspace_reports_check.php
+          php tests/workspace_analytics_check.php
           node tests/workspace_activity_client_check.cjs
           node tests/vitrine_tab_gate_check.cjs
           node tests/vitrine_realtime_projection_check.cjs

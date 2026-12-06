@@ -95,6 +95,10 @@ function workspace_auth_route(string $path): void {
                 json_response(['redirect'=>app_url_path(workspace_ticket_detail_path($ticketAfterLogin)),
                     'account'=>(int)$u['id'],'viewportCookie'=>workspace_trip_viewport_cookie()]);
             }
+            if (in_array('directory_analytics',workspace_current_role_codes(),true) && workspace_role_matrix_can('analytics.view')) {
+                json_response(['redirect'=>app_url_path('/workspace?section=analytics'),'account'=>(int)$u['id'],
+                    'viewportCookie'=>workspace_trip_viewport_cookie()]);
+            }
             $landing='/workspace?section=history';
             $tables=wquery("SELECT id,slug FROM table_definitions WHERE is_demo=FALSE ORDER BY (slug='vyvoz') DESC,id");
             foreach ($tables as $table) {
@@ -538,6 +542,12 @@ function workspace_api(string $path): never {
     if ($path==='/api/workspace/ticket-file') workspace_ticket_file_response($method);
     if ($path==='/api/workspace/activity-sample' && $method==='POST') workspace_activity_ingest();
     if ($path==='/api/workspace/employee-activity' && $method==='GET') workspace_activity_report();
+    if ($path==='/api/workspace/analytics' && $method==='GET') {
+        workspace_role_matrix_require('analytics.view');
+        require_once __DIR__.'/WorkspaceAnalytics.php';
+        header('Cache-Control: no-store');
+        json_response(workspace_analytics_report($_GET));
+    }
     if($path==='/api/workspace/undo')workspace_undo_endpoint($method);
     if($path==='/api/workspace/column-filters')workspace_column_filters_endpoint($method);
     if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>workspace_can('system','roles','view') ? wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll() : [],'policyMode'=>'open','googleSyncEnabled'=>false]);
