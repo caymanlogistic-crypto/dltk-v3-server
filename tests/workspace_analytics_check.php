@@ -49,6 +49,16 @@ if (workspace_analytics_loading_group($record)!=='2026-12-06' ||
 $start=new DateTimeImmutable('2026-12-07',new DateTimeZone('Europe/Moscow'));
 $end=$start->modify('+6 days');
 $undelivered=[$trips[2]+['date'=>'2026-12-08','values'=>['B'=>'Учебный клиент']]];
+$transfer=['id'=>34,'record_id'=>21,'row_num'=>12,'actor_name'=>'Учебный автор',
+    'created_at'=>'2026-12-06 21:15:00','previous_logist'=>'Первый логист','new_logist'=>'Второй логист'];
+$historicalTransfer=array_replace($transfer,['id'=>35,'record_id'=>null]);
+$transfers=workspace_analytics_logist_transfer_table([$transfer,$historicalTransfer]);
+if ($transfers['rows'][0]!==['07.12.2026 00:15','Учебный автор',
+        workspace_analytics_drill('№12',['report'=>'trip','trip'=>'21','transfer'=>'34']),'Первый логист','Второй логист'] ||
+    $transfers['rows'][1][2]!==workspace_analytics_drill('№12',['primary'=>'35']) ||
+    $transfers['footer'][0]!=='Итого · переназначений: 2') {
+    throw new RuntimeException('Transfer rows must preserve the audit actor, Moscow time and selected event in the trip link');
+}
 $week=workspace_analytics_loading_week($start,$end,$undelivered,workspace_analytics_totals($undelivered));
 if (count($week['rows'])!==7 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
     $week['rows'][0][1]!==0 || $week['rows'][1][1]!==1 ||

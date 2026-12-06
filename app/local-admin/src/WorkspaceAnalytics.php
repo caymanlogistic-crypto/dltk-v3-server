@@ -9,7 +9,8 @@ const WORKSPACE_ANALYTICS_REPORTS = [
     'summary'=>'Сводка',
     'completed'=>'Сдано', 'income'=>'Расчётный доход', 'cost'=>'Прямые расходы', 'margin'=>'Маржа рейсов',
     'exceptions'=>'Исключения по марже', 'activity'=>'Время работы в ЛК', 'clients'=>'Клиенты',
-    'carriers'=>'Перевозчики', 'managers'=>'Менеджеры', 'logists'=>'Логисты', 'terminals'=>'Терминальная экономика',
+    'carriers'=>'Перевозчики', 'managers'=>'Менеджеры', 'logists'=>'Логисты',
+    'logist-transfers'=>'Кто за кого работает', 'terminals'=>'Терминальная экономика',
     'invoices'=>'Сверка счетов', 'incomplete'=>'Неполный расчёт', 'operations'=>'Операции', 'trip'=>'Рейс',
 ];
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
@@ -62,12 +63,18 @@ function workspace_analytics_loading_group(array $record): ?string {
     return workspace_trip_move_date_valid($day) ? $day : null;
 }
 
-function workspace_analytics_trip_source(array $table,string $from,string $to): array {
+function workspace_analytics_trip_source(array $table,string $from,string $to,?int $recordId=null): array {
     workspace_require('field','F','view',$table['id']);
     $activeVisible=workspace_active_row_visible();
     $archiveVisible=workspace_archive_row_visible();
     $realTrip=workspace_analytics_real_trip_sql();
     $intentionalBlank="r.values_json->>'$.tripIntentionalBlank'='true'";
+    $args=[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']];
+    $recordFilter='';
+    if ($recordId!==null) {
+        $recordFilter=' AND r.id=?';
+        $args[]=$recordId;
+    }
     $candidates=wquery("SELECT r.id,r.row_num,r.archived,JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement,
         IF($intentionalBlank,r.values_json,NULL) AS blank_values,
@@ -75,16 +82,15 @@ function workspace_analytics_trip_source(array $table,string $from,string $to): 
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.A')) AS raw_status, COALESCE(v.active,0) AS status_edited,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripExpenseMarginOverride'))='true' AS margin_override
         FROM records r LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
-        WHERE r.table_id=? AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip
-        ORDER BY r.row_num",[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']]);
+        WHERE r.table_id=? AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip$recordFilter
+        ORDER BY r.row_num",$args);
     $byArchive=[[],[]];
     $latestLoadingDay=null;
     foreach ($candidates as $candidate) {
         $day=workspace_analytics_loading_group($candidate);
-        if ($day===null) continue;
-        if ($latestLoadingDay===null || $day>$latestLoadingDay) $latestLoadingDay=$day;
-        if ($day<$from || $day>$to) continue;
-        $candidate['day']=$day;
+        if ($day!==null && ($latestLoadingDay===null || $day>$latestLoadingDay)) $latestLoadingDay=$day;
+        if ($recordId===null && ($day===null || $day<$from || $day>$to)) continue;
+        $candidate['day']=$day??'';
         $byArchive[(int)$candidate['archived']][(int)$candidate['row_num']]=$candidate;
     }
     $letters=['A','B','C','E','F','H','S','AL','AM','X','Y','BF','BG','BH','BI','BJ','BK','CJ','CK','CL','CM','CN','DC','DD'];
@@ -362,6 +368,59 @@ function workspace_analytics_carriers(array $trips,?string $carrier): array {
         ['Перевозчик','Рейсов','Доля рейсов','С расчётом','Без расчёта','Доход перевозки','Расход перевозки','Маржа перевозки','Маржа, %'],
         $rows,'Доля от всех рейсов недели. Доход, расход и маржа учитывают рейсы с обеими ставками перевозки.',
         range(1,8),['Итого за неделю',...workspace_analytics_carrier_metrics($trips,$weekCount)]);
+}
+
+function workspace_analytics_logist_transfers(array $table,DateTimeImmutable $start,DateTimeImmutable $end,?int $eventId=null): array {
+    $utc=new DateTimeZone('UTC');
+    $args=[$table['id'],$start->setTimezone($utc)->format('Y-m-d H:i:s'),
+        $end->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s'),
+        '$.'.$table['carrier_column'],$table['carrier_column']];
+    $eventFilter='';
+    if ($eventId!==null) {
+        $eventFilter=' AND h.id=?';
+        $args[]=$eventId;
+    }
+    $archiveVisible=workspace_archive_row_visible();
+    $activeVisible=workspace_active_row_visible();
+    $realTrip=workspace_analytics_real_trip_sql();
+    $before='TRIM(JSON_UNQUOTE(h.before_value))';
+    $after='TRIM(JSON_UNQUOTE(h.after_value))';
+    return wquery("SELECT h.id,r.id AS record_id,COALESCE(r.row_num,h.row_num) AS row_num,h.actor_name,h.created_at,
+          $before AS previous_logist,$after AS new_logist
+        FROM change_history h LEFT JOIN records r ON r.id=h.record_id AND r.table_id=h.table_id
+        WHERE h.table_id=? AND h.created_at>=? AND h.created_at<? AND h.field_key='AM' AND h.category='cell'
+          AND h.row_num>1 AND (r.id IS NULL OR (r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip))
+          AND JSON_TYPE(h.before_value)='STRING' AND JSON_TYPE(h.after_value)='STRING'
+          AND $before<>'' AND $after<>'' AND LOWER($before)<>LOWER($after)$eventFilter
+        ORDER BY h.created_at DESC,h.id DESC",$args)->fetchAll();
+}
+
+function workspace_analytics_transfer_time(array $event): string {
+    return (new DateTimeImmutable($event['created_at'],new DateTimeZone('UTC')))
+        ->setTimezone(workspace_activity_moscow())->format('d.m.Y H:i');
+}
+
+function workspace_analytics_logist_transfer_table(array $events): array {
+    $rows=[];
+    foreach ($events as $event) {
+        $query=$event['record_id']===null ? ['primary'=>(string)$event['id']]
+            : ['report'=>'trip','trip'=>(string)$event['record_id'],'transfer'=>(string)$event['id']];
+        $trip=workspace_analytics_drill('№'.$event['row_num'],$query);
+        $rows[]=[workspace_analytics_transfer_time($event),$event['actor_name'],$trip,$event['previous_logist'],$event['new_logist']];
+    }
+    return workspace_analytics_table(WORKSPACE_ANALYTICS_REPORTS['logist-transfers'],
+        ['Когда, МСК','Кто переназначил','Рейс','С логиста','На логиста'],$rows,
+        'Переназначения рейсов между логистами за выбранную неделю.',[],['Итого · переназначений: '.count($rows)])
+        +['emptyMessage'=>'За выбранную неделю переназначений между логистами нет.'];
+}
+
+function workspace_analytics_logist_transfer_detail(array $event): array {
+    return workspace_analytics_table('Переназначение рейса №'.$event['row_num'],['Поле','Значение'],[
+        ['Когда, МСК',workspace_analytics_transfer_time($event)],
+        ['Кто переназначил',$event['actor_name']],
+        ['С логиста',$event['previous_logist']],
+        ['На логиста',$event['new_logist']],
+    ],'Номер рейса и назначения взяты из журнала изменений.',[],['Итого · переназначений',1]);
 }
 
 function workspace_analytics_terminal_status(array $trip): string {
@@ -931,6 +990,12 @@ function workspace_analytics_report(array $query): array {
         throw new ApiError('analytics_loading_day','Выберите день загрузки в пределах недели.',422);
     }
     $table=workspace_table('vyvoz');
+    $transferKey=$selected==='trip' ? ($query['transfer']??null) : null;
+    $canSeeTransfers=workspace_role_matrix_can('journal.history')
+        && workspace_history_field_visible(['table_slug'=>$table['slug'],'table_id'=>$table['id']],'AM');
+    if (($selected==='logist-transfers' || $transferKey!==null) && !$canSeeTransfers) {
+        throw new ApiError('forbidden','История переназначений недоступна для вашей роли.',403);
+    }
     ['trips'=>$trips,'latestLoadingDay'=>$latestLoadingDay]=workspace_analytics_trip_source($table,$from,$to);
     $done=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['done']));
     $comparable=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['freight']!==null || $trip['terminal']!==null));
@@ -965,6 +1030,7 @@ function workspace_analytics_report(array $query): array {
     }
     $choices=[...WORKSPACE_ANALYTICS_REPORTS];
     unset($choices['trip']);
+    if (!$canSeeTransfers) unset($choices['logist-transfers']);
     if (!workspace_can('field','S','view',$table['id'])) {
         unset($choices['carriers']);
         if ($selected==='carriers') workspace_require('field','S','view',$table['id']);
@@ -1010,12 +1076,32 @@ function workspace_analytics_report(array $query): array {
     } elseif ($selected==='trip') {
         $id=workspace_analytics_selection($query,'trip');
         $trip=array_column($trips,null,'id')[$id]??null;
+        $transfer=null;
+        if ($transferKey!==null) {
+            $eventId=filter_var($transferKey,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $transfer=$eventId ? (workspace_analytics_logist_transfers($table,$start,$end,$eventId)[0]??null) : null;
+            if (!$transfer || $transfer['record_id']===null || (string)$transfer['record_id']!==$id) {
+                throw new ApiError('analytics_transfer','Переназначение не найдено в выбранной неделе.',404);
+            }
+            if (!$trip) {
+                $trip=workspace_analytics_trip_source($table,$from,$to,(int)$transfer['record_id'])['trips'][0]??null;
+            }
+        }
         if (!$trip || ($loadingDay!==null && $trip['date']!==$loadingDay)) {
             throw new ApiError('analytics_trip','Рейс не найден в выбранном периоде.',404);
         }
         $exception=array_column($exceptions,null,'id')[$id]??null;
         $detail=workspace_analytics_trip_detail($table,$trip,workspace_analytics_selection($query,'view')??'',
             workspace_analytics_selection($query,'side'),$exception,workspace_analytics_selection($query,'cardView'));
+        if ($transfer!==null) {
+            $detail['note']=workspace_analytics_transfer_time($transfer).' МСК · '.$transfer['actor_name'].' · '
+                .$transfer['previous_logist'].' → '.$transfer['new_logist'];
+        }
+    } elseif ($selected==='logist-transfers' && $primary!==null) {
+        $eventId=filter_var($primary,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $event=$eventId ? (workspace_analytics_logist_transfers($table,$start,$end,$eventId)[0]??null) : null;
+        if (!$event) throw new ApiError('analytics_transfer','Переназначение не найдено в выбранной неделе.',404);
+        $detail=workspace_analytics_logist_transfer_detail($event);
     } else {
         $detail=match($selected) {
             'summary'=>$loadingDay===null ? workspace_analytics_loading_week($start,$end,$trips,$totals)
@@ -1028,6 +1114,7 @@ function workspace_analytics_report(array $query): array {
             'exceptions'=>workspace_analytics_exception_table($exceptions),
             'activity'=>$activity['detail'],
             'carriers'=>workspace_analytics_carriers($trips,$primary),
+            'logist-transfers'=>workspace_analytics_logist_transfer_table(workspace_analytics_logist_transfers($table,$start,$end)),
             'terminals'=>workspace_analytics_terminal_table($trips,$totals,$primary),
             default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary),
         };
