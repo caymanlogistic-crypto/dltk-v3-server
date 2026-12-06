@@ -4,12 +4,13 @@
 
   const tabs = {
     summary: 'Сводка', activity: 'Работа в ЛК', exceptions: 'Исключения по марже',
-    clients: 'Клиенты', carriers: 'Перевозчики', managers: 'Менеджеры', logists: 'Логисты', terminals: 'Терминальная экономика'
+    clients: 'Клиенты', carriers: 'Перевозчики', managers: 'Менеджеры', logists: 'Логисты',
+    'logist-transfers': 'Кто за кого работает', terminals: 'Терминальная экономика'
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
-  const tripKeys = ['trip','view','side','cardView'];
+  const tripKeys = ['trip','view','side','cardView','transfer'];
   const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityDate','activityHourDay','detailPage'];
   const columnWeights = {
     'Рейс':6,'Рейсов':7,'Клиентов':7,'Всего рейсов':8,'Сдано рейсов':8,'Операций':8,
@@ -173,7 +174,7 @@
 
       function rowSelection(query, location) {
         if (query.report==='trip') {
-          return ['trip','view','side'].every(key => params.get(key)===(query[key]??null));
+          return ['trip','view','side','transfer'].every(key => params.get(key)===(query[key]??null));
         }
         if (query.report) return params.get('report')===query.report;
         if (query.loadingDay) return params.get('loadingDay')===query.loadingDay;
