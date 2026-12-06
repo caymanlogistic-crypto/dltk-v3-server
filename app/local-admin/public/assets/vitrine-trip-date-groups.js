@@ -258,8 +258,8 @@
       const key=divider.dataset.tripDateKey;
       const today=groupByMonth ? key.slice(0,7)===currentToday.slice(0,7) : key===currentToday;
       divider.toggleAttribute('data-trip-today',today);
-      divider.firstElementChild.firstElementChild.textContent=
-        divider.dataset.tripDateLabel+(today && !groupByMonth ? ' — СЕГОДНЯ' : '');
+      const label=divider.firstElementChild.firstElementChild;
+      label.firstChild.nodeValue=divider.dataset.tripDateLabel+(today && !groupByMonth ? ' — СЕГОДНЯ' : '');
     }
     function refreshToday(body) {
       const today=window.VitrineCalendar.todayKey();
@@ -282,13 +282,22 @@
         if (!divider) {
           divider=document.createElement('tr');
           divider.dataset.tripDateDivider=entry.key;
-          divider.setAttribute('aria-hidden','true');
-          divider.insertCell().append(document.createElement('span'));
+          const label=document.createElement('span');
+          label.append(document.createTextNode(''));
+          if (entry.summary!==undefined) label.append(document.createElement('small'));
+          else divider.setAttribute('aria-hidden','true');
+          divider.insertCell().append(label);
         }
         divider.firstElementChild.colSpan=colspan;
         divider.dataset.tripDateKey=entry.key;
         divider.dataset.tripDateLabel=entry.label;
         paintToday(divider);
+        if (entry.summary!==undefined) {
+          divider.dataset.tripMonthSummary=entry.summary;
+          const label=divider.firstElementChild.firstElementChild;
+          label.lastElementChild.textContent=' · '+entry.summary;
+          label.title=label.textContent;
+        }
         return divider;
       });
     }
@@ -348,7 +357,8 @@
       matchesMounted(unit,row) {
         const entry=entries[unit];
         if (typeof entry==='string') return row.dataset.rowNumber===entry;
-        return Boolean(entry && row.dataset.tripDateDivider===entry.key && row.dataset.tripDateLabel===entry.label);
+        return Boolean(entry && row.dataset.tripDateDivider===entry.key && row.dataset.tripDateLabel===entry.label &&
+          row.dataset.tripMonthSummary===entry.summary);
       },
       dayEndUnits(key) {
         const index=markers.findIndex(marker=>marker.key===key);

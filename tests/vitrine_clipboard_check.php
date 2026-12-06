@@ -6,6 +6,7 @@ require dirname(__DIR__).'/app/local-admin/src/WorkspaceFleetDetails.php';
 require dirname(__DIR__).'/app/local-admin/src/bootstrap.php';
 require dirname(__DIR__).'/app/local-admin/src/WorkspaceTripFormula.php';
 require dirname(__DIR__).'/app/local-admin/src/WorkspaceCatalogs.php';
+require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalDates.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceTripDates.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceVitrine.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceColumnFilters.php';
@@ -408,4 +409,16 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
         && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/@data-initial-draft-keys)')===0,
         'View fragments retain all draft rows for older open tabs');
 })();
+$activity=[];
+workspace_international_add_month_activity($activity,['M'=>'2','L'=>'40','R'=>'RAIL','W'=>'Да']);
+workspace_international_add_month_activity($activity,['M'=>3,'L'=>'20','R'=>'rail','W'=>'Нет']);
+workspace_international_add_month_activity($activity,['M'=>'1/2','L'=>'40','R'=>'SEA','W'=>'']);
+workspace_international_add_month_activity($activity,['M'=>1,'L'=>'','R'=>'','W'=>'']);
+verify($activity['containers']===6 && $activity['containerTypes']===['40′'=>2,'20′'=>3,'Тип не указан'=>1] &&
+    $activity['transport']===['ЖД'=>2,'Море'=>1,'Тип не указан'=>1] && $activity['pickup']===1,
+    'International totals count valid quantities, transport types and explicit pickup marks');
+verify(workspace_international_month_summary(2,[],[])=== 'Заявок 2' &&
+    workspace_international_month_summary(2,[],['M','W'])=== 'Заявок 2 · Контейнеров — · Автовывоз ДЛТК —',
+    'International totals omit inaccessible fields and distinguish missing data from zero');
+
 echo 'PASS '.$checks." clipboard format, arithmetic and column filter checks\n";

@@ -274,12 +274,18 @@ function vitrine_require_manual_field(array $table,string $column): void {
     }
 }
 
-function vitrine_generic_catalog_bindings(array $table): array {
-    if (empty($table['is_demo'])) return [];
+function vitrine_generic_catalog_bindings(array $table,bool $readInternational=false): array {
+    if (empty($table['is_demo']) && !($readInternational && $table['slug']===WORKSPACE_INTERNATIONAL_TABLE)) return [];
     static $bindings=[];
     return $bindings[$table['id']]??=array_map('intval',wquery(
         "SELECT field_key,MIN(catalog_id) FROM catalog_bindings WHERE table_id=? AND field_key NOT IN ('','A') GROUP BY field_key",
         [$table['id']])->fetchAll(PDO::FETCH_KEY_PAIR));
+}
+
+function vitrine_international_activity_catalogs(array $table): array {
+    if ($table['slug']!==WORKSPACE_INTERNATIONAL_TABLE) return [];
+    $bindings=array_intersect_key(vitrine_generic_catalog_bindings($table,true),['L'=>true,'R'=>true]);
+    return array_filter($bindings,static fn(int $catalog): bool=>workspace_can('catalog',(string)$catalog,'view',$table['id']));
 }
 
 function vitrine_catalog_options(array $t,array $links): array {

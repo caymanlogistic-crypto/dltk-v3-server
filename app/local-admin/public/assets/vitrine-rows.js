@@ -55,6 +55,7 @@
   const draftCount=()=>deferredDraftKeys?.length ?? drafts.length;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'));
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
+  const monthSummaryColumns=tripDateMeta?.dataset.monthSummaryColumns?.split(' ')??[];
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
@@ -1263,7 +1264,7 @@
     if(replacePendingRead) manifestRead?.abort();
     if(refreshTask){refreshAgain=true;return refreshTask;}
     const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
-    let updated=reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
+    let updated=!internationalRegister && reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
       appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && manifestToday && (!orderToday || orderToday===manifestToday) &&
       dateLayout?.reorderedManifest(ids,reorderedGroups,manifestToday,Boolean(requestedSearch));
     if (updated && requestedSearch && updated.rowIds.length>=searchGroups.limit) updated=null;
@@ -1433,8 +1434,15 @@
   let tripDateFrame=0;
   function refreshTripDates(cell) {
     if (!dateLayout) return;
-    const row=Number(cell.dataset.row);
-    localDateEdits.add(row);
+    localDateEdits.add(Number(cell.dataset.row));
+    queueTripManifestRefresh();
+  }
+  function refreshMonthSummary(column) {
+    if (!monthSummaryColumns.includes(column)) return false;
+    queueTripManifestRefresh();
+    return true;
+  }
+  function queueTripManifestRefresh() {
     manifestWriteEpoch++;
     if (tripDateFrame) return;
     tripDateFrame=requestAnimationFrame(()=>{
@@ -1624,7 +1632,7 @@
     moveRow,
     visibleRowRect,
     flashInsertedTrips,
-    refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
+    refreshTripDates,refreshMonthSummary,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>activeTrips ? dateLayout?.pasteRows(anchor,count,insertBefore) : undefined,
