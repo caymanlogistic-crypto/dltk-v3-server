@@ -43,7 +43,9 @@ function vitrine_save_range(?string $directory, array $body): array {
             throw new ApiError('invalid_range','Выберите строку и вставьте перед ней до 100 целых строк.');
         }
         foreach ($wholeRows as $key) {
-            $validKey=$flatInsert ? is_int($key) && $key>=-101 && $key<=-2 : workspace_trip_draft_key($key);
+            // New clients use separate temporary IDs; accept the previous IDs from open tabs.
+            $validKey=$flatInsert ? is_int($key) && (($key>=-1100 && $key<=-1001) || ($key>=-101 && $key<=-2))
+                : workspace_trip_draft_key($key);
             if (!$validKey || $key===$insertBefore || isset($targets[$key])) {
                 throw new ApiError('invalid_range','Проверьте список вставляемых строк.');
             }
@@ -283,8 +285,9 @@ function vitrine_save_range(?string $directory, array $body): array {
                 }
             } catch (ApiError $error) {
                 $day=workspace_trip_day_draft_date($row);
+                $draftNumber=$flatInsert ? array_search($row,$wholeRows,true)+1 : abs($row);
                 $label = $row<0
-                    ? 'Новая строка '.($day===null ? abs($row) : 'на '.vitrine_compact_display($day,'date')).', столбец '.$column
+                    ? 'Новая строка '.($day===null || $flatInsert ? $draftNumber : 'на '.vitrine_compact_display($day,'date')).', столбец '.$column
                     : $column.($directoryRows[$row]['rowLabel']??$row);
                 $message = $clearing && $error->publicCode==='revision_conflict'
                     ? 'Ячейку изменил коллега. Закройте подтверждение и выделите диапазон заново.'

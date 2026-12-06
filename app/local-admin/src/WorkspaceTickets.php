@@ -45,7 +45,7 @@ function workspace_tickets_can_manage(): bool {
 
 function workspace_tickets_can_create(): bool {
     return (bool)array_intersect(
-        ['manager','directory_senior_manager','logist','directory_senior_logist','superadmin'],
+        ['manager','directory_senior_manager',WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,'logist','directory_senior_logist','superadmin'],
         workspace_current_role_codes()
     );
 }

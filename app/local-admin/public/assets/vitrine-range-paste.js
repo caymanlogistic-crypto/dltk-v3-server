@@ -146,7 +146,8 @@
       const insertBefore=wholeRows ? anchorRow : undefined;
       const draftAnchor=wholeRows && anchorRow<0 ? anchor.closest('[data-trip-draft]')?.dataset.tripDraftAnchor : null;
       const insertBeforeDraftAnchor=draftAnchor ? Number(draftAnchor) : undefined;
-      const flatRowKeys=wholeRows && !tripGrid ? source.map((_,index)=>String(-2-index)) : null;
+      // These IDs match VitrineRange.php and stay separate from the visible draft slots.
+      const flatRowKeys=wholeRows && !tripGrid ? source.map((_,index)=>String(-1001-index)) : null;
       if (flatRowKeys?.length>100 || (flatRowKeys && !rows.tripDraftKeys().length)) {
         throw new Error('Вставьте до 100 строк в таблицу с правом добавления заявок.');
       }

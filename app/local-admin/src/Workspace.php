@@ -504,7 +504,7 @@ function workspace_vitrine_supports_row_selection(string $slug): bool {
 function workspace_vitrine_flat_draft_slots(array $table): array {
     return match ($table['slug']) {
         'vyvoz'=>workspace_trip_general_draft_keys($table['id']),
-        WORKSPACE_INTERNATIONAL_TABLE=>[-1],
+        WORKSPACE_INTERNATIONAL_TABLE=>range(-1,-10),
         default=>[],
     };
 }
