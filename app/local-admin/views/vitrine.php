@@ -237,7 +237,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1')) ?>"></script><?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=feedback-tickets'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments-highlight&reopen=1')) ?>"></script>
@@ -264,7 +264,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1&delivered-trip-lock=1&undo-scopes=4')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-delivered.js?v=trip-order-structured&view-mount=2&carrier-only=1')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&unload-contacts=2&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&audit-v1=1&international-order-date=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&unload-contacts=2&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&audit-v1=1&international-order-date=1&shared-order-draft=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-order-structured-2&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=3&transport-statuses=3')) ?>"></script>
   <?php endif; ?>
@@ -503,14 +503,8 @@ if ($tripViewFragment) ob_start();
         <?php foreach (['tripStatus','tripClient'] as $filter): ?>
           <?php if (isset($tripViewQuery[$filter])): ?><input type="hidden" name="<?= $escape($filter) ?>" value="<?= $escape($tripViewQuery[$filter]) ?>"><?php endif; ?>
         <?php endforeach; ?>
-        <div class="vitrine-search-field">
-          <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape(workspace_vyvoz_filter('q')) ?>"
-                 aria-label="Поиск по рейсам" placeholder="Поиск по рейсам">
-          <span class="vitrine-search-progress" data-vitrine-search-progress role="status" hidden>
-            <span class="ui-spinner" aria-hidden="true"></span>
-            <span class="vitrine-sr-only">Поиск рейсов…</span>
-          </span>
-        </div>
+        <?php $searchValue=workspace_vyvoz_filter('q'); $searchLabel='Поиск по рейсам'; $searchProgress='Поиск рейсов…';
+        require __DIR__.'/vitrine-search-field.php'; ?>
         <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
         <?php if (!$rowArchive): ?>
         <div class="vitrine-catalog-actions" role="group" aria-label="Действия с рейсами">
@@ -529,6 +523,15 @@ if ($tripViewFragment) ob_start();
       </form>
       <?php else: ?>
       <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+      <?php if ($currentTable['slug']===WORKSPACE_INTERNATIONAL_TABLE): ?>
+      <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>">
+        <input type="hidden" name="table" value="<?= WORKSPACE_INTERNATIONAL_TABLE ?>">
+        <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
+        <?php if ($rowArchive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
+        <?php $searchValue=workspace_vyvoz_filter('q'); $searchLabel='Поиск по заявкам'; $searchProgress='Поиск заявок…';
+        require __DIR__.'/vitrine-search-field.php'; ?>
+      </form>
+      <?php endif; ?>
       <div class="vitrine-grid-tools">
         <?php require __DIR__.'/vitrine-archive-filter.php'; ?>
         <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>

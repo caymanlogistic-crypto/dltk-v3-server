@@ -423,6 +423,9 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
     $baseFilter="WHERE r.table_id=? AND r.archived=? $filter";
     $baseRows="FROM records r $baseFilter";
     $visibleRows="$baseRows ORDER BY row_num DESC".$limit;
+    if (!$ignoreToolbar && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE && ($search=workspace_vyvoz_filter('q'))!=='') {
+        return workspace_search_stored_grid($t,$baseRows,$args,$search,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
+    }
     $conditions=[];
     foreach ($toolbar as $column=>$value) {
         $conditions[]="LOWER(TRIM(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.$column')),'')))=?";
@@ -453,6 +456,32 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
     $ids=array_map('intval',wquery($sql,$args)->fetchAll(PDO::FETCH_COLUMN));
     return !$archive && $t['slug']==='vyvoz' ? array_reverse($ids) : $ids;
 }
+
+function workspace_search_stored_grid(array $table,string $rows,array $args,string $query,?int $limit): array {
+    require_once __DIR__.'/WorkspaceTripSearch.php';
+    $readable=array_filter($table['columns'],static fn(array $column): bool=>workspace_vitrine_field_visible($column,$table['id']));
+    $fields=array_fill_keys(array_column($readable,'letter'),true);
+    $statusNames=isset($fields['A']) ? array_column(workspace_status_catalog($table)['statuses'],'name','id') : [];
+    $recordNumber=ctype_digit($query) ? (int)$query : 0;
+    $contains=static fn(string $value): bool=>mb_stripos($value,$query)!==false;
+    $records=wquery("SELECT result.row_num,result.values_json,version.status_id FROM
+        (SELECT r.id,r.row_num,r.values_json $rows) AS result
+        LEFT JOIN cell_versions version ON version.record_id=result.id AND version.field_key='A'
+        ORDER BY result.row_num DESC",$args);
+    $ids=[];
+    foreach ($records as $record) {
+        $number=(int)$record['row_num'];
+        $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+        $status=$statusNames[$record['status_id']??0]??null;
+        if ($status!==null) $values['A']=$status;
+        if ($number===$recordNumber || workspace_trip_search_matches_fields($values,$fields,$contains)) {
+            $ids[]=$number;
+            if ($limit!==null && count($ids)===$limit) break;
+        }
+    }
+    return $ids;
+}
+
 function workspace_manifest_payload(array $table,bool $archive,?bool $groupTripsByDate=null): array {
     $filters=workspace_column_filters($table);
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
@@ -460,16 +489,33 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     $state=['columnFilters'=>(object)$filters];
     if (!$archive && $table['slug']==='international') {
         require_once __DIR__.'/WorkspaceInternationalDates.php';
-        return workspace_international_date_order($table,$ids)+$state;
+        $order=workspace_international_date_order($table,$ids);
+        if (workspace_can('table',(string)$table['id'],'edit',$table['id'])) {
+            $order['tripGeneralDrafts']=workspace_vitrine_flat_draft_slots($table);
+        }
+        return $order+$state;
     }
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids]+$state;
     $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
     require_once __DIR__.'/WorkspaceTripDates.php';
     $order=workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters);
     if (workspace_can('table',(string)$table['id'],'edit',$table['id'])) {
-        $order['tripGeneralDrafts']=isset($order['tripDateToday']) ? [] : workspace_trip_general_draft_keys($table['id']);
+        $order['tripGeneralDrafts']=isset($order['tripDateToday']) ? [] : workspace_vitrine_flat_draft_slots($table);
     }
     return $order+$state;
+}
+
+function workspace_vitrine_flat_draft_slots(array $table): array {
+    return match ($table['slug']) {
+        'vyvoz'=>workspace_trip_general_draft_keys($table['id']),
+        WORKSPACE_INTERNATIONAL_TABLE=>[-1],
+        default=>[],
+    };
+}
+
+function workspace_vitrine_draft_key(array $table,int $key): bool {
+    return $table['slug']==='vyvoz' ? workspace_trip_draft_key($key)
+        : in_array($key,workspace_vitrine_flat_draft_slots($table),true);
 }
 
 function workspace_create_record(array $table,?string $tripDate=null,?string $displayDay=null,bool $intentionalBlank=false): int {

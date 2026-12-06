@@ -80,7 +80,7 @@ function workspace_trip_draft_key(mixed $row): bool {
 
 function workspace_trip_day_draft_value(array $table,int $row,mixed $anchor): ?string {
     if (workspace_trip_is_general_draft($row)) {
-        if (!in_array($row,workspace_trip_general_draft_keys($table['id']),true)) workspace_trip_slot_conflict();
+        if (!in_array($row,workspace_vitrine_flat_draft_slots($table),true)) workspace_trip_slot_conflict();
         return null;
     }
     $date=workspace_trip_day_draft_date($row);

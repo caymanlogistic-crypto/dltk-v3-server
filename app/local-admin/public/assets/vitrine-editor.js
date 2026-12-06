@@ -611,7 +611,8 @@
       });
       if (pasted) window.VitrineRows.reportHiddenPastedRows([row]);
     } catch(error) {
-      report(error.message || 'Рейс сохранён. Обновите таблицу.','danger');
+      const saved=document.body.dataset.workspaceTable==='vyvoz' ? 'Рейс сохранён.' : 'Запись сохранена.';
+      report(error.message || saved+' Обновите таблицу.','danger');
     }
   }
   function flash(cell, remote = false, cleared = false) {

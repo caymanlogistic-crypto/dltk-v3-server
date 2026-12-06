@@ -4,6 +4,7 @@
   const catalog = document.body.dataset.vitrineCatalog;
   const tableSlug = document.body.dataset.workspaceTable || 'vyvoz';
   const pageFilters = new URLSearchParams(scope?.url?.search ?? location.search);
+  const searchEnabled=Boolean(document.querySelector('.vitrine-catalog-search input[name="q"]'));
   const tripFilters = ['tripStatus','tripClient'];
   const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
@@ -35,7 +36,7 @@
     if (rowFilters) {
       if (catalog === 'entries' && pageFilters.has('partyRole')) params.set('partyRole',pageFilters.get('partyRole'));
       if (pageFilters.has('archive')) params.set('archive',pageFilters.get('archive'));
-      if ((catalog || tableSlug==='vyvoz') && search) params.set('q',search);
+      if ((catalog || tableSlug==='vyvoz' || searchEnabled) && search) params.set('q',search);
       if (!catalog && tableSlug==='vyvoz') {
         for (const key of tripFilters) {
           const value=pageFilters.get(key);

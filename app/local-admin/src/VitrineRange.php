@@ -46,9 +46,10 @@ function vitrine_save_range(?string $directory, array $body): array {
         }
     }
     $invoiceFieldsLocked=null;
+    $draftTable=null;
     foreach ($cells as $index=>$cell) {
         if (!is_array($cell) || !is_int($cell['row']??null) || $cell['row']===0 ||
-            ($cell['row']<0 && (!$paste || $directory!==null || !workspace_trip_draft_key($cell['row']))) ||
+            ($cell['row']<0 && (!$paste || $directory!==null || !workspace_vitrine_draft_key($draftTable??=workspace_table(),$cell['row']))) ||
             !is_string($cell['column']??null) || !preg_match('/^(?:[A-Z]{1,3}|U2)$/D',$cell['column']) ||
             !is_string($cell['value']??null) || mb_strlen($cell['value'])>20000 ||
             !is_int($cell['revision']??null) || $cell['revision']<0 ||
@@ -128,7 +129,7 @@ function vitrine_save_range(?string $directory, array $body): array {
         if ($draftSlots) {
             $draftData = vitrine_data([min($draftSlots)]);
             $draft = $draftData['tripDraft'];
-            if (!$draft) throw new ApiError('forbidden','Нет доступа к созданию рейсов.',403);
+            if (!$draft) throw new ApiError('forbidden','Нет доступа к созданию строк.',403);
             foreach ($draftSlots as $slot) {
                 $firstCell=reset($targets[$slot]);
                 $displayDay=$wholeRowDay;

@@ -350,7 +350,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $canManageRows && isset($compactInputs['F']) && workspace_can('field','F','edit',$t['id']),
         count($manifest['tripGeneralDrafts']??[]),$viewportHint,$height,$firstTodayRow) : null;
     if ($requestedRows===null && $t['slug']==='international' && isset($manifest['tripDateGroups'])) {
-        $initialWindow=workspace_trip_initial_window($manifest,false,0,['top'=>30000000],$height,
+        $initialWindow=workspace_trip_initial_window($manifest,false,count($manifest['tripGeneralDrafts']??[]),['top'=>30000000],$height,
             dividerHeight:WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT)+['openAtEnd'=>true];
     }
     $initialRows=$initialWindow!==null ? array_column($initialWindow['entries'],'row') : array_slice($rowIds,0,$isAvtovyvoz ? WORKSPACE_AVTOVYVOZ_PAGE_SIZE : 100);
@@ -463,7 +463,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $driverPhones=$readDriverPhones ? workspace_fleet_driver_phone_values(array_values($driverIds)) : [];
     $driverDocuments=$canViewDocuments ? workspace_fleet_documents(array_values($driverIds)) : [];
     $tripDraft=null;
-    if ($filterColumns===null && $isAvtovyvoz && !$archive && $canManageRows &&
+    if ($filterColumns===null && ($isAvtovyvoz || !empty($manifest['tripGeneralDrafts'])) && !$archive && $canManageRows &&
         ($requestedRows===null || min($requestedRows ?: [0])<0)) {
         $empty=wjson(array_fill_keys(array_column($t['columns'],'letter'),''));
         $records[]=['id'=>0,'row_num'=>-1,'values_json'=>$empty,'baseline_json'=>$empty,'metadata_zlib'=>null];
@@ -712,7 +712,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $tripDraft=array_pop($rows)+['readOnly'=>$readOnly,'sharedChoices'=>$sharedChoices];
             if ($requestedRows!==null) {
                 foreach (array_unique($requestedRows) as $id) {
-                    if ($id<0 && workspace_trip_draft_key($id)) {
+                    if ($id<0 && workspace_vitrine_draft_key($t,$id)) {
                         $rows[]=array_replace($tripDraft,['rowIndex'=>$id]);
                     }
                 }
@@ -757,7 +757,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if ($activity !== null) $activity->directTable = true;
         $created=[];
         if ($body['row']<0) {
-            if ($t['slug']!=='vyvoz' || $body['revision']!==0 ||
+            if (!workspace_vitrine_draft_key($t,$body['row']) || $body['revision']!==0 ||
                 $body['reset'] || trim($body['value'])==='') {
                 throw new ApiError('invalid_edit','Введите значение для новой строки.');
             }
