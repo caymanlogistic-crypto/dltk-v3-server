@@ -404,7 +404,7 @@ function workspace_trip_row_reorder(): never {
             else {
                 $original=$row['originalValues'][$dateField]??'';
                 $value=$international ? (new DateTimeImmutable($date))->format('d.m.Y') : workspace_trip_date_display($date);
-                $compactKind=$international ? null : 'date';
+                $compactKind=$international ? 'documentDate' : 'date';
                 $saved=vitrine_store(['action'=>'save','row'=>$source,'column'=>$dateField,
                     'value'=>$value,'revision'=>$row['edits'][$dateField]['revision']??0,'reset'=>false,
                     'original'=>$original,'currentValue'=>$row['values'][$dateField]??'','compactKind'=>$compactKind,

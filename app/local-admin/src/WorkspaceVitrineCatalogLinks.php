@@ -274,16 +274,28 @@ function vitrine_require_manual_field(array $table,string $column): void {
     }
 }
 
+function vitrine_generic_catalog_bindings(array $table): array {
+    if (empty($table['is_demo'])) return [];
+    static $bindings=[];
+    return $bindings[$table['id']]??=array_map('intval',wquery(
+        "SELECT field_key,MIN(catalog_id) FROM catalog_bindings WHERE table_id=? AND field_key NOT IN ('','A') GROUP BY field_key",
+        [$table['id']])->fetchAll(PDO::FETCH_KEY_PAIR));
+}
+
 function vitrine_catalog_options(array $t,array $links): array {
     $boundChoices=[];$boundCatalogs=[];$catalogVisibility=[];$entriesByName=[];
+    $genericBindings=vitrine_generic_catalog_bindings($t);
     $catalogIds=array_column($links,'id')?:[0];
     $catalogSlots=implode(',',array_fill(0,count($catalogIds),'?'));
     foreach(wquery("SELECT b.field_key,c.id AS catalog_id,e.id AS entry_id,e.name,e.normalized,e.active FROM catalog_bindings b JOIN catalogs c ON c.id=b.catalog_id LEFT JOIN catalog_entries e ON e.catalog_id=c.id AND (e.active=TRUE OR c.kind IN ('clients','terminals-main')) WHERE b.table_id=? AND b.field_key NOT IN ('','A') AND c.kind<>'unload-points' AND (?=TRUE OR c.id IN ($catalogSlots)) ORDER BY e.name,e.id",[$t['id'],(int)$t['is_demo'],...$catalogIds])->fetchAll() as $option){
         $key=$option['field_key'];$catalogId=(int)$option['catalog_id'];
         $entryId=(int)$option['entry_id'];
         $linked=($links[$key]['id']??0)===$catalogId;
+        if (!$linked && (isset($links[$key]) || ($genericBindings[$key]??null)!==$catalogId)) continue;
+        $visible=$catalogVisibility[$catalogId]??=workspace_can('catalog',(string)$catalogId,'view',$t['id']);
+        if (!$visible && !$linked) continue;
         if ($linked && $links[$key]['kind']==='edo-counterparties') {
-            if (!($catalogVisibility[$catalogId]??=workspace_can('catalog',(string)$catalogId,'view',$t['id']))) continue;
+            if (!$visible) continue;
             $boundCatalogs[$key]=$catalogId;
             $boundChoices[$key]??=[];
             $profile=workspace_edo_party_profiles($catalogId)[$entryId]??[];
@@ -295,8 +307,7 @@ function vitrine_catalog_options(array $t,array $links): array {
             continue;
         }
         if($linked&&$option['entry_id']!==null)$entriesByName[$key][$option['normalized']]=(int)$option['entry_id'];
-        if($linked&&!($catalogVisibility[$catalogId]??=workspace_can('catalog',(string)$catalogId,'view',$t['id'])))continue;
-        if(!$linked&&(!$t['is_demo']||!$option['active']))continue;
+        if (!$visible) continue;
         $boundCatalogs[$key]=$catalogId;
         $boundChoices[$key]??=[];
         if($option['active'])$boundChoices[$key][$entryId]=$option['name'];

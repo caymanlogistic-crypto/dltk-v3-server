@@ -424,7 +424,7 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
     $baseRows="FROM records r $baseFilter";
     $visibleRows="$baseRows ORDER BY row_num DESC".$limit;
     if (!$ignoreToolbar && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE && ($search=workspace_vyvoz_filter('q'))!=='') {
-        return workspace_search_stored_grid($t,$baseRows,$args,$search,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
+        return workspace_search_visible_grid($t,$baseRows,$args,$search,$archive,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
     }
     $conditions=[];
     foreach ($toolbar as $column=>$value) {
@@ -457,23 +457,15 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
     return !$archive && $t['slug']==='vyvoz' ? array_reverse($ids) : $ids;
 }
 
-function workspace_search_stored_grid(array $table,string $rows,array $args,string $query,?int $limit): array {
+function workspace_search_visible_grid(array $table,string $rows,array $args,string $query,bool $archive,?int $limit): array {
     require_once __DIR__.'/WorkspaceTripSearch.php';
     $readable=array_filter($table['columns'],static fn(array $column): bool=>workspace_vitrine_field_visible($column,$table['id']));
     $fields=array_fill_keys(array_column($readable,'letter'),true);
-    $statusNames=isset($fields['A']) ? array_column(workspace_status_catalog($table)['statuses'],'name','id') : [];
     $recordNumber=ctype_digit($query) ? (int)$query : 0;
     $contains=static fn(string $value): bool=>mb_stripos($value,$query)!==false;
-    $records=wquery("SELECT result.row_num,result.values_json,version.status_id FROM
-        (SELECT r.id,r.row_num,r.values_json $rows) AS result
-        LEFT JOIN cell_versions version ON version.record_id=result.id AND version.field_key='A'
-        ORDER BY result.row_num DESC",$args);
+    $candidates=array_map('intval',wquery("SELECT r.row_num $rows ORDER BY r.row_num DESC",$args)->fetchAll(PDO::FETCH_COLUMN));
     $ids=[];
-    foreach ($records as $record) {
-        $number=(int)$record['row_num'];
-        $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
-        $status=$statusNames[$record['status_id']??0]??null;
-        if ($status!==null) $values['A']=$status;
+    foreach (workspace_column_filter_table_values($table,$candidates,$archive,$fields) as $number=>$values) {
         if ($number===$recordNumber || workspace_trip_search_matches_fields($values,$fields,$contains)) {
             $ids[]=$number;
             if ($limit!==null && count($ids)===$limit) break;
