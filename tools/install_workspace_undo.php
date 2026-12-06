@@ -9,6 +9,8 @@ if (PHP_SAPI!=='cli' || $argc!==2 || $argv[1]!=='--apply') {
 }
 
 $db = workspace_db();
+$db->exec('SET SESSION lock_wait_timeout=5');
+$db->exec('SET SESSION innodb_lock_wait_timeout=5');
 $tables = wquery('SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA=DATABASE() AND GENERATION_EXPRESSION=\'\'
     ORDER BY TABLE_NAME,ORDINAL_POSITION')->fetchAll(PDO::FETCH_GROUP|PDO::FETCH_COLUMN);
