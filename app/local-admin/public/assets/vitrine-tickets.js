@@ -186,6 +186,7 @@
   const pageKeys = {
     '/vitrine':['table','tripView','catalog','id','tariffs','archive'],
     '/workspace':['section'],
+    '/analytics':['date','report'],
     '/system/integrations':[],
     '/system/diagnostics':[]
   };

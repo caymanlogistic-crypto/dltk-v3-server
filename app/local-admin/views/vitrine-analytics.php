@@ -1,4 +1,7 @@
-<?php $marginCatalogId = vitrine_analytics_margin_catalog($boundCatalogMenu); ?>
+<?php
+$marginCatalogId = vitrine_analytics_margin_catalog($boundCatalogMenu);
+$canCreateTicket = workspace_tickets_can_create();
+?>
 <!doctype html>
 <html lang="ru" data-color-preset="<?= ($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??null)==='night' ? 'night' : 'light' ?>">
 <head>
@@ -10,14 +13,21 @@
   <meta name="vitrine-navigation-account" content="<?= (int)$currentUser['id'] ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
   <title>Сводный отчёт — ЛК ДЛТК</title>
   <?php $vitrineStylesheet(); ?>
+  <?php if ($canCreateTicket): ?>
+  <meta name="workspace-ticket-colors" content="<?= $escape(wjson(['palette'=>workspace_palette(),'groups'=>WORKSPACE_TICKET_STATUS_GROUPS])) ?>"
+        data-preset="<?= $escape($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??'base') ?>">
+  <?php endif; ?>
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
-      'workspace-analytics.js?v=logist-transfers&expense-attempts=2','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=logist-transfers&expense-attempts=2&expense-attempts-count=1','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
+  <?php if ($canCreateTicket): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments-highlight&reopen=1&close-message=2&analytics=1')) ?>"></script>
+  <?php endif; ?>
 </head>
 <body class="vitrine">
 <a class="vitrine-skip" href="#workspace">К отчёту</a>
@@ -35,5 +45,6 @@
     <?php if ($marginCatalogId!==null) require __DIR__.'/vitrine-quick-catalog-dialog.php'; ?>
   </main>
 </div>
+<?php if ($canCreateTicket) require __DIR__.'/vitrine-ticket-form.php'; ?>
 </body>
 </html>

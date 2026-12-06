@@ -606,7 +606,9 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
                 throw new ApiError('margin_rule_override_forbidden','Восстановить расход с маржой ниже минимума может старший логист.',403);
             }
             $actor=workspace_current_user();
-            workspace_trip_expense_max_enqueue((int)$before['row_num'],$actor['name']);
+            $rule=workspace_margin_trip_date($nextValues['F']??null)===null ? null
+                : workspace_margin_rule_expense_limit((int)$before['table_id'],$nextValues);
+            workspace_trip_expense_max_enqueue($before,$actor['name'],$nextValues,$previousValues['Y']??null,$rule);
         }
     }
     $key = wjson([$table,$args]);

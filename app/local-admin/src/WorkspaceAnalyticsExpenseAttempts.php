@@ -6,6 +6,13 @@ function workspace_analytics_expense_attempt_time(string $utc): string {
         ->setTimezone(workspace_activity_moscow())->format('d.m.Y H:i:s');
 }
 
+function workspace_analytics_expense_attempt_count(array $tripIds): int {
+    if (!$tripIds) return 0;
+    $marks=implode(',',array_fill(0,count($tripIds),'?'));
+    return (int)wquery("SELECT COUNT(*) FROM workspace_trip_expense_attempts WHERE record_id IN ($marks)",$tripIds)
+        ->fetchColumn();
+}
+
 function workspace_analytics_expense_attempt_detail(array $table,array $trip,int $actor): array {
     $attempts=wquery('SELECT actor_name,expense_minor,created_at FROM workspace_trip_expense_attempts
         WHERE record_id=? AND actor_id=? ORDER BY id DESC',[$trip['id'],$actor])->fetchAll();
@@ -64,5 +71,5 @@ function workspace_analytics_expense_attempts(array $table,array $trips,?string 
     return workspace_analytics_table('Подбор ставки',
         ['Рейс','День загрузки','Клиент','Сотрудник','Попыток','Последний ввод','Расход сейчас'],$rows,
         'Попытки сохранить расход Y по рейсам выбранной недели. В таблицу входят отклонения по минимальной марже.',
-        [4,5,6],['Итого · рейсов: '.count($affected),'','','',$count]);
+        [4,5,6],['Итого · рейсов: '.count($affected),'','','',$count])+['expenseAttemptCount'=>$count];
 }

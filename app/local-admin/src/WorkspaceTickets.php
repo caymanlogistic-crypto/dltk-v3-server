@@ -47,7 +47,8 @@ function workspace_tickets_can_manage(): bool {
 
 function workspace_tickets_can_create(): bool {
     return (bool)array_intersect(
-        ['manager','directory_senior_manager',WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,'logist','directory_senior_logist','superadmin'],
+        ['manager','directory_senior_manager',WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,'logist','directory_senior_logist',
+            'directory_analytics','superadmin'],
         workspace_current_role_codes()
     );
 }
@@ -72,6 +73,7 @@ function workspace_ticket_page(mixed $value): ?string {
             'tariffs'=>'/^1$/D', 'archive'=>'/^(1|all)$/D',
         ],
         '/workspace' => ['section'=>'/^(history|catalogs|reports|activity)$/D'],
+        '/analytics' => ['date'=>'/^\d{4}-\d{2}-\d{2}$/D', 'report'=>'/^[a-z][a-z-]{0,30}$/D'],
         '/system/integrations', '/system/diagnostics' => [],
         default => null,
     };
