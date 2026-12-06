@@ -3,8 +3,6 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTripDates.php';
 
-const WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT = 5;
-
 function workspace_international_order_day(mixed $raw): string {
     if ($raw===null || (is_string($raw) && trim($raw)==='')) return 'undated';
     if (is_int($raw) || is_float($raw)) return workspace_trip_date_key($raw) ?? 'ambiguous';
@@ -32,9 +30,15 @@ function workspace_international_date_order(array $table,array $ids): array {
     $unknown=array_filter(['undated'=>$days['undated']??[],'ambiguous'=>$days['ambiguous']??[]]);
     unset($days['undated'],$days['ambiguous']);
     ksort($days,SORT_STRING);
+    $months=['ЯНВАРЬ','ФЕВРАЛЬ','МАРТ','АПРЕЛЬ','МАЙ','ИЮНЬ','ИЮЛЬ','АВГУСТ','СЕНТЯБРЬ','ОКТЯБРЬ','НОЯБРЬ','ДЕКАБРЬ'];
     $ordered=$markers=[];
     foreach ($unknown+$days as $day=>$group) {
-        $markers[]=['rowId'=>$group[0],'count'=>count($group),'key'=>$day,'label'=>''];
+        $marker=['rowId'=>$group[0],'count'=>count($group),'key'=>$day,'label'=>''];
+        if (isset($days[$day])) {
+            $marker['month']=substr($day,0,7);
+            $marker['label']=$months[(int)substr($day,5,2)-1].' '.substr($day,2,2);
+        }
+        $markers[]=$marker;
         array_push($ordered,...$group);
     }
     return ['rowIds'=>$ordered,'tripDateGroups'=>$markers,'tripDateToday'=>workspace_trip_today()->format('Y-m-d')];

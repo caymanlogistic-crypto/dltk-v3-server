@@ -6,6 +6,7 @@
   const terminal = document.querySelector('meta[name="vitrine-terminal-navigation"]');
   const terminalHandoff = 'dltk-vitrine-terminal-transition:' + base;
   const views = ['', 'terminal-expenses', 'counterparty-settlements'];
+  const viewportViews = [...views, 'international'];
   const waiting = [];
   const pending = 'data-vitrine-document-pending';
   const gated = script.hasAttribute('data-await-tab');
@@ -114,10 +115,10 @@
   }
 
   function rememberTripViewport(cookie, account, view, position, units) {
-    if (!cookie || !Number.isSafeInteger(account) || !views.includes(view) || !Number.isFinite(position?.top)) return false;
+    if (!cookie || !Number.isSafeInteger(account) || !viewportViews.includes(view) || !Number.isFinite(position?.top)) return false;
     const saved = viewport(cookie,account);
     const entries = {};
-    for (const id of views) if (saved[id]) entries[id] = saved[id];
+    for (const id of viewportViews) if (saved[id]) entries[id] = saved[id];
     const next = {top:position.top,left:position.left,offset:position.offset,dayOffset:position.dayOffset,units};
     if (Number.isSafeInteger(Number(position.row)) && Number(position.row)>0) next.row=String(position.row);
     if (typeof position.day==='string' && /^(?:20\d\d-\d\d-\d\d|undated|ambiguous)$/.test(position.day)) next.day=position.day;
@@ -132,12 +133,13 @@
     if (!Number.isSafeInteger(account) || account<1 || target.origin!==location.origin ||
         ![base+'/vitrine',base+'/vitrine/'].includes(target.pathname)) return false;
     const params = target.searchParams;
-    if ((params.has('table') && params.get('table')!=='vyvoz') || params.has('catalog') ||
+    const table = params.get('table') ?? 'vyvoz';
+    if (!['vyvoz','international'].includes(table) || params.has('catalog') ||
         params.has('quickCatalog') || params.get('archive')==='1' || params.has('tabIssue')) return false;
-    let view = params.get('tripView') ?? '';
+    let view = table==='international' ? 'international' : (params.get('tripView') ?? '');
     if (view==='main') view='';
-    if (!views.includes(view)) return false;
-    if ([...params.keys()].every(name => ['table','from','viewport'].includes(name))) {
+    if (table==='vyvoz' && !views.includes(view)) return false;
+    if (table==='vyvoz' && [...params.keys()].every(name => ['table','from','viewport'].includes(name))) {
       const preferred = tripPreference('vitrine.last-trip-view',account);
       if (views.includes(preferred) && preferred!==view) {
         view = preferred;

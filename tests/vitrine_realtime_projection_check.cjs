@@ -47,23 +47,32 @@ assert.equal(dateLayout.draft('-2026120710000').label,1);
 assert.equal(dateLayout.draft('-2026120710001').label,10);
 assert.equal(dateLayout.draft('-2026120702').label,2);
 
-const compactWindow={};
-const compactMeta={dataset:{dividerHeight:'5'},content:JSON.stringify([
-  {key:from,label:'',count:2,rowId:11},{key:to,label:'',count:2,rowId:13},
+const monthlyWindow={};
+const january='2027-01-03';
+const monthlyMeta={hasAttribute:key=>key==='data-group-by-month',dataset:{},content:JSON.stringify([
+  {key:'undated',label:'',count:1,rowId:10},
+  {key:from,month:'2026-12',label:'ДЕКАБРЬ 26',count:1,rowId:11},
+  {key:to,month:'2026-12',label:'ДЕКАБРЬ 26',count:1,rowId:12},
+  {key:january,month:'2027-01',label:'ЯНВАРЬ 27',count:2,rowId:13},
 ])};
-vm.runInNewContext(dateGroups,{window:compactWindow,document:{getElementById:()=>compactMeta}});
-const compact=compactWindow.VitrineTripDateGroups.create([11,12,13,14],false);
-assert.equal(compact.rowUnit('13'),3);
-assert.equal(compact.offset(3,32),69);
-assert.equal(compact.unitAtOffset(68,32),2);
-assert.equal(compact.unitAtOffset(69,32),3);
-const down=compact.dragLayout('11',compact.dragTarget(3,true));
-assert.equal(down.gapOffset(32),69,'Drag preview respects the five-pixel date band');
-assert.equal(down.offset(3),-1);
-const up=compact.dragLayout('14',compact.dragTarget(0,false));
-assert.equal(up.gapOffset(32),0);
-assert.equal(up.offset(1),1);
-assert.deepEqual(plain(compact.neighboringTarget('12',true,true)),{target:13,date:to,after:false});
+vm.runInNewContext(dateGroups,{window:monthlyWindow,document:{getElementById:()=>monthlyMeta}});
+const monthlyIds=[10,11,12,13,14];
+const monthly=monthlyWindow.VitrineTripDateGroups.create(monthlyIds,false);
+assert.equal(monthly.length,7);
+assert.equal(monthly.dayUnits(from),1);
+assert.equal(monthly.dayUnits(to),3);
+assert.equal(monthly.rowUnit('13'),5);
+assert.equal(monthly.offset(5,32),160);
+assert.equal(monthly.unitAtOffset(159,32),4);
+assert.equal(monthly.unitAtOffset(160,32),5);
+const down=monthly.dragLayout('11',monthly.dragTarget(5,true));
+assert.equal(down.gapOffset(32),160,'Drag preview uses the normal height of a month heading');
+assert.equal(down.offset(5),-1);
+assert.deepEqual(plain(monthly.neighboringTarget('11',true,true)),{target:12,date:to,after:false});
+monthly.remove(monthlyIds,[10,12,13,14]);
+assert.equal(monthly.dayUnits(to),1);
+assert.ok(monthly.matchesMounted(1,{dataset:{tripDateDivider:to,tripDateLabel:'ДЕКАБРЬ 26'}}),
+  'Removing the first date keeps the month heading on the next date');
 
 async function checkOrder() {
   const project=projectFor();

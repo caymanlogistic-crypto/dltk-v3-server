@@ -23,20 +23,20 @@ function workspace_trip_viewport_number(mixed $value, int $maximum): int|float {
 
 /** Prepare only the initial viewport, from the same ranks, gaps and records published in the manifest. */
 function workspace_trip_initial_window(array $manifest, bool $canDraft, int $generalDrafts, ?array $hint, int $height,
-    ?int $firstTodayRow=null, ?int $dividerHeight=null): array {
+    ?int $firstTodayRow=null, bool $groupByMonth=false): array {
     $ids = $manifest['rowIds'];
     $markers = $manifest['tripDateGroups'] ?? [];
     $today = $manifest['tripDateToday'] ?? null;
     $entries = $byRow = $byDay = $dayEnd = [];
     $record = 0;
     $ariaRow = 2;
-    $hasDatedGroup=false;
+    $previousMonth=null;
     foreach ($markers as $marker) {
         $day = $marker['key'];
         $byDay[$day] = count($entries);
-        $datedGroup=$day!=='undated' && $day!=='ambiguous';
-        if ($dividerHeight===null ? $day!=='undated' : ($datedGroup && $hasDatedGroup)) $entries[] = ['divider'=>$marker];
-        $hasDatedGroup=$hasDatedGroup || $datedGroup;
+        $month=$marker['month']??null;
+        if ($groupByMonth ? ($month!==null && $month!==$previousMonth) : $day!=='undated') $entries[] = ['divider'=>$marker];
+        $previousMonth=$month;
         $dated = $canDraft && workspace_trip_move_date_valid($day);
         $gaps = $dated ? ($marker['slots']['before'] ?? []) : [];
         $previousGaps = count(array_filter($gaps,static fn(array $gap): bool=>$gap[1]<WORKSPACE_TRIP_FIRST_VACATED_SLOT));
@@ -78,24 +78,8 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
     }
 
     $rowHeight = WORKSPACE_TRIP_INITIAL_ROW_HEIGHT;
-    $offsets = [0];
-    if ($dividerHeight!==null) {
-        foreach ($entries as $index=>$entry) {
-            $offsets[]=$offsets[$index]+(isset($entry['divider']) ? $dividerHeight : $rowHeight);
-        }
-    }
-    $offset=static fn(int $index): int => $offsets[$index]??$index*$rowHeight;
-    $unitAt=static function(int|float $position) use ($dividerHeight,$rowHeight,$offsets): int {
-        if ($dividerHeight===null) return (int)floor($position/$rowHeight);
-        $from=0;
-        $to=count($offsets)-1;
-        while ($from<$to) {
-            $mid=intdiv($from+$to+1,2);
-            if ($offsets[$mid]<=$position) $from=$mid;
-            else $to=$mid-1;
-        }
-        return $from;
-    };
+    $offset=static fn(int $index): int => $index*$rowHeight;
+    $unitAt=static fn(int|float $position): int => (int)floor($position/$rowHeight);
     $anchor = $hint['row'] ?? '';
     $unit = is_string($anchor) || is_int($anchor) ? ($byRow[$anchor]??null) : null;
     $day = is_string($hint['day']??null) ? $hint['day'] : null;
@@ -117,6 +101,5 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
     $start = max(0,$visibleStart-4);
     $end = min($length,$unitAt($top+$units*$rowHeight)+8);
     return ['start'=>$start,'end'=>$end,'length'=>$length,'entries'=>array_slice($entries,$start,$end-$start),
-        'top'=>$top,'left'=>workspace_trip_viewport_number($hint['left']??0,1000000),'firstTodayRow'=>$firstTodayRow]
-        + ($dividerHeight===null ? [] : ['topSpacer'=>$offset($start),'bottomSpacer'=>$offset($length)-$offset($end)]);
+        'top'=>$top,'left'=>workspace_trip_viewport_number($hint['left']??0,1000000),'firstTodayRow'=>$firstTodayRow];
 }

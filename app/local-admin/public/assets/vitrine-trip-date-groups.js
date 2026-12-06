@@ -7,10 +7,10 @@
   function create(ids,withDayDrafts) {
     const dateMeta=document.getElementById('vitrine-trip-date-groups');
     const daysAhead=Number(dateMeta?.dataset.daysAhead ?? 0);
-    const dividerHeight=Number(dateMeta?.dataset.dividerHeight ?? 0);
+    const groupByMonth=dateMeta?.hasAttribute('data-group-by-month') ?? false;
     let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
     let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map(), dayGeometry=new Map();
-    let datedRequired=[], dividerCounts=[];
+    let datedRequired=[];
     const slotKey=(day,number)=>'-'+day.replaceAll('-','')+String(number).padStart(number<=10 ? 2 : 4,'0');
 
     function replace(rowIds,nextMarkers) {
@@ -27,16 +27,16 @@
       tailStarts=new Map();
       dayGeometry=new Map();
       datedRequired=[];
-      let index=0, hasDatedGroup=false;
+      let index=0, previousMonth=null;
       function addRow(key) {
         rowPositions.set(key,rowKeys.length);
         rowKeys.push(key);
         entries.push(key);
       }
       for (const marker of markers) {
-        const datedGroup=marker.key!=='undated' && marker.key!=='ambiguous';
-        const divider=dividerHeight ? datedGroup && hasDatedGroup : marker.key!=='undated';
-        hasDatedGroup ||= datedGroup;
+        const month=marker.month??null;
+        const divider=groupByMonth ? month!==null && month!==previousMonth : marker.key!=='undated';
+        previousMonth=month;
         days.set(marker.key,entries.length);
         if (divider) entries.push(marker);
         const first=index, start=entries.length;
@@ -86,10 +86,6 @@
         units[index]=entries.length;
         addRow(String(rowIds[index]));
       }
-      if (dividerHeight) {
-        dividerCounts=[0];
-        entries.forEach((entry,index)=>dividerCounts.push(dividerCounts[index]+Number(typeof entry!=='string')));
-      }
     }
 
     function remove(previous,remaining) {
@@ -99,7 +95,7 @@
         const old=previous.slice(index,index+marker.count);
         const group=old.filter(id=>kept.has(id));
         index+=marker.count;
-        if (!group.length && (dividerHeight || !/^\d{4}-\d{2}-\d{2}$/.test(marker.key))) return [];
+        if (!group.length && (groupByMonth || !/^\d{4}-\d{2}-\d{2}$/.test(marker.key))) return [];
         const projected={...marker,rowId:group[0]??null,count:group.length};
         if (marker.slots) {
           const positions=[0];
@@ -144,7 +140,7 @@
       const sourceSlot=slots.get(source);
       const record=recordPositions.get(source), from=dates[record], sourceUnit=sourceSlot?.units ?? units[record];
       if (sourceUnit===undefined) return null;
-      if (dividerHeight) {
+      if (groupByMonth) {
         const boundary=target?.boundary??sourceUnit;
         return {offset:unit=>target ? Number(unit>=boundary)-Number(unit>sourceUnit) : 0,
           gapOffset:height=>unitOffset(boundary,height)-Number(sourceUnit<boundary)*height};
@@ -259,11 +255,11 @@
 
     let currentToday;
     function paintToday(divider) {
-      if (dividerHeight) return;
-      const today=divider.dataset.tripDateKey===currentToday;
+      const key=divider.dataset.tripDateKey;
+      const today=groupByMonth ? key.slice(0,7)===currentToday.slice(0,7) : key===currentToday;
       divider.toggleAttribute('data-trip-today',today);
       divider.firstElementChild.firstElementChild.textContent=
-        divider.dataset.tripDateLabel+(today ? ' — СЕГОДНЯ' : '');
+        divider.dataset.tripDateLabel+(today && !groupByMonth ? ' — СЕГОДНЯ' : '');
     }
     function refreshToday(body) {
       const today=window.VitrineCalendar.todayKey();
@@ -287,9 +283,7 @@
           divider=document.createElement('tr');
           divider.dataset.tripDateDivider=entry.key;
           divider.setAttribute('aria-hidden','true');
-          const cell=divider.insertCell();
-          if (dividerHeight) divider.setAttribute('data-trip-date-band','');
-          else cell.append(document.createElement('span'));
+          divider.insertCell().append(document.createElement('span'));
         }
         divider.firstElementChild.colSpan=colspan;
         divider.dataset.tripDateKey=entry.key;
@@ -300,18 +294,11 @@
     }
 
     function unitOffset(unit,height) {
-      return unit*height+(dividerCounts[unit]??0)*(dividerHeight-height);
+      return unit*height;
     }
 
     function unitAtOffset(position,height) {
-      if (!dividerHeight) return Math.floor(position/height);
-      let first=0,last=entries.length;
-      while (first<last) {
-        const mid=Math.floor((first+last+1)/2);
-        if (unitOffset(mid,height)<=position) first=mid;
-        else last=mid-1;
-      }
-      return first;
+      return Math.floor(position/height);
     }
 
     function firstRecord(unit) {

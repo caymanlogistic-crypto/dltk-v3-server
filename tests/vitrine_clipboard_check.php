@@ -365,6 +365,17 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     $window=workspace_trip_initial_window($manifest,true,0,null,320);
     verify($window['entries'][0]['row']===42 && isset($window['entries'][1]['divider']),
         'An existing undated trip remains visible without an undated divider');
+    $monthly=['rowIds'=>[42,41,43,44],'tripDateToday'=>'2026-12-07','tripDateGroups'=>[
+        ['key'=>'undated','label'=>'','rowId'=>42,'count'=>1],
+        ['key'=>'2026-11-03','month'=>'2026-11','label'=>'НОЯБРЬ 26','rowId'=>41,'count'=>1],
+        ['key'=>'2026-11-28','month'=>'2026-11','label'=>'НОЯБРЬ 26','rowId'=>43,'count'=>1],
+        ['key'=>'2026-12-07','month'=>'2026-12','label'=>'ДЕКАБРЬ 26','rowId'=>44,'count'=>1],
+    ]];
+    $monthWindow=workspace_trip_initial_window($monthly,false,10,
+        ['top'=>1,'row'=>'43','day'=>'2026-11-28','offset'=>4],320,groupByMonth:true);
+    verify(array_column(array_column($monthWindow['entries'],'divider'),'label')===['НОЯБРЬ 26','ДЕКАБРЬ 26']
+        && array_column($monthWindow['entries'],'row')===$monthly['rowIds'] && $monthWindow['top']===100,
+        'Initial month view keeps each exact date, adds only one header per month and restores the row offset');
     $vacatedDay=['rowIds'=>[],'tripDateToday'=>'2026-12-07','tripDateGroups'=>[
         ['key'=>'2026-12-07','label'=>'7 декабря','rowId'=>null,'count'=>0,'slots'=>['before'=>[[0,10000]],'next'=>1]],
     ]];
