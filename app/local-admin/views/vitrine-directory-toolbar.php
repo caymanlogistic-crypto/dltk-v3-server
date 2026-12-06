@@ -19,6 +19,9 @@ $unloadClientName = !empty($catalogGrid['unloadPoints']) ? ($catalogGrid['client
 $hasImportedDetails = $directory==='entries' && !empty($catalogGrid['hasDetails']);
 $showImportedDetails = $hasImportedDetails && ($currentTable['catalogKind']??null)!=='terminals-main';
 $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']);
+$analyticsWeek = $_GET['analyticsWeek']??null;
+if (($currentTable['catalogKind']??null)!=='margin-rules' || !workspace_trip_move_date_valid($analyticsWeek)
+    || !workspace_role_matrix_can('analytics.view')) $analyticsWeek=null;
 ?>
 <section class="vitrine-catalog-toolbar<?= $showTerminalViews ? ' vitrine-terminal-toolbar' : '' ?>" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
   <?php if ($showTerminalViews): ?>
@@ -28,6 +31,9 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <h1><strong>Точки выгрузки: <?= $escape($unloadClientName) ?></strong></h1>
   <?php else: ?>
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
+  <?php endif; ?>
+  <?php if ($analyticsWeek!==null): ?>
+  <a class="vitrine-tariff-back" href="<?= $escape($viewUrl('/analytics?report=exceptions&date='.$analyticsWeek)) ?>">К исключениям по марже</a>
   <?php endif; ?>
   <?php if (!$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
@@ -41,6 +47,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <?php endif; ?>
   <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($isIntegrationDirectory ? $directoryUrl : '/vitrine')) ?>">
     <?php if (!$isIntegrationDirectory): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
+    <?php if ($analyticsWeek!==null): ?><input type="hidden" name="analyticsWeek" value="<?= $escape($analyticsWeek) ?>"><?php endif; ?>
     <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
     <?php if (in_array($directory,['entries','terminal-discounts'],true)): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
     <?php if ($embeddedCatalog): ?><input type="hidden" name="quickCatalog" value="<?= $escape($_GET['quickCatalog']) ?>"><?php endif; ?>

@@ -295,6 +295,13 @@
         part.setAttribute('aria-labelledby',heading.id);
         const title = el('header','analytics-report-heading');
         title.append(heading);
+        if (location==='main' && report==='exceptions' && root.dataset.marginCatalogUrl) {
+          const editRules = el('a','btn btn-toolbar','Редактировать правила минимальной маржи');
+          const url = new URL(root.dataset.marginCatalogUrl,window.location.origin);
+          url.searchParams.set('analyticsWeek',params.get('date'));
+          editRules.href = url.href;
+          title.append(editRules);
+        }
         if (location==='panel') {
           part.id = 'analytics-panel';
           const control = button(params.has('trip') &&

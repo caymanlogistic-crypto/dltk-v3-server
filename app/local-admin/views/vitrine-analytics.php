@@ -1,3 +1,10 @@
+<?php
+$marginCatalog = array_column($boundCatalogMenu,null,'kind')['margin-rules']??null;
+$marginCatalogUrl = $marginCatalog && workspace_catalog_matrix_can_edit('margin-rules')
+    && workspace_can('catalog',(string)$marginCatalog['id'],'edit')
+    ? $viewUrl('/vitrine?catalog=entries&id='.$marginCatalog['id'])
+    : null;
+?>
 <!doctype html>
 <html lang="ru" data-color-preset="<?= ($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??null)==='night' ? 'night' : 'light' ?>">
 <head>
@@ -13,7 +20,7 @@
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
-      'workspace-analytics.js?v=carriers','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=margin-rules','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -28,7 +35,8 @@
     </section>
     <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>
     <div class="table-scroll">
-      <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"></div>
+      <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"<?php if ($marginCatalogUrl!==null): ?>
+           data-margin-catalog-url="<?= $escape($marginCatalogUrl) ?>"<?php endif; ?>></div>
     </div>
   </main>
 </div>
