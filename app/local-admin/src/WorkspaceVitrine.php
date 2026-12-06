@@ -450,6 +450,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $edits=[];if($records){$ids=array_column($records,'id');foreach(wquery('SELECT * FROM cell_versions WHERE record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $e)$edits[(int)$e['record_id']][$e['field_key']]=$e;}
     $refs=[];
     if ($records) {
+        $referenceBindings=$genericBindings+vitrine_international_activity_catalogs($t);
         $ids=array_column($records,'id');
         $slotsForReferences=implode(',',array_fill(0,count($ids),'?'));
         foreach (wquery("SELECT rr.record_id,rr.field_key,e.id,e.catalog_id,e.name FROM record_references rr
@@ -458,7 +459,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $catalogId=(int)$ref['catalog_id'];
             if (isset($blockedGeneric[$field]) ||
                 ((isset($genericBindings[$field]) || $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) &&
-                    ($genericBindings[$field]??null)!==$catalogId)) continue;
+                    ($referenceBindings[$field]??null)!==$catalogId)) continue;
             $refs[(int)$ref['record_id']][$field]=['id'=>(int)$ref['id'],'catalogId'=>$catalogId,'name'=>$ref['name']];
         }
     }

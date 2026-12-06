@@ -48,7 +48,9 @@
       if (!moveRefreshesManifest && Number(patch.actorId)!==Number(document.body.dataset.workspaceUser)) {
         const orderDate=slug==='international' && patch.column===document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn;
         if (orderDate) window.VitrineRows?.refreshTripDates({dataset:{row:patch.row}});
-        else window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true});
+        else if (!window.VitrineRows?.refreshMonthSummary(patch.column)) {
+          window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true});
+        }
       }
     }
     if(envelope.event==='fleet.trip_documents.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshFleetDocuments(patch.row,patch.action==='clear').catch(e=>error(e.message));
@@ -82,7 +84,9 @@
     }
     if(envelope.event==='catalog.changed'){
       window.VitrineRows?.catalogPatch(patch);
-      window.VitrineRows?.refreshActiveColumnFilters();
+      const refreshed=patch.bindings?.some(binding=>binding.tableSlug===slug &&
+        window.VitrineRows?.refreshMonthSummary(binding.fieldKey));
+      if (!refreshed) window.VitrineRows?.refreshActiveColumnFilters();
       if(patch.tableSlug&&patch.tableSlug!==slug)return;
       if (typeof patch.kind==='string' && patch.kind!=='' && patch.kind!=='status') return;
       fetch(window.DltkPaths.path('/api/vitrine/statuses?table='+encodeURIComponent(slug)),{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(data=>{if(data?.statuses){window.vitrineStatusCatalog=data;window.dispatchEvent(new CustomEvent('vitrine-statuses-updated',{detail:data}));}}).catch(()=>{});

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 const WORKSPACE_INTERNATIONAL_TABLE = 'international';
 const WORKSPACE_INTERNATIONAL_ORDER_DATE = 'C';
+const WORKSPACE_INTERNATIONAL_MONTH_FIELDS = ['M','L','W','R'];
 const WORKSPACE_INTERNATIONAL_SENIOR_MANAGER = 'directory_intl_senior_manager';
 const WORKSPACE_INTERNATIONAL_SENIOR_MANAGER_NAME = 'Старший менеджер (международка)';
 
