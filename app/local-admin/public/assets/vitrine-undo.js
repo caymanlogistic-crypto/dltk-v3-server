@@ -6,7 +6,9 @@
   });
   let buttons = viewButtons();
   if (!buttons.undo || !buttons.redo) return;
-  const url = window.DltkPaths.path('/api/workspace/undo');
+  const historyTable = document.body.hasAttribute('data-vitrine-catalog') ? undefined : document.body.dataset.workspaceTable;
+  const endpoint = '/api/workspace/undo';
+  const url = window.DltkPaths.path(historyTable ? endpoint+'?'+new URLSearchParams({table:historyTable}) : endpoint);
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const notice = (message,tone) => window.PlanexNotifications.show({message,tone});
   const messages = {
@@ -235,8 +237,7 @@
         return;
       }
       statusGeneration++;
-      const table = !document.body.hasAttribute('data-vitrine-catalog')
-        ? document.body.dataset.workspaceTable : undefined;
+      const table = historyTable;
       const values = window.VitrineRows?.captureRestoration?.();
       const options={
         method:'POST',credentials:'same-origin',

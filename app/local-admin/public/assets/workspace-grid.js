@@ -46,7 +46,9 @@
       // The following trip.row.reordered event refreshes the filtered manifest.
       const moveRefreshesManifest=patch.tripMove===true && document.querySelector('[data-trip-row-order]');
       if (!moveRefreshesManifest && Number(patch.actorId)!==Number(document.body.dataset.workspaceUser)) {
-        window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true});
+        const orderDate=slug==='international' && patch.column===document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn;
+        if (orderDate) window.VitrineRows?.refreshTripDates({dataset:{row:patch.row}});
+        else window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true});
       }
     }
     if(envelope.event==='fleet.trip_documents.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshFleetDocuments(patch.row,patch.action==='clear').catch(e=>error(e.message));

@@ -13,6 +13,7 @@
   const catalog = document.body.dataset.vitrineCatalog;
   const isTripGrid = !catalog && document.body.dataset.workspaceTable==='vyvoz';
   const isActiveTripGrid = isTripGrid && !['1','all'].includes(new URLSearchParams(location.search).get('archive'));
+  const selectableOrderRows = isActiveTripGrid || document.body.hasAttribute('data-vitrine-row-selection');
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
   const orderStatusMeta = document.getElementById('vitrine-order-statuses');
   const orderStatuses = JSON.parse(orderStatusMeta?.content || '{}');
@@ -594,15 +595,16 @@
         .catch(error=>report(error.message || 'Не удалось обновить список строк.','danger'));
       return;
     }
+    const dateColumn=document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn ?? 'F';
     if (!result.createdRow) window.VitrineRows?.refreshTripStorage(cell.dataset.row,cell.dataset.column);
-    if (cell.dataset.column==='F' && !result.createdRow) window.VitrineRows?.refreshTripDates(cell);
+    if (cell.dataset.column===dateColumn && !result.createdRow) window.VitrineRows?.refreshTripDates(cell);
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
     for (const patch of result.dependentCells ?? []) window.VitrineRows?.patch(patch);
     for (const patch of result.unloadCells ?? []) window.VitrineRows?.patch(patch);
     if (typeof result.fleetDocumentValue==='string') {
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
-    if (!result.createdRow && cell.dataset.column!=='F') window.VitrineRows?.refreshActiveColumnFilters();
+    if (!result.createdRow && cell.dataset.column!==dateColumn) window.VitrineRows?.refreshActiveColumnFilters();
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
   async function showCreatedTrip(cell,row,pasted=false) {
@@ -613,7 +615,8 @@
       });
       if (pasted) window.VitrineRows.reportHiddenPastedRows([row]);
     } catch(error) {
-      report(error.message || 'Рейс сохранён. Обновите таблицу.','danger');
+      const saved=document.body.dataset.workspaceTable==='vyvoz' ? 'Рейс сохранён.' : 'Запись сохранена.';
+      report(error.message || saved+' Обновите таблицу.','danger');
     }
   }
   function flash(cell, remote = false, cleared = false) {
@@ -1571,7 +1574,7 @@
     const consequence=clearDialog.querySelector('[data-clear-cell-consequence]');
     consequence.hidden=true;
     clearDialog.querySelector('[data-clear-cell-error]').hidden=true;
-    const area=isTripGrid ? window.VitrineRange?.addresses(cell) : null;
+    const area=(isTripGrid || selectableOrderRows) ? window.VitrineRange?.addresses(cell) : null;
     if (area && area.rowKeys.length*area.columns.length>1) {
       clearTarget=cell;
       try {
@@ -1588,7 +1591,7 @@
       const columnWord={one:'столбец',few:'столбца',many:'столбцов'}[rangePlural.select(columns)];
       clearTitle.textContent='Очистить выделенные ячейки?';
       clearMessage.textContent=`В выделении ${rows} ${rowWord} и ${columns} ${columnWord}. Данные в выделенных ячейках будут удалены.`;
-      if (clearRange.some(item=>item.cell.dataset.column==='Y')) {
+      if (isTripGrid && clearRange.some(item=>item.cell.dataset.column==='Y')) {
         consequence.hidden=false;
         consequence.textContent='Где расход будет удалён, ввод водителя, тягача и прицепа снова закроется.';
       }
@@ -1779,7 +1782,7 @@
     if (['Enter','F2'].includes(event.key)) { event.preventDefault(); const action=next=>{if(event.key==='Enter'&&next.dataset.kind==='time'&&!next.dataset.compactInput)editTime(next);else open(next);};if(window.VitrineRows&&!cell.isConnected)window.VitrineRows.activate(cell,action);else action(cell); }
   });
   function clipboardRowContext(event) {
-    if (!isTripGrid || event.target.closest('input,textarea,select,[contenteditable="true"]')) return false;
+    if (!selectableOrderRows || event.target.closest('input,textarea,select,[contenteditable="true"]')) return false;
     return event.target===document.body || event.target.matches('.vitrine-table-scroll') ||
       event.target.closest('td[data-edit-cell],[data-trip-row-selector]');
   }
@@ -1805,7 +1808,7 @@
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
-    if (isActiveTripGrid && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
+    if (selectableOrderRows && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
       event.preventDefault();
       window.VitrineRowClipboard.paste(cell).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
       return;
@@ -1829,7 +1832,7 @@
     if (!inEditor && !active && range) {
       const selectedRange=range.containsMany(target);
       try {
-        const rowOptions=isActiveTripGrid ? window.VitrineRowClipboard?.pasteOptions(value,{html,rowCopy,fromGrid}) : null;
+        const rowOptions=selectableOrderRows ? window.VitrineRowClipboard?.pasteOptions(value,{html,rowCopy,fromGrid}) : null;
         if (rowOptions) {
           await window.VitrineRangePaste.paste(target,range.parse(value,true),rowOptions);
           return;

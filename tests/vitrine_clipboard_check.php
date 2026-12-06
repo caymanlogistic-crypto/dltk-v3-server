@@ -179,6 +179,13 @@ foreach (['251026'=>'25.10.26','25.10.26'=>'25.10.26','25.10.2026'=>'25.10.26',
 foreach (['310426','290225','2510','25.10.1999','25.10.26 09:00'] as $input) {
     verify(vitrine_compact_input($input,'date')===null,'Compact date rejects '.$input);
 }
+foreach (['29022028','29.02.2028','2028-02-29'] as $input) {
+    verify(vitrine_compact_input($input,'documentDate')==='29.02.2028','Full date normalizes '.$input);
+}
+foreach (['29.02.2026','31.02.2026','01.01.1900','2028-13-01','undated'] as $input) {
+    verify(vitrine_compact_input($input,'documentDate')===null,'Full date rejects '.$input);
+}
+verify(vitrine_compact_display('legacy date','documentDate')==='legacy date','An untouched legacy date remains readable');
 foreach (['0830'=>'08:30','800'=>'08:00','8:00'=>'08:00','23:59'=>'23:59',''=>''] as $input=>$expected) {
     verify(vitrine_compact_input((string)$input,'time')===$expected,'Compact time normalizes '.$input);
 }

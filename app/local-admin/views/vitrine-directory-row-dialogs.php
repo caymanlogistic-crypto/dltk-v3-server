@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 ?>
-<dialog class="vitrine-catalog-dialog" data-directory-delete-dialog<?= $tripRowMenu!==null && $canDeleteRows && !$rowArchive ? ' data-trip-selection-delete' : '' ?>
+<dialog class="vitrine-catalog-dialog" data-directory-delete-dialog<?= $selectableOrderRows && $canDeleteRows && workspace_role_matrix_can('trip.delete') ? ' data-trip-selection-delete' : '' ?>
         aria-labelledby="directory-delete-title">
   <form>
     <header class="modal-head"><h2 class="modal-title" id="directory-delete-title"></h2></header>

@@ -22,17 +22,21 @@ function workspace_trip_viewport_number(mixed $value, int $maximum): int|float {
 }
 
 /** Prepare only the initial viewport, from the same ranks, gaps and records published in the manifest. */
-function workspace_trip_initial_window(array $manifest, bool $canDraft, int $generalDrafts, ?array $hint, int $height, ?int $firstTodayRow=null): array {
+function workspace_trip_initial_window(array $manifest, bool $canDraft, int $generalDrafts, ?array $hint, int $height,
+    ?int $firstTodayRow=null, ?int $dividerHeight=null): array {
     $ids = $manifest['rowIds'];
     $markers = $manifest['tripDateGroups'] ?? [];
     $today = $manifest['tripDateToday'] ?? null;
     $entries = $byRow = $byDay = $dayEnd = [];
     $record = 0;
     $ariaRow = 2;
+    $hasDatedGroup=false;
     foreach ($markers as $marker) {
         $day = $marker['key'];
         $byDay[$day] = count($entries);
-        if ($day!=='undated') $entries[] = ['divider'=>$marker];
+        $datedGroup=$day!=='undated' && $day!=='ambiguous';
+        if ($dividerHeight===null ? $day!=='undated' : ($datedGroup && $hasDatedGroup)) $entries[] = ['divider'=>$marker];
+        $hasDatedGroup=$hasDatedGroup || $datedGroup;
         $dated = $canDraft && workspace_trip_move_date_valid($day);
         $gaps = $dated ? ($marker['slots']['before'] ?? []) : [];
         $previousGaps = count(array_filter($gaps,static fn(array $gap): bool=>$gap[1]<WORKSPACE_TRIP_FIRST_VACATED_SLOT));
@@ -74,26 +78,45 @@ function workspace_trip_initial_window(array $manifest, bool $canDraft, int $gen
     }
 
     $rowHeight = WORKSPACE_TRIP_INITIAL_ROW_HEIGHT;
+    $offsets = [0];
+    if ($dividerHeight!==null) {
+        foreach ($entries as $index=>$entry) {
+            $offsets[]=$offsets[$index]+(isset($entry['divider']) ? $dividerHeight : $rowHeight);
+        }
+    }
+    $offset=static fn(int $index): int => $offsets[$index]??$index*$rowHeight;
+    $unitAt=static function(int|float $position) use ($dividerHeight,$rowHeight,$offsets): int {
+        if ($dividerHeight===null) return (int)floor($position/$rowHeight);
+        $from=0;
+        $to=count($offsets)-1;
+        while ($from<$to) {
+            $mid=intdiv($from+$to+1,2);
+            if ($offsets[$mid]<=$position) $from=$mid;
+            else $to=$mid-1;
+        }
+        return $from;
+    };
     $anchor = $hint['row'] ?? '';
     $unit = is_string($anchor) || is_int($anchor) ? ($byRow[$anchor]??null) : null;
     $day = is_string($hint['day']??null) ? $hint['day'] : null;
     if ($hint===null) {
-        $top = ($byDay[$today??'']??$byRow[$firstTodayRow??'']??0)*$rowHeight;
+        $top = $offset($byDay[$today??'']??$byRow[$firstTodayRow??'']??0);
     } elseif ($unit!==null && ($day===null || ($entries[$unit]['day']??null)===$day) && is_numeric($hint['offset']??null)) {
-        $top = $unit*$rowHeight + workspace_trip_viewport_number($hint['offset'],$rowHeight-1);
-    } elseif (isset($byDay[$day]) && is_numeric($hint['dayOffset']??null)) {
-        $top = $byDay[$day]*$rowHeight + workspace_trip_viewport_number($hint['dayOffset'],($dayEnd[$day]-$byDay[$day])*$rowHeight-1);
+        $top = $offset($unit) + workspace_trip_viewport_number($hint['offset'],$rowHeight-1);
+    } elseif ($day!==null && isset($byDay[$day]) && is_numeric($hint['dayOffset']??null)) {
+        $top = $offset($byDay[$day]) + workspace_trip_viewport_number($hint['dayOffset'],$offset($dayEnd[$day])-$offset($byDay[$day])-1);
     } else {
         $top = workspace_trip_viewport_number($hint['top']??0,30000000);
     }
     $length = count($entries);
     // A previous position can be outside a shorter search/filter result. Render its clamped viewport.
     $units = max(1,min(512,(int)workspace_trip_viewport_number($hint['units']??ceil($height/$rowHeight),512)));
-    $top = min($top,max(0,$length+$generalDrafts-$units)*$rowHeight);
-    $visibleStart = max(0,min($length-1,(int)floor($top/$rowHeight)));
+    $top = min($top,max(0,$offset($length)+($generalDrafts-$units)*$rowHeight));
+    $visibleStart = max(0,min($length-1,$unitAt($top)));
     // Keep the first view inside the browser's three-row refill margin without serializing its full scroll buffer.
     $start = max(0,$visibleStart-4);
-    $end = min($length,$visibleStart+$units+8);
+    $end = min($length,$unitAt($top+$units*$rowHeight)+8);
     return ['start'=>$start,'end'=>$end,'length'=>$length,'entries'=>array_slice($entries,$start,$end-$start),
-        'top'=>$top,'left'=>workspace_trip_viewport_number($hint['left']??0,1000000),'firstTodayRow'=>$firstTodayRow];
+        'top'=>$top,'left'=>workspace_trip_viewport_number($hint['left']??0,1000000),'firstTodayRow'=>$firstTodayRow]
+        + ($dividerHeight===null ? [] : ['topSpacer'=>$offset($start),'bottomSpacer'=>$offset($length)-$offset($end)]);
 }

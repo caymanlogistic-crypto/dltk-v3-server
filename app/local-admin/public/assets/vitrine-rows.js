@@ -51,6 +51,7 @@
   const draftCount=()=>deferredDraftKeys?.length ?? drafts.length;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'));
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
+  const compactDateDividers=Boolean(tripDateMeta?.dataset.dividerHeight);
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
@@ -138,7 +139,7 @@
   for (let page=Math.floor(initialStart/pageSize);page*pageSize<initialStart+initial.length;page++) {
     if (ids.slice(page*pageSize,(page+1)*pageSize).every(id=>cache.has(id))) loaded.set(page,true);
   }
-  let height=body.querySelector('[data-vitrine-row],[data-trip-date-divider]')?.getBoundingClientRect().height||32,headHeight=table.querySelector('thead').getBoundingClientRect().height,generation=0,frame=0,first=-1,last=-1,navigation=null,navigationGeneration=0,mounts=0,lastScrollTop=scroll.scrollTop,manifestVersion=0;
+  let height=body.querySelector(compactDateDividers ? '[data-vitrine-row]' : '[data-vitrine-row],[data-trip-date-divider]')?.getBoundingClientRect().height||32,headHeight=table.querySelector('thead').getBoundingClientRect().height,generation=0,frame=0,first=-1,last=-1,navigation=null,navigationGeneration=0,mounts=0,lastScrollTop=scroll.scrollTop,manifestVersion=0;
   const top=body.querySelector('[data-initial-top-spacer]')??document.createElement('tr');
   const bottom=body.querySelector('[data-initial-bottom-spacer]')??document.createElement('tr');
   for (const spacer of [top,bottom,generalDraftSpacer]) {
@@ -489,16 +490,18 @@
   const windowLength=()=>dateLayout?.length??ids.length;
   const windowCovers=(start,end,length,windowFirst=first,windowLast=last)=>windowFirst>=0 &&
     (windowFirst===0 || start>=windowFirst+refillMargin) && (windowLast===length || end<=windowLast-refillMargin);
-  const rowOffset=index=>(dateLayout?.units(index)??index)*height;
+  const unitOffset=unit=>dateLayout?.offset(unit,height)??unit*height;
+  const unitAtOffset=position=>dateLayout?.unitAtOffset(position,height)??Math.floor(position/height);
+  const rowOffset=index=>unitOffset(dateLayout?.units(index)??index);
   const savedViewport=readPosition(positionKey);
   let lastLiveViewport=Number.isFinite(savedViewport?.top) ? savedViewport : null;
   let appliedViewport=null;
   function captureViewport() {
     const top=scroll.scrollTop, left=scroll.scrollLeft;
-    const unit=Math.floor(top/height);
+    const unit=unitAtOffset(top);
     const entry=dateLayout ? dateLayout.viewportEntry(unit) : {row:ids[unit]};
     const dayUnit=dateLayout?.dayUnits(entry?.day);
-    return {top,left,row:entry?.row,day:entry?.day,offset:top-unit*height,dayOffset:dayUnit===undefined ? 0 : top-dayUnit*height};
+    return {top,left,row:entry?.row,day:entry?.day,offset:top-unitOffset(unit),dayOffset:dayUnit===undefined ? 0 : top-unitOffset(dayUnit)};
   }
   function rememberLiveViewport(current) {
     // An empty or automatically clamped result must keep the preceding position.
@@ -516,19 +519,19 @@
     }
     const dayUnit=dateLayout?.dayUnits(saved.day);
     if (dayUnit!==undefined && Number.isFinite(saved.dayOffset)) {
-      const remaining=(dateLayout.dayEndUnits(saved.day)-dayUnit)*height;
-      return dayUnit*height+Math.max(0,Math.min(saved.dayOffset,remaining-1));
+      const start=unitOffset(dayUnit), remaining=unitOffset(dateLayout.dayEndUnits(saved.day))-start;
+      return start+Math.max(0,Math.min(saved.dayOffset,remaining-1));
     }
     return Math.max(0,saved.top);
   }
   function applyViewport(plan) {
     if (!plan) return;
-    scroll.scrollTop=plan.top;
+    scroll.scrollTop=plan.openAtEnd ? scroll.scrollHeight : plan.top;
     if (Number.isFinite(plan.left)) scroll.scrollLeft=plan.left;
     appliedViewport={top:scroll.scrollTop,left:scroll.scrollLeft};
   }
   function stampEnd(end) {
-    stamp(bottom,(windowLength()-end)*height);
+    stamp(bottom,unitOffset(windowLength())-unitOffset(end));
   }
   function keepMountedTripWindow(previous,topOffset,reloadGeneration) {
     if (viewportPlan || pendingRestoration || previous.first<0) return false;
@@ -558,7 +561,7 @@
     const firstRecord=dateLayout.firstRecord(start), lastRecord=dateLayout.firstRecord(end);
     windowStartPage=Math.floor(firstRecord/pageSize);
     windowEndPage=firstRecord===lastRecord ? windowStartPage-1 : Math.floor((lastRecord-1)/pageSize);
-    stamp(top,start*height);stampEnd(end);
+    stamp(top,unitOffset(start));stampEnd(end);
     applyViewport({top:topOffset});
     lastScrollTop=scroll.scrollTop;
     mountedReloadGeneration=reloadGeneration;
@@ -720,8 +723,9 @@
     const displayTop=plan?.top??scroll.scrollTop;
     const length=windowLength();
     const visible=Math.max(1,Math.ceil(availableHeight()/height));
-    const viewportStart=Math.max(0,Math.min(length-1,Math.floor(displayTop/height)));
-    const viewportEnd=Math.min(length,viewportStart+visible+1);
+    const viewportStart=Math.max(0,Math.min(length-1,unitAtOffset(displayTop)));
+    const viewportEnd=Math.min(length,compactDateDividers
+      ? unitAtOffset(displayTop+Math.max(0,availableHeight()))+1 : viewportStart+visible+1);
     if (windowCovers(viewportStart,viewportEnd,length)) {
       if (plan) {
         viewportPlan=null;
@@ -732,7 +736,7 @@
       return;
     }
     const start=Math.max(0,viewportStart-bufferBefore);
-    const end=Math.min(length,compactWindow ? viewportEnd+bufferAfter : start+visible+bufferBefore+bufferAfter);
+    const end=Math.min(length,compactWindow || compactDateDividers ? viewportEnd+bufferAfter : start+visible+bufferBefore+bufferAfter);
     const startRecord=dateLayout?.firstRecord(start)??start;
     const endRecord=dateLayout?.firstRecord(end)??end;
     const ticket=++generation;
@@ -762,7 +766,7 @@
           row.dataset.tripDate=dateLayout.keyAt(startRecord+index)??'flat';
         }
       });
-      stamp(top,start*height);stampEnd(end);
+      stamp(top,unitOffset(start));stampEnd(end);
       if(top.parentElement!==body)body.prepend(top);
       if(bottom.parentElement!==body)body.append(bottom);
       const mounted=dateLayout?.rowsWithDividers(start,end,body,visibleColumns().length+1,mountedInlineDraft,id=>cache.get(id))??rows;
@@ -831,11 +835,11 @@
     const available=Math.max(0,availableHeight());
     const visible=Math.max(1,Math.ceil(available/height));
     const plan={
-      top:Math.min(unit*height,Math.max(0,length*height-available)),
+      top:Math.min(unitOffset(unit),Math.max(0,unitOffset(length)-available)),
       left:scroll.scrollLeft,
     };
-    const start=Math.min(length-1,Math.floor(plan.top/height));
-    const end=Math.min(length,start+visible+1);
+    const start=Math.min(length-1,unitAtOffset(plan.top));
+    const end=Math.min(length,compactDateDividers ? unitAtOffset(plan.top+available)+1 : start+visible+1);
     if (!viewportPlan && windowCovers(start,end,length)) {
       applyViewport(plan);
     } else {
@@ -903,7 +907,7 @@
     const rows=cachedRangeRows(keys).map((row,index)=>{
       const slot=dateLayout?.draft(keys[index]) ?? extraDrafts?.get(keys[index]);
       if (row || !slot) return row;
-      const draft=buildInlineDraft(keys[index],slot);
+      const draft=slot.key===null ? createGeneralDraft(keys[index]) : buildInlineDraft(keys[index],slot);
       if (slot.anchor!==null) draft.dataset.tripDraftAnchor=String(slot.anchor);
       return draft;
     });
@@ -1614,7 +1618,7 @@
     refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
-    dayPasteRows:(anchor,count,insertBefore)=>dateLayout?.pasteRows(anchor,count,insertBefore),
+    dayPasteRows:(anchor,count,insertBefore)=>activeTrips ? dateLayout?.pasteRows(anchor,count,insertBefore) : undefined,
     neighboringTripTarget(row,down,canChangeDay) {
       if (!dateLayout) return null;
       if (deferredDraftKeys?.includes(row)) mountGeneralDrafts();
@@ -1646,14 +1650,16 @@
     tripDragPlane(x,y,previous) {
       // The row group stays in normal flow while preview transforms its children.
       const bounds=body.getBoundingClientRect();
-      const offset=(y-bounds.top)/height, unit=Math.floor(offset);
+      const offset=y-bounds.top;
+      const unit=unitAtOffset(offset);
+      const after=offset>(unitOffset(unit)+unitOffset(unit+1))/2;
       function hit(at,after) {
         if (at>=first && at<last) return dateLayout?.dragTarget(at,after);
         if (at>=(dateLayout?.length??0) && at<(dateLayout?.length??0)+draftCount()) mountGeneralDrafts();
         const draft=drafts[at-(dateLayout?.length??0)];
         return draft ? {unit:at,day:'general',row:null,slotKey:draft.dataset.rowNumber,boundary:at,after} : null;
       }
-      const target=hit(unit,offset-unit>.5);
+      const target=hit(unit,after);
       const inside=x>=bounds.left && x<bounds.right && Boolean(target);
       const cached=previous && hit(previous.unit,previous.after);
       const sameTarget=Boolean(cached && cached.day===previous.day && cached.boundary===previous.boundary &&

@@ -3,6 +3,7 @@
   const fetch = scope?.request ?? window.fetch.bind(window);
   const grid=window.VitrineGrid, range=window.VitrineRange, rows=window.VitrineRows;
   if (!grid || !range || !rows) return;
+  const tripGrid=document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   let busy=false;
   let retry=null;
@@ -145,11 +146,18 @@
       const insertBefore=wholeRows ? anchorRow : undefined;
       const draftAnchor=wholeRows && anchorRow<0 ? anchor.closest('[data-trip-draft]')?.dataset.tripDraftAnchor : null;
       const insertBeforeDraftAnchor=draftAnchor ? Number(draftAnchor) : undefined;
+      // These IDs match VitrineRange.php and stay separate from the visible draft slots.
+      const flatRowKeys=wholeRows && !tripGrid ? source.map((_,index)=>String(-1001-index)) : null;
+      if (flatRowKeys?.length>100 || (flatRowKeys && !rows.tripDraftKeys().length)) {
+        throw new Error('Вставьте до 100 строк в таблицу с правом добавления заявок.');
+      }
       const scope=rows.dayPasteRows(anchor.dataset.row,source.length+(wholeRows && anchorRow<0 ? 1 : 0),wholeRows);
-      const destination=wholeRows ? tripRowInsertion(anchor,source,options.columns,scope?.keys ?? rows.tripDraftKeys())
+      const destination=flatRowKeys ? {rowKeys:flatRowKeys,columns:options.columns}
+        : wholeRows ? tripRowInsertion(anchor,source,options.columns,scope?.keys ?? rows.tripDraftKeys())
         : range.destination(anchor,source,scope?.keys);
       const {rowKeys,columns}=destination;
-      const loaded=await rows.readRangeRows(rowKeys,scope?.extra);
+      const extraDrafts=flatRowKeys ? new Map(flatRowKeys.map(key=>[key,{key:null,anchor:null}])) : scope?.extra;
+      const loaded=await rows.readRangeRows(rowKeys,extraDrafts);
       const changes=[];
       const addressSnapshots=new Map();
       const priorOrderStatus=new Map();
@@ -161,11 +169,11 @@
         for (const [c,column] of columns.entries()) {
           const cell=cellAt(row,column);
           const {value,source:ref}=copiedRow[c%copiedRow.length];
-          const carrierCopy=value!=='' && column==='S' && ref?.column==='S' && cell?.hasAttribute('data-trip-transport-editor');
-          const transportCopy=value!=='' && ['O','S'].includes(column) && ref?.column===column;
+          const carrierCopy=tripGrid && value!=='' && column==='S' && ref?.column==='S' && cell?.hasAttribute('data-trip-transport-editor');
+          const transportCopy=tripGrid && value!=='' && ['O','S'].includes(column) && ref?.column===column;
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
           if (wholeRows && ((!carrierCopy && !writable(cell)) || requiresForm(cell))) continue;
-          if (['P','Q','R','S'].includes(column) && ref?.column===column &&
+          if (tripGrid && ['P','Q','R','S'].includes(column) && ref?.column===column &&
               copiedVehicle?.value && copiedVehicle.source?.column==='O' && copiedVehicle.source.row===ref.row) continue;
           if (ref?.column===column && cell?.matches('[data-trip-service-result],[data-trip-storage-date]')) {
             const tripInputs=cell.hasAttribute('data-trip-storage-date') ? ['E','I'] : ['E','I','BB'];
@@ -186,7 +194,7 @@
           if (column==='B' && cell.hasAttribute('data-order-status')) {
             priorOrderStatus.set(key,cell.dataset.orderStatus);
           }
-          if (column==='B' && !document.body.dataset.vitrineCatalog) {
+          if (tripGrid && column==='B') {
             const address=cellAt(row,'K');
             if (address && range.cellText(address)!=='') addressSnapshots.set(key,rememberBefore(address));
           }
@@ -194,7 +202,7 @@
             ...(transportCopy ? {transportRevisions:range.transportRevisions(row)} : {})}});
         }
       }
-      if (!changes.length && !wholeRows) {
+      if (!changes.length && (!wholeRows || flatRowKeys)) {
         throw new Error('В буфере нет данных для новых строк.');
       }
       const pendingCopy=window.VitrineClipboardHistory?.settled();
@@ -241,7 +249,7 @@
           await rows.refreshManifest({filledDrafts,deletedRows:removedRows,keepViewport:true});
           if (createdKeys.length) rows.reportHiddenPastedRows(Object.values(createdRows));
         } catch (error) {
-          window.PlanexNotifications.show({tone:'danger',message:'Рейсы сохранены. Обновите таблицу, чтобы их увидеть.'});
+          window.PlanexNotifications.show({tone:'danger',message:'Строки сохранены. Обновите таблицу, чтобы их увидеть.'});
         }
       }
       await historyRefresh;

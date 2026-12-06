@@ -109,8 +109,16 @@ function vitrine_quick_catalog_reorder(): never {
                 workspace_audit(['label'=>'Порядок строк скидок','before'=>['discountRow'=>$source,'position'=>$previousPosition],
                     'after'=>['discountRow'=>$source,'position'=>$position+1],'action'=>'reorder','category'=>'catalog-order']);
             } else {
+                $catalogOwner=workspace_international_catalog_owner((int)$orderKey);
+                $nextPosition=$position+1;
+                if ($catalogOwner) {
+                    $nextPosition=['position'=>$nextPosition,'_historySource'=>[
+                        'directory'=>$directory,'catalogId'=>(int)$orderKey,'tableId'=>$catalogOwner,
+                    ]];
+                }
                 workspace_audit(['label'=>'Порядок строк справочника','before'=>$previousPosition,
-                    'after'=>$position+1,'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
+                    'after'=>$nextPosition,'row'=>$source,'action'=>'reorder','category'=>'catalog-order',
+                    'tableId'=>$catalogOwner ?: null]);
             }
             workspace_event('directory.changed',['key'=>$orderKey]);
         }
