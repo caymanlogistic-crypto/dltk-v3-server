@@ -71,7 +71,7 @@
       async function send(input) {
         if (saving) return;
         const message = input?.value.trim() ?? '';
-        if (input && !message) {
+        if (input?.required && !message) {
           notice('danger', 'Введите текст.');
           input.focus();
           return;
@@ -114,14 +114,14 @@
         const input = element('textarea', 'field-input');
         input.rows = 3;
         input.maxLength = 4000;
-        input.required = true;
+        input.required = !action.messageOptional;
         input.value = read(draftName).message ?? '';
         input.id = 'ws-ticket-action-message';
         const label = element('label', 'field-label', action.prompt);
         label.htmlFor = input.id;
         const controls = element('div', 'ws-ticket-actions');
         const cancel = actionButton('Отмена');
-        const submit = actionButton('Отправить', true);
+        const submit = actionButton(action.code==='close' ? 'Закрыть' : 'Отправить', true);
         submit.type = 'submit';
         controls.append(cancel, submit);
         editor.append(label, input, controls);
@@ -133,7 +133,8 @@
           choose.focus();
         });
         editor.addEventListener('submit', event => { event.preventDefault(); void send(input); });
-        input.focus();
+        input.focus({preventScroll:true});
+        editor.scrollIntoView({block:'nearest'});
       });
     }
   }
