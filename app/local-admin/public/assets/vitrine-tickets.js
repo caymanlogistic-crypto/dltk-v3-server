@@ -121,12 +121,20 @@
         label.htmlFor = input.id;
         const controls = element('div', 'ws-ticket-actions');
         const cancel = actionButton('Отмена');
-        const submit = actionButton(action.code==='close' ? 'Закрыть' : 'Отправить', true);
+        const submit = actionButton(action.submitLabel, true);
+        function updateSubmitLabel() {
+          submit.textContent = !input.value.trim() && action.emptySubmitLabel
+            ? action.emptySubmitLabel : action.submitLabel;
+        }
+        updateSubmitLabel();
         submit.type = 'submit';
         controls.append(cancel, submit);
         editor.append(label, input, controls);
         panel.replaceChildren(editor);
-        input.addEventListener('input', () => store(draftName, {message:input.value}));
+        input.addEventListener('input', () => {
+          store(draftName, {message:input.value});
+          updateSubmitLabel();
+        });
         cancel.addEventListener('click', () => {
           store(draftName, null);
           editor.remove();
