@@ -12,6 +12,8 @@ const WORKSPACE_ANALYTICS_REPORTS = [
     'managers'=>'Менеджеры', 'logists'=>'Логисты', 'terminals'=>'Терминальная экономика',
     'invoices'=>'Сверка счетов', 'incomplete'=>'Неполный расчёт', 'operations'=>'Операции', 'trip'=>'Рейс',
 ];
+const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
+const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
 
 function workspace_analytics_date(string $value): string {
     return implode('.',array_reverse(explode('-',$value)));
@@ -22,6 +24,15 @@ function workspace_analytics_week(DateTimeImmutable $day): array {
     return [$start,$start->modify('+6 days')];
 }
 
+function workspace_analytics_adjacent_weeks(DateTimeImmutable $start): array {
+    $previous=$start->modify('-1 week');
+    $next=$start->modify('+1 week')->format('Y-m-d');
+    return [
+        'previous'=>$previous->modify('+6 days')->format('Y-m-d')<WORKSPACE_ANALYTICS_FIRST_DATE
+            ? null : max(WORKSPACE_ANALYTICS_FIRST_DATE,$previous->format('Y-m-d')),
+        'next'=>$next>WORKSPACE_ANALYTICS_LAST_DATE ? null : $next,
+    ];
+}
 function workspace_analytics_status(?string $projected,?string $stored,bool $edited): ?string {
     if (!$edited && !workspace_trip_delivered_name($projected??'') && workspace_trip_delivered_name($stored??'')) {
         return 'Сдан · исходный статус';
@@ -527,75 +538,142 @@ function workspace_analytics_department(array $roles): string {
     return $groups ? implode(' / ',$groups) : 'Отдел не назначен';
 }
 
-function workspace_analytics_activity(string $date,string $period,?string $department,?string $employee,bool $details): array {
+function workspace_analytics_activity_table(string $title,array $leading,array $rows,string $note,int $numericStart,
+    bool $operations=true,bool $hasCoverage=true,string $totalLabel='Итого'): array {
+    $headers=[...$leading,'Всего в ЛК','Время просмотра','Активное время'];
+    if ($operations) $headers[]='Операций';
+    $numeric=range($numericStart,count($headers)-1);
+    $footer=[$totalLabel,...array_fill(1,$numericStart-1,'')];
+    foreach ($numeric as $index) {
+        $footer[]=$hasCoverage ? array_sum(array_column($rows,$index)) : null;
+    }
+    $table=workspace_analytics_table($title,$headers,$rows,$note,$numeric,$footer);
+    $table['durationColumns']=range(count($leading),count($leading)+2);
+    return $table;
+}
+
+function workspace_analytics_activity_employee(array $person,DateTimeImmutable $from,DateTimeImmutable $to,int $since,
+    string $period,?string $hourDay,array $selection,string $note): array {
+    $id=(int)$person['userId'];
+    if ($hourDay!==null) {
+        $from=new DateTimeImmutable($hourDay,workspace_activity_moscow());
+        $to=$from->modify('+1 day');
+    }
+    $hours=workspace_activity_hour_details($id,$from,$to,$since);
+    $rows=[];
+    if ($period==='day' || $hourDay!==null) {
+        $zone=workspace_activity_moscow();
+        foreach ($hours as $hour) {
+            $first=(new DateTimeImmutable('@'.$hour['firstSecond']))->setTimezone($zone)->format('H:i:s');
+            $last=(new DateTimeImmutable('@'.$hour['lastSecond']))->setTimezone($zone)->format('H:i:s');
+            $rows[]=[substr($hour['hour'],11,5),$first,$last,$hour['activeSeconds']+$hour['readingSeconds'],
+                $hour['readingSeconds'],$hour['activeSeconds']];
+        }
+        return workspace_analytics_activity_table($person['name'].' · '.workspace_analytics_date($from->format('Y-m-d')),
+            ['Час, МСК','Первая отметка','Последняя отметка'],$rows,$note,3,false);
+    }
+    $daily=[];
+    foreach ($hours as $hour) {
+        $key=substr($hour['hour'],0,10);
+        $daily[$key]??=['reading'=>0,'active'=>0];
+        $daily[$key]['reading']+=$hour['readingSeconds'];
+        $daily[$key]['active']+=$hour['activeSeconds'];
+    }
+    $operations=wquery('SELECT work_date,SUM(operations) FROM workspace_activity_operation_days
+        WHERE user_id=? AND work_date>=? AND work_date<? GROUP BY work_date',
+        [$id,$from->format('Y-m-d'),$to->format('Y-m-d')])->fetchAll(PDO::FETCH_KEY_PAIR);
+    $today=workspace_trip_today();
+    for ($day=$from;$day<$to;$day=$day->modify('+1 day')) {
+        $key=$day->format('Y-m-d');
+        $label=workspace_trip_date_group_label($key);
+        if ($day>$today || $day->modify('+1 day')->getTimestamp()<=$since) {
+            $rows[]=[$label,null,null,null,null];
+            continue;
+        }
+        $reading=$daily[$key]['reading']??0;
+        $active=$daily[$key]['active']??0;
+        $rows[]=[workspace_analytics_drill($label,$selection+['activityHourDay'=>$key]),$reading+$active,
+            $reading,$active,(int)($operations[$key]??0)];
+    }
+    return workspace_analytics_activity_table($person['name'].' · По дням',['День, МСК'],$rows,$note,1);
+}
+
+function workspace_analytics_activity(string $date,string $period,?string $primary,?string $secondary,bool $details,
+    string $scope='employees',?string $hourDay=null): array {
     $today=workspace_trip_today()->format('Y-m-d');
     $day=new DateTimeImmutable($date,workspace_activity_moscow());
     [$sinceDay,$untilDay]=$period==='day' ? [$day,$day] : workspace_analytics_week($day);
-    $columns=['Всего в ЛК','Время просмотра','Активное время','Операций'];
-    $departmentColumns=['Отдел','Пользователей',...$columns];
-    if ($sinceDay->format('Y-m-d')>$today) {
-        $label=$sinceDay->format('d.m.Y');
-        if ($period==='week') $label.=' – '.$untilDay->format('d.m.Y');
-        $result=['total'=>null,'label'=>$label];
-        if ($details) $result['detail']=workspace_analytics_table('Время работы в ЛК',
-            $departmentColumns,[],$label.' · МСК · Сбор за выбранный период ещё не начался.',
-            [1,2,3,4,5],['Итого',null,null,null,null,null]);
+    $leading=$scope==='departments' ? ['Отдел','Пользователей'] : ['Сотрудник','Отдел'];
+    $numericStart=$scope==='departments' ? 1 : 2;
+    $label=$sinceDay->format('d.m.Y').($period==='week' ? ' – '.$untilDay->format('d.m.Y') : '');
+    $result=['total'=>null,'label'=>$label];
+    if ($sinceDay->format('Y-m-d')>$today || $date<WORKSPACE_ANALYTICS_FIRST_DATE) {
+        if ($details) $result['detail']=workspace_analytics_activity_table('Время работы в ЛК',$leading,[],
+            $label.' · МСК · Сбор за выбранный период ещё не начался.',$numericStart,hasCoverage:false);
         return $result;
     }
     $date=min($date,$today);
     [$selected,$from,$to]=workspace_activity_period($date,$period);
     $since=workspace_activity_since();
     $summary=workspace_activity_summary($selected,$from,$to,$since);
-    $label=workspace_analytics_date($summary['from']);
-    if ($summary['from']!==$summary['to']) $label.=' – '.workspace_analytics_date($summary['to']);
-    $result=['total'=>array_sum(array_column($summary['employees'],'totalSeconds')),'label'=>$label];
+    $people=$summary['employees'];
+    $result['total']=$summary['hasCoverage'] ? array_sum(array_column($people,'totalSeconds')) : null;
     if (!$details) return $result;
-    $note=$label.' · МСК · Отдел по действующим ролям учётной записи.';
+
     if (!$summary['hasCoverage']) {
-        return $result+['detail'=>workspace_analytics_table('Время работы в ЛК',$departmentColumns,[],
-            $summary['startedAt'] ? 'Выбранный период предшествует началу сбора данных.' : 'Сбор времени ещё не начат.',
-            [1,2,3,4,5],['Итого',null,null,null,null,null])];
+        $message=$summary['startedAt'] ? 'Выбранный период предшествует началу сбора данных.' : 'Сбор времени ещё не начат.';
+        return $result+['detail'=>workspace_analytics_activity_table('Время работы в ЛК',$leading,[],
+            $label.' · МСК · '.$message,$numericStart,hasCoverage:false)];
     }
+    $note=$label.' · МСК';
     if ($summary['startedAt'] && substr($summary['startedAt'],0,10)>=$summary['from']) {
-        $note.=' Сбор начат '.workspace_analytics_date(substr($summary['startedAt'],0,10)).'.';
+        $note.=' · Сбор начат '.workspace_analytics_date(substr($summary['startedAt'],0,10));
     }
-    $groups=[]; $roles=[];
+    $groups=[];
+    $roles=[];
     foreach (wquery('SELECT ur.user_id,r.code FROM user_roles ur JOIN roles r ON r.id=ur.role_id ORDER BY r.id')->fetchAll() as $row) {
         $roles[(int)$row['user_id']][]=$row['code'];
     }
-    foreach ($summary['employees'] as $person) $groups[workspace_analytics_department($roles[(int)$person['userId']]??[])][]=$person;
-    if ($department===null) {
+    foreach ($people as &$person) {
+        $person['department']=workspace_analytics_department($roles[(int)$person['userId']]??[]);
+        $groups[$person['department']][]=$person;
+    }
+    unset($person);
+    $fields=['totalSeconds','readingSeconds','activeSeconds','operations'];
+    if ($scope==='departments' && $primary===null) {
         $rows=[];
-        foreach ($groups as $name=>$people) {
-            $row=[workspace_analytics_drill($name,['primary'=>$name]),count($people)];
-            foreach (['totalSeconds','readingSeconds','activeSeconds','operations'] as $field) $row[]=array_sum(array_column($people,$field));
+        foreach ($groups as $name=>$members) {
+            $rows[]=[workspace_analytics_drill($name,['primary'=>$name]),count($members),
+                ...array_map(static fn(string $field): int=>array_sum(array_column($members,$field)),$fields)];
+        }
+        $detail=workspace_analytics_activity_table('Время работы по отделам',$leading,$rows,$note,1);
+    } elseif (($scope==='employees' && $primary===null) || ($scope==='departments' && $secondary===null)) {
+        $department=$scope==='departments' ? $primary : null;
+        $people=$department===null ? $people : ($groups[$department]??[]);
+        $rows=[];
+        foreach ($people as $person) {
+            $id=(string)$person['userId'];
+            $query=$department===null ? ['primary'=>$id] : ['primary'=>$department,'secondary'=>$id];
+            $row=[workspace_analytics_drill($person['name'],$query)];
+            if ($department===null) $row[]=$person['department'];
+            foreach ($fields as $field) $row[]=$person[$field];
             $rows[]=$row;
         }
-        $detail=workspace_analytics_table('Время работы по отделам',$departmentColumns,$rows,$note,[1,2,3,4,5],
-            ['Итого',...array_map(static fn(int $index): int=>array_sum(array_column($rows,$index)),[1,2,3,4,5])]);
-        $detail['durationColumns']=[2,3,4];
-    } elseif ($employee===null) {
-        $rows=[];
-        foreach ($groups[$department]??[] as $person) {
-            $rows[]=[workspace_analytics_drill($person['name'],['primary'=>$department,'secondary'=>(string)$person['userId']]),
-                $person['totalSeconds'],$person['readingSeconds'],$person['activeSeconds'],$person['operations']];
-        }
-        $detail=workspace_analytics_table($department,['Пользователь',...$columns],$rows,$note,[1,2,3,4],
-            ['Итого · пользователей: '.count($rows),...array_map(static fn(int $index): int=>array_sum(array_column($rows,$index)),[1,2,3,4])]);
-        $detail['durationColumns']=[1,2,3];
+        $detail=workspace_analytics_activity_table($department??'Время работы сотрудников',
+            $department===null ? ['Сотрудник','Отдел'] : ['Сотрудник'],$rows,$note,$department===null ? 2 : 1,
+            totalLabel:'Итого · сотрудников: '.count($rows));
     } else {
-        $people=array_column($groups[$department]??[],null,'userId');
-        $person=$people[$employee]??null;
-        if (!$person) throw new ApiError('analytics_employee','Сотрудник не найден в выбранном отделе.',404);
-        $rows=[];
-        foreach (workspace_activity_hour_details((int)$person['userId'],$from,$to,$since) as $hour) {
-            $rows[]=[substr($hour['hour'],0,16),$hour['activeSeconds']+$hour['readingSeconds'],$hour['readingSeconds'],$hour['activeSeconds']];
+        $members=$scope==='employees' ? $people : ($groups[$primary]??[]);
+        $id=$scope==='employees' ? $primary : $secondary;
+        $person=array_column($members,null,'userId')[$id]??null;
+        if (!$person) throw new ApiError('analytics_employee','Сотрудник не найден в выбранном периоде.',404);
+        if ($hourDay!==null && ($period!=='week' || $hourDay<$from->format('Y-m-d') || $hourDay>=$to->format('Y-m-d') ||
+            $hourDay>$today)) {
+            throw new ApiError('analytics_activity_day','Выберите день активности в пределах недели.',422);
         }
-        $detail=workspace_analytics_table($person['name'].' · Время по часам',['Дата и час, МСК',...array_slice($columns,0,3)],
-            $rows,$note,[1,2,3],['Итого',...array_map(static fn(int $index): int=>array_sum(array_column($rows,$index)),[1,2,3])]);
-        $detail['durationColumns']=[1,2,3];
+        $selection=$scope==='employees' ? ['primary'=>$primary] : ['primary'=>$primary,'secondary'=>$secondary];
+        $detail=workspace_analytics_activity_employee($person,$from,$to,$since,$period,$hourDay,$selection,$note);
     }
-    $detail['links']=[workspace_analytics_link('Активность сотрудников','/workspace',['section'=>'activity','period'=>$period,'date'=>$date])];
     return $result+['detail'=>$detail];
 }
 
@@ -626,11 +704,11 @@ function workspace_analytics_report(array $query): array {
     if (!isset(WORKSPACE_ANALYTICS_REPORTS[$selected])) throw new ApiError('analytics_report','Отчёт не найден.',404);
     $activityPeriod=($query['activityPeriod']??null)==='day' ? 'day' : 'week';
     $today=workspace_trip_today()->format('Y-m-d');
-    $latest='2099-12-31';
+    $latest=WORKSPACE_ANALYTICS_LAST_DATE;
     $initial=runtime_config()['OWNER_ANALYTICS_FIRST_WEEK']??null;
     $default=workspace_margin_calendar_date($initial)===$initial && $initial!==null && $initial<=$latest ? max($today,$initial) : $today;
     $date=$query['date']??$default;
-    if (!is_string($date) || workspace_margin_calendar_date($date)!==$date || $date<'2000-01-01' || $date>$latest) {
+    if (!is_string($date) || workspace_margin_calendar_date($date)!==$date || $date<WORKSPACE_ANALYTICS_FIRST_DATE || $date>$latest) {
         throw new ApiError('analytics_date','Выберите действительную дату недели.',422);
     }
     $day=new DateTimeImmutable($date,workspace_activity_moscow());
@@ -650,6 +728,22 @@ function workspace_analytics_report(array $query): array {
     $exceptions=workspace_analytics_exceptions($table,$trips);
     $primary=workspace_analytics_selection($query,'primary');
     $secondary=workspace_analytics_selection($query,'secondary');
+    $scope=workspace_analytics_selection($query,'activityScope');
+    $activityScope=$scope==='departments' || ($scope===null && $primary!==null && !ctype_digit($primary))
+        ? 'departments' : 'employees';
+    $activityDay=workspace_analytics_selection($query,'activityDay');
+    $activityDate=$date;
+    $activityHourDay=workspace_analytics_selection($query,'activityHourDay');
+    if ($selected==='activity') {
+        if ($activityDay!==null) {
+            if (!preg_match('/^[1-7]$/D',$activityDay)) throw new ApiError('analytics_activity_day','Выберите день недели.',422);
+            $activityDate=$start->modify('+'.((int)$activityDay-1).' days')->format('Y-m-d');
+            $activityPeriod='day';
+        }
+        if ($activityHourDay!==null && workspace_margin_calendar_date($activityHourDay)!==$activityHourDay) {
+            throw new ApiError('analytics_activity_day','Выберите действительный день активности.',422);
+        }
+    }
     $choices=[...WORKSPACE_ANALYTICS_REPORTS];
     unset($choices['trip']);
     $coverage='Перевозка: '.$totals['freightCount'].' · ТО: '.$totals['terminalCount'].' из '.count($trips);
@@ -664,7 +758,8 @@ function workspace_analytics_report(array $query): array {
     ];
     $activity=null;
     if (workspace_activity_can_report()) {
-        $activity=workspace_analytics_activity($date,$activityPeriod,$primary,$secondary,$selected==='activity');
+        $activity=workspace_analytics_activity($activityDate,$activityPeriod,$primary,$secondary,$selected==='activity',
+            $activityScope,$activityHourDay);
         $cards['activity']=[null,$activity['label'].' · МСК'];
     } else {
         unset($choices['activity']);
@@ -721,6 +816,8 @@ function workspace_analytics_report(array $query): array {
     $detail['rows']=array_slice($detail['rows'],($detail['page']-1)*$pageSize,$pageSize);
     return ['date'=>$date,'from'=>$from,'to'=>$to,'latestDate'=>$latest,
         'latestLoadingDay'=>$latestLoadingDay,
+        'weeks'=>workspace_analytics_adjacent_weeks($start),
+        'activityScope'=>$activityScope,'activityDay'=>$activityDay,
         'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'tripCount'=>count($trips),
         'activitySeconds'=>$activity['total']??null,'detail'=>$detail];
 }

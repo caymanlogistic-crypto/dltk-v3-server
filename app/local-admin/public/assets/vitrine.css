@@ -4804,14 +4804,34 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 
 /* Недельная сводка «Автовывоз». */
 .vitrine .analytics-page > .table-scroll { flex:1; min-height:0; }
-.vitrine .analytics-page .analytics-header { grid-template-columns:max-content minmax(0,1fr) max-content; }
-.analytics-header-controls { display:grid; justify-items:end; gap:4px; justify-self:end; }
+.vitrine .analytics-page .analytics-header { grid-template-columns:max-content minmax(0,1fr); border-block-end:0; }
+.vitrine .analytics-page .analytics-header > nav { justify-content:flex-end; }
+.vitrine .analytics-page .analytics-period {
+  display:flex;
+  flex:none;
+  align-items:center;
+  justify-content:center;
+  gap:4px;
+  min-block-size:61px;
+  background:var(--surface-strong);
+  border-block-end:1px solid var(--line);
+}
+.vitrine .analytics-page .analytics-week-arrow {
+  flex:none;
+  inline-size:40px;
+  block-size:40px;
+  color:var(--accent);
+  font:700 28px/1 var(--font);
+}
+.analytics-page .analytics-week-arrow:disabled { visibility:hidden; }
 .analytics-page .ws-main { padding:14px 16px 20px; }
 .analytics-page .ws-toolbar { margin:0; gap:8px; }
 .analytics-page .ws-field { min-width:0; }
-.analytics-period .ws-field { gap:3px; }
-.analytics-week-info { display:grid; justify-items:end; }
-.analytics-week { font-variant-numeric:tabular-nums; }
+.analytics-page .analytics-week {
+  font:700 clamp(15px,4.7vw,26px)/1.2 var(--font);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
 .analytics-layout { display:grid; align-items:start; min-width:0; gap:12px; }
 .analytics-layout.has-panel { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); }
 .analytics-list,.analytics-panel {
@@ -4829,12 +4849,27 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .analytics-list,.analytics-panel { display:grid; gap:8px; }
 .analytics-page .ws-muted { color:var(--p-secondary); font-size:inherit; }
 .analytics-note { margin:0; }
-.analytics-page .analytics-table { min-width:0; }
-.analytics-page .ws-table { font:inherit; }
-.analytics-page .ws-table :is(th,td) { padding:5px 8px; white-space:normal; overflow-wrap:normal; }
+.analytics-page .analytics-table { min-width:0; overflow-x:hidden; }
+.analytics-page .ws-table { font:inherit; table-layout:fixed; }
+.analytics-page .ws-table col { inline-size:var(--analytics-column-width); }
+.analytics-page .ws-table :is(th,td) {
+  padding:5px clamp(2px,0.6vw,8px);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.analytics-page .ws-table :is(a,button) {
+  display:inline-block;
+  max-inline-size:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  vertical-align:top;
+}
+.analytics-page .ws-table :is(a,button):focus-visible { outline-offset:-2px; }
 .analytics-page .ws-table :is(th,td) + :is(th,td) { border-inline-start:1px solid var(--line-soft); }
+.analytics-page .analytics-layout.has-panel .ws-table :is(th,td) { padding:4px; }
 .analytics-page .ws-table thead th { font-weight:700; }
-.analytics-page .ws-table .vitrine-column-label { white-space:normal; }
 .analytics-page .ws-table tbody th { background:transparent; font-weight:500; }
 .analytics-page .ws-table tbody tr:last-child > * { border-bottom:0; }
 .analytics-page .ws-table tfoot :is(th,td) {
@@ -4863,31 +4898,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   text-align:left;
   cursor:pointer;
 }
-@media(min-width:1500px) {
-  .vitrine .analytics-page .analytics-header {
-    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
-  }
-}
-@media(min-width:1800px) {
-  .analytics-header-controls { display:flex; align-items:end; gap:12px; }
-}
-@media(max-width:1280px) {
-  .vitrine .analytics-page .analytics-header { grid-template-columns:max-content minmax(0,1fr); }
-  .analytics-header-controls {
-    display:flex;
-    flex-wrap:wrap;
-    align-items:center;
-    grid-column:1 / -1;
-    gap:6px 12px;
-  }
-}
 @media(max-width:940px) {
   .analytics-layout.has-panel { grid-template-columns:minmax(0,1fr); }
 }
 @media(max-width:560px) {
   .vitrine .analytics-page .analytics-header { grid-template-columns:minmax(0,1fr); }
-  .vitrine .analytics-header > nav { justify-content:flex-start; }
-  .analytics-header-controls { justify-self:start; }
-  .analytics-week-info { justify-items:start; }
+  .vitrine .analytics-page .analytics-header > nav { justify-content:flex-start; }
   .analytics-page .ws-main { padding-inline:10px; }
 }

@@ -9,7 +9,13 @@
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
-  const drillKeys = ['primary','secondary','loadingDay','trip','view','side','detailPage'];
+  const drillKeys = ['primary','secondary','loadingDay','trip','view','side','activityHourDay','detailPage'];
+  const weekdays = ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
+  const columnWeights = {
+    'Рейс':6,'Рейсов':7,'Клиентов':7,'Всего рейсов':8,'Сдано рейсов':8,'Операций':8,
+    'День загрузки':14,'День, МСК':24,'Контейнер':15,'Клиент':16,'Постановка':16,'Расчёт ТО':16,
+    'Менеджер':18,'Логист':18,'Сотрудник':18,'Отдел':16,'Перевозчик':18
+  };
 
   window.WorkspaceAnalytics = {
     create({root,api,el,button,select,activityDuration,error}) {
@@ -24,13 +30,19 @@
         for (const key of ['page','filter']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
+        if (report==='activity') {
+          const primary = state.get('primary');
+          const scope = state.get('activityScope') || (primary && !/^[0-9]+$/.test(primary) ? 'departments' : 'employees');
+          query.set('activityScope',scope);
+          if (state.has('activityDay')) query.set('activityDay',state.get('activityDay'));
+        }
         return query;
       }
 
       function panelQuery(state, report) {
         const query = mainQuery(state,report);
         query.delete('page');
-        for (const key of ['primary','secondary','loadingDay']) {
+        for (const key of ['primary','secondary','loadingDay','activityHourDay']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
         if (state.has('trip') || report==='trip') {
@@ -85,7 +97,7 @@
             next.set('report',query.report);
             if (query.filter) next.set('filter',query.filter);
           } else {
-            for (const key of location==='main' ? drillKeys : ['trip','view','side','detailPage']) next.delete(key);
+            for (const key of location==='main' ? drillKeys : ['trip','view','side','activityHourDay','detailPage']) next.delete(key);
             for (const [key,value] of Object.entries(query)) {
               if (key!=='report') next.set(key,value);
             }
@@ -97,6 +109,9 @@
         return go(next => {
           if (next.has('trip') && report!=='trip') {
             for (const key of ['trip','view','side','detailPage']) next.delete(key);
+          } else if (next.has('activityHourDay')) {
+            next.delete('activityHourDay');
+            next.delete('detailPage');
           } else if (next.has('secondary') && Object.hasOwn(tabs,report)) {
             next.delete('secondary');
             next.delete('detailPage');
@@ -111,45 +126,48 @@
       }
 
       function renderPeriod(data) {
-        const form = el('form','ws-toolbar analytics-period');
-        const dateField = el('div','ws-field');
-        const date = button(dateLabel(data.date),() => {});
-        date.classList.add('btn-toolbar');
-        date.onclick = null;
-        date.setAttribute('aria-haspopup','dialog');
-        date.setAttribute('aria-expanded','false');
-        date.setAttribute('aria-label','Дата в неделе, МСК: '+dateLabel(data.date));
-        dateField.append(el('span','','Дата в неделе, МСК'),date);
-        let picked = data.date;
-        const apply = value => go(next => {
-          for (const key of [...drillKeys,'page']) next.delete(key);
-          if (next.get('report')==='trip') next.delete('report');
-          next.set('date',value);
-        },'period');
-        window.VitrineCalendar.attachTrigger(date,{
-          label:'Дата в неделе, МСК',min:'2000-01-01',max:data.latestDate,value:() => picked,
-          onSelect(value) {
-            picked = value;
-            date.textContent = dateLabel(value);
-            date.setAttribute('aria-label','Дата в неделе, МСК: '+dateLabel(value));
-          }
-        });
-        const submit = button('Показать неделю',() => {},true);
-        submit.onclick = null;
-        submit.type = 'submit';
-        form.onsubmit = event => {
-          event.preventDefault();
-          apply(picked).catch(error);
-        };
-        form.append(dateField,submit);
-        const info = el('div','analytics-week-info');
-        info.append(el('strong','analytics-week',dateLabel(data.from)+' – '+dateLabel(data.to)+' · МСК'));
-        if (data.latestLoadingDay) {
-          const latest = button('Последний день с рейсами: '+dateLabel(data.latestLoadingDay),() => apply(data.latestLoadingDay));
-          latest.className = 'vitrine-tariff-back analytics-text-button';
-          info.append(latest);
+        function arrow(direction,glyph,label) {
+          const value = data.weeks[direction];
+          const control = button(glyph,() => go(next => {
+            for (const key of [...drillKeys,'page']) next.delete(key);
+            if (next.get('report')==='trip') next.delete('report');
+            next.set('date',value);
+          },direction));
+          control.classList.add('btn-icon','analytics-week-arrow');
+          control.dataset.weekDirection = direction;
+          control.setAttribute('aria-label',label);
+          control.disabled = value===null;
+          return control;
         }
-        toolbar.replaceChildren(form,info);
+        const range = el('strong','analytics-week','с '+dateLabel(data.from)+' по '+dateLabel(data.to));
+        range.tabIndex = -1;
+        range.setAttribute('role','status');
+        toolbar.replaceChildren(arrow('previous','‹','Предыдущая неделя'),range,arrow('next','›','Следующая неделя'));
+      }
+
+      function renderActivityControls(data) {
+        const controls = el('div','ws-toolbar');
+        const scope = select('Разрез',[
+          {value:'employees',label:'По сотрудникам'},{value:'departments',label:'По отделам'}
+        ],data.activityScope);
+        const monday = new Date(data.from+'T00:00:00Z');
+        const days = weekdays.map((weekday,index) => {
+          const date = new Date(monday);
+          date.setUTCDate(date.getUTCDate()+index);
+          return {value:String(index+1),label:weekday+' · '+dateLabel(date.toISOString().slice(0,10))};
+        });
+        const day = select('Период активности',[{value:'',label:'Вся неделя'},...days],data.activityDay??'');
+        for (const [name,choice] of [['activityScope',scope],['activityDay',day]]) {
+          choice.wrap.dataset.activityControl = name;
+          choice.wrap.addEventListener('change',() => go(next => {
+            for (const key of [...drillKeys,'page']) next.delete(key);
+            next.set('activityScope',scope.field.value);
+            if (day.field.value) next.set('activityDay',day.field.value);
+            else next.delete('activityDay');
+          },name).catch(error));
+          controls.append(choice.wrap);
+        }
+        return controls;
       }
 
       function externalLink(cell) {
@@ -164,6 +182,7 @@
         }
         if (query.report) return params.get('report')===query.report;
         if (query.loadingDay) return params.get('loadingDay')===query.loadingDay;
+        if (query.activityHourDay) return params.get('activityHourDay')===query.activityHourDay;
         const key = location==='main' ? 'primary' : 'secondary';
         return Object.hasOwn(query,key) && params.get(key)===query[key];
       }
@@ -174,11 +193,22 @@
         wrap.setAttribute('role','region');
         wrap.setAttribute('aria-label',detail.title);
         const table = el('table','ws-table');
+        const columns = el('colgroup');
+        const weights = detail.headers.map((label,index) => index===0 && label==='День загрузки'
+          ? 24 : columnWeights[label]??12);
+        const totalWeight = weights.reduce((sum,weight) => sum+weight,0);
+        for (const weight of weights) {
+          const column = el('col');
+          column.style.setProperty('--analytics-column-width',100*weight/totalWeight+'%');
+          columns.append(column);
+        }
+        table.append(columns);
         const head = el('thead');
         const header = el('tr');
         detail.headers.forEach((label,index) => {
           const th = el('th',detail.numericColumns.includes(index) ? 'analytics-amount' : '');
           th.scope = 'col';
+          th.title = label;
           th.append(el('span','vitrine-column-label',label));
           header.append(th);
         });
@@ -187,9 +217,15 @@
         const body = el('tbody');
         function renderRow(row, isFooter = false) {
           const tr = el('tr');
+          let labelSpan = 1;
+          if (isFooter) {
+            while (labelSpan<row.length && row[labelSpan]==='') ++labelSpan;
+          }
           row.forEach((value,index) => {
+            if (index>0 && index<labelSpan) return;
             const td = el((rowHeaders || isFooter) && index===0 ? 'th' : 'td');
             if (td.tagName==='TH') td.scope = 'row';
+            if (index===0 && labelSpan>1) td.colSpan = labelSpan;
             const numericColumn = detail.numericColumns.includes(index);
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value && typeof value==='object') {
@@ -206,10 +242,13 @@
                 };
                 td.append(link);
               }
+              td.title = value.text;
+              if (td.firstElementChild) td.firstElementChild.title = value.text;
             } else {
               const duration = detail.durationColumns?.includes(index);
               td.textContent = duration && value!=null ? activityDuration(value)
                 : value==null || !isFooter && value==='' ? '—' : value;
+              if (td.textContent && td.textContent!=='—') td.title = td.textContent;
             }
             tr.append(td);
           });
@@ -218,8 +257,11 @@
         for (const row of detail.rows) body.append(renderRow(row));
         if (!detail.rows.length) {
           const row = el('tr');
-          const message = location==='panel' && params.has('loadingDay')
-            ? 'За выбранный день рейсов нет.' : 'За выбранную неделю записей нет.';
+          const activityDay = params.get('report')==='activity' &&
+            (params.has('activityDay') || location==='panel' && params.has('activityHourDay'));
+          let message = 'За выбранную неделю записей нет.';
+          if (activityDay) message = 'За выбранный день время работы не зафиксировано.';
+          else if (location==='panel' && params.has('loadingDay')) message = 'За выбранный день рейсов нет.';
           const cell = el('td','ws-empty',message);
           cell.colSpan = detail.headers.length;
           row.append(cell);
@@ -233,7 +275,7 @@
         return wrap;
       }
 
-      function renderReport(detail, location, report) {
+      function renderReport(detail, location, report, activityData) {
         const part = el(location==='panel' ? 'aside' : 'section',location==='panel' ? 'analytics-panel' : 'analytics-list');
         const heading = el('h2','',detail.title);
         heading.id = 'analytics-'+location+'-title';
@@ -244,12 +286,14 @@
         if (location==='panel') {
           part.id = 'analytics-panel';
           const control = button(params.has('trip') &&
-            (params.has('primary') || params.has('loadingDay') || summaries.includes(report)) || params.has('secondary')
+            (params.has('primary') || params.has('loadingDay') || summaries.includes(report)) ||
+            params.has('secondary') || params.has('activityHourDay')
             ? 'Назад' : 'Закрыть',() => back(report));
           control.classList.add('btn-toolbar');
           title.append(control);
         }
         part.append(title);
+        if (activityData) part.append(renderActivityControls(activityData));
         if (detail.note) part.append(el('p','ws-muted analytics-note',detail.note));
         const tools = el('div','ws-toolbar');
         if (detail.options) {
@@ -316,7 +360,7 @@
         renderPeriod(data);
         renderTabs(data,tab);
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
-        layout.append(renderReport(data.detail,'main',report));
+        layout.append(renderReport(data.detail,'main',report,tab==='activity' ? data : null));
         if (panel) layout.append(renderReport(panel,'panel',report));
         else {
           const emptyPanel = el('div');
@@ -327,7 +371,12 @@
         root.replaceChildren(layout);
         if (focus==='panel') root.querySelector('#analytics-panel-title')?.focus();
         if (focus==='main') (root.querySelector('#analytics-main-title')??nav.querySelector('[aria-current]'))?.focus();
-        if (focus==='period') toolbar.querySelector('[aria-haspopup]')?.focus();
+        if (focus==='previous' || focus==='next') {
+          (toolbar.querySelector('[data-week-direction="'+focus+'"]:enabled')??toolbar.querySelector('.analytics-week'))?.focus();
+        }
+        if (focus==='activityScope' || focus==='activityDay') {
+          root.querySelector('[data-activity-control="'+focus+'"] [role="combobox"]')?.focus();
+        }
         if (focus==='restore') {
           const selected = root.querySelector('.analytics-panel .is-selected button, .analytics-layout > :first-child .is-selected button');
           (selected??root.querySelector('#analytics-panel-title, #analytics-main-title')??nav.querySelector('[aria-current]'))?.focus();

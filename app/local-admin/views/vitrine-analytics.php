@@ -12,8 +12,8 @@
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
-      'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1','vitrine-calendar.js?v=slot-date-window-removed',
-      'workspace-analytics.js?v=table-totals','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
+      'workspace-analytics.js?v=period-and-activity-3','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -25,8 +25,8 @@
     <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Управление отчётом">
       <h1><strong>Сводный отчёт</strong></h1>
       <nav class="vitrine-catalog-actions" aria-label="Разделы сводного отчёта" data-analytics-tabs></nav>
-      <div class="analytics-header-controls" data-analytics-toolbar></div>
     </section>
+    <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"></div>
     </div>

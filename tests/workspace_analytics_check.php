@@ -74,4 +74,20 @@ foreach (['2026-12-07','2026-12-10','2026-12-13'] as $date) {
 if ($from->format('Y-m-d')!=='2026-12-28' || $to->format('Y-m-d')!=='2027-01-03') {
     throw new RuntimeException('The week must continue through Sunday across a year boundary');
 }
+if (workspace_analytics_adjacent_weeks($start)!==['previous'=>'2026-11-30','next'=>'2026-12-14'] ||
+    workspace_analytics_adjacent_weeks($from)!==['previous'=>'2026-12-21','next'=>'2027-01-04']) {
+    throw new RuntimeException('Week navigation must move between calendar Mondays');
+}
+[$firstWeek]=workspace_analytics_week(new DateTimeImmutable('2000-01-01',new DateTimeZone('Europe/Moscow')));
+[$lastWeek]=workspace_analytics_week(new DateTimeImmutable('2099-12-31',new DateTimeZone('Europe/Moscow')));
+if (workspace_analytics_adjacent_weeks($firstWeek)!==['previous'=>null,'next'=>'2000-01-03'] ||
+    workspace_analytics_adjacent_weeks($firstWeek->modify('+1 week'))['previous']!=='2000-01-01' ||
+    workspace_analytics_adjacent_weeks($lastWeek)['next']!==null) {
+    throw new RuntimeException('Week navigation must stay within the report date range');
+}
+$activity=workspace_analytics_activity_table('Время работы',['Сотрудник','Отдел'],
+    [['Сотрудник 1','Логистика',30,20,10,2],['Сотрудник 2','Логистика',10,0,10,0]],'',2);
+if ($activity['footer']!==['Итого','',40,20,20,2] || $activity['durationColumns']!==[2,3,4]) {
+    throw new RuntimeException('Activity table totals must separate viewing time, active time and operations');
+}
 echo "Owner analytics coverage, original status and margin rule passed\n";
