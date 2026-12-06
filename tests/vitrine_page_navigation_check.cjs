@@ -133,6 +133,8 @@ async function check() {
     [JSON.stringify(['vitrine.position',base,String(account),view,false]), JSON.stringify({top:8320})],
     [JSON.stringify(['vitrine.position.v2',base,String(account),view,false]),
       JSON.stringify({top:1280,left:24,row:'44',day:'2026-12-03',offset:3})],
+    [JSON.stringify(['vitrine.position.v2',base,String(account),'international',false]),
+      JSON.stringify({top:960,left:72,row:'55',day:'2026-11-18',offset:4})],
   ]);
   const doc = page({local:preference,gated:true});
   const target = new URL(origin+base+'/vitrine?table=vyvoz&from=login&viewport=960');
@@ -169,6 +171,13 @@ async function check() {
   doc.api.prepareTrip(nextAccount,55,cookie);
   assert.equal(nextAccount.searchParams.get('tripView'),settled);
   assert.equal(doc.state.writes,1);
+  const international = new URL(origin+base+'/vitrine?table=international&from=login');
+  assert.equal(doc.api.prepareTrip(international,account,cookie),true);
+  assert.equal(international.searchParams.has('tripView'),false);
+  const both = JSON.parse(decodeURIComponent(doc.state.cookie.split('=')[1])).views;
+  assert.deepEqual(both[view],data.views[view]);
+  assert.deepEqual(both.international,{top:960,left:72,offset:4,units:30,row:'55',day:'2026-11-18'});
+  assert.equal(doc.api.prepareTrip(international,55,cookie),false,'The next user cannot inherit the saved position');
 
   let settle;
   doc.api.waitFor(new Promise(resolve => { settle=resolve; }));

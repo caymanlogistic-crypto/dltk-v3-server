@@ -355,9 +355,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $initialWindow=$initialGrid ? workspace_trip_initial_window($manifest,
         $canManageRows && isset($compactInputs['F']) && workspace_can('field','F','edit',$t['id']),
         count($manifest['tripGeneralDrafts']??[]),$viewportHint,$height,$firstTodayRow) : null;
-    if ($requestedRows===null && $t['slug']==='international' && isset($manifest['tripDateGroups'])) {
-        $initialWindow=workspace_trip_initial_window($manifest,false,count($manifest['tripGeneralDrafts']??[]),['top'=>30000000],$height,
-            dividerHeight:WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT)+['openAtEnd'=>true];
+    if ($requestedRows===null && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE && !$archive) {
+        $saved=workspace_trip_viewport_hint(['tripView'=>WORKSPACE_INTERNATIONAL_TABLE]);
+        $initialWindow=workspace_trip_initial_window($manifest,false,count($manifest['tripGeneralDrafts']??[]),
+            $saved??['top'=>30000000],$height,groupByMonth:true)+['openAtEnd'=>$saved===null];
     }
     $initialRows=$initialWindow!==null ? array_column($initialWindow['entries'],'row') : array_slice($rowIds,0,$isAvtovyvoz ? WORKSPACE_AVTOVYVOZ_PAGE_SIZE : 100);
     $wanted=$requestedRows===null ? $initialRows
