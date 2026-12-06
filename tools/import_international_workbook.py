@@ -295,7 +295,12 @@ def verify_target(cur, profile):
         raise RuntimeError("Unexpected local MySQL profile")
     cur.execute("SELECT login,id FROM users WHERE active=1")
     users=dict(cur.fetchall())
-    if users.keys()!=PREVIEW_USERS:
+    if not PREVIEW_USERS <= users.keys():
+        raise RuntimeError("Unexpected active accounts on the preview")
+    cur.execute("SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id=ur.role_id "
+                "GROUP BY ur.user_id HAVING COUNT(*)=1 AND MAX(r.code)='directory_intl_senior_manager'")
+    scoped_users={user_id for user_id, in cur.fetchall()}
+    if any(user_id not in scoped_users for login,user_id in users.items() if login not in PREVIEW_USERS):
         raise RuntimeError("Unexpected active accounts on the preview")
     cur.execute("SELECT id,columns_json FROM table_definitions WHERE slug='international' AND is_demo=TRUE")
     table_id,schema_json=cur.fetchone()

@@ -85,7 +85,8 @@ function workspace_catalog_has_palette(string $kind): bool {
 }
 function workspace_status_catalog(array $table): array {
     $id=wquery("SELECT c.id FROM catalogs c JOIN catalog_bindings b ON b.catalog_id=c.id WHERE b.table_id=? AND b.field_key='A' AND c.kind='status' LIMIT 1",[$table['id']])->fetchColumn();
-    $statuses=$id ? wquery('SELECT id,name,color,revision FROM catalog_entries WHERE catalog_id=? AND active=TRUE ORDER BY id',[$id])->fetchAll() : [];
+    $readable=$id && workspace_can('catalog',(string)$id,'view',$table['id']);
+    $statuses=$readable ? wquery('SELECT id,name,color,revision FROM catalog_entries WHERE catalog_id=? AND active=TRUE ORDER BY id',[$id])->fetchAll() : [];
     return ['id'=>(int)$id,'statuses'=>array_values(workspace_directory_order_entries($statuses,(int)$id)),'palette'=>workspace_palette()];
 }
 function workspace_catalog_validate_name(string $value): string {
@@ -315,6 +316,10 @@ function workspace_catalogs_endpoint(string $method): never {
         if (($b['action'] ?? '') === 'import_client_directory') json_response(workspace_import_client_directory($b));
         if(($b['action']??'')==='create_catalog'){
         $title=trim((string)($b['title']??''));$ids=array_values(array_unique(array_map('intval',$b['tableIds']??[])));$scope=$b['scope']??'local';$tables=array_column(workspace_tables(),'id');
+        $international=workspace_international_resources()['table'];
+        if (in_array($international,$ids,true) && ($scope!=='local' || count($ids)!==1)) {
+            throw new ApiError('forbidden','Для Международки доступны только её собственные справочники.',403);
+        }
         if($title===''||mb_strlen($title)>160||!$ids||array_diff($ids,$tables)||!in_array($scope,['local','shared'],true)||($scope==='local'&&count($ids)!==1))throw new ApiError('invalid_catalog','Укажите название и таблицы справочника.');
         workspace_begin();try{wquery('INSERT INTO catalogs(title,scope) VALUES(?,?)',[$title,$scope]);$id=(int)workspace_db()->lastInsertId();foreach($ids as $tid)wquery("INSERT INTO catalog_bindings VALUES(?,?,'')",[$id,$tid]);workspace_audit(['category'=>'catalog','label'=>'Справочник','after'=>['id'=>$id,'title'=>$title,'tableIds'=>$ids],'action'=>'create']);workspace_event('catalog.changed',['catalogId'=>$id]);workspace_commit();json_response(['id'=>$id]);}catch(Throwable $e){if(workspace_db()->inTransaction())workspace_db()->rollBack();throw $e;}
     }

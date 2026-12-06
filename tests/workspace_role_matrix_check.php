@@ -45,4 +45,16 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
     || in_array(true,workspace_trip_row_menu(false,false),true)) {
     throw new RuntimeException('Trip row menu visibility must honor both action permissions and independent item settings');
 }
+$international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
+$senior=['directory_senior_manager'];
+$overrides=['trip.edit'=>['directory_senior_manager'=>false]];
+if (!workspace_role_matrix_effective('trip.edit',$international,[])
+    || !workspace_role_matrix_effective('catalog.edit',$international,[])
+    || workspace_role_matrix_effective('trip.edit',$international,$overrides)
+    || !workspace_role_matrix_effective('users.password',$senior,[])
+    || workspace_role_matrix_effective('users.password',$international,[])
+    || workspace_role_matrix_effective('display.defaults',$international,[])) {
+    throw new RuntimeException('The International role inherits record edits without global employee or layout access');
+}
+
 echo "Role matrix compatibility passed\n";

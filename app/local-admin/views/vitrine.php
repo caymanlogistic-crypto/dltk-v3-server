@@ -70,7 +70,7 @@ $previewCatalogs = $previewTable ? vitrine_preview_catalog_menu($previewTable['i
 $inPreview = $previewTable && ($currentTable['id'] === $previewTable['id']
     || in_array($currentCatalogId, array_column($previewCatalogs, 'id'), true));
 $menuCatalogs = $inPreview ? $previewCatalogs : vitrine_bound_catalog_menu($workspaceTables);
-if ($previewTable) $workspaceTables[] = $previewTable;
+if ($previewTable && !in_array($previewTable['id'],array_column($workspaceTables,'id'),true)) $workspaceTables[] = $previewTable;
 
 foreach ($menuCatalogs as $item) {
     $kind = $item['kind'];

@@ -86,7 +86,11 @@ try {
         require __DIR__.'/views/workspace.php';
         return;
     }
-    if($path==='/'||$path==='/index.php'){header('Location: '.app_url_path('/vitrine?table=vyvoz'),true,302);return;}
+    if ($path==='/' || $path==='/index.php') {
+        $defaultTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
+        header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
+        return;
+    }
     if($path==='/api/vitrine/directory-excel') { require __DIR__.'/src/Vitrine.php'; workspace_directory_excel_endpoint(); }
     if($path==='/api/vitrine/terminal-tariff-excel') {
         require __DIR__.'/src/WorkspaceTerminalTariffExcel.php';
@@ -105,16 +109,19 @@ try {
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
         && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access'],true)) {
-        $tripTableId=wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn();
-        $canOpenTrips=$tripTableId!==false && workspace_can('table',(string)$tripTableId,'view',(int)$tripTableId)
+        $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
+        $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
+        $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)
             && workspace_role_matrix_can('trip.main');
         http_response_code(403);
         header('Content-Type: text/html; charset=utf-8');
         $vitrinePageMessage=[
             'title'=>'Доступ к разделу закрыт',
             'description'=>$e->publicMessage,
-            'url'=>app_url_path($canOpenTrips ? '/vitrine?table=vyvoz&tripView=main' : '/login'),
-            'link'=>$canOpenTrips ? 'К рабочей таблице' : 'Войти под другой учётной записью',
+            'url'=>app_url_path($canOpenWorkingTable
+                ? ($workingTable==='vyvoz' ? '/vitrine?table=vyvoz&tripView=main' : '/vitrine?table='.$workingTable)
+                : '/login'),
+            'link'=>$canOpenWorkingTable ? 'К рабочей таблице' : 'Войти под другой учётной записью',
         ];
         require __DIR__.'/views/vitrine.php';
         return;

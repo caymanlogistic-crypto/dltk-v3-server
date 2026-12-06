@@ -49,7 +49,10 @@ ACTIVE_ACCOUNT = (
     "u.active=1 AND NOT EXISTS (SELECT 1 FROM workspace_meta p "
     "WHERE p.`key`=CONCAT('employee_access_paused_',u.id))"
 )
-RAW_EVENTS_ALLOWED = "NOT EXISTS (SELECT 1 FROM access_rules)"
+RAW_EVENTS_ALLOWED = (
+    "NOT EXISTS (SELECT 1 FROM access_rules) "
+    "AND NOT EXISTS (SELECT 1 FROM table_definitions WHERE slug='international')"
+)
 
 
 def authenticate(ticket):

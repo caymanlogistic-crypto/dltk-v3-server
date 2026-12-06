@@ -18,6 +18,7 @@ require_once __DIR__.'/WorkspaceRoleDirectory.php';
 require_once __DIR__.'/WorkspaceCatalogDirectory.php';
 require_once __DIR__.'/WorkspaceClientOrderStatuses.php';
 require_once __DIR__.'/WorkspaceFlightStatusGrid.php';
+require_once __DIR__.'/WorkspaceInternationalAccess.php';
 require_once __DIR__.'/WorkspaceGridPreferences.php';
 require_once __DIR__.'/WorkspaceColumnFilters.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
@@ -66,8 +67,11 @@ function workspace_current_user(): array {
 }
 function workspace_current_role_codes(): array {
     static $codes;
-    return $codes ??= wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
+    if ($codes!==null) return $codes;
+    $assigned=wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
         [workspace_current_user()['id']])->fetchAll(PDO::FETCH_COLUMN);
+    return $codes=in_array(WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,$assigned,true)
+        ? [WORKSPACE_INTERNATIONAL_SENIOR_MANAGER] : $assigned;
 }
 function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
@@ -96,7 +100,8 @@ function workspace_auth_route(string $path): void {
                     'account'=>(int)$u['id'],'viewportCookie'=>workspace_trip_viewport_cookie()]);
             }
             $landing='/workspace?section=history';
-            $loginTable = runtime_config()['APP_LOGIN_TABLE'] ?? null;
+            $loginTable = workspace_international_only()
+                ? WORKSPACE_INTERNATIONAL_TABLE : (runtime_config()['APP_LOGIN_TABLE'] ?? null);
             $tables = wquery(
                 "SELECT id,slug FROM table_definitions WHERE is_demo=FALSE OR slug=?
                  ORDER BY (slug=?) DESC,(slug='vyvoz') DESC,id",
@@ -143,11 +148,15 @@ function workspace_can(string $type,string $resource,string $action,?int $tableI
         if (($status=workspace_role_matrix_status($resource))!==null &&
             (!workspace_role_matrix_can($status) || ($action==='edit' && !workspace_role_matrix_can('status.edit')))) return false;
     }
-    if ($type==='table' && $action==='edit' && !workspace_role_matrix_can('trip.edit')) return false;
+    if ($type==='table') {
+        if ($action==='edit' && !workspace_role_matrix_can('trip.edit')) return false;
+        if ($action==='view' && workspace_international_only() && !workspace_role_matrix_can('trip.main')) return false;
+    }
     static $readRules=[];
     $readOnly=in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true);
     $rules=$GLOBALS['workspaceAccessSnapshot']??($readOnly
         ? ($readRules[$u['id']]??=workspace_access_rules($u['id'])) : workspace_access_rules($u['id']));
+    if (!workspace_international_access_allowed($type,$resource,$action,$tableId,$rules)) return false;
     foreach($rules as $r){
         $object=$r['resource_type']===$type&&in_array($r['resource_id'],['*',$resource],true);
         $parent=$tableId!==null&&$r['resource_type']==='table'&&in_array($r['resource_id'],['*',(string)$tableId],true);
@@ -306,7 +315,8 @@ function workspace_trip_view_layout(array $grid,string $view): array {
 }
 
 function workspace_table(?string $slug=null): array {
-    $slug=$slug??(is_string($_GET['table']??null)?$_GET['table']:'vyvoz');
+    $slug=$slug??(is_string($_GET['table']??null) ? $_GET['table']
+        : (workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz'));
     $t=wquery('SELECT * FROM table_definitions WHERE slug=?',[$slug])->fetch();if(!$t)throw new ApiError('table_not_found','Таблица не найдена.',404);
     $t['id']=(int)$t['id'];workspace_require('table',(string)$t['id'],'view',$t['id']);$t['columns']=json_decode($t['columns_json'],true);
     $t['title']=workspace_table_display_title($t['slug'],$t['title']);
@@ -509,8 +519,11 @@ function workspace_event(string $type,array $payload): int {
     wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);
     return (int)workspace_db()->lastInsertId();
 }
+const WORKSPACE_RAW_EVENTS_ALLOWED = "NOT EXISTS (SELECT 1 FROM access_rules)
+    AND NOT EXISTS (SELECT 1 FROM table_definitions WHERE slug='".WORKSPACE_INTERNATIONAL_TABLE."')";
+
 function workspace_realtime_restricted(): bool {
-    return (bool)wquery('SELECT EXISTS(SELECT 1 FROM access_rules)')->fetchColumn();
+    return !(bool)wquery('SELECT '.WORKSPACE_RAW_EVENTS_ALLOWED)->fetchColumn();
 }
 function workspace_require_raw_events(): void {
     if (workspace_realtime_restricted()) {
@@ -531,7 +544,8 @@ function workspace_audit(array $e): int {
 function workspace_tables(): array {
     $tables=wquery('SELECT t.id,t.slug,t.title,t.is_demo,COUNT(r.id) AS rowCount
         FROM table_definitions t LEFT JOIN records r ON r.table_id=t.id AND r.archived=FALSE
-        WHERE t.is_demo=FALSE GROUP BY t.id ORDER BY t.id')->fetchAll();
+        WHERE t.is_demo=FALSE OR t.slug=? GROUP BY t.id ORDER BY t.id',
+        [workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : ''])->fetchAll();
     $visible=[];
     foreach ($tables as $table) {
         $id=(int)$table['id'];
@@ -599,12 +613,12 @@ function workspace_api(string $path): never {
         if (wquery('INSERT INTO ws_tickets(token_hash,user_id,expires_at)
             SELECT ?,u.id,UTC_TIMESTAMP(6)+INTERVAL 30 SECOND FROM users u
             WHERE u.id=? AND u.active=1 AND u.auth_version=? AND NOT '.WORKSPACE_EMPLOYEE_ACCESS_PAUSED_SQL.'
-                AND NOT EXISTS (SELECT 1 FROM access_rules)',
+                AND '.WORKSPACE_RAW_EVENTS_ALLOWED,
             [hash('sha256',$ticket),$u['id'],$u['auth_version']])->rowCount()!==1) {
             workspace_require_raw_events();
             throw new ApiError('unauthenticated','Войдите в систему.',401);
         }
-        $cursor=(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events WHERE NOT EXISTS (SELECT 1 FROM access_rules)')->fetchColumn();
+        $cursor=(int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events WHERE '.WORKSPACE_RAW_EVENTS_ALLOWED)->fetchColumn();
         workspace_require_raw_events();
         json_response(['ticket'=>$ticket,'url'=>runtime_config()['WS_URL'],'cursor'=>$cursor,'userId'=>$u['id']]);
     }
@@ -616,7 +630,7 @@ function workspace_api(string $path): never {
         workspace_require_raw_events();
         $after=max(0,(int)($_GET['after']??0));$events=[];$cursor=$after;
         $batch=wquery('SELECT id,event_type,payload FROM outbox_events WHERE id>?
-            AND NOT EXISTS (SELECT 1 FROM access_rules) ORDER BY id LIMIT 200',[$after])->fetchAll();
+            AND '.WORKSPACE_RAW_EVENTS_ALLOWED.' ORDER BY id LIMIT 200',[$after])->fetchAll();
         workspace_require_raw_events();
         foreach($batch as $e){$cursor=(int)$e['id'];$p=json_decode($e['payload'],true);if(isset($p['userId'])&&(int)$p['userId']!==workspace_current_user()['id'])continue;unset($p['_undoActor']);$events[]=['id'=>$cursor,'event'=>$e['event_type'],'data'=>$p];}
         json_response(['events'=>$events,'cursor'=>$cursor]);
@@ -721,8 +735,8 @@ function workspace_api(string $path): never {
                 }
                 $action=$b['action']??'';
                 if (!in_array($action,['archive','restore'],true)) throw new ApiError('invalid_action','Неизвестное действие.');
+                if ($t['slug']==='vyvoz' || workspace_international_only()) workspace_role_matrix_require('trip.'.$action);
                 if ($t['slug']==='vyvoz') {
-                    workspace_role_matrix_require('trip.'.$action);
                     workspace_write_table_row_state($t,$r,$action,null,publish:false);
                 } else {
                     $archived=$action==='archive';

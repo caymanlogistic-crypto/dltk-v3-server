@@ -48,7 +48,7 @@ function vitrine_catalog_links(array $table): array {
 }
 
 function vitrine_login_preview_table(): ?array {
-    $slug = runtime_config()['APP_LOGIN_TABLE'] ?? '';
+    $slug = workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : (runtime_config()['APP_LOGIN_TABLE'] ?? '');
     if ($slug === '') return null;
 
     $table = wquery('SELECT id,slug,title FROM table_definitions WHERE slug=? AND is_demo=TRUE', [$slug])->fetch();

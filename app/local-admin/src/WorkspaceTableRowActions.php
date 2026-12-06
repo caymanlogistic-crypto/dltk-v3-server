@@ -200,7 +200,7 @@ function workspace_table_row_action(array $body): array {
     $table=workspace_table();
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $action=$body['action'];
-    if ($table['slug']==='vyvoz') {
+    if ($table['slug']==='vyvoz' || workspace_international_only()) {
         $permission=['archive'=>'trip.archive','restore'=>'trip.restore','delete'=>'trip.delete','check_delete'=>'trip.delete'][$action]??null;
         if ($permission!==null) workspace_role_matrix_require($permission);
     }
