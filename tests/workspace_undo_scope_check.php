@@ -44,8 +44,14 @@ scope_check([scope_change('workspace_meta',null,['key'=>'table_layout_defaults_7
 scope_check([scope_change('user_view_preferences',null,['table_id'=>'7'])],7);
 scope_check([scope_change('user_view_preferences',null,['table_id'=>'7']),
     scope_change('workspace_meta',null,['key'=>'grid_color_preset_3'])],7);
-scope_check([scope_change('catalog_entries',null,['catalog_id'=>'27']),
-    scope_change('workspace_meta',null,['key'=>'directory_excel_order_27'])],1);
+$privateCatalog=scope_change('catalog_entries',null,['catalog_id'=>'27']);
+$privateCatalogOrder=scope_change('workspace_meta',null,['key'=>'directory_excel_order_27']);
+scope_check([$privateCatalog,$privateCatalogOrder],0);
+if (!workspace_undo_international_catalog_change($privateCatalog,1)
+    || !workspace_undo_international_catalog_change($privateCatalogOrder,1)
+    || workspace_undo_international_catalog_change($avtoNote,1)) {
+    throw new RuntimeException('Unexpected catalog Undo audience');
+}
 scope_check([scope_change('catalog_entries',null,['catalog_id'=>'77'])],0);
 scope_check([scope_change('workspace_meta',null,['key'=>'grid_color_preset_default'])],0);
 scope_check([$international,scope_change('workspace_meta',null,['key'=>'grid_color_preset_default'])],0);

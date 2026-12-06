@@ -81,7 +81,6 @@ function workspace_undo_scope_table_id(int|string $batch): int {
             switch ($change['table_name']) {
                 case 'records':
                 case 'user_view_preferences':
-                case 'catalog_bindings':
                     $tables[(int)$row['table_id']]=true;
                     break;
                 case 'cell_versions':
@@ -90,12 +89,6 @@ function workspace_undo_scope_table_id(int|string $batch): int {
                 case 'fleet_trip_origins':
                 case 'unload_point_origins':
                     $records[(int)$row['record_id']]=true;
-                    break;
-                case 'catalogs':
-                case 'catalog_entries':
-                    $catalog=(int)($change['table_name']==='catalogs' ? $row['id'] : $row['catalog_id']);
-                    if (!$owner=workspace_international_catalog_owner($catalog)) return 0;
-                    $tables[$owner]=true;
                     break;
                 case 'workspace_meta':
                     $key=$row['key'];
@@ -106,9 +99,6 @@ function workspace_undo_scope_table_id(int|string $batch): int {
                         $records[(int)$match[1]]=true;
                     } elseif (preg_match('/^grid_color_preset_\d+$/D',$key)) {
                         // A personal preset can accompany a table layout without changing its scope.
-                    } elseif (preg_match('/^(?:catalog_(?:layout|width)_defaults|catalog_preferences_\d+|directory_excel_order)_(\d+)$/D',$key,$match)) {
-                        if (!$owner=workspace_international_catalog_owner((int)$match[1])) return 0;
-                        $tables[$owner]=true;
                     } elseif (preg_match('/^directory_(?:(?:layout|width)_defaults|preferences_\d+)_vyvoz-(?:terminal-expenses|counterparty-settlements)$/D',$key)) {
                         $tripLayout=true;
                     } else {
@@ -224,6 +214,29 @@ function workspace_undo_requires_reload(array $change): bool {
     if ($change['table_name']!=='workspace_meta') return false;
     $row = json_decode($change['after_row']??$change['before_row'],true,512,JSON_THROW_ON_ERROR);
     return (bool)preg_match('/^(?:grid_color_preset|(?:table|directory|catalog)_(?:layout_defaults|preferences)|terminal_tariff)_/D',$row['key']);
+}
+
+/** Catalog Undo uses the global stack, but operations on private catalogs still have a private audience. */
+function workspace_undo_international_catalog_change(array $change,int $internationalId): bool {
+    if (!$internationalId) return false;
+    foreach (array_unique(array_filter([$change['before_row'],$change['after_row']])) as $image) {
+        $row=json_decode($image,true,512,JSON_THROW_ON_ERROR);
+        switch ($change['table_name']) {
+            case 'catalog_bindings':
+                if ((int)$row['table_id']===$internationalId) return true;
+                break;
+            case 'catalogs':
+            case 'catalog_entries':
+                $catalog=(int)($change['table_name']==='catalogs' ? $row['id'] : $row['catalog_id']);
+                if (workspace_international_catalog_owner($catalog)===$internationalId) return true;
+                break;
+            case 'workspace_meta':
+                if (preg_match('/^(?:catalog_(?:layout|width)_defaults|catalog_preferences_\d+|directory_excel_order)_(\d+)$/D',
+                    $row['key'],$match) && workspace_international_catalog_owner((int)$match[1])===$internationalId) return true;
+                break;
+        }
+    }
+    return false;
 }
 
 /** Record only affected views and the rows they need to invalidate. */
@@ -974,7 +987,10 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             $previous = $scope!==null ? [] : null;
             $reload = false;
             $moveContext=null;
+            $internationalId=workspace_international_resources()['table'];
+            $privateCatalog=false;
             foreach ($changes as $change) {
+                $privateCatalog=$privateCatalog || workspace_undo_international_catalog_change($change,$internationalId);
                 $reload = $reload || workspace_undo_requires_reload($change);
                 workspace_undo_collect_view_change($viewImpact,$change,(int)$actor['id']);
                 workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later,$previous,$batch,$redo,$moveContext);
@@ -986,16 +1002,17 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             wquery('UPDATE workspace_undo_batches SET undone=?,transition=transition+1 WHERE id=?',[(int)!$redo,$batch['id']]);
             $audit = ['category'=>'undo','label'=>$redo ? 'Возврат отменённого действия' : 'Отмена последнего действия',
                 'action'=>$redo ? 'redo' : 'undo'];
-            if ($scopeTableId>0) $audit['tableId']=$scopeTableId;
-            if (count($records)===1) {
+            if ($scopeTableId>0 || $privateCatalog) $audit['tableId']=$privateCatalog ? $internationalId : $scopeTableId;
+            if (count($records)===1 && !$privateCatalog) {
                 $id = array_key_first($records);
                 $record = wquery('SELECT table_id,row_num FROM records WHERE id=?',[$id])->fetch();
                 if ($record) $audit += ['tableId'=>$record['table_id'],'row'=>$record['row_num'],'recordId'=>$id];
             }
             workspace_audit($audit);
             [$viewChange,$refreshRows]=workspace_undo_view_change($viewImpact,$scope);
-            $eventId=workspace_event('workspace.undo',['actorId'=>$actor['id'],'scopeTableId'=>$scopeTableId,
-                'reload'=>$reload,'viewChange'=>$viewChange]);
+            $event=['actorId'=>$actor['id'],'scopeTableId'=>$scopeTableId,'reload'=>$reload,'viewChange'=>$viewChange];
+            if ($privateCatalog) $event['_internationalPrivate']=true;
+            $eventId=workspace_event('workspace.undo',$event);
             $targets = $previous===null ? ['restoredCells'=>[],'restoredSlots'=>[]]
                 : workspace_undo_flash_targets($scope,$previous,$actual,$markupBefore,$batch);
             return [$redo ? 'redone' : 'undone'=>true,'eventId'=>$eventId,
@@ -1012,7 +1029,7 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
 function workspace_undo_legacy_scope(string $referer,string $appUrl,string $vitrinePath): ?string {
     $source=parse_url($referer);
     $app=parse_url($appUrl);
-    if (!is_array($source) || !is_array($app) || isset($source['user'],$source['pass'])
+    if (!is_array($source) || !is_array($app) || isset($source['user']) || isset($source['pass'])
         || ($source['path']??null)!==$vitrinePath
         || !in_array($source['scheme']??null,['http','https'],true)
         || ($source['scheme']??null)!==($app['scheme']??null)
