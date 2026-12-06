@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripExpenseMax.php';
+require_once __DIR__.'/WorkspaceMarginRules.php';
+
 const WORKSPACE_UNDO_LIMIT = 20;
 const WORKSPACE_UNDO_BROADCAST_ROW_LIMIT = 500;
 const WORKSPACE_UNDO_BROADCAST_RANGE_LIMIT = 6000;
@@ -518,6 +521,19 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
         if ($before===null) workspace_undo_conflict();
     }
     if ($table==='catalog_entries' && $current!==null) workspace_trip_require_delivered_status_entry($current,$before);
+    if ($table==='records' && $before!==null && !(int)$before['archived']) {
+        $previousValues=workspace_undo_image($current['values_json']??null);
+        $nextValues=workspace_undo_image($before['values_json']);
+        if (!empty($nextValues['tripExpenseMarginOverride'])
+            && workspace_trip_amount_minor($nextValues['Y']??null)!==workspace_trip_amount_minor($previousValues['Y']??null)
+            && wquery('SELECT slug FROM table_definitions WHERE id=?',[$before['table_id']])->fetchColumn()==='vyvoz') {
+            if (!workspace_trip_can_override_minimum_margin()) {
+                throw new ApiError('margin_rule_override_forbidden','Восстановить расход с маржой ниже минимума может старший логист.',403);
+            }
+            $actor=workspace_current_user();
+            workspace_trip_expense_max_enqueue((int)$before['row_num'],$actor['name']);
+        }
+    }
     $key = wjson([$table,$args]);
     $restored[$table][$key] = $before;
     if ($previous!==null && in_array($table,['records','cell_versions'],true)
