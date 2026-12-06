@@ -46,18 +46,18 @@
   const emptyFleet={tractors:[],trailers:[]};
   let active;
 
-  function explainOrder(message) {
-    window.VitrineTripDelivered?.tripOrderHint(message);
+  function explainOrder(warning) {
+    return warning?.showModal && window.VitrineTripDelivered?.tripOrderHint(warning.message);
   }
   function showError(field,message) {
     field.textContent=message;
     field.hidden=false;
   }
   function assignmentWarning(state,carrierKey) {
-    if (carrierKey!==state.originalCarrier) return 'Изменение перевозчика ещё не сохранено.';
-    if (!carrierKey) return 'Перевозчик пока не назначен.';
-    return state.data.expenseSaved ? '' :
-      'Для выбранного перевозчика ещё нет сохранённого расхода.';
+    if (carrierKey!==state.originalCarrier) return {message:'Изменение перевозчика ещё не сохранено.',showModal:true};
+    if (!carrierKey) return {message:'Перевозчик пока не назначен.',showModal:true};
+    return state.data.expenseSaved ? null :
+      {message:'Сначала сохраните расход в столбце Y.',showModal:false};
   }
   async function readResult(response) {
     const result=await response.json();
@@ -146,7 +146,7 @@
     state.tractor.addButton.disabled=state.trailer.addButton.disabled=state.saving || assignmentsLocked || !hasCarrier;
     if (state.driver) state.driver.field.disabled=state.driver.addButton.disabled=state.saving || assignmentsLocked;
     const warnings=[];
-    if (assignmentsLocked) warnings.push(state.assignmentWarning);
+    if (assignmentsLocked) warnings.push(state.assignmentWarning.message);
     if (state.legacyVehicle) warnings.push('Сейчас в рейсе: '+state.data.vehicle+'.');
     if (hasCarrier && !state.fleet.tractors.length) warnings.push('У перевозчика нет тягачей в справочнике.');
     fleetStatus.textContent=warnings.join(' ');
@@ -240,7 +240,7 @@
       if (error.code==='trip_transport_expense_required') {
         state.data.expenseSaved=false;
         update(state);
-        explained=window.VitrineTripDelivered?.tripOrderHint(error.message);
+        explained=explainOrder(state.assignmentWarning);
       }
       if (!explained && !state.request.signal.aborted) showError(addError,error.message);
     } finally {
@@ -362,6 +362,7 @@
       state.requestId=crypto.randomUUID();
     }
     const returnFocus=document.activeElement;
+    const inlineExpenseHint=Boolean(state.originalCarrier) && state.carrier.resolveValue()===state.originalCarrier;
     saveError.hidden=true;
     state.saving=true;
     state.carrier.field.disabled=cancel.disabled=true;
@@ -374,7 +375,7 @@
       const options={method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
         body:JSON.stringify({...payload,requestId:state.requestId})};
-      const write=(window.VitrineTripDelivered?.write(fetch,url,options) ?? fetch(url,options)).then(readResult);
+      const write=(window.VitrineTripDelivered?.write(fetch,url,options,{inlineExpenseHint}) ?? fetch(url,options)).then(readResult);
       const rowChange=write.then(value=>Boolean(value.createdRow || value.carrierChanged),()=>false);
       for (const field of ['o','s','p']) window.VitrineRows.trackRowWrite(state.requestId+'.'+field,rowChange);
       result=await write;
@@ -391,8 +392,9 @@
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
-      if (error.code==='trip_transport_expense_required') state.data.expenseSaved=false;
-      if (!cancelled && !error.tripOrderExplained) {
+      const expenseMissing=error.code==='trip_transport_expense_required';
+      if (expenseMissing) state.data.expenseSaved=false;
+      if (!cancelled && !error.tripOrderExplained && !(expenseMissing && inlineExpenseHint && dialog.open)) {
         const message=result ? 'Рейс сохранён. Обновите таблицу.' : error.message;
         if (dialog.open) showError(saveError,message);
         else window.VitrineTripDelivered?.tripError(message);
