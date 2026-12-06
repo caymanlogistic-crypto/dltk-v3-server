@@ -6,6 +6,7 @@
   const allowed = () => !gate || gate.active();
   if (!allowed()) return;
   const pollOnly = ['history','reports'].includes(document.body?.dataset.workspaceSection);
+  const scopeOnly = document.querySelector('meta[name="workspace-scoped-live"]')?.content === '1';
   const initialCursor = document.querySelector('meta[name="workspace-event-cursor"]')?.content;
   let socket = null, stopped = false, cursor = initialCursor != null && /^\d+$/.test(initialCursor) ? Number(initialCursor) : null, retry = 0, timer = null, fallbackTimer = null, polling = false;
   let scopedPolling = false, scopedTimer = null, scopedRead = false;
@@ -15,7 +16,7 @@
     for (const fn of listeners) fn(detail);
     window.dispatchEvent(new CustomEvent('workspace:event', {detail}));
   }
-  if (gate?.usesParentLive()) {
+  if (!scopeOnly && gate?.usesParentLive()) {
     const parentLive = window.parent.WorkspaceLive;
     if (!parentLive) return;
     const unsubscribe = parentLive.subscribe(detail => { if (allowed()) change(detail); });
@@ -85,7 +86,7 @@
     return result?.error?.code==='restricted_events_pending';
   }
   async function fallback() {
-    if (!allowed() || polling || stopped || scopedPolling || (pollOnly && document.hidden)
+    if (scopeOnly || !allowed() || polling || stopped || scopedPolling || (pollOnly && document.hidden)
       || cursor === null || authenticated) return;
     polling = true;
     try {
@@ -107,7 +108,7 @@
     if (!fallbackTimer) fallbackTimer = setInterval(fallback, 2500);
   }
   async function connect() {
-    if (pollOnly || stopped || scopedPolling || !allowed() || connecting || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
+    if (scopeOnly || pollOnly || stopped || scopedPolling || !allowed() || connecting || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
     connecting = true;
     try {
       const response = await fetch(window.DltkPaths.path('/api/workspace/ws-ticket'), {method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},credentials:'same-origin',body:'{}'});
@@ -163,6 +164,7 @@
   if (!pollOnly) setInterval(()=>{if(editing)sendEditing();},5000);
   function startLive() {
     if (scopedPolling) { scheduleScopedRead(); return; }
+    if (scopeOnly) { enterScopedPolling(); return; }
     if (pollOnly) {
       status('polling');
       fallbackTimer = setInterval(fallback, 2500);

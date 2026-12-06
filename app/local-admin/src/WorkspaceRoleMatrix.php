@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/WorkspaceInternationalAccess.php';
 
 const WORKSPACE_ROLE_MATRIX_KEY = 'role_access_matrix_v1';
 const WORKSPACE_ROLE_MATRIX_SENIOR = ['directory_senior_manager','directory_senior_logist'];
@@ -164,6 +165,10 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
     $definition=workspace_role_matrix_definitions()[$permission]??null;
     if ($definition===null) throw new LogicException('Unknown role permission: '.$permission);
     if ($permission==='account.logout') return true;
+    if ($role===WORKSPACE_INTERNATIONAL_SENIOR_MANAGER) {
+        return workspace_international_senior_permission($permission)
+            && workspace_role_matrix_value($permission,'directory_senior_manager',$overrides);
+    }
     return $overrides[$permission][$role]??($role==='superadmin' || $definition[1]===null ||
         in_array($role,$definition[1],true));
 }

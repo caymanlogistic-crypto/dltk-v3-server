@@ -1,5 +1,6 @@
 <?php
 $compactTripRows = ($data['table']['slug'] ?? null)==='vyvoz' && empty($catalogGrid);
+$selectableSavedRows = empty($catalogGrid) && !in_array($_GET['archive']??null,['1','all'],true) && workspace_vitrine_supports_row_selection($data['table']['slug']??'');
 $exportTripValues = $compactTripRows && !empty($exportTripValues);
 $deliveredOverride = !empty($data['tripDeliveredOverride']);
 $settlementView = $compactTripRows && !$exportTripValues && ($data['table']['tripView']??null)==='counterparty-settlements';
@@ -28,9 +29,12 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
 }
 ?>
           <?php foreach ($initialTripRows ?? $rows as $row): ?>
-            <?php if (isset($row['divider'])): $divider=$row['divider']; $today=$divider['key']===($data['tripDateToday']??null); ?>
+            <?php if (isset($row['divider'])):
+                $divider=$row['divider'];
+                $band=!empty($internationalDates);
+                $today=!$band && $divider['key']===($data['tripDateToday']??null); ?>
             <tr data-trip-date-divider="<?= $escape($divider['key']) ?>" data-trip-date-key="<?= $escape($divider['key']) ?>"
-                data-trip-date-label="<?= $escape($divider['label']) ?>"<?= $today ? ' data-trip-today' : '' ?> aria-hidden="true"><td colspan="<?= $visibleColspan ?>"><span><?= $escape($divider['label'].($today ? ' — СЕГОДНЯ' : '')) ?></span></td></tr>
+                data-trip-date-label="<?= $escape($divider['label']) ?>"<?= $band ? ' data-trip-date-band' : '' ?><?= $today ? ' data-trip-today' : '' ?> aria-hidden="true"><td colspan="<?= $visibleColspan ?>"><?php if (!$band): ?><span><?= $escape($divider['label'].($today ? ' — СЕГОДНЯ' : '')) ?></span><?php endif; ?></td></tr>
             <?php continue; endif; ?>
             <?php if ($exportTripValues): ?>
             <tr data-vitrine-row data-row-number="<?= (int)$row['rowIndex'] ?>">
@@ -56,7 +60,8 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 <?php if (isset($row['tripDraftDate'])): ?>data-trip-day-slot data-trip-draft-date="<?= $escape($row['tripDraftDate']) ?>"
                     aria-label="<?= $escape('Новая строка на '.$row['tripDraftDate']) ?>"<?php if (isset($row['tripDraftAnchor'])): ?> data-trip-draft-anchor="<?= (int)$row['tripDraftAnchor'] ?>"<?php endif; ?><?php endif; ?>
                 data-row-number="<?= (int)$row['rowIndex'] ?>">
-            <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && (($compactTripRows && $row['rowIndex']>0) || !empty($row['tripDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($row['rowLabel'] ?? $row['rowIndex']) ?><?php if (!$exportTripValues && !empty($row['rowActions'])): ?><button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu aria-label="Действия со строкой <?= $escape($row['rowLabel']) ?>" aria-haspopup="menu" aria-expanded="false" aria-controls="directory-row-menu" tabindex="-1">⋯</button><?php endif; ?></th>
+            <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && (($selectableSavedRows && $row['rowIndex']>0) ||
+                !empty($row['selectableDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($row['rowLabel'] ?? $row['rowIndex']) ?><?php if (!$exportTripValues && !empty($row['rowActions'])): ?><button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu aria-label="Действия со строкой <?= $escape($row['rowLabel']) ?>" aria-haspopup="menu" aria-expanded="false" aria-controls="directory-row-menu" tabindex="-1">⋯</button><?php endif; ?></th>
             <?php foreach ($columns as $column): ?>
             <?php
               $letter = $column['letter'];

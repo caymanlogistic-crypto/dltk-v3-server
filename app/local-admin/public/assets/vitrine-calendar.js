@@ -311,6 +311,9 @@
         ? {kind:'date',min:shiftToday(-10),max:shiftToday(60)}
         : {kind:'date',min:'2000-01-01',max:'2099-12-31',required:document.body.dataset.vitrineCatalogKind==='margin-rules'};
     }
+    if (!config && cell.dataset.compactInput==='documentDate') {
+      config={kind:'date',fullYear:true,min:'2000-01-01',max:'2099-12-31'};
+    }
     if (!config && dropoffDate) config={kind:'dropoff',min:'2000-01-01',max:'2099-12-31'};
     if (config) attach(panel,config.kind==='dropoff' ? dropoffDate : field,config);
   });

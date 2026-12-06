@@ -4,6 +4,7 @@
   const gridCell = 'td[data-edit-cell]';
   const visibleCell = 'td:not([data-virtual-spacer] > td)';
   const tripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
+  const selectableOrderRows = tripGrid || document.body.hasAttribute('data-vitrine-row-selection');
   let menu = null;
   let source = null;
   let menuKeydown = null;
@@ -21,7 +22,7 @@
   }
 
   function passiveTripTarget(target) {
-    return tripGrid && target.matches(gridCell+', [data-trip-row-selector]');
+    return selectableOrderRows && target.matches(gridCell+', [data-trip-row-selector]');
   }
 
   function clipboardEvent(target,type,data) {
@@ -49,7 +50,7 @@
       return;
     }
     if (target.matches(gridCell)) {
-      if (tripGrid) return window.VitrineGrid.pasteText(target,value,window.VitrineGrid.clipboardCellOptions(target,html));
+      if (selectableOrderRows) return window.VitrineGrid.pasteText(target,value,window.VitrineGrid.clipboardCellOptions(target,html));
       window.VitrineGrid.select(target);
     }
     const data = new DataTransfer();
@@ -148,7 +149,7 @@
         catch { report('Не удалось скопировать значение в буфер обмена.'); }
       }),item('Вставить',actions.paste,async ()=>{
         close(true);
-        if (tripGrid && target.matches(gridCell) && window.VitrineRowClipboard) {
+        if (selectableOrderRows && target.matches(gridCell) && window.VitrineRowClipboard) {
           try { await window.VitrineRowClipboard.paste(target); }
           catch (error) { report(error.message); }
           return;

@@ -71,6 +71,56 @@ function workspace_undo_capture(int $actorId,string $authority): string {
     return $id;
 }
 
+/** Determine the owner from the saved changes, including batches created before scopes existed. */
+function workspace_undo_scope_table_id(int|string $batch): int {
+    $tables=$records=[];
+    $tripLayout=false;
+    foreach (wquery('SELECT table_name,before_row,after_row FROM workspace_undo_changes WHERE batch_id=?',[$batch]) as $change) {
+        foreach (array_unique(array_filter([$change['before_row'],$change['after_row']])) as $image) {
+            $row=json_decode($image,true,512,JSON_THROW_ON_ERROR);
+            switch ($change['table_name']) {
+                case 'records':
+                case 'user_view_preferences':
+                    $tables[(int)$row['table_id']]=true;
+                    break;
+                case 'cell_versions':
+                case 'record_references':
+                case 'fleet_trip_documents':
+                case 'fleet_trip_origins':
+                case 'unload_point_origins':
+                    $records[(int)$row['record_id']]=true;
+                    break;
+                case 'workspace_meta':
+                    $key=$row['key'];
+                    if (preg_match('/^trip-(?:row-order|general-drafts|vacated-slot)-(\d+)(?:-|$)/D',$key,$match)
+                        || preg_match('/^table_(?:layout|width)_defaults_(\d+)$/D',$key,$match)) {
+                        $tables[(int)$match[1]]=true;
+                    } elseif (preg_match('/^directory_deleted_record_(\d+)$/D',$key,$match)) {
+                        $records[(int)$match[1]]=true;
+                    } elseif (preg_match('/^grid_color_preset_\d+$/D',$key)) {
+                        // A personal preset can accompany a table layout without changing its scope.
+                    } elseif (preg_match('/^directory_(?:(?:layout|width)_defaults|preferences_\d+)_vyvoz-(?:terminal-expenses|counterparty-settlements)$/D',$key)) {
+                        $tripLayout=true;
+                    } else {
+                        return 0;
+                    }
+                    break;
+                default:
+                    return 0;
+            }
+        }
+    }
+    if ($tripLayout) $tables[(int)wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn()]=true;
+    foreach (array_chunk(array_keys($records),500) as $ids) {
+        $placeholders=implode(',',array_fill(0,count($ids),'?'));
+        foreach (wquery("SELECT id,table_id FROM records WHERE id IN ($placeholders)",$ids) as $record) {
+            $tables[(int)$record['table_id']]=true;
+            unset($records[(int)$record['id']]);
+        }
+    }
+    return !$records && count($tables)===1 ? array_key_first($tables) : 0;
+}
+
 function workspace_undo_finish(): void {
     $batch = $GLOBALS['workspaceUndoBatch']??null;
     if ($batch===null) return;
@@ -88,25 +138,27 @@ function workspace_undo_finish(): void {
     $outbox = wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
     $audit = wquery('SELECT COALESCE(MAX(id),0) FROM change_history')->fetchColumn();
     $protected = (int)$changes['protected'];
+    $scopeTableId=$protected ? 0 : workspace_undo_scope_table_id($batch);
+    wquery('UPDATE workspace_undo_batches SET protected_change=?,check_dependencies=?,outbox_cursor=?,audit_cursor=?,scope_table_id=?
+        WHERE id=?',[$protected,(int)$changes['dependencies'],$outbox,$audit,$scopeTableId,$batch]);
     if ($protected) {
         wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND id<?',[$actor['id'],$batch]);
         wquery('DELETE FROM workspace_undo_changes WHERE batch_id=?',[$batch]);
     } else {
-        wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND undone=TRUE',[$actor['id']]);
+        wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND undone=TRUE',[$actor['id'],$scopeTableId]);
         $offset = WORKSPACE_UNDO_LIMIT - 1;
-        $oldest = wquery("SELECT id FROM workspace_undo_batches WHERE actor_id=? ORDER BY id DESC LIMIT 1 OFFSET $offset",
-            [$actor['id']])->fetchColumn();
-        if ($oldest) wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND id<?',[$actor['id'],$oldest]);
+        $oldest = wquery("SELECT id FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=?
+            ORDER BY id DESC LIMIT 1 OFFSET $offset",[$actor['id'],$scopeTableId])->fetchColumn();
+        if ($oldest) wquery('DELETE FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND id<?',
+            [$actor['id'],$scopeTableId,$oldest]);
     }
-    wquery('UPDATE workspace_undo_batches SET protected_change=?,check_dependencies=?,outbox_cursor=?,audit_cursor=?
-        WHERE id=?',[$protected,(int)$changes['dependencies'],$outbox,$audit,$batch]);
-    workspace_event('undo.available',['userId'=>$actor['id']]);
+    workspace_event('undo.available',['userId'=>$actor['id'],'scopeTableId'=>$scopeTableId]);
 }
 
-function workspace_undo_batch(int $actorId,bool $redo): ?array {
+function workspace_undo_batch(int $actorId,int $scopeTableId,bool $redo): ?array {
     $order = $redo ? 'ASC' : 'DESC';
-    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND undone=? ORDER BY id $order LIMIT 1",
-        [$actorId,(int)$redo])->fetch();
+    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND undone=? ORDER BY id $order LIMIT 1",
+        [$actorId,$scopeTableId,(int)$redo])->fetch();
     return $batch ?: null;
 }
 
@@ -114,11 +166,11 @@ function workspace_undo_token(array $batch): string {
     return (string)$batch['id'].($batch['transition'] ? ':'.$batch['transition'] : '');
 }
 
-function workspace_undo_status(array $actor): array {
+function workspace_undo_status(array $actor,int $scopeTableId): array {
     $authority = workspace_undo_authority($actor);
     $undo = $redo = null;
     $history = [];
-    $batches = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? ORDER BY id DESC',[$actor['id']]);
+    $batches = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? ORDER BY id DESC',[$actor['id'],$scopeTableId]);
     foreach ($batches as $batch) {
         $history[] = ['id'=>(string)$batch['id'],'undone'=>(bool)$batch['undone']];
         if ((int)$batch['undone']) $redo = $batch;
@@ -162,6 +214,29 @@ function workspace_undo_requires_reload(array $change): bool {
     if ($change['table_name']!=='workspace_meta') return false;
     $row = json_decode($change['after_row']??$change['before_row'],true,512,JSON_THROW_ON_ERROR);
     return (bool)preg_match('/^(?:grid_color_preset|(?:table|directory|catalog)_(?:layout_defaults|preferences)|terminal_tariff)_/D',$row['key']);
+}
+
+/** Catalog Undo uses the global stack, but operations on private catalogs still have a private audience. */
+function workspace_undo_international_catalog_change(array $change,int $internationalId): bool {
+    if (!$internationalId) return false;
+    foreach (array_unique(array_filter([$change['before_row'],$change['after_row']])) as $image) {
+        $row=json_decode($image,true,512,JSON_THROW_ON_ERROR);
+        switch ($change['table_name']) {
+            case 'catalog_bindings':
+                if ((int)$row['table_id']===$internationalId) return true;
+                break;
+            case 'catalogs':
+            case 'catalog_entries':
+                $catalog=(int)($change['table_name']==='catalogs' ? $row['id'] : $row['catalog_id']);
+                if (workspace_international_catalog_owner($catalog)===$internationalId) return true;
+                break;
+            case 'workspace_meta':
+                if (preg_match('/^(?:catalog_(?:layout|width)_defaults|catalog_preferences_\d+|directory_excel_order)_(\d+)$/D',
+                    $row['key'],$match) && workspace_international_catalog_owner((int)$match[1])===$internationalId) return true;
+                break;
+        }
+    }
+    return false;
 }
 
 /** Record only affected views and the rows they need to invalidate. */
@@ -647,11 +722,20 @@ function workspace_undo_replace_tape(array $batch,string $capture,array $version
 }
 
 function workspace_undo_has_later_writes(array $batch): bool {
-    return (bool)(wquery("SELECT 1 FROM outbox_events WHERE id>? AND event_type<>'undo.available'
-        AND COALESCE(payload->>'$._undoActor',IF(event_type='workspace.undo',payload->>'$.actorId',NULL),'')<>? LIMIT 1",
-        [$batch['outbox_cursor'],(string)$batch['actor_id']])->fetchColumn()
+    $actor=(string)$batch['actor_id'];
+    $scope=(string)$batch['scope_table_id'];
+    return (bool)(wquery("SELECT 1 FROM outbox_events WHERE id>? AND (
+        (event_type<>'undo.available' AND
+            COALESCE(payload->>'$._undoActor',IF(event_type='workspace.undo',payload->>'$.actorId',NULL),'')<>?)
+        OR (event_type IN ('undo.available','workspace.undo')
+            AND COALESCE(payload->>'$.actorId',payload->>'$.userId')=?
+            AND payload->>'$.scopeTableId'<>?)) LIMIT 1",
+        [$batch['outbox_cursor'],$actor,$actor,$scope])->fetchColumn()
         || wquery('SELECT 1 FROM change_history WHERE id>? AND NOT (actor_id <=> ?) LIMIT 1',
-            [$batch['audit_cursor'],$batch['actor_id']])->fetchColumn());
+            [$batch['audit_cursor'],$actor])->fetchColumn()
+        // Old events have no scope. Batches assigned during migration can still reveal a dependency.
+        || wquery('SELECT 1 FROM workspace_undo_batches WHERE actor_id=? AND id>? AND scope_table_id<>? LIMIT 1',
+            [$actor,$batch['id'],$scope])->fetchColumn());
 }
 
 function workspace_undo_markup_rows(int|string $batchId): array {
@@ -864,7 +948,8 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
                 || (int)$current['auth_version']!==(int)($_SESSION['auth_version']??0)) {
                 throw new ApiError('unauthenticated','Войдите в систему.',401);
             }
-            $batch = workspace_undo_batch($actor['id'],$redo);
+            $scopeTableId=$scope===null ? 0 : workspace_table($scope)['id'];
+            $batch = workspace_undo_batch($actor['id'],$scopeTableId,$redo);
             if (!$batch || !hash_equals(workspace_undo_token($batch),$expected)) {
                 throw new ApiError('undo_stale','История действий изменилась. Повторите попытку.',409);
             }
@@ -902,7 +987,10 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             $previous = $scope!==null ? [] : null;
             $reload = false;
             $moveContext=null;
+            $internationalId=workspace_international_resources()['table'];
+            $privateCatalog=false;
             foreach ($changes as $change) {
+                $privateCatalog=$privateCatalog || workspace_undo_international_catalog_change($change,$internationalId);
                 $reload = $reload || workspace_undo_requires_reload($change);
                 workspace_undo_collect_view_change($viewImpact,$change,(int)$actor['id']);
                 workspace_undo_reverse($change,$versions,$records,$linkTargets,$restored,$later,$previous,$batch,$redo,$moveContext);
@@ -914,19 +1002,22 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             wquery('UPDATE workspace_undo_batches SET undone=?,transition=transition+1 WHERE id=?',[(int)!$redo,$batch['id']]);
             $audit = ['category'=>'undo','label'=>$redo ? 'Возврат отменённого действия' : 'Отмена последнего действия',
                 'action'=>$redo ? 'redo' : 'undo'];
-            if (count($records)===1) {
+            if ($scopeTableId>0 || $privateCatalog) $audit['tableId']=$privateCatalog ? $internationalId : $scopeTableId;
+            if (count($records)===1 && !$privateCatalog) {
                 $id = array_key_first($records);
                 $record = wquery('SELECT table_id,row_num FROM records WHERE id=?',[$id])->fetch();
                 if ($record) $audit += ['tableId'=>$record['table_id'],'row'=>$record['row_num'],'recordId'=>$id];
             }
             workspace_audit($audit);
             [$viewChange,$refreshRows]=workspace_undo_view_change($viewImpact,$scope);
-            $eventId=workspace_event('workspace.undo',['actorId'=>$actor['id'],'reload'=>$reload,'viewChange'=>$viewChange]);
+            $event=['actorId'=>$actor['id'],'scopeTableId'=>$scopeTableId,'reload'=>$reload,'viewChange'=>$viewChange];
+            if ($privateCatalog) $event['_internationalPrivate']=true;
+            $eventId=workspace_event('workspace.undo',$event);
             $targets = $previous===null ? ['restoredCells'=>[],'restoredSlots'=>[]]
                 : workspace_undo_flash_targets($scope,$previous,$actual,$markupBefore,$batch);
             return [$redo ? 'redone' : 'undone'=>true,'eventId'=>$eventId,
                 'reload'=>$reload,'viewChange'=>$viewChange,'refreshRows'=>$refreshRows]+
-                $targets+workspace_undo_status($actor);
+                $targets+workspace_undo_status($actor,$scopeTableId);
         });
     } catch (PDOException $error) {
         if ($error->getCode()==='23000') workspace_undo_conflict();
@@ -934,11 +1025,36 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
     }
 }
 
+/** Old Vitrine assets omitted the table from the status URL. Catalogs remain unscoped. */
+function workspace_undo_legacy_scope(string $referer,string $appUrl,string $vitrinePath): ?string {
+    $source=parse_url($referer);
+    $app=parse_url($appUrl);
+    if (!is_array($source) || !is_array($app) || isset($source['user']) || isset($source['pass'])
+        || ($source['path']??null)!==$vitrinePath
+        || !in_array($source['scheme']??null,['http','https'],true)
+        || ($source['scheme']??null)!==($app['scheme']??null)
+        || strtolower($source['host']??'')!==strtolower($app['host']??'')) return null;
+    $standardPort=$source['scheme']==='https' ? 443 : 80;
+    if (($source['port']??$standardPort)!==($app['port']??$standardPort)) return null;
+    parse_str($source['query']??'',$params);
+    if (isset($params['catalog']) || isset($params['quickCatalog'])) return null;
+    return ($params['table']??'vyvoz')==='vyvoz' ? 'vyvoz' : null;
+}
+
 function workspace_undo_endpoint(string $method): never {
     $actor = workspace_current_user();
     $enabled = workspace_undo_enabled();
+    $requestedScope=$_GET['table']??null;
+    if ($requestedScope!==null && (!is_string($requestedScope) || !preg_match('/^[a-z0-9-]{1,80}$/D',$requestedScope))) {
+        throw new ApiError('invalid_undo','Выберите таблицу для истории действий.');
+    }
+    $legacyScope=$requestedScope===null
+        ? workspace_undo_legacy_scope((string)($_SERVER['HTTP_REFERER']??''),runtime_config()['APP_URL'],app_url_path('/vitrine'))
+        : null;
     if ($method==='GET') {
-        json_response(['supported'=>$enabled]+($enabled ? workspace_undo_status($actor) : ['action'=>null,'redo'=>null]));
+        $scope=$requestedScope??$legacyScope;
+        $scopeTableId=$scope===null ? 0 : workspace_table($scope)['id'];
+        json_response(['supported'=>$enabled]+($enabled ? workspace_undo_status($actor,$scopeTableId) : ['action'=>null,'redo'=>null]));
     }
     if (!$enabled) throw new ApiError('undo_unavailable','Отмена пока недоступна.',503);
     $body = wbody();
@@ -948,8 +1064,10 @@ function workspace_undo_endpoint(string $method): never {
         !preg_match('/^[1-9][0-9]{0,19}(?::[1-9][0-9]{0,19})?$/D',$action)) {
         throw new ApiError('invalid_undo','Последнее действие не выбрано.');
     }
-    $scope = $body['table']??null;
-    json_response(workspace_undo_apply($action,$direction==='redo',
-        is_string($scope) && preg_match('/^[a-z0-9-]{1,80}$/D',$scope) ? $scope : null,
-        workspace_trip_delivered_request('undo',$body)));
+    $scope=$body['table']??$requestedScope??$legacyScope;
+    if ($scope!==null && (!is_string($scope) || !preg_match('/^[a-z0-9-]{1,80}$/D',$scope)
+        || ($requestedScope!==null && $scope!==$requestedScope))) {
+        throw new ApiError('invalid_undo','Выберите таблицу для истории действий.');
+    }
+    json_response(workspace_undo_apply($action,$direction==='redo',$scope,workspace_trip_delivered_request('undo',$body)));
 }
