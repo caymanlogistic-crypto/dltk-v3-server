@@ -96,7 +96,12 @@ function workspace_auth_route(string $path): void {
                     'account'=>(int)$u['id'],'viewportCookie'=>workspace_trip_viewport_cookie()]);
             }
             $landing='/workspace?section=history';
-            $tables=wquery("SELECT id,slug FROM table_definitions WHERE is_demo=FALSE ORDER BY (slug='vyvoz') DESC,id");
+            $loginTable = runtime_config()['APP_LOGIN_TABLE'] ?? null;
+            $tables = wquery(
+                "SELECT id,slug FROM table_definitions WHERE is_demo=FALSE OR slug=?
+                 ORDER BY (slug=?) DESC,(slug='vyvoz') DESC,id",
+                [$loginTable,$loginTable]
+            );
             foreach ($tables as $table) {
                 $id=(int)$table['id'];
                 if (!workspace_can('table',(string)$id,'view',$id)) continue;
