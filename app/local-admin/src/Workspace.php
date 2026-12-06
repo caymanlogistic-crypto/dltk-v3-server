@@ -111,6 +111,12 @@ function workspace_auth_route(string $path): void {
                 $id=(int)$table['id'];
                 if (!workspace_can('table',(string)$id,'view',$id)) continue;
                 $landing='/vitrine?table='.rawurlencode($table['slug']);
+                if ($table['slug']==='vyvoz'
+                    && array_intersect(WORKSPACE_ROLE_MATRIX_ADMIN,workspace_current_role_codes())
+                    && workspace_role_matrix_can('analytics.view')
+                    && workspace_can('field','F','view',$id)) {
+                    $landing='/analytics?date='.workspace_trip_today()->format('Y-m-d');
+                }
                 break;
             }
             json_response(['redirect'=>app_url_path($landing),'account'=>(int)$u['id'],
