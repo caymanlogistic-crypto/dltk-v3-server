@@ -371,7 +371,8 @@
         const items = [];
         for (const [key,label] of Object.entries(tabs)) {
           if (!Object.hasOwn(data.labels,key)) continue;
-          const text = key==='exceptions' ? label+' ('+data.cards.exceptions[0]+')' : label;
+          const counted = key==='exceptions' || key==='expense-attempts';
+          const text = counted ? label+' ('+data.cards[key][0]+')' : label;
           const control = el('a','vitrine-tariff-back analytics-tab');
           const next = reportParams(key);
           control.href = location.pathname+'?'+next;

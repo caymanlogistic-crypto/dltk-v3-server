@@ -1136,6 +1136,10 @@ function workspace_analytics_report(array $query): array {
             default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary),
         };
     }
+    if ($canSeeExpenseAttempts) {
+        $count=$detail['expenseAttemptCount']??workspace_analytics_expense_attempt_count(array_column($trips,'id'));
+        $cards['expense-attempts']=[$count,null];
+    }
     $detail['count']=count($detail['rows']);
     $pageSize=50;
     $page=filter_var($query['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: 1;
