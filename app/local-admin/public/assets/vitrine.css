@@ -4804,8 +4804,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 
 /* Недельная сводка «Автовывоз». */
 .vitrine .analytics-page > .table-scroll { flex:1; min-height:0; }
-.vitrine .analytics-page .analytics-header { grid-template-columns:max-content minmax(0,1fr); border-block-end:0; }
-.vitrine .analytics-page .analytics-header > nav { justify-content:flex-end; }
+.vitrine .analytics-page .analytics-header {
+  grid-template-columns:minmax(9rem,1fr) minmax(0,max-content) minmax(9rem,1fr);
+}
+.vitrine .analytics-page .analytics-header > nav { justify-content:center; }
 .vitrine .analytics-page .analytics-period {
   display:flex;
   flex:none;
@@ -4813,8 +4815,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   justify-content:center;
   gap:4px;
   min-block-size:61px;
-  background:var(--surface-strong);
-  border-block-end:1px solid var(--line);
+  background:var(--p-canvas);
 }
 .vitrine .analytics-page .analytics-week-arrow {
   flex:none;
@@ -4901,8 +4902,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 @media(max-width:940px) {
   .analytics-layout.has-panel { grid-template-columns:minmax(0,1fr); }
 }
-@media(max-width:560px) {
+@media(max-width:800px) {
   .vitrine .analytics-page .analytics-header { grid-template-columns:minmax(0,1fr); }
-  .vitrine .analytics-page .analytics-header > nav { justify-content:flex-start; }
+}
+@media(max-width:560px) {
   .analytics-page .ws-main { padding-inline:10px; }
 }
