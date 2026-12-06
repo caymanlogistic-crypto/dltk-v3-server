@@ -30,7 +30,8 @@
         const query = field.value.trim();
         if (query) url.searchParams.set('q',query); else url.searchParams.delete('q');
       }
-      location.assign(url);
+      if (document.querySelector('[data-vitrine-tab-embedded="analytics"]')) location.replace(url);
+      else location.assign(url);
     });
   }
   const partyFilter = document.querySelector('[data-party-role]');

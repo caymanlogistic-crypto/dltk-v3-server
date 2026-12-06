@@ -21,6 +21,7 @@
     create({root,api,el,button,select,activityDuration,error}) {
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
+      const marginCatalogUrl = document.querySelector('[data-analytics-margin-catalog]')?.dataset.analyticsMarginCatalog;
       let params = new URLSearchParams(location.search);
       let sequence = 0;
 
@@ -295,11 +296,16 @@
         part.setAttribute('aria-labelledby',heading.id);
         const title = el('header','analytics-report-heading');
         title.append(heading);
-        if (location==='main' && report==='exceptions' && root.dataset.marginCatalogUrl) {
-          const editRules = el('a','btn btn-toolbar','Редактировать правила минимальной маржи');
-          const url = new URL(root.dataset.marginCatalogUrl,window.location.origin);
-          url.searchParams.set('analyticsWeek',params.get('date'));
-          editRules.href = url.href;
+        if (location==='main' && report==='exceptions' && marginCatalogUrl) {
+          const editRules = button('Редактировать правила минимальной маржи',() => {
+            window.VitrineQuickCatalog.open(marginCatalogUrl,() => {
+              editRules.focus();
+              if (params.get('report')==='exceptions') load(params,{focus:'margin-rules'}).catch(error);
+            });
+          });
+          editRules.classList.add('btn-toolbar');
+          editRules.dataset.analyticsMarginRules = '';
+          editRules.setAttribute('aria-haspopup','dialog');
           title.append(editRules);
         }
         if (location==='panel') {
@@ -389,8 +395,10 @@
           emptyPanel.hidden = true;
           layout.append(emptyPanel);
         }
+        const restoreMarginFocus = focus==='margin-rules' && document.activeElement?.hasAttribute('data-analytics-margin-rules');
         root.replaceChildren(layout);
         if (focus==='panel') root.querySelector('#analytics-panel-title')?.focus();
+        if (restoreMarginFocus) root.querySelector('[data-analytics-margin-rules]')?.focus();
         if (focus==='main') (root.querySelector('#analytics-main-title')??nav.querySelector('[aria-current]'))?.focus();
         if (focus==='previous' || focus==='next') {
           (toolbar.querySelector('[data-week-direction="'+focus+'"]:enabled')??toolbar.querySelector('.analytics-week'))?.focus();

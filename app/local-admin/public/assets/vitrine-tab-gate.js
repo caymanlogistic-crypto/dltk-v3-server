@@ -14,6 +14,7 @@
   const handoffKey = 'dltk-vitrine-handoff:' + base;
   const handoffTimeout = 1500;
   const framed = window.parent !== window;
+  const analyticsFrame = workspace.dataset?.vitrineTabEmbedded === 'analytics';
   const chrome = !framed && window.VitrinePageNavigation?.awaiting() ? document.documentElement : null;
   message.hidden = true;
   chrome?.setAttribute('data-vitrine-tab-checking','');
@@ -62,8 +63,15 @@
     }
   }
 
+  function analyticsDialog() {
+    try {
+      return window.frameElement?.closest('dialog[data-vitrine-quick-catalog][data-analytics-margin-catalog][open]');
+    } catch { return null; }
+  }
+
   function active() {
-    return (phase === 'starting' || phase === 'ready') && (!framed || ownerValid());
+    return (phase === 'starting' || phase === 'ready')
+      && (analyticsFrame ? Boolean(analyticsDialog()) : !framed || ownerValid());
   }
 
   function rememberHandoff({activation}) {
@@ -144,7 +152,7 @@
   async function start() {
     performance.mark('vitrine-tab-acquired');
     phase = 'starting';
-    if (!framed) {
+    if (!framed || analyticsFrame) {
       const session = await checkSession();
       if (!active()) return;
       if (session === 'changed') { sessionChanged(); return; }
@@ -179,7 +187,7 @@
   window.VitrineTabGate = Object.freeze({
     active,
     owns: (account, token) => !framed && phase === 'ready' && account === key && token === csrf,
-    usesParentLive: () => framed && ownerValid(),
+    usesParentLive: () => framed && !analyticsFrame && ownerValid(),
     announceSessionChange
   });
   retry.addEventListener('click', event => { event.preventDefault(); location.reload(); });
@@ -212,7 +220,8 @@
   });
 
   if (!/^[0-9a-f]{64}$/.test(key) || !('inert' in workspace)) { unavailable(); return; }
-  if (framed) {
+  if (analyticsFrame && (!framed || !analyticsDialog())) { unavailable(); return; }
+  if (framed && !analyticsFrame) {
     if (ownerValid()) void start().catch(startupFailed);
     else unavailable();
     return;

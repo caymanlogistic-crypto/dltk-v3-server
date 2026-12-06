@@ -222,12 +222,12 @@ if ($tripViewFragment) ob_start();
   <meta name="workspace-ticket-colors" content="<?= $escape(wjson(['palette'=>workspace_palette(),'groups'=>WORKSPACE_TICKET_STATUS_GROUPS])) ?>"
         data-preset="<?= $escape($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??'base') ?>">
   <?php endif; ?>
-  <script defer blocking="render" data-vitrine-gate-script src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=document-ready-frame&audit-v1=1')) ?>"></script>
+  <script defer blocking="render" data-vitrine-gate-script src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=analytics-margin-popup')) ?>"></script>
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=legacy-tables')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=quick-catalog-2&view-mount=1&transport-statuses=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=analytics-margin-popup&history=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($data['dropoffEnabled']) || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-dropoff.js?view-mount=1&dropoff-release=1')) ?>"></script>
@@ -294,7 +294,7 @@ if ($tripViewFragment) ob_start();
   <?php if (!$directory): ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=avtovyvoz-toolbar&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog&discounts=1&undo-scopes=1')) ?>"></script>
   <?php endif; ?>
@@ -340,7 +340,8 @@ if ($tripViewFragment) ob_start();
 <body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>" data-vitrine-catalog-kind="<?= $escape($currentTable['catalogKind']??'') ?>"<?php endif; ?><?= $isAvtovyvoz && vitrine_copy_diagnostics_enabled() ? ' data-copy-diagnostics' : '' ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>">
 <?php require __DIR__.'/vitrine-tab-message.php'; ?>
 <a class="vitrine-skip" href="#workspace" data-vitrine-tab-skip hidden>К таблице</a>
-<div class="app app--workspace<?= $embeddedCatalog ? ' vitrine-embedded-catalog' : '' ?>" data-vitrine-tab-workspace<?= $embeddedCatalog ? ' data-vitrine-tab-embedded' : '' ?> hidden inert>
+<div class="app app--workspace<?= $embeddedCatalog ? ' vitrine-embedded-catalog' : '' ?>" data-vitrine-tab-workspace<?php if ($embeddedCatalog): ?>
+     data-vitrine-tab-embedded="<?= ($_GET['quickCatalog']??null)==='marginRules' ? 'analytics' : '' ?>"<?php endif; ?> hidden inert>
   <?php if (!$embeddedCatalog): ?>
   <?php require __DIR__.'/vitrine-topbar.php'; ?>
   <?php endif; ?>
@@ -441,12 +442,7 @@ if ($tripViewFragment) ob_start();
     <form id="integration-<?= $escape($integrationRow['provider']) ?>" method="post" autocomplete="off" hidden></form>
     <?php endforeach; endif; ?>
     <?php require __DIR__.'/vitrine-table.php'; ?>
-    <?php if ($quickCatalogs): ?>
-    <dialog class="vitrine-catalog-dialog vitrine-quick-catalog" data-vitrine-quick-catalog aria-label="Быстрое редактирование">
-      <iframe title="Справочник"></iframe>
-      <footer class="modal-foot"><button type="button" class="btn btn-secondary" data-quick-close autofocus>Закрыть</button></footer>
-    </dialog>
-    <?php endif; ?>
+    <?php if ($quickCatalogs) require __DIR__.'/vitrine-quick-catalog-dialog.php'; ?>
     <?php endif; ?>
     <?php endif; ?>
   </main>

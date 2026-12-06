@@ -72,7 +72,8 @@ function events(target = {}) {
 }
 
 function page(locks, settings = {}) {
-  const shell = {hidden:true, inert:true, hasAttribute: () => Boolean(settings.embedded)};
+  const shell = {hidden:true, inert:true, hasAttribute: () => Boolean(settings.embedded),
+    dataset:{vitrineTabEmbedded:settings.analyticsFrame ? 'analytics' : undefined}};
   const heading = {textContent:'Подключение к Витрине'};
   const retry = events();
   const skip = {hidden:true};
@@ -116,7 +117,10 @@ function page(locks, settings = {}) {
   let sessionListener;
   const timers = new Map();
   const window = events({isSecureContext:!settings.insecure,
-    frameElement:settings.frame ? {closest:() => settings.realFrame ? {} : null} : null,
+    frameElement:settings.frame ? {closest:selector => {
+      if (selector.includes('data-analytics-margin-catalog')) return settings.analyticsDialog?.() ? {} : null;
+      return settings.realFrame ? {} : null;
+    }} : null,
     sessionStorage:settings.storage ?? tabStorage(),
     navigation:{activation:settings.activation ?? null},
     setTimeout(callback) { const id = Symbol(); timers.set(id,callback); return id; },
@@ -152,6 +156,42 @@ function page(locks, settings = {}) {
   return {state, window, shell, heading, retry, message, skip, panel, chrome,
     expireWait:() => { for (const callback of timers.values()) callback(); },
     receiveSessionChange:() => sessionListener()};
+}
+
+async function checkAnalyticsCatalogLock() {
+  const locks = lockManager();
+  const parent = {};
+  const misplaced = page(locks,{analyticsFrame:true,embedded:true,frame:parent,realFrame:true});
+  const detached = page(locks,{analyticsFrame:true,embedded:true});
+  await flush();
+  for (const invalid of [misplaced,detached]) {
+    assert.equal(invalid.shell.inert,true);
+    assert.equal(invalid.state.requests,0);
+  }
+  assert.equal(locks.held.size,0);
+
+  let open = true;
+  const dialog = {analyticsFrame:true,embedded:true,frame:parent,analyticsDialog:() => open};
+  const owner = page(locks);
+  await flush();
+  const blocked = page(locks,dialog);
+  await flush();
+  assert.match(blocked.heading.textContent,/другой вкладке/);
+  assert.equal(blocked.state.requests,0);
+
+  owner.window.emit('pagehide');
+  await flush();
+  const editor = page(locks,dialog);
+  await flush();
+  assert.equal(editor.window.VitrineTabGate.active(),true);
+  assert.equal(editor.window.VitrineTabGate.usesParentLive(),false);
+  assert.equal(editor.state.requests,1);
+  assert.equal(locks.held.size,1);
+  open = false;
+  assert.equal(editor.window.VitrineTabGate.active(),false);
+  editor.window.emit('pagehide');
+  await flush();
+  assert.equal(locks.held.size,0);
 }
 
 async function checkPassiveChrome() {
@@ -573,6 +613,7 @@ async function check() {
   }
   await checkPendingGrid(false,true);
 
+  await checkAnalyticsCatalogLock();
   console.log('Vitrine tab gate checks passed.');
 }
 
