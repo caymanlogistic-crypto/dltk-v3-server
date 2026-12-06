@@ -57,10 +57,18 @@ if (count($week['rows'])!==7 || $week['rows'][0][0]['query']!==['loadingDay'=>'2
     workspace_analytics_loading_week($start,$end,[],workspace_analytics_totals([]))['rows']!==[]) {
     throw new RuntimeException('The weekly table shows seven loading days and matching totals even with no delivered trips');
 }
-if (workspace_analytics_business_metrics($trips,'freight')!==
-    [3,2,2,1,workspace_analytics_money(1150000),workspace_analytics_money(575000)] ||
+$logistTrips=array_map(static fn(array $trip): array=>array_replace($trip,['values'=>['AM'=>'Учебный логист']]),$carrierTrips);
+$logists=workspace_analytics_business_table('logists',$logistTrips,null,null);
+$logistCarriers=workspace_analytics_business_table('logists',$logistTrips,'Учебный логист',null);
+$logistTotals=[3,2,workspace_analytics_money(1150000),workspace_analytics_money(575000),$carriers['footer'][8]];
+if ($logists['headers']!==['Логист','Всего рейсов','С обеими ставками','Маржа перевозки',
+        'Маржа на рассчитанный рейс','Маржа перевозки, %'] ||
+    $logistCarriers['headers']!==['Перевозчик',...array_slice($logists['headers'],1)] ||
+    array_slice($logists['rows'][0],1)!==$logistTotals || $logists['footer']!==['Итого',...$logistTotals] ||
+    $logistCarriers['footer']!==$logists['footer'] ||
+    workspace_analytics_business_metrics([$trips[1]],'freight')!==[1,0,null,null,null] ||
     workspace_analytics_money_totals([[null,0],[null,-50]],2)!==[null,workspace_analytics_money(-50)]) {
-    throw new RuntimeException('Footers must use the number of comparable trips and preserve explicit zero');
+    throw new RuntimeException('Logist tables must show freight margin rate from the same paired rates as carriers');
 }
 $unknownTerminal=['terminal'=>null,'amounts'=>['DC'=>null,'DD'=>null],'values'=>['DC'=>'','DD'=>'']];
 foreach ([''=>'Постановка не указана','Учебный терминал'=>'Постановка без «(Д)»',

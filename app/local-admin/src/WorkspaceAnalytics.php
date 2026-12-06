@@ -265,14 +265,15 @@ function workspace_analytics_trip_economy_cells(array $trip,string $mode): array
 }
 
 function workspace_analytics_business_metrics(array $trips,string $mode): array {
-    $t=workspace_analytics_totals($trips);
-    $counts=[count($trips),$t['done']];
     if ($mode==='freight') {
-        return [...$counts,$t['freightCount'],count($trips)-$t['freightCount'],
-            workspace_analytics_money($t['freightCount'] ? $t['freight'] : null),
-            workspace_analytics_money($t['freightCount'] ? (int)round($t['freight']/$t['freightCount']) : null)];
+        [$rated,$income,$cost]=workspace_analytics_freight_totals($trips);
+        $margin=$income-$cost;
+        return [count($trips),$rated,workspace_analytics_money($rated ? $margin : null),
+            workspace_analytics_money($rated ? (int)round($margin/$rated) : null),
+            workspace_analytics_rate($margin,$income)];
     }
-    return [...$counts,$t['withAmounts'],count($trips)-$t['withAmounts'],
+    $t=workspace_analytics_totals($trips);
+    return [count($trips),$t['done'],$t['withAmounts'],count($trips)-$t['withAmounts'],
         workspace_analytics_money($t['withAmounts'] ? $t['income'] : null),
         workspace_analytics_money($t['freightCount'] ? $t['freight'] : null),
         workspace_analytics_money($t['terminalCount'] ? $t['terminal'] : null),
@@ -303,10 +304,10 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
         return workspace_analytics_trip_table($label,$trips,$mode);
     }
     $groupColumn=$primary===null ? $dimension : $child;
-    $columns=[$primary===null ? $heading : $childHeading,'Всего рейсов','Сдано рейсов'];
+    $columns=[$primary===null ? $heading : $childHeading,'Всего рейсов'];
     $columns=array_merge($columns,match($mode) {
-        'freight'=>['С обеими ставками','Без пары ставок','Маржа перевозки','Маржа на рассчитанный рейс'],
-        default=>['С расчётом','Без расчёта','Расчётный доход','Маржа перевозки','Маржа ТО','Общая маржа','Общая маржа, %'],
+        'freight'=>['С обеими ставками','Маржа перевозки','Маржа на рассчитанный рейс','Маржа перевозки, %'],
+        default=>['Сдано рейсов','С расчётом','Без расчёта','Расчётный доход','Маржа перевозки','Маржа ТО','Общая маржа','Общая маржа, %'],
     });
     $rows=[];
     foreach (workspace_analytics_groups($trips,$groupColumn) as $name=>$group) {
@@ -317,14 +318,14 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
     }
     $note=match($report) {
         'managers'=>'Рейсы по текущим назначениям в AL. Совместное назначение показано одной строкой.',
-        'logists'=>'Для маржи нужны доход и расход перевозки. Среднее считается по рейсам с обеими суммами.',
+        'logists'=>'Маржа, среднее и процент считаются по рейсам с обеими ставками перевозки. Процент показывает долю маржи в доходе перевозки.',
         default=>'Рейсы по дням загрузки. Денежные итоги по услугам с обеими суммами.',
     };
     return workspace_analytics_table($title,$columns,$rows,$note,range(1,count($columns)-1),
         ['Итого',...workspace_analytics_business_metrics($trips,$mode)]);
 }
 
-function workspace_analytics_carrier_metrics(array $trips,int $weekCount): array {
+function workspace_analytics_freight_totals(array $trips): array {
     $rated=$income=$cost=0;
     foreach ($trips as $trip) {
         if ($trip['freight']===null) continue;
@@ -332,6 +333,11 @@ function workspace_analytics_carrier_metrics(array $trips,int $weekCount): array
         $income+=$trip['amounts']['X'];
         $cost+=$trip['amounts']['Y'];
     }
+    return [$rated,$income,$cost];
+}
+
+function workspace_analytics_carrier_metrics(array $trips,int $weekCount): array {
+    [$rated,$income,$cost]=workspace_analytics_freight_totals($trips);
     $count=count($trips);
     $margin=$income-$cost;
     return [$count,workspace_analytics_rate($count,$weekCount),$rated,$count-$rated,
