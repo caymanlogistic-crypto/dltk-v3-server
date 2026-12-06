@@ -38,6 +38,9 @@ function workspace_role_matrix_rows(): array {
                 'trip.row-menu.delete'=>['Удалить строку',null],
                 'trip.row-menu.restore'=>['Восстановить строку',null],
             ],
+            'Сводный отчёт'=>[
+                'analytics.view'=>['Сводный отчёт',['directory_analytics','superadmin']],
+            ],
             'Система'=>[
                 'users.view'=>['Учётные записи',[...$accounts,'head']],
                 'roles.view'=>['Роли',['head','directory_analytics',...$admin]],

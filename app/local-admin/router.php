@@ -31,6 +31,18 @@ try {
         $diagnostics->authComplete($authStart);
         $diagnostics->startHandler();
     }
+    if ($path==='/analytics' || ($path==='/workspace' && ($_GET['section']??null)==='analytics')) {
+        workspace_role_matrix_require('analytics.view');
+        if ($path==='/workspace' && ($_SERVER['REQUEST_METHOD']??'')==='GET') {
+            $query=$_GET;
+            unset($query['section']);
+            header('Location: '.app_url_path('/analytics').($query ? '?'.http_build_query($query) : ''),true,302);
+            return;
+        }
+        require_once __DIR__.'/src/Vitrine.php';
+        render_vitrine(analyticsView:true);
+        return;
+    }
     if ($path==='/system/role-access') {
         if (!workspace_role_matrix_is_admin()) throw new ApiError('forbidden','Права настраивает суперадмин.',403);
         require_once __DIR__.'/src/Vitrine.php';

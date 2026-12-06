@@ -3,11 +3,11 @@
   const fetch = scope?.request ?? window.fetch.bind(window);
   const catalogMeta=document.getElementById('vitrine-quick-catalogs');
   const dialog=document.querySelector('[data-vitrine-quick-catalog]');
-  if (!catalogMeta || !dialog) return;
-  const catalogs=JSON.parse(catalogMeta.content);
+  if (!dialog) return;
+  const catalogs=JSON.parse(catalogMeta?.content ?? '{}');
   const frame=dialog.querySelector('iframe');
   const close=dialog.querySelector('[data-quick-close]');
-  let session;
+  let afterClose;
   const notify=(message,tone='danger')=>window.PlanexNotifications.show({message,tone});
   async function options(key,cell) {
     const params=new URLSearchParams({table:window.VitrineGridScope.tableSlug,quickOptions:key,ids:cell.dataset.row});
@@ -18,12 +18,13 @@
   }
 
   function closeCatalog() {
-    const child=frame.contentWindow;
-    if (child?.document.querySelector('[data-quick-order-saving]')) {
+    const doc=frame.contentDocument;
+    const child=doc?.defaultView;
+    if (doc?.querySelector('[data-quick-order-saving]')) {
       child.PlanexNotifications.show({message:'Дождитесь сохранения порядка строк.',tone:'warning'});
       return;
     }
-    if (child?.VitrineGrid?.editing() || child?.document.querySelector('dialog[open]')) {
+    if (child?.VitrineGrid?.editing() || doc?.querySelector('dialog[open]')) {
       child.PlanexNotifications.show({message:'Сначала сохраните правку или нажмите «Отмена».',tone:'warning'});
       return;
     }
@@ -33,9 +34,10 @@
   close.addEventListener('click',closeCatalog);
   dialog.addEventListener('cancel',event=>{event.preventDefault();closeCatalog();});
   frame.addEventListener('load',()=>{
-    if (!session || !dialog.open) return;
+    if (!dialog.open) return;
     const child=frame.contentDocument;
-    if (!child?.body.hasAttribute('data-vitrine-catalog')) {
+    if (child?.URL==='about:blank') return;
+    if (!child?.body?.hasAttribute('data-vitrine-catalog') || child.querySelector('meta[name="vitrine-load-error"]')?.content) {
       dialog.close();
       notify('Не удалось открыть справочник.');
       return;
@@ -44,21 +46,18 @@
       if (event.key==='Escape' && !event.defaultPrevented) closeCatalog();
     });
   });
-  dialog.addEventListener('close',async()=>{
-    const current=session;
-    session=null;
-    frame.removeAttribute('src');
-    if (!current) return;
-    current.control.field.focus({preventScroll:true});
-    current.button.disabled=true;
-    try {
-      current.refresh(await options(current.key,current.cell));
-    } catch (error) {
-      notify(error.message || 'Не удалось обновить список.');
-    } finally {
-      current.button.disabled=false;
-    }
+  dialog.addEventListener('close',()=>{
+    const callback=afterClose;
+    afterClose=null;
+    frame.contentWindow.location.replace('about:blank');
+    callback?.();
   });
+
+  function open(url,onClose) {
+    afterClose=onClose;
+    dialog.showModal();
+    frame.contentWindow.location.replace(url);
+  }
 
   function attach(control,key,cell,refresh) {
     const catalog=catalogs[key];
@@ -97,11 +96,19 @@
         if (window.VitrineGrid.editingCell()!==cell) return;
         params.set('client',String(client));
       }
-      session={control,key,cell,button,refresh};
-      frame.src=window.DltkPaths.path('/vitrine?'+params);
-      dialog.showModal();
+      open(window.DltkPaths.path('/vitrine?'+params),async()=>{
+        control.field.focus({preventScroll:true});
+        button.disabled=true;
+        try {
+          refresh(await options(key,cell));
+        } catch (error) {
+          notify(error.message || 'Не удалось обновить список.');
+        } finally {
+          button.disabled=false;
+        }
+      });
     });
   }
 
-  window.VitrineQuickCatalog=Object.freeze({attach});
+  window.VitrineQuickCatalog=Object.freeze({attach,open});
 }, ['VitrineQuickCatalog']);

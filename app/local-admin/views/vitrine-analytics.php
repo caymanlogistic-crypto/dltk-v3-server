@@ -1,0 +1,39 @@
+<?php $marginCatalogId = vitrine_analytics_margin_catalog($boundCatalogMenu); ?>
+<!doctype html>
+<html lang="ru" data-color-preset="<?= ($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??null)==='night' ? 'night' : 'light' ?>">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="app-base-path" content="<?= $escape(runtime_config()['APP_BASE_PATH']) ?>">
+  <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
+  <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>" data-session="<?= workspace_activity_session_key() ?>">
+  <meta name="vitrine-navigation-account" content="<?= (int)$currentUser['id'] ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
+  <title>Сводный отчёт — ЛК ДЛТК</title>
+  <?php $vitrineStylesheet(); ?>
+  <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
+  <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
+  <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
+      'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
+      ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
+      'workspace-analytics.js?v=analytics-margin-popup&menu=1','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+  <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
+  <?php endforeach; ?>
+</head>
+<body class="vitrine">
+<a class="vitrine-skip" href="#workspace">К отчёту</a>
+<div class="app app--workspace">
+  <?php require __DIR__.'/vitrine-topbar.php'; ?>
+  <main class="content ui-detail-card analytics-page" id="workspace" tabindex="-1">
+    <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Управление отчётом">
+      <h1><strong>Сводный отчёт</strong></h1>
+      <nav class="vitrine-catalog-actions" aria-label="Разделы сводного отчёта" data-analytics-tabs></nav>
+    </section>
+    <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>
+    <div class="table-scroll">
+      <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"></div>
+    </div>
+    <?php if ($marginCatalogId!==null) require __DIR__.'/vitrine-quick-catalog-dialog.php'; ?>
+  </main>
+</div>
+</body>
+</html>

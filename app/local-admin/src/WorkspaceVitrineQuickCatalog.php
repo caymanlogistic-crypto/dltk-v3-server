@@ -35,7 +35,18 @@ function vitrine_quick_catalogs(array $table): array {
     return $result;
 }
 
+function vitrine_analytics_margin_catalog(array $catalogs): ?int {
+    $item=array_column($catalogs,null,'kind')['margin-rules']??null;
+    return $item && workspace_role_matrix_can('analytics.view') && workspace_catalog_matrix_can_edit('margin-rules')
+        && workspace_can('catalog',(string)$item['id'],'edit') ? (int)$item['id'] : null;
+}
+
 function vitrine_quick_catalog_require(mixed $key): array {
+    if ($key==='marginRules') {
+        $id=vitrine_analytics_margin_catalog(vitrine_bound_catalog_menu([workspace_table('vyvoz')]));
+        if ($id!==null) return ['directory'=>'entries','id'=>$id];
+        throw new ApiError('forbidden','Редактирование правил минимальной маржи недоступно.',403);
+    }
     $catalog = is_string($key) ? (vitrine_quick_catalogs(workspace_table())[$key]??null) : null;
     if (!$catalog) throw new ApiError('forbidden','Быстрое редактирование недоступно.',403);
     return $catalog;

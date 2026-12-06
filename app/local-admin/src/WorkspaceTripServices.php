@@ -448,14 +448,22 @@ function workspace_trip_service_commission(int $rate,string $factor,?int $overri
 function workspace_trip_services_client_amount(
     array $values,?array $storage,array $overrides,array $services=[],int $commissionRate=0,array $commissionOverrides=[]
 ): string {
-    if ($storage===null) return '—';
-    [$total]=workspace_trip_storage_adjusted_total($storage,$overrides,'client');
+    $amounts=workspace_trip_services_client_items($values,$storage,$overrides,$services,$commissionRate,$commissionOverrides);
+    return $amounts===null ? '—' : workspace_trip_amount_label(array_sum($amounts));
+}
+
+function workspace_trip_services_client_items(
+    array $values,?array $storage,array $overrides,array $services,int $commissionRate,array $commissionOverrides
+): ?array {
+    if ($storage===null) return null;
+    [$storageAmount]=workspace_trip_storage_adjusted_total($storage,$overrides,'client');
+    $amounts=['BF'=>$storageAmount];
     foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
         $value=trim($values[$column]??'');
         if ($value==='') continue;
         $amount=workspace_trip_amount_minor($value);
-        if ($amount===null) return '—';
-        $total+=$amount;
+        if ($amount===null) return null;
+        $amounts[$column]=$amount;
     }
     foreach ($services as $id=>$entry) {
         if ((WORKSPACE_TRIP_SERVICE_VARIANTS[workspace_trip_service_code($id)]??null)!=='BK') continue;
@@ -463,14 +471,14 @@ function workspace_trip_services_client_amount(
             $base=workspace_trip_amount_minor($entry['base']);
             $withoutDiscount=workspace_trip_service_minor($entry['discount']['baseMinor'],$entry['factor']);
             $withDiscount=$base===null ? null : workspace_trip_service_minor($base,$entry['factor']);
-            if ($withoutDiscount===null || $withDiscount===null) return '—';
-            $total+=$withoutDiscount-$withDiscount;
+            if ($withoutDiscount===null || $withDiscount===null) return null;
+            $amounts['BK']=($amounts['BK']??0)+$withoutDiscount-$withDiscount;
         }
         $amount=workspace_trip_service_commission($commissionRate,$entry['factor'],$commissionOverrides[$id]??null);
-        if ($amount===null) return '—';
-        $total+=$amount;
+        if ($amount===null) return null;
+        $amounts['BK']=($amounts['BK']??0)+$amount;
     }
-    return workspace_trip_amount_label($total);
+    return $amounts;
 }
 
 function workspace_trip_services_storage_quote(array $row,array $table,array $columns,bool $archive=false): array {
