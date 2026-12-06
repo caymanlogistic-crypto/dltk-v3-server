@@ -33,11 +33,18 @@ try {
     }
     if ($path==='/analytics' || ($path==='/workspace' && ($_GET['section']??null)==='analytics')) {
         workspace_role_matrix_require('analytics.view');
-        if ($path==='/workspace' && ($_SERVER['REQUEST_METHOD']??'')==='GET') {
+        if (($_SERVER['REQUEST_METHOD']??'')==='GET') {
             $query=$_GET;
-            unset($query['section']);
-            header('Location: '.app_url_path('/analytics').($query ? '?'.http_build_query($query) : ''),true,302);
-            return;
+            $transferLink=($_GET['report']??null)==='logist-transfers' || isset($_GET['transfer']);
+            if ($transferLink) {
+                require_once __DIR__.'/src/WorkspaceAnalytics.php';
+                if (!workspace_analytics_logist_transfers_enabled()) $query=array_intersect_key($_GET,['date'=>true]);
+            }
+            if ($path==='/workspace' || $query!==$_GET) {
+                unset($query['section']);
+                header('Location: '.app_url_path('/analytics').($query ? '?'.http_build_query($query) : ''),true,302);
+                return;
+            }
         }
         require_once __DIR__.'/src/Vitrine.php';
         render_vitrine(analyticsView:true);
