@@ -4899,6 +4899,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   background:color-mix(in srgb,var(--p-accent) 10%,var(--p-surface));
 }
 .vitrine .analytics-page .vitrine-tariff-back { text-decoration:none; }
+.analytics-page .analytics-trip-views [aria-pressed="true"] { font-weight:700; }
 .analytics-text-button {
   appearance:none;
   padding:0;

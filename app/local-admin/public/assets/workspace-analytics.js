@@ -9,12 +9,12 @@
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
-  const drillKeys = ['primary','secondary','loadingDay','trip','view','side','activityHourDay','detailPage'];
-  const weekdays = ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
+  const tripKeys = ['trip','view','side','cardView'];
+  const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityHourDay','detailPage'];
   const columnWeights = {
     'Рейс':6,'Рейсов':7,'Клиентов':7,'Всего рейсов':8,'Сдано рейсов':8,'Операций':8,
     'День загрузки':14,'День, МСК':24,'Контейнер':15,'Клиент':16,'Постановка':16,'Расчёт ТО':16,
-    'Менеджер':18,'Логист':18,'Сотрудник':18,'Отдел':16,'Перевозчик':18
+    'Менеджер':18,'Логист':18,'Сотрудник':18,'Отдел':16,'Перевозчик':18,'Услуга и сторона':22,'Номер счёта':14
   };
 
   window.WorkspaceAnalytics = {
@@ -30,12 +30,6 @@
         for (const key of ['page','filter']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
-        if (report==='activity') {
-          const primary = state.get('primary');
-          const scope = state.get('activityScope') || (primary && !/^[0-9]+$/.test(primary) ? 'departments' : 'employees');
-          query.set('activityScope',scope);
-          if (state.has('activityDay')) query.set('activityDay',state.get('activityDay'));
-        }
         return query;
       }
 
@@ -47,7 +41,7 @@
         }
         if (state.has('trip') || report==='trip') {
           query.set('report','trip');
-          for (const key of ['trip','view','side']) {
+          for (const key of tripKeys) {
             if (state.has(key)) query.set(key,state.get(key));
           }
         }
@@ -58,6 +52,17 @@
       async function load(next = params, {push = false, focus} = {}) {
         const request = ++sequence;
         const report = next.get('report') || 'summary';
+        next = new URLSearchParams(next);
+        if (report==='activity') {
+          const primary = next.get('primary');
+          if (next.get('activityScope')==='departments' || (primary!==null && !/^[0-9]+$/.test(primary))) {
+            for (const key of [...drillKeys,'page']) next.delete(key);
+          } else if (next.has('activityDay')) {
+            next.delete('detailPage');
+          }
+          next.delete('activityScope');
+          next.delete('activityDay');
+        }
         const tab = Object.hasOwn(tabs,report) ? report : 'summary';
         const hasPanel = tab!==report || next.has('primary') || next.has('loadingDay') || next.has('trip');
         try {
@@ -97,7 +102,7 @@
             next.set('report',query.report);
             if (query.filter) next.set('filter',query.filter);
           } else {
-            for (const key of location==='main' ? drillKeys : ['trip','view','side','activityHourDay','detailPage']) next.delete(key);
+            for (const key of location==='main' ? drillKeys : [...tripKeys,'activityHourDay','detailPage']) next.delete(key);
             for (const [key,value] of Object.entries(query)) {
               if (key!=='report') next.set(key,value);
             }
@@ -108,7 +113,7 @@
       function back(report) {
         return go(next => {
           if (next.has('trip') && report!=='trip') {
-            for (const key of ['trip','view','side','detailPage']) next.delete(key);
+            for (const key of [...tripKeys,'detailPage']) next.delete(key);
           } else if (next.has('activityHourDay')) {
             next.delete('activityHourDay');
             next.delete('detailPage');
@@ -143,37 +148,6 @@
         range.tabIndex = -1;
         range.setAttribute('role','status');
         toolbar.replaceChildren(arrow('previous','‹','Предыдущая неделя'),range,arrow('next','›','Следующая неделя'));
-      }
-
-      function renderActivityControls(data) {
-        const controls = el('div','ws-toolbar');
-        const scope = select('Разрез',[
-          {value:'employees',label:'По сотрудникам'},{value:'departments',label:'По отделам'}
-        ],data.activityScope);
-        const monday = new Date(data.from+'T00:00:00Z');
-        const days = weekdays.map((weekday,index) => {
-          const date = new Date(monday);
-          date.setUTCDate(date.getUTCDate()+index);
-          return {value:String(index+1),label:weekday+' · '+dateLabel(date.toISOString().slice(0,10))};
-        });
-        const day = select('Период активности',[{value:'',label:'Вся неделя'},...days],data.activityDay??'');
-        for (const [name,choice] of [['activityScope',scope],['activityDay',day]]) {
-          choice.wrap.dataset.activityControl = name;
-          choice.wrap.addEventListener('change',() => go(next => {
-            for (const key of [...drillKeys,'page']) next.delete(key);
-            next.set('activityScope',scope.field.value);
-            if (day.field.value) next.set('activityDay',day.field.value);
-            else next.delete('activityDay');
-          },name).catch(error));
-          controls.append(choice.wrap);
-        }
-        return controls;
-      }
-
-      function externalLink(cell) {
-        const link = el('a','vitrine-tariff-back',cell.text);
-        link.href = window.DltkPaths.path(cell.href);
-        return link;
       }
 
       function rowSelection(query, location) {
@@ -228,21 +202,18 @@
             const numericColumn = detail.numericColumns.includes(index);
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value && typeof value==='object') {
-              if (value.href) td.append(externalLink(value));
-              if (value.query) {
-                const link = button(value.text,() => openRow(value.query,location));
-                link.className = 'vitrine-tariff-back analytics-text-button';
-                if (!Object.hasOwn(tabs,value.query.report)) link.setAttribute('aria-controls','analytics-panel');
-                const selected = rowSelection(value.query,location);
-                link.setAttribute('aria-expanded',String(selected));
-                tr.className = selected ? 'analytics-selectable is-selected' : 'analytics-selectable';
-                tr.onclick = event => {
-                  if (!event.target.closest('button,a') && !window.getSelection()?.toString()) link.click();
-                };
-                td.append(link);
-              }
+              const link = button(value.text,() => openRow(value.query,location));
+              link.className = 'vitrine-tariff-back analytics-text-button';
+              if (!Object.hasOwn(tabs,value.query.report)) link.setAttribute('aria-controls','analytics-panel');
+              const selected = rowSelection(value.query,location);
+              link.setAttribute('aria-expanded',String(selected));
+              tr.className = selected ? 'analytics-selectable is-selected' : 'analytics-selectable';
+              tr.onclick = event => {
+                if (!event.target.closest('button,a') && !window.getSelection()?.toString()) link.click();
+              };
               td.title = value.text;
-              if (td.firstElementChild) td.firstElementChild.title = value.text;
+              link.title = value.text;
+              td.append(link);
             } else {
               const duration = detail.durationColumns?.includes(index);
               td.textContent = duration && value!=null ? activityDuration(value)
@@ -278,12 +249,11 @@
           for (const row of detail.rows) body.append(renderRow(row));
           if (!detail.rows.length) {
             const row = el('tr');
-            const activityDay = params.get('report')==='activity' &&
-              (params.has('activityDay') || location==='panel' && params.has('activityHourDay'));
+            const activityDay = params.get('report')==='activity' && location==='panel' && params.has('activityHourDay');
             let message = 'За выбранную неделю записей нет.';
             if (activityDay) message = 'За выбранный день время работы не зафиксировано.';
             else if (location==='panel' && params.has('loadingDay')) message = 'За выбранный день рейсов нет.';
-            const cell = el('td','ws-empty',message);
+            const cell = el('td','ws-empty',detail.emptyMessage??message);
             cell.colSpan = detail.headers.length;
             row.append(cell);
             body.append(row);
@@ -297,7 +267,23 @@
         return wrap;
       }
 
-      function renderReport(detail, location, report, activityData) {
+      function renderTripViews(views, active) {
+        const group = el('div','vitrine-catalog-actions analytics-trip-views');
+        group.setAttribute('role','group');
+        group.setAttribute('aria-label','Разделы карточки рейса');
+        for (const [key,label] of Object.entries(views)) {
+          const control = button(label,() => go(next => {
+            next.set('cardView',key);
+            next.delete('detailPage');
+          },'card-view'));
+          control.className = 'vitrine-tariff-back analytics-text-button';
+          control.setAttribute('aria-pressed',String(key===active));
+          group.append(control);
+        }
+        return group;
+      }
+
+      function renderReport(detail, location, report) {
         const part = el(location==='panel' ? 'aside' : 'section',location==='panel' ? 'analytics-panel' : 'analytics-list');
         const heading = el('h2','',detail.title);
         heading.id = 'analytics-'+location+'-title';
@@ -315,8 +301,8 @@
           title.append(control);
         }
         part.append(title);
-        if (activityData) part.append(renderActivityControls(activityData));
-        if (detail.note) part.append(el('p','ws-muted analytics-note',detail.note));
+        if (detail.tripViews) part.append(renderTripViews(detail.tripViews,detail.activeTripView));
+        if (detail.note && (location!=='main' || report!=='activity')) part.append(el('p','ws-muted analytics-note',detail.note));
         const tools = el('div','ws-toolbar');
         if (detail.options) {
           const choice = select('Выборка',Object.entries(detail.options).map(([value,label]) => ({value,label})),detail.selectedOption);
@@ -325,11 +311,12 @@
             for (const key of [...drillKeys,'page']) next.delete(key);
           },location)));
         }
-        for (const link of detail.links??[]) tools.append(externalLink(link));
         if (tools.childElementCount) part.append(tools);
         part.append(renderTable(detail,location));
         if (detail.appendix) {
-          part.append(el('h3','analytics-appendix-title',detail.appendix.title),renderTable(detail.appendix,location,true));
+          part.append(el('h3','analytics-appendix-title',detail.appendix.title));
+          if (detail.appendix.note) part.append(el('p','ws-muted analytics-note',detail.appendix.note));
+          part.append(renderTable(detail.appendix,location,true));
         }
         if (detail.pages>1) {
           const pages = el('div','ws-toolbar analytics-pages');
@@ -382,7 +369,7 @@
         renderPeriod(data);
         renderTabs(data,tab);
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
-        layout.append(renderReport(data.detail,'main',report,tab==='activity' ? data : null));
+        layout.append(renderReport(data.detail,'main',report));
         if (panel) layout.append(renderReport(panel,'panel',report));
         else {
           const emptyPanel = el('div');
@@ -396,8 +383,8 @@
         if (focus==='previous' || focus==='next') {
           (toolbar.querySelector('[data-week-direction="'+focus+'"]:enabled')??toolbar.querySelector('.analytics-week'))?.focus();
         }
-        if (focus==='activityScope' || focus==='activityDay') {
-          root.querySelector('[data-activity-control="'+focus+'"] [role="combobox"]')?.focus();
+        if (focus==='card-view') {
+          root.querySelector('.analytics-trip-views [aria-pressed="true"]')?.focus();
         }
         if (focus==='restore') {
           const selected = root.querySelector('.analytics-panel .is-selected button, .analytics-layout > :first-child .is-selected button');
