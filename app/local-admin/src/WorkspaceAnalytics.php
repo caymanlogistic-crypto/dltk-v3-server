@@ -16,6 +16,10 @@ const WORKSPACE_ANALYTICS_REPORTS = [
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
 
+function workspace_analytics_logist_transfers_enabled(): bool {
+    return (runtime_config()['OWNER_ANALYTICS_LOGIST_TRANSFERS_ENABLED']??'')==='1';
+}
+
 function workspace_analytics_date(string $value): string {
     return implode('.',array_reverse(explode('-',$value)));
 }
@@ -972,6 +976,12 @@ function workspace_analytics_operations(array $trips,string $filter): array {
 function workspace_analytics_report(array $query): array {
     $selected=workspace_analytics_selection($query,'report')??'summary';
     if (!isset(WORKSPACE_ANALYTICS_REPORTS[$selected])) throw new ApiError('analytics_report','Отчёт не найден.',404);
+    $transferKey=$selected==='trip' ? ($query['transfer']??null) : null;
+    $requestsTransfers=$selected==='logist-transfers' || $transferKey!==null;
+    $transfersEnabled=workspace_analytics_logist_transfers_enabled();
+    if ($requestsTransfers && !$transfersEnabled) {
+        throw new ApiError('analytics_report','Раздел скрыт.',404);
+    }
     $activityPeriod=($query['activityPeriod']??null)==='day' ? 'day' : 'week';
     $today=workspace_trip_today()->format('Y-m-d');
     $latest=WORKSPACE_ANALYTICS_LAST_DATE;
@@ -990,10 +1000,9 @@ function workspace_analytics_report(array $query): array {
         throw new ApiError('analytics_loading_day','Выберите день загрузки в пределах недели.',422);
     }
     $table=workspace_table('vyvoz');
-    $transferKey=$selected==='trip' ? ($query['transfer']??null) : null;
-    $canSeeTransfers=workspace_role_matrix_can('journal.history')
+    $canSeeTransfers=$transfersEnabled && workspace_role_matrix_can('journal.history')
         && workspace_history_field_visible(['table_slug'=>$table['slug'],'table_id'=>$table['id']],'AM');
-    if (($selected==='logist-transfers' || $transferKey!==null) && !$canSeeTransfers) {
+    if ($requestsTransfers && !$canSeeTransfers) {
         throw new ApiError('forbidden','История переназначений недоступна для вашей роли.',403);
     }
     ['trips'=>$trips,'latestLoadingDay'=>$latestLoadingDay]=workspace_analytics_trip_source($table,$from,$to);
