@@ -47,6 +47,33 @@ function vitrine_catalog_links(array $table): array {
     return $byTable[$table['id']]=$links;
 }
 
+function vitrine_login_preview_table(): ?array {
+    $slug = runtime_config()['APP_LOGIN_TABLE'] ?? '';
+    if ($slug === '') return null;
+
+    $table = wquery('SELECT id,slug,title FROM table_definitions WHERE slug=? AND is_demo=TRUE', [$slug])->fetch();
+    if (!$table) return null;
+    $table['id'] = (int)$table['id'];
+    if (!workspace_can('table', (string)$table['id'], 'view', $table['id'])) return null;
+    return $table;
+}
+
+function vitrine_preview_catalog_menu(int $tableId): array {
+    $catalogs = wquery('SELECT DISTINCT c.id,c.title,c.kind FROM catalogs c
+        JOIN catalog_bindings b ON b.catalog_id=c.id WHERE b.table_id=? ORDER BY c.id', [$tableId])->fetchAll();
+    $menu = [];
+    foreach ($catalogs as $catalog) {
+        $kind = $catalog['kind'];
+        $id = (int)$catalog['id'];
+        if (workspace_catalog_kind_hidden_in_vitrine($kind) || workspace_catalog_kind_retired($kind)
+            || !workspace_catalog_directory_available($kind) || !workspace_can('catalog', (string)$id, 'view', $tableId)) {
+            continue;
+        }
+        $menu[] = ['id'=>$id, 'title'=>workspace_catalog_display_title($kind,$catalog['title']), 'kind'=>$kind];
+    }
+    return $menu;
+}
+
 function vitrine_bound_catalog_menu(array $tables): array {
     foreach($tables as $table){
         if($table['slug']!=='vyvoz')continue;

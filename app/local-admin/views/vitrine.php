@@ -63,7 +63,14 @@ $catalogFolders = [
 $boundCatalogMenu = $documentColorMenu = [];
 $isGroupedCatalog = $clientCatalog;
 $currentCatalogId = in_array($directory,['entries','terminal-discounts'],true) ? (int)($catalogGrid['id'] ?? 0) : 0;
-foreach (vitrine_bound_catalog_menu($workspaceTables) as $item) {
+$previewTable = vitrine_login_preview_table();
+$previewCatalogs = $previewTable ? vitrine_preview_catalog_menu($previewTable['id']) : [];
+$inPreview = $previewTable && ($currentTable['id'] === $previewTable['id']
+    || in_array($currentCatalogId, array_column($previewCatalogs, 'id'), true));
+$menuCatalogs = $inPreview ? $previewCatalogs : vitrine_bound_catalog_menu($workspaceTables);
+if ($previewTable) $workspaceTables[] = $previewTable;
+
+foreach ($menuCatalogs as $item) {
     $kind = $item['kind'];
     if (workspace_is_document_status_catalog($kind)) {
         $documentColorMenu[] = $item;
@@ -405,7 +412,7 @@ if ($tripViewFragment) ob_start();
       <details class="vitrine-folder" id="vitrine-catalogs">
         <summary class="nav-item is-parent<?= $directory && !$isColorDirectory && !$isSystemDirectory && !$isGroupedCatalog ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Справочники</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Справочники">
-          <?php $managerCatalog=workspace_manager_catalog_id(); if ($managerCatalog && workspace_can('catalog',(string)$managerCatalog,'view')):
+          <?php $managerCatalog = $inPreview ? 0 : workspace_manager_catalog_id(); if ($managerCatalog && workspace_can('catalog',(string)$managerCatalog,'view')):
               $managerCurrent=$directory==='entries'&&($catalogGrid['id']??0)===$managerCatalog; ?>
           <a class="nav-sub-item<?= $managerCurrent ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$managerCatalog)) ?>"<?= $managerCurrent ? ' aria-current="page"' : '' ?>>Сотрудники</a>
           <?php endif; ?>
