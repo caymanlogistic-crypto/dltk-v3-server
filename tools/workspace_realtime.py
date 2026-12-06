@@ -49,10 +49,13 @@ ACTIVE_ACCOUNT = (
     "u.active=1 AND NOT EXISTS (SELECT 1 FROM workspace_meta p "
     "WHERE p.`key`=CONCAT('employee_access_paused_',u.id))"
 )
-RAW_EVENTS_ALLOWED = (
-    "NOT EXISTS (SELECT 1 FROM access_rules) "
-    "AND NOT EXISTS (SELECT 1 FROM table_definitions WHERE slug='international')"
+RAW_EVENTS_ALLOWED = "NOT EXISTS (SELECT 1 FROM access_rules)"
+RAW_USER_ALLOWED = (
+    "NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id "
+    "WHERE ur.user_id=u.id AND r.code='directory_intl_senior_manager')"
 )
+RAW_EVENT_VISIBILITY = (Path(__file__).resolve().parents[1]
+                        / 'config/workspace_raw_event_visibility.sql').read_text(encoding='utf-8').strip()
 
 
 def authenticate(ticket):
@@ -64,7 +67,7 @@ def authenticate(ticket):
         with db.cursor() as cur:
             cur.execute('SELECT t.user_id,u.auth_version,u.name FROM ws_tickets t JOIN users u ON u.id=t.user_id '
                         'WHERE t.token_hash=%s AND t.consumed_at IS NULL AND t.expires_at>UTC_TIMESTAMP(6) AND '
-                        + ACTIVE_ACCOUNT + ' AND ' + RAW_EVENTS_ALLOWED + ' FOR UPDATE',
+                        + ACTIVE_ACCOUNT + ' AND ' + RAW_EVENTS_ALLOWED + ' AND ' + RAW_USER_ALLOWED + ' FOR UPDATE',
                         (hashlib.sha256(ticket.encode()).hexdigest(),))
             user = cur.fetchone()
             if user:
@@ -94,7 +97,7 @@ def valid_cell_shape(cell):
 
 
 def validate_target(cell):
-    if not valid_cell_shape(cell): return False
+    if not valid_cell_shape(cell) or cell['tableSlug'] == 'international': return False
     db = connection()
     try:
         with db.cursor() as cur:
@@ -126,12 +129,13 @@ class Hub:
                     return [], None, True
                 users = None
                 if check_auth:
-                    cur.execute('SELECT u.id,u.name,(' + ACTIVE_ACCOUNT + ') AS active,u.auth_version FROM users u')
+                    cur.execute('SELECT u.id,u.name,(' + ACTIVE_ACCOUNT + ' AND ' + RAW_USER_ALLOWED
+                                + ') AS active,u.auth_version FROM users u')
                     users = {int(u['id']): u for u in cur.fetchall()}
-                columns = 'id,event_type,payload'
+                columns = f'id,event_type,payload,({RAW_EVENT_VISIBILITY}) AS raw_visible'
                 if self.diagnostics:
                     columns += ',TIMESTAMPDIFF(MICROSECOND,created_at,UTC_TIMESTAMP(6)) AS diagnostics_age_us'
-                cur.execute(f'SELECT {columns} FROM outbox_events WHERE id>%s AND {RAW_EVENTS_ALLOWED} '
+                cur.execute(f'SELECT {columns} FROM outbox_events e WHERE id>%s AND {RAW_EVENTS_ALLOWED} '
                             'ORDER BY id LIMIT 500', (after,))
                 return cur.fetchall(), users, False
         except Exception:
@@ -143,10 +147,11 @@ class Hub:
         try:
             for row in rows:
                 if int(row['id']) <= client['cursor']: continue
-                event = envelope(row)
-                if allowed(event, client['user']['user_id']):
-                    await self.send_event(ws, event, row)
-                client['cursor'] = event['id']
+                if row['raw_visible']:
+                    event = envelope(row)
+                    if allowed(event, client['user']['user_id']):
+                        await self.send_event(ws, event, row)
+                client['cursor'] = int(row['id'])
             if rows:
                 await asyncio.wait_for(ws.send(json.dumps({'type':'cursor','cursor':client['cursor']})), 2)
         except Exception:

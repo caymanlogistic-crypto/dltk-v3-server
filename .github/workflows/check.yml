@@ -47,7 +47,13 @@ jobs:
           node tests/vitrine_directory_export_check.cjs
           node tests/vitrine_container_paste_check.cjs
           php tests/workspace_directory_excel_header_check.php
+          php tests/workspace_undo_scope_check.php
           .ci-venv/bin/python -m unittest discover -s tests -p 'test_server_*.py'
+      - name: Load WebSocket policy from release archive
+        run: |
+          release_source=$(mktemp -d)
+          git archive HEAD tools/workspace_realtime.py tools/performance_wire.py config/workspace_raw_event_visibility.sql | tar -x -C "$release_source"
+          PYTHONPATH="$release_source/tools" .ci-venv/bin/python -c 'import workspace_realtime as live; assert live.RAW_EVENT_VISIBILITY'
       - name: Package exact Git source
         if: github.event_name != 'pull_request'
         run: |

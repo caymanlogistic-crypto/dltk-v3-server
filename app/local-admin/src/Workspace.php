@@ -557,15 +557,24 @@ function workspace_transaction(callable $write,bool $stableAccess=false): mixed 
     }
 }
 function workspace_event(string $type,array $payload): int {
+    if (!empty($_SESSION['user_id']) && workspace_international_only()) $payload['_internationalPrivate']=true;
     if (isset($GLOBALS['workspaceUndoBatch'])) $payload['_undoActor']=(int)$_SESSION['user_id'];
     wquery('INSERT INTO outbox_events(event_type,payload) VALUES(?,?)',[$type,wjson($payload)]);
     return (int)workspace_db()->lastInsertId();
 }
-const WORKSPACE_RAW_EVENTS_ALLOWED = "NOT EXISTS (SELECT 1 FROM access_rules)
-    AND NOT EXISTS (SELECT 1 FROM table_definitions WHERE slug='".WORKSPACE_INTERNATIONAL_TABLE."')";
+const WORKSPACE_RAW_EVENTS_ALLOWED = 'NOT EXISTS (SELECT 1 FROM access_rules)';
+const WORKSPACE_RAW_USER_ALLOWED = "NOT EXISTS (
+    SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+    WHERE ur.user_id=u.id AND r.code='".WORKSPACE_INTERNATIONAL_SENIOR_MANAGER."')";
+
+function workspace_raw_event_visibility(): string {
+    $sql=file_get_contents(__DIR__.'/../../../config/workspace_raw_event_visibility.sql');
+    if ($sql===false) throw new RuntimeException('Workspace event visibility is unavailable.');
+    return trim($sql);
+}
 
 function workspace_realtime_restricted(): bool {
-    return !(bool)wquery('SELECT '.WORKSPACE_RAW_EVENTS_ALLOWED)->fetchColumn();
+    return workspace_international_only() || !(bool)wquery('SELECT '.WORKSPACE_RAW_EVENTS_ALLOWED)->fetchColumn();
 }
 function workspace_require_raw_events(): void {
     if (workspace_realtime_restricted()) {
@@ -578,6 +587,7 @@ function workspace_publish_inserted_rows(array $table,array $rows,int $actorId,?
 }
 function workspace_audit(array $e): int {
     $u=workspace_current_user();
+    if (!isset($e['tableId']) && ($tableId=workspace_international_audit_scope($e))) $e['tableId']=$tableId;
     wquery('INSERT INTO change_history(actor_id,actor_name,table_id,record_id,row_num,field_key,column_label,before_value,after_value,action,category,operation_id,request_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[$u['id'],$u['name'],$e['tableId']??null,$e['recordId']??null,$e['row']??null,$e['column']??null,$e['label']??null,wjson($e['before']??null),wjson($e['after']??null),$e['action']??'edit',$e['category']??'cell',$e['operationId']??bin2hex(random_bytes(12)),$e['requestId']??null]);
     $id = (int)workspace_db()->lastInsertId();
     WorkspaceActivityOperation::$current?->audit($e);
@@ -655,7 +665,7 @@ function workspace_api(string $path): never {
         if (wquery('INSERT INTO ws_tickets(token_hash,user_id,expires_at)
             SELECT ?,u.id,UTC_TIMESTAMP(6)+INTERVAL 30 SECOND FROM users u
             WHERE u.id=? AND u.active=1 AND u.auth_version=? AND NOT '.WORKSPACE_EMPLOYEE_ACCESS_PAUSED_SQL.'
-                AND '.WORKSPACE_RAW_EVENTS_ALLOWED,
+                AND '.WORKSPACE_RAW_EVENTS_ALLOWED.' AND '.WORKSPACE_RAW_USER_ALLOWED,
             [hash('sha256',$ticket),$u['id'],$u['auth_version']])->rowCount()!==1) {
             workspace_require_raw_events();
             throw new ApiError('unauthenticated','Войдите в систему.',401);
@@ -671,10 +681,18 @@ function workspace_api(string $path): never {
         }
         workspace_require_raw_events();
         $after=max(0,(int)($_GET['after']??0));$events=[];$cursor=$after;
-        $batch=wquery('SELECT id,event_type,payload FROM outbox_events WHERE id>?
-            AND '.WORKSPACE_RAW_EVENTS_ALLOWED.' ORDER BY id LIMIT 200',[$after])->fetchAll();
+        $batch=wquery('SELECT id,event_type,payload,('.workspace_raw_event_visibility().') AS raw_visible
+            FROM outbox_events e WHERE id>? AND '.WORKSPACE_RAW_EVENTS_ALLOWED.' ORDER BY id LIMIT 200',[$after])->fetchAll();
         workspace_require_raw_events();
-        foreach($batch as $e){$cursor=(int)$e['id'];$p=json_decode($e['payload'],true);if(isset($p['userId'])&&(int)$p['userId']!==workspace_current_user()['id'])continue;unset($p['_undoActor']);$events[]=['id'=>$cursor,'event'=>$e['event_type'],'data'=>$p];}
+        $userId=workspace_current_user()['id'];
+        foreach ($batch as $event) {
+            $cursor=(int)$event['id'];
+            if (!$event['raw_visible']) continue;
+            $payload=json_decode($event['payload'],true);
+            if (isset($payload['userId']) && (int)$payload['userId']!==$userId) continue;
+            unset($payload['_undoActor']);
+            $events[]=['id'=>$cursor,'event'=>$event['event_type'],'data'=>$payload];
+        }
         json_response(['events'=>$events,'cursor'=>$cursor]);
     }
     if($path==='/api/workspace/history'&&$method==='GET'){

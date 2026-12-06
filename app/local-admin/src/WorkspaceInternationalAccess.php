@@ -59,6 +59,22 @@ function workspace_international_access_allowed(string $type,string $resource,st
     return false;
 }
 
+function workspace_international_catalog_owner(int $catalogId): int {
+    $resources=workspace_international_resources();
+    return ($resources['catalogs'][$catalogId]??false) ? $resources['table'] : 0;
+}
+
+function workspace_international_audit_scope(array $event): int {
+    if (workspace_international_only()) return workspace_international_resources()['table'];
+    $catalogId=$event['after']['_historyCatalogId']??$event['after']['_historySource']['catalogId']
+        ??$event['before']['_historyCatalogId']??null;
+    $tableIds=$event['after']['tableIds']??[];
+    if ($catalogId===null && !$tableIds) return 0;
+    $resources=workspace_international_resources();
+    return isset($resources['catalogs'][(int)$catalogId]) || in_array($resources['table'],$tableIds,true)
+        ? $resources['table'] : 0;
+}
+
 function workspace_international_senior_permission(string $permission): bool {
     return in_array($permission,[
         'trip.main','trip.edit','trip.archive','trip.restore','trip.delete',

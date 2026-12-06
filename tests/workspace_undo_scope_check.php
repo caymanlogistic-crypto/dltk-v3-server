@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/WorkspaceUndo.php';
 
+function workspace_international_catalog_owner(int $catalog): int {
+    return $catalog===27 ? 1 : 0;
+}
+
 function scope_change(string $table,?array $before,?array $after): array {
     return ['table_name'=>$table,'before_row'=>$before===null ? null : json_encode($before),
         'after_row'=>$after===null ? null : json_encode($after)];
@@ -38,6 +42,11 @@ scope_check([scope_change('workspace_meta',null,['key'=>'trip-row-order-1-2026-1
 scope_check([scope_change('workspace_meta',null,['key'=>'directory_deleted_record_22'])],1);
 scope_check([scope_change('workspace_meta',null,['key'=>'table_layout_defaults_7'])],7);
 scope_check([scope_change('user_view_preferences',null,['table_id'=>'7'])],7);
+scope_check([scope_change('user_view_preferences',null,['table_id'=>'7']),
+    scope_change('workspace_meta',null,['key'=>'grid_color_preset_3'])],7);
+scope_check([scope_change('catalog_entries',null,['catalog_id'=>'27']),
+    scope_change('workspace_meta',null,['key'=>'directory_excel_order_27'])],1);
+scope_check([scope_change('catalog_entries',null,['catalog_id'=>'77'])],0);
 scope_check([scope_change('workspace_meta',null,['key'=>'grid_color_preset_default'])],0);
 scope_check([$international,scope_change('workspace_meta',null,['key'=>'grid_color_preset_default'])],0);
 scope_check([scope_change('cell_versions',null,['record_id'=>'42'])],0);

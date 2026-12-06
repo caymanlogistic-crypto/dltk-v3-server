@@ -91,6 +91,12 @@ function workspace_undo_scope_table_id(int|string $batch): int {
                 case 'unload_point_origins':
                     $records[(int)$row['record_id']]=true;
                     break;
+                case 'catalogs':
+                case 'catalog_entries':
+                    $catalog=(int)($change['table_name']==='catalogs' ? $row['id'] : $row['catalog_id']);
+                    if (!$owner=workspace_international_catalog_owner($catalog)) return 0;
+                    $tables[$owner]=true;
+                    break;
                 case 'workspace_meta':
                     $key=$row['key'];
                     if (preg_match('/^trip-(?:row-order|general-drafts|vacated-slot)-(\d+)(?:-|$)/D',$key,$match)
@@ -98,6 +104,11 @@ function workspace_undo_scope_table_id(int|string $batch): int {
                         $tables[(int)$match[1]]=true;
                     } elseif (preg_match('/^directory_deleted_record_(\d+)$/D',$key,$match)) {
                         $records[(int)$match[1]]=true;
+                    } elseif (preg_match('/^grid_color_preset_\d+$/D',$key)) {
+                        // A personal preset can accompany a table layout without changing its scope.
+                    } elseif (preg_match('/^(?:catalog_(?:layout|width)_defaults|catalog_preferences_\d+|directory_excel_order)_(\d+)$/D',$key,$match)) {
+                        if (!$owner=workspace_international_catalog_owner((int)$match[1])) return 0;
+                        $tables[$owner]=true;
                     } elseif (preg_match('/^directory_(?:(?:layout|width)_defaults|preferences_\d+)_vyvoz-(?:terminal-expenses|counterparty-settlements)$/D',$key)) {
                         $tripLayout=true;
                     } else {
@@ -975,6 +986,7 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             wquery('UPDATE workspace_undo_batches SET undone=?,transition=transition+1 WHERE id=?',[(int)!$redo,$batch['id']]);
             $audit = ['category'=>'undo','label'=>$redo ? 'Возврат отменённого действия' : 'Отмена последнего действия',
                 'action'=>$redo ? 'redo' : 'undo'];
+            if ($scopeTableId>0) $audit['tableId']=$scopeTableId;
             if (count($records)===1) {
                 $id = array_key_first($records);
                 $record = wquery('SELECT table_id,row_num FROM records WHERE id=?',[$id])->fetch();
