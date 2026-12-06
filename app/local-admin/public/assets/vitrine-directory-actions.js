@@ -6,6 +6,7 @@
   const draftBody = document.getElementById('vitrine-draft-rows');
   const isEmployeeDirectory = document.body.dataset.vitrineCatalog === 'employees';
   const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
+  const selectableOrderRows = isTripGrid || document.body.hasAttribute('data-vitrine-row-selection');
   const deleteDialog = document.querySelector('[data-directory-delete-dialog]');
   if (!actions && !deleteDialog && !draftBody && !isEmployeeDirectory) return;
   const remove = actions?.querySelector('[data-directory-delete]');
@@ -51,9 +52,9 @@
     if (!actions || pending || window.VitrineGrid.editing()) return;
     if (trigger === button) { closeMenu(true); return; }
     closeMenu();
-    if (!isTripGrid) window.VitrineGrid.select(cell);
+    if (!selectableOrderRows) window.VitrineGrid.select(cell);
     trigger = button;
-    returnFocus = isTripGrid && document.activeElement!==cell ? button : cell;
+    returnFocus = selectableOrderRows && document.activeElement!==cell ? button : cell;
     const row=cell.parentElement;
     const rowHeader=row.querySelector('[data-trip-row-selector]');
     if (remove) {
@@ -106,7 +107,7 @@
     if (!cell || window.VitrineGrid.editing()) return;
     const button = event.target.closest(triggerSelector);
     if (button) openMenu(button,cell);
-    else if (!isTripGrid) window.VitrineGrid.select(cell);
+    else if (!selectableOrderRows) window.VitrineGrid.select(cell);
   });
   table.addEventListener('keydown', event => {
     if (!(event.altKey && event.shiftKey && event.key === 'F10')) return;

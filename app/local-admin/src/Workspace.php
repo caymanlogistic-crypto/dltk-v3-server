@@ -505,6 +505,10 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     return $order+$state;
 }
 
+function workspace_vitrine_supports_row_selection(string $slug): bool {
+    return in_array($slug,['vyvoz',WORKSPACE_INTERNATIONAL_TABLE],true);
+}
+
 function workspace_vitrine_flat_draft_slots(array $table): array {
     return match ($table['slug']) {
         'vyvoz'=>workspace_trip_general_draft_keys($table['id']),
@@ -781,8 +785,8 @@ function workspace_api(string $path): never {
                 }
                 $action=$b['action']??'';
                 if (!in_array($action,['archive','restore'],true)) throw new ApiError('invalid_action','Неизвестное действие.');
-                if ($t['slug']==='vyvoz' || workspace_international_only()) workspace_role_matrix_require('trip.'.$action);
-                if ($t['slug']==='vyvoz') {
+                if (workspace_vitrine_supports_row_selection($t['slug'])) {
+                    workspace_role_matrix_require('trip.'.$action);
                     workspace_write_table_row_state($t,$r,$action,null,publish:false);
                 } else {
                     $archived=$action==='archive';

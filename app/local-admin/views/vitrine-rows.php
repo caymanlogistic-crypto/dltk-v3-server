@@ -1,5 +1,6 @@
 <?php
 $compactTripRows = ($data['table']['slug'] ?? null)==='vyvoz' && empty($catalogGrid);
+$selectableSavedRows = empty($catalogGrid) && !in_array($_GET['archive']??null,['1','all'],true) && workspace_vitrine_supports_row_selection($data['table']['slug']??'');
 $exportTripValues = $compactTripRows && !empty($exportTripValues);
 $compactRowBase = $compactTripRows && !$exportTripValues
     && ((isset($tripViewFragment) && !$tripViewFragment) || ($_GET['rowBase']??null)==='1');
@@ -61,7 +62,8 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 <?php if (isset($row['tripDraftDate'])): ?>data-trip-day-slot data-trip-draft-date="<?= $escape($row['tripDraftDate']) ?>"
                     aria-label="<?= $escape('Новая строка на '.$row['tripDraftDate']) ?>"<?php if (isset($row['tripDraftAnchor'])): ?> data-trip-draft-anchor="<?= (int)$row['tripDraftAnchor'] ?>"<?php endif; ?><?php endif; ?>
                 data-row-number="<?= (int)$row['rowIndex'] ?>">
-            <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && (($compactTripRows && $row['rowIndex']>0) || !empty($row['tripDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($row['rowLabel'] ?? $row['rowIndex']) ?><?php if (!$exportTripValues && !empty($row['rowActions'])): ?><button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu aria-label="Действия со строкой <?= $escape($row['rowLabel']) ?>" aria-haspopup="menu" aria-expanded="false" aria-controls="directory-row-menu" tabindex="-1">⋯</button><?php endif; ?></th>
+            <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && (($selectableSavedRows && $row['rowIndex']>0) ||
+                !empty($row['selectableDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($row['rowLabel'] ?? $row['rowIndex']) ?><?php if (!$exportTripValues && !empty($row['rowActions'])): ?><button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu aria-label="Действия со строкой <?= $escape($row['rowLabel']) ?>" aria-haspopup="menu" aria-expanded="false" aria-controls="directory-row-menu" tabindex="-1">⋯</button><?php endif; ?></th>
             <?php foreach ($columns as $column): ?>
             <?php
               $letter = $column['letter'];

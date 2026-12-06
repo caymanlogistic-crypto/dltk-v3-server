@@ -907,7 +907,7 @@
     const rows=cachedRangeRows(keys).map((row,index)=>{
       const slot=dateLayout?.draft(keys[index]) ?? extraDrafts?.get(keys[index]);
       if (row || !slot) return row;
-      const draft=buildInlineDraft(keys[index],slot);
+      const draft=slot.key===null ? createGeneralDraft(keys[index]) : buildInlineDraft(keys[index],slot);
       if (slot.anchor!==null) draft.dataset.tripDraftAnchor=String(slot.anchor);
       return draft;
     });

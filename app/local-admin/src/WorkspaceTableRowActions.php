@@ -26,28 +26,29 @@ function workspace_write_table_row_state(array $table,array $record,string $acti
     if ($publish) workspace_event('row.changed',['tableSlug'=>$table['slug'],'row'=>$row,'action'=>$action,'requestId'=>$request]);
 }
 
-function workspace_delete_trip_rows(array $body): array {
+function workspace_delete_selected_table_rows(array $body): array {
     workspace_role_matrix_require('trip.delete');
     $table=workspace_table();
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $selection=$body['rows']??null;
     $request=$body['requestId']??null;
-    if ($table['slug']!=='vyvoz' || in_array($_GET['archive']??null,['1','all'],true) || !is_array($selection)
+    if (!workspace_vitrine_supports_row_selection($table['slug']) || in_array($_GET['archive']??null,['1','all'],true) || !is_array($selection)
         || !array_is_list($selection) || !$selection || count($selection)>100
         || !is_string($request) || !preg_match('/^[a-f0-9-]{36}$/D',$request)) {
         throw new ApiError('invalid_row','Выберите до 100 строк в активной таблице.');
     }
+    $tripGrid=$table['slug']==='vyvoz';
     $expected=[];
     foreach ($selection as $item) {
         $number=$item['row']??null;
         $token=$item['rowToken']??null;
-        if (!is_int($number) || ($number<2 && !workspace_trip_draft_key($number)) || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D',$token)
-            || isset($expected[$number])) throw new ApiError('invalid_row','Проверьте выбранные рейсы.');
+        if (!is_int($number) || ($number<2 && !($tripGrid && workspace_trip_draft_key($number))) || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D',$token)
+            || isset($expected[$number])) throw new ApiError('invalid_row','Проверьте выбранные строки.');
         $expected[$number]=$token;
     }
     $reason=workspace_row_delete_reason($body['reason']??null);
     $actor=workspace_current_user()['id'];
-    return workspace_transaction(static function () use ($table,$expected,$reason,$request,$actor): array {
+    return workspace_transaction(static function () use ($table,$expected,$reason,$request,$actor,$tripGrid): array {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$request])->fetchColumn();
         if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
         $ids=array_keys($expected);
@@ -68,11 +69,11 @@ function workspace_delete_trip_rows(array $body): array {
             }
             workspace_trip_delete_virtual_rows($table,$virtual,$request);
         }
-        workspace_trip_release_record_slots($table,$records,keepVacancy:false);
+        if ($tripGrid) workspace_trip_release_record_slots($table,$records,keepVacancy:false);
         foreach ($records as $record) {
             workspace_write_table_row_state($table,$record,'delete',$reason,$request,publish:false,slotsReleased:true);
         }
-        workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'delete','row'=>$ids[0],'deletedRows'=>$ids,'requestId'=>$request]);
+        workspace_event('row.changed',['tableSlug'=>$table['slug'],'action'=>'delete','row'=>$ids[0],'deletedRows'=>$ids,'requestId'=>$request]);
         $result=['deletedRows'=>$ids];
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$request,wjson($result)]);
         return $result;
@@ -200,7 +201,7 @@ function workspace_table_row_action(array $body): array {
     $table=workspace_table();
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $action=$body['action'];
-    if ($table['slug']==='vyvoz' || workspace_international_only()) {
+    if (workspace_vitrine_supports_row_selection($table['slug'])) {
         $permission=['archive'=>'trip.archive','restore'=>'trip.restore','delete'=>'trip.delete','check_delete'=>'trip.delete'][$action]??null;
         if ($permission!==null) workspace_role_matrix_require($permission);
     }

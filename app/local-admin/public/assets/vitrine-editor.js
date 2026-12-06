@@ -13,6 +13,7 @@
   const catalog = document.body.dataset.vitrineCatalog;
   const isTripGrid = !catalog && document.body.dataset.workspaceTable==='vyvoz';
   const isActiveTripGrid = isTripGrid && !['1','all'].includes(new URLSearchParams(location.search).get('archive'));
+  const selectableOrderRows = isActiveTripGrid || document.body.hasAttribute('data-vitrine-row-selection');
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
   const orderStatusMeta = document.getElementById('vitrine-order-statuses');
   const orderStatuses = JSON.parse(orderStatusMeta?.content || '{}');
@@ -1578,7 +1579,7 @@
     const consequence=clearDialog.querySelector('[data-clear-cell-consequence]');
     consequence.hidden=true;
     clearDialog.querySelector('[data-clear-cell-error]').hidden=true;
-    const area=isTripGrid ? window.VitrineRange?.addresses(cell) : null;
+    const area=(isTripGrid || selectableOrderRows) ? window.VitrineRange?.addresses(cell) : null;
     if (area && area.rowKeys.length*area.columns.length>1) {
       clearTarget=cell;
       try {
@@ -1595,7 +1596,7 @@
       const columnWord={one:'столбец',few:'столбца',many:'столбцов'}[rangePlural.select(columns)];
       clearTitle.textContent='Очистить выделенные ячейки?';
       clearMessage.textContent=`В выделении ${rows} ${rowWord} и ${columns} ${columnWord}. Данные в выделенных ячейках будут удалены.`;
-      if (clearRange.some(item=>item.cell.dataset.column==='Y')) {
+      if (isTripGrid && clearRange.some(item=>item.cell.dataset.column==='Y')) {
         consequence.hidden=false;
         consequence.textContent='Где расход будет удалён, ввод водителя, тягача и прицепа снова закроется.';
       }
@@ -1799,7 +1800,7 @@
     }
   });
   function clipboardRowContext(event) {
-    if (!isTripGrid || event.target.closest('input,textarea,select,[contenteditable="true"]')) return false;
+    if (!selectableOrderRows || event.target.closest('input,textarea,select,[contenteditable="true"]')) return false;
     return event.target===document.body || event.target.matches('.vitrine-table-scroll') ||
       event.target.closest('td[data-edit-cell],[data-trip-row-selector]');
   }
@@ -1825,7 +1826,7 @@
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
-    if (isActiveTripGrid && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
+    if (selectableOrderRows && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
       event.preventDefault();
       window.VitrineRowClipboard.paste(cell).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
       return;
@@ -1849,7 +1850,7 @@
     if (!inEditor && !active && range) {
       const selectedRange=range.containsMany(target);
       try {
-        const rowOptions=isActiveTripGrid ? window.VitrineRowClipboard?.pasteOptions(value,{html,rowCopy,fromGrid}) : null;
+        const rowOptions=selectableOrderRows ? window.VitrineRowClipboard?.pasteOptions(value,{html,rowCopy,fromGrid}) : null;
         if (rowOptions) {
           await window.VitrineRangePaste.paste(target,range.parse(value,true),rowOptions);
           return;

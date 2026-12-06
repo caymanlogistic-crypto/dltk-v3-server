@@ -9,7 +9,7 @@
   const rows = window.VitrineRows;
   const table = document.querySelector('.vitrine-table');
   if (!grid || !rows || !table) return;
-  const tripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
+  const selectableOrderRows = isTripGrid || document.body.hasAttribute('data-vitrine-row-selection');
   const scroll = table.closest('.vitrine-table-scroll');
   const cellSelector = 'td[data-edit-cell]:not([hidden])';
   const pasteCellSelector = cellSelector+':not([data-readonly-cell],[data-derived-source],[aria-readonly="true"])';
@@ -351,7 +351,7 @@
       const value=cellText(cell);
       const ref=!cell.hasAttribute('data-no-copy') && Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
         baseHash:window.VitrineGridScope.baseHash(cell),value} : null;
-      if (ref && tripGrid && column==='O') ref.transportRevisions=transportRevisions(row);
+      if (ref && isTripGrid && column==='O') ref.transportRevisions=transportRevisions(row);
       return {value,source:ref};
     }));
     const one=values.length===1 && values[0].length===1;
@@ -470,7 +470,7 @@
     void window.VitrineClipboardHistory?.trackCopy(async direction=>{
       const state=direction==='undo' ? before : after;
       try {
-        await writeClipboard(state.clipboard,Boolean(tripGrid && state.clipboard &&
+        await writeClipboard(state.clipboard,Boolean(selectableOrderRows && state.clipboard &&
           (state.clipboard.rowColumns || state.clipboard.linkedCopyId || isRangeData(state.clipboard))));
       } catch {
         throw new Error('Разрешите сайту запись в буфер обмена и повторите действие.');
@@ -504,10 +504,10 @@
     if (!area.columns.length) return;
     const selection=range;
     const mountedRows=rows.cachedRangeRows(area.rowKeys);
-    const structured=tripGrid && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
+    const structured=selectableOrderRows && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
     const version=++copyVersion;
     const rowCopyId=area.wholeRows ? crypto.randomUUID() : null;
-    const linkedCopyId=tripGrid && !area.wholeRows && area.columns.some(column=>['M','O','S'].includes(column)) ? crypto.randomUUID() : null;
+    const linkedCopyId=isTripGrid && !area.wholeRows && area.columns.some(column=>['M','O','S'].includes(column)) ? crypto.randomUUID() : null;
     const values=mounted=>({...copyData(area,mounted),rowCopyId,linkedCopyId});
     const current=()=>version===copyVersion;
     const data=mountedRows.every(Boolean) ? values(mountedRows) : rows.readRangeRows(area.rowKeys).then(complete=>{

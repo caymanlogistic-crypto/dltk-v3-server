@@ -16,7 +16,7 @@ $compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGenera
 <?php endif; ?>
 <?php if ($dayDraftTemplate): ?><template data-trip-day-draft-template><?php endif; ?>
 <?php
-(static function (array $columns, ?array $tripDraft, array $tripGeneralDrafts, array $fields, int $draftRowCount, Closure $escape, Closure $columnClass, array $initialColumnHidden, bool $tripDraftActions): void {
+(static function (array $columns, ?array $tripDraft, array $tripGeneralDrafts, array $fields, int $draftRowCount, Closure $escape, Closure $columnClass, array $initialColumnHidden, bool $tripDraftActions, bool $isAvtovyvoz): void {
     $template = $tripDraft ?? ['rowLabel'=>'','draftSlot'=>true,
         'readOnly'=>array_fill_keys(array_column(array_filter($columns,static fn(array $column): bool=>($column['export']??true)===false),'letter'),
             'Сначала сохраните машину и укажите водителя.'),
@@ -26,12 +26,12 @@ $compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGenera
     $keys=$tripDraft ? $tripGeneralDrafts : range(-1,-$draftRowCount);
     $rows = array_map(static fn(int $key): array=>array_replace($template,[
         'rowIndex'=>$key,'rowLabel'=>$tripDraft ? 'П'.abs($key) : '','draftSlot'=>true,'tripDraft'=>$tripDraft!==null,
-        'rowActions'=>$tripDraftActions,'rowToken'=>$tripDraft['baseHash']??null,'tripDate'=>$tripDraft ? 'general' : null,
+        'rowActions'=>$tripDraftActions,'selectableDraft'=>$isAvtovyvoz && $tripDraft!==null,'rowToken'=>$tripDraft['baseHash']??null,'tripDate'=>$tripDraft ? 'general' : null,
     ]),$keys);
     require __DIR__.'/vitrine-rows.php';
 })($columns,$tripDraft,$dayDraftTemplate ? [-1] : ($compactTripDrafts ? array_slice($tripGeneralDrafts,0,1) : $tripGeneralDrafts),
     $catalogGrid['draftFields']??[],$catalogGrid['draftRowCount']??3,$escape,$columnClass,$initialColumnHidden,
-    $tripDraft!==null && (!empty($tripRowMenu['grey']) || !empty($tripRowMenu['delete'])));
+    $tripDraft!==null && ($isAvtovyvoz && (!empty($tripRowMenu['grey']) || !empty($tripRowMenu['delete']))),$isAvtovyvoz);
 ?>
 <?php if ($dayDraftTemplate): ?></template><?php endif; ?>
 </tbody>

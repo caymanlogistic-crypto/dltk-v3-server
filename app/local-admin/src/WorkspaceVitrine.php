@@ -331,9 +331,11 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $manifest=$needsManifest ? workspace_manifest_payload($t,$archive,$preferences['settings']['groupTripsByDate']??null) : ['rowIds'=>[]];
     $rowIds=$manifest['rowIds'];
     $canManageRows=!$projecting && workspace_can('table',(string)$t['id'],'edit',$t['id']);
-    $tripRowMenu=$isAvtovyvoz && !$projecting ? workspace_trip_row_menu($canManageRows,$archive) : null;
-    if ($tripRowMenu!==null && ($_GET['archive']??null)==='all') {
-        $tripRowMenu['grey']=$tripRowMenu['delete']=false;
+    $tripRowMenu=!$projecting && workspace_vitrine_supports_row_selection($t['slug'])
+        ? workspace_trip_row_menu($canManageRows,$archive) : null;
+    if ($tripRowMenu!==null) {
+        if (!$isAvtovyvoz) $tripRowMenu['grey']=false;
+        if (($_GET['archive']??null)==='all') $tripRowMenu['grey']=$tripRowMenu['delete']=false;
     }
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;
     $viewportHint=$initialGrid ? workspace_trip_viewport_hint($initialGrid) : null;
