@@ -15,7 +15,7 @@
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
-      'workspace-analytics.js?v=analytics-margin-popup','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=analytics-margin-popup&legacy-link=1','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>

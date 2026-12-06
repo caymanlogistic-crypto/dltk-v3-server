@@ -23,6 +23,8 @@
       const nav = document.querySelector('[data-analytics-tabs]');
       const marginCatalogUrl = document.querySelector('[data-analytics-margin-catalog]')?.dataset.analyticsMarginCatalog;
       let params = new URLSearchParams(location.search);
+      const openMarginRules = params.get('editMarginRules')==='1';
+      params.delete('editMarginRules');
       let sequence = 0;
 
       function mainQuery(state, report) {
@@ -413,7 +415,10 @@
       }
 
       window.addEventListener('popstate',() => load(new URLSearchParams(location.search),{focus:'restore'}).catch(error));
-      return () => load();
+      return async () => {
+        await load();
+        if (openMarginRules) root.querySelector('[data-analytics-margin-rules]')?.click();
+      };
     }
   };
 })();

@@ -729,6 +729,14 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false): v
     }
     if ($directory==='entries' && is_scalar($_GET['id']??null)) {
         $kind=wquery('SELECT kind FROM catalogs WHERE id=?',[(int)$_GET['id']])->fetchColumn();
+        $analyticsWeek=$_GET['analyticsWeek']??null;
+        if (!$embeddedCatalog && $kind==='margin-rules' && workspace_trip_move_date_valid($analyticsWeek)
+            && workspace_role_matrix_can('analytics.view')
+            && vitrine_analytics_margin_catalog(vitrine_bound_catalog_menu(workspace_tables()))===(int)$_GET['id']) {
+            header('Cache-Control: no-store');
+            header('Location: '.app_url_path('/analytics?report=exceptions&date='.$analyticsWeek.'&editMarginRules=1'),true,302);
+            return;
+        }
         if (is_string($kind) && workspace_fleet_retired_kind($kind)) {
             $catalogKind=in_array($kind,['drivers-detailed','drivers-legacy'],true) ? 'fleet-drivers' : 'carriers';
             $url='/vitrine?catalog=entries&id='.workspace_fleet_catalog($catalogKind);
