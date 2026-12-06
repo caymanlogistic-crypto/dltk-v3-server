@@ -10,7 +10,7 @@
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView'];
-  const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityHourDay','detailPage'];
+  const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityDate','activityHourDay','detailPage'];
   const columnWeights = {
     'Рейс':6,'Рейсов':7,'Клиентов':7,'Всего рейсов':8,'Сдано рейсов':8,'Операций':8,
     'День загрузки':14,'День, МСК':24,'Контейнер':15,'Клиент':16,'Постановка':16,'Расчёт ТО':16,
@@ -36,7 +36,7 @@
       function panelQuery(state, report) {
         const query = mainQuery(state,report);
         query.delete('page');
-        for (const key of ['primary','secondary','loadingDay','activityHourDay']) {
+        for (const key of ['primary','secondary','loadingDay','activityDate','activityHourDay']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
         if (state.has('trip') || report==='trip') {
@@ -64,7 +64,7 @@
           next.delete('activityDay');
         }
         const tab = Object.hasOwn(tabs,report) ? report : 'summary';
-        const hasPanel = tab!==report || next.has('primary') || next.has('loadingDay') || next.has('trip');
+        const hasPanel = tab!==report || ['primary','loadingDay','activityDate','trip'].some(key => next.has(key));
         try {
           const [data,extra] = await Promise.all([
             api('analytics?'+mainQuery(next,tab)),
@@ -117,6 +117,8 @@
           } else if (next.has('activityHourDay')) {
             next.delete('activityHourDay');
             next.delete('detailPage');
+          } else if (next.has('activityDate') && next.has('primary')) {
+            for (const key of ['primary','secondary','detailPage']) next.delete(key);
           } else if (next.has('secondary') && Object.hasOwn(tabs,report)) {
             next.delete('secondary');
             next.delete('detailPage');
@@ -156,6 +158,7 @@
         }
         if (query.report) return params.get('report')===query.report;
         if (query.loadingDay) return params.get('loadingDay')===query.loadingDay;
+        if (query.activityDate) return params.get('activityDate')===query.activityDate;
         if (query.activityHourDay) return params.get('activityHourDay')===query.activityHourDay;
         const key = location==='main' ? 'primary' : 'secondary';
         return Object.hasOwn(query,key) && params.get(key)===query[key];
@@ -249,7 +252,8 @@
           for (const row of detail.rows) body.append(renderRow(row));
           if (!detail.rows.length) {
             const row = el('tr');
-            const activityDay = params.get('report')==='activity' && location==='panel' && params.has('activityHourDay');
+            const activityDay = params.get('report')==='activity' && location==='panel' &&
+              (params.has('activityDate') || params.has('activityHourDay'));
             let message = 'За выбранную неделю записей нет.';
             if (activityDay) message = 'За выбранный день время работы не зафиксировано.';
             else if (location==='panel' && params.has('loadingDay')) message = 'За выбранный день рейсов нет.';
@@ -295,7 +299,8 @@
           part.id = 'analytics-panel';
           const control = button(params.has('trip') &&
             (params.has('primary') || params.has('loadingDay') || summaries.includes(report)) ||
-            params.has('secondary') || params.has('activityHourDay')
+            params.has('secondary') || params.has('activityHourDay') ||
+            params.has('activityDate') && params.has('primary')
             ? 'Назад' : 'Закрыть',() => back(report));
           control.classList.add('btn-toolbar');
           title.append(control);

@@ -93,12 +93,19 @@ if ($activity['footer']!==['Итого','',40,20,20,2] || $activity['durationCol
 $person=static fn(int $id,int $n): array=>['userId'=>$id,'name'=>'Одинаковое имя','totalSeconds'=>$n*10,
     'readingSeconds'=>$n*3,'activeSeconds'=>$n*7,'operations'=>$n];
 $people=workspace_analytics_activity_accounts([$person(8,3),$person(4,4),$person(3,5),$person(9,8)],[4],[3,8]);
-$grouped=workspace_analytics_activity_groups(['Отдел логистики'=>[$people[0]],'Диспетчеры'=>[$people[1]]],'');
+$grouped=workspace_analytics_activity_groups(['Отдел логистики'=>[$people[0]],'Диспетчеры'=>[$people[1]]],'','Сотрудники · день');
 if (array_column($people,'userId')!==[3,9] || $people[0]['sourceIds']!==[8,3] ||
+    $grouped['title']!=='Сотрудники · день' ||
     $grouped['rowGroups'][0]['footer']!==['Итого · сотрудников: 1',80,24,56,8] ||
     $grouped['footer']!==['Общий итог · сотрудников: 2',160,48,112,16] ||
     workspace_analytics_department(['logist','dispatcher'])!=='Диспетчеры') {
     throw new RuntimeException('Activity must exclude and merge only configured IDs and count dispatcher accounts once');
+}
+$future=workspace_trip_today()->modify('monday next week');
+$futureWeek=workspace_analytics_activity_week($future,$future->modify('+6 days'),0,[],[])['detail'];
+if (count($futureWeek['rows'])!==7 || $futureWeek['rows'][0][0]['query']!==['activityDate'=>$future->format('Y-m-d')] ||
+    $futureWeek['rows'][6][1]!==null || $futureWeek['footer']!==['Итого за неделю',null,null,null,null,null]) {
+    throw new RuntimeException('An empty activity week must keep days selectable and show unknown totals');
 }
 $groups=[['title'=>'Отдел','count'=>3,'footer'=>['Итого',100]]];
 if (workspace_analytics_activity_page_groups($groups,0,2)!==[['title'=>'Отдел','count'=>2]] ||
