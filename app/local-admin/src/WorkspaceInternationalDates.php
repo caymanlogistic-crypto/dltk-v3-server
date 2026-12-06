@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTripDates.php';
 
 const WORKSPACE_INTERNATIONAL_ORDER_DATE = 'C';
-const WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT = 10;
+const WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT = 5;
 
 function workspace_international_order_day(mixed $raw): string {
     if ($raw===null || (is_string($raw) && trim($raw)==='')) return 'undated';

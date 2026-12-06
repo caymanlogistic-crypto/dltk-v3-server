@@ -3456,7 +3456,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   text-align:start;
 }
 .vitrine .vitrine-table tbody tr[data-trip-date-band] > td {
-  height:10px;
+  height:5px;
   min-height:0;
   padding:0;
   border:0;
