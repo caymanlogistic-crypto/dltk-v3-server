@@ -191,6 +191,10 @@ function workspace_activity_report(): never {
         if ($userId === false) throw new ApiError('invalid_user','Выберите сотрудника.');
         json_response(['hours'=>workspace_activity_hour_details($userId,$from,$to,$since)]);
     }
+    json_response(workspace_activity_summary($selected,$from,$to,$since));
+}
+
+function workspace_activity_summary(DateTimeImmutable $selected, DateTimeImmutable $from, DateTimeImmutable $to, int $since): array {
     $employees = [];
     if ($since > 0 && $since < $to->getTimestamp()) {
         $timeRows = wquery('SELECT user_id,SUM(BIT_COUNT(active_mask)) active_seconds,
@@ -220,10 +224,10 @@ function workspace_activity_report(): never {
         }
     }
     $started = $since > 0 ? (new DateTimeImmutable('@'.$since))->setTimezone(workspace_activity_moscow()) : null;
-    json_response([
+    return [
         'date'=>$selected->format('Y-m-d'),'from'=>$from->format('Y-m-d'),
         'to'=>$to->modify('-1 day')->format('Y-m-d'),'today'=>(new DateTimeImmutable('now',workspace_activity_moscow()))->format('Y-m-d'),
         'startedAt'=>$started?->format(DATE_ATOM),'hasCoverage'=>$since > 0 && $since < $to->getTimestamp(),
         'employees'=>$employees,
-    ]);
+    ];
 }

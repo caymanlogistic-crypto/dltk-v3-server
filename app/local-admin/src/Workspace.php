@@ -613,6 +613,12 @@ function workspace_api(string $path): never {
     if ($path==='/api/workspace/ticket-file') workspace_ticket_file_response($method);
     if ($path==='/api/workspace/activity-sample' && $method==='POST') workspace_activity_ingest();
     if ($path==='/api/workspace/employee-activity' && $method==='GET') workspace_activity_report();
+    if ($path==='/api/workspace/analytics' && $method==='GET') {
+        workspace_role_matrix_require('analytics.view');
+        require_once __DIR__.'/WorkspaceAnalytics.php';
+        header('Cache-Control: no-store');
+        json_response(workspace_analytics_report($_GET));
+    }
     if($path==='/api/workspace/undo')workspace_undo_endpoint($method);
     if($path==='/api/workspace/column-filters')workspace_column_filters_endpoint($method);
     if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>workspace_can('system','roles','view') ? wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll() : [],'policyMode'=>'open','googleSyncEnabled'=>false]);
