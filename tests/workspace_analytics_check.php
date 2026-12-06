@@ -19,6 +19,24 @@ if ($totals['income']!==2100000 || $totals['cost']!==975000 || $totals['margin']
     $totals['freightCount']!==2 || $totals['terminalCount']!==1 || $totals['terminalCost']!==345000 || $totals['done']!==2) {
     throw new RuntimeException('Loading-day totals include known pairs regardless of status, while retaining known terminal expenses');
 }
+$carrierTrips=[];
+foreach ($trips as $index=>$trip) {
+    $carrierTrips[]=$trip+['id'=>$index+10,'row'=>$index+10,'date'=>'2026-12-07','archive'=>false,
+        'values'=>['S'=>$index===2 ? '' : 'Тестовый перевозчик']];
+}
+$carriers=workspace_analytics_carriers($carrierTrips,null);
+$carrierDetail=workspace_analytics_carriers($carrierTrips,'Тестовый перевозчик');
+if ($carriers['rows'][0][0]['query']!==['primary'=>'Тестовый перевозчик'] ||
+    $carriers['rows'][0][1]!==2 || $carriers['rows'][0][4]!==1 ||
+    $carriers['rows'][0][7]!==workspace_analytics_money(250000) ||
+    $carriers['rows'][0][8]!==workspace_analytics_rate(250000,1000000) ||
+    $carriers['rows'][1][0]['query']!==['primary'=>''] ||
+    $carriers['rows'][1][6]!==workspace_analytics_money(0) ||
+    $carriers['footer'][8]!==workspace_analytics_rate(1150000,1900000) ||
+    $carrierDetail['rows'][1][5]!==workspace_analytics_money(500000) || $carrierDetail['rows'][1][6]!==null ||
+    array_slice($carrierDetail['footer'],5)!==array_slice($carriers['rows'][0],5,3)) {
+    throw new RuntimeException('Carrier workload and margin must use the same cohort and preserve partial amounts in the trip list');
+}
 $record=['trip_date'=>wjson('07.12.26'),'placement'=>'2026-12-06','blank_values'=>null,'has_reference'=>false];
 if (workspace_analytics_loading_group($record)!=='2026-12-06' ||
     workspace_analytics_loading_group(array_replace($record,['trip_date'=>null]))!=='2026-12-06' ||

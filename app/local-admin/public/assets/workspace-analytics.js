@@ -4,7 +4,7 @@
 
   const tabs = {
     summary: 'Сводка', activity: 'Работа в ЛК', exceptions: 'Исключения по марже',
-    clients: 'Клиенты', managers: 'Менеджеры', logists: 'Логисты', terminals: 'Терминальная экономика'
+    clients: 'Клиенты', carriers: 'Перевозчики', managers: 'Менеджеры', logists: 'Логисты', terminals: 'Терминальная экономика'
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
