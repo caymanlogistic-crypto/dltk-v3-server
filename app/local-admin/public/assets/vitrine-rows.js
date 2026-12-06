@@ -835,11 +835,11 @@
     const available=Math.max(0,availableHeight());
     const visible=Math.max(1,Math.ceil(available/height));
     const plan={
-      top:Math.min(unit*height,Math.max(0,length*height-available)),
+      top:Math.min(unitOffset(unit),Math.max(0,unitOffset(length)-available)),
       left:scroll.scrollLeft,
     };
-    const start=Math.min(length-1,Math.floor(plan.top/height));
-    const end=Math.min(length,start+visible+1);
+    const start=Math.min(length-1,unitAtOffset(plan.top));
+    const end=Math.min(length,compactDateDividers ? unitAtOffset(plan.top+available)+1 : start+visible+1);
     if (!viewportPlan && windowCovers(start,end,length)) {
       applyViewport(plan);
     } else {
@@ -1650,14 +1650,16 @@
     tripDragPlane(x,y,previous) {
       // The row group stays in normal flow while preview transforms its children.
       const bounds=body.getBoundingClientRect();
-      const offset=(y-bounds.top)/height, unit=Math.floor(offset);
+      const offset=y-bounds.top;
+      const unit=unitAtOffset(offset);
+      const after=offset>(unitOffset(unit)+unitOffset(unit+1))/2;
       function hit(at,after) {
         if (at>=first && at<last) return dateLayout?.dragTarget(at,after);
         if (at>=(dateLayout?.length??0) && at<(dateLayout?.length??0)+draftCount()) mountGeneralDrafts();
         const draft=drafts[at-(dateLayout?.length??0)];
         return draft ? {unit:at,day:'general',row:null,slotKey:draft.dataset.rowNumber,boundary:at,after} : null;
       }
-      const target=hit(unit,offset-unit>.5);
+      const target=hit(unit,after);
       const inside=x>=bounds.left && x<bounds.right && Boolean(target);
       const cached=previous && hit(previous.unit,previous.after);
       const sameTarget=Boolean(cached && cached.day===previous.day && cached.boundary===previous.boundary &&

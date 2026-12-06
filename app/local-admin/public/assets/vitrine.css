@@ -4252,7 +4252,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-display-dialog .modal-foot { gap:8px; flex-wrap:wrap; }
 .vitrine .display-actions { margin-left:auto; }
 .vitrine td.has-status-color { color:var(--status-display-text,var(--text-main)) !important; }
-.vitrine[data-workspace-table="vyvoz"] .vitrine-table tbody tr[data-trip-row-grey] > :is(td,th) {
+.vitrine .vitrine-table tbody tr[data-trip-row-grey] > :is(td,th) {
   background:var(--vitrine-preset-gray,var(--p-border)) !important;
   color:var(--vitrine-preset-gray-ink,var(--text-main)) !important;
 }

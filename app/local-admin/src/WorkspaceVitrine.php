@@ -335,7 +335,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $tripRowMenu=!$projecting && workspace_vitrine_supports_row_selection($t['slug'])
         ? workspace_trip_row_menu($canManageRows,$archive) : null;
     if ($tripRowMenu!==null) {
-        if (!$isAvtovyvoz) $tripRowMenu['grey']=false;
         if (($_GET['archive']??null)==='all') $tripRowMenu['grey']=$tripRowMenu['delete']=false;
     }
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;
@@ -486,7 +485,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $storageOverrides=$servicesEnabled ? ($values['tripStorageOverrides']??[]) : [];
         $commissionOverrides=$servicesEnabled ? ($values['tripServiceCommissionOverrides']??[]) : [];
         $serviceDateEdits=array_intersect_key($values['tripServiceDateEdits']??[],$servicesAccess,WORKSPACE_TRIP_STORAGE_DATES);
-        $manualGrey=$isAvtovyvoz && ($values['tripManualGrey']??null)===true;
+        $manualGrey=workspace_vitrine_supports_row_selection($t['slug']) && ($values['tripManualGrey']??null)===true;
         $logistAccountId=$readTripLogist ? (int)($values['tripLogistAccountId']??0) : 0;
         unset($values['tripLogistAccountId']);
         unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices'],$values['tripStorageOverrides'],
@@ -729,7 +728,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($tripRowMenu===null || $tripRowMenu['history']) {
             $rows[array_key_last($rows)]['relatedUrl']='/workspace?section=history&table='.rawurlencode($t['slug']).'&row='.(int)$r['row_num'];
         }
-        if ($isAvtovyvoz && !$archive) $rows[array_key_last($rows)]['tripRowVersion']=$r['updated_at'];
+        if (!$archive && workspace_vitrine_supports_row_selection($t['slug'])) {
+            $rows[array_key_last($rows)]['tripRowVersion']=$r['updated_at'];
+        }
         if ($isAvtovyvoz && !$archive && isset($visibleFields['A'])) {
             $rows[array_key_last($rows)]['tripDelivered']=workspace_trip_delivered_name($values['A']??'');
         }
@@ -1158,13 +1159,13 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if ($key==='M' && !$clear && $value===$before && !$reference && !empty($priorPoint)) $reference=$priorPoint;
         $status=$statusId?wquery('SELECT color FROM catalog_entries WHERE id=?',[$statusId])->fetch():null;
         $rowActionPatch=[];
-        if ($t['slug']==='vyvoz' && $key==='A') {
+        if (($t['slug']==='vyvoz' && $key==='A') || $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
             $savedRow=wquery('SELECT id,updated_at,archived,values_json FROM records WHERE id=?',[$r['id']])->fetch();
             $rowActionPatch=['rowToken'=>workspace_table_row_token($savedRow),'rowVersion'=>$savedRow['updated_at']];
         }
         $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$deliveryPatch+$expenseMarginResult;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
-        $tripMoveEvent=$key==='F' && !empty($body['tripMove']) ? ['tripMove'=>true] : [];
+        $tripMoveEvent=!empty($body['tripMove']) ? ['tripMove'=>true] : [];
         $publishCell=!$batchTripDateEvents || $key!=='F' || $t['slug']!=='vyvoz';
         if ($publishCell) {
             workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent+$expenseMarginResult);

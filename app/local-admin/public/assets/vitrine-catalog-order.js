@@ -9,6 +9,7 @@
   const template=document.getElementById('vitrine-row-drag-template');
   const scroll=body?.closest('.vitrine-table-scroll');
   const tripOrder=scroll?.hasAttribute('data-trip-row-order');
+  const savedRowsOnly=scroll?.hasAttribute('data-trip-order-saved-only');
   const discountOrder=document.body.dataset.vitrineCatalog==='terminal-discounts';
   if (!body || (!template && !tripOrder)) return;
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
@@ -40,7 +41,7 @@
     for (const row of (tripOrder ? scroll : body).querySelectorAll(activeRows)) {
       const number=row.querySelector('th.vitrine-row-number');
       const handle=number.querySelector(dragButton);
-      if (tripOrder && !row.hasAttribute('data-trip-date')) {
+      if (tripOrder && (!row.hasAttribute('data-trip-date') || (savedRowsOnly && Number(row.dataset.rowNumber)<1))) {
         handle?.remove();
         continue;
       }
@@ -189,9 +190,10 @@
       for (const [row,offset] of shifts) {
         if (preview.shifts.get(row)!==offset || preview.height!==plane.height) shiftTripRow(row,offset,plane.height);
       }
-      Object.assign(preview,{shifts,destination:layout.destination,height:plane.height,dirty:false});
+      Object.assign(preview,{shifts,gapOffset:layout.gapOffset?.(plane.height) ?? layout.destination*plane.height,
+        height:plane.height,dirty:false});
     }
-    preview.displayedGap=plane.top-preview.top+preview.destination*plane.height;
+    preview.displayedGap=plane.top-preview.top+preview.gapOffset;
     previewGeometry(preview.gap,'y',preview.displayedGap);
     previewGeometry(preview.copy,'y',gesture.y-preview.top-preview.grab);
     preview.gap.hidden=!target;
@@ -202,13 +204,13 @@
     if (!plane.inside) return null;
     const preview=tripPreview;
     if (preview?.target && (!preview.dirty || plane.sameTarget) && plane.height===preview.height) {
-      const gapTop=plane.top+preview.destination*plane.height;
+      const gapTop=plane.top+preview.gapOffset;
       if (y>=gapTop && y<gapTop+plane.height) return preview.target;
     }
     const target=plane.target;
     if (!target?.day || target.row===Number(gesture.source) || target.slotKey===gesture.source ||
         (target.day!==gesture.date && !canChangeDay)) return null;
-    if (target.day==='general' && gesture.date!=='general') return null;
+    if (target.day==='general' && (savedRowsOnly || gesture.date!=='general')) return null;
     if (target.day!==gesture.date && Number(gesture.source)>0 &&
         ![gesture.date,target.day].every(day=>/^20\d{2}-\d{2}-\d{2}$/.test(day))) return null;
     return target;
@@ -395,7 +397,7 @@
       await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
         groups:result.groups,searchGroups:result.searchGroups})]);
       if (!current()) return;
-      if (!tripOrder && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
+      if ((!tripOrder || savedRowsOnly) && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
         findRow(moved)?.querySelector(dragButton)?.focus({preventScroll:true});
       }
       applied=true;
@@ -464,7 +466,7 @@
     }
     on(window,'workspace:event',event=>{
       const move=event.detail?.data;
-      if (!active() || event.detail?.event!=='trip.row.reordered' || move?.tableSlug!=='vyvoz' || !Number.isSafeInteger(move.row)) return;
+      if (!active() || event.detail?.event!=='trip.row.reordered' || move?.tableSlug!==document.body.dataset.workspaceTable || !Number.isSafeInteger(move.row)) return;
       const epoch=departure;
       function applyRemoteMove() {
         if (epoch!==departure || !active()) return;

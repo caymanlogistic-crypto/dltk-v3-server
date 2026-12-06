@@ -47,6 +47,24 @@ assert.equal(dateLayout.draft('-2026120710000').label,1);
 assert.equal(dateLayout.draft('-2026120710001').label,10);
 assert.equal(dateLayout.draft('-2026120702').label,2);
 
+const compactWindow={};
+const compactMeta={dataset:{dividerHeight:'5'},content:JSON.stringify([
+  {key:from,label:'',count:2,rowId:11},{key:to,label:'',count:2,rowId:13},
+])};
+vm.runInNewContext(dateGroups,{window:compactWindow,document:{getElementById:()=>compactMeta}});
+const compact=compactWindow.VitrineTripDateGroups.create([11,12,13,14],false);
+assert.equal(compact.rowUnit('13'),3);
+assert.equal(compact.offset(3,32),69);
+assert.equal(compact.unitAtOffset(68,32),2);
+assert.equal(compact.unitAtOffset(69,32),3);
+const down=compact.dragLayout('11',compact.dragTarget(3,true));
+assert.equal(down.gapOffset(32),69,'Drag preview respects the five-pixel date band');
+assert.equal(down.offset(3),-1);
+const up=compact.dragLayout('14',compact.dragTarget(0,false));
+assert.equal(up.gapOffset(32),0);
+assert.equal(up.offset(1),1);
+assert.deepEqual(plain(compact.neighboringTarget('12',true,true)),{target:13,date:to,after:false});
+
 async function checkOrder() {
   const project=projectFor();
   const order={today:to,after:true,slots:[newSlots,null],
@@ -80,7 +98,7 @@ async function checkDeferredOrderDelivery() {
   const dispatch=(row,order)=>handlers.get('workspace:event')({detail:{event:'trip.row.reordered',data:{tableSlug:'vyvoz',row,order}}});
   vm.runInNewContext(catalog.slice(start,end),{
     tripOrder:true,active:()=>true,ownMoves:new Map(),departure:0,setTimeout,
-    document:{hidden:false,querySelector:()=>null},
+    document:{hidden:false,body:{dataset:{workspaceTable:'vyvoz'}},querySelector:()=>null},
     window:{VitrineGrid:{editing:()=>editing,rangeBusy:()=>false},PlanexNotifications:{show:error=>assert.fail(error.message)},VitrineRows:{
       projectTripOrder:async move=>move.order??null,
       refreshManifest:async event=>reads.push(event.groups??null),

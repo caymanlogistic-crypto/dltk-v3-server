@@ -96,8 +96,8 @@ function workspace_trip_values_have_content(array $values): bool {
 
 function workspace_set_trip_row_grey(array $body): array {
     $table=workspace_table();
-    if ($table['slug']!=='vyvoz' || in_array($_GET['archive']??null,['1','all'],true)) {
-        throw new ApiError('forbidden','Отметка доступна в активном «Автовывозе».',403);
+    if (!workspace_vitrine_supports_row_selection($table['slug']) || in_array($_GET['archive']??null,['1','all'],true)) {
+        throw new ApiError('forbidden','Отметка доступна в активной таблице.',403);
     }
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $row=$body['row']??null;
@@ -105,7 +105,7 @@ function workspace_set_trip_row_grey(array $body): array {
     $token=$body['rowToken']??null;
     $request=$body['requestId']??null;
     $draftAnchor=$body['draftAnchor']??null;
-    if (!is_int($row) || ($row<2 && !workspace_trip_draft_key($row)) ||
+    if (!is_int($row) || ($row<2 && !($table['slug']==='vyvoz' && workspace_trip_draft_key($row))) ||
         !is_bool($grey) || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D',$token) ||
         !is_string($request) || !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/Di',$request)) {
         throw new ApiError('invalid_row','Проверьте выбранную строку.');
@@ -146,7 +146,7 @@ function workspace_set_trip_row_grey(array $body): array {
             'rowVersion'=>$record['updated_at'],'changed'=>$changed]+
             ($draft===null ? [] : ['draftRow'=>$draft]);
         if ($changed) {
-            workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'setRowGrey','actorId'=>$actor,
+            workspace_event('row.changed',['tableSlug'=>$table['slug'],'action'=>'setRowGrey','actorId'=>$actor,
                 'requestId'=>$request,'row'=>$row,'grey'=>$grey,'rowToken'=>$result['rowToken'],
                 'rowVersion'=>$result['rowVersion']]
                 +($draft===null ? [] : ['insertedRows'=>[$row]]));

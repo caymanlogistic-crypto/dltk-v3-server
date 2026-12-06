@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTripDates.php';
 
-const WORKSPACE_INTERNATIONAL_ORDER_DATE = 'C';
 const WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT = 5;
 
 function workspace_international_order_day(mixed $raw): string {
@@ -29,25 +28,31 @@ function workspace_international_date_order(array $table,array $ids): array {
     if (!workspace_can('field',WORKSPACE_INTERNATIONAL_ORDER_DATE,'view',$table['id'])) {
         return ['rowIds'=>array_reverse($ids)];
     }
-    $days=[];
-    foreach (array_chunk($ids,1000) as $batch) {
-        $placeholders=implode(',',array_fill(0,count($batch),'?'));
-        $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,?) AS order_date FROM records
-            WHERE table_id=? AND archived=0 AND row_num IN ($placeholders)",
-            ['$.'.WORKSPACE_INTERNATIONAL_ORDER_DATE,$table['id'],...$batch]);
-        foreach ($rows as $row) {
-            $day=workspace_international_order_day(json_decode($row['order_date'] ?? 'null',true));
-            $days[$day][]=(int)$row['row_num'];
-        }
-    }
+    $days=workspace_international_order_groups($table,$ids);
     $unknown=array_filter(['undated'=>$days['undated']??[],'ambiguous'=>$days['ambiguous']??[]]);
     unset($days['undated'],$days['ambiguous']);
     ksort($days,SORT_STRING);
     $ordered=$markers=[];
     foreach ($unknown+$days as $day=>$group) {
-        sort($group,SORT_NUMERIC);
         $markers[]=['rowId'=>$group[0],'count'=>count($group),'key'=>$day,'label'=>''];
         array_push($ordered,...$group);
     }
     return ['rowIds'=>$ordered,'tripDateGroups'=>$markers,'tripDateToday'=>workspace_trip_today()->format('Y-m-d')];
+}
+
+/** In a filtered view, apply the same saved ranks to the visible subset. */
+function workspace_international_order_groups(array $table,array $ids): array {
+    $groups=[];
+    foreach (array_chunk($ids,1000) as $batch) {
+        $placeholders=implode(',',array_fill(0,count($batch),'?'));
+        foreach (wquery("SELECT row_num,JSON_EXTRACT(values_json,?) AS order_date FROM records
+            WHERE table_id=? AND archived=0 AND row_num IN ($placeholders)",
+            ['$.'.WORKSPACE_INTERNATIONAL_ORDER_DATE,$table['id'],...$batch]) as $record) {
+            $day=workspace_international_order_day(json_decode($record['order_date']??'null',true));
+            $groups[$day][]=(int)$record['row_num'];
+        }
+    }
+    foreach ($groups as &$members) sort($members,SORT_NUMERIC);
+    unset($members);
+    return workspace_trip_row_order_apply($groups,$table['id']);
 }

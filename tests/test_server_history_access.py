@@ -11,9 +11,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class HistoryPolicyTest(unittest.TestCase):
     def test_trip_placement_is_projected_for_history_without_mutating_the_stored_value(self):
         source = """
-function workspace_table($slug): array { return ['columns'=>[['letter'=>'F'],['letter'=>'V']]]; }
+function workspace_table($slug): array {
+    $dateField=$slug==='international' ? 'C' : 'F';
+    return ['columns'=>[['letter'=>$dateField],['letter'=>'V']]];
+}
 function workspace_vitrine_field_visible($column,$tableId): bool {
-    return $column['letter']!=='F' || $GLOBALS['viewDate'];
+    return !in_array($column['letter'],['C','F'],true) || $GLOBALS['viewDate'];
 }
 require $argv[2];
 require $argv[1];
@@ -26,6 +29,12 @@ $limited=workspace_history_row_values($event,$original);
 if ($limited!==['position'=>2,'nested'=>['values'=>['V'=>'visible']],'rows'=>[101],'general'=>['draft'=>-25]]) exit(1);
 $GLOBALS['viewDate']=true;
 if (workspace_history_row_values($event,$original)!==$original || $original['draft']!==-2049042501) exit(2);
+$international=['table_id'=>5,'table_slug'=>'international'];
+$move=['date'=>'2049-04-25','position'=>2];
+$GLOBALS['viewDate']=false;
+if (workspace_history_row_values($international,$move)!==['position'=>2]) exit(3);
+$GLOBALS['viewDate']=true;
+if (workspace_history_row_values($international,$move)!==$move) exit(4);
 """
         result = subprocess.run(
             ['php', '-r', source, str(ROOT / 'app/local-admin/src/WorkspaceHistoryAccess.php'),

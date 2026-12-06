@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTripDates.php';
+require_once __DIR__.'/WorkspaceInternationalAccess.php';
 
 function workspace_history_field_visible(array $event,string $field): bool {
     static $columns=[];
@@ -12,7 +13,8 @@ function workspace_history_field_visible(array $event,string $field): bool {
 }
 
 function workspace_history_trip_date_hidden(array $event): bool {
-    return ($event['table_slug']??null)==='vyvoz' && !workspace_history_field_visible($event,'F');
+    $dateField=workspace_vitrine_order_date_field($event['table_slug']??null);
+    return $dateField!==null && !workspace_history_field_visible($event,$dateField);
 }
 
 function workspace_history_dated_draft(mixed $value): bool {

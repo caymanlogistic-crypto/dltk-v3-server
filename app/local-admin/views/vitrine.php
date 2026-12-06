@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -137,8 +137,9 @@ $selectableOrderRows = !$directory && !in_array($_GET['archive']??null,['1','all
     && workspace_vitrine_supports_row_selection($currentTable['slug']);
 $tripView = $currentTable['tripView'] ?? '';
 $tripViewFragment = $tripViewFragment ?? false;
-$showTripRowOrder = $isAvtovyvoz && !$rowArchive && empty($error) &&
-    in_array('F',array_column($data['columns']??[],'letter'),true);
+$showTripRowOrder = $selectableOrderRows && empty($error) && ($internationalDates ||
+    ($isAvtovyvoz && in_array('F',array_column($data['columns']??[],'letter'),true)));
+$orderDateField = workspace_vitrine_order_date_field($currentTable['slug']);
 $canReorderTripRows = $showTripRowOrder && $canManageRows;
 $quickCatalogs = $isAvtovyvoz && !$rowArchive && empty($error) ? vitrine_quick_catalogs($currentTable) : [];
 $loginArrival = $isAvtovyvoz && !$rowArchive && empty($error) && ($_GET['from']??null)==='login';
@@ -201,7 +202,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <meta id="vitrine-column-filters" content="<?= $escape(wjson((object)$columnFilters)) ?>">
   <?php if (($isAvtovyvoz && !$rowArchive) || $internationalDates): ?>
-  <meta id="vitrine-trip-date-groups" data-date-column="<?= $internationalDates ? WORKSPACE_INTERNATIONAL_ORDER_DATE : 'F' ?>" data-days-ahead="<?= $internationalDates ? 0 : WORKSPACE_TRIP_DAYS_AHEAD ?>"<?= $internationalDates ? ' data-divider-height="'.WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT.'"' : '' ?> data-today="<?= $escape($data['tripDateToday']??'') ?>" content="<?= $escape(wjson($data['tripDateGroups']??[])) ?>">
+  <meta id="vitrine-trip-date-groups" data-date-column="<?= $escape($orderDateField) ?>" data-days-ahead="<?= $internationalDates ? 0 : WORKSPACE_TRIP_DAYS_AHEAD ?>"<?= $internationalDates ? ' data-divider-height="'.WORKSPACE_INTERNATIONAL_DAY_DIVIDER_HEIGHT.'"' : '' ?> data-today="<?= $escape($data['tripDateToday']??'') ?>" content="<?= $escape(wjson($data['tripDateGroups']??[])) ?>">
   <?php endif; ?>
   <?php if ($initialTripWindow!==null): ?>
   <meta id="vitrine-trip-startup" data-view="<?= $escape($internationalDates ? 'international' : $tripView) ?>" data-account="<?= (int)$currentUser['id'] ?>" content="<?= $escape(workspace_trip_viewport_cookie()) ?>">
@@ -280,14 +281,14 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if (($isAvtovyvoz && !$rowArchive) || $internationalDates): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=3&undated-drafts=1&live-window=2&order-proof=1&days-ahead=1&trip-opening=2&international-day-band=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=3&undated-drafts=1&live-window=2&order-proof=1&days-ahead=1&trip-opening=2&international-day-band=2&compact-order-geometry=2')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=3&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=3&row-ranges=1&latest-query=2&trip-opening=2&unload-contacts=1&decimal-weight=1&terminal-fields=1&live-driver-phone=1&carrier-only=1&audit-v1=1&international-day-band=2&shared-row-operations=1')) ?>"></script>
-  <?php if ($isAvtovyvoz && !$rowArchive): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=3&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=3&row-ranges=1&latest-query=2&trip-opening=2&unload-contacts=1&decimal-weight=1&terminal-fields=1&live-driver-phone=1&carrier-only=1&audit-v1=1&international-day-band=2&shared-row-operations=1&compact-order-geometry=2')) ?>"></script>
+  <?php if (($isAvtovyvoz && !$rowArchive) || $internationalDates): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2&discount-rows=1&live-window=2&order-proof=1&trip-opening=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2&discount-rows=1&live-window=2&order-proof=1&trip-opening=2&compact-order-geometry=2')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=read-only-polling&scoped-http=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=protected-columns&view-mount=1&container-paste=1&numbered-rows=2&row-feedback=2&invoice-forms=1&selected-delete=1&delivered-trip-lock=1&unload-points=1&dropoff-copy=1&clear-range=3&transport-copy=1&audit-v1=1&shared-row-operations=1')) ?>"></script>
@@ -511,13 +512,7 @@ if ($tripViewFragment) ob_start();
         <?php if (!$rowArchive): ?>
         <div class="vitrine-catalog-actions" role="group" aria-label="Действия с рейсами">
           <?php require __DIR__.'/vitrine-undo-button.php'; ?>
-          <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-trip-day-calendar
-                  aria-label="Перейти к выбранной дате" aria-haspopup="dialog" aria-expanded="false">
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="5" width="18" height="16" rx="2"/>
-              <path d="M16 3v4M8 3v4M3 11h18M8 15h2M14 15h2"/>
-            </svg>
-          </button>
+          <?php require __DIR__.'/vitrine-day-jump-button.php'; ?>
         </div>
         <?php else: ?>
         <?php require __DIR__.'/vitrine-undo-button.php'; ?>
@@ -538,6 +533,7 @@ if ($tripViewFragment) ob_start();
         <?php require __DIR__.'/vitrine-archive-filter.php'; ?>
         <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
         <?php require __DIR__.'/vitrine-export-button.php'; ?>
+        <?php if ($internationalDates) require __DIR__.'/vitrine-day-jump-button.php'; ?>
       </div>
       <?php endif; ?>
     </section>

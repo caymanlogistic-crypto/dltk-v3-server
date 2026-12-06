@@ -2,8 +2,17 @@
 declare(strict_types=1);
 
 const WORKSPACE_INTERNATIONAL_TABLE = 'international';
+const WORKSPACE_INTERNATIONAL_ORDER_DATE = 'C';
 const WORKSPACE_INTERNATIONAL_SENIOR_MANAGER = 'directory_intl_senior_manager';
 const WORKSPACE_INTERNATIONAL_SENIOR_MANAGER_NAME = 'Старший менеджер (международка)';
+
+function workspace_vitrine_order_date_field(?string $slug): ?string {
+    return match ($slug) {
+        'vyvoz'=>'F',
+        WORKSPACE_INTERNATIONAL_TABLE=>WORKSPACE_INTERNATIONAL_ORDER_DATE,
+        default=>null,
+    };
+}
 
 function workspace_international_only(): bool {
     return in_array(WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,workspace_current_role_codes(),true);
@@ -53,7 +62,7 @@ function workspace_international_access_allowed(string $type,string $resource,st
 function workspace_international_senior_permission(string $permission): bool {
     return in_array($permission,[
         'trip.main','trip.edit','trip.archive','trip.restore','trip.delete',
-        'trip.row-menu.archive','trip.row-menu.restore','trip.row-menu.delete',
+        'trip.row-menu.archive','trip.row-menu.restore','trip.row-menu.delete','trip.row-menu.grey',
         'catalog.edit','status.trips','status.edit',
         'display.personal','display.colors','display.lines','display.width','colors.personal',
     ],true);

@@ -144,6 +144,11 @@
       const sourceSlot=slots.get(source);
       const record=recordPositions.get(source), from=dates[record], sourceUnit=sourceSlot?.units ?? units[record];
       if (sourceUnit===undefined) return null;
+      if (dividerHeight) {
+        const boundary=target?.boundary??sourceUnit;
+        return {offset:unit=>target ? Number(unit>=boundary)-Number(unit>sourceUnit) : 0,
+          gapOffset:height=>unitOffset(boundary,height)-Number(sourceUnit<boundary)*height};
+      }
       if (!target) return {destination:sourceUnit,offset:()=>0};
       if (sourceSlot || !from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) {
         const boundary=target.boundary+Number(Boolean(target.slotKey && target.after));
@@ -294,7 +299,7 @@
       });
     }
 
-    function offset(unit,height) {
+    function unitOffset(unit,height) {
       return unit*height+(dividerCounts[unit]??0)*(dividerHeight-height);
     }
 
@@ -303,7 +308,7 @@
       let first=0,last=entries.length;
       while (first<last) {
         const mid=Math.floor((first+last+1)/2);
-        if (offset(mid,height)<=position) first=mid;
+        if (unitOffset(mid,height)<=position) first=mid;
         else last=mid-1;
       }
       return first;
@@ -345,7 +350,7 @@
     replace(ids,initial);
     return {
       replace,remove,reorderedManifest,rowsWithDividers,refreshToday,groupSlotProjection,firstRecord,neighboringTarget,pasteRows,
-      offset,unitAtOffset,
+      offset:unitOffset,unitAtOffset,
       get rowKeys(){return rowKeys;},
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),
