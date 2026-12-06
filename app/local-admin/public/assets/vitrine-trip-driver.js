@@ -92,7 +92,7 @@
           const description = document.createElement('dd');
           description.textContent = value || '—';
           list.append(term,description);
-          if (value?.trim()) clipboardLines.push(`${label}: ${value}`);
+          if (label !== 'Перевозчик' && value?.trim()) clipboardLines.push(`${label}: ${value}`);
         }
         content.append(title,list);
         if (clipboardLines.length) clipboardSections.push([heading,...clipboardLines].join('\n'));
