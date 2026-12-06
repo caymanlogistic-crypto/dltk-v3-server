@@ -4801,3 +4801,82 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-role-access-check:disabled { cursor:default; opacity:.5; }
 .vitrine-role-access-check:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .vitrine-role-access [role="tab"][aria-selected="true"] { font-weight:700; box-shadow:inset 0 -2px var(--accent); }
+
+/* Недельная сводка «Автовывоз». */
+.vitrine .analytics-page > .table-scroll { flex:1; min-height:0; }
+.vitrine .analytics-page > .analytics-header { justify-content:space-between; }
+.analytics-header-controls { display:flex; align-items:end; flex-wrap:wrap; gap:8px 18px; }
+.analytics-page .ws-main { padding:14px 16px 20px; }
+.analytics-page .ws-toolbar { margin:0; gap:8px; }
+.analytics-page .ws-field { min-width:0; }
+.analytics-week-info { display:grid; justify-items:start; gap:2px; padding-block-end:3px; }
+.analytics-week { font-size:12px; font-variant-numeric:tabular-nums; }
+.analytics-tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+.analytics-layout { display:grid; align-items:start; min-width:0; gap:12px; }
+.analytics-layout.has-panel { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); }
+.analytics-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.analytics-layout.has-panel .analytics-summary { grid-template-columns:minmax(0,1fr); }
+.analytics-summary-group,.analytics-list,.analytics-panel {
+  min-width:0;
+  padding:12px;
+  border:1px solid var(--line);
+  background:var(--p-panel);
+}
+.analytics-summary h2,.analytics-report-heading h2 {
+  margin:0;
+  font:700 15px/1.35 var(--font);
+}
+.analytics-summary h2 { margin-bottom:7px; }
+.analytics-report-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.analytics-list,.analytics-panel { display:grid; gap:8px; }
+.analytics-page .ws-muted { color:var(--p-secondary); font-size:12px; }
+.analytics-note,.analytics-appendix-title { margin:0; }
+.analytics-appendix-title { font:700 13px/1.35 var(--font); }
+.analytics-page .analytics-table { min-width:0; }
+.analytics-page .ws-table { font:500 12px/1.4 var(--font); }
+.analytics-page .ws-table :is(th,td) { padding:5px 8px; white-space:normal; overflow-wrap:normal; }
+.analytics-page .ws-table thead th { font-weight:700; }
+.analytics-page .ws-table tbody th { background:transparent; font-weight:600; }
+.analytics-page .ws-table tbody tr:last-child > * { border-bottom:0; }
+.analytics-page .ws-table .analytics-amount {
+  text-align:right;
+  white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+.analytics-page .ws-table .ws-empty { padding:14px 8px; }
+.analytics-summary .analytics-table { border-inline:0; }
+.analytics-summary .analytics-amount { font-size:14px; font-weight:700; }
+.analytics-selectable { cursor:pointer; }
+.analytics-page .ws-table tbody tr.is-selected > * {
+  background:color-mix(in srgb,var(--p-accent) 10%,var(--p-surface));
+}
+.analytics-text-button {
+  appearance:none;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--p-accent);
+  font:inherit;
+  font-weight:600;
+  text-align:left;
+  text-decoration:underline;
+  text-underline-offset:2px;
+  cursor:pointer;
+}
+.analytics-text-button:focus-visible { outline:2px solid var(--p-accent); outline-offset:2px; }
+.analytics-totals {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) max-content;
+  max-width:32ch;
+  margin:0;
+  border-block-start:1px solid var(--line);
+}
+.analytics-totals > * { margin:0; padding:4px 8px; border-bottom:1px solid var(--line); }
+.analytics-totals dd { text-align:right; font-weight:700; font-variant-numeric:tabular-nums; }
+@media(max-width:940px) {
+  .analytics-layout.has-panel { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:560px) {
+  .analytics-summary { grid-template-columns:minmax(0,1fr); }
+  .analytics-page .ws-main { padding-inline:10px; }
+}

@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 
 const WORKSPACE_ANALYTICS_REPORTS = [
+    'summary'=>'Сводка',
     'completed'=>'Сдано', 'income'=>'Расчётный доход', 'cost'=>'Прямые расходы', 'margin'=>'Маржа рейсов',
     'exceptions'=>'Исключения по марже', 'activity'=>'Время работы в ЛК', 'clients'=>'Клиенты',
     'managers'=>'Менеджеры', 'logists'=>'Логисты', 'terminals'=>'Терминальная экономика',
@@ -156,9 +157,9 @@ function workspace_analytics_table(string $title,array $headers,array $rows,stri
     return compact('title','headers','rows','note');
 }
 
-function workspace_analytics_trip_link(array $trip,bool $terminal=false): array {
+function workspace_analytics_trip_link(array $trip,string $view=''): array {
     $params=['report'=>'trip','trip'=>(string)$trip['id']];
-    if ($terminal) $params['view']='terminal';
+    if ($view!=='') $params['view']=$view;
     return workspace_analytics_drill('№'.$trip['row'],$params);
 }
 
@@ -177,7 +178,7 @@ function workspace_analytics_trip_table(string $title,array $trips,string $mode=
     foreach ($trips as $trip) {
         $v=$trip['values']; $a=$trip['amounts'];
         $freight=workspace_analytics_money($trip['freight']); $terminal=workspace_analytics_money($trip['terminal']);
-        $rows[]=[workspace_analytics_trip_link($trip,$mode==='terminal'),workspace_analytics_date($trip['date']),$v['H']??null,$v['B']??null,
+        $rows[]=[workspace_analytics_trip_link($trip,$mode==='terminal' ? 'terminal' : ''),workspace_analytics_date($trip['date']),$v['H']??null,$v['B']??null,
             ($v['A']??'').($trip['archive'] ? ' · Архив' : ''),...match($mode) {
                 'operations'=>[$v['C']??null,$v['S']??null,$v['AM']??null],
                 'incomplete'=>[implode(', ',array_keys(array_filter(['Доход перевозки'=>$a['X'],'Расход перевозки'=>$a['Y'],
@@ -206,21 +207,18 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
         'clients'=>['B',null,'Клиент',null],
         'managers'=>['AL','B','Менеджер','Клиент'],
         'logists'=>['AM','S','Логист','Перевозчик'],
-        'terminals'=>['E',null,'Постановка',null],
     };
     $trips=$primary===null ? $trips : (workspace_analytics_groups($trips,$dimension)[$primary]??[]);
     $title=$primary===null ? WORKSPACE_ANALYTICS_REPORTS[$report] : ($primary==='' ? 'Не назначен' : $primary);
-    $mode=match($report) {'logists'=>'freight','terminals'=>'terminal',default=>'margin'};
+    $mode=$report==='logists' ? 'freight' : 'margin';
     if ($primary!==null && ($child===null || $secondary!==null)) {
         if ($secondary!==null && $child!==null) $trips=workspace_analytics_groups($trips,$child)[$secondary]??[];
         $label=$secondary===null ? $title : $title.' · '.($secondary==='' ? 'Не назначен' : $secondary);
-        if ($report==='terminals') $trips=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['done']));
         return workspace_analytics_trip_table($label,$trips,$mode);
     }
     $columns=[$primary===null ? $heading : $childHeading,'Рейсы','Сдано'];
     $columns=array_merge($columns,match($mode) {
         'freight'=>['С маржой перевозки','Маржа перевозки','Средняя маржа на рейс'],
-        'terminal'=>['С расчётом ТО','Клиенту','Терминалу','Маржа ТО','Хранение терминалу'],
         default=>['С расчётной маржой','Расчётный доход','Маржа перевозки','Маржа ТО','Маржа всего','Маржа, %'],
     });
     $rows=[];
@@ -231,10 +229,6 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
         $rows[]=[workspace_analytics_drill($name==='' ? 'Не назначен' : $name,$query),count($group),$t['done'],...match($mode) {
             'freight'=>[$t['freightCount'],workspace_analytics_money($t['freightCount'] ? $t['freight'] : null),
                 workspace_analytics_money($t['freightCount'] ? (int)round($t['freight']/$t['freightCount']) : null)],
-            'terminal'=>[$t['terminalCount'],workspace_analytics_money($t['terminalIncomeCount'] ? $t['terminalIncome'] : null),
-                workspace_analytics_money($t['terminalCostCount'] ? $t['terminalCost'] : null),
-                workspace_analytics_money($t['terminalCount'] ? $t['terminal'] : null),
-                workspace_analytics_money($t['storageCount'] ? $t['storage'] : null)],
             default=>[$t['withAmounts'],workspace_analytics_money($t['withAmounts'] ? $t['income'] : null),
                 workspace_analytics_money($t['freightCount'] ? $t['freight'] : null),
                 workspace_analytics_money($t['terminalCount'] ? $t['terminal'] : null),
@@ -244,10 +238,32 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
     $note=match($report) {
         'managers'=>'Рейсы по текущим назначениям в AL. Совместное назначение показано одной строкой.',
         'logists'=>'Назначения в AM. Денежные итоги по сданным рейсам с обеими ставками перевозки.',
-        'terminals'=>'Доход, расход и хранение по известным суммам сданных рейсов. Маржа ТО только там, где известны обе суммы.',
         default=>'Объём по дате рейса. Денежные итоги по сданным рейсам и услугам с обеими суммами.',
     };
     return workspace_analytics_table($title,$columns,$rows,$note);
+}
+
+function workspace_analytics_terminal_table(array $done,array $totals,?string $terminal): array {
+    if ($terminal!==null) {
+        $done=array_values(array_filter($done,static fn(array $trip): bool=>($trip['values']['E']??'')===$terminal));
+        $totals=workspace_analytics_totals($done);
+    }
+    $rows=[];
+    foreach ($done as $trip) {
+        $v=$trip['values'];
+        $rows[]=[workspace_analytics_trip_link($trip,'terminal'),workspace_analytics_date($trip['date']),
+            $v['H']??null,$v['B']??null,$v['E']??null,workspace_analytics_money($trip['amounts']['DC']),
+            workspace_analytics_money($trip['amounts']['DD']),workspace_analytics_money($trip['terminal'])];
+    }
+    $detail=workspace_analytics_table('Терминальная экономика',
+        ['Рейс','Дата','Контейнер','Клиент','Постановка','Клиенту','Терминалу','Маржа ТО'],$rows,
+        'Сданные рейсы. Маржа ТО рассчитывается по рейсам с обеими суммами.');
+    $detail['totals']=[
+        ['Клиенту',workspace_analytics_money($totals['terminalIncomeCount'] ? $totals['terminalIncome'] : null)],
+        ['Терминалу',workspace_analytics_money($totals['terminalCostCount'] ? $totals['terminalCost'] : null)],
+        ['Маржа ТО',workspace_analytics_money($totals['terminalCount'] ? $totals['terminal'] : null)],
+    ];
+    return $detail;
 }
 
 function workspace_analytics_exceptions(array $table,array $trips): array {
@@ -290,7 +306,7 @@ function workspace_analytics_exception_table(array $exceptions): array {
         $last=$trip['lastEdit'];
         $edited=$last ? (new DateTimeImmutable($last['created_at'],new DateTimeZone('UTC')))
             ->setTimezone(workspace_activity_moscow())->format('d.m.Y H:i') : null;
-        $rows[]=[workspace_analytics_trip_link($trip),workspace_analytics_date($trip['date']),$trip['values']['B']??null,
+        $rows[]=[workspace_analytics_trip_link($trip,'exception'),workspace_analytics_date($trip['date']),$trip['values']['B']??null,
             workspace_analytics_money($trip['limit']),workspace_analytics_money($trip['amounts']['Y']),
             workspace_analytics_money($trip['minimum']),workspace_analytics_money($trip['freight']),
             workspace_analytics_money($trip['gap']),$trip['ruleDate']===null ? null : workspace_analytics_date($trip['ruleDate']),
@@ -337,21 +353,41 @@ function workspace_analytics_invoices(array $table,array $trips): array {
     return $result;
 }
 
-function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side): array {
+function workspace_analytics_terminal_items(array $table,array $trip): array {
+    $fields=array_fill_keys(['DC','BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true);
+    $projection=vitrine_data([$trip['row']],$trip['archive'],$fields,$table,false,true);
+    $items=$projection['rows'][0]['terminalItems']??[];
+    $labels=['Хранение'=>['BF'],'Обработка'=>['BK'],'Таможенный досмотр'=>['BJ'],
+        'Дополнительные услуги'=>WORKSPACE_TRIP_SERVICE_EXTRAS_FIELDS];
+    $rows=[];
+    foreach ($labels as $label=>$keys) {
+        $columns=array_fill_keys($keys,true);
+        $row=[$label];
+        foreach (['client','terminal'] as $side) {
+            $amounts=array_filter(array_intersect_key($items[$side]??[],$columns),static fn($amount): bool=>$amount!==null);
+            $row[]=workspace_analytics_money($amounts ? array_sum($amounts) : null);
+        }
+        $rows[]=$row;
+    }
+    $rows[]=['Всего',workspace_analytics_money($trip['amounts']['DC']),workspace_analytics_money($trip['amounts']['DD'])];
+    $rows[]=['Маржа ТО',workspace_analytics_money($trip['terminal']),null];
+    return workspace_analytics_table('Начисления',['Статья','Клиенту','Терминалу'],$rows);
+}
+
+function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side,?array $exception): array {
     $v=$trip['values']; $a=$trip['amounts'];
     $labels=['A'=>'Статус','B'=>'Клиент','E'=>'Постановка','H'=>'Контейнер','S'=>'Перевозчик','AL'=>'Менеджер','AM'=>'Логист'];
     $rows=[['Дата',workspace_analytics_date($trip['date'])]];
     foreach ($labels as $key=>$label) $rows[]=[$label,$v[$key]??null];
     $editors=['main'=>'Основное','terminal-expenses'=>'Терминальные расходы','counterparty-settlements'=>'Взаиморасчёты с контрагентами'];
-    if ($view==='terminal') {
-        $rows[]=['Клиенту',workspace_analytics_money($a['DC'])];
-        $rows[]=['Терминалу',workspace_analytics_money($a['DD'])];
-        $rows[]=['Маржа ТО',workspace_analytics_money($trip['terminal'])];
-        $columns=array_column($table['columns'],'label','letter');
-        foreach (['BF','BK','BJ','BG','BH','BI','CJ','CK','CL','CM','CN'] as $key) {
-            if (!isset($v[$key]) || $v[$key]==='') continue;
-            $rows[]=[$key==='BF' ? 'Хранение' : ($columns[$key]??$key),workspace_analytics_money(workspace_trip_amount_minor($v[$key]))];
-        }
+    if ($view==='exception' && $exception!==null) {
+        $rows[]=['Доход перевозки',workspace_analytics_money($a['X'])];
+        $rows[]=['Допустимый расход',workspace_analytics_money($exception['limit'])];
+        $rows[]=['Фактический расход',workspace_analytics_money($a['Y'])];
+        $rows[]=['Минимальная маржа',workspace_analytics_money($exception['minimum'])];
+        $rows[]=['Фактическая маржа',workspace_analytics_money($trip['freight'])];
+        $rows[]=['До порога',workspace_analytics_money($exception['gap'])];
+        $rows[]=['Редакция правила',$exception['ruleDate']===null ? null : workspace_analytics_date($exception['ruleDate'])];
     } elseif ($view==='invoice') {
         foreach (WORKSPACE_TRIP_INVOICE_GROUPS as $group=>$sides) {
             if ($group==='idle') continue;
@@ -365,7 +401,7 @@ function workspace_analytics_trip_detail(array $table,array $trip,string $view,?
                 $rows[]=['Разница',workspace_analytics_money($expected===null || $actual===null ? null : $actual-$expected)];
             }
         }
-    } else {
+    } elseif ($view!=='terminal') {
         foreach (['X'=>'Доход перевозки','Y'=>'Расход перевозки','DC'=>'Доход ТО','DD'=>'Расход ТО'] as $key=>$label) {
             $rows[]=[$label,workspace_analytics_money($a[$key])];
         }
@@ -373,6 +409,7 @@ function workspace_analytics_trip_detail(array $table,array $trip,string $view,?
         $rows[]=['Маржа ТО',workspace_analytics_money($trip['terminal'])];
     }
     $detail=workspace_analytics_table('Рейс №'.$trip['row'],['Поле','Значение'],$rows);
+    if ($view==='terminal') $detail['appendix']=workspace_analytics_terminal_items($table,$trip);
     if (trim($v['H']??'')!=='') {
         foreach ($editors as $tripView=>$label) {
             if (!workspace_role_matrix_can(workspace_role_matrix_trip_view($tripView))) continue;
@@ -471,13 +508,13 @@ function workspace_analytics_selection(array $query,string $key): ?string {
 }
 
 function workspace_analytics_operations(array $trips,array $done,string $filter): array {
-    $options=['upcoming'=>'Рейсы недели','slot'=>'Слот пуст или запрошен',
+    $options=['all'=>'Все рейсы недели','upcoming'=>'Рейсы недели','slot'=>'Слот пуст или запрошен',
         'carrier'=>'Без перевозчика','storage'=>'Начислено хранение'];
     if ($filter==='storage') {
         $trips=array_values(array_filter($done,static fn(array $trip): bool=>$trip['amounts']['BF']>0));
         $detail=workspace_analytics_trip_table($options[$filter],$trips,'terminal');
     } else {
-        $trips=array_values(array_filter($trips,static fn(array $trip): bool=>!$trip['archive'] && match($filter) {
+        $trips=array_values(array_filter($trips,static fn(array $trip): bool=>$filter==='all' || !$trip['archive'] && match($filter) {
             'slot'=>!$trip['done'] && in_array(vitrine_status_key($trip['values']['C']??''),['','слот?','слот ?'],true),
             'carrier'=>!$trip['done'] && trim($trip['values']['S']??'')==='',
             default=>true,
@@ -488,7 +525,7 @@ function workspace_analytics_operations(array $trips,array $done,string $filter)
 }
 
 function workspace_analytics_report(array $query): array {
-    $selected=workspace_analytics_selection($query,'report')??'exceptions';
+    $selected=workspace_analytics_selection($query,'report')??'summary';
     if (!isset(WORKSPACE_ANALYTICS_REPORTS[$selected])) throw new ApiError('analytics_report','Отчёт не найден.',404);
     $activityPeriod=($query['activityPeriod']??null)==='day' ? 'day' : 'week';
     $today=workspace_trip_today()->format('Y-m-d');
@@ -554,15 +591,19 @@ function workspace_analytics_report(array $query): array {
         $id=workspace_analytics_selection($query,'trip');
         $trip=array_column($trips,null,'id')[$id]??null;
         if (!$trip) throw new ApiError('analytics_trip','Рейс не найден в выбранном периоде.',404);
-        $detail=workspace_analytics_trip_detail($table,$trip,workspace_analytics_selection($query,'view')??'',workspace_analytics_selection($query,'side'));
+        $exception=array_column($exceptions,null,'id')[$id]??null;
+        $detail=workspace_analytics_trip_detail($table,$trip,workspace_analytics_selection($query,'view')??'',
+            workspace_analytics_selection($query,'side'),$exception);
     } else {
         $detail=match($selected) {
+            'summary'=>workspace_analytics_table('Сводка',[],[]),
             'completed'=>workspace_analytics_trip_table('Сданные рейсы',$done),
             'income','cost','margin'=>workspace_analytics_trip_table(WORKSPACE_ANALYTICS_REPORTS[$selected],$comparable,$selected),
             'incomplete'=>workspace_analytics_trip_table('Рейсы с неполным расчётом',$incomplete,'incomplete'),
             'operations'=>workspace_analytics_operations($trips,$done,$filter??'upcoming'),
             'exceptions'=>workspace_analytics_exception_table($exceptions),
             'activity'=>$activity['detail'],
+            'terminals'=>workspace_analytics_terminal_table($done,$totals,$primary),
             default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary),
         };
     }
@@ -573,6 +614,7 @@ function workspace_analytics_report(array $query): array {
     $detail['page']=min($page,$detail['pages']);
     $detail['rows']=array_slice($detail['rows'],($detail['page']-1)*$pageSize,$pageSize);
     return ['date'=>$date,'from'=>$from,'to'=>$to,'latestDate'=>$latest,
-        'latestCompleted'=>$done ? null : workspace_analytics_latest_completed($table,min($today,$to)),
-        'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'activitySeconds'=>$activity['total']??null,'detail'=>$detail];
+        'latestCompleted'=>workspace_analytics_latest_completed($table,$today),
+        'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'tripCount'=>count($trips),
+        'activitySeconds'=>$activity['total']??null,'detail'=>$detail];
 }

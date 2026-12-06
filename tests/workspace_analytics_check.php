@@ -22,6 +22,13 @@ if (workspace_margin_rule_minimum(7800050,['rubles'=>5000,'basis'=>1000])!==7800
     workspace_margin_rule_minimum(7800051,['rubles'=>5000,'basis'=>1000])!==780006) {
     throw new RuntimeException('Analytics and active enforcement must use the same rounding for the minimum margin');
 }
+$charges=['train'=>['base'=>'38000','factor'=>'1','discount'=>['baseMinor'=>4000000]]];
+$items=workspace_trip_services_client_items(['BK'=>'38000','BJ'=>'0','BG'=>'1500'],['segments'=>[]],
+    ['client:BE'=>[['days'=>2,'rate'=>250000]]],$charges,230000,[]);
+if ($items!==['BF'=>500000,'BG'=>150000,'BJ'=>0,'BK'=>4230000] ||
+    workspace_trip_services_client_items(['BK'=>'38000'],null,[],$charges,230000,[])!==null) {
+    throw new RuntimeException('Client itemization must use storage overrides, explicit zero, discount and commission');
+}
 foreach (['2026-12-07','2026-12-10','2026-12-13'] as $date) {
     [$from,$to]=workspace_analytics_week(new DateTimeImmutable($date,new DateTimeZone('Europe/Moscow')));
     if ($from->format('Y-m-d')!=='2026-12-07' || $to->format('Y-m-d')!=='2026-12-13') {

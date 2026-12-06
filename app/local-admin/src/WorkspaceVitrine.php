@@ -173,13 +173,13 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
 }
 
 function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null,
-    bool $includeViewOptions=true): array {
+    bool $includeViewOptions=true,bool $includeTerminalItems=false): array {
     return workspace_with_access_snapshot(static fn(): array=>
-        vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions));
+        vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions,$includeTerminalItems));
 }
 
 function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table,
-    bool $includeViewOptions): array {
+    bool $includeViewOptions,bool $includeTerminalItems=false): array {
     $t=$table??workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
     $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
@@ -616,13 +616,14 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $statusId=$edits[(int)$r['id']]['A']['status_id']??null;
         $status=($statusId===null ? null : ($byId[$statusId]??null))??($byName[vitrine_status_key($values['A']??'')]??null);
         if ($status) $values['A']=$status['name'];
-        $clientTotal=null;
+        $clientTotal=$clientItems=null;
         if ($clientCatalog!==null && ($values['BL']??'')!=='' &&
             (!$projecting || isset($filterColumns['BL']) || $terminalTotalsRequested)) {
-            $clientTotal=workspace_trip_services_client_amount(
+            $clientItems=workspace_trip_services_client_items(
                 $values,$storage['clientBreakdown']??null,$storageOverrides,
                 $tripServices??workspace_trip_services_legacy($values,$tripChargeOptions),
                 workspace_trip_service_commission_rate($clientProfile),$commissionOverrides);
+            $clientTotal=$clientItems===null ? '—' : workspace_trip_amount_label(array_sum($clientItems));
         }
         if ($terminalTotalsRequested) {
             $income=isset($terminalTotalColumns['DC']) ? $clientTotal : null;
@@ -642,7 +643,15 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($projecting) {
             $projection=array_intersect_key($displayValues,$filterColumns,$visibleFields);
             if (!$terminalFieldsBlocked && $clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;
-            $rows[]=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
+            $projectedRow=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
+            if ($includeTerminalItems && !$terminalFieldsBlocked && $servicesEnabled) {
+                $fields=array_fill_keys(['BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true);
+                $projectedRow['terminalItems']=[
+                    'client'=>isset($projection['DC']) ? array_intersect_key($clientItems??[],$fields,$visibleFields) : [],
+                    'terminal'=>array_map('workspace_trip_amount_minor',array_intersect_key($projection,$fields)),
+                ];
+            }
+            $rows[]=$projectedRow;
             continue;
         }
         $choices['A']=array_column($catalog['statuses'],'name');
