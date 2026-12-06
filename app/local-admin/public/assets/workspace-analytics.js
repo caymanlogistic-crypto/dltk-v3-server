@@ -14,6 +14,7 @@
   window.WorkspaceAnalytics = {
     create({root,api,el,button,select,activityDuration,error}) {
       const toolbar = document.querySelector('[data-analytics-toolbar]');
+      const nav = document.querySelector('[data-analytics-tabs]');
       let params = new URLSearchParams(location.search);
       let sequence = 0;
 
@@ -71,12 +72,10 @@
         return load(next,{push:true,focus});
       }
 
-      function openReport(report) {
-        return go(next => {
-          for (const key of [...drillKeys,'page','filter']) next.delete(key);
-          if (report==='summary') next.delete('report');
-          else next.set('report',report);
-        },Object.hasOwn(tabs,report) ? 'main' : 'panel');
+      function reportParams(report) {
+        const next = new URLSearchParams({date:params.get('date')});
+        if (report!=='summary') next.set('report',report);
+        return next;
       }
 
       function openRow(query, location) {
@@ -115,6 +114,7 @@
         const form = el('form','ws-toolbar analytics-period');
         const dateField = el('div','ws-field');
         const date = button(dateLabel(data.date),() => {});
+        date.classList.add('btn-toolbar');
         date.onclick = null;
         date.setAttribute('aria-haspopup','dialog');
         date.setAttribute('aria-expanded','false');
@@ -146,14 +146,14 @@
         info.append(el('strong','analytics-week',dateLabel(data.from)+' – '+dateLabel(data.to)+' · МСК'));
         if (data.latestCompleted) {
           const latest = button('Последний сданный рейс: '+dateLabel(data.latestCompleted),() => apply(data.latestCompleted));
-          latest.className = 'analytics-text-button';
+          latest.className = 'vitrine-tariff-back analytics-text-button';
           info.append(latest);
         }
         toolbar.replaceChildren(form,info);
       }
 
       function externalLink(cell) {
-        const link = el('a','btn',cell.text);
+        const link = el('a','vitrine-tariff-back',cell.text);
         link.href = window.DltkPaths.path(cell.href);
         return link;
       }
@@ -176,8 +176,9 @@
         const head = el('thead');
         const header = el('tr');
         for (const label of detail.headers) {
-          const th = el('th','',label);
+          const th = el('th');
           th.scope = 'col';
+          th.append(el('span','vitrine-column-label',label));
           header.append(th);
         }
         head.append(header);
@@ -192,7 +193,7 @@
               if (value.href) td.append(externalLink(value));
               if (value.query) {
                 const link = button(value.text,() => openRow(value.query,location));
-                link.className = 'analytics-text-button';
+                link.className = 'vitrine-tariff-back analytics-text-button';
                 if (!Object.hasOwn(tabs,value.query.report)) link.setAttribute('aria-controls','analytics-panel');
                 const selected = rowSelection(value.query,location);
                 link.setAttribute('aria-expanded',String(selected));
@@ -262,8 +263,10 @@
         title.append(heading);
         if (location==='panel') {
           part.id = 'analytics-panel';
-          title.append(button(params.has('trip') && (params.has('primary') || summaries.includes(report)) || params.has('secondary')
-            ? 'Назад' : 'Закрыть',() => back(report)));
+          const control = button(params.has('trip') && (params.has('primary') || summaries.includes(report)) || params.has('secondary')
+            ? 'Назад' : 'Закрыть',() => back(report));
+          control.classList.add('btn-toolbar');
+          title.append(control);
         }
         part.append(title);
         if (detail.note) part.append(el('p','ws-muted analytics-note',detail.note));
@@ -302,17 +305,40 @@
         return part;
       }
 
-      function render(data,tab,report,panel,focus) {
-        renderPeriod(data);
-        const nav = el('nav','analytics-tabs');
-        nav.setAttribute('aria-label','Разделы сводного отчёта');
+      function renderTabs(data,tab) {
+        const items = [];
         for (const [key,label] of Object.entries(tabs)) {
           if (!Object.hasOwn(data.labels,key)) continue;
-          const control = button(key==='exceptions' ? label+' ('+data.cards.exceptions[0]+')' : label,
-            () => openReport(key),tab===key);
-          if (tab===key) control.setAttribute('aria-current','page');
-          nav.append(control);
+          const text = key==='exceptions' ? label+' ('+data.cards.exceptions[0]+')' : label;
+          const control = el('a','vitrine-tariff-back analytics-tab');
+          const next = reportParams(key);
+          control.href = location.pathname+'?'+next;
+          if (tab===key) {
+            control.setAttribute('aria-current','page');
+            control.append(el('strong','',text));
+          } else {
+            control.textContent = text;
+          }
+          control.onclick = event => {
+            if (event.button!==0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            load(next,{push:true,focus:'main'}).catch(error);
+          };
+          const group = el('span','vitrine-catalog-actions');
+          if (items.length) {
+            const separator = el('span','cell-muted','│');
+            separator.setAttribute('aria-hidden','true');
+            group.append(separator);
+          }
+          group.append(control);
+          items.push(group);
         }
+        nav.replaceChildren(...items);
+      }
+
+      function render(data,tab,report,panel,focus) {
+        renderPeriod(data);
+        renderTabs(data,tab);
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
         layout.append(tab==='summary' ? renderSummary(data) : renderReport(data.detail,'main',report));
         if (panel) layout.append(renderReport(panel,'panel',report));
@@ -322,7 +348,7 @@
           emptyPanel.hidden = true;
           layout.append(emptyPanel);
         }
-        root.replaceChildren(nav,layout);
+        root.replaceChildren(layout);
         if (focus==='panel') root.querySelector('#analytics-panel-title')?.focus();
         if (focus==='main') (root.querySelector('#analytics-main-title')??nav.querySelector('[aria-current]'))?.focus();
         if (focus==='period') toolbar.querySelector('[aria-haspopup]')?.focus();

@@ -13,7 +13,7 @@
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1','vitrine-calendar.js?v=slot-date-window-removed',
-      'workspace-analytics.js?v=executive-week','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=vitrine-toolbar','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -22,8 +22,9 @@
 <div class="app app--workspace">
   <?php require __DIR__.'/vitrine-topbar.php'; ?>
   <main class="content ui-detail-card analytics-page" id="workspace" tabindex="-1">
-    <section class="vitrine-catalog-toolbar analytics-header" aria-label="Управление отчётом">
+    <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Управление отчётом">
       <h1><strong>Сводный отчёт</strong></h1>
+      <nav class="vitrine-catalog-actions" aria-label="Разделы сводного отчёта" data-analytics-tabs></nav>
       <div class="analytics-header-controls" data-analytics-toolbar></div>
     </section>
     <div class="table-scroll">
