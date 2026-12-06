@@ -4,14 +4,16 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTableRowActions.php';
+require_once __DIR__.'/WorkspaceAnalyticsExpenseAttempts.php';
 
 const WORKSPACE_ANALYTICS_REPORTS = [
     'summary'=>'Сводка',
     'completed'=>'Сдано', 'income'=>'Расчётный доход', 'cost'=>'Прямые расходы', 'margin'=>'Маржа рейсов',
-    'exceptions'=>'Исключения по марже', 'activity'=>'Время работы в ЛК', 'clients'=>'Клиенты',
+    'activity'=>'Время работы в ЛК', 'clients'=>'Клиенты',
     'carriers'=>'Перевозчики', 'managers'=>'Менеджеры', 'logists'=>'Логисты',
     'logist-transfers'=>'Кто за кого работает', 'terminals'=>'Терминальная экономика',
     'invoices'=>'Сверка счетов', 'incomplete'=>'Неполный расчёт', 'operations'=>'Операции', 'trip'=>'Рейс',
+    'exceptions'=>'Исключения по марже', 'expense-attempts'=>'Подбор ставки',
 ];
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
@@ -1005,6 +1007,10 @@ function workspace_analytics_report(array $query): array {
     if ($requestsTransfers && !$canSeeTransfers) {
         throw new ApiError('forbidden','История переназначений недоступна для вашей роли.',403);
     }
+    $canSeeExpenseAttempts=workspace_role_matrix_can('journal.history') && workspace_can('field','Y','view',$table['id']);
+    if ($selected==='expense-attempts' && !$canSeeExpenseAttempts) {
+        throw new ApiError('forbidden','История подбора ставки недоступна для вашей роли.',403);
+    }
     ['trips'=>$trips,'latestLoadingDay'=>$latestLoadingDay]=workspace_analytics_trip_source($table,$from,$to);
     $done=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['done']));
     $comparable=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['freight']!==null || $trip['terminal']!==null));
@@ -1040,6 +1046,7 @@ function workspace_analytics_report(array $query): array {
     $choices=[...WORKSPACE_ANALYTICS_REPORTS];
     unset($choices['trip']);
     if (!$canSeeTransfers) unset($choices['logist-transfers']);
+    if (!$canSeeExpenseAttempts) unset($choices['expense-attempts']);
     if (!workspace_can('field','S','view',$table['id'])) {
         unset($choices['carriers']);
         if ($selected==='carriers') workspace_require('field','S','view',$table['id']);
@@ -1121,6 +1128,7 @@ function workspace_analytics_report(array $query): array {
             'incomplete'=>workspace_analytics_trip_table('Рейсы с неполным расчётом',$incomplete,'incomplete'),
             'operations'=>workspace_analytics_operations($trips,$filter??'upcoming'),
             'exceptions'=>workspace_analytics_exception_table($exceptions),
+            'expense-attempts'=>workspace_analytics_expense_attempts($table,$trips,$primary),
             'activity'=>$activity['detail'],
             'carriers'=>workspace_analytics_carriers($trips,$primary),
             'logist-transfers'=>workspace_analytics_logist_transfer_table(workspace_analytics_logist_transfers($table,$start,$end)),

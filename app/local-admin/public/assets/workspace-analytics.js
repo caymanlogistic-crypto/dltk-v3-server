@@ -3,9 +3,10 @@
   'use strict';
 
   const tabs = {
-    summary: 'Сводка', activity: 'Работа в ЛК', exceptions: 'Исключения по марже',
+    summary: 'Сводка', activity: 'Работа в ЛК',
     clients: 'Клиенты', carriers: 'Перевозчики', managers: 'Менеджеры', logists: 'Логисты',
-    'logist-transfers': 'Кто за кого работает', terminals: 'Терминальная экономика'
+    'logist-transfers': 'Кто за кого работает', terminals: 'Терминальная экономика',
+    exceptions: 'Исключения по марже', 'expense-attempts': 'Подбор ставки'
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
