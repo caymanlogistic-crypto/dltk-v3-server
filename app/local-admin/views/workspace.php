@@ -52,7 +52,7 @@ $sectionTitle=match ($workspaceSection) {
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
 <?php if ($canCreateTicket || $workspaceSection==='tickets'): ?>
-<script <?= $scriptSource ?>="<?= $asset('vitrine-tickets.js?v=attachments-highlight&reopen=1') ?>"></script>
+<script <?= $scriptSource ?>="<?= $asset('vitrine-tickets.js?v=attachments-highlight&reopen=1&close-message=1') ?>"></script>
 <?php endif; ?>
 <?php if ($showUndo): ?>
 <script data-src="<?= $asset('vitrine-trip-delivered.js?v=trip-order-structured&view-mount=2&carrier-only=1') ?>"></script>

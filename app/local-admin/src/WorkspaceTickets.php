@@ -24,7 +24,8 @@ const WORKSPACE_TICKET_ACTIONS = [
     'deliver'=>['manage'=>true, 'from'=>['in_progress','answered','rework'], 'to'=>'review',
         'label'=>'Запросить подтверждение', 'event'=>'Запрошено подтверждение', 'prompt'=>'Что сделано и где проверить?'],
     'close'=>['manage'=>true, 'from'=>['new','in_progress','awaiting_reply','answered','review','rework'],
-        'to'=>'closed', 'label'=>'Закрыть тикет', 'event'=>'Закрыто администратором'],
+        'to'=>'closed', 'label'=>'Закрыть тикет', 'event'=>'Закрыто администратором',
+        'prompt'=>'Сообщение автору (необязательно)', 'messageOptional'=>true],
     'reopen'=>['manage'=>true, 'from'=>['closed','accepted'], 'to'=>'in_progress',
         'label'=>'Вернуть в работу', 'event'=>'Возвращено в работу'],
     'reply'=>['manage'=>false, 'from'=>['awaiting_reply'], 'to'=>'answered',
@@ -166,7 +167,8 @@ function workspace_ticket_actions(string $status, bool $manage): array {
     $actions = [];
     foreach (WORKSPACE_TICKET_ACTIONS as $code=>$action) {
         if ($action['manage']===$manage && in_array($status, $action['from'], true)) {
-            $actions[] = ['code'=>$code, 'label'=>$action['label'], 'prompt'=>$action['prompt'] ?? null];
+            $actions[] = ['code'=>$code, 'label'=>$action['label'], 'prompt'=>$action['prompt'] ?? null,
+                'messageOptional'=>$action['messageOptional'] ?? false];
         }
     }
     return $actions;
@@ -326,10 +328,10 @@ function workspace_ticket_transition(array $body): never {
     else workspace_tickets_require_create();
     $actor = workspace_current_user();
     $message = is_string($body['message'] ?? null) ? trim($body['message']) : '';
-    if (isset($action['prompt']) && (!preg_match('/\S/u', $message) || mb_strlen($message)>4000)) {
+    if (!isset($action['prompt'])) $message = '';
+    elseif (mb_strlen($message)>4000 || (empty($action['messageOptional']) && !preg_match('/\S/u', $message))) {
         throw new ApiError('invalid_ticket_message', 'Введите текст до 4000 символов.');
     }
-    if (!isset($action['prompt'])) $message = '';
 
     $db = workspace_db();
     $db->beginTransaction();
