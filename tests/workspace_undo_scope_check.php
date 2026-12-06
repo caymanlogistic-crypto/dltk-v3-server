@@ -51,4 +51,19 @@ scope_check([scope_change('workspace_meta',null,['key'=>'grid_color_preset_defau
 scope_check([$international,scope_change('workspace_meta',null,['key'=>'grid_color_preset_default'])],0);
 scope_check([scope_change('cell_versions',null,['record_id'=>'42'])],0);
 scope_check([scope_change('records',['table_id'=>'1'],['table_id'=>'7'])],0);
+foreach ([
+    ['https://example.test/dltk-v3/vitrine?table=vyvoz&tripView=main','vyvoz'],
+    ['https://example.test:443/dltk-v3/vitrine','vyvoz'],
+    ['https://example.test/dltk-v3/vitrine?table=vyvoz&catalog=entries',null],
+    ['https://example.test/dltk-v3/vitrine?table=vyvoz&quickCatalog=Z',null],
+    ['https://example.test/dltk-v3/vitrine?table=international',null],
+    ['https://example.test:444/dltk-v3/vitrine?table=vyvoz',null],
+    ['https://other.test/dltk-v3/vitrine?table=vyvoz',null],
+    ['https://example.test/other/vitrine?table=vyvoz',null],
+    ['',null],
+] as [$referer,$expected]) {
+    if (workspace_undo_legacy_scope($referer,'https://example.test/dltk-v3','/dltk-v3/vitrine')!==$expected) {
+        throw new RuntimeException('Unexpected legacy Undo scope');
+    }
+}
 fwrite(STDOUT,"Undo scope checks passed.\n");

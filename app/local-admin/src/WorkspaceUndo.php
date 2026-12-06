@@ -1008,6 +1008,22 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
     }
 }
 
+/** Old Vitrine assets omitted the table from the status URL. Catalogs remain unscoped. */
+function workspace_undo_legacy_scope(string $referer,string $appUrl,string $vitrinePath): ?string {
+    $source=parse_url($referer);
+    $app=parse_url($appUrl);
+    if (!is_array($source) || !is_array($app) || isset($source['user'],$source['pass'])
+        || ($source['path']??null)!==$vitrinePath
+        || !in_array($source['scheme']??null,['http','https'],true)
+        || ($source['scheme']??null)!==($app['scheme']??null)
+        || strtolower($source['host']??'')!==strtolower($app['host']??'')) return null;
+    $standardPort=$source['scheme']==='https' ? 443 : 80;
+    if (($source['port']??$standardPort)!==($app['port']??$standardPort)) return null;
+    parse_str($source['query']??'',$params);
+    if (isset($params['catalog']) || isset($params['quickCatalog'])) return null;
+    return ($params['table']??'vyvoz')==='vyvoz' ? 'vyvoz' : null;
+}
+
 function workspace_undo_endpoint(string $method): never {
     $actor = workspace_current_user();
     $enabled = workspace_undo_enabled();
@@ -1015,8 +1031,12 @@ function workspace_undo_endpoint(string $method): never {
     if ($requestedScope!==null && (!is_string($requestedScope) || !preg_match('/^[a-z0-9-]{1,80}$/D',$requestedScope))) {
         throw new ApiError('invalid_undo','Выберите таблицу для истории действий.');
     }
+    $legacyScope=$requestedScope===null
+        ? workspace_undo_legacy_scope((string)($_SERVER['HTTP_REFERER']??''),runtime_config()['APP_URL'],app_url_path('/vitrine'))
+        : null;
     if ($method==='GET') {
-        $scopeTableId=$requestedScope===null ? 0 : workspace_table($requestedScope)['id'];
+        $scope=$requestedScope??$legacyScope;
+        $scopeTableId=$scope===null ? 0 : workspace_table($scope)['id'];
         json_response(['supported'=>$enabled]+($enabled ? workspace_undo_status($actor,$scopeTableId) : ['action'=>null,'redo'=>null]));
     }
     if (!$enabled) throw new ApiError('undo_unavailable','Отмена пока недоступна.',503);
@@ -1027,7 +1047,7 @@ function workspace_undo_endpoint(string $method): never {
         !preg_match('/^[1-9][0-9]{0,19}(?::[1-9][0-9]{0,19})?$/D',$action)) {
         throw new ApiError('invalid_undo','Последнее действие не выбрано.');
     }
-    $scope=$body['table']??$requestedScope;
+    $scope=$body['table']??$requestedScope??$legacyScope;
     if ($scope!==null && (!is_string($scope) || !preg_match('/^[a-z0-9-]{1,80}$/D',$scope)
         || ($requestedScope!==null && $scope!==$requestedScope))) {
         throw new ApiError('invalid_undo','Выберите таблицу для истории действий.');
