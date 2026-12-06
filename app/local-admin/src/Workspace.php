@@ -448,6 +448,10 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
     if ($filters) $ids=workspace_filter_table_rows($table,$ids,$archive,$filters);
     $state=['columnFilters'=>(object)$filters];
+    if (!$archive && $table['slug']==='international') {
+        require_once __DIR__.'/WorkspaceInternationalDates.php';
+        return workspace_international_date_order($table,$ids)+$state;
+    }
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids]+$state;
     $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
     require_once __DIR__.'/WorkspaceTripDates.php';

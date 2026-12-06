@@ -591,15 +591,16 @@
         .catch(error=>report(error.message || 'Не удалось обновить список строк.','danger'));
       return;
     }
+    const dateColumn=document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn ?? 'F';
     if (!result.createdRow) window.VitrineRows?.refreshTripStorage(cell.dataset.row,cell.dataset.column);
-    if (cell.dataset.column==='F' && !result.createdRow) window.VitrineRows?.refreshTripDates(cell);
+    if (cell.dataset.column===dateColumn && !result.createdRow) window.VitrineRows?.refreshTripDates(cell);
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
     for (const patch of result.dependentCells ?? []) window.VitrineRows?.patch(patch);
     for (const patch of result.unloadCells ?? []) window.VitrineRows?.patch(patch);
     if (typeof result.fleetDocumentValue==='string') {
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
-    if (!result.createdRow && cell.dataset.column!=='F') window.VitrineRows?.refreshActiveColumnFilters();
+    if (!result.createdRow && cell.dataset.column!==dateColumn) window.VitrineRows?.refreshActiveColumnFilters();
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
   async function showCreatedTrip(cell,row,pasted=false) {

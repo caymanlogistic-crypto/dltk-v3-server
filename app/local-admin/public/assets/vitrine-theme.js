@@ -211,14 +211,15 @@
     const top = table.querySelector('[data-initial-top-spacer]');
     const bottom = table.querySelector('[data-initial-bottom-spacer]');
     const scroll = table.parentElement;
-    function stamp(row,units) {
-      row.firstElementChild.style.setProperty('--spacer-height',units*rowHeight+'px');
-      row.hidden = units===0;
+    function stamp(row,pixels) {
+      row.firstElementChild.style.setProperty('--spacer-height',pixels+'px');
+      row.hidden = pixels===0;
     }
-    stamp(top,initial.start);
-    stamp(bottom,initial.length-initial.end);
+    stamp(top,initial.topSpacer ?? initial.start*rowHeight);
+    stamp(bottom,initial.bottomSpacer ?? (initial.length-initial.end)*rowHeight);
     const position = ()=> {
-      if (scroll.scrollTop!==initial.top) scroll.scrollTop=initial.top;
+      const top=initial.openAtEnd ? Math.max(0,scroll.scrollHeight-scroll.clientHeight) : initial.top;
+      if (scroll.scrollTop!==top) scroll.scrollTop=top;
       if (scroll.scrollLeft!==initial.left) scroll.scrollLeft=initial.left;
     };
     const size = new ResizeObserver(position);

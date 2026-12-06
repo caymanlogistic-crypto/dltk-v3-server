@@ -1,14 +1,16 @@
 'use strict';
 (() => {
   const firstVacatedSlot=10000;
-  const daysAhead=Number(document.getElementById('vitrine-trip-date-groups')?.dataset.daysAhead ?? 0);
   function tailSize({canDraft,count,gaps,previousGaps}) {
     return canDraft ? Math.max(0,3-previousGaps,10-count-gaps) : 0;
   }
   function create(ids,withDayDrafts) {
+    const dateMeta=document.getElementById('vitrine-trip-date-groups');
+    const daysAhead=Number(dateMeta?.dataset.daysAhead ?? 0);
+    const dividerHeight=Number(dateMeta?.dataset.dividerHeight ?? 0);
     let markers=[], entries=[], dates=[], units=[], rowKeys=[], rowPositions=new Map();
     let days=new Map(), slots=new Map(), recordPositions=new Map(), dayRows=new Map(), tailStarts=new Map(), dayGeometry=new Map();
-    let datedRequired=[];
+    let datedRequired=[], dividerCounts=[];
     const slotKey=(day,number)=>'-'+day.replaceAll('-','')+String(number).padStart(number<=10 ? 2 : 4,'0');
 
     function replace(rowIds,nextMarkers) {
@@ -25,14 +27,16 @@
       tailStarts=new Map();
       dayGeometry=new Map();
       datedRequired=[];
-      let index=0;
+      let index=0, hasDatedGroup=false;
       function addRow(key) {
         rowPositions.set(key,rowKeys.length);
         rowKeys.push(key);
         entries.push(key);
       }
       for (const marker of markers) {
-        const divider=marker.key!=='undated';
+        const datedGroup=marker.key!=='undated' && marker.key!=='ambiguous';
+        const divider=dividerHeight ? datedGroup && hasDatedGroup : marker.key!=='undated';
+        hasDatedGroup ||= datedGroup;
         days.set(marker.key,entries.length);
         if (divider) entries.push(marker);
         const first=index, start=entries.length;
@@ -82,6 +86,10 @@
         units[index]=entries.length;
         addRow(String(rowIds[index]));
       }
+      if (dividerHeight) {
+        dividerCounts=[0];
+        entries.forEach((entry,index)=>dividerCounts.push(dividerCounts[index]+Number(typeof entry!=='string')));
+      }
     }
 
     function remove(previous,remaining) {
@@ -91,7 +99,7 @@
         const old=previous.slice(index,index+marker.count);
         const group=old.filter(id=>kept.has(id));
         index+=marker.count;
-        if (!group.length && !/^\d{4}-\d{2}-\d{2}$/.test(marker.key)) return [];
+        if (!group.length && (dividerHeight || !/^\d{4}-\d{2}-\d{2}$/.test(marker.key))) return [];
         const projected={...marker,rowId:group[0]??null,count:group.length};
         if (marker.slots) {
           const positions=[0];
@@ -246,6 +254,7 @@
 
     let currentToday;
     function paintToday(divider) {
+      if (dividerHeight) return;
       const today=divider.dataset.tripDateKey===currentToday;
       divider.toggleAttribute('data-trip-today',today);
       divider.firstElementChild.firstElementChild.textContent=
@@ -273,7 +282,9 @@
           divider=document.createElement('tr');
           divider.dataset.tripDateDivider=entry.key;
           divider.setAttribute('aria-hidden','true');
-          divider.insertCell().append(document.createElement('span'));
+          const cell=divider.insertCell();
+          if (dividerHeight) divider.setAttribute('data-trip-date-band','');
+          else cell.append(document.createElement('span'));
         }
         divider.firstElementChild.colSpan=colspan;
         divider.dataset.tripDateKey=entry.key;
@@ -281,6 +292,21 @@
         paintToday(divider);
         return divider;
       });
+    }
+
+    function offset(unit,height) {
+      return unit*height+(dividerCounts[unit]??0)*(dividerHeight-height);
+    }
+
+    function unitAtOffset(position,height) {
+      if (!dividerHeight) return Math.floor(position/height);
+      let first=0,last=entries.length;
+      while (first<last) {
+        const mid=Math.floor((first+last+1)/2);
+        if (offset(mid,height)<=position) first=mid;
+        else last=mid-1;
+      }
+      return first;
     }
 
     function firstRecord(unit) {
@@ -315,10 +341,11 @@
     }
 
     let initial=[];
-    try { initial=JSON.parse(document.getElementById('vitrine-trip-date-groups').content); } catch {}
+    try { initial=JSON.parse(dateMeta.content); } catch {}
     replace(ids,initial);
     return {
       replace,remove,reorderedManifest,rowsWithDividers,refreshToday,groupSlotProjection,firstRecord,neighboringTarget,pasteRows,
+      offset,unitAtOffset,
       get rowKeys(){return rowKeys;},
       get length(){return entries.length;},
       rowIndex:key=>rowPositions.get(key),
@@ -347,7 +374,7 @@
       units:index=>units[index]??entries.length,
       draftUnits:key=>slots.get(key).units,
       indexAt(offset,height) {
-        return Math.max(0,firstRecord(Math.floor(offset/height)+1)-1);
+        return Math.max(0,firstRecord(unitAtOffset(offset,height)+1)-1);
       }
     };
   }

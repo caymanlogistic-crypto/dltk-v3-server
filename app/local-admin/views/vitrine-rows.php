@@ -30,9 +30,12 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
 }
 ?>
           <?php foreach ($initialTripRows ?? $rows as $row): ?>
-            <?php if (isset($row['divider'])): $divider=$row['divider']; $today=$divider['key']===($data['tripDateToday']??null); ?>
+            <?php if (isset($row['divider'])):
+                $divider=$row['divider'];
+                $band=!empty($internationalDates);
+                $today=!$band && $divider['key']===($data['tripDateToday']??null); ?>
             <tr data-trip-date-divider="<?= $escape($divider['key']) ?>" data-trip-date-key="<?= $escape($divider['key']) ?>"
-                data-trip-date-label="<?= $escape($divider['label']) ?>"<?= $today ? ' data-trip-today' : '' ?> aria-hidden="true"><td colspan="<?= $visibleColspan ?>"><span><?= $escape($divider['label'].($today ? ' — СЕГОДНЯ' : '')) ?></span></td></tr>
+                data-trip-date-label="<?= $escape($divider['label']) ?>"<?= $band ? ' data-trip-date-band' : '' ?><?= $today ? ' data-trip-today' : '' ?> aria-hidden="true"><td colspan="<?= $visibleColspan ?>"><?php if (!$band): ?><span><?= $escape($divider['label'].($today ? ' — СЕГОДНЯ' : '')) ?></span><?php endif; ?></td></tr>
             <?php continue; endif; ?>
             <?php if ($exportTripValues): ?>
             <tr data-vitrine-row data-row-number="<?= (int)$row['rowIndex'] ?>">
