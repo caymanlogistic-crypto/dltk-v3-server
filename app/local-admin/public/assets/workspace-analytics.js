@@ -18,9 +18,9 @@
         if (request!==sequence) return;
         params = next;
         params.delete('period');
+        params.delete('section');
         params.set('date',data.date);
         if (push) {
-          params.set('section','analytics');
           history.pushState(null,'',location.pathname+'?'+params);
         }
         render(data,focus);

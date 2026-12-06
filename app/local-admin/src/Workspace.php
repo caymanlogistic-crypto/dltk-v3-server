@@ -95,10 +95,6 @@ function workspace_auth_route(string $path): void {
                 json_response(['redirect'=>app_url_path(workspace_ticket_detail_path($ticketAfterLogin)),
                     'account'=>(int)$u['id'],'viewportCookie'=>workspace_trip_viewport_cookie()]);
             }
-            if (in_array('directory_analytics',workspace_current_role_codes(),true) && workspace_role_matrix_can('analytics.view')) {
-                json_response(['redirect'=>app_url_path('/workspace?section=analytics'),'account'=>(int)$u['id'],
-                    'viewportCookie'=>workspace_trip_viewport_cookie()]);
-            }
             $landing='/workspace?section=history';
             $tables=wquery("SELECT id,slug FROM table_definitions WHERE is_demo=FALSE ORDER BY (slug='vyvoz') DESC,id");
             foreach ($tables as $table) {

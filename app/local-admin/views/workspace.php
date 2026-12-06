@@ -23,7 +23,7 @@ $personalPreset=workspace_role_matrix_can('colors.personal') ? workspace_read_co
 $colorPreset=$personalPreset['value']??workspace_read_default_color_preset()['value']??null;
 $sectionTitle=match ($workspaceSection) {
     'catalogs'=>'Справочники', 'reports'=>'Сводные', 'activity'=>'Активность сотрудников',
-    'tickets'=>'Тикеты', 'analytics'=>'Кабинет аналитика', default=>'Журнал изменений',
+    'tickets'=>'Тикеты', default=>'Журнал изменений',
 };
 ?>
 <!doctype html><html lang="ru" data-color-preset="<?= $colorPreset==='night' ? 'night' : 'light' ?>"><head><meta name="app-base-path" content="<?= htmlspecialchars(runtime_config()['APP_BASE_PATH'],ENT_QUOTES,'UTF-8') ?>"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= $escape(csrf_token()) ?>"><meta name="workspace-event-cursor" content="<?= (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn() ?>"><title><?= $escape($sectionTitle) ?> — ЛК ДЛТК</title>
@@ -43,14 +43,11 @@ $sectionTitle=match ($workspaceSection) {
 <script defer blocking="render" data-vitrine-gate-script src="<?= $asset('vitrine-tab-gate.js?v=document-ready-frame') ?>"></script>
 <template id="vitrine-startup-scripts">
 <?php endif; ?>
-<?php if (in_array($workspaceSection,['activity','analytics'],true)): ?>
+<?php if ($workspaceSection==='activity'): ?>
 <script defer src="<?= $asset('vitrine-calendar.js?v=trip-day-jump') ?>"></script>
 <?php endif; ?>
-<?php if ($workspaceSection==='analytics'): ?>
-<script defer src="<?= $asset('workspace-analytics.js?v=2') ?>"></script>
-<?php endif; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=feedback-tickets', 'vitrine-select.js',
-    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&analytics=1', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
+    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&analytics-route=1', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
     'vitrine-clipboard-menu.js?v=trip-row-actions'] as $name): ?>
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
@@ -74,7 +71,6 @@ $sectionTitle=match ($workspaceSection) {
   <?php if (workspace_role_matrix_can('journal.catalogs')): ?><a href="<?= $escape(app_url_path('/workspace?section=catalogs')) ?>">Справочники</a><?php endif; ?>
   <?php if (workspace_role_matrix_can('journal.reports')): ?><a href="<?= $escape(app_url_path('/workspace?section=reports')) ?>">Сводные</a><?php endif; ?>
   <?php if ($canViewActivity): ?><a href="<?= $escape(app_url_path('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
-  <?php if (workspace_role_matrix_can('analytics.view')): ?><a href="<?= $escape(app_url_path('/workspace?section=analytics')) ?>">Кабинет аналитика</a><?php endif; ?>
   <?php if ($canViewTickets): ?><a href="<?= $escape(app_url_path('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
   <?php if ($canViewEmployees): ?><a href="<?= $escape(app_url_path('/vitrine?catalog=employees')) ?>">Учётные записи</a><?php endif; ?>
 </nav>

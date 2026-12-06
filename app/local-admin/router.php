@@ -6,7 +6,7 @@ try {
     secure_request();
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
     $workspaceSection = $_GET['section'] ?? 'history';
-    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets','analytics'], true)) $workspaceSection = 'history';
+    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
     $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
@@ -30,6 +30,18 @@ try {
     if ($diagnostics) {
         $diagnostics->authComplete($authStart);
         $diagnostics->startHandler();
+    }
+    if ($path==='/analytics' || ($path==='/workspace' && ($_GET['section']??null)==='analytics')) {
+        workspace_role_matrix_require('analytics.view');
+        if ($path==='/workspace' && ($_SERVER['REQUEST_METHOD']??'')==='GET') {
+            $query=$_GET;
+            unset($query['section']);
+            header('Location: '.app_url_path('/analytics').($query ? '?'.http_build_query($query) : ''),true,302);
+            return;
+        }
+        require_once __DIR__.'/src/Vitrine.php';
+        render_vitrine(analyticsView:true);
+        return;
     }
     if ($path==='/system/role-access') {
         if (!workspace_role_matrix_is_admin()) throw new ApiError('forbidden','Права настраивает суперадмин.',403);
