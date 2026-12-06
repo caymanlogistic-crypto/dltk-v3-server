@@ -397,7 +397,9 @@ function workspace_analytics_terminal_table(array $trips,array $totals,?string $
 function workspace_analytics_exceptions(array $table,array $trips): array {
     $flagged=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['override']));
     if (!$flagged) return [];
-    $editions=workspace_margin_rule_editions($table['id']);
+    $marginCatalogs=array_filter(vitrine_bound_catalog_menu([$table]),
+        static fn(array $catalog): bool=>$catalog['kind']==='margin-rules');
+    $editions=workspace_margin_rule_editions($table['id'],array_column($marginCatalogs,'id'));
     $edits=[];
     if (workspace_role_matrix_can('journal.history')) {
         $ids=array_column($flagged,'id');

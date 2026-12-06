@@ -71,12 +71,14 @@ function workspace_trip_can_override_minimum_margin(): bool {
     return in_array('directory_senior_logist',workspace_current_role_codes(),true);
 }
 
-function workspace_margin_rule_editions(int $tableId): array {
+function workspace_margin_rule_editions(int $tableId,?array $catalogIds=null): array {
+    if ($catalogIds===[]) return [];
+    $catalogFilter=$catalogIds===null ? '' : ' AND c.id IN ('.implode(',',array_fill(0,count($catalogIds),'?')).')';
     return wquery("SELECT e.name AS starts,m.value FROM catalog_bindings b
         JOIN catalogs c ON c.id=b.catalog_id AND c.kind='margin-rules'
         JOIN catalog_entries e ON e.catalog_id=c.id AND e.active=TRUE
         JOIN workspace_meta m ON m.`key`=CONCAT('margin_rule_',e.id)
-        WHERE b.table_id=? AND b.field_key='' ORDER BY e.normalized DESC",[$tableId])->fetchAll();
+        WHERE b.table_id=? AND b.field_key=''$catalogFilter ORDER BY e.normalized DESC",[$tableId,...($catalogIds??[])])->fetchAll();
 }
 
 function workspace_margin_rule_minimum(int $income,array $profile): int {
