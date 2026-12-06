@@ -13,7 +13,7 @@
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1','vitrine-calendar.js?v=slot-date-window-removed',
-      'workspace-analytics.js?v=vitrine-toolbar','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=loading-days','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>

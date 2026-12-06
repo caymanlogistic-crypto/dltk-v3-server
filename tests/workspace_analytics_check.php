@@ -14,9 +14,29 @@ $trips=[
     ['done'=>false,'freight'=>900000,'terminal'=>null,'amounts'=>['X'=>900000,'Y'=>0,'DC'=>null,'DD'=>null,'BF'=>null]],
 ];
 $totals=workspace_analytics_totals($trips);
-if ($totals['income']!==1200000 || $totals['cost']!==975000 || $totals['margin']!==225000 ||
-    $totals['freightCount']!==1 || $totals['terminalCount']!==1 || $totals['terminalCost']!==345000) {
-    throw new RuntimeException('Analytics margins must use comparable pairs, and retain known terminal expenses separately');
+if ($totals['income']!==2100000 || $totals['cost']!==975000 || $totals['margin']!==1125000 ||
+    $totals['freightCount']!==2 || $totals['terminalCount']!==1 || $totals['terminalCost']!==345000 || $totals['done']!==2) {
+    throw new RuntimeException('Loading-day totals include known pairs regardless of status, while retaining known terminal expenses');
+}
+$record=['trip_date'=>wjson('07.12.26'),'placement'=>'2026-12-06','blank_values'=>null,'has_reference'=>false];
+if (workspace_analytics_loading_group($record)!=='2026-12-06' ||
+    workspace_analytics_loading_group(array_replace($record,['trip_date'=>null]))!=='2026-12-06' ||
+    workspace_analytics_loading_group(array_replace($record,['placement'=>null]))!=='2026-12-07' ||
+    workspace_analytics_loading_group(array_replace($record,['placement'=>'undated']))!==null ||
+    workspace_analytics_loading_group(array_replace($record,['blank_values'=>wjson(['F'=>'07.12.26','tripIntentionalBlank'=>true])]))!==null ||
+    workspace_analytics_loading_group(array_replace($record,['blank_values'=>wjson(['B'=>'Учебный клиент','tripIntentionalBlank'=>true])]))!=='2026-12-06') {
+    throw new RuntimeException('Analytics must use the visible Vitrine day, including placements overriding F, and skip empty placeholders');
+}
+$start=new DateTimeImmutable('2026-12-07',new DateTimeZone('Europe/Moscow'));
+$end=$start->modify('+6 days');
+$undelivered=[$trips[2]+['date'=>'2026-12-08','values'=>['B'=>'Учебный клиент']]];
+$week=workspace_analytics_loading_week($start,$end,$undelivered,workspace_analytics_totals($undelivered));
+if (count($week['rows'])!==8 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
+    $week['rows'][0][1]!==0 || $week['rows'][1][1]!==1 ||
+    $week['rows'][1][3]!==workspace_analytics_money(900000) || $week['rows'][1][4]!==workspace_analytics_money(0) ||
+    $week['rows'][7][1]!==1 || $week['rows'][7][5]!==workspace_analytics_money(900000) ||
+    workspace_analytics_loading_week($start,$end,[],workspace_analytics_totals([]))['rows']!==[]) {
+    throw new RuntimeException('The weekly table shows seven loading days and matching totals even with no delivered trips');
 }
 if (workspace_margin_rule_minimum(7800050,['rubles'=>5000,'basis'=>1000])!==780005 ||
     workspace_margin_rule_minimum(7800051,['rubles'=>5000,'basis'=>1000])!==780006) {

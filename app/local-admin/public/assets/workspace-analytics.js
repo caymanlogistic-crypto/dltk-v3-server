@@ -9,7 +9,7 @@
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
-  const drillKeys = ['primary','secondary','trip','view','side','detailPage'];
+  const drillKeys = ['primary','secondary','loadingDay','trip','view','side','detailPage'];
 
   window.WorkspaceAnalytics = {
     create({root,api,el,button,select,activityDuration,error}) {
@@ -30,7 +30,7 @@
       function panelQuery(state, report) {
         const query = mainQuery(state,report);
         query.delete('page');
-        for (const key of ['primary','secondary']) {
+        for (const key of ['primary','secondary','loadingDay']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
         if (state.has('trip') || report==='trip') {
@@ -47,7 +47,7 @@
         const request = ++sequence;
         const report = next.get('report') || 'summary';
         const tab = Object.hasOwn(tabs,report) ? report : 'summary';
-        const hasPanel = tab!==report || next.has('primary') || next.has('trip');
+        const hasPanel = tab!==report || next.has('primary') || next.has('loadingDay') || next.has('trip');
         try {
           const [data,extra] = await Promise.all([
             api('analytics?'+mainQuery(next,tab)),
@@ -144,8 +144,8 @@
         form.append(dateField,submit);
         const info = el('div','analytics-week-info');
         info.append(el('strong','analytics-week',dateLabel(data.from)+' – '+dateLabel(data.to)+' · МСК'));
-        if (data.latestCompleted) {
-          const latest = button('Последний сданный рейс: '+dateLabel(data.latestCompleted),() => apply(data.latestCompleted));
+        if (data.latestLoadingDay) {
+          const latest = button('Последний день с рейсами: '+dateLabel(data.latestLoadingDay),() => apply(data.latestLoadingDay));
           latest.className = 'vitrine-tariff-back analytics-text-button';
           info.append(latest);
         }
@@ -163,6 +163,7 @@
           return ['trip','view','side'].every(key => params.get(key)===(query[key]??null));
         }
         if (query.report) return params.get('report')===query.report;
+        if (query.loadingDay) return params.get('loadingDay')===query.loadingDay;
         const key = location==='main' ? 'primary' : 'secondary';
         return Object.hasOwn(query,key) && params.get(key)===query[key];
       }
@@ -206,7 +207,7 @@
             } else {
               const duration = detail.durationColumns?.includes(index);
               const numeric = duration || typeof value==='number' || typeof value==='string' && /(?: ₽| %)$/.test(value);
-              const moneyHeader = /^(?:Клиенту|Терминалу|Всего|Маржа)/.test(detail.headers[index]??'');
+              const moneyHeader = /^(?:Клиенту|Терминалу|Всего|Маржа|Расчётный доход|Прямые расходы)/.test(detail.headers[index]??'');
               if (td.tagName==='TD' && (rowHeaders || numeric || moneyHeader)) td.className = 'analytics-amount';
               td.textContent = duration && value!=null ? activityDuration(value) : value??'—';
             }
@@ -216,7 +217,9 @@
         }
         if (!detail.rows.length) {
           const row = el('tr');
-          const cell = el('td','ws-empty','За выбранную неделю записей нет.');
+          const message = location==='panel' && params.has('loadingDay')
+            ? 'За выбранный день рейсов нет.' : 'За выбранную неделю записей нет.';
+          const cell = el('td','ws-empty',message);
           cell.colSpan = detail.headers.length;
           row.append(cell);
           body.append(row);
@@ -224,33 +227,6 @@
         table.append(body);
         wrap.append(table);
         return wrap;
-      }
-
-      function renderSummary(data) {
-        const summary = el('div','analytics-summary');
-        const {cards} = data;
-        const groups = [
-          {title:'Результат недели',rows:[
-            [metric('Сдано по дате рейса','completed'),cards.completed[0]],
-            [metric('Расчётный доход','income'),cards.income[0]],
-            [metric('Прямые расходы','cost'),cards.cost[0]],
-            [metric('Маржа рейсов','margin'),cards.margin[0]]
-          ]},
-          {title:'Рейсы и клиенты',rows:[
-            [{text:'Рейсы за период',query:{report:'operations',filter:'all'}},data.tripCount],
-            [metric('Клиенты','clients'),cards.clients[0]]
-          ]}
-        ];
-        for (const group of groups) {
-          const box = el('section','analytics-summary-group');
-          box.append(el('h2','',group.title),renderTable({...group,headers:[]},'main',true));
-          summary.append(box);
-        }
-        return summary;
-      }
-
-      function metric(text,report) {
-        return {text,query:{report}};
       }
 
       function renderReport(detail, location, report) {
@@ -263,7 +239,8 @@
         title.append(heading);
         if (location==='panel') {
           part.id = 'analytics-panel';
-          const control = button(params.has('trip') && (params.has('primary') || summaries.includes(report)) || params.has('secondary')
+          const control = button(params.has('trip') &&
+            (params.has('primary') || params.has('loadingDay') || summaries.includes(report)) || params.has('secondary')
             ? 'Назад' : 'Закрыть',() => back(report));
           control.classList.add('btn-toolbar');
           title.append(control);
@@ -340,7 +317,7 @@
         renderPeriod(data);
         renderTabs(data,tab);
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
-        layout.append(tab==='summary' ? renderSummary(data) : renderReport(data.detail,'main',report));
+        layout.append(renderReport(data.detail,'main',report));
         if (panel) layout.append(renderReport(panel,'panel',report));
         else {
           const emptyPanel = el('div');
