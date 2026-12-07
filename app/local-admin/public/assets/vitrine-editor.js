@@ -414,6 +414,9 @@
     if (cell.dataset.column==='Y' && (Object.hasOwn(result,'expenseMarginOverride') || !result.value)) {
       cell.toggleAttribute('data-expense-margin-override',!!result.expenseMarginOverride && !!result.value);
     }
+    if (cell.dataset.column==='Y' && Object.hasOwn(result,'expenseDistanceFormula')) {
+      cell.toggleAttribute('data-expense-distance-formula',result.expenseDistanceFormula);
+    }
     if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);

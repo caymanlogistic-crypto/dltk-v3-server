@@ -777,7 +777,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
 }
 
 function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=null,?array $deliveryRequest=null,
-    bool $rangeDeliveryChecked=false,bool $batchTripDateEvents=false,bool $clearCarrierAssignment=false): array {
+    bool $rangeDeliveryChecked=false,bool $batchTripDateEvents=false,bool $clearCarrierAssignment=false,
+    bool $replaceTripExpense=false): array {
     $t=$table??workspace_table();
     if($body['action']==='statuses_list')return workspace_status_catalog($t);
     if($body['action']==='status_save'){
@@ -787,7 +788,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
     if (!$fromTripTransport || !in_array($body['column'],['P','S'],true)) vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
-    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$clearCarrierAssignment) {
+    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$clearCarrierAssignment,$replaceTripExpense) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
         $activity = !$fromTripTransport && empty($body['tripMove']) ? WorkspaceActivityOperation::$current : null;
         if ($activity !== null) $activity->directTable = true;
@@ -868,8 +869,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $formulaField=array_key_exists('tripFormula',$body);
         $previousFormula=$formulaField ? ($values['tripFormulas'][$key]??null) : null;
         $nextFormula=$body['tripFormula']??null;
+        $distanceFormula=$key==='Y' && WorkspaceTripFormula::usesDistance($nextFormula);
+        if ($distanceFormula) {
+            workspace_require('field','W','view',$t['id']);
+            $value=workspace_trip_expense_formula_amount($nextFormula,$values['W']??null);
+        }
         $formulaChanged=$previousFormula!==$nextFormula;
         $formulaResult=$formulaField ? ['formula'=>$nextFormula] : [];
+        if ($formulaField && $key==='Y') $formulaResult['expenseDistanceFormula']=$distanceFormula;
         if ($formulaChanged) {
             if ($nextFormula!==null) $values['tripFormulas'][$key]=$nextFormula;
             else {
@@ -887,21 +894,36 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             && !$fromTripTransport && !$body['reset']) {
             $value=workspace_trip_transport_input($t,$r,$values,$links['S']??null,$value);
         }
-        $checksCarrier=isset($links['S']) && in_array($key,['S','Y'],true);
+        $recalculatedExpense=null;
+        $previousExpense=workspace_string($values['Y']??'');
+        $expenseFormula=$values['tripFormulas']['Y']??null;
+        if ($t['slug']==='vyvoz' && $key==='W' && $value!==$before && !$replaceTripExpense
+            && WorkspaceTripFormula::usesDistance($expenseFormula)) {
+            workspace_require('field','Y','view',$t['id']);
+            workspace_require('field','Y','edit',$t['id']);
+            if (!$rangeDeliveryChecked) {
+                workspace_trip_require_delivered_confirmation($t,[$body['row']=>['Y'=>true]],$deliveryRequest,records:[$r]);
+            }
+            $newExpense=workspace_trip_expense_formula_amount($expenseFormula,$value);
+            if ($newExpense!==$previousExpense) $recalculatedExpense=$newExpense;
+        }
+        $checksCarrier=isset($links['S']) && (in_array($key,['S','Y'],true) || $recalculatedExpense!==null);
         $carrierNames=$checksCarrier ? vitrine_trip_people_catalog_names($links['S']['id']) : [];
         $previousCarrier=0;
         if ($checksCarrier) {
             $carrierRef=wquery("SELECT e.id,e.catalog_id AS catalogId FROM record_references rr JOIN catalog_entries e
                 ON e.id=rr.entry_id WHERE rr.record_id=? AND rr.field_key='S'",[$r['id']])->fetch()?:null;
             $previousCarrier=vitrine_trip_people_source_id($links['S'],$carrierRef,$carrierNames,workspace_string($values['S']??''));
-            if ($key==='Y' && $value!=='' && !$previousCarrier) {
+            if ((($key==='Y' && $value!=='') || $recalculatedExpense!==null) && !$previousCarrier) {
                 throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
             }
         }
         $expenseMarginOverride=false;
         $expenseMarginResult=[];
-        if ($key==='Y' && $value!=='' && $value!==$before && workspace_trip_margin_enabled($t)) {
-            $expenseMarginOverride=workspace_margin_rule_check_expense($t['id'],$values,$value);
+        $expenseToCheck=$key==='Y' && $value!=='' && $value!==$before ? $value : $recalculatedExpense;
+        $marginEnabled=workspace_trip_margin_enabled($t);
+        if ($expenseToCheck!==null && $marginEnabled) {
+            $expenseMarginOverride=workspace_margin_rule_check_expense($t['id'],$values,$expenseToCheck);
         }
         $driverField=($link['kind']??null)==='fleet-drivers';
         $previousDriver=$driverField ? (int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$r['id']])->fetchColumn() : 0;
@@ -1125,7 +1147,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             if ($assignment['patches']) $derived['dependentCells']=$assignment['patches'];
             if ($assignment['documentsChanged']) $derived['fleetDocumentsChanged']=true;
         }
-        $updateMargin=workspace_trip_margin_enabled($t) && ($carrierChanged || ($writeValue && in_array($key,['X','Y'],true)));
+        $updateMargin=$marginEnabled && ($carrierChanged || $recalculatedExpense!==null || ($writeValue && in_array($key,['X','Y'],true)));
         $previousMargin=$updateMargin ? workspace_trip_margin($values) : '';
         if ($carrierChanged) {
             unset($values['tripExpenseMarginOverride'],$values['tripFormulas']['Y']);
@@ -1133,8 +1155,18 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y','',workspace_string($values['Y']??''),
                 $u,'clear',$request,$operation,false,publish:false,forceRevision:true);
             $expensePatch['formula']=null;
+            $expensePatch['expenseDistanceFormula']=false;
             workspace_event('cell.changed',$expensePatch);
             if (workspace_can('field','Y','view',$t['id'])) $derived['dependentCells'][]=$expensePatch;
+        }
+        if ($recalculatedExpense!==null) {
+            if ($expenseMarginOverride) $values['tripExpenseMarginOverride']=true;
+            else unset($values['tripExpenseMarginOverride']);
+            $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y',$recalculatedExpense,$previousExpense,
+                $u,$action,$request,$operation,false,publish:false);
+            $expensePatch+=['formula'=>$expenseFormula,'expenseDistanceFormula'=>true,'expenseMarginOverride'=>$expenseMarginOverride];
+            workspace_event('cell.changed',$expensePatch);
+            $derived['dependentCells'][]=$expensePatch;
         }
         if(!$writeValue && !$carrierChanged && !$driverReferenceChanged && !$orderChanged && !$dropoffChanged && !$tripUnloadChanged && !$formulaChanged && !$chargeChanged && !$fieldColorChange['changed']){
             $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$carrierResult+$deliveryPatch;
