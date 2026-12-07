@@ -1128,9 +1128,12 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $updateMargin=workspace_trip_margin_enabled($t) && ($carrierChanged || ($writeValue && in_array($key,['X','Y'],true)));
         $previousMargin=$updateMargin ? workspace_trip_margin($values) : '';
         if ($carrierChanged) {
-            unset($values['tripExpenseMarginOverride']);
+            unset($values['tripExpenseMarginOverride'],$values['tripFormulas']['Y']);
+            if (($values['tripFormulas']??null)===[]) unset($values['tripFormulas']);
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y','',workspace_string($values['Y']??''),
-                $u,'clear',$request,$operation,false,forceRevision:true);
+                $u,'clear',$request,$operation,false,publish:false,forceRevision:true);
+            $expensePatch['formula']=null;
+            workspace_event('cell.changed',$expensePatch);
             if (workspace_can('field','Y','view',$t['id'])) $derived['dependentCells'][]=$expensePatch;
         }
         if(!$writeValue && !$carrierChanged && !$driverReferenceChanged && !$orderChanged && !$dropoffChanged && !$tripUnloadChanged && !$formulaChanged && !$chargeChanged && !$fieldColorChange['changed']){
