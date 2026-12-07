@@ -1332,7 +1332,7 @@
       clearButton.addEventListener('click',() => save(false,true));
       buttons.push(clearButton);
       actions.append(clearButton);
-    } else if (!tripLogistEditor && !password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && cell.dataset.compactInput!=='time' && cell.classList.contains('local-edited')) {
+    } else if (!tripLogistEditor && !password && !dropoff && !isStatus && !documentStatusEditor && !cell.hasAttribute('data-order-status') && !['time','time-range'].includes(cell.dataset.compactInput) && cell.classList.contains('local-edited')) {
       const resetButton = element('button', 'btn btn-secondary vitrine-editor-reset', 'Исходное');
       resetButton.type = 'button'; resetButton.addEventListener('click', () => save(true));
       buttons.push(resetButton); actions.append(resetButton);
