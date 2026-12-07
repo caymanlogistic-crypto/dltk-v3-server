@@ -184,6 +184,9 @@ function vitrine_save_range(?string $directory, array $body): array {
             foreach ($targets as $row=>$changes) {
                 if ($row<=0) continue;
                 $protected=array_intersect_key($changes,WORKSPACE_TRIP_DELIVERED_FIELDS);
+                if (isset($changes['W']) && WorkspaceTripFormula::usesDistance($byRow[$row]['tripFormulas']['Y']??null)) {
+                    $protected['Y']=true;
+                }
                 $vehicle=$changes['O']??null;
                 if ($paste && ($vehicle['value']??'')!=='' && workspace_trip_transport_copy_source($vehicle['source']??null,'O')) {
                     $source=$byRow[$vehicle['source']['row']??0]??null;
@@ -244,7 +247,8 @@ function vitrine_save_range(?string $directory, array $body): array {
                     $state = $column==='K' && isset($refreshUnload[$row])
                         ? vitrine_data([$cell['row']],table:$data['table']) : $data;
                     $batchTripDate=$batchTripDates && $row>0 && $column==='F';
-                    $result = vitrine_table_cell($cell,$state,$data['rows'],batchTripDateEvents:$batchTripDate,collectCarrierEffect:$collectCarrierEffect);
+                    $result = vitrine_table_cell($cell,$state,$data['rows'],batchTripDateEvents:$batchTripDate,
+                        collectCarrierEffect:$collectCarrierEffect,replaceTripExpense:isset($targets[$row]['Y']));
                     if ($batchTripDate && $result['revision']>$cell['revision']) $changedTripDates[]=$row;
                     if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
                     unset($result['emptyTripCandidate']);

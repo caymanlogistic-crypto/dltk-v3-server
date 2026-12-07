@@ -276,7 +276,8 @@ function vitrine_copied_dropoff_terminal(array $table,int $catalogId,string $val
 }
 
 /** Returns server-verified data that travels with a copied cell. */
-function vitrine_validate_paste(array $body, array $data, array $target, ?array $sourceRows=null): array {
+function vitrine_validate_paste(array $body, array $data, array $target, ?array $sourceRows=null,
+    bool $deferDistanceFormula=false): array {
     $column=$body['column'];
     $transportCopy=$data['table']['slug']==='vyvoz' && $body['value']!=='' &&
         workspace_trip_transport_copy_source($body['paste']['source']??null,$column);
@@ -345,7 +346,13 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         }
     }
     if ($compact && workspace_trip_supports_formula($data['table']['slug'],$column) && str_starts_with(ltrim($value),'=')) {
-        $value=WorkspaceTripFormula::evaluate($value);
+        if ($column==='Y' && WorkspaceTripFormula::usesDistance($value)) {
+            workspace_require('field','W','view',$data['table']['id']);
+            if ($deferDistanceFormula) return [];
+            $value=workspace_trip_expense_formula_amount($value,$target['values']['W']??null);
+        } else {
+            $value=WorkspaceTripFormula::evaluate($value);
+        }
         vitrine_require_compact_numeric_range($value,$kind);
     }
     if ($kind==='slot' && $column==='C' && $sourceRow!==null &&
@@ -539,11 +546,11 @@ function vitrine_save_cell_request(): never {
 }
 
 function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceRows=null,
-    bool $batchTripDateEvents=false,?Closure $collectCarrierEffect=null): array {
+    bool $batchTripDateEvents=false,?Closure $collectCarrierEffect=null,bool $replaceTripExpense=false): array {
     if (!is_array($body) || !is_int($body['row'] ?? null) || !is_string($body['column'] ?? null) || !is_string($body['value'] ?? null) || mb_strlen($body['value'])>20000 || !is_int($body['revision'] ?? null) || $body['revision']<0 || !is_string($body['baseHash'] ?? null) || !is_bool($body['reset'] ?? null)) throw new ApiError('invalid_edit','Некорректные данные ячейки или текст длиннее 20 000 символов.');
     $rangeEdit = $data !== null;
     $transportCopy=!$body['reset'] && $body['value']!=='' && workspace_trip_transport_copy_source($body['paste']['source']??null,$body['column']);
-    $deliveryRequest=!$rangeEdit && (isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$body['column']]) || $transportCopy)
+    $deliveryRequest=!$rangeEdit && (isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$body['column']]) || $body['column']==='W' || $transportCopy)
         ? workspace_trip_delivered_request('cell',$body) : null;
     $data ??= vitrine_data(vitrine_edit_row_ids($body));
     if (!in_array($body['column'], array_column($data['columns'],'letter'),true)) throw new ApiError('invalid_column','Столбец не найден.',404);
@@ -597,11 +604,13 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $formulaField=workspace_trip_supports_formula($data['table']['slug'],$body['column']);
     $formula=$formulaField && !$weightPaste && !$body['reset'] && !$clear && str_starts_with(ltrim($submittedValue),'=')
         ? trim($submittedValue) : null;
-    $numericInput=$formula===null ? $submittedValue : WorkspaceTripFormula::evaluate($formula);
-    if ($formula!==null && $compactKind!==null) vitrine_require_compact_numeric_range($numericInput,$compactKind);
+    // Resolve linked expense formulas under the row lock, using the current mileage.
+    $distanceFormula=$body['column']==='Y' && WorkspaceTripFormula::usesDistance($formula);
+    $numericInput=$formula===null || $distanceFormula ? $submittedValue : WorkspaceTripFormula::evaluate($formula);
+    if ($formula!==null && !$distanceFormula && $compactKind!==null) vitrine_require_compact_numeric_range($numericInput,$compactKind);
     $compactInteger=$compactKind!==null && vitrine_compact_integer_bounds($compactKind)!==null;
     $pasteData = null;
-    if (!$weightPaste && !$clear && !$body['reset'] && $compactKind !== null) {
+    if (!$distanceFormula && !$weightPaste && !$clear && !$body['reset'] && $compactKind !== null) {
         $normalized = vitrine_compact_input($numericInput,$compactKind);
         if ($normalized===null && $compactKind==='documentDate' && isset($body['paste']['source'])) {
             $pasteData=vitrine_validate_paste($body,$data,$current,$pasteSourceRows);
@@ -655,7 +664,10 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
     }
     if (!$body['reset'] && $pasteData===null) {
-        if (isset($body['paste'])) $pasteData = vitrine_validate_paste(array_replace($body,['value'=>$formula===null ? $submittedValue : $body['value']]),$data,$current,$pasteSourceRows);
+        if (isset($body['paste'])) {
+            $pastedValue=$formula!==null && !$distanceFormula ? $body['value'] : $submittedValue;
+            $pasteData=vitrine_validate_paste(array_replace($body,['value'=>$pastedValue]),$data,$current,$pasteSourceRows,$distanceFormula);
+        }
         else vitrine_validate_single_line($body['value'],$current,$body['column']);
     }
     $statusId = null;
@@ -714,7 +726,8 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             $deliveryRequest,$rangeEdit,$pasteData['copiedTripBrands'],$collectCarrierEffect);
     } else {
         $result = vitrine_store(['action'=>'save','source'=>$data['sourceKey'],'sheet'=>$data['sheetKey'],'row'=>$body['row'],'column'=>$body['column'],'value'=>$body['value'],'revision'=>$body['revision'],'reset'=>$body['reset'],'original'=>$original,'baseHash'=>$body['baseHash'],'statusId'=>$statusId,'requestId'=>$body['requestId']??null,'editAction'=>$body['editAction']??($body['reset']?'reset':(isset($body['paste'])?'paste':'edit')),'currentValue'=>$current['values'][$body['column']]??'','compactKind'=>$compactKind]+$orderEdit+$fieldColorEdit+$comparison,table:$rangeEdit ? $data['table'] : null,
-            deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit,batchTripDateEvents:$batchTripDateEvents);
+            deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit,batchTripDateEvents:$batchTripDateEvents,
+            replaceTripExpense:$replaceTripExpense);
     }
     $result['value']=vitrine_compact_display($result['value'],$compactKind);
     if (($current['kinds'][$body['column']] ?? '') === 'slot') {
