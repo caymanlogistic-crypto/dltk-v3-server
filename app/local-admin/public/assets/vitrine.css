@@ -3624,6 +3624,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-catalog-dialog.vitrine-quick-catalog { width:min(960px,calc(100vw - 24px)); }
 .vitrine-quick-catalog iframe { display:block; width:100%; height:min(58vh,540px); border:0; }
 .vitrine .vitrine-table-scroll[data-quick-row-order] { --vitrine-row-number-width:100px; }
+.vitrine .vitrine-table-scroll[data-trip-copy-controls] { --vitrine-row-number-width:122px; }
+.vitrine .vitrine-table-scroll[data-trip-copy-controls][data-quick-row-order] { --vitrine-row-number-width:146px; }
 .vitrine .vitrine-drag-grip { fill:currentColor; stroke:none; pointer-events:none; }
 .vitrine [data-quick-row-drag] { cursor:grab; }
 .vitrine [data-quick-row-drag]:active { cursor:grabbing; }
@@ -4524,6 +4526,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-table tbody .vitrine-row-number:has(.vitrine-row-menu-trigger,[data-quick-row-drag]) { padding-inline-end:32px; }
 .vitrine .vitrine-table tbody .vitrine-row-number:has(.vitrine-row-menu-trigger):has([data-quick-row-drag]) { padding-inline-end:62px; }
 .vitrine .vitrine-row-number:has(.vitrine-row-menu-trigger) [data-quick-row-drag] { inset-inline-end:30px; }
+.vitrine .vitrine-table tbody .vitrine-row-number:has([data-trip-copy-details]) { padding-inline-end:32px; }
+.vitrine .vitrine-table tbody .vitrine-row-number:has([data-trip-copy-details]):has(.vitrine-row-menu-trigger,[data-quick-row-drag]) {
+  padding-inline-end:62px;
+}
+.vitrine .vitrine-table tbody .vitrine-row-number:has([data-trip-copy-details]):has(.vitrine-row-menu-trigger):has([data-quick-row-drag]) {
+  padding-inline-end:92px;
+}
+.vitrine .vitrine-row-number:has([data-trip-copy-details]) [data-quick-row-drag],
+.vitrine .vitrine-row-number:has(.vitrine-row-menu-trigger) [data-trip-copy-details] { inset-inline-end:30px; }
+.vitrine .vitrine-row-number:has([data-trip-copy-details]):has(.vitrine-row-menu-trigger) [data-quick-row-drag] { inset-inline-end:60px; }
+.vitrine [data-trip-copy-details] { cursor:pointer; }
 .vitrine tr:is(:hover,:focus-within) .vitrine-row-number .vitrine-row-menu-trigger,
 .vitrine .vitrine-row-number .vitrine-row-menu-trigger[aria-expanded="true"] { opacity:1; }
 .vitrine [data-directory-reason-field][hidden] { display:none; }
