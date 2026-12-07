@@ -80,6 +80,28 @@ function vitrine_container_input(string $value): ?string {
     return $sum % 11 % 10 === (int)$value[10] ? $value : null;
 }
 
+function vitrine_decimal_weight_input(string $value,int $precision): ?string {
+    $value=trim($value);
+    if ($value==='') return '';
+    $pattern='/^([0-9]+|[0-9]{1,3}(?:[ \x{00A0}\x{202F}][0-9]{3})+)(?:[.,]([0-9]{1,'.$precision.'}))?$/uD';
+    if (!preg_match($pattern,$value,$match)) return null;
+    $whole=vitrine_compact_input($match[1],'weight');
+    if ($whole===null) return null;
+    $fraction=rtrim($match[2]??'','0');
+    return $whole.($fraction==='' ? '' : ','.$fraction);
+}
+
+function vitrine_cargo_weights_input(string $value): ?string {
+    $entries=explode('/',$value,2);
+    $net=vitrine_decimal_weight_input($entries[0],3);
+    if (!isset($entries[1])) return $net;
+    if (trim($entries[0])==='—') $net='';
+    $gross=vitrine_decimal_weight_input($entries[1],3);
+    if ($net===null || $gross===null || ($net==='' && $gross==='')) return null;
+    if ($gross==='') return $net;
+    return ($net==='' ? '—' : $net).' / '.$gross;
+}
+
 /** Normalize the compact fields in «Вывоз». */
 function vitrine_compact_input(string $value, string $kind): ?string {
     $value = trim($value);
@@ -94,13 +116,8 @@ function vitrine_compact_input(string $value, string $kind): ?string {
         return preg_match('/^[0-9]{2}\.[0-9]{2}\.20[0-9]{2}$/D',$value) && vitrine_clipboard_date($value)
             ? $value : null;
     }
-    if ($kind === 'decimal-weight') {
-        if (!preg_match('/^([0-9]+|[0-9]{1,3}(?:[ \x{00A0}\x{202F}][0-9]{3})+)(?:[.,]([0-9]{1,2}))?$/uD',$value,$match)) return null;
-        $whole=vitrine_compact_input($match[1],'weight');
-        if ($whole===null) return null;
-        $fraction=rtrim($match[2]??'','0');
-        return $whole.($fraction==='' ? '' : ','.$fraction);
-    }
+    if ($kind==='decimal-weight') return vitrine_decimal_weight_input($value,2);
+    if ($kind==='cargo-weights') return vitrine_cargo_weights_input($value);
     if (vitrine_compact_integer_bounds($kind)!==null) {
         if (!preg_match('/^(?:[0-9]+|[0-9]{1,3}(?:[ \x{00A0}\x{202F}][0-9]{3})+)$/uD',$value)) return null;
         $digits = str_replace([' ',"\u{00A0}","\u{202F}"],'',$value);
@@ -154,7 +171,7 @@ function vitrine_date_in_window(string $normalized, int $daysBack, int $daysAhea
 }
 
 function vitrine_compact_display(string $value,?string $kind): string {
-    if ($kind===null || (!in_array($kind,['date','documentDate','time','time-range','decimal-weight'],true) && vitrine_compact_integer_bounds($kind)===null)) {
+    if ($kind===null || (!in_array($kind,['date','documentDate','time','time-range','decimal-weight','cargo-weights'],true) && vitrine_compact_integer_bounds($kind)===null)) {
         return $value;
     }
     return vitrine_compact_input($value,$kind)??$value;
@@ -181,10 +198,13 @@ function vitrine_weight_in_range(string $formatted): bool {
 }
 
 function vitrine_trip_weight_paste(string $table,string $column): bool {
-    return $table==='vyvoz' && in_array($column,['J','AI'],true);
+    return $table==='vyvoz' && $column==='J';
 }
 
 function vitrine_trip_weight_paste_value(string $value): string {
+    if (str_contains($value,'/')) {
+        throw new ApiError('invalid_weight','Вставьте один вес. Для нетто и брутто груза используйте AI.');
+    }
     $digits=preg_replace('/[^0-9]/','',$value);
     if (($digits==='' && $value!=='') || strlen($digits)>15000) {
         throw new ApiError('invalid_weight','Вставьте вес, содержащий от 1 до 15 000 цифр.');

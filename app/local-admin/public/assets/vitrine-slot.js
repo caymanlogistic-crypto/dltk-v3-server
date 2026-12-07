@@ -227,15 +227,16 @@
     return formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
   }
 
-  function bindDecimalMoney(field,{allowSign=false}={}) {
+  function bindDecimalMoney(field,{allowSign=false,precision=2}={}) {
     field.inputMode='decimal';
+    const decimal=new RegExp('^[0-9]{0,12}(?:,[0-9]{0,'+precision+'})?$');
     field.addEventListener('input',()=>{
       const {value,selectionStart}=field;
       const spaces=/[ \u00a0\u202f]/g;
       const compact=value.replace(spaces,'').replace('.',',');
       const sign=allowSign && /^[+-]/.test(compact) ? compact[0] : '';
       const unsigned=compact.slice(sign.length);
-      if (!/^[0-9]{0,12}(?:,[0-9]{0,2})?$/.test(unsigned)) return;
+      if (!decimal.test(unsigned)) return;
       const [whole,fraction]=unsigned.split(',');
       const formatted=sign+formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
       if (formatted===value) return;
@@ -274,6 +275,7 @@
         field.dispatchEvent(new Event('input',{bubbles:true}));
       });
     }},
+    'cargo-weights':{read:value=>value,format:value=>value,bind:field=>bindDecimalMoney(field,{precision:3})},
     distance:mask(15000,'1 250',formatInteger,readInteger),
     'cargo-value':mask(15000,'1 000 000',formatInteger,readInteger),
     'cargo-places':mask(15000,'1 250',formatInteger,readInteger),

@@ -108,7 +108,7 @@ function vitrine_trip_compact_inputs(array $columns): array {
         if (mb_strtolower(trim($labels[$letter]??''))===$label) $compactInputs[$letter]=$kind;
     }
     if (in_array(mb_strtolower(trim($labels['G']??'')),['время','время загрузки'],true)) $compactInputs['G']='time-range';
-    foreach (['AH'=>'cargo-value','AI'=>'decimal-weight'] as $letter=>$kind) {
+    foreach (['AH'=>'cargo-value','AI'=>'cargo-weights'] as $letter=>$kind) {
         if (isset($labels[$letter])) $compactInputs[$letter]=$kind;
     }
     foreach (WORKSPACE_TRIP_STORAGE_DATES as $letter=>$label) {
@@ -533,7 +533,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if(!$raw){$kinds[$key]=match(mb_strtolower($f['label'])){'дата'=>'date','время'=>'time',default=>$key==='A'?'status':'text'};}
             if (isset($compactInputs[$key])) {
                 $kinds[$key]=match ($compactInputs[$key]) {
-                    'decimal-weight'=>'weight','documentDate'=>'date','time-range'=>'time',default=>$compactInputs[$key],
+                    'decimal-weight','cargo-weights'=>'weight','documentDate'=>'date','time-range'=>'time',default=>$compactInputs[$key],
                 };
             }
             if (isset($calculated[$key])) $kinds[$key]=in_array($key,['BC','BE'],true) ? 'number' : 'money';

@@ -194,7 +194,7 @@ function checkWeightEditorClipboard() {
   const bindEnd=editor.indexOf('  function fitEditor(',bindStart);
   assert.ok(bindStart>=0 && bindEnd>bindStart);
   assert.match(editor,/if \(cell\.dataset\.compactInput==='decimal-weight'\) bindWeightEditorPaste\(field\)/);
-  for (const column of ['J','AI']) {
+  for (const column of ['J']) {
     const field=new EventTarget();
     field.value='10 000';
     field.setSelectionRange=(start,end)=>assert.equal(start,end);
@@ -225,6 +225,9 @@ function checkWeightEditorClipboard() {
     paste('кг');
     assert.equal(field.value,'125005');
     assert.equal(errors.length,1);
+    paste('20853,925 / 21951,5');
+    assert.equal(field.value,'125005');
+    assert.equal(errors.length,2);
     active.saving=true;
     paste('50 000 кг');
     assert.equal(field.value,'125005');

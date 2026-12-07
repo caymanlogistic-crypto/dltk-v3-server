@@ -213,7 +213,7 @@
   const isEdoPartyCell = cell => /^(AA|AC|AE|AG)$/.test(cell.dataset.sharedChoices || '');
   const isDropoffCell = cell => Boolean(window.VitrineDropoff?.supports(cell));
   function hasDraft(editor) {
-    return editor.field.value !== editor.initialValue
+    return (editor.cargoWeights ? editor.cargoWeights.dirty() : editor.field.value!==editor.initialValue)
       || editor.tripChargeOption!==editor.initialTripChargeOption
       || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
@@ -270,7 +270,7 @@
     active = null;
     table?.classList.remove('has-editor');
     table?.classList.add('keyboard-navigation');
-    if (restoreFocus && (!isTripGrid || cell.dataset.compactInput==='decimal-weight')) {
+    if (restoreFocus && (!isTripGrid || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput))) {
       const target=window.VitrineRows?.resolveCell(cell) ?? cell;
       target.focus({preventScroll:true});
     }
@@ -304,7 +304,12 @@
       event.preventDefault();
       const editor=active;
       if (editor?.field!==field || editor.saving || field.disabled || window.VitrineRangePaste?.busy()) return;
-      const digits=event.clipboardData.getData('text/plain').replace(/[^0-9]/g,'');
+      const text=event.clipboardData.getData('text/plain');
+      if (text.includes('/')) {
+        report('Вставьте один вес. Для нетто и брутто груза используйте AI.','danger');
+        return;
+      }
+      const digits=text.replace(/[^0-9]/g,'');
       if (!digits || digits.length>15000) {
         report('Вставьте вес, содержащий от 1 до 15 000 цифр.','danger');
         return;
@@ -387,6 +392,49 @@
     return wrapper;
   }
 
+  function attachCargoWeights(panel,net,initial,firstCharacter) {
+    const gross=element('input','field-input vitrine-editor-field vitrine-money-input');
+    net.classList.add('vitrine-money-input');
+    gross.autocomplete='off';
+    window.VitrineCompactInput['cargo-weights'].bind(gross);
+    const split=value=>value.split('/').map(part=>part.trim().replace(/^—$/u,''));
+    const initialParts=split(initial);
+    const [initialNet,initialGross='']=initialParts.length<=2 ? initialParts : [initial];
+    net.value=firstCharacter ?? initialNet;
+    gross.value=initialGross;
+    const fields=[net,gross];
+    for (const [index,input] of fields.entries()) {
+      const name=['Вес нетто, кг','Вес брутто груза, кг'][index];
+      input.setAttribute('aria-label',name);
+      const group=element('label','vitrine-editor-field-group');
+      group.append(element('span','field-label',name),input);
+      panel.append(group);
+      input.addEventListener('paste',event=>{
+        const pasted=event.clipboardData?.getData('text/plain')?.trim()??'';
+        if (!pasted.includes('/')) return;
+        event.preventDefault();
+        const weight=/^(?:[0-9]+|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+)(?:[.,][0-9]{1,3})?$/u;
+        const parts=split(pasted);
+        if (parts.length!==2 || !parts.some(Boolean) || parts.some(part=>part && !weight.test(part))) {
+          report('Вставьте нетто и брутто через «/», до трёх знаков после запятой.','danger');
+          return;
+        }
+        fields.forEach((field,index)=>{
+          field.value=parts[index];
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+        });
+      });
+    }
+    const number=weight=>Number(weight.replace(/\s/g,'').replace(',','.'));
+    if (initialGross && number(initialNet)>number(initialGross)) {
+      panel.append(element('p','vitrine-editor-help','В сохранённой записи первый вес больше второго. Проверьте, где нетто и где брутто.'));
+    }
+    return {
+      gross,
+      dirty:()=>net.value!==initialNet || gross.value!==initialGross,
+      value:()=>gross.value.trim() ? (net.value.trim()||'—')+' / '+gross.value.trim() : net.value.trim(),
+    };
+  }
   function fitEditor() {
     if (!active) return;
     const {panel,field} = active;
@@ -774,6 +822,7 @@
     }
     const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
       : editor.requestField?.checked ? window.VitrineSlot.requestLabel
+      : editor.cargoWeights ? editor.cargoWeights.value()
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.tripLogistRevision!==undefined && (value===null || !/^\d+$/.test(value))) {
       report('Выберите логиста из списка.','danger');
@@ -802,6 +851,7 @@
     editor.error.hidden = true;
     editor.buttons.forEach(button => { button.disabled = true; });
     editor.field.disabled = true;
+    if (editor.cargoWeights) editor.cargoWeights.gross.disabled=true;
     if (editor.tripChargeControl) editor.tripChargeControl.disabled=true;
     const tariffControls=[editor.tariff?.checkbox,multiplier].filter(control=>control && !control.disabled);
     tariffControls.forEach(control=>control.disabled=true);
@@ -839,6 +889,7 @@
       editor.saving = false;
       editor.buttons.forEach(button => { button.disabled = false; });
       editor.field.disabled = false;
+      if (editor.cargoWeights) editor.cargoWeights.gross.disabled=false;
       if (editor.tripChargeControl) editor.tripChargeControl.disabled=false;
       tariffControls.forEach(control=>control.disabled=false);
       if (editor.orderField) editor.orderField.disabled = false;
@@ -854,7 +905,7 @@
         else report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       }
       position();
-      if (!isTripGrid || editor.tripLogistRevision!==undefined || cell.dataset.compactInput==='decimal-weight' || window.VitrineTripDelivered?.cancelled(error)) {
+      if (!isTripGrid || editor.tripLogistRevision!==undefined || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
         editor.field.focus({preventScroll:true});
       }
     }
@@ -1232,6 +1283,7 @@
     let dropoff=null;
     let unload=null;
     let fleetDriver=null;
+    let cargoWeights=null;
     const fleetGroup = fleetGroups.find(([,columns]) => columns.includes(cell.dataset.column));
     if (fleetGroup) {
       fleetDriver=fleetGroupFields(panel,cell,field,fleetGroup);
@@ -1258,6 +1310,8 @@
       field.addEventListener('input',event=>{
         if (field.value && event.inputType?.startsWith('insert')) requestField.checked = false;
       });
+    } else if (cell.dataset.compactInput==='cargo-weights') {
+      cargoWeights=attachCargoWeights(panel,field,initialValue,firstCharacter);
     } else if (formula && cell.dataset.column==='Y') panel.append(expenseFormulaField(field));
     else panel.append(control?.element || field);
     let tariff=null;
@@ -1358,7 +1412,7 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, cargoWeights, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField,opening}}));
     table?.classList.add('has-editor');
@@ -1373,7 +1427,7 @@
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || event.target === orderField || event.target === requestField
-          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target))
+          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross)
           && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
         const focusable = [...panel.querySelectorAll('input,textarea,button,select')].filter(node=>
@@ -1894,7 +1948,7 @@
       report('Прокрутите таблицу к выбранной строке перед вставкой.','info');
       return;
     }
-    const inEditor = active && event.target === active.field;
+    const inEditor = active && (event.target===active.field || event.target===active.cargoWeights?.gross);
     if ((!cell && !inEditor) || !event.clipboardData) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
