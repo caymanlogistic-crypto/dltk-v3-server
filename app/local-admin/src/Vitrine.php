@@ -177,6 +177,12 @@ function vitrine_validate_single_line(string $value, array $row, string $column)
 }
 
 function vitrine_require_compact_numeric_range(string $value,string $kind): void {
+    if ($kind==='cargo-weights') {
+        foreach (explode(' / ',$value,2) as $weight) {
+            if ($weight!=='—') vitrine_require_compact_numeric_range($weight,'decimal-weight');
+        }
+        return;
+    }
     if ($kind==='decimal-weight') {
         [$min,$max]=vitrine_compact_integer_bounds('weight');
         $weight=str_replace([' ', ','],['','.'],$value);
@@ -464,6 +470,8 @@ function vitrine_paste_check(): never {
     $result=['accepted'=>true];
     if (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
         $result['editorValue']=vitrine_trip_weight_paste_value($body['value']);
+    } elseif (($target['compactInputs'][$body['column']]??null)==='cargo-weights') {
+        $result['editorValue']=vitrine_cargo_weights_input($body['value']);
     }
     json_response($result);
 }
@@ -632,6 +640,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
                 'container'=>'Введите номер ISO 6346: три латинские буквы, U и семь цифр. Проверьте последнюю цифру.',
                 'weight'=>'Введите вес целым числом, только цифрами.',
                 'decimal-weight'=>'Введите один вес с точностью до двух знаков после запятой.',
+                'cargo-weights'=>'Введите вес груза с точностью до трёх знаков после запятой.',
                 'distance'=>'Введите пробег целым числом, только цифрами.',
                 'money'=>'Введите сумму целым числом, только цифрами.',
                 'cargo-value'=>'Введите стоимость груза целым числом, только цифрами.',
@@ -641,12 +650,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
                 'time-range'=>'Введите время, например 08:00, или период 08:00–20:00.',
             };
             throw new ApiError(match ($compactKind) {
-                'decimal-weight'=>'invalid_weight','documentDate'=>'invalid_date','time-range'=>'invalid_time',
+                'decimal-weight','cargo-weights'=>'invalid_weight','documentDate'=>'invalid_date','time-range'=>'invalid_time',
                 default=>'invalid_'.$compactKind,
             },$message);
         }
         if ($normalized !== null) {
-            if (!($compactKind==='decimal-weight' && ($body['editAction']??null)==='undo')) {
+            if (!(in_array($compactKind,['decimal-weight','cargo-weights'],true) && ($body['editAction']??null)==='undo')) {
                 vitrine_require_compact_numeric_range($normalized,$compactKind);
             }
             $body['value'] = $normalized;
@@ -729,7 +738,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
         $comparison['unloadPoints']=workspace_trip_unload_input($body['unloadPoints']);
     }
-    if ($compactInteger || $compactKind==='decimal-weight') $comparison['comparisonOriginal']=$body['reset']
+    if ($compactInteger || in_array($compactKind,['decimal-weight','cargo-weights'],true)) $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);
     if (isset($pasteData['copiedTripTransport'])) {
         $result=workspace_trip_transport_copy_save($data['table'],$current,$body,$pasteData['copiedTripTransport'],
