@@ -713,7 +713,7 @@ function workspace_analytics_activity_accounts(array $people,array $excluded,arr
 function workspace_analytics_activity_hours(array $ids,DateTimeImmutable $from,DateTimeImmutable $to,int $since): array {
     $result=[];
     foreach ($ids as $id) {
-        foreach (workspace_activity_hour_details($id,$from,$to,$since) as $hour) {
+        foreach (workspace_activity_hour_details([$id],$from,$to,$since) as $hour) {
             $key=$hour['hour'];
             if (!isset($result[$key])) {
                 $result[$key]=$hour;

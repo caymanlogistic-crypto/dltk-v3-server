@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalytics.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceActivity.php';
 
 if (workspace_analytics_status('УНВ','Сдан',false)!=='Сдан · исходный статус' ||
     workspace_analytics_status('УНВ','Сдан',true)!=='УНВ' ||
@@ -139,6 +140,9 @@ if (array_column($people,'userId')!==[3,9] || $people[0]['sourceIds']!==[8,3] ||
 }
 $future=workspace_trip_today()->modify('monday next week');
 $futureWeek=workspace_analytics_activity_week($future,$future->modify('+6 days'),0,[],[])['detail'];
+if (workspace_analytics_activity_hours([3,8],$future,$future->modify('+1 day'),0)!==[]) {
+    throw new RuntimeException('An employee drill-down forwards account IDs as lists even when no activity is recorded');
+}
 if (count($futureWeek['rows'])!==7 || $futureWeek['rows'][0][0]['query']!==['activityDate'=>$future->format('Y-m-d')] ||
     $futureWeek['rows'][6][1]!==null || $futureWeek['footer']!==['Итого за неделю',null,null,null,null,null]) {
     throw new RuntimeException('An empty activity week must keep days selectable and show unknown totals');
