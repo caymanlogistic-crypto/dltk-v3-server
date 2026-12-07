@@ -81,6 +81,29 @@ if ($logists['headers']!==['Логист','Всего рейсов','С обеи
     workspace_analytics_money_totals([[null,0],[null,-50]],2)!==[null,workspace_analytics_money(-50)]) {
     throw new RuntimeException('Logist tables must show freight margin rate from the same paired rates as carriers');
 }
+$terminalTrip=static function(int $id,string $placement,?int $income,?int $expense): array {
+    return ['id'=>$id,'row'=>$id,'date'=>'2026-12-07','archive'=>false,'done'=>false,'freight'=>null,
+        'terminal'=>$income===null || $expense===null ? null : $income-$expense,
+        'values'=>['E'=>$placement,'DC'=>'','DD'=>''],
+        'amounts'=>['X'=>null,'Y'=>null,'DC'=>$income,'DD'=>$expense,'BF'=>null]];
+};
+$terminalTrips=[
+    $terminalTrip(10,'Селятино (Д)',100000,70000),
+    $terminalTrip(11,'Селятино (Д)',null,null),
+    $terminalTrip(12,'Ворсино (Д)',0,null),
+    $terminalTrip(13,'Селятино',200000,100000),
+    $terminalTrip(14,'',300000,150000),
+];
+$terminalReport=workspace_analytics_terminal_table($terminalTrips,null);
+$terminalSelected=workspace_analytics_terminal_table($terminalTrips,'Селятино (Д)');
+if (array_column($terminalReport['rows'],5)!==['Рассчитано','Нет расчёта ТО','Нет суммы терминалу'] ||
+    array_slice($terminalReport['rows'][1],6)!==[null,null,null] ||
+    $terminalReport['rows'][2][6]!==workspace_analytics_money(0) ||
+    $terminalReport['footer'][0]!=='Итого · рейсов: 3' || $terminalReport['footer'][5]!=='1 с обеими суммами' ||
+    array_slice($terminalReport['footer'],6)!==array_map('workspace_analytics_money',[100000,70000,30000]) ||
+    count($terminalSelected['rows'])!==2 || workspace_analytics_terminal_table($terminalTrips,'Селятино')['rows']!==[]) {
+    throw new RuntimeException('Terminal economics must retain incomplete (Д) trips and total only eligible placements');
+}
 $unknownTerminal=['terminal'=>null,'amounts'=>['DC'=>null,'DD'=>null],'values'=>['DC'=>'','DD'=>'']];
 foreach ([''=>'Постановка не указана','Учебный терминал'=>'Постановка без «(Д)»',
     'Учебный терминал (Д)'=>'Нет расчёта ТО'] as $label=>$expected) {

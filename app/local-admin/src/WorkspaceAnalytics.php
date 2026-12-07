@@ -444,11 +444,13 @@ function workspace_analytics_terminal_status(array $trip): string {
     };
 }
 
-function workspace_analytics_terminal_table(array $trips,array $totals,?string $terminal): array {
-    if ($terminal!==null) {
-        $trips=array_values(array_filter($trips,static fn(array $trip): bool=>($trip['values']['E']??'')===$terminal));
-        $totals=workspace_analytics_totals($trips);
-    }
+function workspace_analytics_terminal_table(array $trips,?string $terminal): array {
+    $trips=array_filter($trips,static function(array $trip) use ($terminal): bool {
+        $placement=$trip['values']['E']??'';
+        return trim($placement)!=='' && !workspace_trip_terminal_fields_blocked($placement)
+            && ($terminal===null || $placement===$terminal);
+    });
+    $totals=workspace_analytics_totals($trips);
     $rows=[];
     foreach ($trips as $trip) {
         $v=$trip['values'];
@@ -1133,7 +1135,7 @@ function workspace_analytics_report(array $query): array {
             'activity'=>$activity['detail'],
             'carriers'=>workspace_analytics_carriers($trips,$primary),
             'logist-transfers'=>workspace_analytics_logist_transfer_table(workspace_analytics_logist_transfers($table,$start,$end)),
-            'terminals'=>workspace_analytics_terminal_table($trips,$totals,$primary),
+            'terminals'=>workspace_analytics_terminal_table($trips,$primary),
             default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary),
         };
     }
