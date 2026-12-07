@@ -48,7 +48,7 @@
       if (handle) continue;
       const button=template.content.firstElementChild.cloneNode(true);
       button.setAttribute('aria-label','Переместить строку '+number.firstChild.textContent.trim());
-      number.append(button);
+      number.insertBefore(button,number.querySelector('[data-trip-copy-details]'));
     }
   }
 

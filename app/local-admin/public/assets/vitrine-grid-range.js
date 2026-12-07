@@ -339,6 +339,37 @@
     return cell.dataset.unloadValue ?? cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value],[data-trip-invoice-value],[data-integration-public-value],[data-trip-delivered-value]')?.textContent ?? cell.textContent;
   }
 
+  if (isTripGrid) {
+    const tripCopyFields=[
+      ['C','Слот'],['D','Релиз'],['E','Постановка'],['F','Дата'],['G','Время'],
+      ['H','Номер КТК'],['I','Тип'],['J','Вес (брутто)'],['K','Выгрузка'],
+      ['L','Контакты'],['M','Сдача'],['N','Слот/Заявка'],['V','Комментарий'],
+    ];
+
+    on(table,'click',async event=>{
+      const button=event.target.closest('[data-trip-copy-details]');
+      if (!button) return;
+      const row=button.closest('tr');
+      const lines=[];
+      for (const [column,label] of tripCopyFields) {
+        const cell=row.querySelector(`td[data-column="${column}"]:not([data-no-copy])`);
+        if (!cell || table.tHead.querySelector(`th[data-column="${column}"]:is([data-no-copy],[data-no-row-copy])`)) continue;
+        let value=cellText(cell).trim();
+        if (column==='J' && /^[0-9 \u00a0\u202f]+(?:[.,][0-9]+)?$/u.test(value)) value+=' кг';
+        if (column==='L') value=value.replace(/^Контакты на выгрузке:\s*/i,'');
+        lines.push(`${label}: ${value || '—'}`);
+      }
+      if (!lines.length) return;
+      try {
+        await writeClipboard({text:lines.join('\n')},false);
+      } catch {
+        window.PlanexNotifications.show({tone:'danger',message:'Не удалось скопировать данные рейса.'});
+        return;
+      }
+      window.PlanexNotifications.show({tone:'success',message:'Данные рейса скопированы.'});
+    });
+  }
+
   function transportRevisions(row) {
     const fields=['O','P','S'].map(column=>[column,row.querySelector('td[data-column="'+column+'"]')?.dataset.revision]);
     if (fields.some(([,revision])=>revision===undefined)) return undefined;
