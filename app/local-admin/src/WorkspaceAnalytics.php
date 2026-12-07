@@ -673,6 +673,7 @@ const WORKSPACE_ANALYTICS_DEPARTMENTS=[
     'Отдел менеджеров'=>['manager','directory_senior_manager'],
     'Отдел логистики'=>['logist','directory_senior_logist'],
     'Диспетчеры'=>['dispatcher'],
+    'Международные перевозки'=>[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER],
     'Руководство'=>['head','directory_analytics'],
     'Администрирование'=>['admin','superadmin'],
 ];

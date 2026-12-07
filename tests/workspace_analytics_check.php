@@ -127,6 +127,10 @@ $activity=workspace_analytics_activity_table('Время работы',['Сот�
 if ($activity['footer']!==['Итого','',40,20,20,2] || $activity['durationColumns']!==[2,3,4]) {
     throw new RuntimeException('Activity table totals must separate viewing time, active time and operations');
 }
+if (workspace_analytics_department([WORKSPACE_INTERNATIONAL_SENIOR_MANAGER])!=='Международные перевозки' ||
+    workspace_analytics_department(['unknown-role'])!=='Отдел не назначен') {
+    throw new RuntimeException('Employees with the international manager role must have their own analytics department');
+}
 $person=static fn(int $id,int $n): array=>['userId'=>$id,'name'=>'Одинаковое имя','totalSeconds'=>$n*10,
     'readingSeconds'=>$n*3,'activeSeconds'=>$n*7,'operations'=>$n];
 $people=workspace_analytics_activity_accounts([$person(8,3),$person(4,4),$person(3,5),$person(9,8)],[4],[3,8]);
