@@ -350,6 +350,10 @@
       const button=event.target.closest('[data-trip-copy-details]');
       if (!button) return;
       const row=button.closest('tr');
+      if (row.hasAttribute('data-trip-draft')) {
+        window.PlanexNotifications.show({tone:'info',message:'Сначала заполните данные рейса.'});
+        return;
+      }
       const lines=[];
       for (const [column,label] of tripCopyFields) {
         const cell=row.querySelector(`td[data-column="${column}"]:not([data-no-copy])`);
