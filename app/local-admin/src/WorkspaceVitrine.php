@@ -876,7 +876,6 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $formulaChanged=$previousFormula!==$nextFormula;
         $formulaResult=$formulaField ? ['formula'=>$nextFormula] : [];
-        if ($formulaField && $key==='Y') $formulaResult['expenseDistanceFormula']=$distanceFormula;
         if ($formulaChanged) {
             if ($nextFormula!==null) $values['tripFormulas'][$key]=$nextFormula;
             else {
@@ -1155,7 +1154,6 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y','',workspace_string($values['Y']??''),
                 $u,'clear',$request,$operation,false,publish:false,forceRevision:true);
             $expensePatch['formula']=null;
-            $expensePatch['expenseDistanceFormula']=false;
             workspace_event('cell.changed',$expensePatch);
             if (workspace_can('field','Y','view',$t['id'])) $derived['dependentCells'][]=$expensePatch;
         }
@@ -1164,7 +1162,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             else unset($values['tripExpenseMarginOverride']);
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y',$recalculatedExpense,$previousExpense,
                 $u,$action,$request,$operation,false,publish:false);
-            $expensePatch+=['formula'=>$expenseFormula,'expenseDistanceFormula'=>true,'expenseMarginOverride'=>$expenseMarginOverride];
+            $expensePatch+=['formula'=>$expenseFormula,'expenseMarginOverride'=>$expenseMarginOverride];
             workspace_event('cell.changed',$expensePatch);
             $derived['dependentCells'][]=$expensePatch;
         }

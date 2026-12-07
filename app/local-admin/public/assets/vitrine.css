@@ -3558,8 +3558,24 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-editor-help { margin:7px 0 0; color:var(--text-muted); font-size:10px; }
 .vitrine .vitrine-tariff-multiplier { display:flex; gap:6px; align-items:center; margin-top:6px; }
 .vitrine .vitrine-tariff-multiplier .vitrine-editor-field { width:70px; }
-.vitrine td[data-edit-cell][data-expense-distance-formula],
-.vitrine td[data-edit-cell][data-expense-distance-formula] [data-trip-delivered-value] { color:var(--p-success); font-weight:700; }
+.vitrine .vitrine-expense-formula-field { position:relative; }
+.vitrine .vitrine-expense-formula-field.has-mileage-reference input { color:transparent; caret-color:var(--text-main); }
+.vitrine .vitrine-expense-formula-field.has-mileage-reference input::selection { color:transparent; }
+.vitrine .vitrine-expense-formula-preview {
+  position:absolute; inset:1px 9px; display:flex; align-items:center; overflow:hidden; pointer-events:none;
+  color:var(--text-main); font:500 12px/1.45 var(--font); text-align:right;
+}
+.vitrine .vitrine-expense-formula-preview[hidden] { display:none; }
+.vitrine .vitrine-expense-formula-text { flex:none; min-width:100%; white-space:pre; }
+.vitrine .vitrine-expense-formula-reference { position:relative; color:transparent; }
+.vitrine .vitrine-expense-formula-reference::after {
+  position:absolute; inset-inline-start:0; content:attr(data-reference); color:var(--p-success); font-weight:700;
+}
+@media(forced-colors:active) {
+  .vitrine .vitrine-expense-formula-field.has-mileage-reference input,
+  .vitrine .vitrine-expense-formula-field.has-mileage-reference input::selection { color:revert; }
+  .vitrine .vitrine-expense-formula-preview { display:none; }
+}
 .vitrine td[data-edit-cell][data-expense-margin-override],
 .vitrine td[data-edit-cell][data-expense-margin-override] [data-trip-delivered-value] { color:var(--p-error); font-weight:700; }
 .vitrine .vitrine-editor-error:first-child { margin:0 0 9px; }

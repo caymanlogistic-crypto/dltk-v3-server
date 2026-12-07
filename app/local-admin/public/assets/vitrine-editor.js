@@ -320,6 +320,73 @@
     });
   }
 
+  function expenseFormulaField(field) {
+    const wrapper=element('div','vitrine-expense-formula-field');
+    const preview=element('div','vitrine-expense-formula-preview');
+    const text=element('span','vitrine-expense-formula-text');
+    preview.setAttribute('aria-hidden','true');
+    preview.append(text);
+    wrapper.append(field,preview);
+
+    const startsFormula=value=>value.trimStart().startsWith('=');
+    const allowed=value=>startsFormula(value)
+      ? /^[ \t\u00a0\u202f]*=[0-9.,+*/() \t\u00a0\u202f−WwKkMmКкМм-]*$/u.test(value)
+      : /^[0-9., \t\u00a0\u202f]*$/u.test(value);
+    const insert=value=>field.value.slice(0,field.selectionStart)+value+field.value.slice(field.selectionEnd);
+    let lastValue=field.value;
+    const syncScroll=()=>{ preview.scrollLeft=field.scrollLeft; };
+
+    function render() {
+      const value=field.value;
+      const references=startsFormula(value)
+        ? [...value.matchAll(/(?<![\p{L}\d.,])(?:[Ww]|[Kk][Mm]|[Кк][Мм])(?![\p{L}\d.,])/gu)] : [];
+      preview.hidden=references.length===0;
+      wrapper.classList.toggle('has-mileage-reference',!preview.hidden);
+      text.replaceChildren();
+      if (preview.hidden) return;
+      let end=0;
+      for (const match of references) {
+        const [reference]=match;
+        const index=match.index;
+        const token=element('span','vitrine-expense-formula-reference',reference);
+        token.dataset.reference=reference;
+        text.append(value.slice(end,index),token);
+        end=index+reference.length;
+      }
+      text.append(value.slice(end));
+      requestAnimationFrame(syncScroll);
+    }
+
+    function accept() {
+      if (!allowed(field.value)) {
+        const caret=Math.min(field.selectionStart,lastValue.length);
+        field.value=lastValue;
+        field.setSelectionRange(caret,caret);
+      }
+      lastValue=field.value;
+      render();
+    }
+
+    field.addEventListener('beforeinput',event=>{
+      if (event.isComposing || event.data===null || (event.data==='=' && !startsFormula(field.value))) return;
+      if (!allowed(insert(event.data))) event.preventDefault();
+    },true);
+    field.addEventListener('paste',event=>{
+      if (!event.clipboardData) return;
+      const pasted=event.clipboardData.getData('text/plain');
+      if (!allowed(startsFormula(pasted) ? pasted.trim() : insert(pasted))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        report('В формуле расхода можно использовать числа, знаки +, −, *, /, скобки и ссылку W «КМ».','info');
+      }
+    },true);
+    field.addEventListener('input',event=>{ if (!event.isComposing) accept(); });
+    field.addEventListener('compositionend',accept);
+    field.addEventListener('scroll',syncScroll);
+    render();
+    return wrapper;
+  }
+
   function fitEditor() {
     if (!active) return;
     const {panel,field} = active;
@@ -413,9 +480,6 @@
     }
     if (cell.dataset.column==='Y' && (Object.hasOwn(result,'expenseMarginOverride') || !result.value)) {
       cell.toggleAttribute('data-expense-margin-override',!!result.expenseMarginOverride && !!result.value);
-    }
-    if (cell.dataset.column==='Y' && Object.hasOwn(result,'expenseDistanceFormula')) {
-      cell.toggleAttribute('data-expense-distance-formula',result.expenseDistanceFormula);
     }
     if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
@@ -1194,7 +1258,8 @@
       field.addEventListener('input',event=>{
         if (field.value && event.inputType?.startsWith('insert')) requestField.checked = false;
       });
-    } else panel.append(control?.element || field);
+    } else if (formula && cell.dataset.column==='Y') panel.append(expenseFormulaField(field));
+    else panel.append(control?.element || field);
     let tariff=null;
     if (tripCharge) {
       const label=element('label','checkbox-item vitrine-editor-help');
