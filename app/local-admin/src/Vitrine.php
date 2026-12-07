@@ -5,6 +5,7 @@ require_once __DIR__.'/Format.php';
 require_once __DIR__.'/VitrineClipboard.php';
 
 require_once __DIR__.'/WorkspaceVitrine.php';
+require_once __DIR__.'/WorkspaceVitrineTripCopy.php';
 require_once __DIR__.'/VitrineRange.php';
 require_once __DIR__.'/WorkspaceVitrineQuickCatalog.php';
 require_once __DIR__.'/WorkspaceDirectoryExcel.php';
@@ -80,6 +81,11 @@ function vitrine_rows_endpoint(): never {
         if ($directory!==null || count($ids)!==1) throw new ApiError('invalid_rows','Выберите один рейс.');
         header('Cache-Control: no-store');
         json_response(vitrine_trip_driver_card($ids[0],($_GET['archive']??null)==='1'));
+    }
+    if (($_GET['tripClientCopy']??'')==='1') {
+        if ($directory!==null || count($ids)!==1 || $ids[0]<1) throw new ApiError('invalid_rows','Выберите один рейс.');
+        header('Cache-Control: no-store');
+        json_response(vitrine_trip_client_copy($ids[0],($_GET['archive']??null)==='1'));
     }
     if (($_GET['fleetDocuments']??'')==='1') {
         if ($directory!==null || count($ids)!==1) throw new ApiError('invalid_rows','Выберите один рейс.');

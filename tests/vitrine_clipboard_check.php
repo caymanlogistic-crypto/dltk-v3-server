@@ -9,6 +9,7 @@ require dirname(__DIR__).'/app/local-admin/src/WorkspaceCatalogs.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalDates.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceTripDates.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceVitrine.php';
+require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceVitrineTripCopy.php';
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceColumnFilters.php';
 $checks = 0;
 function verify(bool $condition, string $name): void {
@@ -31,6 +32,19 @@ verify(vitrine_clipboard_kind(['effectiveFormat'=>['numberFormat'=>['type'=>'TIM
 verify(vitrine_clipboard_kind([], 'B') === 'text', 'Unknown empty cell uses text');
 verify(vitrine_clipboard_kind(['effectiveValue'=>['errorValue'=>['type'=>'N_A']]], 'Y') === 'text', 'Formula error is not a numeric format contract');
 verify(vitrine_clipboard_kind(sample('anything'), 'A') === 'status', 'A belongs to the explicit local status catalog');
+
+$clientCopy=vitrine_trip_client_copy_text([
+    'kinds'=>array_fill_keys(['C','F','G','J','O','S'],'text'),
+    'values'=>['F'=>'07.12.26','G'=>'0900','C'=>'с 08 до 12 - 05.12.26','J'=>'15000.25',
+        'L'=>'Restricted contact','S'=>'Carrier name'],
+], [
+    'Автотранспорт'=>['Перевозчик'=>'Carrier name','Машина'=>'TEST TRACTOR / TEST TRAILER','Марка тягача'=>'TEST BRAND'],
+    'Водитель'=>['ФИО'=>'Test Driver'],
+]);
+verify($clientCopy===implode("\n",[
+    'Дата доставки: 07.12.2026','Время доставки: 09:00','Слот: 05.12.2026 с 08:00 до 12:00','Вес (брутто): 15 000,25 кг',
+    '','Тягач: TEST BRAND, TEST TRACTOR','Полуприцеп: TEST TRAILER','Водитель: Test Driver',
+]), 'Client trip copy formats authorized values and excludes carrier and inaccessible contact');
 
 $containerRule=['typeColor'=>null,'threshold'=>24000,'warningColor'=>null];
 foreach (['24001','24 001',"24\u{00A0}001","24\u{202F}001"] as $threshold) {
@@ -340,6 +354,7 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     $columnFilters=$filterColumns=[];
     $showDraftRows=$canReorderCatalogRows=$loginArrival=false;
     $isAvtovyvoz=true;
+    $tripClientCopy=true;
     $gridWidth=$defaultGridWidth='full';
     $tripView='terminal-expenses';
     $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8');
@@ -351,6 +366,8 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     $document=new DOMDocument();
     $document->loadHTML('<meta charset="utf-8">'.$html,LIBXML_NOERROR|LIBXML_NOWARNING);
     $xpath=new DOMXPath($document);
+    verify((int)$xpath->evaluate('count(//table[@data-trip-client-copy])')===1,
+        'Manager copy mode is exposed to the grid');
     $letters=static fn(string $query): array=>array_map(
         static fn(DOMAttr $column): string=>$column->value,iterator_to_array($xpath->query($query)));
     $visible=['BL','H','E','BK'];
