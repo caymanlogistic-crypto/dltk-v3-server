@@ -5,18 +5,33 @@ function workspace_trip_supports_formula(string $table,string $column): bool {
     return $table==='vyvoz' && in_array($column,['J','X','Y'],true);
 }
 
+function workspace_trip_expense_formula_amount(string $expression,mixed $distance): string {
+    $formatted=vitrine_compact_input(workspace_string($distance),'distance');
+    if ($formatted===null || $formatted==='' || !vitrine_compact_integer_in_range($formatted,vitrine_compact_integer_bounds('distance'))) {
+        throw new ApiError('formula_distance_required','Укажите километраж в W «КМ». Он используется в формуле расхода.');
+    }
+    $amount=WorkspaceTripFormula::evaluate($expression,(int)str_replace(' ','',$formatted));
+    vitrine_require_compact_numeric_range($amount,'money');
+    return vitrine_compact_input($amount,'money');
+}
+
 /** Use exact, bounded fractions so that division does not introduce rounding into the saved number. */
 final class WorkspaceTripFormula {
+    private const DISTANCE_NAMES='w|km|км';
     private int $offset=1;
 
-    private function __construct(private readonly string $expression) {}
+    private function __construct(private readonly string $expression,private readonly ?int $distance) {}
 
-    public static function evaluate(string $expression): string {
+    public static function usesDistance(?string $expression): bool {
+        return $expression!==null && preg_match('/(?<![\p{L}\d.,])(?:'.self::DISTANCE_NAMES.')(?![\p{L}\d.,])/iu',$expression)===1;
+    }
+
+    public static function evaluate(string $expression,?int $distance=null): string {
         $expression=trim(str_replace(["\u{00A0}","\u{202F}",'−'],[' ',' ','-'],$expression));
-        if (strlen($expression)>256 || !preg_match('/^=[0-9.,+*\/() \t-]+$/D',$expression)) {
+        if (strlen($expression)>256 || !str_starts_with($expression,'=')) {
             self::invalid();
         }
-        $parser=new self($expression);
+        $parser=new self($expression,$distance);
         [$numerator,$denominator]=$parser->sum();
         if ($parser->peek()!=='') self::invalid();
         if ($denominator!==1) {
@@ -75,6 +90,11 @@ final class WorkspaceTripFormula {
             if ($this->peek()!==')') self::invalid();
             $this->offset++;
             return [$sign*$value,$divisor];
+        }
+        if ($this->distance!==null && preg_match('/\G(?:'.self::DISTANCE_NAMES.')(?![\p{L}\d.,])/iu',
+            $this->expression,$variable,0,$this->offset)) {
+            $this->offset+=strlen($variable[0]);
+            return [$sign*$this->distance,1];
         }
         if (!preg_match('/\G([0-9]+)(?:[.,]([0-9]+))?/',$this->expression,$number,0,$this->offset)) {
             self::invalid();

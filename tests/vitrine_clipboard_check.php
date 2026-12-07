@@ -260,10 +260,19 @@ foreach ([
 ] as $formula=>$result) {
     verify(WorkspaceTripFormula::evaluate($formula)===$result,'Exact trip formula '.$formula);
 }
+foreach (['w','W','км','КМ','km','KM','Км','kM'] as $alias) {
+    $formula='=20000+'.$alias.'*150';
+    verify(WorkspaceTripFormula::usesDistance($formula)
+        && WorkspaceTripFormula::evaluate($formula,300)==='65000'
+        && WorkspaceTripFormula::evaluate($formula,400)==='80000','Live mileage formula '.$alias);
+}
+verify(!WorkspaceTripFormula::usesDistance('=20000+300*150'),'Numeric expense is independent of mileage');
+verify(!WorkspaceTripFormula::usesDistance('=20000+WK*150'),'Only whole mileage aliases are recognized');
 foreach ([
     '='=>'invalid_formula',
     '=2(2000)'=>'invalid_formula',
     '=sum(2,3)'=>'invalid_formula',
+    '=20000+W*150'=>'invalid_formula',
     '=2000/(1-1)'=>'formula_division',
     '=1999/2'=>'formula_fraction',
     '=10000000000000000*1000'=>'formula_overflow',
