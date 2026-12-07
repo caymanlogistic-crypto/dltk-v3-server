@@ -7,7 +7,8 @@
   const searchEnabled=Boolean(document.querySelector('.vitrine-catalog-search input[name="q"]'));
   const tripFilters = ['tripStatus','tripClient'];
   const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
-  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
+  function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false,
+    tripClientCopy = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     const tripLayoutEndpoint = !catalog && tableSlug==='vyvoz'
         && ['/api/workspace/manifest','/api/vitrine/cell'].includes(path);
@@ -57,6 +58,7 @@
     if (column) params.set('column',column);
     if (fleetDocuments) params.set('fleetDocuments','1');
     if (tripDriver) params.set('tripDriver','1');
+    if (tripClientCopy) params.set('tripClientCopy','1');
     if (Number.isInteger(tripTransportRow)) params.set('tripTransportRow',String(tripTransportRow));
     if (tripStorage) params.set('tripStorage','1');
     const endpoint = path + '?' + params;
