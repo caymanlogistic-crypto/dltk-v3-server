@@ -172,6 +172,36 @@
   const frozen = freezeColumns ? layout.forTable(table) : null;
   if (frozen) scope?.cleanup(() => layout.release(table));
   const scrollContainer = table.parentElement;
+  if (scrollContainer.hasAttribute('data-trip-copy-controls')) {
+    const widthProperty='--vitrine-row-number-width';
+    const labelRange=document.createRange();
+    let fitFrame=0;
+    function fitTripRowNumbers() {
+      fitFrame=0;
+      let width=0;
+      for (const header of table.querySelectorAll('th.vitrine-row-number')) {
+        const label=header.firstChild;
+        if (label?.nodeType!==Node.TEXT_NODE || !header.getClientRects().length) continue;
+        labelRange.selectNodeContents(label);
+        const style=getComputedStyle(header);
+        const edges=parseFloat(style.paddingInlineStart)+parseFloat(style.paddingInlineEnd)
+          +parseFloat(style.borderInlineStartWidth)+parseFloat(style.borderInlineEndWidth);
+        width=Math.max(width,labelRange.getBoundingClientRect().width+edges+4);
+      }
+      if (!width) return;
+      const fitted=Math.ceil(width)+'px';
+      if (scrollContainer.style.getPropertyValue(widthProperty)!==fitted) {
+        scrollContainer.style.setProperty(widthProperty,fitted);
+      }
+    }
+    function queueTripRowNumberFit() {
+      if (!fitFrame) fitFrame=requestAnimationFrame(fitTripRowNumbers);
+    }
+    on(window,'vitrine-rows-updated',queueTripRowNumberFit);
+    on(window,'resize',queueTripRowNumberFit);
+    if (document.fonts) on(document.fonts,'loadingdone',queueTripRowNumberFit);
+    queueTripRowNumberFit();
+  }
   let catalog = {};
   try { catalog = JSON.parse(document.getElementById('vitrine-status-data')?.content || '{}'); } catch {}
   const palette = catalog.palette || [];
