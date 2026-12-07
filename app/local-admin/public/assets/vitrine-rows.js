@@ -202,6 +202,7 @@
     if (header.firstChild.textContent===label) return;
     header.firstChild.textContent=label;
     header.querySelector('[data-directory-row-menu]')?.setAttribute('aria-label','Действия со строкой '+label);
+    header.querySelector('[data-trip-copy-details]')?.setAttribute('aria-label','Скопировать данные рейса, строка '+label);
   }
   function setTripDraftKey(row,key,number) {
     row.dataset.rowNumber=key;

@@ -12,7 +12,10 @@ const table = {
   closest: () => ({}),
   querySelectorAll: () => [],
   setAttribute() {},
-  addEventListener(type, receive) { listeners.set(`table:${type}`,receive); },
+  addEventListener(type, receive) {
+    const key=`table:${type}`;
+    listeners.set(key,[...(listeners.get(key)??[]),receive]);
+  },
 };
 const document = {
   body:{dataset:{workspaceTable:'vyvoz'},hasAttribute:()=>false},
@@ -38,7 +41,10 @@ function event(target,key,modifiers={}) {
   return {target,key,...modifiers,defaultPrevented:false,
     preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){}};
 }
-const click = (target, modifiers) => listeners.get('table:click')(event(target,'',modifiers));
+function click(target, modifiers) {
+  const pointerEvent=event(target,'',modifiers);
+  for (const receive of listeners.get('table:click')??[]) receive(pointerEvent);
+}
 function keydown(target,key,modifiers) {
   const keyboardEvent=event(target,key,modifiers);
   listeners.get('document:keydown')(keyboardEvent);
