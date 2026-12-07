@@ -638,8 +638,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
                 'cargo-places'=>'Введите количество мест целым числом, только цифрами.',
                 'date'=>'Введите действительную дату в формате ДДММГГ.',
                 'time'=>'Введите время в формате ЧЧММ. Часы 00–23, минуты 00–59.',
+                'time-range'=>'Введите время, например 08:00, или период 08:00–20:00.',
             };
-            throw new ApiError(match ($compactKind) {'decimal-weight'=>'invalid_weight','documentDate'=>'invalid_date',default=>'invalid_'.$compactKind},$message);
+            throw new ApiError(match ($compactKind) {
+                'decimal-weight'=>'invalid_weight','documentDate'=>'invalid_date','time-range'=>'invalid_time',
+                default=>'invalid_'.$compactKind,
+            },$message);
         }
         if ($normalized !== null) {
             if (!($compactKind==='decimal-weight' && ($body['editAction']??null)==='undo')) {

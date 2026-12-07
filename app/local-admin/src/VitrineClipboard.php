@@ -44,6 +44,25 @@ function vitrine_time_input(string $value): ?string {
     return str_pad($value, strlen($value) + (strpos($value,':') === 1 ? 1 : 0), '0', STR_PAD_LEFT);
 }
 
+function vitrine_time_range_input(string $value): ?string {
+    $value=trim($value);
+    if (preg_match('/^([0-9]{4})([0-9]{4})$/D',$value,$parts)) {
+        [, $from,$to]=$parts;
+    } elseif (preg_match('/^(?:с\s+)?([0-9]{1,4}(?::[0-9]{2})?)\s*(?:[-‐‑–—]|до)\s*([0-9]{1,4}(?::[0-9]{2})?)$/iuD',$value,$parts)) {
+        [, $from,$to]=$parts;
+        if (strlen($from)<=2 && strlen($to)<=2) {
+            $from.=':00';
+            $to.=':00';
+        }
+    } else {
+        $time=vitrine_time_input($value);
+        return $time!==null && ($time==='' || strlen($time)===5) ? $time : null;
+    }
+    $from=vitrine_time_input($from);
+    $to=vitrine_time_input($to);
+    return $from!==null && $to!==null ? $from.'–'.$to : null;
+}
+
 /** ISO 6346 identification of a freight container, including the check digit. */
 function vitrine_container_input(string $value): ?string {
     $value = trim($value);
@@ -89,6 +108,7 @@ function vitrine_compact_input(string $value, string $kind): ?string {
         $digits = ltrim($digits,'0') ?: '0';
         return strrev(implode(' ',str_split(strrev($digits),3)));
     }
+    if ($kind === 'time-range') return vitrine_time_range_input($value);
     if ($kind === 'time') {
         $time = vitrine_time_input($value);
         return $time !== null && strlen($time) === 5 ? $time : null;
@@ -134,7 +154,7 @@ function vitrine_date_in_window(string $normalized, int $daysBack, int $daysAhea
 }
 
 function vitrine_compact_display(string $value,?string $kind): string {
-    if ($kind===null || (!in_array($kind,['date','documentDate','time','decimal-weight'],true) && vitrine_compact_integer_bounds($kind)===null)) {
+    if ($kind===null || (!in_array($kind,['date','documentDate','time','time-range','decimal-weight'],true) && vitrine_compact_integer_bounds($kind)===null)) {
         return $value;
     }
     return vitrine_compact_input($value,$kind)??$value;

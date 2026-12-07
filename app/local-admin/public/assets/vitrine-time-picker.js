@@ -3,6 +3,7 @@
 // The Vitrine time picker also serves hour intervals in the slot editor.
 (() => {
   const pad = value => String(value).padStart(2,'0');
+  const halfHour = index => pad(Math.floor(index/2))+':'+pad(index%2*30);
   const optionMarkup = (count, valueAt) => Array.from({length:count},(_,index) => {
     const [label,name] = valueAt(index);
     return '<button type="button" class="ui-time-option" role="option" aria-selected="false" '+
@@ -24,13 +25,14 @@
     };
   }
 
-  function attach(panel, field, slot) {
+  function attach(panel, field, slot, kind) {
+    const period=slot || kind==='time-range';
     const wrapper = document.createElement('span');
     wrapper.className = slot ? 'ui-time-field ui-slot-field' : 'ui-time-field';
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'ui-time-toggle';
-    toggle.setAttribute('aria-label',slot ? 'Открыть выбор периода' : 'Открыть выбор времени');
+    toggle.setAttribute('aria-label',period ? 'Открыть выбор периода' : 'Открыть выбор времени');
     toggle.setAttribute('aria-haspopup','dialog');
     toggle.setAttribute('aria-expanded','false');
     toggle.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
@@ -56,26 +58,29 @@
       if (list.scrollHeight>list.clientHeight) option.scrollIntoView({block:'nearest'});
     }
 
-    const mask = slot ? window.VitrineSlot : window.VitrineCompactInput.time;
+    const mask = slot ? window.VitrineSlot : window.VitrineCompactInput[kind];
 
     function commit(first,second) {
-      const suffix = slot ? mask.read(field.value).slice(4) : '';
-      field.value = mask.format(pad(first)+pad(second)+suffix);
+      field.value = kind==='time-range' ? pad(first)+':00–'+pad(second)+':00'
+        : mask.format(pad(first)+pad(second)+(slot ? mask.read(field.value).slice(4) : ''));
       field.setSelectionRange(field.value.length,field.value.length);
       field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}));
       close(true);
     }
 
-    function slotGrid() {
+    function rangeGrid(currentValue) {
       // Reserve the same line height before a time is shown and between selections.
       const emptyPreview = '\u00a0';
-      const formatHour = hour => pad(hour)+':00';
-      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading">Слот:</span>'+
+      const formatHour = hour=>pad(hour)+':00';
+      const heading = slot ? 'Слот:' : 'Время:';
+      popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading">'+heading+'</span>'+
         '<span class="vitrine-sr-only" id="vitrine-slot-stage" aria-live="polite">Начало периода</span>'+
-        '<output class="ui-time-preview">'+emptyPreview+'</output></div><div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
+        '<output class="ui-time-preview">'+emptyPreview+'</output></div>'+
+        '<div class="form-grid-4" role="listbox" aria-labelledby="vitrine-slot-stage">'+
         optionMarkup(24,hour=>[pad(hour),'Час '+pad(hour)])+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
       const preview = popup.querySelector('output');
+      preview.textContent=currentValue || emptyPreview;
       let start = null;
       let visibleStart;
       let visibleEnd;
@@ -97,7 +102,7 @@
           option.classList.toggle('is-in-range',between);
         }
         preview.textContent = first===null
-          ? (end===null ? emptyPreview : formatHour(end))
+          ? (end===null ? currentValue || emptyPreview : formatHour(end))
           : 'с '+formatHour(first)+' до '+(end===null ? '…' : formatHour(end));
       }
 
@@ -156,7 +161,7 @@
       popup.innerHTML = '<div class="ui-time-head"><span class="ui-time-heading" id="vitrine-time-hours">Время:</span>'+
         '<output class="ui-time-preview"></output></div>'+
         '<div class="form-grid-4 ui-time-grid" role="listbox" aria-labelledby="vitrine-time-hours">'+optionMarkup(48,index=>{
-          const label=pad(Math.floor(index/2))+':'+pad(index%2*30);
+          const label=halfHour(index);
           return [label,label];
         })+'</div>';
       const grid = popup.querySelector('[role="listbox"]');
@@ -190,7 +195,7 @@
       active?.close();
       window.dispatchEvent(new Event('vitrine-time-opening'));
       const digits = mask.read(field.value);
-      const name = slot ? 'Выбор периода' : 'Выбор времени';
+      const name = period ? 'Выбор периода' : 'Выбор времени';
       popup = document.createElement('div');
       popup.id = 'vitrine-time-menu';
       popup.className = 'ui-time-picker';
@@ -201,8 +206,8 @@
       const minute = Number(digits.slice(2,4));
       const validTime = hour!==null && hour<24 && minute<60;
       const time = validTime && [0,30].includes(minute) ? hour*2+minute/30 : null;
-      const currentValue = validTime ? mask.format(digits) : '';
-      const {options,previewOption} = slot ? slotGrid() : timeGrid(time,currentValue);
+      const currentValue = !slot && validTime ? mask.format(digits) : '';
+      const {options,previewOption} = period ? rangeGrid(currentValue) : timeGrid(time,currentValue);
       popup.addEventListener('keydown',event => {
         if (event.key==='Escape') {
           event.preventDefault();
@@ -238,11 +243,11 @@
       popup.style.setProperty('--vitrine-picker-left',Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px');
       popup.style.setProperty('--vitrine-picker-top',Math.max(8,anchor.bottom+popup.offsetHeight+5<innerHeight-8
         ? anchor.bottom+5 : anchor.top-popup.offsetHeight-5)+'px');
-      focusOption(options[slot ? hour : time??(hour??0)*2] ?? options[0]);
+      focusOption(options[period ? hour : time??(hour??0)*2] ?? options[0]);
     }
 
     toggle.addEventListener('click',open);
-    if (slot) field.addEventListener('keydown',event => {
+    if (period) field.addEventListener('keydown',event => {
       if (event.altKey && event.key==='ArrowUp') {
         event.preventDefault();
         event.stopPropagation();
@@ -254,7 +259,8 @@
   window.addEventListener('vitrine-editor-opened',event => {
     const {panel,field,cell} = event.detail;
     const slot = cell?.dataset.kind==='slot';
-    if (field && (slot || cell?.dataset.compactInput==='time')) attach(panel,field,slot);
+    const kind = cell?.dataset.compactInput;
+    if (field && (slot || kind==='time' || kind==='time-range')) attach(panel,field,slot,kind);
   });
   window.addEventListener('vitrine-date-opening',()=>active?.close());
   window.addEventListener('vitrine-editor-closed',()=>active?.close());
