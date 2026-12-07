@@ -189,6 +189,21 @@
     return parts ? parts[1].padStart(2,'0')+parts[2] : '';
   }
 
+  function readTimeRange(value) {
+    const input=value.trim();
+    if (/^[0-9]{8}$/.test(input)) return input;
+    const range=input.match(/^(?:с\s+)?([0-9]{1,4}(?::[0-9]{2})?)\s*(?:[-‐‑–—]|до)\s*([0-9]{1,4}(?::[0-9]{2})?)$/iu);
+    if (!range) return readTime(input);
+    const [from,to]=range.slice(1);
+    if (from.length<=2 && to.length<=2) return from.padStart(2,'0')+'00'+to.padStart(2,'0')+'00';
+    const times=[from,to].map(readTime);
+    return times.every(time=>time.length>=3) ? times.map(time=>time.padStart(4,'0')).join('') : '';
+  }
+
+  const formatTime=digits=>digits.length>2 ? digits.slice(0,-2)+':'+digits.slice(-2) : digits;
+  const formatTimeRange=digits=>digits.length<=4 ? formatTime(digits)
+    : formatTime(digits.slice(0,4))+'–'+formatTime(digits.slice(4,8));
+
   function readInteger(value) {
     const input = value.trim();
     return /^(?:[0-9]+|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+)$/.test(input) ? digitsOnly(input) : '';
@@ -244,8 +259,8 @@
       valid:validDate,invalidMessage:'Введите действительную дату в формате ДДММГГ.'},
     documentDate:mask(8,'ДД.ММ.ГГГГ',digits=>[digits.slice(0,2),digits.slice(2,4),digits.slice(4)].filter(Boolean).join('.'),readDocumentDate),
     phone:{format:formatPhone,read:readPhone,bind:bindPhone},
-    time:mask(4,'08:00',digits=>digits.length>2
-      ? digits.slice(0,-2)+':'+digits.slice(-2) : digits,readTime),
+    time:mask(4,'08:00',formatTime,readTime),
+    'time-range':mask(8,'08:00–20:00',formatTimeRange,readTimeRange),
     weight:mask(15000,'25 990',formatInteger,readInteger),
     'decimal-weight':{read:readDecimalWeight,format:formatDecimalWeight,bind:(field,{formula=false}={})=>{
       bindDecimalMoney(field);

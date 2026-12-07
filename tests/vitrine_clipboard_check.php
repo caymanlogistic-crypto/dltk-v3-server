@@ -33,6 +33,16 @@ verify(vitrine_clipboard_kind([], 'B') === 'text', 'Unknown empty cell uses text
 verify(vitrine_clipboard_kind(['effectiveValue'=>['errorValue'=>['type'=>'N_A']]], 'Y') === 'text', 'Formula error is not a numeric format contract');
 verify(vitrine_clipboard_kind(sample('anything'), 'A') === 'status', 'A belongs to the explicit local status catalog');
 
+foreach ([
+    ['835','08:35'], ['08:35','08:35'], ['08002000','08:00–20:00'], ['8-20','08:00–20:00'],
+    ['с 8:05 до 20:40','08:05–20:40'], ['22:30 - 06:00','22:30–06:00'], ['', ''],
+    ['24:00–20:00',null], ['08:60–20:00',null], ['08:00–20',null], ['08:00–',null],
+] as [$raw,$expected]) {
+    verify(vitrine_compact_input($raw,'time-range')===$expected,'Loading time or period normalizes '.$raw);
+}
+verify(vitrine_trip_compact_inputs([['letter'=>'G','label'=>'Время']])['G']==='time-range',
+    'Only the trip loading-time field receives the range editor');
+
 $clientCopy=vitrine_trip_client_copy_text([
     'kinds'=>array_fill_keys(['C','F','G','J','O','S'],'text'),
     'values'=>['F'=>'07.12.26','G'=>'0900','C'=>'с 08 до 12 - 05.12.26','J'=>'15000.25',

@@ -4,8 +4,19 @@ function fitTimeColumn() {
   if (!header || header.hidden) return;
   const style = getComputedStyle(header);
   const label = header.querySelector('.vitrine-column-label');
-  const width = Math.ceil(label.getBoundingClientRect().width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
-  header.closest('table').style.setProperty('--time-column-width',width + 'px');
+  const table=header.closest('table');
+  const horizontalInsets = style => parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+  let width = label.getBoundingClientRect().width + horizontalInsets(style);
+  const periodCell = table.querySelector('td[data-compact-input="time-range"]');
+  if (periodCell) {
+    const cellStyle=getComputedStyle(periodCell);
+    const context=document.createElement('canvas').getContext('2d');
+    context.font=cellStyle.fontWeight+' '+cellStyle.fontSize+' '+cellStyle.fontFamily;
+    width=Math.max(width,context.measureText('08:00–20:00').width+horizontalInsets(cellStyle)+2);
+  }
+  const size=Math.ceil(width)+'px';
+  if (table.style.getPropertyValue('--time-column-width')!==size) table.style.setProperty('--time-column-width',size);
 }
 fitTimeColumn();
 document.fonts.ready.then(fitTimeColumn);

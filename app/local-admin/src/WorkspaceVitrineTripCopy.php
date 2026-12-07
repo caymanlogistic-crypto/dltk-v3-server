@@ -34,7 +34,7 @@ function vitrine_trip_client_copy_text(array $row,array $sections): string {
         $value=trim(workspace_string($row['values'][$column]??''));
         $value=match ($column) {
             'F'=>($date=vitrine_compact_input($value,'date')) ? substr($date,0,6).'20'.substr($date,6) : $value,
-            'G'=>vitrine_time_input($value)??$value,
+            'G'=>vitrine_time_range_input($value)??$value,
             'C'=>vitrine_trip_client_copy_slot($value),
             'I'=>ctype_digit($value) ? $value.' футов' : $value,
             'J'=>($weight=vitrine_compact_input($value,'decimal-weight')) ? $weight.' кг' : $value,
