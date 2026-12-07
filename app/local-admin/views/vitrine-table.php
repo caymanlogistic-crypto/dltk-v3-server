@@ -32,6 +32,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
       <div class="table-scroll vitrine-table-scroll"<?= $isAvtovyvoz ? ' data-trip-copy-controls' : '' ?><?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?><?= !empty($internationalDates) ? " data-trip-order-saved-only" : "" ?><?= !empty($canReorderTripRows) && workspace_can('field',$orderDateField,'edit',$currentTable['id']) ? " data-trip-row-change-day" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
         <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns
+          <?= !empty($tripClientCopy) ? 'data-trip-client-copy' : '' ?>
           data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
           <?php if ($initialLayout['widths']): ?>data-initial-widths="<?= $escape(wjson($initialLayout['widths'])) ?>"<?php endif; ?>
           <?php if ($initialLayout['visiblePinned']): ?>data-initial-pinned="<?= $escape(implode(',',$initialLayout['visiblePinned'])) ?>"<?php endif; ?>

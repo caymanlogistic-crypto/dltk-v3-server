@@ -346,14 +346,7 @@
       ['L','Контакты'],['M','Сдача'],['N','Слот/Заявка'],['V','Комментарий'],
     ];
 
-    on(table,'click',async event=>{
-      const button=event.target.closest('[data-trip-copy-details]');
-      if (!button) return;
-      const row=button.closest('tr');
-      if (row.hasAttribute('data-trip-draft')) {
-        window.PlanexNotifications.show({tone:'info',message:'Сначала заполните данные рейса.'});
-        return;
-      }
+    function tripCopyText(row) {
       const lines=[];
       for (const [column,label] of tripCopyFields) {
         const cell=row.querySelector(`td[data-column="${column}"]:not([data-no-copy])`);
@@ -363,9 +356,30 @@
         if (column==='L') value=value.replace(/^Контакты на выгрузке:\s*/i,'');
         lines.push(`${label}: ${value || '—'}`);
       }
-      if (!lines.length) return;
+      return lines.join('\n');
+    }
+
+    async function readClientTripCopy(row) {
+      const endpoint=window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(row.dataset.rowNumber)],
+        rowFilters:true,tripClientCopy:true});
+      const response=await fetch(endpoint,{credentials:'same-origin',cache:'no-store'});
+      const result=await response.json();
+      if (!response.ok || !result.text) throw new Error('Не удалось получить данные рейса.');
+      return result;
+    }
+
+    on(table,'click',async event=>{
+      const button=event.target.closest('[data-trip-copy-details]');
+      if (!button) return;
+      const row=button.closest('tr');
+      if (row.hasAttribute('data-trip-draft')) {
+        window.PlanexNotifications.show({tone:'info',message:'Сначала заполните данные рейса.'});
+        return;
+      }
       try {
-        await writeClipboard({text:lines.join('\n')},false);
+        const data=table.hasAttribute('data-trip-client-copy') ? readClientTripCopy(row) : {text:tripCopyText(row)};
+        if (data.text==='') return;
+        await writeClipboard(data,false);
       } catch {
         window.PlanexNotifications.show({tone:'danger',message:'Не удалось скопировать данные рейса.'});
         return;
