@@ -242,8 +242,21 @@ foreach ([
 foreach (['5 071,355','5 071 / 5 560','1,000.00'] as $input) {
     verify(vitrine_compact_input($input,'decimal-weight')===null,'Invalid decimal weight rejected '.$input);
 }
-verify(vitrine_trip_weight_paste('vyvoz','J') && vitrine_trip_weight_paste('vyvoz','AI')
-    && !vitrine_trip_weight_paste('vyvoz','AJ'),'Only the two trip weights strip pasted characters');
+foreach ([
+    ['20853,925/ 21951,5','20 853,925 / 21 951,5'],
+    ['21951,5 / 20853,925','21 951,5 / 20 853,925'],
+    ['20853.925','20 853,925'],
+    [' / 21951.50','— / 21 951,5'],
+    ['20853,925 /','20 853,925'],
+    ['— / 21951,5','— / 21 951,5'],
+    ['20853,9251 / 21951,5',null],
+    ['20853 / 21951 / 23000',null],
+    ['',''],
+] as [$raw,$expected]) {
+    verify(vitrine_compact_input($raw,'cargo-weights')===$expected,'Cargo weights normalize '.$raw);
+}
+verify(vitrine_trip_weight_paste('vyvoz','J') && !vitrine_trip_weight_paste('vyvoz','AI')
+    && !vitrine_trip_weight_paste('vyvoz','AJ'),'Cargo weights preserve decimals and the slash when pasted');
 verify(vitrine_trip_weight_paste_value('Вес: 12 500,5 кг')==='125005','Weight paste preserves every digit');
 verify(vitrine_trip_weight_paste_value('- 003,05 кг')==='00305','Weight paste retains leading zeroes in storage');
 verify(vitrine_trip_weight_paste_value('')==='','An empty pasted weight can clear the cell');
@@ -252,6 +265,12 @@ try {
     verify(false,'Pasted letters cannot clear a weight');
 } catch (ApiError $error) {
     verify($error->publicCode==='invalid_weight','Pasted letters cannot clear a weight');
+}
+try {
+    vitrine_trip_weight_paste_value('20853,925/21951,5');
+    verify(false,'The vehicle weight does not concatenate a cargo-weight pair');
+} catch (ApiError $error) {
+    verify($error->publicCode==='invalid_weight','The vehicle weight rejects a cargo-weight pair');
 }
 foreach ([''=>'', '0'=>'0','999'=>'999','1 000'=>'1 000','50 000'=>'50 000','50 001'=>'50 001'] as $input=>$expected) {
     $formatted = vitrine_compact_input((string)$input,'weight');
