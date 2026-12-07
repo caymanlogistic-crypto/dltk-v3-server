@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalytics.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceActivity.php';
 
 if (workspace_analytics_status('УНВ','Сдан',false)!=='Сдан · исходный статус' ||
     workspace_analytics_status('УНВ','Сдан',true)!=='УНВ' ||
@@ -126,6 +127,10 @@ $activity=workspace_analytics_activity_table('Время работы',['Сот�
 if ($activity['footer']!==['Итого','',40,20,20,2] || $activity['durationColumns']!==[2,3,4]) {
     throw new RuntimeException('Activity table totals must separate viewing time, active time and operations');
 }
+if (workspace_analytics_department([WORKSPACE_INTERNATIONAL_SENIOR_MANAGER])!=='Международные перевозки' ||
+    workspace_analytics_department(['unknown-role'])!=='Отдел не назначен') {
+    throw new RuntimeException('Employees with the international manager role must have their own analytics department');
+}
 $person=static fn(int $id,int $n): array=>['userId'=>$id,'name'=>'Одинаковое имя','totalSeconds'=>$n*10,
     'readingSeconds'=>$n*3,'activeSeconds'=>$n*7,'operations'=>$n];
 $people=workspace_analytics_activity_accounts([$person(8,3),$person(4,4),$person(3,5),$person(9,8)],[4],[3,8]);
@@ -139,6 +144,9 @@ if (array_column($people,'userId')!==[3,9] || $people[0]['sourceIds']!==[8,3] ||
 }
 $future=workspace_trip_today()->modify('monday next week');
 $futureWeek=workspace_analytics_activity_week($future,$future->modify('+6 days'),0,[],[])['detail'];
+if (workspace_analytics_activity_hours([3,8],$future,$future->modify('+1 day'),0)!==[]) {
+    throw new RuntimeException('An employee drill-down forwards account IDs as lists even when no activity is recorded');
+}
 if (count($futureWeek['rows'])!==7 || $futureWeek['rows'][0][0]['query']!==['activityDate'=>$future->format('Y-m-d')] ||
     $futureWeek['rows'][6][1]!==null || $futureWeek['footer']!==['Итого за неделю',null,null,null,null,null]) {
     throw new RuntimeException('An empty activity week must keep days selectable and show unknown totals');
