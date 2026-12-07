@@ -17,13 +17,13 @@ function workspace_trip_expense_formula_amount(string $expression,mixed $distanc
 
 /** Use exact, bounded fractions so that division does not introduce rounding into the saved number. */
 final class WorkspaceTripFormula {
-    private const DISTANCE_NAMES='w|km|км';
+    private const DISTANCE_NAMES='[Ww]|[Kk][Mm]|[Кк][Мм]';
     private int $offset=1;
 
     private function __construct(private readonly string $expression,private readonly ?int $distance) {}
 
     public static function usesDistance(?string $expression): bool {
-        return $expression!==null && preg_match('/(?<![\p{L}\d.,])(?:'.self::DISTANCE_NAMES.')(?![\p{L}\d.,])/iu',$expression)===1;
+        return $expression!==null && preg_match('/(?<![\p{L}\d.,])(?:'.self::DISTANCE_NAMES.')(?![\p{L}\d.,])/u',$expression)===1;
     }
 
     public static function evaluate(string $expression,?int $distance=null): string {
@@ -91,7 +91,7 @@ final class WorkspaceTripFormula {
             $this->offset++;
             return [$sign*$value,$divisor];
         }
-        if ($this->distance!==null && preg_match('/\G(?:'.self::DISTANCE_NAMES.')(?![\p{L}\d.,])/iu',
+        if ($this->distance!==null && preg_match('/\G(?:'.self::DISTANCE_NAMES.')(?![\p{L}\d.,])/u',
             $this->expression,$variable,0,$this->offset)) {
             $this->offset+=strlen($variable[0]);
             return [$sign*$this->distance,1];

@@ -877,7 +877,6 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $formulaChanged=$previousFormula!==$nextFormula;
         $formulaResult=$formulaField ? ['formula'=>$nextFormula] : [];
-        if ($formulaField && $key==='Y') $formulaResult['expenseDistanceFormula']=$distanceFormula;
         if ($formulaChanged) {
             if ($nextFormula!==null) $values['tripFormulas'][$key]=$nextFormula;
             else {
@@ -1157,7 +1156,6 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y','',workspace_string($values['Y']??''),
                 $u,'clear',$request,$operation,false,publish:false,forceRevision:true);
             $expensePatch['formula']=null;
-            $expensePatch['expenseDistanceFormula']=false;
             workspace_event('cell.changed',$expensePatch);
             if (workspace_can('field','Y','view',$t['id'])) $derived['dependentCells'][]=$expensePatch;
         }
@@ -1166,7 +1164,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             else unset($values['tripExpenseMarginOverride']);
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y',$recalculatedExpense,$previousExpense,
                 $u,$action,$request,$operation,false,publish:false);
-            $expensePatch+=['formula'=>$expenseFormula,'expenseDistanceFormula'=>true,'expenseMarginOverride'=>$expenseMarginOverride];
+            $expensePatch+=['formula'=>$expenseFormula,'expenseMarginOverride'=>$expenseMarginOverride];
             workspace_event('cell.changed',$expensePatch);
             $derived['dependentCells'][]=$expensePatch;
         }
@@ -1214,7 +1212,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         workspace_trip_field_color_audit($fieldColorChange,$t,$r,$key,$action,$request,$operation);
         if ($orderChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>'B','label'=>'Статус заказа','before'=>workspace_client_order_status($oldOrderStatus)['label'],'after'=>workspace_client_order_status($nextOrderStatus)['label'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         if ($writeValue && $expenseMarginOverride) {
-            workspace_trip_expense_max_enqueue($r,$u['name'],$values,$before,$expenseMarginRule);
+            workspace_trip_expense_max_enqueue($r,$u['name'],$values,
+                $recalculatedExpense!==null ? $previousExpense : $before,$expenseMarginRule);
         }
         if ($before!==$value) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>$key,'label'=>$label,'before'=>$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         elseif ($driverReferenceChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],
