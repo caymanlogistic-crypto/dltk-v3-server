@@ -9,9 +9,7 @@
       <?php if ($showAnalyticsMenu): ?>
         <a class="nav-item<?= $analyticsView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/analytics')) ?>"<?= $analyticsView ? ' aria-current="page"' : '' ?>><span class="nav-label">Сводный отчёт</span></a>
       <?php endif; ?>
-      <?php if ($showOnecMenu): ?>
-        <a class="nav-item<?= ($onecView??null)==='onec-data' ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= ($onecView??null)==='onec-data' ? ' aria-current="page"' : '' ?>><span class="nav-label">Данные 1С</span></a>
-      <?php endif; ?>
+
       </div>
       <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showRoleMatrix || $showOnecMenu): ?>
       <details class="vitrine-folder">
@@ -30,6 +28,15 @@
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
           <?php if ($showActivityMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
           <?php if (workspace_tickets_can_manage()): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
+        </div>
+      </details>
+      <?php endif; ?>
+      <?php if ($showOnecMenu): ?>
+      <?php $isConnectionData=($onecView??null)==='onec-data'; ?>
+      <details class="vitrine-folder">
+        <summary class="nav-item is-parent<?= $isConnectionData ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Данные подключений</span><?= $navChevron ?></summary>
+        <div class="vitrine-dropdown" aria-label="Данные подключений">
+          <a class="nav-sub-item<?= $isConnectionData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= $isConnectionData ? ' aria-current="page"' : '' ?>>1С-ДЕМО</a>
         </div>
       </details>
       <?php endif; ?>
