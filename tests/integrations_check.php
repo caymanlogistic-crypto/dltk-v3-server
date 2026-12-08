@@ -48,6 +48,12 @@ try {
         '1C distinguishes invalid credentials after VPN and TLS succeed');
     verify(integration_onec_result(503,false,0,CURLE_RECV_ERROR,'',12)['outcome']==='vpn',
         '1C distinguishes an unavailable VPN route');
+    verify(integration_onec_result(0,true,200,CURLE_OK,'{"value":[]}',12,false)['outcome']==='ok',
+        '1C accepts direct HTTPS without an HTTP CONNECT response');
+    verify(integration_onec_result(0,false,0,CURLE_COULDNT_CONNECT,'',12,false)['outcome']==='unavailable',
+        'Direct reachability errors are distinct from VPN and certificate failures');
+    verify(integration_onec_http(['incoming'=>$collection],[],null,'invalid')['incoming']['outcome']==='configuration',
+        'An invalid transport does not send an OData request');
     verify(integration_onec_result(200,true,200,CURLE_OK,'<html>',12)['outcome']==='response',
         '1C rejects HTML even with status 200');
     verify(integrations_status('telegram',integrations_read()['telegram'])['saved']['token']===false,'Fresh configuration exposes no credential');
