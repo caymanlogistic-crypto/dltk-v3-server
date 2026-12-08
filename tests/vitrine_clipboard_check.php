@@ -50,10 +50,12 @@ $clientCopy=vitrine_trip_client_copy_text([
 ], [
     'Автотранспорт'=>['Перевозчик'=>'Carrier name','Машина'=>'TEST TRACTOR / TEST TRAILER','Марка тягача'=>'TEST BRAND'],
     'Водитель'=>['ФИО'=>'Test Driver'],
+    'Водительское удостоверение'=>['Серия и номер ВУ'=>'12  34 567890'],
 ]);
 verify($clientCopy===implode("\n",[
-    'Дата доставки: 07.12.2026','Время доставки: 09:00','Слот: 05.12.2026 с 08:00 до 12:00','Вес (брутто): 15 000,25 кг',
-    '','Тягач: TEST BRAND, TEST TRACTOR','Полуприцеп: TEST TRAILER','Водитель: Test Driver',
+    'Постановка:','с 08 до 12 - 05.12.26','','15 000,25','Дата и время доставки: 07.12.26 09:00',
+    '','','Машина: TEST TRACTOR / TEST TRAILER','','Водитель','ФИО: Test Driver',
+    '','Водительское удостоверение','Серия и номер ВУ: 12  34 567890',
 ]), 'Client trip copy formats authorized values and excludes carrier and inaccessible contact');
 
 $containerRule=['typeColor'=>null,'threshold'=>24000,'warningColor'=>null];
