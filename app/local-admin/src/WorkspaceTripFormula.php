@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function workspace_trip_supports_formula(string $table,string $column): bool {
-    return $table==='vyvoz' && in_array($column,['J','X','Y'],true);
+    return $table==='vyvoz' && in_array($column,['J','W','X','Y'],true);
 }
 
 function workspace_trip_expense_formula_amount(string $expression,mixed $distance): string {

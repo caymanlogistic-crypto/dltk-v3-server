@@ -31,6 +31,7 @@
   let hiddenCopyVersion = 0;
   let rowCopyInFlight = null;
   const rowClipboardType = 'application/x-dltk-rows';
+  const linkedCopyColumns = ['M','O','S','W','Y'];
   const view=window.VitrineGridScope.currentTripView;
   let drag = null;
   let scrollFrame = 0;
@@ -401,6 +402,8 @@
       const ref=!cell.hasAttribute('data-no-copy') && Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
         table:document.body.dataset.workspaceTable,baseHash:cell.dataset.base,value} : null;
       if (ref && isTripGrid && column==='O') ref.transportRevisions=transportRevisions(row);
+      if (ref && isTripGrid && ['W','Y'].includes(column) && cell.hasAttribute('data-formula') &&
+        !row.hasAttribute('data-directory-archived')) ref.hasFormula=true;
       return {value,source:ref};
     }));
     const one=values.length===1 && values[0].length===1;
@@ -556,7 +559,7 @@
     const structured=selectableOrderRows && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
     const version=++copyVersion;
     const rowCopyId=area.wholeRows ? crypto.randomUUID() : null;
-    const linkedCopyId=isTripGrid && !area.wholeRows && area.columns.some(column=>['M','O','S'].includes(column)) ? crypto.randomUUID() : null;
+    const linkedCopyId=isTripGrid && !area.wholeRows && area.columns.some(column=>linkedCopyColumns.includes(column)) ? crypto.randomUUID() : null;
     const values=mounted=>({...copyData(area,mounted),rowCopyId,linkedCopyId});
     const current=()=>version===copyVersion;
     const data=mountedRows.every(Boolean) ? values(mountedRows) : rows.readRangeRows(area.rowKeys).then(complete=>{
@@ -605,7 +608,7 @@
         (copiedCell && !isRangeData(clipboard) && copiedCell===JSON.stringify(clipboard.values[0][0].source))) {
         return clipboard.values;
       }
-      return clipboard.values.map(row=>row.map(cell=>['M','O','S'].includes(cell.source?.column) ? {value:cell.value} : cell));
+      return clipboard.values.map(row=>row.map(cell=>linkedCopyColumns.includes(cell.source?.column) ? {value:cell.value} : cell));
     }
     if (!/[\t\r\n]/.test(text)) return [[{value:text}]];
     const input=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
