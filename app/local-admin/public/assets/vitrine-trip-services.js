@@ -331,7 +331,7 @@
     const {item,base,factor,decrease,increase}=line;
     const disabled=!item.editable || active.saving;
     factor.disabled=disabled;
-    base.disabled=disabled || (!line.group && !readQuantity(factor.value)?.units);
+    base.disabled=disabled || (!line.group && !item.manualAmount && !readQuantity(factor.value)?.units);
     if (line.commission) line.commission.disabled=base.disabled;
     const days=line.group ? storageDays(factor.value) : null;
     decrease.disabled=disabled || (line.group ? days===null || days===0 : shiftQuantity(factor.value,-1)===null);
@@ -636,14 +636,19 @@
     if (group) base.placeholder='Ставка';
     base.value=entry?.base??item.rate?.amount??'';
     const label=item.accessible??item.label;
-    base.setAttribute('aria-label','Ставка — '+label);
+    base.setAttribute('aria-label',(item.manualAmount ? 'Сумма — ' : 'Ставка — ')+label);
+    if (item.manualAmount) {
+      window.VitrineCompactInput.decimalMoney.bind(base);
+      base.placeholder='Сумма';
+    }
     const tariffMarker=node('small','cell-muted vitrine-services-rate-date');
     tariffMarker.hidden=true;
     const rateFields=node('div','vitrine-services-rate');
     rateFields.append(base,tariffMarker);
     const factor=node('input','field-input');factor.type='text';factor.inputMode=group ? 'numeric' : 'decimal';factor.maxLength=group ? 5 : 19;
     const unit=group ? 'дни' : 'количество';
-    factor.value=entry?.factor??'0';factor.setAttribute('aria-label',(group ? 'Дни' : 'Количество')+' — '+label);
+    factor.value=item.manualAmount ? (base.value.trim() ? '1' : '0') : (entry?.factor??'0');
+    factor.setAttribute('aria-label',(group ? 'Дни' : 'Количество')+' — '+label);
     const decrease=node('button','number-btn','−');
     const increase=node('button','number-btn','+');
     decrease.type=increase.type='button';
@@ -652,7 +657,7 @@
     const stepper=node('div','number-input');
     stepper.append(decrease,factor,increase);
     const amount=node(group ? 'span' : 'td','vitrine-services-amount');
-    amount.setAttribute('aria-label','Сумма — '+label);
+    amount.setAttribute('aria-label',(item.manualAmount ? 'Терминалу — ' : 'Сумма — ')+label);
     let commission=null, discountNote=null;
     if (group) {
       element.append(rateFields,stepper,amount);
@@ -665,7 +670,8 @@
       service.append(discountNote);
       const rateCell=node('td'), multiplierCell=node('td');
       rateCell.append(rateFields);
-      multiplierCell.append(stepper);
+      if (item.manualAmount) multiplierCell.textContent='—';
+      else multiplierCell.append(stepper);
       row.append(service,rateCell,multiplierCell,amount);
       if (active.commission) {
         const cell=node('td','vitrine-services-commission');
@@ -711,6 +717,7 @@
       base.removeAttribute('aria-invalid');
       line.useQuote=false;
       if (!group) line.baseEdited=true;
+      if (item.manualAmount) factor.value=base.value.trim() ? '1' : '0';
       updatePreview();
     });
     function updateQuantity() {
@@ -1066,11 +1073,11 @@
       const legacy=rate===null && line.entry?.base.trim()===base && quantity &&
         (quantity.units===0n || quantity.units===quantity.scale);
       const validAmount=base==='' || legacy || lineAmount(rate,quantity)!==null;
-      const invalid=!quantity ? line.factor : validAmount ? null : rate===null ? line.base : line.factor;
+      const invalid=!quantity ? line.factor : validAmount ? null : line.item.manualAmount || rate===null ? line.base : line.factor;
       if (invalid) {
         invalid.setAttribute('aria-invalid','true');
         focusServiceField(line,invalid);
-        const field=invalid===line.base ? 'ставку' : 'количество';
+        const field=invalid===line.base ? (line.item.manualAmount ? 'сумму' : 'ставку') : 'количество';
         window.PlanexNotifications.show({tone:'danger',message:'Проверьте '+field+' услуги «'+line.item.label+'».'});
         return;
       }
