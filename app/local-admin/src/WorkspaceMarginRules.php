@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/VitrineClipboard.php';
 
+const WORKSPACE_MARGIN_GLOBAL_LABEL = 'ГЛОБАЛЬНОЕ ПРАВИЛО';
+
 function workspace_margin_rule_inputs(): array {
     return ['A'=>'date','B'=>'percent','C'=>'money','E'=>'money','F'=>'percent','G'=>'money'];
 }
@@ -43,7 +45,9 @@ function workspace_margin_rule_clients(bool $activeOnly=false): array {
 
 function workspace_margin_rule_client_input(mixed $value,int $existing=0): int {
     if (is_string($value)) {
-        if (trim($value)==='') return workspace_margin_rule_client_catalog() ? 0 : $existing;
+        if (in_array(trim($value),['',WORKSPACE_MARGIN_GLOBAL_LABEL],true)) {
+            return workspace_margin_rule_client_catalog() ? 0 : $existing;
+        }
         $key=vitrine_catalog_key($value);
         $names=workspace_margin_rule_clients();
         if (isset($names[$existing]) && vitrine_catalog_key($names[$existing])===$key) return $existing;
@@ -101,8 +105,9 @@ function workspace_margin_rule_percent_label(int $basis): string {
 
 function workspace_margin_rule_values(string $date,array $profile,array $clients=[]): array {
     $money=static fn(int $amount): string=>$amount ? vitrine_compact_input((string)$amount,'money')??'' : '';
+    $clientId=$profile['clientId']??0;
     return ['A'=>vitrine_compact_input($date,'date')??workspace_margin_rule_date_label($date),
-        'D'=>$clients[$profile['clientId']??0]??'',
+        'D'=>$clientId ? ($clients[$clientId]??'') : WORKSPACE_MARGIN_GLOBAL_LABEL,
         'E'=>$money($profile['cutoff']??0),
         'B'=>isset($profile['basis']) ? workspace_margin_rule_percent_label($profile['basis']) : '',
         'C'=>$money($profile['rubles']??0),

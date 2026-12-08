@@ -365,7 +365,7 @@ if ($tripViewFragment) ob_start();
   </template>
 </head>
 <?php if ($tripViewFragment): $tripViewHead=ob_get_clean(); ob_start(); else: ?>
-<body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>" data-vitrine-catalog-kind="<?= $escape($currentTable['catalogKind']??'') ?>"<?php endif; ?><?= $isAvtovyvoz && vitrine_copy_diagnostics_enabled() ? ' data-copy-diagnostics' : '' ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>"<?= $selectableOrderRows ? ' data-vitrine-row-selection' : '' ?>>
+<body class="vitrine<?= $clientCatalog ? ' vitrine-catalog-page' : '' ?>"<?php if ($directory): ?> data-vitrine-catalog="<?= $escape($directory) ?>" data-vitrine-catalog-kind="<?= $escape($currentTable['catalogKind']??'') ?>"<?php endif; ?><?php if (($currentTable['catalogKind']??'')==='margin-rules'): ?> data-margin-global-label="<?= $escape(WORKSPACE_MARGIN_GLOBAL_LABEL) ?>"<?php endif; ?><?= $isAvtovyvoz && vitrine_copy_diagnostics_enabled() ? ' data-copy-diagnostics' : '' ?> data-workspace-user="<?= (int)$currentUser['id'] ?>" data-workspace-table="<?= $escape($currentTable['slug']) ?>"<?= $selectableOrderRows ? ' data-vitrine-row-selection' : '' ?>>
 <?php require __DIR__.'/vitrine-tab-message.php'; ?>
 <a class="vitrine-skip" href="#workspace" data-vitrine-tab-skip hidden>К таблице</a>
 <div class="app app--workspace<?= $embeddedCatalog ? ' vitrine-embedded-catalog' : '' ?>" data-vitrine-tab-workspace<?php if ($embeddedCatalog): ?>

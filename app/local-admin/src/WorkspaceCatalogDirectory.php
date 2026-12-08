@@ -348,7 +348,8 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
                     $fleet=>workspace_fleet_draft_fields($kind),
                     $clientManagerCard=>array_diff_key(workspace_directory_draft_fields('clients'),['B'=>true]),
                     $kind==='margin-rules'=>workspace_directory_draft_fields('entries',catalogKind:$kind)
-                        +($marginClientChoices ? ['D'=>['type'=>'choice','choices'=>$marginClientChoices,
+                        +(workspace_margin_rule_client_catalog() ? ['D'=>['type'=>'choice',
+                            'choices'=>[...$marginClientChoices,WORKSPACE_MARGIN_GLOBAL_LABEL],
                             'required'=>true,'allowEmpty'=>true]] : []),
                     default=>workspace_directory_draft_fields('entries',catalogKind:$kind),
                 }]];
