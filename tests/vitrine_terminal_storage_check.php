@@ -457,6 +457,28 @@ storage_check($masked['CT']['field'],'','Extra services totals do not disclose a
 storage_check($masked['BL']['field'],'','A hidden service field is not revealed through the total');
 storage_check($masked['BV']['field'],'','A hidden service field is not revealed through the final total');
 
+$manual=['cargo-forwarding'=>$unit('1 234,56'),'paid-slot'=>$unit('300'),'slot'=>$unit('900')];
+$manualValues=workspace_trip_services_amounts($manual);
+storage_check($manualValues,['DN'=>'1 234,56','DO'=>'300','CN'=>'900'],
+    'Manual charges remain distinct from the existing slot cancellation');
+workspace_trip_apply_totals($manualValues,$calculated,true);
+storage_check([$manualValues['CT'],$manualValues['BL']],['2 434,56','2 434,56'],
+    'Both manual rows enter the extras and terminal totals exactly once');
+$withoutManual=workspace_trip_services_client_amount(['CN'=>'900'],$customer,[],$manual);
+$withManual=workspace_trip_services_client_amount($manualValues,$customer,[],$manual);
+storage_check(workspace_trip_amount_minor($withManual)-workspace_trip_amount_minor($withoutManual),153456,
+    'The same manual amounts enter the client total with client storage');
+$withoutACharge=workspace_trip_services_amounts(['paid-slot'=>$unit('0'),'slot'=>$unit('900')]);
+storage_check($withoutACharge,['DO'=>'0','CN'=>'900'],'A zero charge is stored independently of the removed charge');
+storage_check(workspace_trip_services_repriced($manual,['slot'=>['amount'=>'1000','from'=>$next]]),$manual,
+    'Automatic tariff updates preserve the manual rows and charges');
+$manualColumns=[['letter'=>'DN','tripService'=>true],['letter'=>'DO','tripService'=>true]];
+$_GET=['tripServiceColumns'=>'1'];
+storage_check(workspace_project_trip_api_columns($manualColumns),[],'Older open grids omit the manual amount columns');
+$_GET['tripManualServiceColumns']='1';
+storage_check(workspace_project_trip_api_columns($manualColumns),$manualColumns,'Updated grids can show both manual amount columns');
+$_GET=$previousQuery;
+
 $_GET=$previousQuery;
 $storageAccess=['BA'=>true,'BB'=>true,'BD'=>true];
 $existingDates=['BA'=>'06.11.26','BB'=>'09.11.26','BD'=>'10.11.26'];

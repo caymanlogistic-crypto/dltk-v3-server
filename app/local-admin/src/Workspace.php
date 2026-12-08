@@ -257,6 +257,7 @@ function workspace_project_trip_api_columns(array $columns): array {
     foreach ($columns as $column) {
         if ((!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))
             || (($_GET['tripServiceSubtotals']??null)!=='1' && !empty($column['tripServiceSubtotal']))
+            || (($_GET['tripManualServiceColumns']??null)!=='1' && in_array($column['letter'],WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,true))
             || in_array($column['letter'],$unsupportedSettlementColumns,true)) continue;
         if (!$services) unset($column['tripServicesCard']);
         $projected[]=$column;
@@ -310,6 +311,11 @@ function workspace_trip_view_layout(array $grid,string $view): array {
         $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;
         $grid['columnOrderBefore']=['BL'=>['BJ',WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]];
         $grid['columnVisibilityVersion']=1;
+        if ($manualColumns=array_intersect(WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,array_column($grid['columns'],'letter'))) {
+            $grid['columnVisibilityVersion']=2;
+            $grid['columnVisibilityNewHidden']=$grid['defaultHiddenColumns'];
+            $grid['columnVisibilityAdditions']=[2=>$manualColumns];
+        }
     }
     if ($view==='counterparty-settlements') {
         $grid['columnOrderVersion']=4;
@@ -374,6 +380,16 @@ function workspace_table(?string $slug=null): array {
             $t['columnVisibilityVersion']=2;
             $t['columnVisibilityAdditions']=[2=>[WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN]];
             $t['defaultHiddenColumns'][]=WORKSPACE_TRIP_SERVICE_EXTRAS_COLUMN;
+        }
+        if (workspace_trip_services_enabled($t)) {
+            foreach (WORKSPACE_TRIP_SERVICES as [$letter,$label]) {
+                if (in_array($letter,WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,true)) {
+                    $t['columns'][]=['letter'=>$letter,'label'=>$label,'tripService'=>true,'tripServiceParent'=>'BL'];
+                }
+            }
+            array_push($t['defaultHiddenColumns'],...WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS);
+            $t['columnVisibilityVersion']=3;
+            $t['columnVisibilityAdditions'][3]=WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS;
         }
     }
     return $t;
