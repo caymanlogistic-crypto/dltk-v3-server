@@ -141,7 +141,7 @@ function workspace_margin_rule_editions(int $tableId,?array $catalogIds=null): a
 }
 
 function workspace_margin_rule_tier(int $income,array $profile): array {
-    if (isset($profile['cutoff']) && $income>$profile['cutoff']*100) {
+    if (isset($profile['cutoff']) && $income>=$profile['cutoff']*100) {
         return ['basis'=>$profile['aboveBasis']??null,'rubles'=>$profile['aboveRubles']??0];
     }
     return $profile;

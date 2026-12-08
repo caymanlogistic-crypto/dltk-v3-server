@@ -189,22 +189,27 @@ $rules=[
     ['starts'=>'2026-12-01','value'=>wjson($individual)],
     $marginRules[1],
 ];
-if (workspace_margin_rule_minimum(7000000,$individual)!==700000 ||
+if (workspace_margin_rule_minimum(6999999,$individual)!==700000 ||
+    workspace_margin_rule_minimum(7000000,$individual)!==840000 ||
     workspace_margin_rule_minimum(7000001,$individual)!==840001 ||
+    workspace_trip_margin_color($rules,'2026-12-08',['X'=>'70 000','Y'=>'61 600'],15)!=='green' ||
+    workspace_trip_margin_color($rules,'2026-12-08',['X'=>'70 000','Y'=>'61 600,01'],15)!=='red' ||
     workspace_margin_rule_for_date($rules,'2027-01-01',15)['starts']!=='2026-12-01' ||
     workspace_margin_rule_for_date($rules,'2027-01-01',16)['starts']!=='2027-01-01' ||
     workspace_margin_rule_for_date($rules,'2026-11-30',15)['starts']!=='2026-11-01') {
-    throw new RuntimeException('Applicable individual rule takes precedence, with date fallback and an inclusive lower tier');
+    throw new RuntimeException('Applicable individual rule takes precedence, with date fallback and an inclusive upper tier');
 }
 $marginCases=[
     [['B'=>'12'],7000000,840000],
     [['C'=>'5 000'],8500000,500000],
     [[],7000000,0],
-    [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000000,500000],
+    [['C'=>'5 000','E'=>'70 000','F'=>'12'],6999999,500000],
+    [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000000,840000],
     [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000001,840001],
     [['B'=>'10','E'=>'70 000','G'=>'7 000'],7000001,700000],
     [['B'=>'10','E'=>'70 000'],7000001,0],
-    [['E'=>'70 000','G'=>'7 000'],7000000,0],
+    [['E'=>'70 000','G'=>'7 000'],6999999,0],
+    [['E'=>'70 000','G'=>'7 000'],7000000,700000],
 ];
 foreach ($marginCases as [$values,$income,$expected]) {
     $profile=workspace_margin_rule_profile($values);
@@ -217,6 +222,22 @@ foreach (['2026-11-30'=>'2026-11-01','2026-12-01'=>'2026-12-01','2026-12-02'=>'2
     if (workspace_margin_rule_for_date($rules,$date,15)['starts']!==$starts) {
         throw new RuntimeException('The individual rule begins on its effective date.');
     }
+}
+require_once __DIR__.'/../app/local-admin/src/WorkspaceCatalogDirectory.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDirectoryExcel.php';
+$exportLabels=WORKSPACE_MARGIN_RULE_LABELS;
+$olderLabels=array_replace($exportLabels,['B'=>'До границы, %','C'=>'До границы, минимум ₽',
+    'F'=>'Свыше границы, %','G'=>'Свыше границы, минимум ₽']);
+foreach ([$exportLabels,$olderLabels] as $headers) {
+    [$positions]=workspace_directory_excel_header($exportLabels,[1=>array_values($headers)],'margin-rules',[]);
+    if (array_keys($positions)!==array_values($exportLabels)) {
+        throw new RuntimeException('Current and older tier headings must import the same margin columns.');
+    }
+}
+[$legacyPositions]=workspace_directory_excel_header($exportLabels,
+    [1=>['Дата начала','Минимум, %','Минимум, ₽']],'margin-rules',[]);
+if (array_keys($legacyPositions)!==[$exportLabels['A'],$exportLabels['B'],$exportLabels['C']]) {
+    throw new RuntimeException('Single-tier margin workbooks must still import.');
 }
 try {
     workspace_margin_rule_profile(['G'=>'7 000']);
