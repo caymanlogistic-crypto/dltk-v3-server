@@ -497,7 +497,7 @@ $classify = static function(array $trace): string {
       <?php else: ?>
         <p class="analytics-note ws-muted">До <?= DIAGNOSTICS_SQL_LIMIT ?> самых долгих этапов от <?= DIAGNOSTICS_SQL_MIN_MS ?> мс на один запрос к ЛК. Рейтинг по сумме сохранённых замеров за выбранный период.</p>
         <div class="ws-scroll" tabindex="0" role="region" aria-label="Медленные SQL-запросы ЛК">
-        <table class="ws-table"><?php $reportColumns([36,19,7,9,9,10,10]); ?>
+        <table class="ws-table"><?php $reportColumns([27,15,6,8,8,8,11]); ?>
           <thead><tr><th scope="col">SQL-шаблон</th><th scope="col">Операция ЛК и этап</th><th scope="col">Замеры</th>
             <th scope="col">Всего, мс</th><th scope="col">Среднее, мс</th><th scope="col">Макс., мс</th><th scope="col">Последний, МСК</th></tr></thead>
           <tbody><?php foreach ($slowSql as $row): ?>
