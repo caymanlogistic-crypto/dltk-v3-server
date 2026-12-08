@@ -3,8 +3,10 @@
 from collections import Counter, defaultdict
 import math
 
-SECTIONS = {'trips', 'trips_common', 'terminal_expenses', 'settlements', 'directory', 'tariffs'}
+SECTIONS = {'trips', 'trips_common', 'terminal_expenses', 'settlements', 'directory', 'tariffs', 'reports'}
 MEASUREMENTS = ('visible', 'resource', 'server')
+PERSON_PHASES = {'client_render': 250, 'client_download': 350}
+SOURCES = (*MEASUREMENTS, *PERSON_PHASES)
 MIN_SAMPLES = 10
 MAX_PENDING = 1024
 MAX_STORED = 24000
@@ -38,7 +40,7 @@ class Overview:
 
     def record(self, event, now, release, ceiling, slow):
         actor, section, source = (event.get(key) for key in ('actor', 'section', 'source'))
-        if not actor or section not in SECTIONS or source not in MEASUREMENTS or event['outcome'] != 'ok':
+        if not actor or section not in SECTIONS or source not in SOURCES or event['outcome'] != 'ok':
             return
         minute = now // BUCKET_SECONDS * BUCKET_SECONDS
         key = (minute, release, section, event['op'], source, actor, ceiling)
@@ -80,7 +82,7 @@ class Overview:
         picked = set()
         personal_comparable = False
         for (section, op, source), actors in sorted(by_group.items(),
-                key=lambda entry: (entry[0][:2], MEASUREMENTS.index(entry[0][2]))):
+                key=lambda entry: (entry[0][:2], SOURCES.index(entry[0][2]))):
             overall = Counter()
             count = 0
             slow = 0
@@ -89,7 +91,7 @@ class Overview:
                 count += person_count
                 slow += person_slow
             group = (section, op)
-            if count >= MIN_SAMPLES and group not in picked:
+            if source in MEASUREMENTS and count >= MIN_SAMPLES and group not in picked:
                 picked.add(group)
                 sections[section].update(count=count, slow=slow)
                 if slow >= 3:
@@ -104,7 +106,7 @@ class Overview:
             for buckets, _, _ in cohort.values():
                 pooled.update(buckets)
             pooled_count = sum(sample[1] for sample in cohort.values())
-            threshold = operations[op][1]
+            threshold = PERSON_PHASES.get(source, operations[op][1])
             for actor, (buckets, own_count, own_slow) in cohort.items():
                 if own_slow < 3:
                     continue
@@ -113,7 +115,7 @@ class Overview:
                 lower = self.lower_bounds[typical]
                 if lower < threshold or lower < max(peers * 1.5, peers + 100):
                     continue
-                rank = (lower - peers, typical)
+                rank = (source in PERSON_PHASES, lower - peers, typical)
                 if actor not in people or rank > people[actor][0]:
                     people[actor] = (rank, dict(actor=actor, section=section, op=op, source=source,
                         typical=[lower, typical], peers=[self.lower_bounds[peers], peers], count=own_count))

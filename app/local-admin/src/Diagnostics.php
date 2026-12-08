@@ -55,14 +55,30 @@ final class DiagnosticsRequest {
                 isset($_GET['catalog']) => 'open_directory',
                 default => 'open_grid',
             },
-            '/api/vitrine/rows' => 'load_rows',
+            '/api/vitrine/rows' => ($_GET['tripServices'] ?? null) === '1' ? 'trip_services_open' : 'load_rows',
+            '/analytics' => 'analytics_open',
+            '/api/health' => 'health_probe',
+            '/login' => ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? 'login_attempt' : 'login_page',
+            '/api/workspace/analytics' => match (true) {
+                ($_GET['report'] ?? null) === 'trip' => 'analytics_trip',
+                (bool)array_intersect_key($_GET, array_flip(['primary','secondary','loadingDay','activityDate','activityHourDay'])) => 'analytics_detail',
+                default => match ($_GET['report'] ?? 'summary') {
+                    'summary' => 'analytics_summary', 'activity' => 'analytics_activity',
+                    'exceptions' => 'analytics_exceptions', 'clients' => 'analytics_clients',
+                    'carriers' => 'analytics_carriers', 'managers' => 'analytics_managers',
+                    'logists' => 'analytics_logists', 'terminals' => 'analytics_terminals',
+                    default => 'analytics_other',
+                },
+            },
+            '/api/workspace/employee-activity' => 'activity_report',
             '/api/workspace/manifest' => !empty($_GET['q']) || !empty($_GET['search']) ? 'search_rows' : 'load_manifest',
             '/api/workspace/column-filters' => ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' ? 'filter_options' : 'filter_change',
             '/api/vitrine/cell' => isset($_GET['tripOrder']) || isset($_GET['quickOrder']) ? 'move_row' : 'save_cell',
             '/api/workspace/row' => 'row_action',
             '/api/vitrine/paste-check' => 'paste_check',
             '/api/workspace/undo' => 'undo',
-            '/api/vitrine/directory-excel', '/api/vitrine/terminal-tariff-excel', '/api/workspace/reports' => 'excel',
+            '/api/workspace/reports' => 'journal_report',
+            '/api/vitrine/directory-excel', '/api/vitrine/terminal-tariff-excel' => 'excel',
             '/api/workspace/events' => 'live_poll',
             '/api/workspace/ws-ticket' => 'live_ticket',
             default => null,
@@ -80,6 +96,8 @@ final class DiagnosticsRequest {
     }
 
     private static function section(string $path): ?string {
+        if (in_array($path, ['/analytics', '/api/workspace/analytics', '/api/workspace/employee-activity', '/api/workspace/reports'], true)) return 'reports';
+        if (in_array($path, ['/login','/api/health'], true)) return null;
         if (in_array($path, ['/api/workspace/events','/api/workspace/ws-ticket'], true)
             || ($path === '/api/workspace/undo' && ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST')) return null;
         $page = in_array($path, ['/vitrine', '/vitrine/'], true);
@@ -166,7 +184,7 @@ final class DiagnosticsRequest {
             'source' => 'server',
             'id' => $this->id,
             'op' => $this->operation,
-            'ms' => min(180000, round(($end - $this->start) / 1e6, 2)),
+            'ms' => min(DIAGNOSTICS_MAX_MS, round(($end - $this->start) / 1e6, 2)),
             'outcome' => $status === 504 ? 'timeout' : ($status >= 400 ? 'error' : 'ok'),
             'status' => $status,
             'php_start_us' => $this->startedUs,
@@ -179,7 +197,11 @@ final class DiagnosticsRequest {
 }
 
 const DIAGNOSTICS_CLIENT_ACTIONS = ['interaction', 'live_apply', 'live_disconnect', 'open_editor',
-    'request_incomplete', 'long_frame', 'long_frame_rows', 'long_frame_editor', 'long_frame_filters', 'long_frame_live'];
+    'grid_interactive', 'startup_assets', 'editor_incomplete', 'request_incomplete', 'live_disconnect_start',
+    'long_frame', 'long_frame_rows', 'long_frame_editor', 'long_frame_filters', 'long_frame_live'];
+const DIAGNOSTICS_MAX_MS = 3600000;
+const DIAGNOSTICS_HTTP_ACTIONS = ['load_rows', 'trip_services_open'];
+const DIAGNOSTICS_HTTP_TRIGGERS = ['grid', 'calendar', 'prefetch', 'keyboard', 'export', 'dialog'];
 
 function diagnostics_device_profile(mixed $profile): array {
     if (!is_array($profile)) return [];
@@ -213,13 +235,27 @@ function diagnostics_ingest(): never {
         $duration = diagnostics_duration($event['ms'] ?? null);
         if ($duration === null || !is_string($id) || !preg_match('/^[a-f0-9]{24}$/D', $id)) continue;
 
-        if ($type === 'resource') {
+        if ($type === 'resource' || $type === 'client_paint') {
             $phases = [];
-            foreach (['ttfb', 'download', 'wait', 'paint', 'paint_after'] as $name) {
+            $fields = $type === 'client_paint' ? ['paint_after'] : ['ttfb', 'download', 'wait', 'paint', 'paint_after', 'wire_kib', 'encoded_kib', 'decoded_kib'];
+            foreach ($fields as $name) {
                 $value = diagnostics_duration($event[$name] ?? null);
                 if ($value !== null) $phases[$name] = $value;
             }
-            $events[] = ['source'=>'resource', 'id'=>$id, 'ms'=>$duration, 'stages'=>$phases];
+            $events[] = ['source'=>$type, 'id'=>$id, 'ms'=>$duration, 'stages'=>(object)$phases];
+        } elseif ($type === 'client_http' && in_array($operation, DIAGNOSTICS_HTTP_ACTIONS, true)) {
+            $failure = $event['failure'] ?? null;
+            if (!in_array($failure, [null, 'network', 'body', 'invalid_response', 'cancelled', 'http'], true)) continue;
+            $sample = ['source'=>$type, 'id'=>$id, 'op'=>$operation, 'ms'=>$duration,
+                'outcome'=>match ($failure) {null=>'ok', 'cancelled'=>'cancelled', default=>'error'}];
+            if ($failure !== null) $sample['failure'] = $failure;
+            $trigger = $event['trigger'] ?? null;
+            if (in_array($trigger, DIAGNOSTICS_HTTP_TRIGGERS, true)) $sample['trigger'] = $trigger;
+            $status = $event['status'] ?? null;
+            if (is_int($status) && $status >= 100 && $status <= 599) $sample['status'] = $status;
+            $read = diagnostics_duration($event['body_read'] ?? null);
+            if ($read !== null) $sample['stages'] = ['body_read'=>$read];
+            $events[] = $sample;
         } elseif ($type === 'browser' && in_array($operation, DIAGNOSTICS_CLIENT_ACTIONS, true)) {
             $phases = [];
             foreach (['input', 'render', 'browser_script', 'browser_layout'] as $name) {
@@ -238,7 +274,7 @@ function diagnostics_ingest(): never {
 }
 
 function diagnostics_duration(mixed $value): ?float {
-    return (is_float($value) || is_int($value)) && is_finite((float)$value) && $value >= 0 && $value <= 180000
+    return (is_float($value) || is_int($value)) && is_finite((float)$value) && $value >= 0 && $value <= DIAGNOSTICS_MAX_MS
         ? round((float)$value, 1) : null;
 }
 

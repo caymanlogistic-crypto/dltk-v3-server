@@ -24,12 +24,13 @@
  const params=new URLSearchParams(location.search),section=document.body.dataset.workspaceSection;let boot,liveRefresh=null,liveTimer=0;
  function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text??'');return n;}
  function error(e){if(usable())window.PlanexNotifications.show({tone:'danger',message:e.message||'Не удалось выполнить действие.'});}
- async function api(path,body) {
+ async function api(path,body,observeResponse) {
    if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
    const response=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
    const data=await response.json();
    if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
    if (!response.ok||data.error) throw Error(data.error?.message||'Ошибка запроса.');
+   observeResponse?.(response);
    return data;
  }
  function button(text,fn,primary=false){const b=el('button','btn'+(primary?' btn-primary':''),text);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(error);return b;}

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from performance_collector import OPERATIONS, Store, clean, packet_from_wire, percentile
+from performance_collector import OPERATIONS, PoolWindow, Store, clean, packet_from_wire, percentile
 from performance_sources import ApacheSampler, LiveHostSampler, fpm_status
 from performance_wire import RealtimeDiagnostics
 
@@ -307,6 +307,73 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual('edge_error', rows[1][0]['op'])
         self.assertEqual('timeout', rows[1][0]['outcome'])
         self.assertEqual(1, sampler.discarded)
+
+    def test_long_apache_response_keeps_send_phase_and_200_abort(self):
+        path = Path(self.temp.name) / 'apache.log'
+        path.touch()
+        sampler = ApacheSampler(path, {'load_rows'})
+        sampler.read()
+        identifier = 'a' * 24
+        start = (NOW - 300) * 1_000_000
+        path.write_text(f'{start}\t300352000\t200\t1024\tdltk;desc="{identifier}.load_rows"'
+                        '\t280000\t500\tX\tgzip\t8192\t1024\n')
+        with patch('performance_sources.time.time', return_value=NOW):
+            (edge, completed), = sampler.read()
+        self.assertEqual(NOW, completed)
+        self.assertEqual(300352, edge['ms'])
+        self.assertEqual(('error', 'connection_aborted', 'gzip'),
+                         (edge['outcome'], edge['failure'], edge['encoding']))
+        self.assertEqual({'edge_response_kib': 1.0, 'edge_ttfb': 280.0, 'edge_send': 300072.0,
+                          'edge_wire_kib': 0.5, 'edge_original_kib': 8.0, 'edge_compressed_kib': 1.0}, edge['stages'])
+        self.store.record(event(request_id=identifier, elapsed=185, php_start_us=start + 1100), NOW - 300, 'abc')
+        self.store.record(edge, completed, 'abc')
+        self.store.flush(NOW, None)
+        (trace,) = self.store.report(NOW, 'abc', True, {})['details']
+        self.assertEqual(1.1, trace['edge']['stages']['apache_to_php'])
+        self.assertEqual(185, trace['server']['ms'])
+
+    def test_client_network_failure_survives_without_server_and_filters_details(self):
+        invalid = event(source='client_http', operation='save_cell', elapsed=32, failure='network')
+        self.assertIsNone(clean(invalid))
+        msg = event(source='client_http', operation='trip_services_open', elapsed=40, failure='network',
+                    trigger='dialog', private_url='/private?record=123')
+        self.store.accept({'source':'client_batch', 'session':'b'*24, 'actor':3, 'events':[msg]}, NOW, 'abc')
+        self.store.flush(NOW, None)
+        (trace,) = self.store.report(NOW, 'abc', True, {})['details']
+        client = trace['client_http']
+        self.assertEqual(('network','dialog','error'), (client['failure'],client['trigger'],client['outcome']))
+        self.assertNotIn('server', trace)
+        self.assertNotIn('private_url', client)
+        self.assertNotIn('actor', client)
+
+    def test_report_render_and_resource_pair_even_before_php_and_compare_local_phase(self):
+        for actor, paint in ((21, 850), (22, 30)):
+            for attempt in range(12):
+                identifier = f'{actor * 100 + attempt:024x}'
+                browser = [event(source='resource', request_id=identifier, operation=None, elapsed=210,
+                                 stages={'wait':20,'ttfb':100,'download':90}),
+                           event(source='client_paint', request_id=identifier, operation=None, elapsed=210+paint,
+                                 stages={'paint_after':paint})]
+                self.store.accept({'source':'client_batch','session':'b'*24,'actor':actor,'events':browser},NOW,'abc')
+                self.store.record(event(request_id=identifier, operation='analytics_summary', elapsed=120,
+                                        actor=actor, section='reports'),NOW+1,'abc')
+        self.store.flush(NOW+1, None)
+        report = self.store.report(NOW+1, 'abc', True, {})
+        self.assertEqual({'resource':24,'server':24,'visible':24}, {row['source']:row['count'] for row in report['summary']})
+        (person,) = report['overview']['hour']['people']
+        self.assertEqual((21,'client_render','analytics_summary'), (person['actor'],person['source'],person['op']))
+
+    def test_fpm_window_and_selected_period_keep_short_peaks(self):
+        pool = PoolWindow()
+        pool.record({'listen queue': 3, 'active processes': 8, 'limit_delta': 2})
+        pool.record({'listen queue': 0, 'active processes': 2})
+        values = pool.snapshot()
+        self.assertEqual((0,3,1,2), tuple(values[key] for key in ('listen queue','peak_queue','queued_samples','limit_delta')))
+        self.assertIsNone(pool.snapshot())
+        self.store.flush(NOW - 7200, {'host':{'fpm':values,'memory_available_mib':100}})
+        self.store.flush(NOW, {'host':{'fpm':{'peak_queue':0},'memory_available_mib':120}})
+        peaks = self.store.system_peaks(NOW)
+        self.assertEqual((0,3,100), (peaks['hour']['php_queue'], peaks['day']['php_queue'], peaks['day']['memory_mib']))
 
     def test_apache_detail_measures_time_before_php_in_either_arrival_order(self):
         for index, edge_first in enumerate((True, False)):

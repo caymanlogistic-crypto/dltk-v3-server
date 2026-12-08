@@ -15,25 +15,44 @@ import socket
 import sqlite3
 import time
 
-from performance_overview import BUCKET_SECONDS, DAY_SECONDS, Overview, SECTIONS, actor_id
-from performance_sources import ApacheSampler, DatabaseSampler, HostSampler, LiveHostSampler
+from performance_overview import BUCKET_SECONDS, DAY_SECONDS, PERSON_PHASES, Overview, SECTIONS, actor_id
+from performance_sources import MAX_OBSERVATION_MS, ApacheSampler, DatabaseSampler, HostSampler, LiveHostSampler
 
 OPERATIONS = json.loads((Path(__file__).resolve().parents[1] / 'config/diagnostics-operations.json').read_text(encoding='utf-8'))
 ID = re.compile(r'[0-9a-f]{24}\Z')
 VERSION = re.compile(r'[0-9a-f]{7,40}\Z')
-SOURCES = {'server', 'browser', 'resource', 'ws', 'edge'}
+SOURCES = {'server', 'browser', 'resource', 'ws', 'edge', 'client_http', 'client_paint'}
+PAIRED_CLIENT_SOURCES = ('resource', 'client_paint')
 OUTCOMES = {'ok', 'error', 'cancelled', 'timeout'}
+FAILURES = {'revision_conflict', 'conflict', 'access', 'validation', 'timeout', 'server', 'client'}
+CLIENT_HTTP_OPERATIONS = {'load_rows', 'trip_services_open'}
+CLIENT_HTTP_FAILURES = {'network', 'body', 'invalid_response', 'cancelled', 'http'}
+CLIENT_HTTP_TRIGGERS = {'grid', 'calendar', 'prefetch', 'keyboard', 'export', 'dialog'}
+ENCODINGS = {'gzip', 'br', 'zstd', 'identity'}
 STAGES = {'session', 'auth', 'handler', 'encode', 'cpu_php', 'db_connect', 'db_prepare', 'db_statement',
           'db_fetch', 'db_begin', 'db_commit', 'db_rollback', 'ttfb', 'download', 'wait', 'paint',
-          'input', 'render', 'delivery', 'dispatch', 'paint_after', 'browser_script', 'browser_layout', 'edge_response_kib'}
+          'input', 'render', 'delivery', 'dispatch', 'paint_after', 'browser_script', 'browser_layout', 'edge_response_kib',
+          'asset_kib', 'writer_wait', 'writer_hold', 'apache_to_php', 'edge_ttfb', 'edge_send',
+          'edge_wire_kib', 'edge_original_kib', 'edge_compressed_kib', 'wire_kib', 'encoded_kib',
+          'decoded_kib', 'body_read'}
 BUCKETS = (10, 25, 50, 75, 100, 150, 200, 300, 500, 700, 1000, 1500, 2000, 3500,
-           5000, 8000, 12000, 20000, 40000, 60000, 120000, 180000)
+           5000, 8000, 12000, 20000, 40000, 60000, 120000, 180000, 240000, 300000,
+           600000, 1200000, MAX_OBSERVATION_MS)
 HISTORY_DAYS = 30
 DETAIL_DAYS = 7
 MAX_DETAILS = 10000
 MAX_RECENT = 4096
+MAX_CORRELATED = 8192
 MAX_DATAGRAM = 8192
 MAX_DATABASE_BYTES = 108 * 1024 * 1024
+MAX_REPORT_BYTES = 1024 * 1024
+DETAIL_GROUP_LIMITS = {'http': 180, 'browser': 100, 'ws': 75}
+
+
+def detail_group(source):
+    if source in ('browser', 'ws'):
+        return source
+    return 'http'
 DEVICE_OS = {'Windows', 'macOS', 'Linux', 'ChromeOS', 'Android', 'iOS'}
 
 
@@ -70,7 +89,9 @@ def clean(packet):
     if (not isinstance(source, str) or source not in SOURCES or elapsed is None
             or not isinstance(request_id, str) or not ID.fullmatch(request_id)):
         return None
-    if source != 'resource' and (not isinstance(operation, str) or operation not in OPERATIONS):
+    if source not in PAIRED_CLIENT_SOURCES and (not isinstance(operation, str) or operation not in OPERATIONS):
+        return None
+    if source == 'client_http' and operation not in CLIENT_HTTP_OPERATIONS:
         return None
     stages = packet.get('stages', {})
     if not isinstance(stages, dict):
@@ -82,6 +103,25 @@ def clean(packet):
     if source == 'browser' and operation != 'request_incomplete':
         outcome = 'ok'
     result = dict(source=source, id=request_id, op=operation, ms=elapsed, outcome=outcome, stages=stages)
+    failure = packet.get('failure')
+    if source == 'server' and isinstance(failure, str) and failure in FAILURES:
+        result['failure'] = failure
+    if source == 'client_http':
+        if isinstance(failure, str) and failure in CLIENT_HTTP_FAILURES:
+            result.update(failure=failure, outcome='cancelled' if failure == 'cancelled' else 'error')
+        else:
+            result['outcome'] = 'ok'
+        trigger = packet.get('trigger')
+        if isinstance(trigger, str) and trigger in CLIENT_HTTP_TRIGGERS:
+            result['trigger'] = trigger
+    if source == 'edge':
+        if failure == 'connection_aborted':
+            result.update(failure=failure, outcome='timeout' if outcome == 'timeout' else 'error')
+        encoding = packet.get('encoding')
+        if isinstance(encoding, str) and encoding in ENCODINGS:
+            result['encoding'] = encoding
+        if packet.get('duration_capped') is True:
+            result['duration_capped'] = True
     for name in ('status', 'sql_count'):
         value = packet.get(name)
         if type(value) is int and 0 <= value <= 100000:
@@ -135,12 +175,13 @@ class Store:
         self.limits = OrderedDict()
         self.counters = Counter()
         self.detail_window = None
-        self.detail_budget = 0
+        self.detail_budget = Counter()
+        self.peak_cache = None
 
-    def _remember(self, cache, key, value):
+    def _remember(self, cache, key, value, limit=MAX_RECENT):
         cache[key] = value
         cache.move_to_end(key)
-        if len(cache) > MAX_RECENT:
+        if len(cache) > limit:
             cache.popitem(last=False)
 
     def accept(self, packet, now, release):
@@ -165,7 +206,7 @@ class Store:
         actor = actor_id(packet.get('actor'))
         device = device_profile(packet.get('device')) if actor else {}
         for item in items:
-            if isinstance(item, dict) and item.get('source') in ('browser', 'resource'):
+            if isinstance(item, dict) and item.get('source') in ('browser', 'resource', 'client_http', 'client_paint'):
                 self.record(item, now, release, actor=actor, device=device)
         if device:
             self.devices[json.dumps(device, sort_keys=True, separators=(',', ':'))] = now
@@ -178,15 +219,15 @@ class Store:
         source, request_id = event['source'], event['id']
         if source == 'server':
             start_us = packet.get('php_start_us')
-            if type(start_us) is int and abs(start_us - now * 1_000_000) <= 300_000_000:
+            if type(start_us) is int and abs(start_us - now * 1_000_000) <= MAX_OBSERVATION_MS * 1000:
                 event['php_start_us'] = start_us
             section = packet.get('section')
             if (200 <= event.get('status', 200) < 300 and isinstance(section, str)
                     and section in SECTIONS and (server_actor := actor_id(packet.get('actor')))):
                 event.update(section=section, actor=server_actor)
-        if source == 'resource' and actor:
+        if source in PAIRED_CLIENT_SOURCES and actor:
             event['actor'] = actor
-        if source in ('browser', 'resource'):
+        if source in ('browser', 'resource', 'client_http', 'client_paint'):
             if device:
                 event['device'] = device
             seen = (source, request_id)
@@ -195,25 +236,25 @@ class Store:
                 return
             self._remember(self.browser_seen, seen, now)
         if source in ('server', 'ws'):
-            self._remember(self.recent, request_id, (now, release, event))
+            self._remember(self.recent, request_id, (now, release, event), MAX_CORRELATED)
         if source == 'edge' and type(packet.get('apache_start_us')) is int:
             match = self.recent.get(request_id)
             start = packet['apache_start_us']
             if match is not None and match[2]['source'] == 'server':
-                self.link_edge(event, start, *match)
+                self.link_edge(event, start, now, match[1], match[2], match[0])
             else:
                 if len(self.pending_edge) >= MAX_RECENT:
                     _, (seen, tag, waiting, _) = self.pending_edge.popitem(last=False)
                     self.aggregate(waiting, seen, tag)
                 self.pending_edge[request_id] = (now, release, event, start)
             return
-        if source == 'resource':
+        if source in PAIRED_CLIENT_SOURCES:
             match = self.recent.get(request_id)
             if match is None:
                 if len(self.pending) >= MAX_RECENT:
                     self.pending.popitem(last=False)
                     self.counters['unlinked'] += 1
-                self.pending[request_id] = (now, event)
+                self.pending[source, request_id] = (now, event)
                 return
             recorded, release, server = match
             self.link(event, server, recorded, release)
@@ -224,33 +265,70 @@ class Store:
             if self.aggregate(event, recorded, release):
                 self.remember_detail(delivery, recorded, release)
             return
-        self.aggregate(event, now, release)
-        if source == 'server' and (waiting := self.pending.pop(request_id, None)):
-            self.link(waiting[1], event, now, release)
+        retained = self.aggregate(event, now, release)
+        if source == 'client_http' and retained and (match := self.recent.get(request_id)) and match[2]['source'] == 'server':
+            self.remember_detail(match[2], match[0], match[1])
+        if source == 'server':
+            for kind in PAIRED_CLIENT_SOURCES:
+                if waiting := self.pending.pop((kind, request_id), None):
+                    self.link(waiting[1], event, now, release)
         if source == 'server' and (waiting_edge := self.pending_edge.pop(request_id, None)):
-            self.link_edge(waiting_edge[2], waiting_edge[3], now, release, event)
+            self.link_edge(waiting_edge[2], waiting_edge[3], waiting_edge[0], release, event, now)
 
     def link(self, event, server, now, release):
+        painted_report = event['source'] == 'client_paint'
+        if painted_report and not (server['op'].startswith('analytics_') and server['op'] != 'analytics_open'):
+            self.counters['invalid'] += 1
+            return
         actor = event.pop('actor', None)
+        if painted_report and (not actor or actor != server.get('actor')):
+            self.counters['unlinked'] += 1
+            return
         if actor is not None and actor == server.get('actor'):
             event.update(actor=actor, section=server.get('section'))
+            if event['section'] and server['outcome'] == 'ok' and not painted_report:
+                self.record_person_phases(event, server, now, release)
+            if event['section'] and server['outcome'] == 'ok' and painted_report and server['ms'] <= 350:
+                if (paint := event['stages'].get('paint_after')) is not None:
+                    self.record_person_phase(event, server, 'client_render', paint, now, release)
         elif server.get('actor') is not None:
             event.pop('device', None)
         event.update(op=server['op'], outcome=server['outcome'])
+        if painted_report:
+            event['source'] = 'visible'
         retain = self.aggregate(event, now, release)
         first_paint = event['stages'].get('paint')
-        if first_paint is not None:
+        if not painted_report and first_paint is not None:
             retain = self.aggregate(dict(event, source='visible', ms=first_paint), now, release) or retain
         if retain:
             self.remember_detail(server, now, release)
 
-    def link_edge(self, event, apache_start_us, now, release, server):
+    def record_person_phases(self, browser, server, now, release):
+        steps = browser['stages']
+        download = steps.get('download')
+        paint = steps.get('paint_after')
+        if download is None or 'ttfb' not in steps or 'wait' not in steps:
+            return
+        if server['ms'] > 350 or steps['wait'] > 150:
+            return
+        phases = {'client_download': download}
+        if paint is not None and download <= 200 and steps['ttfb'] <= 500:
+            phases['client_render'] = paint
+        for source, elapsed in phases.items():
+            self.record_person_phase(browser, server, source, elapsed, now, release)
+
+    def record_person_phase(self, browser, server, source, elapsed, now, release):
+        ceiling = next(limit for limit in BUCKETS if elapsed <= limit)
+        sample = dict(browser, op=server['op'], source=source, outcome='ok')
+        self.overview.record(sample, now, release, ceiling, elapsed > PERSON_PHASES[source])
+
+    def link_edge(self, event, apache_start_us, recorded, release, server, server_recorded):
         if event['op'] == server['op'] and 'php_start_us' in server:
             elapsed = (server['php_start_us'] - apache_start_us) / 1000
             if 0 <= elapsed <= event['ms'] + 0.1:
                 event['stages']['apache_to_php'] = round(elapsed, 1)
-        if self.aggregate(event, now, release):
-            self.remember_detail(server, now, release)
+        if self.aggregate(event, recorded, release):
+            self.remember_detail(server, server_recorded, release)
 
     def aggregate(self, event, now, release):
         source, operation, elapsed = (event[key] for key in ('source', 'op', 'ms'))
@@ -267,17 +345,19 @@ class Store:
 
     def remember_detail(self, event, now, release, priority=True):
         window = now // 60
-        if window != self.detail_window:
-            self.detail_window, self.detail_budget = window, 0
+        if self.detail_window is None or window > self.detail_window:
+            self.detail_window = window
+            self.detail_budget.clear()
         key = (event['id'], event['source'])
         if key in self.details:
             return True
-        if self.detail_budget >= (150 if priority else 30):
+        group = detail_group(event['source'])
+        if self.detail_budget[group] >= (DETAIL_GROUP_LIMITS[group] if priority else 30):
             self.counters['details_limited'] += 1
             return False
         detail = {name: value for name, value in event.items() if name not in ('actor', 'section', 'php_start_us')}
         self.details[key] = (now, release, json.dumps(detail, separators=(',', ':')))
-        self.detail_budget += 1
+        self.detail_budget[group] += 1
         return True
 
     def prune_recent(self, now):
@@ -286,7 +366,7 @@ class Store:
                 self.pending_edge.pop(request_id)
                 self.aggregate(edge, seen, release)
         for cache, get_timestamp, ttl in ((self.pending, lambda item: item[0], 20),
-                                           (self.recent, lambda item: item[0], 120),
+                                           (self.recent, lambda item: item[0], 600),
                                            (self.browser_seen, lambda item: item, 300)):
             while cache and get_timestamp(next(iter(cache.values()))) < now - ttl:
                 cache.popitem(last=False)
@@ -301,8 +381,19 @@ class Store:
             self.db.execute('DELETE FROM host WHERE recorded < ?', (now - 86400,))
             self.db.execute('DELETE FROM browser_devices WHERE last_seen < ?', (now - DAY_SECONDS,))
             self.db.execute('DELETE FROM detail WHERE recorded < ?', (now - DETAIL_DAYS * 86400,))
-            self.db.execute("""DELETE FROM detail WHERE (id,source) IN
-                (SELECT id,source FROM detail ORDER BY recorded DESC,id,source LIMIT -1 OFFSET ?)""", (MAX_DETAILS,))
+            self.db.execute("""DELETE FROM detail WHERE (id,source) IN (
+                WITH lanes AS (
+                    SELECT id,source,recorded,
+                      CASE source WHEN 'browser' THEN 'browser' WHEN 'ws' THEN 'ws' ELSE 'http' END AS lane
+                    FROM detail
+                ), ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY lane ORDER BY recorded DESC,id,source) AS place
+                    FROM lanes
+                )
+                SELECT id,source FROM ranked
+                ORDER BY (place<=CASE lane WHEN 'http' THEN 3500 WHEN 'ws' THEN 1000 ELSE 1000 END) DESC,
+                         recorded DESC,id,source LIMIT -1 OFFSET ?
+            )""", (MAX_DETAILS,))
 
     def trim_for_quota(self):
         with self.db:
@@ -340,6 +431,7 @@ class Store:
                 self.db.executemany('INSERT OR REPLACE INTO releases VALUES(?,?)', ((release, now) for release in releases))
                 if snapshot:
                     self.db.execute('INSERT OR REPLACE INTO host VALUES(?,?)', (now, json.dumps(snapshot)))
+                    self.peak_cache = None
                 return True
         except sqlite3.Error as error:
             self.counters['storage_errors'] += 1
@@ -371,12 +463,28 @@ class Store:
             row['total'] += round(elapsed)
         for row in grouped.values():
             buckets = row.pop('buckets')
-            row.update(p50=percentile(buckets, .5), p95=percentile(buckets, .95))
+            row.update(p50=percentile(buckets, .5), p95=percentile(buckets, .95), p99=percentile(buckets, .99))
         return sorted(grouped.values(), key=lambda row: (-row['excess'], -row['errors'], -row['total']))
 
     def detail_traces(self, since, release=None):
-        latest = self.db.execute("""SELECT release,id,source,recorded,event FROM detail WHERE recorded>=?
-            AND (? IS NULL OR release=?) ORDER BY recorded DESC LIMIT 80""", (since, release, release))
+        latest = self.db.execute("""WITH candidates AS (
+                SELECT release,id,MAX(recorded) AS newest,MAX(json_extract(event,'$.op')) AS operation,
+                    MAX(json_extract(event,'$.ms')) AS longest,
+                    MAX(CASE WHEN json_extract(event,'$.failure') IN ('network','body','connection_aborted')
+                                  OR json_extract(event,'$.status')>=500 THEN 1 ELSE 0 END) AS failure
+                FROM detail WHERE recorded>=? AND (? IS NULL OR release=?) GROUP BY release,id
+            ), ranked AS (
+                SELECT release,id,failure,longest,
+                    ROW_NUMBER() OVER (ORDER BY newest DESC,id) AS overall,
+                    ROW_NUMBER() OVER (PARTITION BY operation ORDER BY newest DESC,id) AS within_operation,
+                    ROW_NUMBER() OVER (ORDER BY failure DESC,longest DESC,newest DESC,id) AS critical
+                FROM candidates
+            )
+            SELECT d.release,d.id,d.source,d.recorded,d.event
+            FROM ranked r JOIN detail d ON d.id=r.id AND d.release=r.release
+            WHERE d.recorded>=? AND (r.overall<=40 OR r.within_operation<=8
+                                OR (r.critical<=30 AND (r.failure=1 OR r.longest>=12000)))
+            ORDER BY d.recorded DESC,d.id,d.source""", (since, release, release, since))
         details = {}
         for event_release, request_id, source, recorded, raw in latest:
             trace = details.setdefault((event_release, request_id), {'recorded': recorded})
@@ -385,10 +493,35 @@ class Store:
                 trace.update(recorded=recorded, recorded_source=source)
         return sorted(details.values(), key=lambda detail: detail['recorded'], reverse=True)
 
+    def system_peaks(self, now):
+        if self.peak_cache is not None and self.peak_cache[0] == now // 15:
+            return self.peak_cache[1]
+        fields = {'cpu_pct': ('MAX', '$.host.cpu_pct'), 'disk_ms': ('MAX', '$.host.disk_delay_ms'),
+                  'php_queue': ('MAX', '$.host.fpm.peak_queue'), 'mysql_locks': ('MAX', '$.database.lock_waits'),
+                  'memory_mib': ('MIN', '$.host.memory_available_mib'), 'disk_free_mib': ('MIN', '$.host.disk_free_mib'),
+                  'tcp_retransmits': ('MAX', '$.host.tcp_delta.retransmitted')}
+        columns = ','.join(f"{aggregate}(json_extract(sample,'{path}'))" for aggregate, path in fields.values())
+        peaks = {period: dict(zip(fields, self.db.execute(
+            f'SELECT {columns} FROM host WHERE recorded>=? AND recorded<=?', (now - window, now)).fetchone()))
+            for period, window in (('hour', 3600), ('day', DAY_SECONDS))}
+        self.peak_cache = (now // 15, peaks)
+        return peaks
+
     def report(self, now, release, health, system):
         bucket = now // BUCKET_SECONDS * BUCKET_SECONDS
         hour_since, day_since = bucket - 3600, bucket - DAY_SECONDS
-        system_history = self.db.execute("SELECT recorded,sample FROM host ORDER BY recorded DESC LIMIT 40")
+        latest = self.detail_traces(now - 3600, release)
+        daily = self.detail_traces(now - DAY_SECONDS)
+        samples = dict(self.db.execute("SELECT recorded,sample FROM host ORDER BY recorded DESC LIMIT 40"))
+        incidents = (trace for trace in daily if 'recorded_source' in trace and any(
+            trace.get(source, {}).get('ms', 0) >= 5000 or trace.get(source, {}).get('outcome') in ('error','timeout')
+            for source in ('edge', 'server', 'ws', 'client_http')))
+        for trace in list(incidents)[:24]:
+            stamp = trace['recorded']
+            near = self.db.execute("""SELECT recorded,sample FROM host WHERE recorded BETWEEN ? AND ?
+                ORDER BY ABS(recorded-?) LIMIT 1""", (stamp - 15, stamp + 15, stamp)).fetchone()
+            if near:
+                samples.setdefault(*near)
         devices = self.db.execute('SELECT profile,last_seen FROM browser_devices WHERE last_seen>=? ORDER BY last_seen DESC,profile',
                                   (now - DAY_SECONDS,))
         previous = self.db.execute('SELECT release,last_seen FROM releases WHERE release<>? ORDER BY last_seen DESC LIMIT 1',
@@ -404,11 +537,11 @@ class Store:
             'day': self.summary(day_since),
             'overview': {'hour': self.overview.report(hour_since, release, OPERATIONS),
                          'day': self.overview.report(day_since, None, OPERATIONS)},
-            'details': self.detail_traces(now - DETAIL_DAYS * DAY_SECONDS, release),
-            'dayDetails': self.detail_traces(now - DAY_SECONDS),
+            'details': latest,
+            'dayDetails': daily,
             'deviceProfiles': [dict(json.loads(profile), lastSeen=seen) for profile, seen in devices],
-            'system': system, 'comparison':comparison,
-            'history': [[stamp, json.loads(raw)] for stamp, raw in system_history],
+            'system': system, 'systemPeaks':self.system_peaks(now), 'comparison':comparison,
+            'history': [[stamp, json.loads(samples[stamp])] for stamp in sorted(samples, reverse=True)],
         }
 
 
@@ -425,11 +558,47 @@ def packet_from_wire(raw, key):
 def write_report(path, data):
     temporary = path.with_suffix('.tmp')
     try:
-        temporary.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+        serialized = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+        if len(serialized) > MAX_REPORT_BYTES:
+            data = dict(data, details=data.get('details', [])[:70], dayDetails=data.get('dayDetails', [])[:100],
+                        history=data.get('history', [])[:25], truncated=True)
+            serialized = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+            if len(serialized) > MAX_REPORT_BYTES:
+                data.update(details=[], dayDetails=[], history=[])
+                serialized = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+                if len(serialized) > MAX_REPORT_BYTES:
+                    return False
+        temporary.write_bytes(serialized)
         os.replace(temporary, path)
     except OSError:
         return False
     return True
+
+
+class PoolWindow:
+    def __init__(self):
+        self.values = Counter()
+        self.latest = None
+
+    def record(self, status):
+        self.latest = status
+        if status is None:
+            self.values['unavailable_samples'] += 1
+            return
+        queue = status['listen queue']
+        self.values['samples'] += 1
+        self.values['queued_samples'] += int(queue > 0)
+        self.values['peak_queue'] = max(self.values['peak_queue'], queue)
+        self.values['peak_active'] = max(self.values['peak_active'], status['active processes'])
+        self.values['limit_delta'] += status.get('limit_delta', 0)
+        self.values['slow_delta'] += status.get('slow_delta', 0)
+
+    def snapshot(self):
+        if not self.values:
+            return None
+        result = dict(self.latest or {}, **dict(self.values), available=self.latest is not None)
+        self.values.clear()
+        return result
 
 
 def collect(config, database_file, release, fpm_socket=None, apache_log=None):
@@ -447,10 +616,12 @@ def collect(config, database_file, release, fpm_socket=None, apache_log=None):
     edge = ApacheSampler(apache_log, set(OPERATIONS))
     live = LiveHostSampler(lambda sample: write_report(folder / 'live.json', sample))
     host_data, db_data = {}, {}
-    future = None
-    next_flush = next_host = next_db = next_cleanup = 0.0
+    pool = PoolWindow()
+    db_future = pool_future = None
+    next_flush = next_host = next_db = next_pool = next_cleanup = 0.0
     with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver, closing(store.db),
-          ThreadPoolExecutor(max_workers=1, thread_name_prefix='diagnostics-db') as sampler):
+          ThreadPoolExecutor(max_workers=2, thread_name_prefix='diagnostics-source') as sampler):
+        receiver.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 256 * 1024)
         receiver.bind(('127.0.0.1', port))
         if hasattr(socket, 'SIO_UDP_CONNRESET'):
             receiver.ioctl(socket.SIO_UDP_CONNRESET, False)
@@ -458,16 +629,23 @@ def collect(config, database_file, release, fpm_socket=None, apache_log=None):
             tick = time.monotonic()
             now = int(time.time())
             live.update(tick, now)
-            if future is not None and future.done():
-                db_data = future.result()
-                future = None
-            if tick >= next_db and future is None:
-                future = sampler.submit(db.sample)
-                next_db = tick + 45
+            if db_future is not None and db_future.done():
+                db_data = dict(db_future.result(), recorded=now)
+                db_future = None
+            if tick >= next_db and db_future is None:
+                db_future = sampler.submit(db.sample)
+                next_db = tick + 10
+            if pool_future is not None and pool_future.done():
+                pool.record(pool_future.result())
+                pool_future = None
+            if fpm_socket is not None and tick >= next_pool and pool_future is None:
+                pool_future = sampler.submit(host.sample_fpm)
+                next_pool = tick + 1
             snapshot = None
             if tick >= next_host:
                 host_data = host.sample()
-                snapshot = {'host': host_data, 'database': {k: v for k, v in db_data.items() if k != 'queries'}}
+                host_data['fpm'] = pool.snapshot()
+                snapshot = {'host': host_data, 'database': db_data}
                 next_host = tick + 15
             if tick >= next_flush:
                 for event, recorded in edge.read():
@@ -495,12 +673,14 @@ def collect(config, database_file, release, fpm_socket=None, apache_log=None):
                 live.watch(time.monotonic())
             elif packet is not None:
                 store.accept(packet, now, release)
+            else:
+                store.counters['wire_rejected'] += 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
-    parser.add_argument('--database-read-config', type=Path)
+    parser.add_argument('--database-read-config', type=Path, default=os.getenv('DLTK_DIAGNOSTICS_DB_READ_CONFIG') or None)
     parser.add_argument('--release', default='unknown')
     parser.add_argument('--fpm-status-socket', type=Path, default=os.getenv('DLTK_DIAGNOSTICS_FPM_STATUS_SOCKET') or None)
     parser.add_argument('--apache-timing-log', type=Path, default=os.getenv('DLTK_DIAGNOSTICS_APACHE_TIMING_LOG') or None)

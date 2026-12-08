@@ -350,14 +350,26 @@
       moveRow(row,Math.abs(delta)>1 ? delta : fallback,origin.remote);
     }
   }
-  async function fetchRows(wanted, search, excelColumns=null){
+  async function fetchRows(wanted, search, excelColumns=null, trigger='grid'){
     const url=window.VitrineGridScope.url('/api/vitrine/rows',{rowFilters:true,ids:wanted,search})+
       (excelColumns===null ? '' : '&excelColumns='+encodeURIComponent(excelColumns.join(',')));
-    const response=await fetch(url,{credentials:'same-origin'});
-    const result=await response.json().catch(() => null);
+    const timing=window.DltkPerformance?.http?.('load_rows',trigger);
+    let response;
+    try {
+      response=await fetch(url,{credentials:'same-origin'});
+    } catch (error) {
+      timing?.failed(error);
+      throw error;
+    }
+    timing?.headers(response);
+    const result=await response.json().catch(error => {
+      timing?.failed(error);
+      return null;
+    });
     const hasRows=Array.isArray(result?.rowIds) && typeof result.html==='string';
+    timing?.complete(hasRows && !result?.error);
     if (excelColumns!==null && ((response.ok && !result?.error && !hasRows) ||
-      (response.status===400 && result?.error?.code==='invalid_columns'))) return fetchRows(wanted,search);
+      (response.status===400 && result?.error?.code==='invalid_columns'))) return fetchRows(wanted,search,null,trigger);
     if(!response.ok||result?.error)throw Object.assign(new Error(result?.error?.message||'Не удалось загрузить строки.'),{status:response.status});
     if(!hasRows)throw new Error('Не удалось прочитать строки таблицы.');
     const template=document.createElement('template');
@@ -390,13 +402,13 @@
     const exportBatchSize=100;
     const excelColumns=window.VitrineGridScope.tableSlug==='vyvoz' && !document.body.dataset.vitrineCatalog ? columns : null;
     for(let start=0;start<missing.length;start+=exportBatchSize){
-      const result=await fetchRows(missing.slice(start,start+exportBatchSize),search,excelColumns);
+      const result=await fetchRows(missing.slice(start,start+exportBatchSize),search,excelColumns,'export');
       for(const row of result.rows)capture(row);
     }
     if(values.size!==selectedIds.length)throw new Error('Состав таблицы изменился. Скачайте Excel ещё раз.');
     return selectedIds.map(id=>values.get(id));
   }
-  async function page(number){
+  async function page(number, trigger='grid'){
     if(!usable())return;
     if(loaded.has(number)){loaded.delete(number);loaded.set(number,true);return;}
     if(pending.has(number))return pending.get(number);
@@ -411,10 +423,10 @@
     const task=(async()=>{
       const version=manifestVersion;
       const statusVersion=statusCatalogVersion;
-      const result=await fetchRows(requested,appliedSearch);
+      const result=await fetchRows(requested,appliedSearch,null,trigger);
       if(!usable())return;
       if(version!==manifestVersion){queue();return;}
-      if(statusVersion!==statusCatalogVersion)return page(number);
+      if(statusVersion!==statusCatalogVersion)return page(number,trigger);
       const received=new Set(result.rowIds);
       const missing=new Set(requested.filter(id=>!received.has(id)));
       if(missing.size){
@@ -713,7 +725,7 @@
   table.addEventListener('animationend',event=>{
     if (event.animationName==='vitrine-cell-saved') event.target.classList.remove('just-restored','just-row-selected');
   });
-  async function render(){
+  async function render(trigger='grid'){
     if(!usable()||window.VitrineGrid?.editing())return;
     const plan=viewportPlan;
     const reloadGeneration=loadedReloadGeneration;
@@ -756,14 +768,14 @@
     table.setAttribute('aria-busy','true');
     const statusVersion=statusCatalogVersion;
     try{
-      const needed=[];for(let p=windowStartPage;p<=windowEndPage;p++)needed.push(page(p));
+      const needed=[];for(let p=windowStartPage;p<=windowEndPage;p++)needed.push(page(p,trigger));
       await Promise.all(needed);if(!usable()||ticket!==generation||window.VitrineGrid?.editing())return;
       if (removedRows.size) {
         await animateRemovedRows();
         if (!usable() || ticket!==generation || window.VitrineGrid?.editing()) return;
         clearRemovedRows();
       }
-      if(statusVersion!==statusCatalogVersion)return render();
+      if(statusVersion!==statusCatalogVersion)return render(trigger);
       let rows=ids.slice(startRecord,endRecord).map(id=>cache.get(id));
       if(rows.some(row=>!row))throw new Error('Не удалось загрузить все строки окна. Повторите прокрутку.');
       const mountStarted=performance.now();
@@ -808,7 +820,7 @@
       prune();
       const upward=scroll.scrollTop<lastScrollTop;lastScrollTop=scroll.scrollTop;
       const ahead=upward?Math.floor(startRecord/pageSize)-1:Math.floor((endRecord-1)/pageSize)+1;
-      if(!plan?.scopedRefresh&&!plan?.selectionChanged&&ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead).catch(()=>{});
+      if(!plan?.scopedRefresh&&!plan?.selectionChanged&&ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead,'prefetch').catch(()=>{});
     }catch(error){if(ticket===generation)report(error);}
     finally{
       if(ticket===generation){
@@ -856,7 +868,7 @@
     } else {
       viewportPlan=plan;
       first=-1;
-      await render();
+      await render('calendar');
     }
     if (ticket!==tripDayJump || first<0 || unit<first || unit>=last) return;
     lastLiveViewport=captureViewport();
@@ -983,7 +995,7 @@
     const index=positions.get(key) ?? dateLayout?.draft(key)?.index;
     if(index===undefined)return null;
     const ticket=++navigationGeneration;
-    if (!dateLayout?.draft(key)) await page(Math.floor(index/pageSize));
+    if (!dateLayout?.draft(key)) await page(Math.floor(index/pageSize),'keyboard');
     if(ticket!==navigationGeneration)return null;
     ensureVisible(index,key);await render();if(ticket!==navigationGeneration)return null;
     const target=(inlineDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+cell.dataset.column+'"]:not([hidden])');
@@ -1010,11 +1022,11 @@
       if(ready.dataset.column!==cell.dataset.column)window.VitrineGrid.reveal(ready);
       const offset=index%pageSize;
       const ahead=Math.floor(index/pageSize)+(offset>pageSize*.6?1:offset<pageSize*.4?-1:0);
-      if(ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead).catch(()=>{});
+      if(ahead>=0&&ahead*pageSize<ids.length&&!loaded.has(ahead))page(ahead,'prefetch').catch(()=>{});
       return true;
     }
     (async()=>{
-      if (!dateLayout?.draft(key)) await page(Math.floor(index/pageSize));
+    if (!dateLayout?.draft(key)) await page(Math.floor(index/pageSize),'keyboard');
       if(ticket!==navigationGeneration)return;
       ensureVisible(index,key);await render();if(ticket!==navigationGeneration)return;
       const target=(inlineDraftRows.get(key)??cache.get(Number(key)))?.querySelector('td[data-column="'+columns[c]+'"]');

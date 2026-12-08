@@ -13,6 +13,8 @@ import socket
 import struct
 import time
 
+MAX_OBSERVATION_MS = 3600000
+
 
 def pressure(path):
     result = {}
@@ -63,6 +65,7 @@ class HostSampler:
         self.directory = directory or Path.cwd()
         self.prev_cpu = {}
         self.prev_disk = {}
+        self.prev_tcp = {}
         self.disk_nodes = None
         self.prev_fpm = {}
         self.prev_services = {}
@@ -76,17 +79,20 @@ class HostSampler:
             values['disk_free_mib'] = round(shutil.disk_usage(self.directory).free / 2**20)
         except OSError:
             pass
-        values['fpm'] = None
+        return values
+
+    def sample_fpm(self):
         if self.fpm_socket:
             try:
                 status = fpm_status(self.fpm_socket)
                 if self.prev_fpm.get('start time') == status['start time']:
-                    status['limit_delta'] = max(0, status['max children reached'] - self.prev_fpm['max children reached'])
+                    for key, name in (('max children reached', 'limit_delta'), ('slow requests', 'slow_delta')):
+                        status[name] = max(0, status[key] - self.prev_fpm[key])
                 self.prev_fpm = status.copy()
-                values['fpm'] = status
+                return status
             except (OSError, ValueError, IndexError, KeyError, TypeError, AttributeError):
                 pass
-        return values
+        return None
 
     def quick(self):
         """Use the same host counters without reading disks, pressure or services."""
@@ -138,7 +144,25 @@ class HostSampler:
                 pass
         self.disk_linux(values)
         self.service_usage(values)
+        self.tcp_linux(values)
         return values
+
+    def tcp_linux(self, values):
+        names = {'Tcp': {'RetransSegs': 'retransmitted'}, 'TcpExt': {
+            'ListenDrops': 'listen_drops', 'ListenOverflows': 'listen_overflows', 'TCPTimeouts': 'timeouts'}}
+        counters = {}
+        for path, group in (('/proc/net/snmp', 'Tcp'), ('/proc/net/netstat', 'TcpExt')):
+            try:
+                lines = [line.split()[1:] for line in Path(path).read_text().splitlines() if line.startswith(group + ':')]
+                header, counts = lines
+                fields = dict(zip(header, counts, strict=True))
+                counters.update({target: int(fields[key]) for key, target in names[group].items() if key in fields})
+            except (OSError, ValueError):
+                continue
+        if counters:
+            values['tcp_delta'] = {key: value - self.prev_tcp[key] for key, value in counters.items()
+                                   if key in self.prev_tcp and value >= self.prev_tcp[key]}
+            self.prev_tcp = counters
 
     def disk_linux(self, values):
         if self.disk_nodes is None:
@@ -243,7 +267,8 @@ class LiveHostSampler:
 class DatabaseSampler:
     STATUS = ('Threads_running', 'Threads_connected', 'Uptime', 'Innodb_buffer_pool_reads',
               'Innodb_buffer_pool_read_requests', 'Innodb_data_reads', 'Innodb_data_writes',
-              'Innodb_row_lock_waits', 'Innodb_row_lock_time', 'Created_tmp_disk_tables')
+              'Innodb_row_lock_waits', 'Innodb_row_lock_time', 'Innodb_row_lock_current_waits',
+              'Created_tmp_disk_tables', 'Performance_schema_digest_lost')
 
     def __init__(self, app_config, profile):
         self.app_config = app_config
@@ -251,6 +276,8 @@ class DatabaseSampler:
         self.last = {}
         self.digests = {}
         self.last_poll = None
+        self.digest_poll = None
+        self.query_metrics = {}
 
     def sample(self):
         if self.profile is None:
@@ -275,6 +302,7 @@ class DatabaseSampler:
                 return self.measure(cursor, pymysql.MySQLError)
         except (pymysql.MySQLError, OSError, ValueError, KeyError, ConfigError):
             self.last, self.digests, self.last_poll = {}, {}, None
+            self.digest_poll, self.query_metrics = None, {}
             return {'available': False, 'reason': 'unavailable'}
 
     def measure(self, cursor, mysql_error):
@@ -286,35 +314,22 @@ class DatabaseSampler:
         delta = {}
         if self.last and not restarted:
             for key, value in status.items():
-                if key.startswith(('innodb_', 'created_')) and value >= self.last.get(key, value):
+                if key != 'innodb_row_lock_current_waits' and key.startswith(('innodb_', 'created_', 'performance_schema_')) and value >= self.last.get(key, value):
                     delta[key] = value - self.last[key]
         if restarted:
             self.digests = {}
+            self.digest_poll = None
         result = {'available': True, 'status': status, 'delta': delta, 'restart': restarted}
         if self.last_poll is not None:
             result['interval_s'] = round(now - self.last_poll)
         self.last, self.last_poll = status, now
 
-        result['queries'] = None
-        try:
-            cursor.execute("""SELECT DIGEST, COUNT_STAR, SUM_TIMER_WAIT, SUM_ROWS_EXAMINED, SUM_CREATED_TMP_DISK_TABLES
-                FROM performance_schema.events_statements_summary_by_digest
-                WHERE SCHEMA_NAME = %s AND DIGEST IS NOT NULL AND LAST_SEEN >= NOW() - INTERVAL 10 MINUTE
-                ORDER BY LAST_SEEN DESC LIMIT 256""", (self.app_config['db_name'],))
-            active = {digest: (calls, elapsed, examined, tmp) for digest, calls, elapsed, examined, tmp in cursor.fetchall()}
-            rows = []
-            for digest, counters in active.items():
-                if digest not in self.digests:
-                    continue
-                calls, elapsed, examined, tmp = tuple(now - last for now, last in zip(counters, self.digests[digest]))
-                if calls > 0 and min(elapsed, examined, tmp) >= 0:
-                    rows.append({'id': digest[:12], 'count': calls, 'total_ms': round(elapsed / 1e9, 1),
-                                 'mean_ms': round(elapsed / calls / 1e9, 1), 'examined': examined, 'tmp_disk': tmp})
-            result['queries_warming_up'] = not self.digests
-            self.digests = active
-            result['queries'] = sorted(rows, key=lambda row: row['total_ms'], reverse=True)[:10]
-        except mysql_error:
-            self.digests = {}
+        if self.digest_poll is None or now - self.digest_poll >= 45:
+            self.query_metrics = self.sample_digests(cursor, mysql_error)
+            self.digest_poll = now
+        result.update(self.query_metrics)
+        if delta.get('performance_schema_digest_lost', 0) > 0:
+            result['digest_overflow'] = True
 
         result['lock_waits'] = None
         try:
@@ -327,6 +342,30 @@ class DatabaseSampler:
         except mysql_error:
             pass
         return result
+
+    def sample_digests(self, cursor, mysql_error):
+        try:
+            cursor.execute("""SELECT /*+ MAX_EXECUTION_TIME(500) */ DIGEST, COUNT_STAR, SUM_TIMER_WAIT,
+                    SUM_ROWS_EXAMINED, SUM_CREATED_TMP_DISK_TABLES
+                FROM performance_schema.events_statements_summary_by_digest
+                WHERE SCHEMA_NAME = %s AND DIGEST IS NOT NULL AND LAST_SEEN >= NOW() - INTERVAL 10 MINUTE
+                ORDER BY LAST_SEEN DESC LIMIT 256""", (self.app_config['db_name'],))
+            active = {digest: (calls, elapsed, examined, tmp) for digest, calls, elapsed, examined, tmp in cursor.fetchall()}
+        except mysql_error:
+            self.digests = {}
+            return {'queries': None, 'queries_state': 'unavailable'}
+        rows = []
+        for digest, counters in active.items():
+            if digest not in self.digests:
+                continue
+            calls, elapsed, examined, tmp = (current - last for current, last in zip(counters, self.digests[digest]))
+            if calls > 0 and min(elapsed, examined, tmp) >= 0:
+                rows.append({'id': digest[:12], 'count': calls, 'total_ms': round(elapsed / 1e9, 1),
+                             'mean_ms': round(elapsed / calls / 1e9, 1), 'examined': examined, 'tmp_disk': tmp})
+        state = 'ok' if self.digests else 'warming_up' if active else 'no_schema_digests'
+        self.digests = active
+        return {'queries': sorted(rows, key=lambda row: row['total_ms'], reverse=True)[:10],
+                'queries_state': state, 'queries_warming_up': state == 'warming_up'}
 
 class ApacheSampler:
     """Tail a DLTK-only access log containing numeric fields and one timing header."""
@@ -374,32 +413,56 @@ class ApacheSampler:
             self.discarded += 1
         events = []
         for line in lines:
+            line = line.removesuffix(b'\r')
             if len(line) > 1024:
                 self.discarded += 1
                 continue
             try:
-                stamp, microseconds, status, size, header = line.split(b'\t', 4)
+                fields = line.split(b'\t')
+                if len(fields) not in (5, 11):
+                    raise ValueError('Unrecognized Apache log format')
+                stamp, microseconds, status, size, header = fields[:5]
                 stamp, micros, status, size = map(int, (stamp, microseconds, status, size))
                 start_us = stamp if stamp >= 10**14 else None
-                if start_us is not None:
-                    stamp = start_us // 1_000_000
-                if abs(time.time() - stamp) > 300 or not 0 <= micros <= 180_000_000 or not 100 <= status <= 599:
+                started = start_us / 1_000_000 if start_us is not None else stamp
+                completed = int(started + micros / 1_000_000) if start_us is not None else stamp
+                if abs(time.time() - completed) > 300 or micros < 0 or not 100 <= status <= 599:
                     continue
+                stages = {'edge_response_kib':round(max(0, size)/1024, 1)}
+                aborted = False
+                encoding = None
+                if len(fields) == 11:
+                    first, sent, connection, content_encoding, original, compressed = fields[5:]
+                    aborted = connection == b'X'
+                    if content_encoding in (b'gzip', b'br', b'zstd', b'identity'):
+                        encoding = content_encoding.decode('ascii')
+                    if first.isdigit() and int(first) <= micros:
+                        stages['edge_ttfb'] = round(int(first) / 1000, 1)
+                        stages['edge_send'] = round((micros - int(first)) / 1000, 1)
+                    for key, value in (('edge_wire_kib', sent), ('edge_original_kib', original), ('edge_compressed_kib', compressed)):
+                        if value.isdigit():
+                            stages[key] = round(int(value) / 1024, 1)
                 tag = self.HEADER.search(header)
                 if tag:
                     request_id, operation = (field.decode('ascii') for field in tag.groups())
                     if operation not in self.operations:
                         continue
-                elif status >= 500:
+                elif status >= 500 or aborted:
                     request_id, operation = token_hex(12), 'edge_error'
                 else:
                     continue
-                event = dict(source='edge', id=request_id, op=operation, ms=round(micros/1000, 1),
-                    outcome='timeout' if status == 504 else ('error' if status >= 400 else 'ok'),
-                    status=status, stages={'edge_response_kib':round(size/1024, 1)})
+                event = dict(source='edge', id=request_id, op=operation, ms=min(MAX_OBSERVATION_MS, round(micros/1000, 1)),
+                    outcome='timeout' if status == 504 else ('error' if status >= 400 or aborted else 'ok'),
+                    status=status, stages=stages)
+                if micros > MAX_OBSERVATION_MS * 1000:
+                    event['duration_capped'] = True
+                if aborted:
+                    event['failure'] = 'connection_aborted'
+                if encoding:
+                    event['encoding'] = encoding
                 if tag and start_us is not None:
                     event['apache_start_us'] = start_us
-                events.append((event, stamp))
+                events.append((event, completed))
             except ValueError:
                 self.discarded += 1
         return events

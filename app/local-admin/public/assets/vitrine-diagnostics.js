@@ -34,11 +34,15 @@
   }
 
   function rounded(value) {
-    return Math.max(0, Math.min(180000, Math.round(value * 10) / 10));
+    return Math.max(0, Math.min(3600000, Math.round(value * 10) / 10));
   }
 
   function queue(record) {
-    if (pending.length === 72) pending.shift();
+    if (pending.length === 72) {
+      const routine = pending.findIndex(item => !(item.source === 'client_http' && item.failure && item.failure !== 'cancelled'));
+      if (routine < 0 && !(record.source === 'client_http' && record.failure && record.failure !== 'cancelled')) return;
+      pending.splice(Math.max(0, routine), 1);
+    }
     pending.push(record);
   }
 
@@ -52,7 +56,12 @@
       method: 'POST', credentials: 'same-origin', keepalive: true,
       headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
       body: JSON.stringify(records)
-    }).catch(() => {}).finally(() => { sending = false; });
+    }).then(response => {
+      if (response.status < 500) return;
+      for (const record of records) if (record.source === 'client_http' && record.failure) queue(record);
+    }, () => {
+      for (const record of records) if (record.source === 'client_http' && record.failure) queue(record);
+    }).finally(() => { sending = false; });
   }
 
   function observe(type, callback, options = {}) {
@@ -88,6 +97,10 @@
       download: rounded(entry.responseEnd - entry.responseStart),
       wait: rounded(entry.requestStart - entry.startTime)
     };
+    for (const [field, bytes] of [['wire_kib', entry.transferSize], ['encoded_kib', entry.encodedBodySize],
+      ['decoded_kib', entry.decodedBodySize]]) {
+      if (Number.isFinite(bytes) && bytes > 0) record[field] = rounded(bytes / 1024);
+    }
     if (visibleAfter !== null) {
       record.paint = rounded(visibleAfter - entry.startTime);
       record.paint_after = rounded(visibleAfter - entry.responseEnd);
@@ -183,10 +196,42 @@
     } else if (liveSince !== null && !disconnected) {
       liveSince = performance.now();
       disconnected = true;
+      recordBrowser('live_disconnect_start', 0);
     }
   });
 
   window.DltkPerformance = Object.freeze({
+    reportPaint(response, started, renderStarted, current) {
+      const correlation = response?.headers.get('Server-Timing')?.match(/\bdltk;desc="([a-f0-9]{24})\.[a-z_]+"/)?.[1];
+      if (!correlation) return;
+      afterPaint(time => {
+        if (current()) queue({source: 'client_paint', id: correlation, ms: rounded(time - started),
+          paint_after: rounded(time - renderStarted)});
+      });
+    },
+    http(op, trigger) {
+      const started = performance.now();
+      let response, headersAt, finished = false;
+      const record = failure => {
+        if (finished) return;
+        finished = true;
+        const now = performance.now();
+        const elapsed = now - started;
+        if (!failure && elapsed < 500) return;
+        const header = response?.headers.get('Server-Timing');
+        const correlation = header?.match(/\bdltk;desc="([a-f0-9]{24})\.[a-z_]+"/)?.[1];
+        const sample = {source: 'client_http', id: correlation || id(), op, trigger, ms: rounded(elapsed)};
+        if (response?.status) sample.status = response.status;
+        if (headersAt !== undefined) sample.body_read = rounded(now - headersAt);
+        if (failure) sample.failure = failure;
+        queue(sample);
+      };
+      return {
+        headers(value) { response = value; headersAt = performance.now(); },
+        complete(valid = true) { record(!response?.ok ? 'http' : valid ? null : 'invalid_response'); },
+        failed(error) { record(error?.name === 'AbortError' ? 'cancelled' : response ? 'body' : 'network'); }
+      };
+    },
     visible(operation, started, trace) {
       if (operation !== 'live_apply') return;
       const correlation = typeof trace === 'string' && /^[a-f0-9]{24}$/.test(trace) ? trace : id();
@@ -194,6 +239,7 @@
     }
   });
   setInterval(flush, 30000);
+  window.addEventListener('online', () => flush());
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   window.addEventListener('pagehide', flush);
 })();

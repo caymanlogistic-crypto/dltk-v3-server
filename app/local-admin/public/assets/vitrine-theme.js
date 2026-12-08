@@ -41,6 +41,8 @@
     const login = (window.DltkPaths?.path('/login') ?? '/login');
     const vitrine = (window.DltkPaths?.path('/vitrine') ?? '/vitrine');
     if (current.pathname!==login || next.pathname!==vitrine || next.searchParams.get('from')!=='login') {
+      // Intentionally skipped transitions reject ready even when navigation succeeds.
+      event.viewTransition.ready?.catch(() => {});
       event.viewTransition.skipTransition();
     }
   });
