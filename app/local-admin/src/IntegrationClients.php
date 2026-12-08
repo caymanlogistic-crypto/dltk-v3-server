@@ -2,15 +2,13 @@
 declare(strict_types=1);
 
 final class IntegrationServiceError extends RuntimeException {
-    public function __construct(public readonly string $kind, string $message) {
+    public function __construct(public readonly string $kind, string $message, public readonly ?int $httpStatus=null) {
         parent::__construct($message);
     }
 }
 
-const INTEGRATION_MAX_API='https://platform-api2.max.ru';
-
 // Adapted from the isolated DLTK API Tests/check-all.php HTTP transport.
-function integration_http_json(string $service, string $url, ?array $payload, array $headers): array {
+function integration_http_json(string $service, string $url, ?array $payload, array $headers, ?string $proxy=null): array {
     if (!function_exists('curl_init')) {
         throw new IntegrationServiceError('unavailable','На сервере недоступен HTTP-клиент интеграций.');
     }
@@ -31,10 +29,7 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
     if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
         $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
     }
-    if ($service==='Telegram' && !getenv('HTTPS_PROXY') && !getenv('https_proxy')) {
-        $proxy=getenv('http_proxy') ?: getenv('HTTP_PROXY');
-        if ($proxy) $options[CURLOPT_PROXY]=$proxy;
-    }
+    if ($proxy!==null) $options[CURLOPT_PROXY]=$proxy;
     $headers[]='Accept: application/json';
     if ($payload!==null) {
         $headers[]='Content-Type: application/json; charset=utf-8';
@@ -47,146 +42,20 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
         throw new IntegrationServiceError('unavailable',"Не удалось подключиться к $service.");
     }
     $status=curl_getinfo($connection,CURLINFO_RESPONSE_CODE);
-    if ($status===403 && $service==='MAX' && $payload!==null) {
-        throw new IntegrationServiceError('forbidden','MAX не разрешил боту отправить сообщение в этот чат.');
-    }
     if (in_array($status,[401,403],true)) {
-        throw new IntegrationServiceError('credentials',"$service отклонил учётные данные.");
+        throw new IntegrationServiceError('credentials',"$service отклонил учётные данные.",$status);
     }
-    if ($status===429) throw new IntegrationServiceError('rate_limit',"$service ограничил частоту запросов. Повторите позже.");
-    if ($status!==200) throw new IntegrationServiceError('upstream',"$service не выполнил запрос.");
+    if ($status===429) throw new IntegrationServiceError('rate_limit',"$service ограничил частоту запросов. Повторите позже.",$status);
+    if ($status!==200) throw new IntegrationServiceError('upstream',"$service не выполнил запрос.",$status);
     try {
         $data=json_decode($body,true,64,JSON_THROW_ON_ERROR);
     } catch (JsonException) {
         $data=null;
     }
-    if (!is_array($data)) throw new IntegrationServiceError('response',"$service вернул неожиданный ответ.");
+    if (!is_array($data)) throw new IntegrationServiceError('response',"$service вернул неожиданный ответ.",$status);
     return $data;
 }
 
-function integration_key_valid(string $field, string $value, string $provider=''): bool {
-    $pattern=$field==='token' && $provider!=='max' ? '/^[0-9]{6,16}:[A-Za-z0-9_-]{20,128}$/D' : '/^[A-Za-z0-9_-]{8,256}$/D';
-    return preg_match($pattern,$value)===1;
-}
-
-function integration_telegram_request(string $token, string $method, ?array $payload, ?callable $transport): array {
-    if (!in_array($method,['getMe','sendMessage'],true)) throw new LogicException('Unsupported Telegram operation.');
-    if (!integration_key_valid('token',$token)) throw new IntegrationServiceError('credentials','Проверьте токен Telegram.');
-    $transport??='integration_http_json';
-    $data=$transport('Telegram','https://api.telegram.org/bot'.$token.'/'.$method,$payload,[]);
-    if (($data['ok']??null)!==true || !is_array($data['result']??null)) {
-        throw new IntegrationServiceError('response','Telegram не подтвердил запрос.');
-    }
-    return $data['result'];
-}
-
-function integration_telegram_get_me(string $token, ?callable $transport=null): array {
-    $bot=integration_telegram_request($token,'getMe',null,$transport);
-    if (!is_int($bot['id']??null) || $bot['id']<=0 || ($bot['is_bot']??null)!==true
-        || !is_string($bot['username']??null) || $bot['username']==='') {
-        throw new IntegrationServiceError('response','Telegram не подтвердил данные бота.');
-    }
-    return ['id'=>$bot['id'],'username'=>$bot['username']];
-}
-
-function integration_telegram_send_message(string $token, int $chatId, string $text, ?callable $transport=null): int {
-    if ($chatId===0 || trim($text)==='' || mb_strlen($text,'UTF-8')>4096) {
-        throw new IntegrationServiceError('input','Укажите чат и текст сообщения Telegram.');
-    }
-    $message=integration_telegram_request($token,'sendMessage',['chat_id'=>$chatId,'text'=>$text],$transport);
-    if (!is_int($message['message_id']??null)) {
-        throw new IntegrationServiceError('response','Telegram не подтвердил отправку сообщения.');
-    }
-    return $message['message_id'];
-}
-
-function integration_max_request(string $token, string $path, ?array $payload, ?callable $transport): array {
-    if (!integration_key_valid('token',$token,'max')) throw new IntegrationServiceError('credentials','Проверьте токен MAX.');
-    $transport??='integration_http_json';
-    return $transport('MAX',INTEGRATION_MAX_API.$path,$payload,['Authorization: '.$token]);
-}
-
-function integration_max_get_me(string $token, ?callable $transport=null): array {
-    $bot=integration_max_request($token,'/me',null,$transport);
-    $username=$bot['username']??null;
-    if (!is_int($bot['user_id']??null) || $bot['user_id']<=0 || ($bot['is_bot']??null)!==true
-        || ($username!==null && !is_string($username))) {
-        throw new IntegrationServiceError('response','MAX не подтвердил данные бота.');
-    }
-    return ['id'=>$bot['user_id'],'username'=>$username];
-}
-
-function integration_max_send_message(string $token, int $chatId, string $text, bool $notify=true, ?callable $transport=null, array $attachments=[]): string {
-    if ($chatId===0 || trim($text)==='' || mb_strlen($text,'UTF-8')>4000) {
-        throw new IntegrationServiceError('input','Укажите чат MAX и текст до 4000 символов.');
-    }
-    $payload=['text'=>$text,'notify'=>$notify];
-    if ($attachments) $payload['attachments']=$attachments;
-    $result=integration_max_request($token,'/messages?chat_id='.$chatId,$payload,$transport);
-    $id=$result['message']['body']['mid']??null;
-    if (($result['message']['recipient']['chat_id']??null)!==$chatId || !is_string($id) || $id==='') {
-        throw new IntegrationServiceError('response','MAX не подтвердил отправку сообщения в указанный чат.');
-    }
-    return $id;
-}
-
-function integration_dadata_suggestions(string $apiKey, string $method, array $query, ?callable $transport): array {
-    if (!in_array($method,['findById/party','suggest/address'],true)) throw new LogicException('Unsupported DaData operation.');
-    if (!integration_key_valid('apiKey',$apiKey)) throw new IntegrationServiceError('credentials','Проверьте API-ключ DaData.');
-    $transport??='integration_http_json';
-    $payload=$transport('DaData','https://suggestions.dadata.ru/suggestions/api/4_1/rs/'.$method,$query,
-        ['Authorization: Token '.$apiKey]);
-    $suggestions=$payload['suggestions']??null;
-    if (!is_array($suggestions) || !array_is_list($suggestions)) {
-        throw new IntegrationServiceError('response','DaData не вернула список результатов.');
-    }
-    return $suggestions;
-}
-
-function integration_dadata_find_company(string $apiKey, string $inn, ?string $kpp=null, ?callable $transport=null): array {
-    if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)
-        || ($kpp!==null && !preg_match('/^[0-9]{9}$/D',$kpp))) {
-        throw new IntegrationServiceError('input','Проверьте формат ИНН и КПП.');
-    }
-    $query=['query'=>$inn]+($kpp===null ? [] : ['kpp'=>$kpp]);
-    $companies=[];
-    foreach (integration_dadata_suggestions($apiKey,'findById/party',$query,$transport) as $entry) {
-        $data=$entry['data']??null;
-        if (!is_array($data) || ($data['inn']??null)!==$inn || ($kpp!==null && ($data['kpp']??null)!==$kpp)) continue;
-        $companies[]=[
-            'name'=>$entry['value']??null,
-            'inn'=>$data['inn'],
-            'kpp'=>$data['kpp']??null,
-            'ogrn'=>$data['ogrn']??null,
-            'status'=>$data['state']['status']??null,
-            'branch_type'=>$data['branch_type']??null,
-            'address'=>$data['address']['unrestricted_value']??null,
-        ];
-    }
-    return $companies;
-}
-
-function integration_dadata_suggest_addresses(string $apiKey, string $address, int $count=5, ?callable $transport=null): array {
-    if (trim($address)==='' || mb_strlen($address,'UTF-8')>300 || $count<1 || $count>20) {
-        throw new IntegrationServiceError('input','Проверьте адрес и количество подсказок.');
-    }
-    $addresses=[];
-    foreach (integration_dadata_suggestions($apiKey,'suggest/address',['query'=>$address,'count'=>$count],$transport) as $entry) {
-        $formatted=$entry['unrestricted_value']??null;
-        $data=$entry['data']??null;
-        if (!is_string($formatted) || $formatted==='' || !is_array($data)) {
-            throw new IntegrationServiceError('response','DaData вернула неожиданный формат адреса.');
-        }
-        $result=['address'=>$formatted];
-        foreach ([
-            'postal_code'=>'postal_code','country'=>'country','region'=>'region_with_type','city'=>'city_with_type',
-            'city_district'=>'city_district_with_type','settlement'=>'settlement_with_type','street'=>'street_with_type',
-            'house'=>'house','block'=>'block','flat'=>'flat','fias_id'=>'fias_id','fias_level'=>'fias_level',
-            'latitude'=>'geo_lat','longitude'=>'geo_lon',
-        ] as $key=>$field) {
-            $result[$key]=$data[$field]??null;
-        }
-        $addresses[]=$result;
-    }
-    return $addresses;
+function integration_key_valid(string $value): bool {
+    return preg_match('/^[A-Za-z0-9_-]{8,256}$/D',$value)===1;
 }

@@ -168,7 +168,7 @@ function integration_onec_run(array $requests, array $keys, string $source, ?cal
     $parameters=integration_onec_parameters();
     $parameters['odataLogin']=$keys['login']??'';
     $parameters['method']='GET';
-    $actor=workspace_current_user();
+    workspace_current_user();
     $started=hrtime(true);
     $state='ok';
     $details=[];
@@ -186,7 +186,7 @@ function integration_onec_run(array $requests, array $keys, string $source, ?cal
         $state='unavailable';
     }
     require_once __DIR__.'/IntegrationConnectionJournal.php';
-    integration_connection_journal_add((int)$actor['id'],$actor['name'],mb_substr($source,0,180),$state,
+    integration_connection_journal_add('onec-demo',mb_substr($source,0,180),$state,
         (int)round((hrtime(true)-$started)/1000000),$parameters,$details);
     return ['outcome'=>$state,'results'=>$results];
 }

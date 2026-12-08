@@ -4,11 +4,11 @@ declare(strict_types=1);
 require_once __DIR__.'/Integrations.php';
 
 const WORKSPACE_INTEGRATION_ROWS=[
-    1=>['provider'=>'telegram','title'=>'Telegram','fields'=>['B'=>['token','Токен бота']]],
-    2=>['provider'=>'dadata','title'=>'DaData','fields'=>['B'=>['apiKey','API-ключ'],'C'=>['secretKey','Секрет для стандартизации']]],
-    3=>['provider'=>'mail','title'=>'Системная почта','fields'=>['B'=>['login','Логин'],'C'=>['password','Пароль']]],
-    4=>['provider'=>'max','title'=>'MAX','fields'=>['B'=>['token','Токен бота']]],
-    5=>['provider'=>'onec-demo','title'=>'1С ДЛТК (Демо)','fields'=>['B'=>['login','Логин 1С'],'C'=>['password','Пароль 1С']]],
+    1=>['provider'=>'telegram','fields'=>['B'=>['token','Токен бота']]],
+    2=>['provider'=>'dadata','fields'=>['B'=>['apiKey','API-ключ'],'C'=>['secretKey','Секрет для стандартизации']]],
+    3=>['provider'=>'mail','fields'=>['B'=>['login','Логин'],'C'=>['password','Пароль']]],
+    4=>['provider'=>'max','fields'=>['B'=>['token','Токен бота']]],
+    5=>['provider'=>'onec-demo','fields'=>['B'=>['login','Логин 1С'],'C'=>['password','Пароль 1С']]],
 ];
 
 function workspace_integration_require(): void {
@@ -38,13 +38,14 @@ function workspace_integration_grid_data(?array $requestedRows, bool $complete, 
     $rowIds=$rows=[];
     foreach (WORKSPACE_INTEGRATION_ROWS as $id=>$rowType) {
         $state=integrations_status($rowType['provider'],$states[$rowType['provider']]);
-        $values=['A'=>$rowType['title'],'D'=>$state['checkText']];
+        $title=INTEGRATION_NAMES[$rowType['provider']];
+        $values=['A'=>$title,'D'=>$state['checkText']];
         if ($search!=='' && mb_stripos(implode(' ',$values),$search)===false) continue;
         $rowIds[]=$id;
         if (!$complete && $requestedRows!==null && !in_array($id,$requestedRows,true)) continue;
         $rows[]=[
             'rowIndex'=>$id, 'rowLabel'=>count($rowIds), 'values'=>$values, 'rowActions'=>true,
-            'integration'=>$rowType+$state,
+            'integration'=>$rowType+['title'=>$title]+$state,
         ];
     }
     return [

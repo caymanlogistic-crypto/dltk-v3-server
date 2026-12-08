@@ -1,14 +1,26 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/IntegrationOnec.php';
+require_once __DIR__.'/Integrations.php';
+
+const INTEGRATION_CONNECTION_OUTCOMES=[
+    'ok'=>'Успешно','credentials'=>'Ошибка входа','forbidden'=>'Нет доступа',
+    'rate_limit'=>'Превышен лимит запросов','upstream'=>'Ошибка сервиса',
+    'response'=>'Неожиданный ответ','unavailable'=>'Подключение недоступно',
+];
+
+function integration_connection_outcome_label(string $provider,string $outcome): string {
+    $labels=$provider==='onec-demo' ? INTEGRATION_ONEC_OUTCOMES : INTEGRATION_CONNECTION_OUTCOMES;
+    return $labels[$outcome]??$outcome;
+}
 
 function integration_connection_journal_add(
-    int $actorId,string $actor,string $source,string $outcome,int $duration,array $parameters,array $checks
+    string $provider,string $source,string $outcome,int $duration,array $parameters,array $checks
 ): void {
+    $actor=workspace_current_user();
     wquery('INSERT INTO integration_connection_journal
-        (actor_id, actor_name, source, outcome, duration_ms, parameters_json, checks_json)
-        VALUES (?,?,?,?,?,?,?)',[$actorId,$actor,$source,$outcome,$duration,wjson($parameters),wjson($checks)]);
+        (provider, actor_id, actor_name, source, outcome, duration_ms, parameters_json, checks_json)
+        VALUES (?,?,?,?,?,?,?,?)',[$provider,(int)$actor['id'],$actor['name'],$source,$outcome,$duration,wjson($parameters),wjson($checks)]);
 }
 
 function integration_connection_journal_page(array $query): array {
@@ -21,8 +33,20 @@ function integration_connection_journal_page(array $query): array {
         $values[]=$before;
     }
     if ($search!=='') {
-        $where[]='(INSTR(actor_name,?) > 0 OR INSTR(source,?) > 0 OR INSTR(outcome,?) > 0)';
-        array_push($values,$search,$search,array_search($search,INTEGRATION_ONEC_OUTCOMES,true)?:$search);
+        $matches=['INSTR(actor_name,?) > 0','INSTR(source,?) > 0','INSTR(CONVERT(outcome USING utf8mb4),?) > 0'];
+        array_push($values,$search,$search,$search);
+        foreach ([
+            'provider'=>INTEGRATION_NAMES,
+            "provider <> 'onec-demo' AND outcome"=>INTEGRATION_CONNECTION_OUTCOMES,
+            "provider = 'onec-demo' AND outcome"=>INTEGRATION_ONEC_OUTCOMES,
+        ] as $clause=>$labels) {
+            $keys=array_keys(array_filter($labels,static fn(string $label): bool=>mb_stripos($label,$search)!==false));
+            if ($keys) {
+                $matches[]='('.$clause.' IN ('.implode(',',array_fill(0,count($keys),'?')).'))';
+                array_push($values,...$keys);
+            }
+        }
+        $where[]='('.implode(' OR ',$matches).')';
     }
     $filter=$where ? ' WHERE '.implode(' AND ',$where) : '';
     $rows=wquery('SELECT * FROM integration_connection_journal'.$filter.' ORDER BY id DESC LIMIT 51',$values)->fetchAll();

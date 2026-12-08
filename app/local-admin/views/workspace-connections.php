@@ -14,7 +14,7 @@ $utc=new DateTimeZone('UTC');
 ?>
 <form class="ws-toolbar" method="get" action="<?= $escape(app_url_path('/workspace')) ?>">
   <input type="hidden" name="section" value="connections">
-  <label class="ws-field">Поиск по сотруднику, источнику или результату
+  <label class="ws-field">Поиск по интеграции, сотруднику, источнику или результату
     <input class="field-input" type="search" name="q" maxlength="120" value="<?= $escape($journal['search']) ?>">
   </label>
   <button class="btn btn-primary" type="submit">Показать</button>
@@ -34,27 +34,33 @@ $utc=new DateTimeZone('UTC');
         $timestamp=(new DateTimeImmutable($entry['created_at'],$utc))->setTimezone($timezone);
         $checkCount=count(array_filter($checks,static fn(array $check): bool=>$check['outcome']==='ok'));
         $detailId='connection-details-'.(int)$entry['id'];
-        $transport=$settings['transport']??'vpn';
-        $parameters=[
-            'OData'=>$settings['method'].' '.$settings['url'],
-            'Логин 1С'=>$settings['odataLogin']?:'—',
-            'Подключение'=>match ($transport) {
-                'direct'=>'Прямое HTTPS',
-                'vpn'=>'OpenVPN',
-                default=>'Режим не настроен',
-            },
-        ];
-        if ($transport==='vpn') $parameters+=[
-            'Профиль OpenVPN'=>$settings['profile']?:'—',
-            'Сервер VPN'=>$settings['remote']?:'—',
-            'Логин VPN'=>$settings['vpnLogin']?:'—',
-            'Порт прокси'=>$settings['proxyPort']??'—',
-        ];
+        $provider=$entry['provider'];
+        $isOnec=$provider==='onec-demo';
+        $showHttp=$provider!=='mail';
+        $parameters=$settings;
+        if ($isOnec) {
+            $transport=$settings['transport']??'vpn';
+            $parameters=[
+                'OData'=>$settings['method'].' '.$settings['url'],
+                'Логин 1С'=>$settings['odataLogin']?:'—',
+                'Подключение'=>match ($transport) {
+                    'direct'=>'Прямое HTTPS',
+                    'vpn'=>'OpenVPN',
+                    default=>'Режим не настроен',
+                },
+            ];
+            if ($transport==='vpn') $parameters+=[
+                'Профиль OpenVPN'=>$settings['profile']?:'—',
+                'Сервер VPN'=>$settings['remote']?:'—',
+                'Логин VPN'=>$settings['vpnLogin']?:'—',
+                'Порт прокси'=>$settings['proxyPort']??'—',
+            ];
+        }
     ?>
     <tr>
       <td><time datetime="<?= $escape($timestamp->format(DATE_ATOM)) ?>"><?= $escape($timestamp->format('d.m.Y H:i:s')) ?></time></td>
-      <td>1С ДЛТК (Демо)</td>
-      <td><?= $escape(INTEGRATION_ONEC_OUTCOMES[$entry['outcome']]??$entry['outcome']) ?></td>
+      <td><?= $escape(INTEGRATION_NAMES[$provider]??$provider) ?></td>
+      <td><?= $escape(integration_connection_outcome_label($provider,$entry['outcome'])) ?></td>
       <td><?= $checks ? $checkCount.' из '.count($checks) : '—' ?></td>
       <td><?= (int)$entry['duration_ms'] ?>&nbsp;мс</td>
       <td><?= $escape($entry['actor_name']) ?> <span class="ws-muted">· <?= $escape($entry['source']) ?></span></td>
@@ -72,22 +78,27 @@ $utc=new DateTimeZone('UTC');
       </table></div><div class="ws-scroll"><table class="ws-table">
         <caption>Результат по этапам</caption>
         <thead><tr>
-          <th scope="col">Этап</th><th scope="col">Результат</th><th scope="col">VPN</th>
-          <th scope="col">TLS</th><th scope="col">HTTP</th><th scope="col">Записей</th><th scope="col">Длительность</th>
+          <th scope="col">Этап</th><th scope="col">Результат</th>
+          <?php if ($isOnec): ?><th scope="col">VPN</th><th scope="col">TLS</th><?php endif; ?>
+          <?php if ($showHttp): ?><th scope="col">HTTP</th><?php endif; ?>
+          <?php if ($isOnec): ?><th scope="col">Записей</th><?php endif; ?>
+          <th scope="col">Длительность</th>
         </tr></thead>
         <tbody>
           <?php foreach ($checks as $check): ?>
           <tr>
-            <td><?= $escape(INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource']) ?></td>
-            <td><?= $escape(INTEGRATION_ONEC_OUTCOMES[$check['outcome']]??$check['outcome']) ?></td>
+            <td><?= $escape($isOnec ? (INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource']) : $check['label']) ?></td>
+            <td><?= $escape(integration_connection_outcome_label($provider,$check['outcome'])) ?></td>
+            <?php if ($isOnec): ?>
             <td><?= $escape($check['proxy']??'—') ?></td>
             <td><?= $check['tls'] ? 'Да' : '—' ?></td>
-            <td><?= $escape($check['http']??'—') ?></td>
-            <td><?= $escape($check['rowCount']??'—') ?></td>
+            <?php endif; ?>
+            <?php if ($showHttp): ?><td><?= $escape($check['http']??'—') ?></td><?php endif; ?>
+            <?php if ($isOnec): ?><td><?= $escape($check['rowCount']??'—') ?></td><?php endif; ?>
             <td><?= (int)$check['durationMs'] ?>&nbsp;мс</td>
           </tr>
           <?php endforeach; ?>
-          <?php if (!$checks): ?><tr><td colspan="7">Нет сведений по этапам.</td></tr><?php endif; ?>
+          <?php if (!$checks): ?><tr><td colspan="<?= $isOnec ? 7 : ($showHttp ? 4 : 3) ?>">Нет сведений по этапам.</td></tr><?php endif; ?>
         </tbody>
       </table></div></div></td>
     </tr>
