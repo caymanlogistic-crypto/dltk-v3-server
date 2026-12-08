@@ -51,7 +51,9 @@ final class DiagnosticsPdo extends PDO {
     public function commit(): bool {
         $start = hrtime(true);
         try {
-            return parent::commit();
+            $committed = parent::commit();
+            if ($committed) DiagnosticsRequest::$active?->writerReleased();
+            return $committed;
         } finally {
             DiagnosticsRequest::$active?->add('db_commit', $start);
         }
@@ -60,7 +62,9 @@ final class DiagnosticsPdo extends PDO {
     public function rollBack(): bool {
         $start = hrtime(true);
         try {
-            return parent::rollBack();
+            $rolledBack = parent::rollBack();
+            if ($rolledBack) DiagnosticsRequest::$active?->writerReleased();
+            return $rolledBack;
         } finally {
             DiagnosticsRequest::$active?->add('db_rollback', $start);
         }

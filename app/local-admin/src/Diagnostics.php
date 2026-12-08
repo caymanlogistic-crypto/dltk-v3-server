@@ -38,6 +38,8 @@ final class DiagnosticsRequest {
     private int $databaseCalls = 0;
     private ?int $actor = null;
     private ?int $cpuStarted;
+    private ?string $failure = null;
+    private ?int $writerStarted = null;
     private int $startedUs;
 
     private function __construct(private string $operation, private readonly int $start,
@@ -132,6 +134,28 @@ final class DiagnosticsRequest {
         header('Server-Timing: dltk;desc="'.$this->id.'.'.$this->operation.'"');
     }
 
+    public function classifyFailure(int $status, mixed $code): void {
+        $this->failure = match (true) {
+            $status === 409 && $code === 'revision_conflict' => 'revision_conflict',
+            $status === 409 => 'conflict',
+            $status === 401 || $status === 403 => 'access',
+            $status === 400 || $status === 422 => 'validation',
+            $status === 504 => 'timeout',
+            $status >= 500 => 'server',
+            default => 'client',
+        };
+    }
+
+    public function writerAcquired(): void {
+        $this->writerStarted = hrtime(true);
+    }
+
+    public function writerReleased(): void {
+        if ($this->writerStarted === null) return;
+        $this->add('writer_hold', $this->writerStarted);
+        $this->writerStarted = null;
+    }
+
     public function classify(array $body): void {
         if (!in_array($this->operation, ['save_cell', 'row_action'], true)) return;
         $classified = match ($body['action'] ?? null) {
@@ -192,12 +216,12 @@ final class DiagnosticsRequest {
             'actor' => $this->actor,
             'section' => $this->section,
             'stages' => array_map(static fn(int $ns): float => round($ns / 1e6, 2), $this->stages),
-        ]);
+        ] + ($this->failure === null ? [] : ['failure'=>$this->failure]));
     }
 }
 
 const DIAGNOSTICS_CLIENT_ACTIONS = ['interaction', 'live_apply', 'live_disconnect', 'open_editor',
-    'grid_interactive', 'startup_assets', 'editor_incomplete', 'request_incomplete', 'live_disconnect_start',
+    'grid_interactive', 'startup_assets', 'request_incomplete', 'live_disconnect_start',
     'long_frame', 'long_frame_rows', 'long_frame_editor', 'long_frame_filters', 'long_frame_live'];
 const DIAGNOSTICS_MAX_MS = 3600000;
 const DIAGNOSTICS_HTTP_ACTIONS = ['load_rows', 'trip_services_open'];
@@ -258,11 +282,11 @@ function diagnostics_ingest(): never {
             $events[] = $sample;
         } elseif ($type === 'browser' && in_array($operation, DIAGNOSTICS_CLIENT_ACTIONS, true)) {
             $phases = [];
-            foreach (['input', 'render', 'browser_script', 'browser_layout'] as $name) {
+            foreach (['input', 'render', 'browser_script', 'browser_layout', 'asset_kib'] as $name) {
                 $value = diagnostics_duration($event[$name] ?? null);
                 if ($value !== null) $phases[$name] = $value;
             }
-            $events[] = ['source'=>'browser', 'id'=>$id, 'op'=>$operation, 'ms'=>$duration, 'stages'=>$phases,
+            $events[] = ['source'=>'browser', 'id'=>$id, 'op'=>$operation, 'ms'=>$duration, 'stages'=>(object)$phases,
                 'outcome'=>$operation === 'request_incomplete' && ($event['outcome'] ?? null) === 'error' ? 'error' : 'ok'];
         }
     }

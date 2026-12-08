@@ -574,7 +574,14 @@ function workspace_create_record(array $table,?string $tripDate=null,?string $di
 function workspace_begin(): void {
     workspace_db()->beginTransaction();
     // One short writer lock gives outbox IDs commit order. No locks while the user types.
-    wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
+    $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    $lockStart = $diagnostics ? hrtime(true) : null;
+    try {
+        wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
+    } finally {
+        $diagnostics?->add('writer_wait', $lockStart);
+    }
+    $diagnostics?->writerAcquired();
     workspace_undo_begin();
     WorkspaceActivityOperation::begin();
 }

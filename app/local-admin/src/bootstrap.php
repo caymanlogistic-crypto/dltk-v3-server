@@ -88,6 +88,7 @@ function app_is_html_navigation(): bool {
 function json_response(array $body,int $status=200): never {
     http_response_code($status);header('Content-Type: application/json; charset=utf-8');
     $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    if ($status >= 400) $diagnostics?->classifyFailure($status, $body['error']['code'] ?? null);
     $encodingStart = $diagnostics ? hrtime(true) : null;
     $output = json_encode($body,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
     $diagnostics?->add('encode', $encodingStart);

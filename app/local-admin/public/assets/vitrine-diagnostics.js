@@ -176,6 +176,24 @@
     }
   });
 
+  window.addEventListener('vitrine-document-revealed', async () => {
+    if (!window.VitrineRows) return;
+    const mark = performance.getEntriesByName('vitrine-tab-ready', 'mark').at(-1);
+    if (mark) {
+      const assets = performance.getEntriesByType('resource').filter(entry => {
+        if (!['link', 'script', 'css'].includes(entry.initiatorType) || entry.responseEnd > mark.startTime) return false;
+        const url = new URL(entry.name, location.href);
+        return url.origin === location.origin && url.pathname.startsWith(base + '/assets/') && /\.(css|js)$/.test(url.pathname);
+      });
+      if (assets.length) recordBrowser('startup_assets',
+        Math.max(...assets.map(entry => entry.responseEnd)) - Math.min(...assets.map(entry => entry.startTime)),
+        {asset_kib: rounded(assets.reduce((total, entry) => total + entry.transferSize, 0) / 1024)});
+    }
+    try { await window.VitrineRows.ready(); }
+    catch { return; }
+    afterPaint(time => recordBrowser('grid_interactive', time));
+  }, {once: true});
+
   function measureNavigation(time) {
     if (navigationMeasured) return;
     const entry = performance.getEntriesByType('navigation')[0];

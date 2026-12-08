@@ -94,6 +94,8 @@ def clean(packet):
     if source == 'client_http' and operation not in CLIENT_HTTP_OPERATIONS:
         return None
     stages = packet.get('stages', {})
+    if stages == []:
+        stages = {}
     if not isinstance(stages, dict):
         return None
     stages = {name: value for name, raw in stages.items() if name in STAGES and (value := duration(raw)) is not None}
