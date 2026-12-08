@@ -356,6 +356,10 @@
         if (column==='J' && /^[0-9 \u00a0\u202f]+(?:[.,][0-9]+)?$/u.test(value)) value+=' кг';
         if (column==='L') value=value.replace(/^Контакты на выгрузке:\s*/i,'');
         lines.push(`${label}: ${value || '—'}`);
+        if (column==='M' && Number(cell.dataset.referenceId) && window.VitrineDropoff?.supports(cell)) {
+          const profile=window.VitrineDropoff.profileText(value);
+          if (profile) lines.push(profile);
+        }
       }
       return lines.join('\n');
     }
