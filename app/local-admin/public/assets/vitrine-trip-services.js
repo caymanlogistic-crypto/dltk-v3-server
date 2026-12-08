@@ -287,25 +287,33 @@
       line.discountNote.toggleAttribute('data-service-discount',showDiscount);
       line.discountNote.hidden=!showDiscount && !missingRate;
       line.discountNote.textContent=showDiscount ? discountLabel(discount) : (missingRate ? 'На эту дату нет тарифа' : '');
+      let discountDelta=0n;
       if (discounted) {
         section.discounted||=showDiscount;
         const baseAmount=lineAmount(BigInt(discount.baseMinor),quantity);
         if (baseAmount===null) section.commissionComplete=false;
-        else section.discountDelta+=baseAmount-amount;
+        else discountDelta=baseAmount-amount;
+        section.discountDelta+=discountDelta;
       }
       line.amount.textContent=amount===null ? '—' : money(amount);
       line.amount.toggleAttribute('data-service-zero',quantity?.units===0n);
       if (amount!==null) section.amount+=amount;
       else if (missingRate || !quantity || (quantity.units!==0n && line.base.value.trim()!=='')) section.complete=false;
-      if (line.commission) {
-        const automatic=automaticCommission(quantity);
-        const charge=quantity?.units ? (line.commissionOverride===null ? automatic : readRate(line.commissionOverride)) : 0n;
-        if (document.activeElement!==line.commission) {
-          line.commission.value=quantity?.units ? (charge===null ? line.commissionOverride??'—' : money(charge)) : '';
+      if (line.clientPrice && quantity?.units) {
+        const manual=line.clientPriceOverride;
+        const legacy=line.clientPriceEdited ? null : line.legacyCommission;
+        const autoCharge=legacy??automaticCommission(quantity);
+        const clientBase=amount===null ? null : amount+discountDelta;
+        const price=manual===null ? (clientBase===null || autoCharge===null ? null : clientBase+autoCharge) : readRate(manual);
+        if (document.activeElement!==line.clientPrice) {
+          line.clientPrice.value=price===null ? manual??'' : money(price);
         }
-        line.commission.toggleAttribute('data-trip-manual',Boolean(quantity?.units && line.commissionOverride!==null));
-        if (charge===null || charge<0n) section.commissionComplete=false;
-        else section.commission+=charge;
+        line.clientPrice.toggleAttribute('data-trip-manual',manual!==null || legacy!==null);
+        if (price===null || (manual!==null && price<0n) || clientBase===null) section.commissionComplete=false;
+        else section.commission+=price-clientBase;
+      } else if (line.clientPrice) {
+        line.clientPrice.value='';
+        line.clientPrice.removeAttribute('data-trip-manual');
       }
     }
     const serviceTotal=sumServiceSections(sections);
@@ -333,7 +341,7 @@
     const disabled=!item.editable || active.saving;
     factor.disabled=disabled;
     base.disabled=disabled || (!line.group && !item.manualAmount && !readQuantity(factor.value)?.units);
-    if (line.commission) line.commission.disabled=base.disabled;
+    if (line.clientPrice) line.clientPrice.disabled=base.disabled;
     const days=line.group ? storageDays(factor.value) : null;
     decrease.disabled=disabled || (line.group ? days===null || days===0 : shiftQuantity(factor.value,-1)===null);
     increase.disabled=disabled || (line.group ? days===storageDayLimit : shiftQuantity(factor.value,1)===null);
@@ -659,7 +667,7 @@
     stepper.append(decrease,factor,increase);
     const amount=node(group ? 'span' : 'td','vitrine-services-amount');
     amount.setAttribute('aria-label',(item.manualAmount ? 'Терминалу — ' : 'Сумма — ')+label);
-    let commission=null, discountNote=null;
+    let clientPrice=null, discountNote=null;
     if (group) {
       element.append(rateFields,stepper,amount);
       storageCell.append(element);
@@ -677,32 +685,33 @@
       if (active.commission) {
         const cell=node('td','vitrine-services-commission');
         if (item.choiceGroup==='BK') {
-          commission=node('input','field-input vitrine-money-input');
-          commission.type='text';
-          window.VitrineCompactInput.decimalMoney.bind(commission);
-          commission.maxLength=22;
-          commission.setAttribute('aria-label','Наценка ТО — '+label);
-          cell.append(commission);
+          clientPrice=node('input','field-input vitrine-money-input');
+          clientPrice.type='text';
+          window.VitrineCompactInput.decimalMoney.bind(clientPrice);
+          clientPrice.maxLength=22;
+          clientPrice.setAttribute('aria-label','Сумма обработки для клиента — '+label);
+          clientPrice.title='Сумма обработки для клиента. Очистите поле, чтобы вернуть автоматический расчёт.';
+          cell.append(clientPrice);
         }
         row.append(cell);
       }
       tbody.append(row);
     }
     const tariffEdition=()=>group ? (base.value===entry.base ? entry.from : null) : appliedServiceRate(line)?.from;
-    const line={item,base,factor,amount,decrease,increase,entry,initial:entry?.initial??entry,commission,
+    const line={item,base,factor,amount,decrease,increase,entry,initial:entry?.initial??entry,clientPrice,
       quote:item.rate,useQuote:!entry,baseEdited:false,tariffEdition,tariffMarker,discountNote,group,row};
-    if (commission) {
-      const saved=active.commission.overrides[id];
-      line.commissionOverride=saved===undefined ? null : money(BigInt(saved));
-      commission.addEventListener('input',()=>{
-        commission.removeAttribute('aria-invalid');
-        const value=commission.value.trim();
-        const automatic=automaticCommission(readQuantity(factor.value));
-        line.commissionOverride=value && (automatic===null || readRate(value)!==automatic) ? value : null;
-        line.commissionEdited=true;
+    if (clientPrice) {
+      const saved=active.commission.clientPrices?.[id];
+      const legacy=active.commission.overrides[id];
+      line.clientPriceOverride=saved===undefined ? null : money(BigInt(saved));
+      line.legacyCommission=legacy===undefined ? null : BigInt(legacy);
+      clientPrice.addEventListener('input',()=>{
+        clientPrice.removeAttribute('aria-invalid');
+        line.clientPriceOverride=clientPrice.value.trim()||null;
+        line.clientPriceEdited=true;
         preview();
       });
-      commission.addEventListener('blur',()=>{if (active && dialog.open) preview();});
+      clientPrice.addEventListener('blur',()=>{if (active && dialog.open) preview();});
     }
     if (group) group.lines.push(line);
     else active.lines.set(id,line);
@@ -1053,7 +1062,7 @@
         return;
       }
     }
-    const items={},commissionEdits={};
+    const items={},clientPriceEdits={};
     for (const [id,line] of context.lines) {
       if (!line.item.editable) continue;
       let base=line.base.value.trim();
@@ -1087,23 +1096,24 @@
       if (line.useQuote && line.quote && rate===readRate(line.quote.amount)) {
         items[id].quotedRate={from:line.quote.from,discount:line.quote.discount??null};
       }
-      if (line.commissionEdited && quantity?.units) {
-        const value=line.commissionOverride;
-        const amount=value===null ? 0n : readRate(value);
-        if (amount===null || amount<0n) {
-          line.commission.setAttribute('aria-invalid','true');
-          focusServiceField(line,line.commission);
-          window.PlanexNotifications.show({tone:'danger',message:'Введите неотрицательную наценку ТО в рублях.'});
+      if (line.clientPrice && quantity?.units) {
+        const value=line.clientPriceOverride;
+        const price=value===null ? null : readRate(value);
+        if (value!==null && (price===null || price<0n || lineAmount(rate,quantity)===null)) {
+          line.clientPrice.setAttribute('aria-invalid','true');
+          focusServiceField(line,line.clientPrice);
+          window.PlanexNotifications.show({tone:'danger',
+            message:'Укажите ставку терминала и неотрицательную сумму обработки для клиента.'});
           return;
         }
-        commissionEdits[id]=value??'';
+        if (line.clientPriceEdited) clientPriceEdits[id]=value??'';
       }
     }
     const storageEdits=submittedStorage(context);
     if (storageEdits===null) return;
     const focused=document.activeElement;
     context.saving=true;
-    const signature=JSON.stringify({items,dates,storageEdits,commissionEdits});
+    const signature=JSON.stringify({items,dates,storageEdits,clientPriceEdits});
     if (context.retry?.signature!==signature) context.retry={signature,id:crypto.randomUUID()};
     save.disabled=cancel.disabled=true;
     clientOpen.disabled=true;
@@ -1116,7 +1126,7 @@
     }
     try {
       const data=await postServices({action:'saveTripServices',row:context.row,version:context.version,
-        requestId:context.retry.id,items,dates,storageEdits,commissionEdits});
+        requestId:context.retry.id,items,dates,storageEdits,clientPriceEdits});
       if (!Array.isArray(data.cells)) throw new Error('Не удалось сохранить услуги терминала.');
       for (const patch of data.cells) window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(context.row,'BL');

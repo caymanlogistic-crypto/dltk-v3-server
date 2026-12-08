@@ -292,7 +292,7 @@ function workspace_trip_services_version(array $row,array $services): string {
     $fields=array_fill_keys(['B',...WORKSPACE_TRIP_SERVICE_INPUTS,...WORKSPACE_TRIP_SERVICE_FIELDS],true)
         +WORKSPACE_TRIP_STORAGE_DATES;
     return hash('sha256',wjson([$row['baseHash'],$services,$row['tripStorageOverrides']??[],
-        $row['tripServiceCommissionOverrides']??[],
+        $row['tripServiceCommissionOverrides']??[],$row['tripServiceClientPriceOverrides']??[],
         array_intersect_key($row['values'],$fields),array_intersect_key($row['edits'],$fields)]));
 }
 
@@ -448,14 +448,17 @@ function workspace_trip_service_commission(int $rate,string $factor,?int $overri
 }
 
 function workspace_trip_services_client_amount(
-    array $values,?array $storage,array $overrides,array $services=[],int $commissionRate=0,array $commissionOverrides=[]
+    array $values,?array $storage,array $overrides,array $services=[],int $commissionRate=0,array $commissionOverrides=[],
+    array $clientPriceOverrides=[]
 ): string {
-    $amounts=workspace_trip_services_client_items($values,$storage,$overrides,$services,$commissionRate,$commissionOverrides);
+    $amounts=workspace_trip_services_client_items(
+        $values,$storage,$overrides,$services,$commissionRate,$commissionOverrides,$clientPriceOverrides);
     return $amounts===null ? '—' : workspace_trip_amount_label(array_sum($amounts));
 }
 
 function workspace_trip_services_client_items(
-    array $values,?array $storage,array $overrides,array $services,int $commissionRate,array $commissionOverrides
+    array $values,?array $storage,array $overrides,array $services,int $commissionRate,array $commissionOverrides,
+    array $clientPriceOverrides=[]
 ): ?array {
     if ($storage===null) return null;
     [$storageAmount]=workspace_trip_storage_adjusted_total($storage,$overrides,'client');
@@ -469,6 +472,13 @@ function workspace_trip_services_client_items(
     }
     foreach ($services as $id=>$entry) {
         if ((WORKSPACE_TRIP_SERVICE_VARIANTS[workspace_trip_service_code($id)]??null)!=='BK') continue;
+        if (isset($clientPriceOverrides[$id]) && workspace_trip_service_factor($entry['factor'])!=='0') {
+            $rate=workspace_trip_amount_minor($entry['base']);
+            $terminalAmount=$rate===null ? null : workspace_trip_service_minor($rate,$entry['factor']);
+            if ($terminalAmount===null) return null;
+            $amounts['BK']=($amounts['BK']??0)+$clientPriceOverrides[$id]-$terminalAmount;
+            continue;
+        }
         if (isset($entry['discount']['baseMinor']) && workspace_trip_service_factor($entry['factor'])!=='0') {
             $base=workspace_trip_amount_minor($entry['base']);
             $withoutDiscount=workspace_trip_service_minor($entry['discount']['baseMinor'],$entry['factor']);
@@ -628,7 +638,8 @@ function workspace_trip_services_read(int $number,bool $archive): array {
     $clientCatalog=array_key_exists('BK',$access) ? workspace_trip_storage_client_catalog($table['id']) : null;
     $profile=$clientCatalog===null ? null : workspace_trip_services_client_profile($row,$clientCatalog);
     $commission=$profile===null ? null : ['rate'=>workspace_trip_service_commission_rate($profile),
-        'overrides'=>(object)($row['tripServiceCommissionOverrides']??[])];
+        'overrides'=>(object)($row['tripServiceCommissionOverrides']??[]),
+        'clientPrices'=>(object)($row['tripServiceClientPriceOverrides']??[])];
     return ['items'=>$items,'trip'=>(object)$trip,'dates'=>(object)$dates,'commission'=>$commission,
         'canViewTariff'=>($trip['terminal']??'')!=='' && workspace_trip_quick_tariff_catalog($table,$archive)!==null,
         'client'=>(object)workspace_trip_services_client($table,$row,$archive),
@@ -668,6 +679,39 @@ function workspace_trip_service_commission_changes(
     return $after;
 }
 
+function workspace_trip_service_client_price_changes(
+    array $edits,array $before,array $services,bool $editable
+): array {
+    if ($edits && !$editable) {
+        throw new ApiError('forbidden','Сумма обработки для клиента доступна только для просмотра.',403);
+    }
+    $after=$before;
+    foreach ($edits as $id=>$input) {
+        if (!is_string($id) || (WORKSPACE_TRIP_SERVICE_VARIANTS[workspace_trip_service_code($id)]??null)!=='BK'
+            || !isset($services[$id]) || !is_string($input)) {
+            throw new ApiError('invalid_terminal_client_price','Проверьте сумму обработки для клиента.');
+        }
+        if (trim($input)==='') {
+            unset($after[$id]);
+            continue;
+        }
+        $amount=workspace_trip_amount_minor($input);
+        $rate=workspace_trip_amount_minor($services[$id]['base']);
+        if ($amount===null || $amount<0 || $rate===null || workspace_trip_service_minor($rate,$services[$id]['factor'])===null) {
+            throw new ApiError('invalid_terminal_client_price','Укажите ставку терминала и неотрицательную сумму обработки для клиента.');
+        }
+        $after[$id]=$amount;
+    }
+    foreach ($after as $id=>$_) {
+        if (!isset($services[$id]) || workspace_trip_service_factor($services[$id]['factor'])==='0') unset($after[$id]);
+        elseif (workspace_trip_amount_minor($services[$id]['base'])===null) {
+            throw new ApiError('invalid_terminal_client_price','Укажите ставку терминала или очистите сумму обработки для клиента.');
+        }
+    }
+    ksort($after);
+    return $after;
+}
+
 function workspace_trip_services_save(array $body): array {
     $number=$body['row']??null;
     $request=$body['requestId']??null;
@@ -676,16 +720,18 @@ function workspace_trip_services_save(array $body): array {
     $submittedDates=$body['dates']??[];
     $storageEdits=$body['storageEdits']??[];
     $commissionEdits=$body['commissionEdits']??[];
+    $clientPriceEdits=$body['clientPriceEdits']??[];
     if (!is_int($number) || $number<1 || !is_string($request) || !preg_match('/^[a-z0-9-]{8,48}$/Di',$request)
         || !is_string($version) || !preg_match('/^[0-9a-f]{64}$/D',$version)
         || !is_array($submitted) || count($submitted)>100
-        || !is_array($commissionEdits) || count($commissionEdits)>100) {
+        || !is_array($commissionEdits) || count($commissionEdits)>100
+        || !is_array($clientPriceEdits) || count($clientPriceEdits)>100 || array_intersect_key($commissionEdits,$clientPriceEdits)) {
         throw new ApiError('invalid_terminal_services','Проверьте данные терминальных услуг.');
     }
     $user=workspace_current_user();
     $tableId=workspace_table()['id'];
     return workspace_transaction(static function() use (
-        $number,$request,$version,$submitted,$submittedDates,$storageEdits,$commissionEdits,$user,$tableId
+        $number,$request,$version,$submitted,$submittedDates,$storageEdits,$commissionEdits,$clientPriceEdits,$user,$tableId
     ): array {
         $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$tableId,$number])->fetch();
         if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
@@ -778,12 +824,19 @@ function workspace_trip_services_save(array $body): array {
         ksort($before);
         workspace_trip_service_validate_variants($before,$services);
         $beforeCommission=$row['tripServiceCommissionOverrides']??[];
-        $clientCatalog=$commissionEdits ? workspace_trip_storage_client_catalog($tableId) : null;
+        $beforeClientPrices=$row['tripServiceClientPriceOverrides']??[];
+        $clientCatalog=($commissionEdits || $clientPriceEdits) ? workspace_trip_storage_client_catalog($tableId) : null;
         $profile=$clientCatalog===null ? null : workspace_trip_services_client_profile($row,$clientCatalog);
-        $commission=workspace_trip_service_commission_changes($commissionEdits,$beforeCommission,$services,$profile,$access['BK']??false);
+        $canEditClientPrice=($access['BK']??false) && $profile!==null;
+        $clientPrices=workspace_trip_service_client_price_changes(
+            $clientPriceEdits+array_fill_keys(array_keys(array_intersect_key($commissionEdits,$beforeClientPrices)),''),$beforeClientPrices,
+            $services,$canEditClientPrice);
+        $editedLegacyPrices=array_fill_keys(array_keys(array_intersect_key($clientPriceEdits,$beforeCommission)),'');
+        $commission=workspace_trip_service_commission_changes(
+            $commissionEdits+$editedLegacyPrices,$beforeCommission,$services,$profile,$access['BK']??false);
         $result=['cells'=>[]];
         $amounts=workspace_trip_services_amounts($services);
-        if ($services!==$before || $dates || $storage!==$beforeStorage || $commission!==$beforeCommission) {
+        if ($services!==$before || $dates || $storage!==$beforeStorage || $commission!==$beforeCommission || $clientPrices!==$beforeClientPrices) {
             $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
             $operation=bin2hex(random_bytes(12));
             $writes=$dates;
@@ -793,6 +846,14 @@ function workspace_trip_services_save(array $body): array {
                 workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
                     'column'=>'BK','label'=>'Комиссия ТО','category'=>'terminal-service-commission',
                     'before'=>$beforeCommission,'after'=>$commission,'requestId'=>$request,'operationId'=>$operation]);
+            }
+            if ($clientPrices!==$beforeClientPrices) {
+                if ($clientPrices) $values['tripServiceClientPriceOverrides']=$clientPrices;
+                else unset($values['tripServiceClientPriceOverrides']);
+                workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
+                    'column'=>'BK','label'=>'Сумма обработки для клиента','category'=>'terminal-service-client-price',
+                    'before'=>array_map('workspace_trip_amount_label',$beforeClientPrices),
+                    'after'=>array_map('workspace_trip_amount_label',$clientPrices),'requestId'=>$request,'operationId'=>$operation]);
             }
             if ($storage!==$beforeStorage) {
                 if ($storage) $values['tripStorageOverrides']=$storage;
