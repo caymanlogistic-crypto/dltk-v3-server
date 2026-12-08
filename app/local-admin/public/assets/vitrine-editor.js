@@ -1267,6 +1267,11 @@
     if (draftType === 'phone') field.inputMode = 'numeric';
     if (cell.hasAttribute('data-draft-allow-empty')) field.placeholder = 'Можно оставить пустым';
     field.maxLength = draftType === 'email' ? 254 : password ? 72 : isSingleLine && catalog ? 160 : 20000;
+    if (cell.dataset.kind==='fleet-document' && document.body.dataset.vitrineCatalogKind==='fleet-drivers') {
+      field.setAttribute('aria-label',cell.dataset.label);
+      if (cell.dataset.column==='H') field.maxLength=400;
+      if (cell.dataset.column==='G') field.maxLength=50;
+    }
     field.value = mask && firstCharacter !== null && !(formula && firstCharacter==='=')
       ? mask.format(firstCharacter) : firstCharacter ?? initialValue;
     if (isContainer) {
@@ -1905,7 +1910,8 @@
       return;
     }
     if ((cell.dataset.kind === 'slot' || window.VitrineCompactInput[cell.dataset.compactInput])
-      && (/^[0-9]$/.test(event.key) || (event.key==='-' && cell.dataset.compactInput==='decimalMoney') ||
+      && (/^[0-9]$/.test(event.key) || (cell.dataset.compactInput==='passportNumber' && /^\p{L}$/u.test(event.key)) ||
+        (event.key==='-' && cell.dataset.compactInput==='decimalMoney') ||
         (event.key==='=' && cell.hasAttribute('data-formula-input'))) && !cell.hasAttribute('data-readonly-cell')
       && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
       event.preventDefault();

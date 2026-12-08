@@ -31,17 +31,8 @@
     return window.VitrineCalendar.attach(addDialog,field,{kind,min:restrictDates ? '1900-01-01' : '1000-01-01',max});
   });
   for (const phone of addDriver.querySelectorAll('input[type="tel"]')) window.VitrineCompactInput.phone.bind(phone);
-  const passport=addForm.elements.namedItem('G');
-  passport.addEventListener('input',()=>{
-    const compact=passport.value.toUpperCase().replace(/[\s-]/g,'');
-    const match=compact.match(/^([0-9]{2})([0-9]{2})([0-9]{6})$/);
-    const foreign=compact.match(/^(\p{L}{2})([0-9]{7})$/u);
-    if (match || foreign) passport.value=(match || foreign).slice(1).join(' ');
-  });
-  const department=addForm.elements.namedItem('J');
-  department.addEventListener('input',()=>{
-    if (/^[0-9]{6}$/.test(department.value)) department.value=department.value.replace(/^(...)(...)$/,'$1-$2');
-  });
+  window.VitrineCompactInput.passportNumber.bind(addForm.elements.namedItem('G'));
+  window.VitrineCompactInput.passportDepartment.bind(addForm.elements.namedItem('J'));
   const text=(label,value='')=>({value,label});
   const emptyFleet={tractors:[],trailers:[]};
   let active;
