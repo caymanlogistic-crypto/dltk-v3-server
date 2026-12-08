@@ -190,7 +190,7 @@
     }
 
     function open() {
-      if (!field.isConnected || field.disabled) return;
+      if (!field.isConnected || field.disabled || toggle.hidden) return;
       if (popup) { close(true); return; }
       active?.close();
       window.dispatchEvent(new Event('vitrine-time-opening'));
@@ -247,8 +247,16 @@
     }
 
     toggle.addEventListener('click',open);
+    if (slot) {
+      const syncMode=()=>{
+        toggle.hidden = mask.isDayMode(field);
+        if (toggle.hidden) close();
+      };
+      field.addEventListener('vitrine-slot-mode',syncMode);
+      syncMode();
+    }
     if (period) field.addEventListener('keydown',event => {
-      if (event.altKey && event.key==='ArrowUp') {
+      if (!toggle.hidden && event.altKey && event.key==='ArrowUp') {
         event.preventDefault();
         event.stopPropagation();
         open();

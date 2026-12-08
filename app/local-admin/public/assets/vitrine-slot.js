@@ -2,8 +2,11 @@
 (() => {
   const maxDigits = 10;
   const requestLabel = 'Слот?';
+  const hourPlaceholder = 'с 00 до 12 - 25.10.26';
+  const dayPlaceholder = '08–09/12/26';
   const isRequest = value => /^слот\s*\?$/iu.test(value.trim());
   const digitsOnly = value => value.replace(/[^0-9]/g,'');
+  const isDayMode = field => field.hasAttribute('data-slot-days');
   function read(value) {
     const input = value.trim();
     if (/^[0-9]{1,10}$/.test(input)) return input;
@@ -22,7 +25,7 @@
     return value;
   }
 
-  function bindDigits(field, {maxDigits, placeholder, format, read, digitsOnlyPaste, phone, formula}) {
+  function bindDigits(field, {maxDigits, placeholder, format, read, digitsOnlyPaste, phone, formula, skip}) {
     field.inputMode = formula ? 'text' : 'numeric';
     field.placeholder = placeholder;
     const isFormula=value=>formula && value.trimStart().startsWith('=');
@@ -49,6 +52,7 @@
     if (phone) field.form?.addEventListener('reset',()=>{phoneDraft=undefined;});
 
     field.addEventListener('beforeinput',event=>{
+      if (skip?.(field)) return;
       if (isFormula(field.value) || (formulaDraft && field.value && !read(field.value))) return;
       if (formula && event.inputType==='insertText' && event.data==='=') {
         event.preventDefault();
@@ -77,6 +81,7 @@
       setValue(digits.slice(0,from)+digits.slice(to),from);
     });
     field.addEventListener('input',()=>{
+      if (skip?.(field)) return;
       if (isFormula(field.value)) { formulaDraft=true; return; }
       if (formulaDraft && field.value && !read(field.value)) return;
       formulaDraft=false;
@@ -85,6 +90,7 @@
     });
     if (digitsOnlyPaste || phone) field.addEventListener('drop',event=>event.preventDefault());
     field.addEventListener('paste',event=>{
+      if (skip?.(field)) return;
       event.preventDefault();
       const text=event.clipboardData.getData('text/plain');
       if (isFormula(text) || isFormula(field.value)) {
@@ -173,6 +179,70 @@
     const [day,month,year]=digits.match(/../g).map(Number);
     const checked=new Date(Date.UTC(2000+year,month-1,day));
     return checked.getUTCMonth()===month-1 && checked.getUTCDate()===day;
+  }
+
+  function readDayRange(value) {
+    const parts = /^([0-9]{2})(?:\/([0-9]{2})(?:\/([0-9]{2}))?)?\s*[-‐‑–—]\s*([0-9]{2})\/([0-9]{2})\/([0-9]{2})$/.exec(value.trim());
+    if (!parts) return null;
+    const [,first,firstMonth,firstYear,last,lastMonth,lastYear] = parts;
+    const startMonth = firstMonth ?? lastMonth;
+    const startYear = Number(firstYear ?? (Number(lastYear)-(startMonth>lastMonth ? 1 : 0)));
+    if (startYear<0) return null;
+    const year = String(startYear).padStart(2,'0');
+    if (!validDate(first+startMonth+year) || !validDate(last+lastMonth+lastYear)) return null;
+    const start = '20'+year+'-'+startMonth+'-'+first;
+    const end = '20'+lastYear+'-'+lastMonth+'-'+last;
+    return Date.parse(end)-Date.parse(start)===86400000 ? [start,end] : null;
+  }
+
+  function formatDayRange(first,last) {
+    const [firstYear,firstMonth,firstDay] = first.split('-');
+    const [lastYear,lastMonth,lastDay] = last.split('-');
+    const start = firstYear!==lastYear ? firstDay+'/'+firstMonth+'/'+firstYear.slice(-2)
+      : firstMonth!==lastMonth ? firstDay+'/'+firstMonth : firstDay;
+    return start+'–'+lastDay+'/'+lastMonth+'/'+lastYear.slice(-2);
+  }
+
+  function bindDayMode(field,days,request,initialDaySlot) {
+    let hourDraft = '';
+    let dayDraft = '';
+    function setMode(enabled,value) {
+      days.checked = enabled;
+      field.toggleAttribute('data-slot-days',enabled);
+      field.inputMode = enabled ? 'text' : 'numeric';
+      field.placeholder = enabled ? dayPlaceholder : hourPlaceholder;
+      field.value = value;
+      field.dispatchEvent(new Event('vitrine-slot-mode'));
+    }
+    const initialRange = readDayRange(field.value);
+    if (initialRange) setMode(true,formatDayRange(...initialRange));
+    else if (initialDaySlot) setMode(true,field.value);
+
+    days.addEventListener('change',()=>{
+      if (days.checked) {
+        hourDraft = field.value;
+        request.checked = false;
+        setMode(true,dayDraft);
+      } else {
+        dayDraft = field.value;
+        setMode(false,hourDraft);
+      }
+      field.focus();
+    });
+    request.addEventListener('change',()=>{
+      if (!request.checked || !days.checked) return;
+      dayDraft = field.value;
+      setMode(false,hourDraft);
+    });
+    field.addEventListener('paste',event=>{
+      const range = readDayRange(event.clipboardData.getData('text/plain'));
+      if (!range) return;
+      event.preventDefault();
+      if (!days.checked) hourDraft = field.value;
+      request.checked = false;
+      setMode(true,formatDayRange(...range));
+      field.setSelectionRange(field.value.length,field.value.length);
+    });
   }
 
   function readPercent(value) {
@@ -273,7 +343,8 @@
       {maxDigits,placeholder:formula ? '=' : placeholder,format,read,digitsOnlyPaste,formula})};
   }
   window.VitrineSlot = Object.freeze({
-    ...mask(maxDigits,'с 00 до 12 - 25.10.26',format,read),requestLabel,isRequest
+    format,read,requestLabel,isRequest,hourPlaceholder,isDayMode,readDayRange,formatDayRange,bindDayMode,
+    bind:field=>bindDigits(field,{maxDigits,placeholder:hourPlaceholder,format,read,skip:isDayMode})
   });
   window.VitrineCompactInput = Object.freeze({
     date:{...mask(6,'25.10.26',digits=>digits.match(/.{1,2}/g)?.join('.') ?? '',readDate),

@@ -139,11 +139,12 @@ function vitrine_compact_input(string $value, string $kind): ?string {
     return checkdate((int)$month,(int)$day,2000+(int)$year) ? "$day.$month.$year" : null;
 }
 
-/** Normalize a slot request, ten digits, or the current/legacy display format. */
+/** Normalize a slot request, an hourly interval or two consecutive calendar dates. */
 function vitrine_slot_input(string $value): ?string {
     $value = trim($value);
     if ($value === '') return '';
     if (preg_match('/^слот[\s\x{00A0}\x{202F}]*\?$/iuD',$value)) return 'Слот?';
+    if (str_contains($value,'/')) return vitrine_slot_day_range_input($value);
     if (preg_match('/^с ([0-9]{2}) до ([0-9]{2}) - ([0-9]{2})\.([0-9]{2})\.(?:20)?([0-9]{2})$/uD',$value,$parts)) {
         $value = implode('',array_slice($parts,1));
     }
@@ -151,6 +152,21 @@ function vitrine_slot_input(string $value): ?string {
     [, $from, $to, $day, $month, $year] = $parts;
     if ((int)$from>23 || (int)$to>23 || !checkdate((int)$month,(int)$day,2000+(int)$year)) return null;
     return "с $from до $to - $day.$month.$year";
+}
+
+function vitrine_slot_day_range_input(string $value): ?string {
+    if (!preg_match('~^([0-9]{2})(?:/([0-9]{2})(?:/([0-9]{2}))?)?\h*[-‐‑–—]\h*([0-9]{2})/([0-9]{2})/([0-9]{2})$~uD',
+        $value,$parts,PREG_UNMATCHED_AS_NULL)) return null;
+    [, $first, $firstMonth, $firstYear, $last, $lastMonth, $lastYear]=$parts;
+    $startMonth=$firstMonth ?? $lastMonth;
+    $startYear=$firstYear ?? sprintf('%02d',(int)$lastYear-($startMonth>$lastMonth ? 1 : 0));
+    if ((int)$startYear<0 || !checkdate((int)$startMonth,(int)$first,2000+(int)$startYear)
+        || !checkdate((int)$lastMonth,(int)$last,2000+(int)$lastYear)) return null;
+    $start=new DateTimeImmutable("20$startYear-$startMonth-$first",new DateTimeZone('UTC'));
+    if ($start->modify('+1 day')->format('Y-m-d')!=="20$lastYear-$lastMonth-$last") return null;
+    if ($startYear!==$lastYear) return "$first/$startMonth/{$startYear}–$last/$lastMonth/$lastYear";
+    if ($startMonth!==$lastMonth) return "$first/{$startMonth}–$last/$lastMonth/$lastYear";
+    return "{$first}–$last/$lastMonth/$lastYear";
 }
 
 function vitrine_legacy_slot_interval(string $value): bool {
