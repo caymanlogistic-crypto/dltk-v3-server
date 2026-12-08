@@ -159,7 +159,6 @@ function integration_onec_http(array $urls, array $keys, ?int $port, string $tra
                 CURLOPT_TIMEOUT=>80,
                 CURLOPT_HTTPHEADER=>[match (true) {
                     $resource==='metadata'=>'Accept: application/xml',
-                    str_ends_with($resource,':count')=>'Accept: text/plain',
                     default=>'Accept: application/json',
                 }],
                 CURLOPT_WRITEFUNCTION=>static function ($handle,string $chunk) use (&$bodies,$resource): int {
