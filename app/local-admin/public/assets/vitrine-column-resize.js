@@ -1,12 +1,12 @@
 'use strict';
 (() => {
-  function attach(header,{read,preview,commit,minimum=()=>44,maximum=()=>1200,tabIndex=0,canDrag=()=>true,label}) {
+  function attach(header,{read,preview,commit,minimum=()=>44,maximum=()=>1200,tabIndex=0,canDrag=()=>true,label,ariaLabel}) {
     const grip=document.createElement('span');
     grip.className='display-column-resize';
     grip.tabIndex=tabIndex;
     grip.setAttribute('role','separator');
     grip.setAttribute('aria-orientation','vertical');
-    grip.setAttribute('aria-label','Ширина столбца '+label);
+    grip.setAttribute('aria-label',ariaLabel??'Ширина столбца '+label);
     const constrain=width=>Math.max(minimum(),Math.min(maximum(),Math.round(width)));
     function update() {
       grip.setAttribute('aria-valuemin',String(minimum()));
