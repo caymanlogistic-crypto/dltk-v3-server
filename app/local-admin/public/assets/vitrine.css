@@ -4986,7 +4986,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .analytics-page .ws-table :is(a,button):focus-visible { outline-offset:-2px; }
 .analytics-page .ws-table :is(th,td) + :is(th,td) { border-inline-start:1px solid var(--line-soft); }
 .analytics-page .analytics-layout.has-panel .ws-table :is(th,td) { padding:4px; }
-.analytics-page .ws-table thead th { font-weight:700; }
+.analytics-page .ws-table thead th { position:relative; font-weight:700; }
+.analytics-page .ws-table thead th:has(.display-column-resize) { padding-inline-end:9px; }
 .analytics-page .ws-table tbody th { background:transparent; font-weight:500; }
 .analytics-page .ws-table tbody tr:last-child > * { border-bottom:0; }
 .analytics-page .ws-table tfoot :is(th,td) {

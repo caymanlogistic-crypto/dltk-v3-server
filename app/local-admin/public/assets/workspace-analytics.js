@@ -33,6 +33,9 @@
       const red = preset.colors[0];
       page.style.setProperty('--analytics-today-fill',red);
       page.style.setProperty('--analytics-today-text',theme.paletteInk(preset.id,red));
+      const widthScope = page.dataset.analyticsWidthScope;
+      const attachColumns = window.WorkspaceAnalyticsColumns.create(api,error);
+      let detachTables = [];
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
@@ -211,7 +214,7 @@
         return Object.hasOwn(query,key) && params.get(key)===query[key];
       }
 
-      function renderTable(detail, location, rowHeaders = false) {
+      function renderTable(detail, location, report, appendix = null) {
         const wrap = el('div','ws-scroll analytics-table');
         wrap.tabIndex = 0;
         wrap.setAttribute('role','region');
@@ -239,7 +242,16 @@
           header.append(th);
         });
         head.append(header);
-        if (detail.headers.length) table.append(head);
+        if (detail.headers.length) {
+          table.append(head);
+          const part = appendix ?? (detail.activeTripView ? 'trip-'+detail.activeTripView
+            : location==='main' ? 'main'
+            : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
+          const scope = new URLSearchParams({direction:params.get('direction')==='terminal' ? 'terminal' : 'freight',report,part});
+          if (widthScope==='system') scope.set('layoutScope','system');
+          detachTables.push(attachColumns({scope:String(scope),wrap,columns:[...columns.children],
+            headers:[...header.children],weights,editable:widthScope!=='readonly'}));
+        }
         function renderRow(row, isFooter = false) {
           const tr = el('tr');
           let labelSpan = 1;
@@ -248,7 +260,7 @@
           }
           row.forEach((value,index) => {
             if (index>0 && index<labelSpan) return;
-            const td = el((rowHeaders || isFooter) && index===0 ? 'th' : 'td');
+            const td = el((appendix || isFooter) && index===0 ? 'th' : 'td');
             if (td.tagName==='TH') td.scope = 'row';
             if (index===0 && labelSpan>1) td.colSpan = labelSpan;
             const numericColumn = detail.numericColumns.includes(index);
@@ -338,7 +350,7 @@
         return group;
       }
 
-      function renderReport(detail, location, report) {
+      function renderReport(detail, location, report, layoutReport=report) {
         const part = el(location==='panel' ? 'aside' : 'section',location==='panel' ? 'analytics-panel' : 'analytics-list');
         const heading = el('h2','',detail.title);
         heading.id = 'analytics-'+location+'-title';
@@ -375,11 +387,12 @@
           },location)));
         }
         if (tools.childElementCount) part.append(tools);
-        part.append(renderTable(detail,location));
+        part.append(renderTable(detail,location,layoutReport));
         if (detail.appendix) {
           part.append(el('h3','analytics-appendix-title',detail.appendix.title));
           if (detail.appendix.note) part.append(el('p','ws-muted analytics-note',detail.appendix.note));
-          part.append(renderTable(detail.appendix,location,true));
+          const appendix = detail.activeTripView ? 'appendix-'+detail.activeTripView : 'appendix';
+          part.append(renderTable(detail.appendix,location,layoutReport,appendix));
         }
         if (detail.pages>1) {
           const pages = el('div','ws-toolbar analytics-pages');
@@ -401,6 +414,7 @@
         const items = [];
         for (const {text,next,active,total,today} of links) {
           const control = el('a','vitrine-tariff-back analytics-tab');
+          if (widthScope==='system') next.set('layoutScope','system');
           control.href = location.pathname+'?'+next;
           const label = el(active ? 'strong' : 'span','',text);
           if (total!==undefined) {
@@ -454,8 +468,10 @@
       function render(data,tab,report,panel,focus) {
         renderPeriod(data);
         renderTabs(data,tab);
+        detachTables.forEach(detach=>detach());
+        detachTables = [];
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
-        layout.append(renderReport(data.detail,'main',report));
+        layout.append(renderReport(data.detail,'main',report,tab));
         if (panel) layout.append(renderReport(panel,'panel',report));
         else {
           const emptyPanel = el('div');

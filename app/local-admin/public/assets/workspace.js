@@ -26,7 +26,7 @@
  function error(e){if(usable())window.PlanexNotifications.show({tone:'danger',message:e.message||'Не удалось выполнить действие.'});}
  async function api(path,body,observeResponse) {
    if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
-   const response=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
+   const response=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',keepalive:path.startsWith('analytics-widths?'),headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
    const data=await response.json();
    if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
    if (!response.ok||data.error) throw Error(data.error?.message||'Ошибка запроса.');
