@@ -353,6 +353,7 @@
     passportNumber:{read:value=>value,format:formatPassportNumber,bind:bindPassportNumber},
     passportDepartment:mask(6,'000-000',digits=>[digits.slice(0,3),digits.slice(3)].filter(Boolean).join('-'),
       value=>/^(?:[0-9]{1,6}|[0-9]{3}[ -][0-9]{1,3})$/.test(value.trim()) ? digitsOnly(value) : ''),
+    driverInn:mask(12,'000000000000',digits=>digits,value=>/^[0-9]{1,12}$/.test(value.trim()) ? value.trim() : ''),
     phone:{format:formatPhone,read:readPhone,bind:bindPhone},
     time:mask(4,'08:00',formatTime,readTime),
     'time-range':mask(8,'08:00–20:00',formatTimeRange,readTimeRange),
