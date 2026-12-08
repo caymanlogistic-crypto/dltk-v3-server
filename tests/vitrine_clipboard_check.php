@@ -58,6 +58,27 @@ verify($clientCopy===implode("\n",[
     '','Водительское удостоверение','Серия и номер ВУ: 12  34 567890',
 ]), 'Client trip copy formats authorized values and excludes carrier and inaccessible contact');
 
+$unloadContact=['id'=>1,'contact_name'=>'Диспетчер','phone'=>'+79990006001','phone_extension'=>null,'email'=>'',
+    'original'=>'Диспетчер: +7 (999) 000 60 01, доб. 041; пропуск у КПП'];
+verify(workspace_unload_contact_extension_value($unloadContact)==='041'
+    && workspace_unload_primary($unloadContact)===$unloadContact['original'], 'Legacy extensions are shown and preserve their source');
+$unloadContact['phone_extension']='007';
+$unloadTrip=workspace_trip_unload_view([['pointId'=>1,'redirected'=>false]],
+    [1=>$unloadContact+['address'=>'Учебная улица, 60']], [1=>['+7 (999) 000 60 02 доб. 0007']]);
+verify(str_contains($unloadTrip['contact'],'доб. 007; пропуск у КПП') && str_contains($unloadTrip['contact'],'доб. 0007')
+    && !str_contains($unloadTrip['contact'],'доб. 041'), 'Trip contacts retain the new extensions, source note and leading zeroes');
+verify(workspace_unload_contact_preview($unloadTrip['contact'])===['label'=>'+7 (999) 000 60 01','count'=>'+1 конт.'],
+    'A phone extension does not add a telephone to the compact count');
+$unloadContact['phone_extension']='';
+verify(workspace_unload_primary($unloadContact)==='Диспетчер: +7 (999) 000 60 01; пропуск у КПП'
+    && workspace_unload_contact_extension_value($unloadContact)==='', 'Clearing a legacy extension preserves the other contact text');
+$unloadContact['original']='Диспетчер: +7 (999) 000 60 01 (доб. 0); пропуск у КПП';
+$unloadContact['phone_extension']=null;
+verify(workspace_unload_contact_extension_value($unloadContact)==='0','An imported extension in parentheses can be a single zero');
+$unloadContact['phone_extension']='007';
+verify(workspace_unload_primary($unloadContact)==='Диспетчер: +7 (999) 000 60 01 доб. 007; пропуск у КПП',
+    'Replacing an imported parenthesized extension does not duplicate it');
+
 $containerRule=['typeColor'=>null,'threshold'=>24000,'warningColor'=>null];
 foreach (['24001','24 001',"24\u{00A0}001","24\u{202F}001"] as $threshold) {
     $updatedRule=workspace_container_type_input(['C'=>$threshold],$containerRule);

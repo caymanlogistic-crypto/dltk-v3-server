@@ -106,8 +106,16 @@ foreach ($projections as $table=>$columns) {
             default=>'FALSE',
         };
         $changed = $action==='UPDATE' ? "AND (NOT (CAST($before AS BINARY) <=> CAST($after AS BINARY)) OR ($protected))" : '';
-        $trigger = workspace_undo_identifier('dltk_undo_'.$table.'_'.strtolower($action));
+        $triggerName = 'dltk_undo_'.$table.'_'.strtolower($action);
+        $trigger = workspace_undo_identifier($triggerName);
         $name = workspace_undo_identifier($table);
+        if ($table==='unload_point_contacts' && in_array('phone_extension',$columns,true)) {
+            $definition=wquery('SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS
+                WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=?',[$triggerName])->fetchColumn();
+            if (is_string($definition) && !str_contains($definition,"'phone_extension'")) {
+                $db->exec("DROP TRIGGER $trigger");
+            }
+        }
         $db->exec("CREATE TRIGGER IF NOT EXISTS $trigger AFTER $action ON $name FOR EACH ROW
             BEGIN
                 IF @dltk_undo_batch IS NOT NULL $changed THEN

@@ -81,7 +81,7 @@ def main():
     runtime_check()
     retired = query("SELECT COUNT(*) FROM workspace_meta m WHERE m.key='manager_directory_retired_v1'") == '1'
     tables = TABLES if retired else LEGACY_MANAGER_TABLES + TABLES
-    files = ('client_account_managers.sql', 'unload_points.sql')
+    files = ('client_account_managers.sql', 'unload_points.sql', 'unload_contact_extensions.sql')
     if not retired:
         files = ('manager_directory.sql',) + files
     print('Missing directory tables:', ', '.join(missing_tables(tables)) or 'none')

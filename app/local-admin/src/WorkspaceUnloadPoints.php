@@ -16,7 +16,7 @@ function workspace_unload_points(int $catalogId,?int $clientId=null): array {
     $args=$clientId===null ? [$catalogId] : [$catalogId,$clientId];
     $rows = wquery("SELECT e.id,e.name,e.active,e.revision,p.client_id,
         COALESCE(client.name,p.client_label) AS client,client.active AS client_active,p.address,p.schedule,p.instruction,
-        contact.id AS primary_contact_id,contact.name AS contact_name,contact.phone,contact.email,contact.original,
+        contact.id AS primary_contact_id,contact.name AS contact_name,contact.phone,contact.phone_extension,contact.email,contact.original,
         (SELECT COUNT(*) FROM unload_point_contacts c WHERE c.entry_id=e.id) AS contact_count
         FROM catalog_entries e JOIN unload_points p ON p.entry_id=e.id
         LEFT JOIN catalog_entries client ON client.id=p.client_id
@@ -44,7 +44,58 @@ function workspace_unload_row_options(array $options,?int $clientId,string $clie
 }
 
 function workspace_unload_primary(array $point): string {
-    return (string)($point['original'] ?: implode(' · ',array_filter([$point['contact_name'],workspace_phone_display((string)$point['phone']),$point['email']])));
+    $original=workspace_unload_contact_original($point);
+    return $original!=='' ? $original : implode(' · ',array_filter([$point['contact_name'],workspace_unload_phone_label($point),$point['email']],'strlen'));
+}
+
+function workspace_unload_phone_label(array $contact): string {
+    $phone=workspace_phone_display((string)$contact['phone']);
+    $extension=$contact['phone_extension']??'';
+    return $phone!=='' && $extension!=='' ? $phone.' доб. '.$extension : $phone;
+}
+
+function workspace_unload_full_phone_pattern(): string {
+    $separator='[\p{Zs}\p{Pd}\t().]*';
+    return '~(?<![+\p{L}\d])(?:\+?375'.$separator.'[1-4]\d(?:'.$separator.'\d){7}|'.
+        '(?:(?:\+?7|8)'.$separator.')?[3489]\d{2}(?:'.$separator.'\d){7}|\+[1-9]\d{6,14})(?![\p{L}\d])~u';
+}
+
+function workspace_unload_original_phone(array $contact): ?array {
+    $original=(string)$contact['original'];
+    $phone=workspace_phone_display((string)$contact['phone']);
+    if ($original==='' || $phone==='') return null;
+    preg_match_all(workspace_unload_full_phone_pattern(),$original,$matches,PREG_OFFSET_CAPTURE);
+    $phones=array_values(array_filter($matches[0],static fn(array $match): bool=>workspace_phone_display($match[0])===$phone));
+    if (count($phones)!==1) return null;
+    [$number,$offset]=$phones[0];
+    $end=$offset+strlen($number);
+    $marker='(?:доб(?:авочный)?\.?|ext(?:ension)?\.?|#)\h*[:№-]?\h*';
+    preg_match('/^\h*[,;]?\h*(?:\(\h*'.$marker.'(?<wrapped>[0-9]+)\h*\)|'.$marker.'(?<plain>[0-9]+))/iu',
+        substr($original,$end),$suffix,PREG_UNMATCHED_AS_NULL);
+    return ['end'=>$end,'suffixLength'=>strlen($suffix[0]??''),'extension'=>$suffix['wrapped']??$suffix['plain']??''];
+}
+
+function workspace_unload_contact_original(array $contact): string {
+    $original=(string)$contact['original'];
+    $extension=$contact['phone_extension']??null;
+    if ($original==='' || $extension===null) return $original;
+    $part=workspace_unload_original_phone($contact);
+    if (!$part) return $extension==='' ? $original : $original.' · '.workspace_unload_phone_label($contact);
+    $suffix=$extension==='' ? '' : ' доб. '.$extension;
+    return substr_replace($original,$suffix,$part['end'],$part['suffixLength']);
+}
+
+function workspace_unload_contact_extension_value(array $contact): string {
+    if (($contact['phone_extension']??null)!==null) return $contact['phone_extension'];
+    $legacy=workspace_unload_original_phone($contact)['extension']??'';
+    return strlen($legacy)<=12 ? $legacy : '';
+}
+
+function workspace_unload_phone_extension_input(mixed $value): string {
+    if (!is_string($value) || !preg_match('/^[0-9]{0,12}$/D',trim($value))) {
+        throw new ApiError('phone_extension_format','Введите до 12 цифр в поле «Добавочный».');
+    }
+    return trim($value);
 }
 
 function workspace_unload_additional_phones(array $points): array {
@@ -52,12 +103,12 @@ function workspace_unload_additional_phones(array $points): array {
     $phones=[];
     foreach (array_chunk($pointIds,1000) as $ids) {
         $placeholders=implode(',',array_fill(0,count($ids),'?'));
-        $contacts=wquery("SELECT entry_id,phone,original FROM unload_point_contacts
+        $contacts=wquery("SELECT entry_id,phone,phone_extension,original FROM unload_point_contacts
             WHERE entry_id IN ($placeholders) AND is_primary=FALSE AND (phone<>'' OR original<>'') ORDER BY entry_id,id",$ids);
         foreach ($contacts as $contact) {
-            $original=$contact['original'];
+            $original=workspace_unload_contact_original($contact);
             $numbers=$original==='' ? null : workspace_fleet_phone_list($original);
-            $values=$numbers ?: [workspace_unload_contact_line($original) ?: workspace_phone_display($contact['phone'])];
+            $values=$numbers ?: [workspace_unload_contact_line($original) ?: workspace_unload_phone_label($contact)];
             foreach ($values as $value) {
                 if ($value!=='') $phones[(int)$contact['entry_id']][]=$value;
             }
@@ -67,7 +118,7 @@ function workspace_unload_additional_phones(array $points): array {
 }
 
 function workspace_unload_trip_contact(array $point,array $additionalPhones): string {
-    $original=(string)$point['original'];
+    $original=workspace_unload_contact_original($point);
     if ($original!=='') {
         // Directory imports can refresh the original text without changing the structured phone.
         $numbers=workspace_fleet_phone_list($original);
@@ -76,18 +127,15 @@ function workspace_unload_trip_contact(array $point,array $additionalPhones): st
         return implode(', ',array_unique(array_filter([...$primary,...$additionalPhones],'strlen')));
     }
     if (!$additionalPhones) return workspace_unload_primary($point);
-    $phones=array_unique(array_filter([workspace_phone_display((string)$point['phone']),...$additionalPhones],'strlen'));
+    $phones=array_unique(array_filter([workspace_unload_phone_label($point),...$additionalPhones],'strlen'));
     return implode(' · ',array_filter([$point['contact_name'],implode(', ',$phones),$point['email']]));
 }
 
 function workspace_unload_contact_preview(string $value): array {
     if ($value==='') return ['label'=>'','count'=>''];
     // Match complete phones inside contact labels without treating route numbers or short extensions as phones.
-    $separator='[\p{Zs}\p{Pd}\t().]*';
-    $pattern='~(?<![+\p{L}\d])(?:\+?375'.$separator.'[1-4]\d(?:'.$separator.'\d){7}|'.
-        '(?:(?:\+?7|8)'.$separator.')?[3489]\d{2}(?:'.$separator.'\d){7}|\+[1-9]\d{6,14})(?![\p{L}\d])~u';
     $contactText=preg_replace('/[^\s,;·]+@[^\s,;·]+/u',' ',$value);
-    preg_match_all($pattern,$contactText??$value,$phones);
+    preg_match_all(workspace_unload_full_phone_pattern(),$contactText??$value,$phones);
     if (!$phones[0]) return ['label'=>workspace_unload_contact_line($value),'count'=>''];
     $extra=count($phones[0])-1;
     return ['label'=>workspace_phone_display($phones[0][0]),'count'=>$extra ? '+'.$extra.' конт.' : ''];
@@ -235,7 +283,7 @@ function workspace_unload_write_point(int $catalogId,array $values,?int $entryId
         $oldContact=$old ? workspace_unload_contact_line(workspace_unload_primary($old)) : '';
         if ($primaryContact!==null && $primaryContact!==$oldContact) {
             if (!empty($old['primary_contact_id'])) {
-                wquery("UPDATE unload_point_contacts SET name='',phone='',email='',original=? WHERE id=?",
+                wquery("UPDATE unload_point_contacts SET name='',phone='',phone_extension=NULL,email='',original=? WHERE id=?",
                     [$primaryContact,$old['primary_contact_id']]);
             } else {
                 wquery("INSERT INTO unload_point_contacts(entry_id,original,is_primary) VALUES(?,?,TRUE)",
@@ -272,12 +320,15 @@ function workspace_unload_contacts(int $catalogId,int $entryId,?array $body=null
         $entry=wquery("SELECT e.id,p.address,e.revision,e.active FROM catalog_entries e JOIN unload_points p ON p.entry_id=e.id
             WHERE e.catalog_id=? AND e.id=?".($body===null?'':' FOR UPDATE'),[$catalogId,$entryId])->fetch();
         if (!$entry || ($body!==null && !$entry['active'])) throw new ApiError('not_found','Точка выгрузки не найдена.',404);
-        $read=static fn(): array=>wquery('SELECT id,name,phone,email,original,is_primary FROM unload_point_contacts WHERE entry_id=? ORDER BY is_primary DESC,id',[$entryId])->fetchAll();
+        $read=static fn(): array=>wquery('SELECT id,name,phone,phone_extension,email,original,is_primary FROM unload_point_contacts WHERE entry_id=? ORDER BY is_primary DESC,id',[$entryId])->fetchAll();
         $old=$read();
         if ($body===null) {
-            foreach ($old as &$contact) $contact['phone']=workspace_phone_display($contact['phone']);
+            foreach ($old as &$contact) {
+                $contact['phone_extension']=workspace_unload_contact_extension_value($contact);
+                $contact['phone']=workspace_phone_display($contact['phone']);
+            }
             unset($contact);
-            return ['point'=>$entry['address'],'revision'=>(int)$entry['revision'],'contacts'=>$old];
+            return ['point'=>$entry['address'],'revision'=>(int)$entry['revision'],'active'=>(bool)$entry['active'],'contacts'=>$old];
         }
         if (($body['revision']??null)!==(int)$entry['revision']) workspace_directory_conflict();
         $contacts=$body['contacts']??null;
@@ -293,14 +344,23 @@ function workspace_unload_contacts(int $catalogId,int $entryId,?array $body=null
             $email=workspace_unload_text($row['email']??'',254);
             if ($email!=='' && !filter_var($email,FILTER_VALIDATE_EMAIL)) throw new ApiError('invalid_email','Проверьте адрес e-mail.');
             $original=$before && [$name,$phone,$email]===[$before['name'],$before['phone'],$before['email']] ? $before['original'] : '';
+            $extension=$before['phone_extension']??null;
+            if (array_key_exists('phone_extension',$row)) {
+                $input=workspace_unload_phone_extension_input($row['phone_extension']);
+                $legacy=$before ? workspace_unload_contact_extension_value($before) : '';
+                if ($extension!==null || $input!==($original==='' ? '' : $legacy)) $extension=$input;
+            }
+            if ($extension!==null && $extension!=='' && $phone==='') {
+                throw new ApiError('phone_extension_without_phone','Сначала укажите номер телефона для добавочного.');
+            }
             if ($name==='' && $phone==='' && $email==='' && $original==='') continue;
-            $normalized[]=[$name,$phone,$email,$original,(int)$row['primary']];
+            $normalized[]=[$name,$phone,$extension,$email,$original,(int)$row['primary']];
             $primary+=(int)$row['primary'];
         }
         if ($normalized && $primary!==1) throw new ApiError('invalid_primary','Укажите один основной контакт.');
         wquery('DELETE FROM unload_point_contacts WHERE entry_id=?',[$entryId]);
         foreach ($normalized as $row) {
-            wquery('INSERT INTO unload_point_contacts(entry_id,name,phone,email,original,is_primary) VALUES(?,?,?,?,?,?)',[$entryId,...$row]);
+            wquery('INSERT INTO unload_point_contacts(entry_id,name,phone,phone_extension,email,original,is_primary) VALUES(?,?,?,?,?,?,?)',[$entryId,...$row]);
         }
         wquery('UPDATE catalog_entries SET revision=revision+1 WHERE id=?',[$entryId]);
         workspace_audit(['category'=>'catalog','label'=>'Контакты точки выгрузки','before'=>['id'=>$entryId,'contacts'=>$old],
