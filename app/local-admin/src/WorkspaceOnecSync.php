@@ -208,17 +208,18 @@ function onec_sync_download_selection(string $resource, array $keyFields, callab
         $progress();
     }
 
+    // The publication accepts allowedOnly on row pages, but not on /$count.
     $countUrl=INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
-        .'/$count?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+        .'/$count?'.http_build_query($filter,'','&',PHP_QUERY_RFC3986);
     $count=$fetch($resource.':count',$countUrl);
     onec_sync_http_check($check,$count);
     if ($count['outcome']!=='ok') {
         throw new IntegrationServiceError($count['outcome'],'Не удалось сверить число записей в 1С.');
     }
-    $check['sourceCount']+=$count['sourceCount'];
     if ($offset!==$count['sourceCount']) {
         throw new IntegrationServiceError('count_mismatch','Число загруженных записей не совпало с выдачей 1С.');
     }
+    $check['sourceCount']+=$count['sourceCount'];
 }
 
 function onec_sync_claim(array $parameters, bool $initial): ?int {
