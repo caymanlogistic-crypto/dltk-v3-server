@@ -4915,6 +4915,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   grid-template-columns:minmax(9rem,1fr) minmax(0,max-content) minmax(9rem,1fr);
 }
 .vitrine .analytics-page .analytics-header > nav { justify-content:center; }
+.vitrine .analytics-page .analytics-header > .diagnostics-actions { justify-content:center; min-block-size:26px; }
+.vitrine .analytics-page .analytics-header > .diagnostics-tabs { grid-column:1 / -1; }
 .vitrine .analytics-page .analytics-period {
   display:flex;
   flex:none;

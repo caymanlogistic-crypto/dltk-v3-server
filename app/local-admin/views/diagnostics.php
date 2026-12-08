@@ -226,7 +226,15 @@ $classify = static function(array $trace): string {
   <main class="content ui-detail-card analytics-page" id="workspace" tabindex="-1">
     <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Управление отчётом">
       <h1><strong>Производительность</strong></h1>
-      <nav class="vitrine-catalog-actions" aria-label="Разделы отчёта">
+      <div class="vitrine-catalog-actions diagnostics-actions" role="group" aria-label="Действия с отчётом">
+        <?php if ($enabled): ?>
+          <button type="button" class="analytics-text-button vitrine-tariff-back analytics-tab"
+            data-live-open aria-haspopup="dialog">Следить онлайн</button>
+          <span class="cell-muted" aria-hidden="true">│</span>
+        <?php endif; ?>
+        <a class="vitrine-tariff-back analytics-tab" href="<?= $link($period,$filter,$section) ?>">Обновить</a>
+      </div>
+      <nav class="vitrine-catalog-actions diagnostics-tabs" aria-label="Разделы отчёта">
         <?php foreach ($sections as $key=>$label): ?>
           <span class="vitrine-catalog-actions">
             <?php if ($key !== 'summary'): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
@@ -236,14 +244,21 @@ $classify = static function(array $trace): string {
           </span>
         <?php endforeach; ?>
       </nav>
-      <a class="btn btn-secondary btn-toolbar" href="<?= $link($period,$filter,$section) ?>">Обновить</a>
     </section>
     <nav class="analytics-period" aria-label="Период отчёта">
-      <?php foreach (['hour'=>'Последний час','day'=>'Последние сутки'] as $key=>$label): ?>
-        <a class="vitrine-tariff-back btn-toolbar" href="<?= $link($key,$filter,$section) ?>"<?= $key === $period ? ' aria-current="page"' : '' ?>>
-          <?php if ($key === $period): ?><strong class="analytics-week"><?= $esc($label) ?></strong><?php else: ?><?= $esc($label) ?><?php endif; ?>
-        </a>
-      <?php endforeach; ?>
+      <?php if ($day): ?>
+        <a class="btn btn-icon vitrine-tariff-back analytics-week-arrow" href="<?= $link('hour',$filter,$section) ?>"
+          aria-label="Показать последний час" title="Последний час">‹</a>
+      <?php else: ?>
+        <button type="button" class="btn btn-icon analytics-week-arrow" disabled aria-hidden="true">‹</button>
+      <?php endif; ?>
+      <strong class="analytics-week"><?= $day ? 'Последние сутки' : 'Последний час' ?></strong>
+      <?php if ($day): ?>
+        <button type="button" class="btn btn-icon analytics-week-arrow" disabled aria-hidden="true">›</button>
+      <?php else: ?>
+        <a class="btn btn-icon vitrine-tariff-back analytics-week-arrow" href="<?= $link('day',$filter,$section) ?>"
+          aria-label="Показать последние сутки" title="Последние сутки">›</a>
+      <?php endif; ?>
     </nav>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Отчёт о производительности">
     <div class="ws-main analytics-layout">
@@ -260,7 +275,6 @@ $classify = static function(array $trace): string {
             <div class="alert-body-title"><?= $esc($hostOverview['title']) ?></div>
             <div class="alert-body-sub"><?= $esc($hostOverview['fact']) ?></div>
           </div>
-          <?php if ($enabled): ?><button type="button" class="btn btn-secondary btn-toolbar" data-live-open aria-haspopup="dialog">Следить онлайн</button><?php endif; ?>
         </div>
       </section>
     <?php endif; ?>
