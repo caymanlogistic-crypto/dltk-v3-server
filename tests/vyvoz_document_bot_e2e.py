@@ -1,0 +1,162 @@
+"""HTTP integration checks for the isolated document-bot copy.
+
+Run against the loopback stand and its private dltk_v3_document_bot schema.
+The stand keeps synthetic rows and audit events for acceptance.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from http.cookiejar import CookieJar
+import json
+from pathlib import Path
+import re
+from urllib.error import HTTPError
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+import uuid
+
+import pymysql
+
+
+LOOKUP = '/api/integrations/vyvoz-documents/lookup'
+MARKS = '/api/integrations/vyvoz-documents/marks'
+DATABASE = 'dltk_v3_document_bot'
+
+
+def request(opener, base, path, body=None, headers=None, status=200):
+    headers = dict(headers or {})
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+    payload = None if body is None else json.dumps(body, ensure_ascii=False).encode()
+    try:
+        response = opener.open(Request(base + path, payload, headers), timeout=15)
+    except HTTPError as error:
+        response = error
+    with response:
+        raw = response.read().decode()
+        assert response.code == status, (path, response.code, raw)
+    return json.loads(raw) if raw.startswith('{') else raw
+
+
+def run(copy, http_port, db_port):
+    base = f'http://127.0.0.1:{http_port}'
+    bot = build_opener(ProxyHandler({}))
+    human = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+    key = (copy / 'client-key.private.txt').read_text(encoding='ascii').strip()
+    headers = {'X-DLTK-Document-Bot-Key': key}
+    with pymysql.connect(read_default_file=str(copy / 'db-admin.cnf'), host='127.0.0.1',
+                         port=db_port, database=DATABASE, charset='utf8mb4', autocommit=True) as db, db.cursor() as sql:
+        sql.execute('SELECT DATABASE(),@@port,@@datadir')
+        schema, port, data = sql.fetchone()
+        assert (schema, port, Path(data).resolve()) == (DATABASE, db_port, copy / 'mysql')
+        sql.execute("SELECT id FROM table_definitions WHERE slug='vyvoz'")
+        table = sql.fetchone()[0]
+        sql.execute('SELECT MAX(row_num)+1 FROM records WHERE table_id=%s', (table,))
+        next_row = sql.fetchone()[0]
+        run_id = uuid.uuid4().hex
+        container = f'ZZZU{int(run_id[:8], 16) % 10_000_000:07d}'
+        lookup = {'container': container.lower()[:4] + ' - ' + container[4:]}
+
+        def seed(status, day='04.12.26', archived=False, **extra):
+            nonlocal next_row
+            values = json.dumps({'A': status, 'H': container, 'F': day, 'D': 'Тестовый релиз',
+                                 'O': 'Тестовый автомобиль', 'P': 'Тестовый водитель', **extra},
+                                ensure_ascii=False)
+            sql.execute('INSERT INTO records(table_id,row_num,values_json,baseline_json,archived)'
+                        ' VALUES(%s,%s,%s,%s,%s)', (table, next_row, values, values, archived))
+            trip = sql.lastrowid
+            next_row += 1
+            return trip
+
+        first = seed('Сдан', AO='ручная отметка')
+        second = seed('', day='05.12.26')
+        allowed = [seed(status) for status in ('в пути', 'сдал', 'выгрузили', 'загружен')]
+        grey, failed, archived = seed('в пути', tripManualGrey=True), seed('Срыв'), seed('в пути', archived=True)
+        other = seed('Отмена')
+        request(bot, base, LOOKUP, lookup, status=401)
+        request(bot, base, LOOKUP, lookup, {'X-DLTK-Document-Bot-Key': '0' * 64}, status=401)
+        request(bot, base, '/api/workspace/bootstrap', headers=headers, status=401)
+
+        def find():
+            candidates = request(bot, base, LOOKUP, lookup, headers)['candidates']
+            return {row['tripId']: row for row in candidates}
+
+        def mark(trip, marks, selection=None):
+            return {'container': container, 'tripId': trip, 'selection': selection or find()[trip]['selection'],
+                    'requestId': str(uuid.uuid4()), 'marks': marks}
+
+        candidates = find()
+        assert set(candidates) == {first, second, *allowed}
+        assert candidates[second]['date'] == '2026-12-05'
+        assert candidates[first]['release'] == 'Тестовый релиз'
+        assert candidates[first]['driver'] == 'Тестовый водитель'
+        assert candidates[first]['vehicle'] == 'Тестовый автомобиль'
+        assert request(bot, base, LOOKUP, {'container': 'ZZZX0000000'}, headers)['candidates'] == []
+        for forbidden in (grey, failed, archived, other):
+            body = mark(forbidden, {'AO': 'да'}, candidates[first]['selection'])
+            assert request(bot, base, MARKS, body, headers, 409)['error']['code'] == 'trip_not_eligible'
+
+        for invalid in ({'H': container}, {'AP': 'нет'}, {'AR': '2026-02-30'}, {'AO': 'да', 'A': 'в пути'}):
+            request(bot, base, MARKS, mark(first, invalid), headers, 400)
+
+        body = mark(first, {'AO': 'да', 'AP': 'да', 'AQ': 'да', 'AR': '2026-12-08'},
+                    candidates[first]['selection'])
+        moved_row = next_row
+        sql.execute('UPDATE records SET row_num=%s,updated_at=UTC_TIMESTAMP(6) WHERE id=%s', (moved_row, first))
+        result = request(bot, base, MARKS, body, headers)
+        assert result == {'tripId': first, 'marks': {'AO': 'protected', 'AP': 'saved', 'AQ': 'saved', 'AR': 'saved'}}
+        assert request(bot, base, MARKS, body, headers) == result
+        assert request(bot, base, MARKS, {**body, 'marks': {'AR': '2026-12-09'}}, headers, 409)['error']['code'] == 'request_id_conflict'
+        second_date = request(bot, base, MARKS, mark(first, {'AR': '2026-12-09'}), headers)
+        assert second_date['marks'] == {'AR': 'saved'}
+        assert request(bot, base, MARKS, mark(first, {'AP': 'да'}), headers)['marks'] == {'AP': 'unchanged'}
+
+        stale = mark(second, {'AQ': 'да', 'AP': 'да'})
+        password, login = f'test-{run_id}', f'vyvoz-doc-qa-{run_id}'
+        password_hash = hashlib.pbkdf2_hmac('sha256', password.encode(), run_id.encode(), 10000).hex()
+        sql.execute('INSERT INTO users(login,name,password_hash,active) VALUES(%s,%s,%s,TRUE)',
+                    (login, 'Проверка ручной отметки', f'pbkdf2_sha256$10000${run_id}${password_hash}'))
+        human_id = sql.lastrowid
+        sql.execute("INSERT INTO user_roles SELECT %s,id FROM roles WHERE code='logist'", (human_id,))
+        login_page = request(human, base, '/login')
+        csrf = re.search(r'name="csrf-token" content="([^"]+)"', login_page)[1]
+        request(human, base, '/login', {'login': login, 'password': password}, {'Origin': base, 'X-CSRF-Token': csrf})
+        history_page = request(human, base, '/vitrine?table=vyvoz')
+        csrf = re.search(r'name="csrf-token" content="([^"]+)"', history_page)[1]
+        sql.execute('SELECT row_num,baseline_json FROM records WHERE id=%s', (second,))
+        row, baseline = sql.fetchone()
+        manual = {'row': row, 'column': 'AP', 'value': 'ручная проверка', 'revision': 0, 'reset': False,
+                  'baseHash': hashlib.sha256(baseline.encode()).hexdigest()}
+        request(human, base, '/api/vitrine/cell?table=vyvoz', manual, {'Origin': base, 'X-CSRF-Token': csrf})
+        assert request(bot, base, MARKS, stale, headers, 409)['error']['code'] == 'trip_changed'
+        assert request(bot, base, MARKS, mark(second, {'AP': 'да', 'AQ': 'да'}), headers)['marks'] == {
+            'AP': 'protected', 'AQ': 'saved'}
+
+        changed_h = mark(allowed[0], {'AO': 'да'})
+        sql.execute("UPDATE records SET values_json=JSON_SET(values_json,'$.H','AAAU0000000'),"
+                    "baseline_json=JSON_SET(baseline_json,'$.H','AAAU0000000') WHERE id=%s", (allowed[0],))
+        assert request(bot, base, MARKS, changed_h, headers, 409)['error']['code'] == 'trip_not_eligible'
+
+        sql.execute("SELECT category,actor_name,field_key,after_value FROM change_history WHERE record_id=%s ORDER BY id", (first,))
+        audit = sql.fetchall()
+        assert [(category, field, json.loads(value)) for category, _, field, value in audit] == [
+            ('cell', 'AP', 'да'), ('cell', 'AQ', 'да'), ('cell', 'AR', '08.12.2026'), ('cell', 'AR', '09.12.2026')]
+        assert {name for _, name, _, _ in audit} == {'Бот документов Автовывоза'}
+        sql.execute("SELECT COUNT(*) FROM outbox_events WHERE event_type='cell.changed' "
+                    "AND payload->>'$.row'=%s AND payload->>'$.actorName'=%s", (moved_row, 'Бот документов Автовывоза'))
+        assert sql.fetchone()[0] == 4
+        sql.execute("SELECT JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.AO')),JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.AR')) "
+                    'FROM records WHERE id=%s', (first,))
+        assert sql.fetchone() == ('ручная отметка', '09.12.2026')
+        print('PASS: key scope, lookup and duplicates, statuses, archive, row shift, validation, replay, '
+              'manual and concurrent changes, H recheck, date, audit and realtime outbox')
+        print(f'Synthetic container for acceptance: {container}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('private_copy', type=Path)
+    parser.add_argument('--http-port', type=int, default=33905)
+    parser.add_argument('--db-port', type=int, default=33904)
+    args = parser.parse_args()
+    run(args.private_copy.resolve(), args.http_port, args.db_port)
