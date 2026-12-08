@@ -133,10 +133,8 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
     $marginRule=null;
     if ($catalog['kind']==='margin-rules') {
         $name=workspace_margin_rule_date($name);
-        if (array_key_exists('marginRule',$b)) {
-            $marginRule=workspace_margin_rule_profile($b['marginRule']);
-        } elseif (!isset($b['id']) || !array_key_exists('active',$b)) {
-            throw new ApiError('invalid_margin_rule','Заполните дату и оба минимума.');
+        if (!isset($b['marginRule']) && (!isset($b['id']) || !array_key_exists('active',$b))) {
+            throw new ApiError('invalid_margin_rule','Заполните параметры минимальной маржи.');
         }
     }
     $dropoffProfile=null;
@@ -164,6 +162,20 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
         $edoOperator=$catalog['kind']==='edo-operators';
         $norm=$edoOperator ? strtolower(workspace_edo_operator_code($b['operatorCode']??$old['normalized']??''))
             : ($profileCatalog ? $old['normalized'] : mb_strtolower($name));
+        $beforeRule=[];
+        if ($catalog['kind']==='margin-rules') {
+            if (array_key_exists('marginRule',$b)) {
+                if (!is_array($b['marginRule'])) {
+                    throw new ApiError('invalid_margin_rule','Заполните параметры минимальной маржи.');
+                }
+                $beforeRule=$old ? workspace_client_catalog_metadata('margin_rule_'.$old['id']) : [];
+                $ruleClient=array_key_exists('D',$b['marginRule'])
+                    ? workspace_margin_rule_client_input($b['marginRule']['D'],$beforeRule['clientId']??0)
+                    : ($beforeRule['clientId']??0);
+                $marginRule=workspace_margin_rule_profile($b['marginRule'],$ruleClient);
+            }
+            $norm=$marginRule===null ? $old['normalized'] : workspace_margin_rule_key($name,$ruleClient);
+        }
         $beforeParty=$partyCatalog && $old ? workspace_client_catalog_metadata('edo_party_'.$old['id']) : [];
         if ($partyCatalog) {
             if (!$old && $partyProfile===null) throw new ApiError('invalid_edo_party','Укажите реквизиты контрагента.');
@@ -207,8 +219,6 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
         $beforeCarrier=$carrierDetails!==null && $old ? workspace_carrier_entry_details((int)$old['id']) : workspace_carrier_details([]);
         if ($carrierDetails!==null) $carrierDetails['C']=$beforeCarrier['C']; // Preserve the archived source text.
         $carrierChanged=$carrierDetails!==null && $beforeCarrier!==$carrierDetails;
-        $beforeRule=$marginRule!==null && $old
-            ? workspace_client_catalog_metadata('margin_rule_'.$old['id']) : [];
         $ruleChanged=$marginRule!==null && $marginRule!==$beforeRule;
         $beforeDropoff=$dropoffProfile!==null && $old ? workspace_dropoff_profiles($cid)[(int)$old['id']]??[] : [];
         $dropoffChanged=$dropoffProfile!==null && $beforeDropoff!==$dropoffProfile;
@@ -224,7 +234,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
             else unset($logistAccounts[$id]);
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',['catalog_logist_accounts_'.$cid,wjson((object)$logistAccounts)]);
         }
-        if($old&&!$edoOperator&&!$partyCatalog&&$catalog['kind']!=='status'&&$old['normalized']!==$norm)workspace_client_remember_alias($cid,$id,$old['normalized']);
+        if($old&&!$edoOperator&&!$partyCatalog&&!in_array($catalog['kind'],['status','margin-rules'],true)&&$old['normalized']!==$norm)workspace_client_remember_alias($cid,$id,$old['normalized']);
         $before=$old?['id'=>$id,'name'=>$old['name'],'color'=>$old['color'],'active'=>(bool)$old['active']]:null;
         $after=['id'=>$id,'name'=>$name,'color'=>$color,'active'=>$active];
         if ($edoOperator) {
@@ -293,7 +303,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
         }
         workspace_event('catalog.changed',$event);
         return ['id'=>$id,'revision'=>$revision];
-    }catch(Throwable $e){if($e instanceof PDOException&&$e->getCode()==='23000')throw new ApiError('duplicate_catalog',$partyCatalog ? 'Контрагент с такими реквизитами уже есть.' : ($catalog['kind']==='edo-operators' ? 'Этот код уже есть в справочнике операторов ЭДО.' : ($catalog['kind']==='margin-rules' ? 'На эту дату уже есть правило маржи.' : 'Такое название уже есть в справочнике.')),409);throw $e;}
+    }catch(Throwable $e){if($e instanceof PDOException&&$e->getCode()==='23000')throw new ApiError('duplicate_catalog',$partyCatalog ? 'Контрагент с такими реквизитами уже есть.' : ($catalog['kind']==='edo-operators' ? 'Этот код уже есть в справочнике операторов ЭДО.' : ($catalog['kind']==='margin-rules' ? 'На эту дату уже есть правило маржи для выбранного юрлица или для всех.' : 'Такое название уже есть в справочнике.')),409);throw $e;}
 }
 
 function workspace_catalogs_endpoint(string $method): never {
