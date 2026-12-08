@@ -2,6 +2,9 @@
 declare(strict_types=1);
 
 const WORKSPACE_TERMINAL_REQUISITE_LABELS = ['E'=>'Адрес','F'=>'ИНН'];
+const WORKSPACE_MARGIN_RULE_LABELS = ['A'=>'Дата начала','D'=>'Юрлицо','E'=>'Граница дохода, ₽',
+    'B'=>'Ниже границы, %','C'=>'Ниже границы, минимум ₽',
+    'F'=>'От границы, %','G'=>'От границы, минимум ₽'];
 
 function workspace_catalog_shows_terminal_requisites(string $kind): bool {
     return $kind==='terminals-main' && !isset($_GET['quickCatalog']) && ($_GET['tariffs']??null)!=='1';
@@ -48,9 +51,7 @@ function workspace_catalog_directory_model(): array {
             WORKSPACE_CARRIER_REQUISITE_LABELS,
         'edo-operators'=>['A'=>'Код','B'=>'Оператор ЭДО'],
         'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']+workspace_edo_party_roles(),
-        'margin-rules'=>['A'=>'Дата начала','D'=>'Юрлицо','E'=>'Граница дохода, ₽',
-            'B'=>'До границы, %','C'=>'До границы, минимум ₽',
-            'F'=>'Свыше границы, %','G'=>'Свыше границы, минимум ₽'],
+        'margin-rules'=>WORKSPACE_MARGIN_RULE_LABELS,
         'status'=>['A'=>'Статус','B'=>'Цвет'],
         'assignment-statuses','etrn-statuses','etrn-signing-statuses'=>['A'=>'Статус','B'=>'Цвет'],
         'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Тарифы','D'=>'Скидки']+
