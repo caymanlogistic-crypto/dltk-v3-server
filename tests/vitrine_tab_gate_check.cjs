@@ -394,7 +394,7 @@ async function checkPendingWorkspace(retire) {
 
 async function checkPendingGrid(retire, pause = false) {
   const rowsSource = assets('vitrine-rows.js');
-  const renderStart = rowsSource.indexOf('  async function render(){');
+  const renderStart = rowsSource.search(/^  async function render\([^)]*\)\s*\{/m);
   const renderEnd = rowsSource.indexOf('  function queue(){', renderStart);
   assert.ok(renderStart>=0 && renderEnd>renderStart);
   const [usable] = rowsSource.match(/^  const usable=.*;$/m);
