@@ -4938,20 +4938,22 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .analytics-page .analytics-header > nav { justify-content:center; }
 .vitrine .analytics-page .analytics-header > [data-analytics-tabs] { grid-column:1 / -1; }
 .vitrine .analytics-page .analytics-header > [data-analytics-tabs]:empty { display:none; }
-.vitrine .analytics-page .analytics-period-band {
+.vitrine .analytics-page .analytics-heading-with-access {
+  align-items:flex-start;
+  flex-wrap:wrap;
+}
+.vitrine .analytics-page .analytics-report-intro {
   display:grid;
-  flex:none;
-  grid-template-columns:minmax(0,1fr) max-content minmax(0,1fr);
-  align-items:center;
-  background:var(--p-canvas);
+  flex:1 1 190px;
+  gap:8px;
+  min-inline-size:0;
 }
 .vitrine .analytics-page .analytics-access {
-  grid-column:1;
   display:grid;
   justify-items:start;
-  padding:4px 16px;
+  margin-inline-start:auto;
+  max-inline-size:100%;
 }
-.vitrine .analytics-page .analytics-access[hidden] { display:none; }
 .vitrine .analytics-page .analytics-access-toggle {
   display:inline-flex;
   align-items:center;
@@ -4963,7 +4965,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .analytics-page .analytics-access-toggle[aria-pressed="true"] { color:var(--p-error); font-weight:700; }
 .vitrine .analytics-page .analytics-access-toggle[aria-pressed="true"] .auth-password-slash { display:none; }
 .vitrine .analytics-page .analytics-period {
-  grid-column:2;
   display:flex;
   flex:none;
   align-items:center;
@@ -5109,10 +5110,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 @media(max-width:800px) {
   .vitrine .analytics-page .analytics-header { grid-template-columns:minmax(0,1fr); }
-}
-@media(max-width:620px) {
-  .vitrine .analytics-page .analytics-period-band:has(.analytics-access:not([hidden])) { grid-template-columns:minmax(0,1fr); }
-  .vitrine .analytics-page .analytics-period-band:has(.analytics-access:not([hidden])) .analytics-period { grid-column:1; }
 }
 @media(max-width:560px) {
   .analytics-page .ws-main { padding-inline:10px; }

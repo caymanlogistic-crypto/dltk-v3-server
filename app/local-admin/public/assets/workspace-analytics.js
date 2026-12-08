@@ -38,8 +38,13 @@
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
-      const access = document.querySelector('[data-analytics-access]');
       const eyeIcon = document.querySelector('[data-analytics-eye-icon]');
+      const access = eyeIcon ? el('div','analytics-access') : null;
+      if (access) {
+        access.dataset.analyticsAccess = '';
+        access.setAttribute('role','group');
+        access.setAttribute('aria-label','Доступ к выбранному отчёту');
+      }
       let accessScope = null;
       const pendingGrants = new Set();
       const marginCatalogUrl = document.querySelector('[data-analytics-margin-catalog]')?.dataset.analyticsMarginCatalog;
@@ -356,14 +361,24 @@
         return group;
       }
 
-      function renderReport(detail, location, report, layoutReport=report) {
+      function renderReport(detail, location, report, layoutReport=report, sharing=null) {
         const part = el(location==='panel' ? 'aside' : 'section',location==='panel' ? 'analytics-panel' : 'analytics-list');
         const heading = el('h2','',detail.title);
         heading.id = 'analytics-'+location+'-title';
         heading.tabIndex = -1;
         part.setAttribute('aria-labelledby',heading.id);
         const title = el('header','analytics-report-heading');
-        title.append(heading);
+        const note = detail.note && (location!=='main' || report!=='activity')
+          ? el('p','ws-muted analytics-note',detail.note) : null;
+        if (sharing) {
+          title.classList.add('analytics-heading-with-access');
+          const intro = el('div','analytics-report-intro');
+          intro.append(heading);
+          if (note) intro.append(note);
+          title.append(intro,sharing);
+        } else {
+          title.append(heading);
+        }
         if (location==='main' && report==='exceptions' && marginCatalogUrl) {
           const editRules = button('Редактировать правила минимальной маржи',() => openMarginCatalog(editRules,'margin-rules'));
           editRules.classList.add('btn-toolbar');
@@ -383,7 +398,7 @@
         }
         part.append(title);
         if (detail.tripViews) part.append(renderTripViews(detail.tripViews,detail.activeTripView));
-        if (detail.note && (location!=='main' || report!=='activity')) part.append(el('p','ws-muted analytics-note',detail.note));
+        if (note && !sharing) part.append(note);
         const tools = el('div','ws-toolbar');
         if (detail.options) {
           const choice = select('Выборка',Object.entries(detail.options).map(([value,label]) => ({value,label})),detail.selectedOption);
@@ -476,13 +491,8 @@
       }
 
       function renderSharing(sharing) {
-        if (!access) return;
         accessScope = sharing;
-        access.hidden = !sharing;
-        if (!sharing) {
-          access.replaceChildren();
-          return;
-        }
+        if (!access || !sharing) return null;
         const {direction,report,roles} = sharing;
         access.replaceChildren(...roles.map(({role,label,allowed}) => {
           const key = [direction,report,role].join(':');
@@ -512,16 +522,16 @@
           update(control,allowed);
           return control;
         }));
+        return access;
       }
 
       function render(data,tab,report,panel,focus) {
         renderPeriod(data);
         renderTabs(data,tab);
-        renderSharing(data.sharing);
         detachLayout.forEach(detach=>detach());
         detachLayout = [];
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
-        const list = renderReport(data.detail,'main',report,tab);
+        const list = renderReport(data.detail,'main',report,tab,renderSharing(data.sharing));
         layout.append(list);
         if (panel) {
           const gutter = el('div','analytics-panel-divider');
