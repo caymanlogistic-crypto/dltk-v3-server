@@ -707,35 +707,26 @@
       if (target) moveColumn(button,target,step<0 ? 'before' : 'after');
     });
   }
-  for(const header of table.querySelectorAll('thead th[data-column]')){
+  for (const header of table.querySelectorAll('thead th[data-column]')) {
     const letter=header.dataset.column;
-    const grip=document.createElement('span');grip.className='display-column-resize';grip.tabIndex=document.body.dataset.vitrineCatalog ? 0 : -1;grip.setAttribute('role','separator');grip.setAttribute('aria-orientation','vertical');grip.setAttribute('aria-label','Ширина столбца '+letter);grip.setAttribute('aria-valuemin','44');grip.setAttribute('aria-valuemax','1200');
-    grip.addEventListener('focus',()=>grip.setAttribute('aria-valuenow',String(Math.round(header.getBoundingClientRect().width))));
-    let drag=null,frame=0;
-    function preview(){frame=0;if(drag){columnWidths[letter]=drag.width;table.querySelectorAll('[data-column="'+letter+'"]').forEach(applyCellWidth);grip.setAttribute('aria-valuenow',String(drag.width));}}
-    function finish(event,cancel=false){
-      if(!drag)return;
-      if(frame){cancelAnimationFrame(frame);frame=0;}
-      if(!cancel)drag.width=Math.max(44,Math.min(1200,Math.round(drag.startWidth+event.clientX-drag.x)));
-      const {width,startWidth}=drag;drag=null;document.body.classList.remove('is-column-resizing');
-      if(cancel || width===Math.round(startWidth))applyWidths(state.widths);else commitWidth(letter,width);
-    }
-    grip.addEventListener('pointerdown',event=>{
-      if(event.button!==0)return;event.preventDefault();event.stopPropagation();
-      if(hasOpenEditor()){window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});return;}
-      drag={x:event.clientX,startWidth:header.getBoundingClientRect().width,width:Math.round(header.getBoundingClientRect().width)};grip.setPointerCapture(event.pointerId);document.body.classList.add('is-column-resizing');
+    window.VitrineColumnResize.attach(header,{
+      label:letter,
+      read:()=>header.getBoundingClientRect().width,
+      tabIndex:document.body.dataset.vitrineCatalog ? 0 : -1,
+      canDrag:()=> {
+        if (!hasOpenEditor()) return true;
+        window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});
+        return false;
+      },
+      preview:width=>{
+        if (width===null) applyWidths(state.widths);
+        else {
+          columnWidths[letter]=width;
+          table.querySelectorAll('[data-column="'+letter+'"]').forEach(applyCellWidth);
+        }
+      },
+      commit:width=>commitWidth(letter,width)
     });
-    grip.addEventListener('pointermove',event=>{if(!drag)return;event.stopPropagation();drag.width=Math.max(44,Math.min(1200,Math.round(drag.startWidth+event.clientX-drag.x)));if(!frame)frame=requestAnimationFrame(preview);});
-    grip.addEventListener('pointerup',event=>finish(event));
-    grip.addEventListener('pointercancel',event=>finish(event,true));
-    grip.addEventListener('lostpointercapture',event=>finish(event,true));
-    grip.addEventListener('click',event=>event.stopPropagation());
-    grip.addEventListener('dblclick',event=>{event.preventDefault();event.stopPropagation();commitWidth(letter,null);});
-    grip.addEventListener('keydown',event=>{
-      if(!['ArrowLeft','ArrowRight','Home'].includes(event.key))return;event.preventDefault();event.stopPropagation();
-      if(event.key==='Home')commitWidth(letter,null);else commitWidth(letter,Math.max(44,Math.min(1200,Math.round(header.getBoundingClientRect().width)+(event.key==='ArrowLeft'?-1:1)*(event.shiftKey?1:10))));
-    });
-    header.append(grip);
   }
   function prepareRows(rows) {
     const order=displayOrder();
