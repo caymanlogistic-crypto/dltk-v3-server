@@ -350,7 +350,7 @@
    for (const a of document.querySelectorAll('.ws-sections a')) {
      if (new URL(a.href).searchParams.get('section')===section) a.setAttribute('aria-current','page');
    }
-   if (section!=='tickets') await({history,catalogs,reports,activity}[section]||history)();
+   if (!['tickets','connections'].includes(section)) await({history,catalogs,reports,activity}[section]||history)();
  }
  window.addEventListener('workspace:event',event=>{if(['preferences.changed','grid.layout.changed','grid.color_default.changed','undo.available'].includes(event.detail?.event))return;clearTimeout(liveTimer);liveTimer=setTimeout(()=>{if(!document.querySelector('dialog[open]'))Promise.resolve(liveRefresh?.()).catch(error);},200);});
  const ready = start().catch(error);

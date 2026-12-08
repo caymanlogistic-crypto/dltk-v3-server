@@ -1,0 +1,210 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/IntegrationClients.php';
+
+const INTEGRATION_ONEC_URL='https://1c.dltkmsk.ru/accforward_odata/odata/standard.odata/';
+const INTEGRATION_ONEC_RESOURCES=[
+    'organization'=>['Catalog_Организации','Вход в 1С','Ref_Key'],
+    'counterparties'=>['Catalog_Контрагенты','Контрагенты','Ref_Key'],
+    'statements'=>['InformationRegister_ЗагруженныеБанковскиеВыписки','Банковские выписки','Дата'],
+    'receipts'=>['Document_ПоступлениеНаРасчетныйСчет','Поступления','Ref_Key'],
+    'debits'=>['Document_СписаниеСРасчетногоСчета','Списания','Ref_Key'],
+    'incoming'=>['Document_СчетНаОплатуПоставщика','Входящие счета','Ref_Key'],
+    'outgoing'=>['Document_СчетНаОплатуПокупателю','Исходящие счета','Ref_Key'],
+    'incomingLines'=>['Document_СчетНаОплатуПоставщика_Товары','Строки входящих счетов','Ref_Key'],
+    'outgoingLines'=>['Document_СчетНаОплатуПокупателю_Товары','Строки исходящих счетов','Ref_Key'],
+];
+const INTEGRATION_ONEC_CHECK=['organization','counterparties','statements','receipts','debits','incoming','outgoing'];
+const INTEGRATION_ONEC_OUTCOMES=[
+    'ok'=>'Успешно', 'configuration'=>'Не настроено', 'vpn'=>'Ошибка VPN', 'tls'=>'Ошибка TLS',
+    'timeout'=>'Истекло время ожидания', 'credentials'=>'Ошибка входа', 'forbidden'=>'Нет доступа',
+    'upstream'=>'Ошибка 1С', 'response'=>'Неожиданный ответ', 'unavailable'=>'Подключение недоступно',
+];
+
+function integration_onec_field_valid(string $field, string $value): bool {
+    return $field==='login' ? preg_match('/^[A-Za-z0-9._@-]{1,128}$/D',$value)===1
+        : strlen($value)<=256 && !preg_match('/[\x00-\x1f\x7f]/',$value);
+}
+
+function integration_onec_parameters(): array {
+    $config=runtime_config();
+    $port=filter_var($config['ONEC_DEMO_PROXY_PORT']??'',FILTER_VALIDATE_INT,
+        ['options'=>['min_range'=>1024,'max_range'=>65535]]);
+    return [
+        'url'=>INTEGRATION_ONEC_URL,
+        'profile'=>$config['ONEC_DEMO_VPN_PROFILE']??'',
+        'remote'=>$config['ONEC_DEMO_VPN_REMOTE']??'',
+        'vpnLogin'=>$config['ONEC_DEMO_VPN_LOGIN']??'',
+        'proxyPort'=>$port===false ? null : $port,
+    ];
+}
+
+function integration_onec_resource_url(string $resource, array $query): string {
+    if (!isset(INTEGRATION_ONEC_RESOURCES[$resource])) {
+        throw new IntegrationServiceError('input','Неизвестный раздел 1С.');
+    }
+    foreach ($query as $field=>$value) {
+        if (!in_array($field,['$select','$filter','$orderby','$skip','$top'],true)
+            || (!is_string($value) && !is_int($value)) || strlen((string)$value)>2048) {
+            throw new IntegrationServiceError('input','Проверьте параметры запроса к 1С.');
+        }
+    }
+    $top=filter_var($query['$top']??100,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>200]]);
+    $skip=filter_var($query['$skip']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    if ($top===false || $skip===false) {
+        throw new IntegrationServiceError('input','Проверьте размер страницы запроса к 1С.');
+    }
+    $query['$top']=$top;
+    $query['$format']='json';
+    return INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
+        .'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+}
+
+function integration_onec_result(int $proxy, bool $tls, int $http, int $error, string $body, int $duration): array {
+    $rows=null;
+    $outcome=match (true) {
+        $error===CURLE_OPERATION_TIMEDOUT=>'timeout',
+        $proxy!==200=>'vpn',
+        !$tls=>'tls',
+        $error!==CURLE_OK=>'unavailable',
+        $http===401=>'credentials',
+        $http===403=>'forbidden',
+        $http!==200=>'upstream',
+        default=>'ok',
+    };
+    if ($outcome==='ok') {
+        $data=json_decode($body,true,64);
+        $rows=is_array($data) ? ($data['value']??$data['d']['results']??null) : null;
+        if (!is_array($rows) || !array_is_list($rows)) {
+            $rows=null;
+            $outcome='response';
+        }
+    }
+    return ['proxy'=>$proxy?:null,'tls'=>$tls,'http'=>$http?:null,'outcome'=>$outcome,
+        'durationMs'=>$duration,'rowCount'=>$rows===null ? null : count($rows),'rows'=>$rows];
+}
+
+function integration_onec_http(array $urls, array $keys, ?int $port): array {
+    if ($port===null || !function_exists('curl_multi_init')) {
+        return array_fill_keys(array_keys($urls),[
+            'proxy'=>null,'tls'=>false,'http'=>null,'outcome'=>$port===null ? 'configuration' : 'unavailable',
+            'durationMs'=>0,'rowCount'=>null,'rows'=>null,
+        ]);
+    }
+
+    $multi=curl_multi_init();
+    $requests=$bodies=[];
+    try {
+        foreach ($urls as $resource=>$url) {
+            $bodies[$resource]='';
+            $connection=curl_init($url);
+            $options=[
+                CURLOPT_HTTPGET=>true,
+                CURLOPT_PROXY=>'http://127.0.0.1:'.$port,
+                CURLOPT_NOPROXY=>'',
+                CURLOPT_HTTPPROXYTUNNEL=>true,
+                CURLOPT_FRESH_CONNECT=>true,
+                CURLOPT_FORBID_REUSE=>true,
+                CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+                CURLOPT_FOLLOWLOCATION=>false,
+                CURLOPT_SSL_VERIFYPEER=>true,
+                CURLOPT_SSL_VERIFYHOST=>2,
+                CURLOPT_HTTPAUTH=>CURLAUTH_BASIC,
+                CURLOPT_USERNAME=>$keys['login'],
+                CURLOPT_PASSWORD=>$keys['password'],
+                CURLOPT_CONNECTTIMEOUT=>12,
+                CURLOPT_TIMEOUT=>80,
+                CURLOPT_HTTPHEADER=>['Accept: application/json'],
+                CURLOPT_WRITEFUNCTION=>static function ($handle,string $chunk) use (&$bodies,$resource): int {
+                    if (strlen($bodies[$resource])+strlen($chunk)>4194304) return 0;
+                    $bodies[$resource].=$chunk;
+                    return strlen($chunk);
+                },
+            ];
+            if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
+                $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
+            }
+            curl_setopt_array($connection,$options);
+            if (curl_multi_add_handle($multi,$connection)!==CURLM_OK) {
+                throw new IntegrationServiceError('unavailable','Не удалось запустить проверку 1С.');
+            }
+            $requests[$resource]=$connection;
+        }
+
+        do {
+            $status=curl_multi_exec($multi,$active);
+            if ($active && $status===CURLM_OK && curl_multi_select($multi,1.0)===-1) usleep(10000);
+        } while ($active && $status===CURLM_OK);
+
+        $errors=[];
+        while ($finished=curl_multi_info_read($multi)) {
+            $errors[spl_object_id($finished['handle'])]=$finished['result'];
+        }
+        $results=[];
+        foreach ($requests as $resource=>$connection) {
+            $results[$resource]=integration_onec_result(
+                (int)curl_getinfo($connection,CURLINFO_HTTP_CONNECTCODE),
+                (float)curl_getinfo($connection,CURLINFO_APPCONNECT_TIME)>0,
+                (int)curl_getinfo($connection,CURLINFO_RESPONSE_CODE),
+                $errors[spl_object_id($connection)]??CURLE_FAILED_INIT,$bodies[$resource],
+                (int)round(1000*curl_getinfo($connection,CURLINFO_TOTAL_TIME)),
+            );
+        }
+        return $results;
+    } finally {
+        foreach ($requests as $connection) curl_multi_remove_handle($multi,$connection);
+    }
+}
+
+function integration_onec_run(array $requests, array $keys, string $source, ?callable $transport=null): array {
+    $urls=[];
+    foreach ($requests as $resource=>$query) $urls[$resource]=integration_onec_resource_url($resource,$query);
+    $parameters=integration_onec_parameters();
+    $parameters['odataLogin']=$keys['login']??'';
+    $parameters['method']='GET';
+    $actor=workspace_current_user();
+    $started=hrtime(true);
+    $state='ok';
+    $details=[];
+    try {
+        $results=($transport??'integration_onec_http')($urls,$keys,$parameters['proxyPort']);
+        foreach ($requests as $resource=>$query) {
+            $result=$results[$resource];
+            if ($state==='ok') $state=$result['outcome'];
+            $details[]=['resource'=>$resource,'proxy'=>$result['proxy'],'tls'=>$result['tls'],
+                'http'=>$result['http'],'outcome'=>$result['outcome'],'durationMs'=>$result['durationMs'],
+                'rowCount'=>$result['rowCount']];
+        }
+    } catch (Throwable) {
+        $results=[];
+        $state='unavailable';
+    }
+    require_once __DIR__.'/IntegrationConnectionJournal.php';
+    integration_connection_journal_add((int)$actor['id'],$actor['name'],mb_substr($source,0,180),$state,
+        (int)round((hrtime(true)-$started)/1000000),$parameters,$details);
+    return ['outcome'=>$state,'results'=>$results];
+}
+
+function integration_onec_check(array $keys, ?callable $transport=null): array {
+    $requests=[];
+    foreach (INTEGRATION_ONEC_CHECK as $resource) {
+        $requests[$resource]=['$top'=>1,'$select'=>INTEGRATION_ONEC_RESOURCES[$resource][2]];
+    }
+    $run=integration_onec_run($requests,$keys,'Интеграции · Проверить',$transport);
+    $ok=count(array_filter($run['results'],static fn(array $item): bool=>$item['outcome']==='ok'));
+    $message=$run['outcome']==='ok'
+        ? '1С подтвердила вход и чтение всех разделов.'
+        : '1С · '.INTEGRATION_ONEC_OUTCOMES[$run['outcome']].'. Проверено '.$ok.' из '.count($requests).'.';
+    return ['outcome'=>$run['outcome'],'message'=>$message];
+}
+
+// Used by authorized server-side page handlers. The source label is defined by the caller.
+function integration_onec_read(string $resource, array $query, string $source): array {
+    require_once __DIR__.'/Integrations.php';
+    $run=integration_onec_run([$resource=>$query],integrations_enabled_keys('onec-demo'),$source);
+    if ($run['outcome']!=='ok') {
+        throw new IntegrationServiceError($run['outcome'],INTEGRATION_ONEC_OUTCOMES[$run['outcome']]);
+    }
+    return $run['results'][$resource]['rows'];
+}
