@@ -15,7 +15,7 @@
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
-      'workspace-analytics.js?v=analytics-margin-popup&menu=1','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=analytics-directions&header-reports=2&card-scope=7&attempt-time=2&today-events=2','workspace.js?v=analytics-route=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -23,9 +23,12 @@
 <a class="vitrine-skip" href="#workspace">К отчёту</a>
 <div class="app app--workspace">
   <?php require __DIR__.'/vitrine-topbar.php'; ?>
-  <main class="content ui-detail-card analytics-page" id="workspace" tabindex="-1">
+  <main class="content ui-detail-card analytics-page" id="workspace" tabindex="-1"
+        data-analytics-red="<?= $escape(workspace_palette()[0]['fill']) ?>"
+        data-analytics-preset="<?= $escape($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??$preferences['settings']['preset']??'base') ?>">
     <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Управление отчётом">
       <h1><strong>Сводный отчёт</strong></h1>
+      <nav class="vitrine-catalog-actions" aria-label="Направления и общие отчёты" data-analytics-directions></nav>
       <nav class="vitrine-catalog-actions" aria-label="Разделы сводного отчёта" data-analytics-tabs></nav>
     </section>
     <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>

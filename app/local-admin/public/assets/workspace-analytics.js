@@ -4,23 +4,37 @@
 
   const tabs = {
     summary: 'Сводка', activity: 'Работа в ЛК', exceptions: 'Исключения по марже',
-    clients: 'Клиенты', carriers: 'Перевозчики', managers: 'Менеджеры', logists: 'Логисты', terminals: 'Терминальная экономика'
+    clients: 'Клиенты', carriers: 'Перевозчики', terminals: 'Терминалы', managers: 'Менеджеры', logists: 'Логисты',
+    'expense-attempts': 'Подбор ставки'
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
+  const headerReports = ['exceptions','expense-attempts','activity'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView'];
   const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityDate','activityHourDay','detailPage'];
   const columnWeights = {
-    'Рейс':6,'Рейсов':7,'Клиентов':7,'Всего рейсов':8,'Сдано рейсов':8,'Операций':8,
-    'День загрузки':14,'День, МСК':24,'Контейнер':15,'Клиент':16,'Постановка':16,'Расчёт ТО':16,
-    'Менеджер':18,'Логист':18,'Сотрудник':18,'Отдел':16,'Перевозчик':18,'Услуга и сторона':22,'Номер счёта':14
+    'Рейс':9,'Рейсов':10,'Клиентов':11,'Рейсы':10,'Сдано':10,'Операций':8,'Доля, %':14,
+    'С расч.':11,'Без расч.':13,'Расчёт ТО':13,'Готово':10,'Без пары':13,'Маржа, %':14,
+    'Доход':17,'Расход':17,'Маржа':17,'Маржа / рейс':16,'Клиенту':17,'Терминалу':17,'Маржа ТО':16,
+    'Лимит':18,'Мин. маржа':18,'До порога':15,'Редакция':17,'Правка':25,'Автор':10,
+    'Загрузка':17,'День, МСК':24,'Контейнер':20,'Клиент':17,'Постановка':15,'Статус':11,
+    'Всего в ЛК':16,'Просмотр':16,'Активно':16,'Попытка, МСК':30,'Время попытки, МСК':23,'Попыток':10,'Посл. ввод':17,
+    'Менеджер':18,'Логист':18,'Сотрудник':18,'Отдел':16,'Перевозчик':18,'Терминал':18,'Услуга / сторона':22,'Номер счёта':14
   };
 
   window.WorkspaceAnalytics = {
     create({root,api,el,button,select,activityDuration,error}) {
+      const page = root.closest('.analytics-page');
+      const theme = window.VitrineTheme;
+      const presets = theme.palettePresets([page.dataset.analyticsRed]);
+      const preset = presets.find(item => item.id===page.dataset.analyticsPreset)??presets[0];
+      const red = preset.colors[0];
+      page.style.setProperty('--analytics-today-fill',red);
+      page.style.setProperty('--analytics-today-text',theme.paletteInk(preset.id,red));
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
+      const directionNav = document.querySelector('[data-analytics-directions]');
       const marginCatalogUrl = document.querySelector('[data-analytics-margin-catalog]')?.dataset.analyticsMarginCatalog;
       const marginMenu = document.querySelector('[data-analytics-margin-menu]');
       let params = new URLSearchParams(location.search);
@@ -46,7 +60,7 @@
       function mainQuery(state, report) {
         const query = new URLSearchParams({report});
         if (state.has('date')) query.set('date',state.get('date'));
-        for (const key of ['page','filter']) {
+        for (const key of ['direction','page','filter']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
         return query;
@@ -70,8 +84,15 @@
 
       async function load(next = params, {push = false, focus} = {}) {
         const request = ++sequence;
-        const report = next.get('report') || 'summary';
         next = new URLSearchParams(next);
+        if (next.get('report')==='terminals' ||
+            next.get('report')==='operations' && next.get('filter')==='storage') next.set('direction','terminal');
+        const terminal = next.get('direction')==='terminal';
+        if (terminal && next.get('report')==='managers') {
+          for (const key of ['report','page',...drillKeys]) next.delete(key);
+        }
+        if (next.get('cardView')===(terminal ? 'main' : 'terminal')) next.delete('cardView');
+        const report = next.get('report') || 'summary';
         if (report==='activity') {
           const primary = next.get('primary');
           if (next.get('activityScope')==='departments' || (primary!==null && !/^[0-9]+$/.test(primary))) {
@@ -110,6 +131,7 @@
 
       function reportParams(report) {
         const next = new URLSearchParams({date:params.get('date')});
+        if (params.get('direction')==='terminal') next.set('direction','terminal');
         if (report!=='summary') next.set('report',report);
         return next;
       }
@@ -190,8 +212,10 @@
         wrap.setAttribute('aria-label',detail.title);
         const table = el('table','ws-table');
         const columns = el('colgroup');
-        const weights = detail.headers.map((label,index) => index===0 && label==='День загрузки'
-          ? 24 : columnWeights[label]??12);
+        const weightsByLabel = detail.headers.includes('Рейс')
+          ? {...columnWeights,'Клиент':13,'Перевозчик':15} : columnWeights;
+        const weights = detail.headers.map((label,index) => index===0 && label==='Загрузка'
+          ? 24 : weightsByLabel[label]??12);
         const totalWeight = weights.reduce((sum,weight) => sum+weight,0);
         for (const weight of weights) {
           const column = el('col');
@@ -223,13 +247,15 @@
             if (index===0 && labelSpan>1) td.colSpan = labelSpan;
             const numericColumn = detail.numericColumns.includes(index);
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
-            if (value && typeof value==='object') {
+            if (value?.today) tr.classList.add('analytics-today');
+            if (value?.query) {
               const link = button(value.text,() => openRow(value.query,location));
               link.className = 'vitrine-tariff-back analytics-text-button';
               if (!Object.hasOwn(tabs,value.query.report)) link.setAttribute('aria-controls','analytics-panel');
               const selected = rowSelection(value.query,location);
               link.setAttribute('aria-expanded',String(selected));
-              tr.className = selected ? 'analytics-selectable is-selected' : 'analytics-selectable';
+              tr.classList.add('analytics-selectable');
+              tr.classList.toggle('is-selected',selected);
               tr.onclick = event => {
                 if (!event.target.closest('button,a') && !window.getSelection()?.toString()) link.click();
               };
@@ -239,7 +265,7 @@
             } else {
               const duration = detail.durationColumns?.includes(index);
               td.textContent = duration && value!=null ? activityDuration(value)
-                : value==null || !isFooter && value==='' ? '—' : value;
+                : value==null || !isFooter && value==='' ? '—' : (value?.text??value);
               if (td.textContent && td.textContent!=='—') td.title = td.textContent;
             }
             tr.append(td);
@@ -365,20 +391,23 @@
         return part;
       }
 
-      function renderTabs(data,tab) {
+      function renderNavigation(target,links) {
         const items = [];
-        for (const [key,label] of Object.entries(tabs)) {
-          if (!Object.hasOwn(data.labels,key)) continue;
-          const text = key==='exceptions' ? label+' ('+data.cards.exceptions[0]+')' : label;
+        for (const {text,next,active,total,today} of links) {
           const control = el('a','vitrine-tariff-back analytics-tab');
-          const next = reportParams(key);
           control.href = location.pathname+'?'+next;
-          if (tab===key) {
-            control.setAttribute('aria-current','page');
-            control.append(el('strong','',text));
-          } else {
-            control.textContent = text;
+          const label = el(active ? 'strong' : 'span','',text);
+          if (total!==undefined) {
+            label.append(' ('+String(total-today));
+            if (today) {
+              const addition = el('span','analytics-today-count','+'+today);
+              addition.title = 'Сегодня, МСК · '+today;
+              label.append(addition);
+            }
+            label.append(')');
           }
+          if (active) control.setAttribute('aria-current','page');
+          control.append(label);
           control.onclick = event => {
             if (event.button!==0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             event.preventDefault();
@@ -393,7 +422,28 @@
           group.append(control);
           items.push(group);
         }
-        nav.replaceChildren(...items);
+        target.replaceChildren(...items);
+      }
+
+      function renderTabs(data,tab) {
+        const terminal = params.get('direction')==='terminal';
+        const directionActive = !headerReports.includes(tab);
+        const date = params.get('date');
+        const reportLinks = headerReports.filter(key => key==='activity'
+          ? Object.hasOwn(data.labels,key) : Object.hasOwn(data.cards,key)).map(key => ({
+          text:tabs[key],total:key==='activity' ? undefined : data.cards[key][0],today:data.todayCounts?.[key]??0,
+          next:new URLSearchParams({date,report:key}),active:tab===key
+        }));
+        renderNavigation(directionNav,[
+          {text:'Автовывоз',next:new URLSearchParams({date}),active:directionActive && !terminal},
+          {text:'Терминальная обработка',next:new URLSearchParams({date,direction:'terminal'}),active:directionActive && terminal},
+          ...reportLinks
+        ]);
+        const sectionLinks = directionActive
+          ? Object.entries(tabs).filter(([key]) => !headerReports.includes(key) && Object.hasOwn(data.labels,key))
+            .map(([key,label]) => ({text:label,next:reportParams(key),active:tab===key}))
+          : [];
+        renderNavigation(nav,sectionLinks);
       }
 
       function render(data,tab,report,panel,focus) {

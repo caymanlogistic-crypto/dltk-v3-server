@@ -4,6 +4,20 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalytics.php';
 
+$clients=workspace_analytics_table('Рейсы',['Рейс','Клиент'],[
+    [1,'ХАИР'],[2,'Юг'],[3,'Горенье БТ'],[4,'ХАР'],[5,'ХАИР'],[6,null],
+    [7,'Альфа'],[8,workspace_analytics_drill('  хар  ',['primary'=>'ХАР'])],
+    [9,workspace_analytics_drill('Клиент не указан',['primary'=>''])],
+    [10,workspace_analytics_drill('Клиент не указан',['primary'=>'Учебный менеджер','secondary'=>''])],
+],'',[],['Итого']);
+if (array_column($clients['rows'],0)!==[3,4,8,1,5,7,2,6,9,10] || $clients['footer']!==['Итого','']) {
+    throw new RuntimeException('Client priority, alphabetical remainder, stable trip order and totals must be preserved');
+}
+$chronologicalRows=[[1,'ХАР'],[2,'Горенье БТ']];
+if (workspace_analytics_table('Попытки',['Рейс','Клиент'],$chronologicalRows,'',[],[],sortByClient:false)['rows']!==$chronologicalRows) {
+    throw new RuntimeException('Attempt timestamps must take priority over the shared client order');
+}
+
 if (workspace_analytics_status('УНВ','Сдан',false)!=='Сдан · исходный статус' ||
     workspace_analytics_status('УНВ','Сдан',true)!=='УНВ' ||
     workspace_analytics_status('УНВ','УНВ',false)!=='УНВ') {
@@ -15,27 +29,47 @@ $trips=[
     ['done'=>false,'freight'=>900000,'terminal'=>null,'amounts'=>['X'=>900000,'Y'=>0,'DC'=>null,'DD'=>null,'BF'=>null]],
 ];
 $totals=workspace_analytics_totals($trips);
-if ($totals['income']!==2100000 || $totals['cost']!==975000 || $totals['margin']!==1125000 ||
-    $totals['freightCount']!==2 || $totals['terminalCount']!==1 || $totals['terminalCost']!==345000 || $totals['done']!==2) {
-    throw new RuntimeException('Loading-day totals include known pairs regardless of status, while retaining known terminal expenses');
+if ($totals['income']!==1900000 || $totals['cost']!==750000 || $totals['margin']!==1150000 ||
+    $totals['freightCount']!==2 || $totals['terminalCount']!==1 || $totals['terminalCost']!==225000 || $totals['done']!==2) {
+    throw new RuntimeException('Freight totals include complete freight pairs only and keep terminal amounts separate');
 }
 $carrierTrips=[];
 foreach ($trips as $index=>$trip) {
     $carrierTrips[]=$trip+['id'=>$index+10,'row'=>$index+10,'date'=>'2026-12-07','archive'=>false,
         'values'=>['S'=>$index===2 ? '' : 'Тестовый перевозчик']];
 }
-$carriers=workspace_analytics_carriers($carrierTrips,null);
-$carrierDetail=workspace_analytics_carriers($carrierTrips,'Тестовый перевозчик');
-if ($carriers['rows'][0][0]['query']!==['primary'=>'Тестовый перевозчик'] ||
-    $carriers['rows'][0][1]!==2 || $carriers['rows'][0][4]!==1 ||
-    $carriers['rows'][0][7]!==workspace_analytics_money(250000) ||
-    $carriers['rows'][0][8]!==workspace_analytics_rate(250000,1000000) ||
+$eligibleFreight=workspace_analytics_freight_trips($carrierTrips);
+$carriers=workspace_analytics_carriers($eligibleFreight,null);
+$carrierDetail=workspace_analytics_carriers($eligibleFreight,'Тестовый перевозчик');
+if (array_column($eligibleFreight,'id')!==[10,12] ||
+    workspace_analytics_freight_trips([$carrierTrips[1]])!==[] ||
+    $carriers['rows'][0][0]['query']!==['primary'=>'Тестовый перевозчик'] ||
+    $carriers['rows'][0][1]!==1 ||
+    $carriers['rows'][0][2]!==workspace_analytics_rate(1,2) ||
+    $carriers['rows'][0][5]!==workspace_analytics_money(250000) ||
+    $carriers['rows'][0][6]!==workspace_analytics_rate(250000,1000000) ||
     $carriers['rows'][1][0]['query']!==['primary'=>''] ||
-    $carriers['rows'][1][6]!==workspace_analytics_money(0) ||
-    $carriers['footer'][8]!==workspace_analytics_rate(1150000,1900000) ||
-    $carrierDetail['rows'][1][5]!==workspace_analytics_money(500000) || $carrierDetail['rows'][1][6]!==null ||
-    array_slice($carrierDetail['footer'],5)!==array_slice($carriers['rows'][0],5,3)) {
-    throw new RuntimeException('Carrier workload and margin must use the same cohort and preserve partial amounts in the trip list');
+    $carriers['rows'][1][4]!==workspace_analytics_money(0) ||
+    $carriers['footer'][6]!==workspace_analytics_rate(1150000,1900000) ||
+    count($carrierDetail['rows'])!==1 ||
+    array_slice($carrierDetail['footer'],5)!==array_slice($carriers['rows'][0],3,3)) {
+    throw new RuntimeException('Carrier workload and margin include only paired rates and preserve explicit zero');
+}
+if (workspace_analytics_event_time('2026-12-07 20:59:59')->format('Y-m-d H:i:s')!=='2026-12-07 23:59:59' ||
+    workspace_analytics_event_time('2026-12-07 21:00:00')->format('Y-m-d H:i:s')!=='2026-12-08 00:00:00') {
+    throw new RuntimeException('The event day changes at midnight Moscow time');
+}
+$recentException=$carrierTrips[0]+['lastEdit'=>['created_at'=>'2026-12-07 21:00:00','actor_name'=>'Автор'],
+    'limit'=>900000,'minimum'=>100000,'gap'=>0,'ruleDate'=>null];
+$olderException=$carrierTrips[2]+['lastEdit'=>['created_at'=>'2026-12-07 20:59:59','actor_name'=>'Автор'],
+    'limit'=>850000,'minimum'=>50000,'gap'=>0,'ruleDate'=>null];
+$recentException['values']['B']='ХАР';
+$olderException['values']['B']='Горенье БТ';
+$exceptions=workspace_analytics_exception_table([$recentException,$olderException],'2026-12-08');
+if (($exceptions['rows'][0][0]['today']??false)!==true || isset($exceptions['rows'][1][0]['today']) ||
+    $exceptions['rows'][0][2]!=='ХАР' || $exceptions['rows'][0][10]!=='08.12.2026 00:00' ||
+    $exceptions['rows'][1][10]!=='07.12.2026 23:59') {
+    throw new RuntimeException('Exception rows preserve event order and mark today by the audit date');
 }
 $record=['trip_date'=>wjson('07.12.26'),'placement'=>'2026-12-06','blank_values'=>null,'has_reference'=>false];
 if (workspace_analytics_loading_group($record)!=='2026-12-06' ||
@@ -51,25 +85,82 @@ $end=$start->modify('+6 days');
 $undelivered=[$trips[2]+['date'=>'2026-12-08','values'=>['B'=>'Учебный клиент']]];
 $week=workspace_analytics_loading_week($start,$end,$undelivered,workspace_analytics_totals($undelivered));
 if (count($week['rows'])!==7 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
+    $week['rows'][0][0]['text']!=='07.12.2026 · Пн' || $week['rows'][6][0]['text']!=='13.12.2026 · Вс' ||
     $week['rows'][0][1]!==0 || $week['rows'][1][1]!==1 ||
     $week['rows'][1][3]!==workspace_analytics_money(900000) || $week['rows'][1][4]!==workspace_analytics_money(0) ||
     $week['footer'][1]!==1 || $week['footer'][5]!==workspace_analytics_money(900000) ||
     workspace_analytics_loading_week($start,$end,[],workspace_analytics_totals([]))['rows']!==[]) {
     throw new RuntimeException('The weekly table shows seven loading days and matching totals even with no delivered trips');
 }
-if (workspace_analytics_business_metrics($trips,'freight')!==
-    [3,2,2,1,workspace_analytics_money(1150000),workspace_analytics_money(575000)] ||
+if (workspace_analytics_business_metrics(workspace_analytics_freight_trips($trips),'freight')!==
+    [2,workspace_analytics_money(1150000),workspace_analytics_money(575000),workspace_analytics_rate(1150000,1900000)] ||
     workspace_analytics_money_totals([[null,0],[null,-50]],2)!==[null,workspace_analytics_money(-50)]) {
     throw new RuntimeException('Footers must use the number of comparable trips and preserve explicit zero');
 }
-$unknownTerminal=['terminal'=>null,'amounts'=>['DC'=>null,'DD'=>null],'values'=>['DC'=>'','DD'=>'']];
-foreach ([''=>'Постановка не указана','Учебный терминал'=>'Постановка без «(Д)»',
-    'Учебный терминал (Д)'=>'Нет расчёта ТО'] as $label=>$expected) {
-    $trip=$unknownTerminal;
-    $trip['values']['E']=$label;
-    if (workspace_analytics_terminal_status($trip)!==$expected) {
-        throw new RuntimeException('Terminal rows must explain why charges are unavailable');
+$terminalTrip=static function(int $id,string $placement,?int $income,?int $expense): array {
+    return ['id'=>$id,'row'=>$id,'date'=>'2026-12-07','archive'=>false,'done'=>false,'freight'=>null,
+        'terminal'=>$income===null || $expense===null ? null : $income-$expense,
+        'values'=>['E'=>$placement,'DC'=>'','DD'=>'','B'=>'Клиент','AL'=>'Менеджер','AM'=>'Логист'],
+        'amounts'=>['X'=>null,'Y'=>null,'DC'=>$income,'DD'=>$expense,'BF'=>null]];
+};
+$terminalTrips=[
+    $terminalTrip(10,'Селятино (Д)',100000,70000),
+    $terminalTrip(11,'Селятино (Д)',null,null),
+    $terminalTrip(12,'Ворсино (Д)',20000,null),
+    $terminalTrip(13,'Селятино',200000,100000),
+    $terminalTrip(14,'',300000,150000),
+    $terminalTrip(15,'Ворсино (Д)',0,0),
+    $terminalTrip(16,'Ворсино (Д)',null,20000),
+];
+$eligible=workspace_analytics_terminal_trips($terminalTrips);
+$terminalReport=workspace_analytics_terminal_table('Рейсы',$eligible);
+$terminalSelected=workspace_analytics_business_table('terminals',$eligible,'Селятино (Д)',null,true);
+if (array_column($eligible,'id')!==[10,15] ||
+    array_slice($terminalReport['rows'][1],5)!==array_map('workspace_analytics_money',[0,0,0]) ||
+    $terminalReport['footer'][0]!=='Итого · рейсов: 2' ||
+    array_slice($terminalReport['footer'],5)!==array_map('workspace_analytics_money',[100000,70000,30000]) ||
+    count($terminalSelected['rows'])!==1 ||
+    workspace_analytics_business_table('terminals',$eligible,'Селятино',null,true)['rows']!==[]) {
+    throw new RuntimeException('Terminal economics must show complete (Д) trips only, including paired zeros');
+}
+$commonTrip=$eligible[0];
+$commonTrip['freight']=250000;
+$commonTrip['amounts']['X']=1000000;
+$commonTrip['amounts']['Y']=750000;
+$eligible[0]=$commonTrip;
+$storageTrip=$commonTrip;
+$storageTrip['amounts']['BF']=10000;
+$storageTrips=workspace_analytics_operations([$storageTrip],'storage',true);
+$freightOperations=workspace_analytics_operations([$storageTrip],'storage',false);
+if (array_slice($storageTrips['headers'],-4)!==['Клиенту','Терминалу','Маржа ТО','Хранение'] ||
+    $storageTrips['rows'][0][0]['query']['view']!=='terminal' ||
+    array_slice($storageTrips['footer'],-4)!==array_map('workspace_analytics_money',[100000,70000,30000,10000]) ||
+    isset($freightOperations['options']['storage']) || $freightOperations['selectedOption']!=='upcoming') {
+    throw new RuntimeException('Only terminal operations may show storage and open terminal expenses');
+}
+if (array_keys(workspace_analytics_invoice_groups(false))!==['transport','idle'] ||
+    array_keys(workspace_analytics_invoice_groups(true))!==['terminal']) {
+    throw new RuntimeException('Settlements must stay within the direction of their trip card');
+}
+$terminalWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_analytics_totals($eligible),true);
+$freightWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_analytics_totals($eligible));
+$expectedTerminalMoney=array_map('workspace_analytics_money',[100000,70000,30000]);
+if (count($terminalWeek['rows'])!==1 || $terminalWeek['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
+    array_slice($terminalWeek['footer'],3)!==$expectedTerminalMoney ||
+    array_slice($freightWeek['footer'],3)!==array_map('workspace_analytics_money',[1000000,750000,250000])) {
+    throw new RuntimeException('The same trip must contribute distinct money to the freight and terminal summaries');
+}
+foreach (['clients','terminals','logists'] as $report) {
+    $grouped=workspace_analytics_business_table($report,$eligible,null,null,true);
+    if ($grouped['footer']!==['Итого',2,...$expectedTerminalMoney,workspace_analytics_rate(30000,100000)]) {
+        throw new RuntimeException('Every terminal breakdown must reconcile to the terminal week with paired margin');
     }
+}
+$byLogist=workspace_analytics_business_table('logists',$eligible,'Логист',null,true);
+$logistTrips=workspace_analytics_business_table('logists',$eligible,'Логист','Селятино (Д)',true);
+if ($byLogist['headers'][0]!=='Терминал' || $byLogist['rows'][0][0]['query']['secondary']!=='Селятино (Д)' ||
+    $logistTrips['rows'][0][0]['query']['view']!=='terminal' || count($logistTrips['rows'])!==1) {
+    throw new RuntimeException('Terminal logistics must drill through the terminal to a terminal trip card');
 }
 if (workspace_margin_rule_minimum(7800050,['rubles'=>5000,'basis'=>1000])!==780005 ||
     workspace_margin_rule_minimum(7800051,['rubles'=>5000,'basis'=>1000])!==780006) {
