@@ -26,7 +26,8 @@ function onec_sync_save_schedule(array $settings): void {
         throw new ApiError('onec_schedule','Укажите целый интервал от 1 до 1440 минут.',422);
     }
     $updated=wquery('UPDATE onec_sync_schedule
-        SET next_run_at=IF(enabled=0 AND ?=1,UTC_TIMESTAMP(6),TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP(6))),
+        SET next_run_at=IF(enabled=0 AND ?=1,UTC_TIMESTAMP(6),
+            TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP() - INTERVAL SECOND(UTC_TIMESTAMP()) SECOND)),
             enabled=?, interval_minutes=?, version=version+1
         WHERE id=1 AND version=?',[(int)$enabled,$minutes,(int)$enabled,$minutes,$version]);
     if ($updated->rowCount()!==1) {
@@ -165,7 +166,8 @@ function onec_sync_claim(array $parameters): ?int {
             $schedule['requested_name']??'Система', $manual ? 'CRONE · Ручная загрузка 1С' : 'CRONE · Автообновление 1С',
             'running',0,$parameters,[]);
         wquery('UPDATE onec_sync_schedule
-            SET last_run_id=?, next_run_at=TIMESTAMPADD(MINUTE,interval_minutes,UTC_TIMESTAMP(6)),
+            SET last_run_id=?,
+                next_run_at=TIMESTAMPADD(MINUTE,interval_minutes,UTC_TIMESTAMP() - INTERVAL SECOND(UTC_TIMESTAMP()) SECOND),
                 requested_by=NULL, requested_name=NULL WHERE id=1',[$id]);
         $db->commit();
         return $id;
