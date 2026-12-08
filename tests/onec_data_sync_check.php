@@ -71,4 +71,23 @@ check_onec(onec_data_line_values([
     ['LineNumber'=>1,'Количество'=>2],['LineNumber'=>2],['LineNumber'=>3,'Количество'=>4],
 ],'Количество')==='№1 — 2 · №3 — 4','Associate each value with its invoice line');
 
+$party=$parentRefs[0];
+$labelMap=['counterparties'=>[$party=>'Учебный контрагент'],'products'=>[$party=>'Учебная услуга']];
+$details=[['Реквизит'=>'НаименованиеРасширен','Значение'=>'Из платёжного документа']];
+$payment=['Контрагент'=>strtoupper($party),'Контрагент_Type'=>'StandardODATA.Catalog_Контрагенты',
+    'РеквизитыКонтрагента'=>$details];
+check_onec(onec_data_party_name($payment,$labelMap)==='Учебный контрагент','Resolve a composite bank counterpart');
+check_onec(onec_data_party_name(['Контрагент_Key'=>$party],$labelMap)==='Учебный контрагент','Preserve standard invoice counterpart lookup');
+check_onec(onec_data_party_name($payment,[])==='Из платёжного документа','Fallback to the verified bank name');
+check_onec(onec_data_party_name(['Контрагент'=>$party,'Контрагент_Type'=>'StandardODATA.Undefined'],$labelMap)==='',
+    'Do not resolve a different reference type');
+$payment['РеквизитыКонтрагента'][]=['Реквизит'=>'НаименованиеРасширен','Значение'=>'Другое наименование'];
+check_onec(onec_data_party_name($payment,[])==='','Do not select between conflicting names');
+$line=['Номенклатура'=>$party,'Номенклатура_Type'=>'StandardODATA.Catalog_Номенклатура'];
+check_onec(onec_data_related_refs($line)===['products'=>[$party]],'Collect a typed product for synchronization');
+check_onec(onec_data_line_values([$line],'Номенклатура',$labelMap)==='Учебная услуга · '.$party,
+    'Show the product name and keep the original reference');
+check_onec(onec_data_related_refs(['Организация_Key'=>'00000000-0000-0000-0000-000000000000'])===[],
+    'Empty 1C references do not become catalog requests');
+
 echo "1C data sync checks passed.\n";

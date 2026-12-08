@@ -11,6 +11,17 @@ const ONEC_DATA_TABS=[
     'outgoing'=>['Выставленные счета',['outgoing']],
 ];
 const ONEC_SYNC_LINE_PARENTS=['incomingLines'=>'incoming','outgoingLines'=>'outgoing'];
+const ONEC_DATA_RELATED_FIELDS=[
+    'Организация_Key'=>'organizations',
+    'БанковскийСчет_Key'=>'bankAccounts',
+    'СчетОрганизации_Key'=>'bankAccounts',
+    'СчетКонтрагента_Key'=>'bankAccounts',
+    'ОсновнойБанковскийСчет_Key'=>'bankAccounts',
+    'ВалютаДокумента_Key'=>'currencies',
+    'ДоговорКонтрагента_Key'=>'contracts',
+    'Номенклатура_Key'=>'products',
+    'Номенклатура'=>'products',
+];
 
 function onec_sync_document_start(?string $initialDate=null): ?string {
     if ($initialDate!==null) {
@@ -36,9 +47,28 @@ function onec_sync_date_field(string $resource): ?string {
 }
 
 function onec_sync_reference(array $row): ?string {
-    $ref=$row['Ref_Key']??null;
-    return is_string($ref) && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iD',$ref)
+    return onec_data_guid($row['Ref_Key']??null);
+}
+
+function onec_data_guid(mixed $ref): ?string {
+    return is_string($ref) && $ref!=='00000000-0000-0000-0000-000000000000'
+        && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iD',$ref)
         ? strtolower($ref) : null;
+}
+
+function onec_data_catalog_for_field(string $field,array $row): ?string {
+    if ($field==='Номенклатура' && ($row['Номенклатура_Type']??null)!=='StandardODATA.Catalog_Номенклатура') return null;
+    return ONEC_DATA_RELATED_FIELDS[$field]??null;
+}
+
+function onec_data_related_refs(array $row): array {
+    $refs=[];
+    foreach (array_intersect_key($row,ONEC_DATA_RELATED_FIELDS) as $field=>$value) {
+        $catalog=onec_data_catalog_for_field($field,$row);
+        $id=onec_data_guid($value);
+        if ($catalog!==null && $id!==null) $refs[$catalog][]=$id;
+    }
+    return $refs;
 }
 
 function onec_sync_row_date(mixed $value): ?string {
@@ -144,7 +174,7 @@ function onec_sync_hide_missing(string $resource, array $seen): int {
 }
 
 function onec_sync_download_resource(string $resource, array $keyFields, callable $fetch,
-    array &$check, callable $progress, string $start, ?array $parentRefs=null): array {
+    array &$check, callable $progress, string $start, ?array $parentRefs=null, ?callable $collect=null): array {
     $dateField=onec_sync_date_field($resource);
     $refs=[];
     $seen=[];
@@ -152,7 +182,7 @@ function onec_sync_download_resource(string $resource, array $keyFields, callabl
     $allowedRefs=$parentRefs===null ? null : array_fill_keys($parentRefs,true);
     foreach (onec_sync_scope_filters($dateField,$start,$parentRefs) as $filter) {
         onec_sync_download_selection($resource,$keyFields,$fetch,$check,$progress,
-            $filter,$dateField,$start,$allowedRefs,$seen,$refs);
+            $filter,$dateField,$start,$allowedRefs,$seen,$refs,$collect);
     }
     $check['hidden']=onec_sync_hide_missing($resource,$seen);
     return array_keys($refs);
@@ -160,7 +190,7 @@ function onec_sync_download_resource(string $resource, array $keyFields, callabl
 
 function onec_sync_download_selection(string $resource, array $keyFields, callable $fetch,
     array &$check, callable $progress, array $filter, ?string $dateField, string $start,
-    ?array $allowedRefs, array &$seen, array &$refs): void {
+    ?array $allowedRefs, array &$seen, array &$refs, ?callable $collect): void {
     $offset=0;
     $pageSize=200;
     $query=['allowedOnly'=>'true']+$filter;
@@ -200,6 +230,7 @@ function onec_sync_download_selection(string $resource, array $keyFields, callab
             $records[$key]=$row;
         }
         [$inserted,$updated]=onec_sync_store_page($resource,$records);
+        if ($collect!==null) $collect($records);
         $offset+=count($records);
         $check['rowCount']+=count($records);
         $check['pages']++;
@@ -208,8 +239,9 @@ function onec_sync_download_selection(string $resource, array $keyFields, callab
         $progress();
     }
 
+    // The publication accepts allowedOnly on row pages, but not on /$count.
     $countUrl=INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
-        .'/$count?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+        .'/$count?'.http_build_query($filter,'','&',PHP_QUERY_RFC3986);
     $count=$fetch($resource.':count',$countUrl);
     onec_sync_http_check($check,$count);
     if ($count['outcome']!=='ok') {
@@ -252,6 +284,32 @@ function onec_sync_claim(array $parameters, bool $initial): ?int {
         $db->rollBack();
         throw $error;
     }
+}
+
+function onec_sync_related_catalogs(array $related, array $keySets, callable $fetch,
+    array &$checks, callable $progress, string $start): bool {
+    $complete=true;
+    foreach ($related as $resource=>$refs) {
+        $checks[$resource]=onec_sync_check($resource);
+        $progress();
+        $keyFields=$keySets[INTEGRATION_ONEC_RESOURCES[$resource][0]]??[];
+        try {
+            if ($keyFields!==['Ref_Key']) {
+                throw new IntegrationServiceError('not_published','Справочник недоступен в публикации 1С.');
+            }
+            onec_sync_download_resource($resource,$keyFields,$fetch,$checks[$resource],$progress,$start,array_keys($refs));
+            if ($checks[$resource]['rowCount']!==count($refs)) {
+                $checks[$resource]['missingReferences']=count($refs)-$checks[$resource]['rowCount'];
+                throw new IntegrationServiceError('references_missing','1С не вернула часть связанных записей.');
+            }
+            $checks[$resource]['outcome']='ok';
+        } catch (Throwable $error) {
+            $checks[$resource]['outcome']=$error instanceof IntegrationServiceError ? $error->kind : 'storage';
+            $complete=false;
+        }
+        $progress();
+    }
+    return $complete;
 }
 
 function onec_sync_run(?callable $transport=null, ?string $initialDate=null): string {
@@ -297,6 +355,14 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
         $succeeded=0;
         $firstError='response';
         $scopedRefs=[];
+        $related=[];
+        $collect=static function (array $records) use (&$related): void {
+            foreach ($records as $record) {
+                foreach (onec_data_related_refs($record) as $catalog=>$ids) {
+                    foreach ($ids as $ref) $related[$catalog][$ref]=true;
+                }
+            }
+        };
         foreach ($resources as $resource) {
             $checks[$resource]=onec_sync_check($resource);
             $progress();
@@ -308,7 +374,7 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
                     throw new IntegrationServiceError('response','Не удалось сверить счета для загрузки товарных строк.');
                 }
                 $scopedRefs[$resource]=onec_sync_download_resource($resource,$keyFields,$fetch,
-                    $checks[$resource],$progress,$documentStart,$parent===null ? null : $scopedRefs[$parent]);
+                    $checks[$resource],$progress,$documentStart,$parent===null ? null : $scopedRefs[$parent],$collect);
                 $checks[$resource]['outcome']='ok';
                 $succeeded++;
             } catch (Throwable $error) {
@@ -319,6 +385,9 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
             $progress();
         }
         $outcome=$succeeded===count($resources) ? 'ok' : ($succeeded ? 'partial' : $firstError);
+        if ($outcome==='ok' && !onec_sync_related_catalogs($related,$keySets,$fetch,$checks,$progress,$documentStart)) {
+            $outcome='partial';
+        }
         if ($outcome==='ok') {
             $db=workspace_db();
             $db->beginTransaction();
