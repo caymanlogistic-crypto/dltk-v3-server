@@ -103,7 +103,8 @@
     const originalRate=(!group && line.useQuote ? quote?.amount : initial?.base??quote?.amount)??'';
     const rate=readRate(base.value);
     const rateChanged=base.value.trim()!==originalRate.trim() && (rate===null || rate!==readRate(originalRate));
-    base.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'rate' : 'base'] || rateChanged || line.baseEdited));
+    base.toggleAttribute('data-trip-manual',line.item.manualAmount ? rate!==0n && rateChanged
+      : Boolean(initial?.modified?.[group ? 'rate' : 'base'] || rateChanged || line.baseEdited));
     factor.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'days' : 'factor'] ||
       !sameQuantity(factor.value,initial?.factor??'0')));
   }
@@ -1082,7 +1083,7 @@
         return;
       }
       items[id]={base:legacy ? line.entry.base : base,factor};
-      if (line.baseEdited) items[id].manualRate=true;
+      if (line.baseEdited && !line.item.manualAmount) items[id].manualRate=true;
       if (line.useQuote && line.quote && rate===readRate(line.quote.amount)) {
         items[id].quotedRate={from:line.quote.from,discount:line.quote.discount??null};
       }
