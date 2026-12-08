@@ -47,6 +47,12 @@ MAX_DATAGRAM = 8192
 MAX_DATABASE_BYTES = 108 * 1024 * 1024
 MAX_REPORT_BYTES = 1024 * 1024
 DETAIL_GROUP_LIMITS = {'http': 180, 'browser': 100, 'ws': 75}
+SQL_MINUTE_LIMIT = 180
+SQL_HISTORY_LIMIT = 6000
+SQL_STAGES = {'db_prepare', 'db_statement', 'db_fetch'}
+SQL_SAMPLE_ID = re.compile(r'[0-9a-f]{16}\Z')
+SQL_SAMPLE_FILE = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,80}\.php\Z')
+SQL_TEMPLATE = re.compile(r'[A-Za-z0-9_` !%&()*+,.:/<=>?^|~-]{1,800}\Z')
 
 
 def detail_group(source):
@@ -108,6 +114,8 @@ def clean(packet):
     failure = packet.get('failure')
     if source == 'server' and isinstance(failure, str) and failure in FAILURES:
         result['failure'] = failure
+    if source == 'server' and (samples := clean_sql_samples(packet.get('slow_sql'), elapsed)):
+        result['slow_sql'] = samples
     if source == 'client_http':
         if isinstance(failure, str) and failure in CLIENT_HTTP_FAILURES:
             result.update(failure=failure, outcome='cancelled' if failure == 'cancelled' else 'error')
@@ -129,6 +137,28 @@ def clean(packet):
         if type(value) is int and 0 <= value <= 100000:
             result[name] = value
     return result
+
+
+def clean_sql_samples(raw, elapsed):
+    if not isinstance(raw, list):
+        return []
+    samples = []
+    for row in raw[:3]:
+        if not isinstance(row, dict):
+            continue
+        fingerprint, stage, template, file, line = (row.get(key) for key in ('id', 'stage', 'template', 'file', 'line'))
+        ms = duration(row.get('ms'))
+        if (ms is None or not 50 <= ms <= elapsed or not isinstance(stage, str) or stage not in SQL_STAGES
+                or not isinstance(fingerprint, str) or not SQL_SAMPLE_ID.fullmatch(fingerprint)
+                or not isinstance(file, str) or not SQL_SAMPLE_FILE.fullmatch(file)
+                or type(line) is not int or not 1 <= line <= 100000
+                or not isinstance(template, str) or not SQL_TEMPLATE.fullmatch(template)
+                or not re.match(r'^(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE)\b', template, re.I)
+                or '/*' in template or '-- ' in template):
+            continue
+        samples.append(dict(id=fingerprint, stage=stage, ms=ms, template=template, file=file, line=line,
+                            truncated=row.get('truncated') is True))
+    return samples
 
 
 def percentile(buckets, fraction):
@@ -159,6 +189,11 @@ class Store:
                 id TEXT, source TEXT, recorded INTEGER, release TEXT, event TEXT,
                 PRIMARY KEY(id,source)) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS detail_recorded ON detail(recorded);
+            CREATE TABLE IF NOT EXISTS slow_sql_call(
+                request_id TEXT, position INTEGER, recorded INTEGER, release TEXT, op TEXT,
+                fingerprint TEXT, stage TEXT, template TEXT, file TEXT, line INTEGER,
+                truncated INTEGER, ms REAL, PRIMARY KEY(request_id,position));
+            CREATE INDEX IF NOT EXISTS slow_sql_recorded ON slow_sql_call(recorded);
             CREATE TABLE IF NOT EXISTS host(
                 recorded INTEGER PRIMARY KEY, sample TEXT);
             CREATE TABLE IF NOT EXISTS releases(
@@ -169,6 +204,9 @@ class Store:
         self.overview = Overview(self.db, BUCKETS)
         self.hist = defaultdict(Counter)
         self.details = {}
+        self.sql_calls = {}
+        self.sql_minute = None
+        self.sql_minute_count = 0
         self.devices = {}
         self.recent = OrderedDict()
         self.pending = OrderedDict()
@@ -220,6 +258,8 @@ class Store:
             return
         source, request_id = event['source'], event['id']
         if source == 'server':
+            if samples := event.pop('slow_sql', None):
+                self.remember_sql(request_id, event['op'], now, release, samples)
             start_us = packet.get('php_start_us')
             if type(start_us) is int and abs(start_us - now * 1_000_000) <= MAX_OBSERVATION_MS * 1000:
                 event['php_start_us'] = start_us
@@ -345,6 +385,19 @@ class Store:
         sampled = int(event['id'][-4:], 16) < 655
         return (bad or excess > 0 or sampled) and self.remember_detail(event, now, release, priority=bad or excess > 0)
 
+    def remember_sql(self, request_id, operation, now, release, samples):
+        minute = now // 60
+        if self.sql_minute != minute:
+            self.sql_minute = minute
+            self.sql_minute_count = 0
+        for position, row in enumerate(samples):
+            if self.sql_minute_count >= SQL_MINUTE_LIMIT:
+                self.counters['sql_samples_limited'] += 1
+                continue
+            self.sql_calls[request_id, position] = (now, release, operation, row['id'], row['stage'],
+                row['template'], row['file'], row['line'], row['truncated'], row['ms'])
+            self.sql_minute_count += 1
+
     def remember_detail(self, event, now, release, priority=True):
         window = now // 60
         if self.detail_window is None or window > self.detail_window:
@@ -399,6 +452,11 @@ class Store:
 
     def trim_for_quota(self):
         with self.db:
+            trimmed_sql = self.db.execute("""DELETE FROM slow_sql_call WHERE rowid IN
+                (SELECT rowid FROM slow_sql_call ORDER BY recorded LIMIT 512)""").rowcount
+            if trimmed_sql:
+                self.counters['sql_samples_purged'] += trimmed_sql
+                return
             trimmed = self.db.execute("""DELETE FROM detail WHERE (id,source) IN
                 (SELECT id,source FROM detail ORDER BY recorded LIMIT 512)""").rowcount
             self.counters['details_purged'] += trimmed
@@ -407,6 +465,22 @@ class Store:
                 deleted = self.db.execute("""DELETE FROM histogram WHERE minute IN
                     (SELECT DISTINCT minute FROM histogram ORDER BY minute LIMIT 4)""").rowcount
                 self.counters['histogram_buckets_purged'] += deleted
+
+    def flush_sql(self, now, cleanup):
+        if not self.sql_calls and not cleanup:
+            return
+        try:
+            with self.db:
+                if cleanup:
+                    self.db.execute('DELETE FROM slow_sql_call WHERE recorded < ?', (now - DAY_SECONDS,))
+                self.db.executemany('INSERT OR IGNORE INTO slow_sql_call VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                                    ((*key, *row) for key, row in self.sql_calls.items()))
+                self.db.execute("""DELETE FROM slow_sql_call WHERE rowid IN (
+                    SELECT rowid FROM slow_sql_call ORDER BY recorded DESC,rowid DESC LIMIT -1 OFFSET ?
+                    )""", (SQL_HISTORY_LIMIT,))
+        except sqlite3.Error:
+            self.counters['sql_storage_errors'] += 1
+            self.counters['sql_samples_dropped'] += len(self.sql_calls)
 
     def flush(self, now, snapshot, cleanup=False):
         self.prune_recent(now)
@@ -434,7 +508,8 @@ class Store:
                 if snapshot:
                     self.db.execute('INSERT OR REPLACE INTO host VALUES(?,?)', (now, json.dumps(snapshot)))
                     self.peak_cache = None
-                return True
+            self.flush_sql(now, cleanup)
+            return True
         except sqlite3.Error as error:
             self.counters['storage_errors'] += 1
             self.counters['storage_dropped'] += sum(value['hits'] for value in self.hist.values())
@@ -447,6 +522,7 @@ class Store:
         finally:
             self.hist.clear()
             self.details.clear()
+            self.sql_calls.clear()
             self.devices.clear()
             self.overview.pending.clear()
 
@@ -495,6 +571,18 @@ class Store:
                 trace.update(recorded=recorded, recorded_source=source)
         return sorted(details.values(), key=lambda detail: detail['recorded'], reverse=True)
 
+    def slow_sql(self, since, release=None):
+        rows = self.db.execute("""
+            SELECT fingerprint,op,stage,template,file,line,truncated,COUNT(*),ROUND(SUM(ms),1),ROUND(AVG(ms),1),
+                   MAX(ms),MAX(recorded)
+            FROM slow_sql_call WHERE recorded>=? AND (? IS NULL OR release=?)
+            GROUP BY fingerprint,op,stage,template,file,line,truncated
+            ORDER BY SUM(ms) DESC, MAX(ms) DESC, fingerprint LIMIT 12
+            """, (since, release, release))
+        return [dict(id=id, op=op, stage=stage, template=template, file=file, line=line, truncated=bool(truncated),
+                     hits=hits, total_ms=total, mean_ms=mean, max_ms=maximum, latest=latest)
+                for id, op, stage, template, file, line, truncated, hits, total, mean, maximum, latest in rows]
+
     def system_peaks(self, now):
         if self.peak_cache is not None and self.peak_cache[0] == now // 15:
             return self.peak_cache[1]
@@ -541,6 +629,7 @@ class Store:
                          'day': self.overview.report(day_since, None, OPERATIONS)},
             'details': latest,
             'dayDetails': daily,
+            'slowSql': {'hour': self.slow_sql(now - 3600, release), 'day': self.slow_sql(now - DAY_SECONDS)},
             'deviceProfiles': [dict(json.loads(profile), lastSeen=seen) for profile, seen in devices],
             'system': system, 'systemPeaks':self.system_peaks(now), 'comparison':comparison,
             'history': [[stamp, json.loads(samples[stamp])] for stamp in sorted(samples, reverse=True)],

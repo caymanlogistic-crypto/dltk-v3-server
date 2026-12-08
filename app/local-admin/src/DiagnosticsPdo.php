@@ -17,7 +17,7 @@ final class DiagnosticsPdo extends PDO {
         try {
             return parent::prepare($query, $options);
         } finally {
-            DiagnosticsRequest::$active?->add('db_prepare', $start);
+            DiagnosticsRequest::$active?->add('db_prepare', $start, $query);
         }
     }
 
@@ -26,7 +26,7 @@ final class DiagnosticsPdo extends PDO {
         try {
             return $fetchMode === null ? parent::query($query) : parent::query($query, $fetchMode, ...$fetchModeArgs);
         } finally {
-            DiagnosticsRequest::$active?->add('db_statement', $start);
+            DiagnosticsRequest::$active?->add('db_statement', $start, $query);
         }
     }
 
@@ -35,7 +35,7 @@ final class DiagnosticsPdo extends PDO {
         try {
             return parent::exec($statement);
         } finally {
-            DiagnosticsRequest::$active?->add('db_statement', $start);
+            DiagnosticsRequest::$active?->add('db_statement', $start, $statement);
         }
     }
 
@@ -77,7 +77,7 @@ final class DiagnosticsStatement extends PDOStatement {
         try {
             return parent::execute($params);
         } finally {
-            DiagnosticsRequest::$active?->add('db_statement', $start);
+            DiagnosticsRequest::$active?->add('db_statement', $start, $this->queryString);
         }
     }
 
@@ -86,7 +86,7 @@ final class DiagnosticsStatement extends PDOStatement {
         try {
             return parent::fetchAll($mode, ...$args);
         } finally {
-            DiagnosticsRequest::$active?->add('db_fetch', $start);
+            DiagnosticsRequest::$active?->add('db_fetch', $start, $this->queryString);
         }
     }
 }
