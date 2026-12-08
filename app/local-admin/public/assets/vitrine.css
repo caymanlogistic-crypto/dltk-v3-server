@@ -3534,6 +3534,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine[data-workspace-table="vyvoz"]:not([data-vitrine-catalog]) .vitrine-table tbody tr:not([data-trip-draft]) > td:is([data-column="P"],[data-column="S"])[data-readonly-cell]:not(.is-current-cell) {
   background:var(--preset-cell-fill,var(--vitrine-readonly-fill,var(--vitrine-preset-gray)));
 }
+.vitrine .vitrine-table td[data-global-margin-rule] {
+  color:var(--p-success);
+  font-weight:700;
+}
 .vitrine td[data-trip-margin-color="red"] {
   --preset-cell-fill:var(--vitrine-preset-red);
   --preset-cell-text:var(--vitrine-preset-red-ink);
