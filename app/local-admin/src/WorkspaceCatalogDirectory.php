@@ -48,7 +48,9 @@ function workspace_catalog_directory_model(): array {
             WORKSPACE_CARRIER_REQUISITE_LABELS,
         'edo-operators'=>['A'=>'Код','B'=>'Оператор ЭДО'],
         'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']+workspace_edo_party_roles(),
-        'margin-rules'=>['A'=>'Дата начала','B'=>'Минимум, %','C'=>'Минимум, ₽'],
+        'margin-rules'=>['A'=>'Дата начала','D'=>'Юрлицо','E'=>'Граница дохода, ₽',
+            'B'=>'До границы, %','C'=>'До границы, минимум ₽',
+            'F'=>'Свыше границы, %','G'=>'Свыше границы, минимум ₽'],
         'status'=>['A'=>'Статус','B'=>'Цвет'],
         'assignment-statuses','etrn-statuses','etrn-signing-statuses'=>['A'=>'Статус','B'=>'Цвет'],
         'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Тарифы','D'=>'Скидки']+
@@ -73,7 +75,10 @@ function workspace_catalog_directory_model(): array {
             (in_array($kind,WORKSPACE_FLEET_KINDS,true) && in_array($letter,workspace_fleet_phone_columns($kind),true))) {
             $column['compactInput']='phone';
         }
-        if ($catalog['kind']==='margin-rules') {
+        if ($kind==='margin-rules' && $letter==='D' && !workspace_margin_rule_client_catalog()) {
+            $column['readOnly']='Справочник «Клиенты» недоступен.';
+        }
+        if ($kind==='margin-rules' && isset(workspace_margin_rule_inputs()[$letter])) {
             $column['kind']=$column['compactInput']=workspace_margin_rule_inputs()[$letter];
         }
         if ($kind==='container-types' && $letter==='C') $column['kind']=$column['compactInput']='weight';
@@ -151,6 +156,9 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     $partyOperators=$partyRoles && $canEdit && !$archive ? array_values(array_unique(workspace_edo_operator_names())) : [];
     $roleFilter=!$ignoreToolbar && is_string($_GET['partyRole']??null) && isset($partyRoles[$_GET['partyRole']]) ? $_GET['partyRole'] : '';
     $marginRules=$kind==='margin-rules' ? workspace_margin_rule_profiles($id) : [];
+    $marginClients=$kind==='margin-rules' ? workspace_margin_rule_clients() : [];
+    $marginClientChoices=$kind==='margin-rules' && $canEdit && !$archive
+        ? array_values(workspace_margin_rule_clients(true)) : [];
     $dropoffProfiles=$kind==='dropoff-points' ? workspace_dropoff_profiles($id) : [];
     $containerRules=$kind==='container-types' ? workspace_container_type_rules($id) : [];
     $terminalDetails=workspace_catalog_shows_terminal_requisites($kind)
@@ -193,7 +201,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             $fleet=>workspace_fleet_values($kind,$entry),
             $kind==='edo-operators'=>workspace_edo_operator_values($entry),
             $partyRoles!==[]=>workspace_edo_party_values($entry['name'],$partyProfiles[$entryId]??[]),
-            $kind==='margin-rules'=>workspace_margin_rule_values($entry['name'],$marginRules[$entryId]??[]),
+            $kind==='margin-rules'=>workspace_margin_rule_values($entry['name'],$marginRules[$entryId]??[],$marginClients),
             default=>['A'=>$entry['name']],
         };
         if ($unload) $values['C']=workspace_unload_contact_summary(workspace_unload_primary($entry),(int)$entry['contact_count']);
@@ -226,6 +234,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         }
         if ($clientManagerCard) $row['kinds']['B']='client-managers';
         if ($logistChoices) $row['choices']['E']=$logistChoices;
+        if ($marginClientChoices) $row['choices']['D']=$marginClientChoices;
         if ($partyRoles) {
             if ($partyOperators) {
                 $row['choices']['E']=$partyOperators;
@@ -338,6 +347,10 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
                     $managers=>workspace_manager_draft_fields($managerRoles),
                     $fleet=>workspace_fleet_draft_fields($kind),
                     $clientManagerCard=>array_diff_key(workspace_directory_draft_fields('clients'),['B'=>true]),
+                    $kind==='margin-rules'=>workspace_directory_draft_fields('entries',catalogKind:$kind)
+                        +(workspace_margin_rule_client_catalog() ? ['D'=>['type'=>'choice',
+                            'choices'=>[...$marginClientChoices,WORKSPACE_MARGIN_GLOBAL_LABEL],
+                            'required'=>true,'allowEmpty'=>true]] : []),
                     default=>workspace_directory_draft_fields('entries',catalogKind:$kind),
                 }]];
 }
@@ -514,11 +527,28 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         if (isset(workspace_edo_party_roles()[$column])) $catalogStyle=['catalogFill'=>workspace_edo_party_role_fill($value)];
     } elseif ($kind==='margin-rules') {
         $stored=workspace_client_catalog_metadata('margin_rule_'.$entry['id']);
-        $values=workspace_margin_rule_values($entry['name'],$stored);
-        $values[$column]=$value;
+        if ($column==='D' && !workspace_margin_rule_client_catalog()) {
+            throw new ApiError('forbidden','Справочник «Клиенты» недоступен.',403);
+        }
+        $clients=workspace_margin_rule_clients();
+        $previous=workspace_margin_rule_values($entry['name'],$stored,$clients);
+        $values=array_replace($previous,[$column=>$value]);
+        if ($column==='E' && trim($value)!=='' && !isset($stored['cutoff'])) {
+            $values['F']=$previous['B'];
+            $values['G']=$previous['C'];
+        }
         $payload['name']=workspace_margin_rule_date($values['A']);
+        $clientId=$stored['clientId']??0;
+        if ($column==='D') {
+            $clientId=workspace_margin_rule_client_input($values['D'],$clientId);
+        } else {
+            unset($values['D']);
+        }
         $payload['marginRule']=$values;
-        $value=workspace_margin_rule_values($payload['name'],workspace_margin_rule_profile($values))[$column];
+        $profile=workspace_margin_rule_profile($values,$clientId);
+        $formatted=workspace_margin_rule_values($payload['name'],$profile,$clients);
+        $value=$formatted[$column];
+        $updatedValues=array_diff_assoc(array_diff_key($formatted,[$column=>true]),$previous);
     } elseif ($kind==='edo-operators') {
         if ($column==='A') $payload['operatorCode']=$value=workspace_edo_operator_code($value);
         else $payload['name']=$value=workspace_catalog_validate_name($value);

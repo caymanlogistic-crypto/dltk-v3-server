@@ -257,6 +257,10 @@
     return window.VitrineTheme.paletteInk(state.preset,fill);
   }
   function paintCell(cell) {
+    const globalRuleLabel = document.body.dataset.marginGlobalLabel;
+    if (globalRuleLabel && cell.dataset.column==='D') {
+      cell.toggleAttribute('data-global-margin-rule',cell.textContent===globalRuleLabel);
+    }
     const style = cell.style;
     const namedFill = style.getPropertyValue('--catalog-fill').trim() || style.getPropertyValue('--order-status-fill').trim();
     const shown = color(namedFill);

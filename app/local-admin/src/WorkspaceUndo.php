@@ -599,16 +599,25 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
     if ($table==='records' && $before!==null && !(int)$before['archived']) {
         $previousValues=workspace_undo_image($current['values_json']??null);
         $nextValues=workspace_undo_image($before['values_json']);
-        if (!empty($nextValues['tripExpenseMarginOverride'])
-            && workspace_trip_amount_minor($nextValues['Y']??null)!==workspace_trip_amount_minor($previousValues['Y']??null)
+        $nextExpense=workspace_trip_amount_minor($nextValues['Y']??null);
+        $amountChanged=$nextExpense!==workspace_trip_amount_minor($previousValues['Y']??null);
+        $formulaChanged=($nextValues['tripFormulas']['Y']??null)!==($previousValues['tripFormulas']['Y']??null);
+        if ($nextExpense!==null && ($amountChanged || $formulaChanged)
             && wquery('SELECT slug FROM table_definitions WHERE id=?',[$before['table_id']])->fetchColumn()==='vyvoz') {
-            if (!workspace_trip_can_override_minimum_margin()) {
-                throw new ApiError('margin_rule_override_forbidden','Восстановить расход с маржой ниже минимума может старший логист.',403);
+            workspace_trip_expense_require_income($nextValues);
+            if ($amountChanged && !empty($nextValues['tripExpenseMarginOverride'])) {
+                if (!workspace_trip_can_override_minimum_margin()) {
+                    throw new ApiError('margin_rule_override_forbidden','Восстановить расход с маржой ниже минимума может старший логист.',403);
+                }
+                $actor=workspace_current_user();
+                $clientName=workspace_string($nextValues['B']??'');
+                $referenceRecordId=$clientName===workspace_string($previousValues['B']??'') ? (int)$before['id'] : null;
+                $clientLink=vitrine_catalog_links(['id'=>(int)$before['table_id'],'slug'=>'vyvoz'])['B']??null;
+                $clientId=$clientLink ? workspace_margin_rule_trip_client_id((int)$clientLink['id'],$clientName,$referenceRecordId) : 0;
+                $rule=workspace_margin_trip_date($nextValues['F']??null)===null ? null
+                    : workspace_margin_rule_expense_limit((int)$before['table_id'],$nextValues,$clientId);
+                workspace_trip_expense_max_enqueue($before,$actor['name'],$nextValues,$previousValues['Y']??null,$rule);
             }
-            $actor=workspace_current_user();
-            $rule=workspace_margin_trip_date($nextValues['F']??null)===null ? null
-                : workspace_margin_rule_expense_limit((int)$before['table_id'],$nextValues);
-            workspace_trip_expense_max_enqueue($before,$actor['name'],$nextValues,$previousValues['Y']??null,$rule);
         }
     }
     $key = wjson([$table,$args]);

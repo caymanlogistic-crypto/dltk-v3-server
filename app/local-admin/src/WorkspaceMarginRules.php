@@ -2,8 +2,10 @@
 declare(strict_types=1);
 require_once __DIR__.'/VitrineClipboard.php';
 
+const WORKSPACE_MARGIN_GLOBAL_LABEL = 'ГЛОБАЛЬНОЕ ПРАВИЛО';
+
 function workspace_margin_rule_inputs(): array {
-    return ['A'=>'date','B'=>'percent','C'=>'money'];
+    return ['A'=>'date','B'=>'percent','C'=>'money','E'=>'money','F'=>'percent','G'=>'money'];
 }
 
 function workspace_margin_calendar_date(mixed $value): ?string {
@@ -28,30 +30,87 @@ function workspace_margin_rule_date_label(string $iso): string {
     return implode('.',array_reverse(explode('-',$iso)));
 }
 
-function workspace_margin_rule_profile(mixed $values): array {
-    if (!is_array($values)) throw new ApiError('invalid_margin_rule','Заполните оба минимума.');
-    $percent=$values['B']??'';
-    if (!is_string($percent) || !preg_match('/^([0-9]{1,3})(?:[.,]([0-9]{1,2}))?\s*%?$/D',trim($percent),$parts)) {
+function workspace_margin_rule_client_catalog(): ?array {
+    return workspace_role_matrix_can('catalog.clients') ? workspace_client_grid_catalog() : null;
+}
+
+function workspace_margin_rule_clients(bool $activeOnly=false): array {
+    $catalog=workspace_margin_rule_client_catalog();
+    if (!$catalog) return [];
+    $active=$activeOnly ? " AND e.active=TRUE AND NOT EXISTS (
+        SELECT 1 FROM workspace_meta m WHERE m.`key`=CONCAT('catalog_deleted_client_',e.id))" : '';
+    return wquery("SELECT e.id,e.name FROM catalog_entries e WHERE e.catalog_id=?$active ORDER BY e.name,e.id",
+        [$catalog['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+function workspace_margin_rule_client_input(mixed $value,int $existing=0): int {
+    if (is_string($value)) {
+        if (in_array(trim($value),['',WORKSPACE_MARGIN_GLOBAL_LABEL],true)) {
+            return workspace_margin_rule_client_catalog() ? 0 : $existing;
+        }
+        $key=vitrine_catalog_key($value);
+        $names=workspace_margin_rule_clients();
+        if (isset($names[$existing]) && vitrine_catalog_key($names[$existing])===$key) return $existing;
+        foreach (workspace_margin_rule_clients(true) as $id=>$name) {
+            if (vitrine_catalog_key($name)===$key) return (int)$id;
+        }
+    }
+    throw new ApiError('invalid_margin_client','Выберите юрлицо из справочника «Клиенты».');
+}
+
+function workspace_margin_rule_key(string $date,int $clientId): string {
+    return $clientId ? $date.':'.$clientId : $date;
+}
+
+function workspace_margin_rule_percent(mixed $value): ?int {
+    if ($value===null || (is_string($value) && trim($value)==='')) return null;
+    if (!is_string($value) || !preg_match('/^([0-9]{1,3})(?:[.,]([0-9]{1,2}))?\s*%?$/D',trim($value),$parts)) {
         throw new ApiError('invalid_margin_percent','Укажите процент от 0 до 100, до двух знаков после запятой.');
     }
     $basis=(int)$parts[1]*100+(int)str_pad($parts[2]??'',2,'0');
     if ($basis>10000) throw new ApiError('invalid_margin_percent','Укажите процент от 0 до 100.');
-    $amount=$values['C']??'';
-    $formatted=is_string($amount) ? vitrine_compact_input($amount,'money') : null;
+    return $basis;
+}
+
+function workspace_margin_rule_money(mixed $value): int {
+    if ($value===null || (is_string($value) && trim($value)==='')) return 0;
+    $formatted=is_string($value) ? vitrine_compact_input($value,'money') : null;
     if ($formatted===null || $formatted==='' || !vitrine_compact_integer_in_range($formatted,vitrine_compact_integer_bounds('money'))) {
-        throw new ApiError('invalid_margin_minimum','Укажите минимальную сумму от 1 000 до 9 999 999 ₽ целым числом.');
+        throw new ApiError('invalid_margin_amount','Укажите сумму от 1 000 до 9 999 999 ₽ целым числом.');
     }
-    return ['basis'=>$basis,'rubles'=>(int)str_replace(' ','',$formatted)];
+    return (int)str_replace(' ','',$formatted);
+}
+
+function workspace_margin_rule_profile(mixed $values,int $clientId=0): array {
+    if (!is_array($values)) throw new ApiError('invalid_margin_rule','Заполните параметры минимальной маржи.');
+    $profile=['basis'=>workspace_margin_rule_percent($values['B']??null),
+        'rubles'=>workspace_margin_rule_money($values['C']??null)];
+    if ($clientId) $profile['clientId']=$clientId;
+    $cutoff=workspace_margin_rule_money($values['E']??null);
+    $aboveBasis=workspace_margin_rule_percent($values['F']??null);
+    $aboveRubles=workspace_margin_rule_money($values['G']??null);
+    if ($cutoff>0) {
+        $profile+=['cutoff'=>$cutoff,'aboveBasis'=>$aboveBasis,'aboveRubles'=>$aboveRubles];
+    } elseif ($aboveBasis!==null || $aboveRubles>0) {
+        throw new ApiError('invalid_margin_cutoff','Укажите границу дохода для верхней ступени.');
+    }
+    return $profile;
 }
 
 function workspace_margin_rule_percent_label(int $basis): string {
     return rtrim(rtrim(number_format($basis/100,2,',',''),'0'),',');
 }
 
-function workspace_margin_rule_values(string $date,array $profile): array {
+function workspace_margin_rule_values(string $date,array $profile,array $clients=[]): array {
+    $money=static fn(int $amount): string=>$amount ? vitrine_compact_input((string)$amount,'money')??'' : '';
+    $clientId=$profile['clientId']??0;
     return ['A'=>vitrine_compact_input($date,'date')??workspace_margin_rule_date_label($date),
+        'D'=>$clientId ? ($clients[$clientId]??'') : WORKSPACE_MARGIN_GLOBAL_LABEL,
+        'E'=>$money($profile['cutoff']??0),
         'B'=>isset($profile['basis']) ? workspace_margin_rule_percent_label($profile['basis']) : '',
-        'C'=>isset($profile['rubles']) ? vitrine_compact_input((string)$profile['rubles'],'money') : ''];
+        'C'=>$money($profile['rubles']??0),
+        'F'=>isset($profile['aboveBasis']) ? workspace_margin_rule_percent_label($profile['aboveBasis']) : '',
+        'G'=>$money($profile['aboveRubles']??0)];
 }
 
 function workspace_margin_rule_profiles(int $catalogId): array {
@@ -78,62 +137,89 @@ function workspace_margin_rule_editions(int $tableId,?array $catalogIds=null): a
         JOIN catalogs c ON c.id=b.catalog_id AND c.kind='margin-rules'
         JOIN catalog_entries e ON e.catalog_id=c.id AND e.active=TRUE
         JOIN workspace_meta m ON m.`key`=CONCAT('margin_rule_',e.id)
-        WHERE b.table_id=? AND b.field_key=''$catalogFilter ORDER BY e.normalized DESC",[$tableId,...($catalogIds??[])])->fetchAll();
+        WHERE b.table_id=? AND b.field_key=''$catalogFilter ORDER BY e.name DESC,e.id DESC",[$tableId,...($catalogIds??[])])->fetchAll();
+}
+
+function workspace_margin_rule_tier(int $income,array $profile): array {
+    if (isset($profile['cutoff']) && $income>$profile['cutoff']*100) {
+        return ['basis'=>$profile['aboveBasis']??null,'rubles'=>$profile['aboveRubles']??0];
+    }
+    return $profile;
 }
 
 function workspace_margin_rule_minimum(int $income,array $profile): int {
-    return max($profile['rubles']*100,intdiv($income*$profile['basis']+9999,10000));
+    $tier=workspace_margin_rule_tier($income,$profile);
+    return max($tier['rubles']*100,intdiv($income*($tier['basis']??0)+9999,10000));
 }
 
-function workspace_margin_rule_for_date(array $rules,string $date): ?array {
+function workspace_margin_rule_for_date(array $rules,string $date,int $clientId=0): ?array {
+    $common=null;
     foreach ($rules as $rule) {
-        if ($rule['starts']<=$date) return $rule;
+        if ($rule['starts']>$date) continue;
+        $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);
+        $rule['profile']=$profile;
+        $ruleClient=$profile['clientId']??0;
+        if ($clientId && $ruleClient===$clientId) return $rule;
+        if (!$ruleClient) $common??=$rule;
+        if ($common!==null && !$clientId) break;
     }
-    return null;
+    return $common;
 }
 
-function workspace_trip_margin_color(array $rules,?string $date,array $values): string {
+function workspace_trip_margin_color(array $rules,?string $date,array $values,int $clientId=0): string {
     if (!$rules || $date===null) return '';
     $income=workspace_trip_amount_minor($values['X']??null);
     $expense=workspace_trip_amount_minor($values['Y']??null);
     if ($income===null || $expense===null) return '';
-    $rule=workspace_margin_rule_for_date($rules,$date);
+    $rule=workspace_margin_rule_for_date($rules,$date,$clientId);
     if ($rule===null) return '';
-    $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);
+    $profile=$rule['profile'];
     return $income-$expense<workspace_margin_rule_minimum($income,$profile) ? 'red' : 'green';
 }
 
-function workspace_margin_rule_expense_limit(int $tableId,array $values): ?array {
+function workspace_trip_expense_require_income(array $values): int {
+    return workspace_trip_amount_minor($values['X']??null)
+        ?? throw new ApiError('expense_income_required','Сначала заполните X «Доход», затем введите Y «Расход».',409);
+}
+
+function workspace_margin_rule_trip_client_id(int $catalogId,string $name,?int $recordId=null): int {
+    if ($recordId) {
+        $reference=wquery('SELECT e.id FROM record_references rr
+            JOIN catalog_entries e ON e.id=rr.entry_id AND e.catalog_id=?
+            WHERE rr.record_id=? AND rr.field_key=?',[$catalogId,$recordId,'B'])->fetchColumn();
+        if ($reference!==false) return (int)$reference;
+    }
+    return (int)(vitrine_find_catalog_entry($catalogId,$name,true)['id']??0);
+}
+
+function workspace_margin_rule_expense_limit(int $tableId,array $values,int $clientId=0): ?array {
     $rules=workspace_margin_rule_editions($tableId);
     if (!$rules) return null;
     $date=workspace_margin_trip_date($values['F']??null);
     if ($date===null) throw new ApiError('margin_rule_missing_date','Укажите одну дату рейса в F, чтобы проверить минимальную маржу.');
-    $rule=workspace_margin_rule_for_date($rules,$date);
-    if ($rule!==null) {
-        $income=workspace_trip_amount_minor($values['X']??null);
-        if ($income===null) return null;
-        $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);
-        $minimum=workspace_margin_rule_minimum($income,$profile);
-        return ['date'=>$rule['starts'],'profile'=>$profile,'minimum'=>$minimum,'limit'=>$income-$minimum];
-    }
-    return null;
+    $rule=workspace_margin_rule_for_date($rules,$date,$clientId);
+    $income=workspace_trip_amount_minor($values['X']??null);
+    if ($rule===null || $income===null) return null;
+    $profile=workspace_margin_rule_tier($income,$rule['profile']);
+    $minimum=workspace_margin_rule_minimum($income,$profile);
+    return ['date'=>$rule['starts'],'profile'=>$profile,'minimum'=>$minimum,'limit'=>$income-$minimum];
 }
 
 // True means an otherwise rejected expense was allowed as an exception.
-function workspace_margin_rule_check_expense(int $tableId,array $values,string $expense,?array &$rule=null): bool {
-    $rule=workspace_margin_rule_expense_limit($tableId,$values);
+function workspace_margin_rule_check_expense(int $tableId,array $values,string $expense,?array &$rule=null,int $clientId=0): bool {
+    workspace_trip_expense_require_income($values);
+    $rule=workspace_margin_rule_expense_limit($tableId,$values,$clientId);
     if ($rule===null) return false;
     ['date'=>$date,'profile'=>$profile,'minimum'=>$minimum,'limit'=>$max]=$rule;
     $cost=workspace_trip_amount_minor($expense);
     if ($cost!==null && $cost<=$max) return false;
     if ($cost!==null && workspace_trip_can_override_minimum_margin()) return true;
     $formatted=number_format($minimum/100,$minimum%100 ? 2 : 0,',',' ');
-    $percent=workspace_margin_rule_percent_label($profile['basis']);
-    $threshold=number_format($profile['rubles'],0,',',' ');
+    $percent=isset($profile['basis']) ? workspace_margin_rule_percent_label($profile['basis']).'%' : null;
+    $threshold=number_format($profile['rubles'],0,',',' ').' ₽';
+    $minimumLabel=$percent===null ? $threshold : ($profile['rubles'] ? $percent.', но не менее '.$threshold : $percent);
     $ruleDate=workspace_margin_rule_date_label($date);
-    $reason='По правилу от '.$ruleDate.' минимальная маржа — '.$percent.'%, но не менее '.$threshold.' ₽. Для этого рейса нужно сохранить '.$formatted.' ₽ маржи.';
-    if ($max<0) {
-        throw new ApiError('margin_rule_rejected',$reason.' Доход ниже минимума.');
-    }
+    $reason='По правилу от '.$ruleDate.' минимальная маржа — '.$minimumLabel.'. Для этого рейса нужно сохранить '.$formatted.' ₽ маржи.';
+    if ($max<0) throw new ApiError('margin_rule_rejected',$reason.' Доход ниже минимума.');
     throw new ApiError('margin_rule_rejected',$reason.' Максимальный расход — '.number_format(intdiv($max,100),0,',',' ').' ₽.');
 }

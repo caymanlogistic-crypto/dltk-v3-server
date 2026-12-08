@@ -702,7 +702,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($showMarginColor && $r['id']!==0) {
             $marginDate=workspace_margin_trip_date($values['F']??null)
                 ?? (empty($rowEdits['F']['active']) ? $originalMarginDate : null);
-            $rows[array_key_last($rows)]['tripMarginColor']=workspace_trip_margin_color($marginRules,$marginDate,$values);
+            $marginClientId=isset($links['B']) ? vitrine_trip_people_source_id($links['B'],$refs[(int)$r['id']]['B']??null,
+                $entriesByName['B']??[],workspace_string($values['B']??'')) : 0;
+            $rows[array_key_last($rows)]['tripMarginColor']=workspace_trip_margin_color($marginRules,$marginDate,$values,$marginClientId);
         }
         if ($tripVehicleBrands!==null && isset($visibleFields['S'],$visibleFields['O'])) {
             $rows[array_key_last($rows)]['tripVehicleBrands']=$tripVehicleBrands;
@@ -936,8 +938,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $expenseMarginRule=null;
         $expenseToCheck=$key==='Y' && $value!=='' && $value!==$before ? $value : $recalculatedExpense;
         $marginEnabled=workspace_trip_margin_enabled($t);
+        if ($marginEnabled && $key==='Y' && $value!=='' && $value===$before && $formulaChanged) {
+            workspace_trip_expense_require_income($values);
+        }
         if ($expenseToCheck!==null && $marginEnabled) {
-            $expenseMarginOverride=WorkspaceTripExpenseAttempts::check($t['id'],(int)$r['id'],$u,$request,$values,$expenseToCheck,$expenseMarginRule);
+            $marginClientId=isset($links['B']) ? workspace_margin_rule_trip_client_id(
+                (int)$links['B']['id'],workspace_string($values['B']??''),(int)$r['id']) : 0;
+            $expenseMarginOverride=WorkspaceTripExpenseAttempts::check(
+                $t['id'],(int)$r['id'],$u,$request,$values,$expenseToCheck,$expenseMarginRule,$marginClientId);
         }
         $driverField=($link['kind']??null)==='fleet-drivers';
         $previousDriver=$driverField ? (int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$r['id']])->fetchColumn() : 0;
