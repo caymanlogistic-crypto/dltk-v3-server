@@ -4,6 +4,15 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalytics.php';
 
+if (workspace_analytics_unload_address(['values'=>['K'=>'Учебная улица, 10']])!=='Учебная улица, 10' ||
+    workspace_analytics_unload_address(['tripUnloadPoints'=>[
+        ['address'=>'Первая улица, 10','redirected'=>false],
+        ['address'=>'Вторая улица, 20','redirected'=>true],
+    ]])!=='Первая улица, 10, ПЕРАДР Вторая улица, 20' ||
+    workspace_analytics_unload_address(['values'=>['K'=>'']])!=='') {
+    throw new RuntimeException('Trip cards must preserve single addresses and join multiple stops in route order');
+}
+
 $clients=workspace_analytics_table('Рейсы',['Рейс','Клиент'],[
     [1,'ХАИР'],[2,'Юг'],[3,'Горенье БТ'],[4,'ХАР'],[5,'ХАИР'],[6,null],
     [7,'Альфа'],[8,workspace_analytics_drill('  хар  ',['primary'=>'ХАР'])],
