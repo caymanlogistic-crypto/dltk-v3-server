@@ -579,9 +579,19 @@
 
   async function readServices(context,signal) {
     const url=window.VitrineGridScope.url('/api/vitrine/rows',{ids:[context.row],rowFilters:true});
-    const response=await fetch(url+'&tripServices=1',{signal,cache:'no-store'});
-    const data=await response.json();
-    if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error?.message||'Не удалось открыть услуги терминала.');
+    const timing=window.DltkPerformance?.http?.('trip_services_open','dialog');
+    let response, data;
+    try {
+      response=await fetch(url+'&tripServices=1',{signal,cache:'no-store'});
+      timing?.headers(response);
+      data=await response.json();
+    } catch (error) {
+      timing?.failed(error);
+      throw error;
+    }
+    const valid=Array.isArray(data?.items);
+    timing?.complete(valid);
+    if (!response.ok || !valid) throw new Error(data?.error?.message||'Не удалось открыть услуги терминала.');
     return data;
   }
 

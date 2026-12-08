@@ -23,7 +23,10 @@ try {
         require_once __DIR__.'/src/WorkspaceVyvozDocumentBot.php';
         WorkspaceVyvozDocumentBot::route($path);
     }
-    if ($diagnosticsRoute) diagnostics_route($path);
+    if ($diagnosticsRoute) {
+        if ($path==='/system/diagnostics' && app_is_html_navigation()) workspace_auth_route($path);
+        diagnostics_route($path);
+    }
     if($path==='/api/health'){
         if(!in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true))throw new ApiError('method','Метод не поддерживается.',405);
         workspace_db()->query('SELECT 1');

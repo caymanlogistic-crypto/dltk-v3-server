@@ -1,4 +1,8 @@
 (() => {
+  for (const column of document.querySelectorAll('col[data-report-column-width]')) {
+    const width = Number(column.dataset.reportColumnWidth);
+    if (Number.isInteger(width) && width > 0) column.style.setProperty('--analytics-column-width', width+'rem');
+  }
   const button = document.querySelector('[data-live-open]');
   const dialog = document.querySelector('#diagnostics-live');
   if (!button || !dialog) return;

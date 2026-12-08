@@ -28,7 +28,7 @@ $path = static fn(string $value): string => $escape(app_url_path($value));
     </div>
   </header>
   <main class="auth-layout">
-    <form id="workspace-login" class="modal modal-sm auth-card" method="post" action="<?= $path('/login') ?>" aria-labelledby="login-title">
+    <form id="workspace-login" class="modal modal-sm auth-card" method="post" action="<?= $path($loginAction) ?>" aria-labelledby="login-title">
       <header class="modal-head">
         <h1 id="login-title" class="modal-title">Вход в систему</h1>
       </header>

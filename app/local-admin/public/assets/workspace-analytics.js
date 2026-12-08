@@ -72,6 +72,8 @@
 
       async function load(next = params, {push = false, focus} = {}) {
         const request = ++sequence;
+        const started = performance.now();
+        let response, panelResponse;
         const report = next.get('report') || 'summary';
         next = new URLSearchParams(next);
         if (report==='activity') {
@@ -88,8 +90,8 @@
         const hasPanel = tab!==report || ['primary','loadingDay','activityDate','trip'].some(key => next.has(key));
         try {
           const [data,extra] = await Promise.all([
-            api('analytics?'+mainQuery(next,tab)),
-            hasPanel ? api('analytics?'+panelQuery(next,report)) : null
+            api('analytics?'+mainQuery(next,tab), undefined, value => { response = value; }),
+            hasPanel ? api('analytics?'+panelQuery(next,report), undefined, value => { panelResponse = value; }) : null
           ]);
           if (request!==sequence) return;
           params = new URLSearchParams(next);
@@ -98,7 +100,9 @@
           const url = location.pathname+'?'+params;
           if (push && url!==location.pathname+location.search) history.pushState(null,'',url);
           else if (!push && url!==location.pathname+location.search) history.replaceState(null,'',url);
+          const renderStarted = performance.now();
           render(data,tab,report,extra?.detail,focus);
+          window.DltkPerformance?.reportPaint?.(panelResponse ?? response,started,renderStarted,() => request===sequence);
         } catch (failure) {
           if (request===sequence) throw failure;
         }

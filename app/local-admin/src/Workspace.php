@@ -79,9 +79,19 @@ function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
     return password_verify($password,$hash);
 }
+function workspace_diagnostics_login_query(array $input): array {
+    $query = [];
+    foreach (['period'=>['hour','day'], 'section'=>['summary','operations','incidents','server'], 'details'=>['1']] as $name=>$values) {
+        if (in_array($input[$name]??null,$values,true)) $query[$name] = $input[$name];
+    }
+    $operation = $input['operation']??null;
+    if (is_string($operation) && preg_match('/^[a-z_]{1,48}$/D',$operation)) $query['operation'] = $operation;
+    return $query;
+}
 function workspace_auth_route(string $path): void {
     if($path==='/api/health'||str_starts_with($path,'/assets/'))return;
     if($path==='/login'){
+        $diagnostics = ($_GET['diagnostics']??null)==='1';
         if($_SERVER['REQUEST_METHOD']==='POST'){
             $b=wbody();$login=mb_strtolower(trim((string)($b['login']??'')));$password=(string)($b['password']??'');
             if(strlen($login)>80||strlen($password)>256)throw new ApiError('invalid_login','Проверьте логин и пароль.',401);
@@ -97,6 +107,12 @@ function workspace_auth_route(string $path): void {
             $ticketAfterLogin=$_SESSION['ticket_after_login']??null;
             unset($_SESSION['ticket_after_login']);
             session_regenerate_id(true);$_SESSION['user_id']=(int)$u['id'];$_SESSION['auth_version']=(int)$u['auth_version'];$_SESSION['csrf']=bin2hex(random_bytes(32));session_write_close();
+            if ($diagnostics && workspace_role_matrix_can('diagnostics.view')) {
+                $query = http_build_query(workspace_diagnostics_login_query($_GET));
+                $report = '/system/diagnostics'.($query==='' ? '' : '?'.$query);
+                json_response(['redirect'=>app_url_path($report),
+                    'account'=>(int)$u['id'],'viewportCookie'=>workspace_trip_viewport_cookie()]);
+            }
             if (is_int($ticketAfterLogin) && workspace_tickets_can_manage()) {
                 json_response(['redirect'=>app_url_path(workspace_ticket_detail_path($ticketAfterLogin)),
                     'account'=>(int)$u['id'],'viewportCookie'=>workspace_trip_viewport_cookie()]);
@@ -132,6 +148,9 @@ function workspace_auth_route(string $path): void {
             if ($ticket!==false) $_SESSION['ticket_after_login']=$ticket;
             session_write_close();
         }
+        $loginAction = $diagnostics
+            ? '/login?'.http_build_query(['diagnostics'=>'1']+workspace_diagnostics_login_query($_GET))
+            : '/login';
         header('Content-Type:text/html;charset=utf-8');require __DIR__.'/../views/login.php';exit;
     }
     if($path==='/logout'){
@@ -144,6 +163,9 @@ function workspace_auth_route(string $path): void {
         if ($_SERVER['REQUEST_METHOD']==='GET' && $path==='/workspace' && ($_GET['section']??null)==='tickets') {
             $ticket = filter_var($_GET['ticket']??null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
             if ($ticket!==false) $login.='?ticket='.$ticket;
+        }
+        if ($path==='/system/diagnostics') {
+            $login.='?'.http_build_query(['diagnostics'=>'1']+workspace_diagnostics_login_query($_GET));
         }
         header('Location: '.app_url_path($login), true, 302);
         exit;
@@ -552,7 +574,14 @@ function workspace_create_record(array $table,?string $tripDate=null,?string $di
 function workspace_begin(): void {
     workspace_db()->beginTransaction();
     // One short writer lock gives outbox IDs commit order. No locks while the user types.
-    wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
+    $diagnostics = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    $lockStart = $diagnostics ? hrtime(true) : null;
+    try {
+        wquery("SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE");
+    } finally {
+        $diagnostics?->add('writer_wait', $lockStart);
+    }
+    $diagnostics?->writerAcquired();
     workspace_undo_begin();
     WorkspaceActivityOperation::begin();
 }
