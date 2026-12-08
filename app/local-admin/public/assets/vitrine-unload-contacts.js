@@ -39,11 +39,13 @@
     }
     section.append(layout);
     const actions = node('div','vitrine-unload-contact-actions');
-    const preferred = node('label','checkbox-item');
+    const preferred = node('label','radio-item');
     const radio = node('input');
     radio.type='radio'; radio.name='primary-contact'; radio.disabled=!editable;
     radio.checked=Boolean(Number(contact.is_primary));
-    preferred.append(radio,node('span',null,'Основной контакт'));
+    const mark = node('span','radio-mark');
+    mark.setAttribute('aria-hidden','true');
+    preferred.append(radio,mark,node('span','radio-label','Основной контакт'));
     actions.append(preferred);
     if (editable) {
       const remove = node('button','btn btn-secondary','Убрать контакт');
