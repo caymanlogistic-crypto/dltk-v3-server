@@ -664,6 +664,12 @@ function workspace_analytics_trip_settlements(array $table,array $trip,bool $ter
         +['emptyMessage'=>'Для этого рейса нет доступных счетов.'];
 }
 
+function workspace_analytics_unload_address(array $row): string {
+    $addresses=array_map(static fn(array $point): string=>
+        ($point['redirected'] ? 'ПЕРАДР ' : '').$point['address'],$row['tripUnloadPoints']??[]);
+    return $addresses ? implode(', ',$addresses) : trim(workspace_string($row['values']['K']??''));
+}
+
 function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side,?array $exception,?string $cardView,bool $terminal): array {
     $mainView=$terminal ? 'terminal' : 'main';
     $sections=[$mainView=>$terminal ? 'terminal-expenses' : '', 'settlements'=>'counterparty-settlements'];
@@ -681,13 +687,22 @@ function workspace_analytics_trip_detail(array $table,array $trip,string $view,?
     $preferred=$cardView??($view==='invoice' ? 'settlements' : $mainView);
     $active=isset($views[$preferred]) ? $preferred : array_key_first($views);
     $v=$trip['values']; $a=$trip['amounts'];
-    $labels=['A'=>'Статус','B'=>'Клиент','E'=>'Постановка','H'=>'Контейнер','S'=>'Перевозчик'];
+    $labels=['A'=>'Статус','B'=>'Клиент','E'=>'Постановка','K'=>'Точки выгрузки','H'=>'Контейнер','S'=>'Перевозчик'];
     if ($active==='main') $labels+=['AL'=>'Менеджер','AM'=>'Логист'];
     $rows=[['День загрузки',workspace_analytics_date($trip['date'])]];
     if ($trip['sourceDate']!==$trip['date']) {
         $rows[]=['Дата рейса в F',$trip['sourceDate']===null ? ($v['F']??null) : workspace_analytics_date($trip['sourceDate'])];
     }
-    foreach ($labels as $key=>$label) $rows[]=[$label,$v[$key]??null];
+    foreach ($labels as $key=>$label) {
+        if ($key==='K') {
+            $unload=vitrine_data([$trip['row']],$trip['archive'],['K'=>true],$table,false);
+            if (in_array('K',array_column($unload['columns'],'letter'),true)) {
+                $rows[]=[$label,['text'=>workspace_analytics_unload_address($unload['rows'][0]??[]),'wrap'=>true]];
+            }
+        } else {
+            $rows[]=[$label,$v[$key]??null];
+        }
+    }
     $footer=['Итого',''];
     if ($active==='main' && $view==='exception' && $exception!==null) {
         $rows[]=['Доход перевозки',workspace_analytics_money($a['X'])];

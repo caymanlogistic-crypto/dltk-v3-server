@@ -154,7 +154,7 @@ function workspace_trip_unload_input(mixed $input): array {
     return $input;
 }
 
-function workspace_trip_unload_view(array $selections,array $points,array $additionalPhones): array {
+function workspace_trip_unload_view(array $selections,array $points,array $additionalPhones,bool $includeContacts=true): array {
     $details=[];$contactLines=[];$addressLines=[];
     $redirected=false;$hasContact=false;
     foreach ($selections as $selection) {
@@ -164,7 +164,7 @@ function workspace_trip_unload_view(array $selections,array $points,array $addit
         $address=$point['address'];
         $details[]=['address'=>$address,'redirected'=>$mark];
         $addressLines[]=($mark ? 'ПЕРАДР ' : '').$address;
-        $contact=workspace_unload_trip_contact($point,$additionalPhones[$point['id']]??[]);
+        $contact=$includeContacts ? workspace_unload_trip_contact($point,$additionalPhones[$point['id']]??[]) : '';
         $contactLines[]=$contact;
         $hasContact=$hasContact || $contact!=='';
         $redirected=$redirected || $mark;

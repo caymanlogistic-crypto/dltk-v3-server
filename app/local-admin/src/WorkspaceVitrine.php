@@ -411,7 +411,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $dropoffOptions[$normalized]=$dropoffProfiles[$entryId]??[];
         }
     }
-    $unloadLink=!$projecting || isset($filterColumns['K']) || isset($filterColumns['L']) ? ($links['K']??null) : null;
+    $unloadLink=!$projecting || array_intersect_key(['K'=>true,'L'=>true],$filterColumns,$visibleFields)
+        ? ($links['K']??null) : null;
+    $readUnloadContacts=!$projecting || isset($filterColumns['L'],$visibleFields['L']);
     $canChooseUnload=!$projecting && $unloadLink && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']);
     $unloadPoints=$unloadLink ? workspace_unload_points($unloadLink['id']) : [];
     $unloadPhones=isset($visibleFields['L']) && (!$projecting || isset($filterColumns['L']))
@@ -635,12 +637,12 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($unloadLink) {
             $point=$unloadPoints[$refs[(int)$r['id']]['K']['id']??0]??null;
             if ($tripUnloadPoints) {
-                $tripUnloadView=workspace_trip_unload_view($tripUnloadPoints,$unloadPoints,$unloadPhones);
+                $tripUnloadView=workspace_trip_unload_view($tripUnloadPoints,$unloadPoints,$unloadPhones,$readUnloadContacts);
                 $values['K']=$tripUnloadView['value'];
-                $values['L']=$tripUnloadView['contact'];
+                if ($readUnloadContacts) $values['L']=$tripUnloadView['contact'];
             } elseif ($point) {
                 $values['K']=$point['address'];
-                $values['L']=workspace_unload_trip_contact($point,$unloadPhones[$point['id']]??[]);
+                if ($readUnloadContacts) $values['L']=workspace_unload_trip_contact($point,$unloadPhones[$point['id']]??[]);
             }
             if ($canChooseUnload) {
                 $clientName=$values['B']??'';
@@ -679,6 +681,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $projection=array_intersect_key($displayValues,$filterColumns,$visibleFields);
             if (!$terminalFieldsBlocked && $clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;
             $projectedRow=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
+            if ($tripUnloadView && isset($projection['K'])) {
+                $projectedRow['tripUnloadPoints']=$tripUnloadView['details'];
+            }
             if ($includeTerminalItems && !$terminalFieldsBlocked && $servicesEnabled) {
                 $fields=array_fill_keys(['BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true);
                 $projectedRow['terminalItems']=[
