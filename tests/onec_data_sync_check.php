@@ -32,6 +32,22 @@ check_onec($count['outcome']==='ok' && $count['sourceCount']===237,'Read source 
 $count=integration_onec_result(0,true,200,CURLE_OK,'not numeric',1,false,'count');
 check_onec($count['outcome']==='response','Reject nonnumeric source count');
 
+$start='2026-11-01';
+check_onec(onec_sync_scope_filters(onec_sync_date_field('counterparties'),$start,null)===[[]],
+    'No date filter for clients');
+check_onec(onec_sync_scope_filters(onec_sync_date_field('statements'),$start,null)===[
+    ['$filter'=>"Дата ge datetime'2026-11-01T00:00:00'"],
+],'Statement register uses its date key and includes the boundary');
+check_onec(onec_sync_scope_filters(onec_sync_date_field('incoming'),$start,null)===[
+    ['$filter'=>"Date ge datetime'2026-11-01T00:00:00'"],
+],'Invoices use the standard document date');
+$parentRefs=array_map(static fn(int $id): string=>sprintf('10000000-0000-0000-0000-%012d',$id),range(1,26));
+$lineFilters=onec_sync_scope_filters(null,$start,$parentRefs);
+check_onec(count($lineFilters)===2 && strlen($lineFilters[0]['$filter'])<2048
+    && $lineFilters[1]['$filter']==="Ref_Key eq guid'$parentRefs[25]'",
+    'Invoice rows are selected in bounded groups by verified parent keys');
+check_onec(onec_sync_scope_filters(null,$start,[])===[],'Skip invoice rows if the period contains no invoices');
+
 function wjson(mixed $value): string {return json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);}
 
 $first=['Дата'=>'2023-01-01T00:00:00','БанковскийСчет_Key'=>'bank1','Комментарий'=>'Старый'];

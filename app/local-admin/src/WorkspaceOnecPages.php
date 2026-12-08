@@ -114,7 +114,7 @@ function onec_data_lines(?string $resource,array $records): array {
     if (!$refs) return [];
     $placeholders=implode(',',array_fill(0,count($refs),'?'));
     $lines=[];
-    foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND ref_key IN ($placeholders)
+    foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1 AND ref_key IN ($placeholders)
         ORDER BY ref_key, CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.LineNumber')) AS UNSIGNED),record_key",
         [$resource,...$refs]) as $row) {
         $lines[$row['ref_key']][]=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
@@ -148,8 +148,11 @@ function onec_data_grid_data(array $query,?array $requestedRows): array {
     $model=onec_data_grid_model($tab);
     $placeholders=implode(',',array_fill(0,count($resources),'?'));
     $order=$tab==='clients' ? 'record_key' : 'record_date DESC,resource,record_key';
-    $rowIds=array_map('intval',wquery("SELECT record_id FROM onec_data_records WHERE resource IN ($placeholders)
-        ORDER BY $order",$resources)->fetchAll(PDO::FETCH_COLUMN));
+    $start=$tab==='clients' ? null : onec_sync_document_start();
+    $dateCondition=$start===null ? '' : ' AND record_date>=?';
+    $bindings=$start===null ? $resources : [...$resources,$start.'T00:00:00'];
+    $rowIds=array_map('intval',wquery("SELECT record_id FROM onec_data_records WHERE resource IN ($placeholders) AND source_present=1
+        $dateCondition ORDER BY $order",$bindings)->fetchAll(PDO::FETCH_COLUMN));
     $positions=array_flip($rowIds);
     $visibleIds=$requestedRows===null ? array_slice($rowIds,0,ONEC_DATA_INITIAL_ROWS) :
         array_values(array_filter($requestedRows,static fn(int $id): bool=>isset($positions[$id])));
@@ -161,7 +164,7 @@ function onec_data_grid_data(array $query,?array $requestedRows): array {
             FROM onec_data_records r LEFT JOIN onec_data_records c
                 ON c.resource='counterparties' AND c.ref_key=CONVERT(LOWER(
                     JSON_UNQUOTE(JSON_EXTRACT(r.payload,?))) USING ascii) COLLATE ascii_bin
-            WHERE r.resource IN ($placeholders) AND r.record_id IN ($idPlaceholders)",
+            WHERE r.resource IN ($placeholders) AND r.source_present=1 AND r.record_id IN ($idPlaceholders)",
             ['$."Контрагент_Key"',...$resources,...$visibleIds])->fetchAll();
         $lines=onec_data_lines(onec_data_line_resource($tab),$records);
         foreach (array_column($records,null,'record_id') as $id=>$record) {
