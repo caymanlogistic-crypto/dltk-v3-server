@@ -50,7 +50,7 @@
       return;
     }
     if (target.matches(gridCell)) {
-      if (selectableOrderRows) return window.VitrineGrid.pasteText(target,value,window.VitrineGrid.clipboardCellOptions(target,html));
+      if (selectableOrderRows) return window.VitrineGrid.pasteText(target,value,{...window.VitrineGrid.clipboardCellOptions(target,html),html});
       window.VitrineGrid.select(target);
     }
     const data = new DataTransfer();

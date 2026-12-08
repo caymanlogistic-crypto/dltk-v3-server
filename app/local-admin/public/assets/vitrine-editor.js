@@ -212,8 +212,13 @@
   }
   const isEdoPartyCell = cell => /^(AA|AC|AE|AG)$/.test(cell.dataset.sharedChoices || '');
   const isDropoffCell = cell => Boolean(window.VitrineDropoff?.supports(cell));
+  function isTripFormulaCopy(cell,source) {
+    return isActiveTripGrid && source?.hasFormula===true && source.table==='vyvoz' &&
+      source.column===cell.dataset.column && ['W','Y'].includes(source.column);
+  }
   function hasDraft(editor) {
     return (editor.cargoWeights ? editor.cargoWeights.dirty() : editor.field.value!==editor.initialValue)
+      || isTripFormulaCopy(editor.cell,editor.paste?.source)
       || editor.tripChargeOption!==editor.initialTripChargeOption
       || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
@@ -390,6 +395,39 @@
     field.addEventListener('scroll',syncScroll);
     render();
     return wrapper;
+  }
+
+  function bindTripFormulaPaste(cell,field) {
+    field.addEventListener('paste',event=>{
+      if (active?.field!==field || !event.clipboardData) return;
+      const value=event.clipboardData.getData('text/plain');
+      const copiedCell=event.clipboardData.getData('application/x-dltk-cell');
+      const html=event.clipboardData.getData('text/html');
+      if (!copiedCell && !html) return;
+      let source;
+      try {
+        if (copiedCell) source=JSON.parse(copiedCell);
+        else {
+          const cells=window.VitrineRange?.parse(value,false,{html});
+          if (cells?.length===1 && cells[0].length===1) source=cells[0][0].source;
+        }
+      } catch { return; }
+      if (!isTripFormulaCopy(cell,source)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const editor=active;
+      const pending=pasteText(cell,value,{inEditor:true,copiedCell:JSON.stringify(source)}).catch(error=>{
+        report(error.message || 'Не удалось вставить формулу.','danger');
+        return false;
+      });
+      editor.formulaPaste=pending;
+      pending.then(()=>{
+        if (editor.formulaPaste===pending) delete editor.formulaPaste;
+      });
+    },true);
+    field.addEventListener('input',()=>{
+      if (active?.field===field && isTripFormulaCopy(cell,active.paste?.source)) active.paste=null;
+    });
   }
 
   function attachCargoWeights(panel,net,initial,firstCharacter) {
@@ -790,6 +828,9 @@
   async function save(reset = false, clear = false) {
     if (!active || active.saving) return;
     const editor = active;
+    if (!reset && !clear && editor.formulaPaste) {
+      if (!await editor.formulaPaste || active!==editor || editor.saving) return;
+    }
     const multiplier=editor.tariff?.multiplier;
     if (!reset && !clear && editor.tariff?.checkbox.checked && !multiplier.validity.valid) {
       editor.error.textContent=multiplier.validationMessage;
@@ -823,6 +864,7 @@
     const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
       : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.cargoWeights ? editor.cargoWeights.value()
+      : !reset && isTripFormulaCopy(editor.cell,editor.paste?.source) ? editor.paste.source.value
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.tripLogistRevision!==undefined && (value===null || !/^\d+$/.test(value))) {
       report('Выберите логиста из списка.','danger');
@@ -1229,6 +1271,7 @@
       const digitsOnlyPaste = cell.dataset.compactInput === 'date';
       mask.bind(field,{digitsOnlyPaste,formula});
       if (cell.dataset.compactInput==='decimal-weight') bindWeightEditorPaste(field);
+      if (formula && ['W','Y'].includes(cell.dataset.column)) bindTripFormulaPaste(cell,field);
     }
     field.autocomplete = password ? 'new-password' : 'off';
     if (password) {
@@ -2034,22 +2077,30 @@
     const paste = {source};
     if (inEditor) {
       const editor = active;
+      const copiedFormula=isTripFormulaCopy(target,source);
+      const fieldValue=editor.field.value;
       try {
         const response = await fetch(window.VitrineGridScope.url('/api/vitrine/paste-check'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({row:Number(target.dataset.row),column:target.dataset.column,value,paste,
           revision:Number(target.dataset.revision || 0),baseHash:window.VitrineGridScope.baseHash(target),
           ...(fleetGroups.length && target.dataset.column==='P' ? {fleetGroup:{P:value},birthRevision:fleetBirthRevision(target)} : {})})});
         const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || 'Не удалось проверить формат.');
-        if (active !== editor) return;
+        if (active!==editor || (copiedFormula && (editor.saving || editor.field.value!==fieldValue))) return false;
         const editorValue = typeof result.editorValue === 'string' ? result.editorValue : value;
-        if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
+        if (copiedFormula) {
+          editor.field.value=editorValue;
+          editor.field.dispatchEvent(new Event('input',{bubbles:true}));
+        } else if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
         else if (active.field.dataset.customSelect) active.field.value = value;
         else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
         active.paste = paste;
         if (editor.tariff) editor.field.dispatchEvent(new Event('input',{bubbles:true}));
         window.VitrineRange?.pasted();
         fitEditor();
-      } catch(error) { report(error.message || 'Не удалось проверить вставку.','danger'); }
-      return;
+        return true;
+      } catch(error) {
+        report(error.message || 'Не удалось проверить вставку.','danger');
+        return false;
+      }
     }
     if (active) { report('Сначала сохраните правку или нажмите «Отмена»'); return; }
     pendingCells.add(target); target.setAttribute('aria-busy','true');

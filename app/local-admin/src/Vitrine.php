@@ -477,9 +477,12 @@ function vitrine_paste_check(): never {
     if ($body['column']==='Y' && $body['value']!=='' && ($target['expenseCarrierSelected']??true)===false) {
         throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
     }
-    vitrine_validate_paste($body,$data,$target);
+    $formula=vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],$body['paste']['source']??null,$data['rows']);
+    vitrine_validate_paste($formula===null ? $body : array_replace($body,['value'=>$formula]),$data,$target);
     $result=['accepted'=>true];
-    if (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
+    if ($formula!==null) {
+        $result['editorValue']=$formula;
+    } elseif (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
         $result['editorValue']=vitrine_trip_weight_paste_value($body['value']);
     } elseif (($target['compactInputs'][$body['column']]??null)==='cargo-weights') {
         $result['editorValue']=vitrine_cargo_weights_input($body['value']);
