@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/../app/local-admin/src/WorkspaceOnecSync.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceOnecPages.php';
 
 function check_onec(bool $value,string $message): void {
     if (!$value) throw new RuntimeException($message);
@@ -46,5 +46,13 @@ try {
 } catch (IntegrationServiceError $error) {
     check_onec($error->kind==='response','Missing register key produces import failure');
 }
+
+check_onec(onec_data_field_label('ДатаВходящегоДокумента')==='Дата входящего документа','Human label for a compound 1C name');
+check_onec(onec_data_field_label('Контрагент_Key')==='Контрагент (ссылка 1С)','Human label for an OData reference');
+check_onec(onec_data_value(['НаименованиеТовара'=>'Тест','Проведён'=>true],'Товары')
+    ==='Наименование товара — Тест · Проведён — Да','Show structured values without raw JSON');
+check_onec(onec_data_line_values([
+    ['LineNumber'=>1,'Количество'=>2],['LineNumber'=>2],['LineNumber'=>3,'Количество'=>4],
+],'Количество')==='№1 — 2 · №3 — 4','Associate each value with its invoice line');
 
 echo "1C data sync checks passed.\n";

@@ -4,14 +4,14 @@ declare(strict_types=1);
 function vitrine_directory_requested(): ?string {
     if (!isset($_GET['catalog'])) return null;
     if (($_GET['catalog']==='entries' && ($_GET['discounts']??null)==='1')) return 'terminal-discounts';
-    if (!is_string($_GET['catalog']) || (!in_array($_GET['catalog'],['clients','employees','roles','flight-statuses','entries','integrations','terminal-discounts','crone'],true)
+    if (!is_string($_GET['catalog']) || (!in_array($_GET['catalog'],['clients','employees','roles','flight-statuses','entries','integrations','terminal-discounts','crone','onec-data'],true)
         && workspace_order_status_directory($_GET['catalog'])===null)) {
         throw new ApiError('not_found','Страница справочника не найдена.',404);
     }
     if ($_GET['catalog']==='integrations') {
         require_once __DIR__.'/WorkspaceIntegrationGrid.php';
         workspace_integration_require();
-    } elseif ($_GET['catalog']==='crone') {
+    } elseif (in_array($_GET['catalog'],['crone','onec-data'],true)) {
         require_once __DIR__.'/WorkspaceCrone.php';
         crone_require_admin();
     }
@@ -36,6 +36,10 @@ function workspace_directory_order_entries(array $entries,int|string $catalogId)
 }
 
 function workspace_directory_grid_model(string $directory): array {
+    if ($directory==='onec-data') {
+        require_once __DIR__.'/WorkspaceOnecPages.php';
+        return onec_data_grid_model(onec_data_tab($_GET));
+    }
     if ($directory==='crone') {
         require_once __DIR__.'/WorkspaceCrone.php';
         return crone_grid_model();
@@ -75,6 +79,10 @@ function workspace_directory_grid_model(string $directory): array {
 }
 
 function workspace_directory_grid_data(string $directory,?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
+    if ($directory==='onec-data') {
+        require_once __DIR__.'/WorkspaceOnecPages.php';
+        return onec_data_grid_data($_GET,$requestedRows);
+    }
     if ($directory==='crone') {
         require_once __DIR__.'/WorkspaceCrone.php';
         return crone_grid_data($requestedRows,$complete,$ignoreToolbar);

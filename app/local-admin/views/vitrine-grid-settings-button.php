@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 $tripSettings=$isAvtovyvoz??false;
-$viewSettings=$tripSettings || ($showTerminalViews??false);
+$viewSettings=$tripSettings || ($showTerminalViews??false) || ($isOnecData??false);
 $settingsLabel='Настройки «'.($settingsViewLabel??$currentTable['title']).'»';
 ?>
 <button type="button" class="btn btn-icon <?= $viewSettings ? 'vitrine-tariff-back' : 'btn-secondary vitrine-excel-button' ?>"
