@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/DiagnosticsSql.php';
+
 function diagnostics_enabled(): bool {
     static $enabled;
     if ($enabled !== null) return $enabled;
@@ -35,6 +37,7 @@ final class DiagnosticsRequest {
 
     private string $id;
     private array $stages = [];
+    private array $slowSql = [];
     private int $databaseCalls = 0;
     private ?int $actor = null;
     private ?int $cpuStarted;
@@ -171,9 +174,23 @@ final class DiagnosticsRequest {
         }
     }
 
-    public function add(string $stage, int $start): void {
-        $this->stages[$stage] = ($this->stages[$stage] ?? 0) + hrtime(true) - $start;
+    public function add(string $stage, int $start, ?string $query = null): void {
+        $elapsed = hrtime(true) - $start;
+        $this->stages[$stage] = ($this->stages[$stage] ?? 0) + $elapsed;
         if ($stage === 'db_statement') $this->databaseCalls++;
+        if ($query === null || $elapsed < DIAGNOSTICS_SQL_MIN_MS * 1_000_000) return;
+
+        $ms = min(DIAGNOSTICS_MAX_MS, round($elapsed / 1e6, 2));
+        if (count($this->slowSql) === DIAGNOSTICS_SQL_LIMIT && $ms <= end($this->slowSql)['ms']) return;
+        try {
+            $sample = diagnostics_sql_sample($stage, $ms, $query);
+            if ($sample === null) return;
+            $this->slowSql[] = $sample;
+            usort($this->slowSql, static fn(array $a, array $b): int => $b['ms'] <=> $a['ms']);
+            if (count($this->slowSql) > DIAGNOSTICS_SQL_LIMIT) array_pop($this->slowSql);
+        } catch (Throwable) {
+            // Timing must never change the result of a database call.
+        }
     }
 
     public function authComplete(int $start): void {
@@ -216,7 +233,8 @@ final class DiagnosticsRequest {
             'actor' => $this->actor,
             'section' => $this->section,
             'stages' => array_map(static fn(int $ns): float => round($ns / 1e6, 2), $this->stages),
-        ] + ($this->failure === null ? [] : ['failure'=>$this->failure]));
+        ] + ($this->failure === null ? [] : ['failure'=>$this->failure])
+          + ($this->slowSql ? ['slow_sql'=>$this->slowSql] : []));
     }
 }
 

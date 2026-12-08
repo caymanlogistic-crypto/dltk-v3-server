@@ -29,6 +29,62 @@ class DiagnosticsTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.store.db.close)
 
+    @unittest.skipUnless(which('php'), 'PHP CLI is needed to exercise SQL redaction')
+    def test_slow_sql_redacts_literals_and_ignores_ambiguous_sql(self):
+        source = Path(__file__).resolve().parents[1] / 'app/local-admin/src/DiagnosticsSql.php'
+        queries = [
+            "SELECT id, `status` FROM records /* private trace */ WHERE id=12345 AND name='private''name' "
+            'AND tag=:secret AND state="secret" AND score>=.5e+2 -- private note\nAND key_hash=0x9acd',
+            "INSERT INTO cell_versions (id, value) VALUES (9, 'text');",
+            "SELECT 'quote\\'secret'",
+            'SELECT name FROM records /* nested /* note */ private */',
+            'SELECT id FROM records; SELECT name FROM users',
+            'SET PASSWORD = "private"',
+        ]
+        code = ('require $argv[1]; $data=json_decode(stream_get_contents(STDIN),true); '
+                'echo json_encode(array_map("diagnostics_sql_template",$data), JSON_THROW_ON_ERROR);')
+        output = subprocess.run(['php', '-r', code, str(source)], input=json.dumps(queries),
+                                capture_output=True, check=True, text=True)
+        self.assertEqual([
+            'SELECT id, `status` FROM records WHERE id=? AND name=? AND tag=? AND state=? AND score>=? AND key_hash=?',
+            'INSERT INTO cell_versions (id, value) VALUES (?, ?)', None, None, None, None,
+        ], json.loads(output.stdout))
+
+    def test_slow_sql_by_period_keeps_rank_without_global_mysql_digests(self):
+        sample = dict(id='b'*16, stage='db_statement', ms=90, template='SELECT id FROM records WHERE id=?',
+                      file='WorkspaceVitrine.php', line=123)
+        self.store.record(event(request_id='a'*24, elapsed=100, slow_sql=[sample]), NOW, 'abc')
+        self.store.record(event(request_id='b'*24, elapsed=150, slow_sql=[dict(sample, ms=120)]), NOW, 'abc')
+        self.store.record(event(request_id='c'*24, elapsed=600, slow_sql=[dict(sample, ms=500)]), NOW-7200, 'old')
+        self.store.record(event(request_id='d'*24, elapsed=700, operation='analytics_summary',
+                                slow_sql=[dict(sample, ms=200)]), NOW, 'abc')
+        self.store.flush(NOW, None)
+        report = self.store.report(NOW, 'abc', True, {'database': {'queries_state':'no_schema_digests'}})
+        rows = report['slowSql']
+        self.assertEqual([('load_rows', 210), ('analytics_summary', 200)],
+                         [(row['op'], row['total_ms']) for row in rows['hour']])
+        self.assertEqual((2, 105, 120), tuple(rows['hour'][0][key] for key in ('hits', 'mean_ms', 'max_ms')))
+        self.assertEqual(710, rows['day'][0]['total_ms'])
+        self.assertEqual(sample['template'], rows['day'][0]['template'])
+        self.assertEqual((sample['file'], sample['line']), (rows['day'][0]['file'], rows['day'][0]['line']))
+        self.assertTrue(all('slow_sql' not in trace.get('server', {}) for trace in report['dayDetails']))
+        self.assertNotIn('slow_sql', clean(event(source='browser', operation='interaction', slow_sql=[sample])))
+        self.assertNotIn('slow_sql', clean(event(slow_sql=[dict(sample, template="SELECT 'private'")])))
+
+    def test_slow_sql_limits_leave_incident_storage_available(self):
+        sample = dict(id='b'*16, stage='db_statement', ms=80, template='SELECT id FROM records',
+                      file='Workspace.php', line=321)
+        with patch('performance_collector.SQL_MINUTE_LIMIT', 2):
+            for i in range(8):
+                self.store.record(event(request_id=f"{1000+i:024x}", elapsed=100, slow_sql=[sample]), NOW, 'abc')
+        self.store.record(event(request_id='d'*24, elapsed=600, status=503), NOW, 'abc')
+        self.store.flush(NOW, None)
+        self.assertEqual(6, self.store.counters['sql_samples_limited'])
+        self.assertEqual(2, self.store.slow_sql(NOW)[0]['hits'])
+        self.assertTrue(any(trace.get('server', {}).get('status') == 503 for trace in self.store.detail_traces(NOW)))
+        self.store.flush(NOW+86401, None, cleanup=True)
+        self.assertEqual([], self.store.slow_sql(NOW))
+
     def test_overview_compares_only_authenticated_equivalent_samples_and_keeps_details_private(self):
         for i in range(12):
             self.store.record(event(request_id=f"{i:024x}", elapsed=1800, actor=11, section='trips'), NOW, 'abc')
