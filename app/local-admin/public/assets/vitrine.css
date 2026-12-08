@@ -4515,6 +4515,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-unload-contact-fields .field-input { min-width:0; }
 .vitrine-unload-contact-field-full { grid-column:1 / -1; }
 .vitrine-unload-contact-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-block:8px 0; }
+.vitrine-unload-contact-actions .radio-item input:focus-visible + .radio-mark { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-unload-contacts-dialog :is(details,[data-trip-unload-contact-list]) { overflow-wrap:anywhere; }
 .vitrine .vitrine-unload-contacts-dialog details { margin-top:8px; }
 @media (max-width:380px) {
