@@ -69,8 +69,10 @@ function workspace_unload_original_phone(array $contact): ?array {
     if (count($phones)!==1) return null;
     [$number,$offset]=$phones[0];
     $end=$offset+strlen($number);
-    $hasExtension=preg_match('/^\h*[,;]?\h*(?:доб(?:авочный)?\.?|ext(?:ension)?\.?|#)\h*[:№-]?\h*([0-9]+)/iu',substr($original,$end),$suffix);
-    return ['end'=>$end,'suffixLength'=>$hasExtension ? strlen($suffix[0]) : 0,'extension'=>$hasExtension ? $suffix[1] : ''];
+    $marker='(?:доб(?:авочный)?\.?|ext(?:ension)?\.?|#)\h*[:№-]?\h*';
+    preg_match('/^\h*[,;]?\h*(?:\(\h*'.$marker.'(?<wrapped>[0-9]+)\h*\)|'.$marker.'(?<plain>[0-9]+))/iu',
+        substr($original,$end),$suffix,PREG_UNMATCHED_AS_NULL);
+    return ['end'=>$end,'suffixLength'=>strlen($suffix[0]??''),'extension'=>$suffix['wrapped']??$suffix['plain']??''];
 }
 
 function workspace_unload_contact_original(array $contact): string {

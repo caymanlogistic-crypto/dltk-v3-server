@@ -72,6 +72,12 @@ verify(workspace_unload_contact_preview($unloadTrip['contact'])===['label'=>'+7 
 $unloadContact['phone_extension']='';
 verify(workspace_unload_primary($unloadContact)==='Диспетчер: +7 (999) 000 60 01; пропуск у КПП'
     && workspace_unload_contact_extension_value($unloadContact)==='', 'Clearing a legacy extension preserves the other contact text');
+$unloadContact['original']='Диспетчер: +7 (999) 000 60 01 (доб. 0); пропуск у КПП';
+$unloadContact['phone_extension']=null;
+verify(workspace_unload_contact_extension_value($unloadContact)==='0','An imported extension in parentheses can be a single zero');
+$unloadContact['phone_extension']='007';
+verify(workspace_unload_primary($unloadContact)==='Диспетчер: +7 (999) 000 60 01 доб. 007; пропуск у КПП',
+    'Replacing an imported parenthesized extension does not duplicate it');
 
 $containerRule=['typeColor'=>null,'threshold'=>24000,'warningColor'=>null];
 foreach (['24001','24 001',"24\u{00A0}001","24\u{202F}001"] as $threshold) {
