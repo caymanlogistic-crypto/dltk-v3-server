@@ -312,7 +312,10 @@
         : {kind:'date',min:'2000-01-01',max:'2099-12-31',required:document.body.dataset.vitrineCatalogKind==='margin-rules'};
     }
     if (!config && cell.dataset.compactInput==='documentDate') {
-      config={kind:'date',fullYear:true,min:'2000-01-01',max:'2099-12-31'};
+      const documentKind=cell.dataset.kind==='fleet-document' ? {F:'birth-date',I:'passport-issued'}[cell.dataset.column] : null;
+      config=documentKind
+        ? {kind:documentKind,min:restrictDates ? '1900-01-01' : '1000-01-01',max:restrictDates ? today : '9999-12-31'}
+        : {kind:'date',fullYear:true,min:'2000-01-01',max:'2099-12-31'};
     }
     if (!config && dropoffDate) config={kind:'dropoff',min:'2000-01-01',max:'2099-12-31'};
     if (config) attach(panel,config.kind==='dropoff' ? dropoffDate : field,config);

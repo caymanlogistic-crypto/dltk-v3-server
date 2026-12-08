@@ -104,7 +104,16 @@ function workspace_catalog_directory_model(): array {
         if ($catalog['kind']==='fleet-vehicles' && isset(workspace_fleet_document_fields()[$letter])) $column['export']=false;
         if (isset($driverFields[$letter])) {
             $column['export']=false;
-            $column['readOnly']='Реквизит доступен для просмотра.';
+            if (!isset(workspace_driver_directory_editable_documents()[$letter])) {
+                $column['readOnly']='Реквизит доступен для просмотра.';
+            }
+            $input=match ($letter) {
+                'F','I'=>'documentDate',
+                'G'=>'passportNumber',
+                'J'=>'passportDepartment',
+                default=>null,
+            };
+            if ($input!==null) $column['compactInput']=$input;
         }
         $columns[]=$column;
     }
@@ -298,11 +307,17 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         $rows[] = $row;
     }
     if ($kind==='fleet-drivers') {
-        $documents=workspace_driver_directory_requisites(array_column($rows,'rowIndex'));
+        $documents=workspace_driver_directory_documents(array_column($rows,'rowIndex'));
         foreach ($rows as &$row) {
-            $values=$documents[$row['rowIndex']]??[];
+            $driver=$row['rowIndex'];
+            $values=$documents[$driver]['values'];
             $row['values']+=$values;
             $row['singleLine']+=array_fill_keys(array_keys($values),true);
+            foreach (workspace_driver_directory_editable_documents() as $column=>$_field) {
+                $row['kinds'][$column]='fleet-document';
+                $row['edits'][$column]=['revision'=>$documents[$driver]['revision'],
+                    'baseHash'=>workspace_driver_directory_document_hash($id,$driver)];
+            }
         }
         unset($row);
     }
@@ -366,6 +381,9 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if ($kind==='clients' && $column==='B' && workspace_client_account_managers_enabled() &&
         (int)(workspace_client_grid_catalog()['id']??0)===$id) workspace_client_guard_manager_cell($body,$pasteCheck);
     if ($kind==='fleet-drivers' && isset(workspace_driver_directory_fields()[$column])) {
+        if (isset(workspace_driver_directory_editable_documents()[$column])) {
+            return workspace_driver_directory_document_edit($id,$body,$pasteCheck);
+        }
         throw new ApiError('forbidden','Реквизит доступен для просмотра.',403);
     }
     if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) {
