@@ -8,6 +8,11 @@
   function details(cell) {
     return JSON.parse(cell.parentElement.dataset.dropoffDetails || '{}');
   }
+  function profileText(value) {
+    const key=(value||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
+    const profile=catalog[key];
+    return [profile?.B,profile?.C,profile?.D].filter(Boolean).join('\n');
+  }
   function attach(panel,control,cell) {
     const initial=details(cell);
     const group=document.createElement('div');
@@ -20,11 +25,9 @@
     const point=document.createElement('div');
     point.className='vitrine-editor-note vitrine-dropoff-profile registry-ui-secondary';
     const showPoint=()=>{
-      const key=(control.resolveValue()||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
-      const profile=catalog[key];
-      const lines=[profile?.B,profile?.C,profile?.D].filter(Boolean);
-      point.textContent=lines.join('\n');
-      point.hidden=!lines.length;
+      const text=profileText(control.resolveValue());
+      point.textContent=text;
+      point.hidden=!text;
     };
     control.field.addEventListener('input',showPoint);
     control.field.addEventListener('change',showPoint);
@@ -65,5 +68,5 @@
     if (updated.release) cell.dataset.dropoffRelease=updated.release;
     else delete cell.dataset.dropoffRelease;
   }
-  window.VitrineDropoff=Object.freeze({supports,attach,update,replaceOptions:options=>{catalog=options;}});
+  window.VitrineDropoff=Object.freeze({supports,profileText,attach,update,replaceOptions:options=>{catalog=options;}});
 }, ['VitrineDropoff']);
