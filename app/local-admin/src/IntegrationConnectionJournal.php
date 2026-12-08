@@ -5,10 +5,11 @@ require_once __DIR__.'/IntegrationOnec.php';
 
 function integration_connection_journal_add(
     int $actorId,string $actor,string $source,string $outcome,int $duration,array $parameters,array $checks
-): void {
+): int {
     wquery('INSERT INTO integration_connection_journal
         (actor_id, actor_name, source, outcome, duration_ms, parameters_json, checks_json)
         VALUES (?,?,?,?,?,?,?)',[$actorId,$actor,$source,$outcome,$duration,wjson($parameters),wjson($checks)]);
+    return (int)workspace_db()->lastInsertId();
 }
 
 function integration_connection_journal_page(array $query): array {

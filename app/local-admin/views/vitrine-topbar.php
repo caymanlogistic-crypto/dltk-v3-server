@@ -9,8 +9,11 @@
       <?php if ($showAnalyticsMenu): ?>
         <a class="nav-item<?= $analyticsView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/analytics')) ?>"<?= $analyticsView ? ' aria-current="page"' : '' ?>><span class="nav-label">Сводный отчёт</span></a>
       <?php endif; ?>
+      <?php if ($showOnecMenu): ?>
+        <a class="nav-item<?= ($onecView??null)==='onec-data' ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= ($onecView??null)==='onec-data' ? ' aria-current="page"' : '' ?>><span class="nav-label">Данные 1С</span></a>
+      <?php endif; ?>
       </div>
-      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showRoleMatrix): ?>
+      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showRoleMatrix || $showOnecMenu): ?>
       <details class="vitrine-folder">
         <summary class="nav-item is-parent<?= $isSystemDirectory ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Система</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Система">
@@ -20,6 +23,9 @@
           <?php if (isset($systemDirectoryLinks['integrations']) && in_array('superadmin',workspace_current_role_codes(),true)): ?>
           <a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=connections')) ?>">Журнал подключений</a>
           <?php endif; ?>
+          <?php if ($showOnecMenu): ?>
+          <a class="nav-sub-item<?= ($onecView??null)==='crone' ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/crone')) ?>"<?= ($onecView??null)==='crone' ? ' aria-current="page"' : '' ?>>CRONE</a>
+          <?php endif; ?>
           <?php if ($showRoleMatrix): ?><a class="nav-sub-item<?= $roleMatrixView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/role-access')) ?>"<?= $roleMatrixView ? ' aria-current="page"' : '' ?>>Права доступа</a><?php endif; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
           <?php if ($showActivityMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
@@ -27,7 +33,7 @@
         </div>
       </details>
       <?php endif; ?>
-      <?php if (!$analyticsView): ?>
+      <?php if (!$analyticsView && empty($onecView)): ?>
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">

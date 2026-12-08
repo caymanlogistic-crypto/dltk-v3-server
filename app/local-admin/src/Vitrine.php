@@ -781,12 +781,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=!$analyticsView && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
+    $tripViewFragment=$onecView===null && !$analyticsView && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
         if (($_GET['table']??null)!=='vyvoz' || isset($_GET['catalog']) || isset($_GET['quickCatalog'])
@@ -801,9 +801,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false): v
     $error = null;
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
-        $roleMatrixView=>'role-access', $analyticsView=>'analytics', default=>vitrine_directory_requested(),
+        $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics',
+        default=>vitrine_directory_requested(),
     };
-    $embeddedCatalog = !$analyticsView && isset($_GET['quickCatalog']);
+    $embeddedCatalog = $onecView===null && !$analyticsView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {
@@ -829,7 +830,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false): v
         }
     }
     try {
-        if ($roleMatrixView) {
+        if ($onecView!==null) {
+            $data['table']=['id'=>0,'slug'=>$onecView,'title'=>$onecView==='crone' ? 'CRONE' : 'Данные 1С',
+                'directoryKey'=>$onecView,'columns'=>[]];
+        } elseif ($roleMatrixView) {
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];

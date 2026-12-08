@@ -123,7 +123,8 @@ $systemDirectoryLinks = array_filter(
 $roleMatrixView=$roleMatrixView??false;
 $analyticsView=$analyticsView??false;
 $showRoleMatrix=workspace_role_matrix_is_admin();
-$isSystemDirectory = $roleMatrixView || isset($systemDirectoryLinks[$directory]);
+$showOnecMenu=in_array('superadmin',workspace_current_role_codes(),true);
+$isSystemDirectory = ($onecView??null)==='crone' || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
 $showActivityMenu = workspace_role_matrix_can('activity.top');
@@ -269,6 +270,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1&unload-row-menu=1&carrier-fleet=1&transport-copy=1&shared-row-operations=1&trip-formula-copy=1')) ?>"></script>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
+  <?php if (($onecView??null)==='crone'): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js')) ?>"></script><?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right&audit-v1=1&time-range=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&audit-v1=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
@@ -375,7 +377,9 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php endif; ?>
   <main class="content ui-detail-card" id="workspace" tabindex="-1">
-    <?php if ($roleMatrixView && empty($error)): ?>
+    <?php if (!empty($onecView) && empty($error)): ?>
+    <?php require __DIR__.($onecView==='crone' ? '/vitrine-onec-crone.php' : '/vitrine-onec-data.php'); ?>
+    <?php elseif ($roleMatrixView && empty($error)): ?>
     <?php require __DIR__.'/vitrine-role-access.php'; ?>
     <?php elseif (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
