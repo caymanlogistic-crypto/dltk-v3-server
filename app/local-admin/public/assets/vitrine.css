@@ -3644,6 +3644,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-quick-catalog-field { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; }
 .vitrine .vitrine-quick-catalog-field .vitrine-excel-button { --control-h:var(--vitrine-editor-control-height); }
 .vitrine .vitrine-catalog-dialog.vitrine-quick-catalog { width:min(960px,calc(100vw - 24px)); }
+.vitrine .vitrine-catalog-dialog.vitrine-quick-catalog[data-analytics-margin-catalog] { width:min(1230px,calc(100vw - 24px)); }
 .vitrine-quick-catalog iframe { display:block; width:100%; height:min(58vh,540px); border:0; }
 .vitrine .vitrine-table-scroll[data-quick-row-order] { --vitrine-row-number-width:100px; }
 .vitrine .vitrine-table-scroll[data-trip-copy-controls] { --vitrine-row-number-width:122px; }

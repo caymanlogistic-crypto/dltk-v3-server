@@ -336,7 +336,7 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
     [$dimension,$child,$heading,$childHeading]=match($report) {
         'clients'=>['B',null,'Клиент',null],
         'managers'=>['AL','B','Менеджер','Клиент'],
-        'logists'=>$terminal ? ['AM','E','Логист','Терминал'] : ['AM','S','Логист','Перевозчик'],
+        'logists'=>['AM','S','Логист','Перевозчик'],
         'terminals'=>['E',null,'Терминал',null],
     };
     $trips=$primary===null ? $trips : (workspace_analytics_groups($trips,$dimension)[$primary]??[]);
@@ -947,7 +947,11 @@ function workspace_analytics_report(array $query): array {
     $selected=workspace_analytics_selection($query,'report')??'summary';
     if (!isset(WORKSPACE_ANALYTICS_REPORTS[$selected])) throw new ApiError('analytics_report','Отчёт не найден.',404);
     $terminal=($query['direction']??null)==='terminal' || $selected==='terminals';
-    $terminalReports=['summary','clients','terminals','logists','trip'];
+    if ($terminal && $selected==='logists') {
+        $selected='managers';
+        unset($query['primary'],$query['secondary'],$query['page']);
+    }
+    $terminalReports=['summary','clients','terminals','managers','trip'];
     $terminalStorage=$selected==='operations' && ($query['filter']??null)==='storage';
     if ($terminal && !$terminalStorage && !in_array($selected,$terminalReports,true)) {
         throw new ApiError('analytics_report','Отчёт не найден.',404);
@@ -1033,7 +1037,7 @@ function workspace_analytics_report(array $query): array {
             $activityScope,$activityHourDay);
         $cards['activity']=[null,$activity['label'].' · МСК'];
     }
-    $dimensions=$terminal ? ['clients'=>'B','logists'=>'AM'] : ['clients'=>'B','managers'=>'AL','logists'=>'AM'];
+    $dimensions=$terminal ? ['clients'=>'B','managers'=>'AL'] : ['clients'=>'B','managers'=>'AL','logists'=>'AM'];
     foreach ($dimensions as $report=>$letter) {
         $cards[$report]=[count(array_diff_key(workspace_analytics_groups($trips,$letter),[''=>true])),
             $report==='clients' ? count($trips).' рейсов за период' : null];

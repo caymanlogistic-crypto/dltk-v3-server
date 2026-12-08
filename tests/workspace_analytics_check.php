@@ -150,17 +150,22 @@ if (count($terminalWeek['rows'])!==1 || $terminalWeek['rows'][0][0]['query']!==[
     array_slice($freightWeek['footer'],3)!==array_map('workspace_analytics_money',[1000000,750000,250000])) {
     throw new RuntimeException('The same trip must contribute distinct money to the freight and terminal summaries');
 }
-foreach (['clients','terminals','logists'] as $report) {
+foreach (['clients','terminals','managers'] as $report) {
     $grouped=workspace_analytics_business_table($report,$eligible,null,null,true);
     if ($grouped['footer']!==['Итого',2,...$expectedTerminalMoney,workspace_analytics_rate(30000,100000)]) {
         throw new RuntimeException('Every terminal breakdown must reconcile to the terminal week with paired margin');
     }
 }
-$byLogist=workspace_analytics_business_table('logists',$eligible,'Логист',null,true);
-$logistTrips=workspace_analytics_business_table('logists',$eligible,'Логист','Селятино (Д)',true);
-if ($byLogist['headers'][0]!=='Терминал' || $byLogist['rows'][0][0]['query']['secondary']!=='Селятино (Д)' ||
-    $logistTrips['rows'][0][0]['query']['view']!=='terminal' || count($logistTrips['rows'])!==1) {
-    throw new RuntimeException('Terminal logistics must drill through the terminal to a terminal trip card');
+$managerSample=array_values($eligible);
+unset($managerSample[1]['values']['AL']);
+$managerGroups=workspace_analytics_business_table('managers',$managerSample,null,null,true);
+$byManager=workspace_analytics_business_table('managers',$managerSample,'Менеджер',null,true);
+$managerTrips=workspace_analytics_business_table('managers',$managerSample,'Менеджер','Клиент',true);
+if ($managerGroups['headers'][0]!=='Менеджер' ||
+    array_column(array_column($managerGroups['rows'],0),'text')!==['Менеджер','Менеджер не указан'] ||
+    $byManager['headers'][0]!=='Клиент' || $byManager['rows'][0][0]['query']['secondary']!=='Клиент' ||
+    $managerTrips['rows'][0][0]['query']['view']!=='terminal' || count($managerTrips['rows'])!==1) {
+    throw new RuntimeException('Terminal managers use AL and open their client and terminal trip card');
 }
 if (workspace_margin_rule_minimum(7800050,['rubles'=>5000,'basis'=>1000])!==780005 ||
     workspace_margin_rule_minimum(7800051,['rubles'=>5000,'basis'=>1000])!==780006) {
