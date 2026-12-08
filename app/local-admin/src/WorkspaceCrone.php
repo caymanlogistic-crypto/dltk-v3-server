@@ -105,16 +105,16 @@ function crone_grid_model(): array {
     crone_require_admin();
     return [
         'id'=>0,'directoryKey'=>'crone','slug'=>'catalog-crone','title'=>'CRONE',
-        'personalLayoutForAdmin'=>true,
+        'personalLayoutForAdmin'=>true,'defaultHiddenColumns'=>['G','H'],
         'columns'=>[
             ['letter'=>'A','label'=>'Задание'],
             ['letter'=>'B','label'=>'Интервал, минут','filter'=>false,'copy'=>false],
             ['letter'=>'C','label'=>'Следующий запуск, МСК','filter'=>false],
-            ['letter'=>'D','label'=>'Последний запуск, МСК','filter'=>false],
-            ['letter'=>'E','label'=>'Успешная загрузка, МСК','filter'=>false],
-            ['letter'=>'F','label'=>'Результат','filter'=>false],
-            ['letter'=>'G','label'=>'Запуск','filter'=>false,'copy'=>false,'export'=>false],
-            ['letter'=>'H','label'=>'Изменения','filter'=>false,'copy'=>false,'export'=>false],
+            ['letter'=>'D','label'=>'Результат запуска'],
+            ['letter'=>'E','label'=>'Запуск','filter'=>false,'copy'=>false,'export'=>false],
+            ['letter'=>'F','label'=>'Изменения','filter'=>false,'copy'=>false,'export'=>false],
+            ['letter'=>'G','label'=>'Последний запуск, МСК','filter'=>false],
+            ['letter'=>'H','label'=>'Успешная загрузка, МСК','filter'=>false],
         ],
     ];
 }
@@ -130,11 +130,13 @@ function crone_grid_data(?array $requestedRows,bool $complete,bool $ignoreToolba
         $rowIds[]=$id;
         if (!$complete && $requestedRows!==null && !in_array($id,$requestedRows,true)) continue;
         $rows[]=[
-            'rowIndex'=>$id,'rowLabel'=>count($rowIds),'crone'=>$job+$state,
+            'rowIndex'=>$id,'rowLabel'=>count($rowIds),'crone'=>$job+$state,'rowActions'=>true,
+            'relatedUrl'=>'/workspace?section=connections&q=CRONE',
             'values'=>['A'=>$job['title'],'B'=>(string)$state['minutes'],'C'=>$state['next'],
-                'D'=>$state['last'],'E'=>$state['success'],'F'=>$outcome],
+                'D'=>$outcome,'G'=>$state['last'],'H'=>$state['success']],
         ];
     }
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>[],
-        'catalogGrid'=>['archive'=>false,'canEdit'=>false,'search'=>$search]];
+        'catalogGrid'=>['archive'=>false,'canEdit'=>false,'search'=>$search,
+            'relatedLabel'=>'Журнал подключений']];
 }

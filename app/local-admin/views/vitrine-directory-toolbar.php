@@ -57,11 +57,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
     <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
-    <?php if ($isCroneDirectory): ?>
-    <a class="btn btn-secondary" href="<?= $escape($viewUrl('/workspace?section=connections&q=CRONE')) ?>">Журнал подключений</a>
-    <?php else: ?>
-    <?php require __DIR__.($embeddedCatalog ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
-    <?php endif; ?>
+    <?php if (!$isCroneDirectory) require __DIR__.($embeddedCatalog ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import
             aria-label="Загрузить Excel">

@@ -97,7 +97,7 @@
   }
 
   table.addEventListener('click', event => {
-    const access = event.target.closest('button[data-employee-access-indicator]:not([data-integration-toggle])');
+    const access = isEmployeeDirectory ? event.target.closest('button[data-employee-access-indicator]') : null;
     if (access) {
       changeEmployeeAccess(access);
       return;
