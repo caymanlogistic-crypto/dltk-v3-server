@@ -203,6 +203,18 @@
    period.wrap.addEventListener('change',()=>load().catch(error));
    await load();
  }
+ if (section==='connections') {
+   root.addEventListener('click',event=>{
+     const button=event.target.closest('button[data-connection-details]');
+     if (!button) return;
+     const details=document.getElementById(button.getAttribute('aria-controls'));
+     if (!details) return;
+     const open=details.hidden;
+     details.hidden=!open;
+     button.setAttribute('aria-expanded',String(open));
+     button.textContent=open ? 'Свернуть' : 'Подробнее';
+   });
+ }
  async function start() {
    boot=await api('bootstrap');
    if (!usable()) return;

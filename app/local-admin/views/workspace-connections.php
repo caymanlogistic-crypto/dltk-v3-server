@@ -23,42 +23,65 @@ $utc=new DateTimeZone('UTC');
 <div class="ws-scroll">
   <table class="ws-table" aria-label="Журнал подключений">
     <thead><tr>
-      <th scope="col">Время МСК</th><th scope="col">Интеграция</th><th scope="col">Сотрудник и источник</th>
-      <th scope="col">Параметры подключения</th><th scope="col">Результат по этапам</th>
-      <th scope="col">Длительность</th><th scope="col">Результат</th>
+      <th scope="col">Время МСК</th><th scope="col">Интеграция</th><th scope="col">Результат</th>
+      <th scope="col">Проверки</th><th scope="col">Длительность</th><th scope="col">Сотрудник и источник</th>
+      <th scope="col">Подробности</th>
     </tr></thead>
     <tbody>
     <?php foreach ($journal['rows'] as $entry):
         $settings=json_decode($entry['parameters_json'],true,16,JSON_THROW_ON_ERROR);
         $checks=json_decode($entry['checks_json'],true,16,JSON_THROW_ON_ERROR);
         $timestamp=(new DateTimeImmutable($entry['created_at'],$utc))->setTimezone($timezone);
+        $checkCount=count(array_filter($checks,static fn(array $check): bool=>$check['outcome']==='ok'));
+        $detailId='connection-details-'.(int)$entry['id'];
+        $parameters=[
+            'OData'=>$settings['method'].' '.$settings['url'],
+            'Логин 1С'=>$settings['odataLogin']?:'—',
+            'Профиль OpenVPN'=>$settings['profile']?:'—',
+            'Сервер VPN'=>$settings['remote']?:'—',
+            'Логин VPN'=>$settings['vpnLogin']?:'—',
+            'Порт прокси'=>$settings['proxyPort']??'—',
+        ];
     ?>
     <tr>
       <td><time datetime="<?= $escape($timestamp->format(DATE_ATOM)) ?>"><?= $escape($timestamp->format('d.m.Y H:i:s')) ?></time></td>
       <td>1С ДЛТК (Демо)</td>
-      <td><?= $escape($entry['actor_name']) ?><br><?= $escape($entry['source']) ?></td>
-      <td>
-        <div>OData · <?= $escape($settings['method']) ?> <wbr><?= $escape($settings['url']) ?></div>
-        <div>Логин 1С · <?= $escape($settings['odataLogin']?:'—') ?></div>
-        <div>OpenVPN · <?= $escape($settings['profile']?:'—') ?> · <?= $escape($settings['remote']?:'—') ?></div>
-        <div>Логин VPN · <?= $escape($settings['vpnLogin']?:'—') ?></div>
-        <div>Локальный порт прокси · <?= $escape($settings['proxyPort']??'—') ?></div>
-      </td>
-      <td>
-      <?php foreach ($checks as $check): ?>
-        <div>
-          <?= $escape(INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource']) ?> ·
-          <?= $escape(INTEGRATION_ONEC_OUTCOMES[$check['outcome']]??$check['outcome']) ?> ·
-          VPN <?= $escape($check['proxy']??'—') ?> · TLS <?= $check['tls'] ? 'да' : '—' ?> ·
-          HTTP <?= $escape($check['http']??'—') ?>
-          <?php if ($check['rowCount']!==null): ?> · Записей <?= (int)$check['rowCount'] ?><?php endif; ?>
-          · <?= (int)$check['durationMs'] ?> мс
-        </div>
-      <?php endforeach; ?>
-      <?php if (!$checks): ?>—<?php endif; ?>
-      </td>
-      <td><?= (int)$entry['duration_ms'] ?> мс</td>
       <td><?= $escape(INTEGRATION_ONEC_OUTCOMES[$entry['outcome']]??$entry['outcome']) ?></td>
+      <td><?= $checks ? $checkCount.' из '.count($checks) : '—' ?></td>
+      <td><?= (int)$entry['duration_ms'] ?>&nbsp;мс</td>
+      <td><?= $escape($entry['actor_name']) ?> <span class="ws-muted">· <?= $escape($entry['source']) ?></span></td>
+      <td><button class="btn btn-secondary" type="button" data-connection-details
+          aria-expanded="false" aria-controls="<?= $escape($detailId) ?>">Подробнее</button></td>
+    </tr>
+    <tr id="<?= $escape($detailId) ?>" class="ws-connection-detail-row" hidden>
+      <td colspan="7"><div class="ws-cards"><div class="ws-scroll"><table class="ws-table">
+        <caption>Параметры подключения</caption>
+        <tbody>
+          <?php foreach ($parameters as $label=>$value): ?>
+          <tr><th scope="row"><?= $escape($label) ?></th><td><?= $escape($value) ?></td></tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table></div><div class="ws-scroll"><table class="ws-table">
+        <caption>Результат по этапам</caption>
+        <thead><tr>
+          <th scope="col">Этап</th><th scope="col">Результат</th><th scope="col">VPN</th>
+          <th scope="col">TLS</th><th scope="col">HTTP</th><th scope="col">Записей</th><th scope="col">Длительность</th>
+        </tr></thead>
+        <tbody>
+          <?php foreach ($checks as $check): ?>
+          <tr>
+            <td><?= $escape(INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource']) ?></td>
+            <td><?= $escape(INTEGRATION_ONEC_OUTCOMES[$check['outcome']]??$check['outcome']) ?></td>
+            <td><?= $escape($check['proxy']??'—') ?></td>
+            <td><?= $check['tls'] ? 'Да' : '—' ?></td>
+            <td><?= $escape($check['http']??'—') ?></td>
+            <td><?= $escape($check['rowCount']??'—') ?></td>
+            <td><?= (int)$check['durationMs'] ?>&nbsp;мс</td>
+          </tr>
+          <?php endforeach; ?>
+          <?php if (!$checks): ?><tr><td colspan="7">Нет сведений по этапам.</td></tr><?php endif; ?>
+        </tbody>
+      </table></div></div></td>
     </tr>
     <?php endforeach; ?>
     </tbody>
