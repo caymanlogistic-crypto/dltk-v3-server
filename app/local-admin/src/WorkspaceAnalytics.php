@@ -180,7 +180,7 @@ function workspace_analytics_freight_trips(array $trips): array {
 
 function workspace_analytics_client_order(array $rows,int $column): array {
     $priority=['горенье бт'=>0,'хар'=>1,'хаир'=>2];
-    $collator=new Collator('ru_RU');
+    $collator=class_exists(Collator::class) ? Collator::create('ru_RU') : null;
     $client=static function(array $row) use ($column): string {
         $cell=$row[$column]??'';
         $name=is_array($cell) ? ($cell['query']['secondary']??$cell['query']['primary']??$cell['text']) : (string)$cell;
@@ -191,7 +191,10 @@ function workspace_analytics_client_order(array $rows,int $column): array {
         $right=$client($b);
         $leftRank=$priority[$left]??($left==='' ? 4 : 3);
         $rightRank=$priority[$right]??($right==='' ? 4 : 3);
-        return ($leftRank<=>$rightRank) ?: (int)$collator->compare($left,$right);
+        $rank=$leftRank<=>$rightRank;
+        if ($rank!==0) return $rank;
+        $localeOrder=$collator?->compare($left,$right);
+        return is_int($localeOrder) ? $localeOrder : strcmp(str_replace('ё','е',$left),str_replace('ё','е',$right));
     });
     return $rows;
 }
