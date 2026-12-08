@@ -3,8 +3,9 @@ declare(strict_types=1);
 require_once __DIR__.'/src/bootstrap.php';
 try {
     $diagnosticsStart = (runtime_config()['DIAGNOSTICS_ENABLED'] ?? '') === '1' ? hrtime(true) : null;
-    secure_request();
     $path=app_route_path(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
+    $documentBot=in_array($path,[VYVOZ_DOCUMENT_BOT_LOOKUP,VYVOZ_DOCUMENT_BOT_MARKS],true);
+    secure_request($documentBot);
     $workspaceSection = $_GET['section'] ?? 'history';
     if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets','connections'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
@@ -18,6 +19,10 @@ try {
         }
     }
     require_once __DIR__.'/src/Workspace.php';
+    if ($documentBot) {
+        require_once __DIR__.'/src/WorkspaceVyvozDocumentBot.php';
+        WorkspaceVyvozDocumentBot::route($path);
+    }
     if ($diagnosticsRoute) diagnostics_route($path);
     if($path==='/api/health'){
         if(!in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true))throw new ApiError('method','Метод не поддерживается.',405);
