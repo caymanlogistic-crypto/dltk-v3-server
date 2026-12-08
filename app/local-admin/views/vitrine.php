@@ -337,7 +337,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=fixed-integration-rows&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=check-result-reconcile')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=check-result-reconcile&failed-save-draft=1&check-keyboard=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['unloadPoints'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-unload-contacts.js?v=phone-extension-2')) ?>"></script>

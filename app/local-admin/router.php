@@ -7,7 +7,7 @@ try {
     $documentBot=in_array($path,[VYVOZ_DOCUMENT_BOT_LOOKUP,VYVOZ_DOCUMENT_BOT_MARKS],true);
     secure_request($documentBot);
     $workspaceSection = $_GET['section'] ?? 'history';
-    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets'], true)) $workspaceSection = 'history';
+    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets','connections'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
     $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
@@ -99,6 +99,12 @@ try {
         $currentUser=workspace_current_user();
         if ($workspaceSection==='activity') workspace_activity_require_report();
         if ($workspaceSection==='tickets') workspace_tickets_require_manage();
+        if ($workspaceSection==='connections') {
+            require_once __DIR__.'/src/WorkspaceIntegrationGrid.php';
+            workspace_role_matrix_require('integrations.view');
+            workspace_integration_require();
+            if ($_SERVER['REQUEST_METHOD']!=='GET') throw new ApiError('method','Метод не поддерживается.',405);
+        }
         if (($permission=workspace_role_matrix_journal($workspaceSection))!==null) workspace_role_matrix_require($permission);
         require __DIR__.'/views/workspace.php';
         return;

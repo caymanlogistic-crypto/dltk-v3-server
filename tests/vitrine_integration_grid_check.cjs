@@ -48,7 +48,11 @@ browser.PlanexNotifications = {show(notice) { notices.push(notice); }};
 browser.fetch = async (_,options)=>{
   const body = JSON.parse(options.body);
   requests.push(body.action);
-  if (fail) return {ok:false,json:async()=>({error:{message:'Проверьте формат ключей.'}})};
+  if (fail) {
+    field.value = '';
+    field.dispatchEvent(new Event('input'));
+    return {ok:false,json:async()=>({error:{message:'Проверьте формат ключей.'}})};
+  }
   if (body.action==='check') Object.assign(provider,{lastCheck,checkText:checked});
   if (body.action==='save') Object.assign(provider,{lastCheck:null,checkText:unchecked,version:provider.version+1});
   if (body.action==='toggle') Object.assign(provider,{enabled:body.enabled,version:provider.version+1});
@@ -94,6 +98,9 @@ const next = ()=>new Promise(setImmediate);
   await next();
   assert.equal(refreshes.length,1);
   assert.equal(field.value,'Synthetic replacement');
+  assert.equal(items.get('save').disabled,false);
+  assert.equal(items.get('cancel').disabled,false);
+  assert.equal(items.get('check').disabled,true);
 
   fail = false;
   submit();

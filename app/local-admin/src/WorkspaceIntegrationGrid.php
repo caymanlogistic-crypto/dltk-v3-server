@@ -8,6 +8,7 @@ const WORKSPACE_INTEGRATION_ROWS=[
     2=>['provider'=>'dadata','title'=>'DaData','fields'=>['B'=>['apiKey','API-ключ'],'C'=>['secretKey','Секрет для стандартизации']]],
     3=>['provider'=>'mail','title'=>'Системная почта','fields'=>['B'=>['login','Логин'],'C'=>['password','Пароль']]],
     4=>['provider'=>'max','title'=>'MAX','fields'=>['B'=>['token','Токен бота']]],
+    5=>['provider'=>'onec-demo','title'=>'1С ДЛТК (Демо)','fields'=>['B'=>['login','Логин 1С'],'C'=>['password','Пароль 1С']]],
 ];
 
 function workspace_integration_require(): void {
