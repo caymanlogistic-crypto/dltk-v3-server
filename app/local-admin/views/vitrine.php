@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&full-cell-controls=1'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&full-cell-controls=1&onec-grid=2'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -18,6 +18,7 @@ $currentUser=workspace_current_user();
 $directory = $directory ?? null;
 $isIntegrationDirectory = $directory==='integrations';
 $isCroneDirectory = $directory==='crone';
+$isOnecData = $directory==='onec-data';
 $clientCatalog = $directory === 'clients';
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
@@ -44,7 +45,7 @@ $showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
-    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
+    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','onec-data'=>'Данные 1С','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
 $managementTable = $currentTable['sourceTable'] ?? ($directory ? 'vyvoz' : $currentTable['slug']);
 $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory) {
     'entries','terminal-discounts' => '&id='.$catalogGrid['id'],
@@ -53,6 +54,7 @@ $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory)
 } : null;
 if ($isIntegrationDirectory) $directoryUrl='/system/integrations';
 if ($isCroneDirectory) $directoryUrl='/system/crone';
+if ($isOnecData) $directoryUrl='/onec-data';
 $workspaceTables=workspace_tables();
 $catalogFolders = [
     'Контрагенты' => [
@@ -171,7 +173,7 @@ $filterColumns = $columns ? workspace_column_filter_columns($currentTable) : [];
 $rows = $data['rows'] ?? [];
 $initialTripWindow = $data['initialTripWindow'] ?? null;
 $tripDraft = $data['tripDraft'] ?? null;
-$columnClass = static fn(array $column): string => mb_strtolower(trim($column['label'])) === 'время' ? ' vitrine-time-column' : '';
+$columnClass='vitrine_column_class';
 $navFolder = '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2z"/></svg>';
 $navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6 -6 6"/></svg>';
 if ($analyticsView) {
@@ -265,7 +267,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1')) ?>"></script><?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=feedback-tickets'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments-highlight&reopen=1&close-message=2')) ?>"></script>
@@ -379,9 +381,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php endif; ?>
   <main class="content ui-detail-card" id="workspace" tabindex="-1">
-    <?php if (($onecView??null)==='onec-data' && empty($error)): ?>
-    <?php require __DIR__.'/vitrine-onec-data.php'; ?>
-    <?php elseif ($roleMatrixView && empty($error)): ?>
+    <?php if ($roleMatrixView && empty($error)): ?>
     <?php require __DIR__.'/vitrine-role-access.php'; ?>
     <?php elseif (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
@@ -389,7 +389,9 @@ if ($tripViewFragment) ob_start();
     <?php if ($terminalTariffs !== null): ?>
       <?php require __DIR__.'/vitrine-terminal-tariffs.php'; ?>
     <?php else: ?>
-    <?php if ($directory): ?>
+    <?php if ($isOnecData): ?>
+      <?php require __DIR__.'/vitrine-onec-data.php'; ?>
+    <?php elseif ($directory): ?>
       <?php require __DIR__.'/vitrine-directory-toolbar.php'; ?>
     <?php else: ?>
     <section class="vitrine-catalog-toolbar<?= $isAvtovyvoz ? ' vitrine-avtovyvoz-toolbar' : '' ?>" aria-label="Управление таблицей">

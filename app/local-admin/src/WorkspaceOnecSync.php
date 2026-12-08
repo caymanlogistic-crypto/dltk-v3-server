@@ -50,7 +50,9 @@ function onec_sync_store_page(string $resource, array $records): array {
                 ref_key=incoming_row.ref_key, record_date=incoming_row.record_date,
                 payload=IF(onec_data_records.payload_hash=incoming_row.payload_hash,onec_data_records.payload,incoming_row.payload),
                 payload_hash=incoming_row.payload_hash');
+        $fieldKeys=[];
         foreach ($records as $key=>$row) {
+            $fieldKeys+=array_fill_keys(array_keys($row),true);
             $ref=$row['Ref_Key']??null;
             $ref=is_string($ref) && preg_match('/^[0-9a-f-]{36}$/iD',$ref) ? strtolower($ref) : null;
             $date=$row['Date']??$row['Дата']??null;
@@ -61,6 +63,12 @@ function onec_sync_store_page(string $resource, array $records): array {
             $save->execute([$resource,$key,$ref,$date,$payload,hash('sha256',$payload)]);
             $inserted+=(int)($save->rowCount()===1);
             $updated+=(int)($save->rowCount()===2);
+        }
+        if ($fieldKeys) {
+            $placeholders=implode(',',array_fill(0,count($fieldKeys),'(?,?)'));
+            $bindings=[];
+            foreach (array_keys($fieldKeys) as $field) array_push($bindings,$resource,$field);
+            wquery('INSERT IGNORE INTO onec_data_fields (resource,field_key) VALUES '.$placeholders,$bindings);
         }
         $db->commit();
     } catch (Throwable $error) {

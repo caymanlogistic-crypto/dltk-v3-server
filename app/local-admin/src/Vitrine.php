@@ -11,6 +11,11 @@ require_once __DIR__.'/WorkspaceVitrineQuickCatalog.php';
 require_once __DIR__.'/WorkspaceDirectoryExcel.php';
 require_once __DIR__.'/WorkspaceClientCatalogGrid.php';
 
+function vitrine_column_class(array $column): string {
+    if (!empty($column['alignRight'])) return ' registry-ui-number';
+    return mb_strtolower(trim($column['label']))==='время' ? ' vitrine-time-column' : '';
+}
+
 function vitrine_statuses_endpoint(): never {
     $key = 'workspace';
     if ($_SERVER['REQUEST_METHOD'] === 'GET') json_response(vitrine_store(['action'=>'statuses_list','source'=>$key]));
@@ -166,7 +171,7 @@ function vitrine_rows_endpoint(): never {
             ($column['export']??true) && isset($selectedColumns[$column['letter']]));
     }
     $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-    $columnClass=static fn(array $column): string => mb_strtolower(trim($column['label']))==='время'?' vitrine-time-column':'';
+    $columnClass='vitrine_column_class';
     ob_start(); require __DIR__.'/../views/vitrine-rows.php'; $html=ob_get_clean();
     json_response(['html'=>$html,'rowIds'=>array_column($rows,'rowIndex')]);
 }
@@ -504,6 +509,7 @@ function vitrine_save_cell(): never {
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
+    if ($directory==='onec-data') throw new ApiError('readonly','Данные 1С доступны для просмотра.',403);
     if (isset($_GET['quickOrder'])) vitrine_quick_catalog_reorder();
     if (isset($_GET['tripOrder'])) {
         require_once __DIR__.'/WorkspaceTripRowOrder.php';
@@ -831,9 +837,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         }
     }
     try {
-        if ($onecView==='onec-data') {
-            $data['table']=['id'=>0,'slug'=>'onec-data','title'=>'Данные 1С','directoryKey'=>'onec-data','columns'=>[]];
-        } elseif ($roleMatrixView) {
+        if ($roleMatrixView) {
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
