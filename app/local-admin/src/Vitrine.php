@@ -512,6 +512,7 @@ function vitrine_save_cell(): never {
 function vitrine_save_cell_request(): never {
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
+    if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
     if (isset($_GET['quickOrder'])) vitrine_quick_catalog_reorder();
     if (isset($_GET['tripOrder'])) {
         require_once __DIR__.'/WorkspaceTripRowOrder.php';
@@ -839,9 +840,8 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         }
     }
     try {
-        if ($onecView!==null) {
-            $data['table']=['id'=>0,'slug'=>$onecView,'title'=>$onecView==='crone' ? 'CRONE' : 'Данные 1С',
-                'directoryKey'=>$onecView,'columns'=>[]];
+        if ($onecView==='onec-data') {
+            $data['table']=['id'=>0,'slug'=>'onec-data','title'=>'Данные 1С','directoryKey'=>'onec-data','columns'=>[]];
         } elseif ($roleMatrixView) {
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {

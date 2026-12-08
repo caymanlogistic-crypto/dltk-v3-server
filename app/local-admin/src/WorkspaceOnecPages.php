@@ -5,45 +5,10 @@ require_once __DIR__.'/WorkspaceOnecSync.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
 function onec_pages_route(string $path): void {
-    if (!in_array('superadmin',workspace_current_role_codes(),true)) {
-        throw new ApiError('forbidden','Раздел доступен суперадминистратору.',403);
-    }
-    $method=$_SERVER['REQUEST_METHOD']??'';
-    if ($path==='/api/system/crone') {
-        if ($method==='POST') {
-            $body=wbody();
-            match ($body['action']??null) {
-                'schedule'=>onec_sync_save_schedule($body),
-                'run'=>onec_sync_request(workspace_current_user()),
-                default=>throw new ApiError('onec_action','Выберите действие задания 1С.',422),
-            };
-        } elseif ($method!=='GET') {
-            throw new ApiError('method','Метод не поддерживается.',405);
-        }
-        json_response(onec_crone_status());
-    }
+    if ($path==='/api/system/crone') crone_api($_SERVER['REQUEST_METHOD']??'');
+    crone_require_admin();
     require_once __DIR__.'/Vitrine.php';
     render_vitrine(onecView:$path==='/system/crone' ? 'crone' : 'onec-data');
-}
-
-function onec_page_moscow_time(?string $value): string {
-    return $value===null ? '—' : (new DateTimeImmutable($value,new DateTimeZone('UTC')))
-        ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i:s');
-}
-
-function onec_crone_status(): array {
-    $schedule=onec_sync_schedule();
-    $entry=$schedule['last_run_id']!==null ? wquery(
-        'SELECT outcome, created_at FROM integration_connection_journal WHERE id=?',[(int)$schedule['last_run_id']]
-    )->fetch() : false;
-    return [
-        'enabled'=>(bool)$schedule['enabled'],'minutes'=>(int)$schedule['interval_minutes'],'version'=>(int)$schedule['version'],
-        'next'=>$schedule['enabled'] ? onec_page_moscow_time($schedule['next_run_at']) : '—',
-        'last'=>onec_page_moscow_time($entry ? $entry['created_at'] : null),
-        'success'=>onec_page_moscow_time($schedule['last_success_at']),
-        'outcome'=>$entry ? (INTEGRATION_ONEC_OUTCOMES[$entry['outcome']]??$entry['outcome']) : '—',
-        'queued'=>$schedule['requested_by']!==null,'running'=>$entry && $entry['outcome']==='running',
-    ];
 }
 
 function onec_page_row_values(array $record, string $tab): array {
