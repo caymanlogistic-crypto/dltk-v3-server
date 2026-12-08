@@ -16,6 +16,26 @@ const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
 const WORKSPACE_ANALYTICS_TERMINAL_NOTE='Рейсы с «(Д)», у которых заполнены суммы клиенту и терминалу.';
 
+function workspace_analytics_width_preferences(array $query,?array $body): array {
+    $direction=workspace_analytics_selection($query,'direction');
+    $report=workspace_analytics_selection($query,'report');
+    $part=workspace_analytics_selection($query,'part');
+    if (!in_array($direction,['freight','terminal'],true) || !isset(WORKSPACE_ANALYTICS_REPORTS[$report]) ||
+        !in_array($part,['main','detail','primary','secondary','loadingDay','activityDate','activityHourDay',
+            'trip-main','trip-terminal','trip-settlements','appendix','appendix-terminal','appendix-settlements'],true)) {
+        throw new ApiError('analytics_widths','Таблица отчёта не найдена.',404);
+    }
+    if ($body!==null && (array_keys($body)!==['changes'] || !is_array($body['changes']) ||
+        array_keys($body['changes'])!==['widths'])) {
+        throw new ApiError('analytics_widths','Допустимо менять только ширину столбцов отчёта.');
+    }
+    $grid=['slug'=>'analytics','directoryKey'=>implode('_',['analytics',$direction,$report,$part]),
+        'columns'=>array_map(static fn(int $index): array=>['letter'=>'c'.$index],range(0,23))];
+    $preferences=workspace_preferences($grid,$body);
+    return ['widths'=>(object)$preferences['settings']['widths'],
+        'defaults'=>(object)($preferences['layoutDefaults']['settings']['widths']??[])];
+}
+
 function workspace_analytics_date(string $value): string {
     return implode('.',array_reverse(explode('-',$value)));
 }
