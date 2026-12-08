@@ -148,8 +148,8 @@ function workspace_driver_directory_document_values(array $documents,array $impo
     return $values;
 }
 
-function workspace_driver_directory_editable_documents(): array {
-    return ['F'=>'P','G'=>'J','H'=>'N','I'=>'O','J'=>'passportDepartment'];
+function workspace_driver_directory_document_columns(): array {
+    return ['F'=>'P','G'=>'J','H'=>'N','I'=>'O','K'=>'K','L'=>'L','M'=>'M'];
 }
 
 function workspace_driver_directory_document_hash(int $catalog,int $driver): string {
@@ -173,14 +173,14 @@ function workspace_driver_directory_document_edit(int $catalog,array $body,bool 
         $imported=json_decode(wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn()?:'{}',true)??[];
         $next=$previous;
         $requisites=$imported;
-        if ($column==='J') {
-            $department=workspace_fleet_passport_department($body['value']);
-            if ($department==='') unset($requisites['passportDepartment']);
-            else $requisites['passportDepartment']=$department;
+        [, $field]=workspace_driver_directory_fields()[$column];
+        if ($column==='J' || $column==='N') {
+            $value=$column==='J' ? workspace_fleet_passport_department($body['value']) : workspace_fleet_driver_inn($body['value']);
+            if ($value==='') unset($requisites[$field]);
+            else $requisites[$field]=$value;
         } else {
-            $documentColumn=workspace_driver_directory_editable_documents()[$column];
-            $field=workspace_fleet_document_fields()[$documentColumn];
-            // Validate against the visible value, including any historical number kept in imported details.
+            $documentColumn=workspace_driver_directory_document_columns()[$column];
+            // Validate against the visible value, including historical imported details.
             $visiblePrevious=$previous;
             if (($previous['driver_id']??null)===null) $visiblePrevious[$field]=$imported[$field]??$visiblePrevious[$field];
             $next[$field]=workspace_fleet_validate_documents($visiblePrevious,[$documentColumn=>$body['value']])[$field];
@@ -193,7 +193,7 @@ function workspace_driver_directory_document_edit(int $catalog,array $body,bool 
         if (($previous['driver_id']??null)===null && ($previous!==$next || $requisitesChanged)) {
             // The first saved document record has non-null text columns. Carry over other imported text.
             foreach (workspace_fleet_document_text_limits() as $name=>$limit) {
-                if ($name!==($field??null) && is_string($imported[$name]??null) && mb_strlen($imported[$name])<=$limit) {
+                if ($name!==$field && is_string($imported[$name]??null) && mb_strlen($imported[$name])<=$limit) {
                     $next[$name]=$imported[$name];
                 }
             }
@@ -220,10 +220,18 @@ function workspace_fleet_passport_department(string $value): string {
     return $parts[1].'-'.$parts[2];
 }
 
+function workspace_fleet_driver_inn(string $value): string {
+    $value=trim($value);
+    if ($value!=='' && !preg_match('/^[0-9]{12}$/D',$value)) {
+        throw new ApiError('invalid_inn','ИНН водителя должен содержать 12 цифр.');
+    }
+    return $value;
+}
+
 /** Create a driver and their requisites inside the caller's transaction. */
 function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): array {
     $profile=array_fill_keys(['A','B','C','D','E'],true);
-    $documents=['F'=>'P','G'=>'J','H'=>'N','I'=>'O','K'=>'K','L'=>'L','M'=>'M'];
+    $documents=workspace_driver_directory_document_columns();
     $fields=$profile+workspace_driver_directory_fields();
     if (array_diff_key($values,$fields) || array_filter($values,static fn($value): bool=>!is_string($value))) {
         throw new ApiError('invalid_driver','Проверьте поля водителя.');
@@ -234,10 +242,7 @@ function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): 
         if ($value!=='') $documentValues[$documentColumn]=$value;
     }
     $department=workspace_fleet_passport_department($values['J']??'');
-    $inn=trim($values['N']??'');
-    if ($inn!=='' && !preg_match('/^[0-9]{12}$/D',$inn)) {
-        throw new ApiError('invalid_inn','ИНН водителя должен содержать 12 цифр.');
-    }
+    $inn=workspace_fleet_driver_inn($values['N']??'');
     $previous=workspace_fleet_documents(0);
     $next=workspace_fleet_validate_documents($previous,$documentValues);
     $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,array_intersect_key($values,$profile));

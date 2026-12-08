@@ -343,9 +343,11 @@
         : {kind:'date',min:'2000-01-01',max:'2099-12-31',required:document.body.dataset.vitrineCatalogKind==='margin-rules'};
     }
     if (!config && cell.dataset.compactInput==='documentDate') {
-      const documentKind=cell.dataset.kind==='fleet-document' ? {F:'birth-date',I:'passport-issued'}[cell.dataset.column] : null;
+      const documentKind=cell.dataset.kind==='fleet-document'
+        ? {F:'birth-date',I:'passport-issued',L:'license-issued',M:'license-date'}[cell.dataset.column] : null;
+      const max=restrictDates && ['birth-date','passport-issued'].includes(documentKind) ? today : '9999-12-31';
       config=documentKind
-        ? {kind:documentKind,min:restrictDates ? '1900-01-01' : '1000-01-01',max:restrictDates ? today : '9999-12-31'}
+        ? {kind:documentKind,min:restrictDates ? '1900-01-01' : '1000-01-01',max}
         : {kind:'date',fullYear:true,min:'2000-01-01',max:'2099-12-31'};
     }
     if (!config && dropoffDate) config={kind:'dropoff',min:'2000-01-01',max:'2099-12-31'};

@@ -1273,8 +1273,7 @@
     field.maxLength = draftType === 'email' ? 254 : password ? 72 : isSingleLine && catalog ? 160 : 20000;
     if (cell.dataset.kind==='fleet-document' && document.body.dataset.vitrineCatalogKind==='fleet-drivers') {
       field.setAttribute('aria-label',cell.dataset.label);
-      if (cell.dataset.column==='H') field.maxLength=400;
-      if (cell.dataset.column==='G') field.maxLength=50;
+      field.maxLength={G:50,H:400,K:80,N:12}[cell.dataset.column] ?? field.maxLength;
     }
     field.value = mask && !initialDaySlot && firstCharacter !== null && !(formula && firstCharacter==='=')
       ? mask.format(firstCharacter) : firstCharacter ?? initialValue;
