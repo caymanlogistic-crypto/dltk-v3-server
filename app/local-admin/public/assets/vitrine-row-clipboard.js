@@ -38,7 +38,7 @@
     try { return {text:await navigator.clipboard.readText()}; }
     catch {
       const text=range.clipboardText();
-      if (text!==undefined) return {text,fromGrid:true};
+      if (text!==undefined) return {text,html:range.clipboardHtml(),fromGrid:true};
       throw new Error('Не удалось прочитать буфер обмена. Для вставки нажмите Ctrl+V.');
     }
   }
@@ -54,5 +54,5 @@
     await grid.pasteText(target,text,{...grid.clipboardCellOptions?.(target,html),html,fromGrid});
   }
 
-  window.VitrineRowClipboard=Object.freeze({rowActions,pasteOptions,paste});
+  window.VitrineRowClipboard=Object.freeze({rowActions,pasteOptions,paste,readClipboard});
 }, ['VitrineRowClipboard']);

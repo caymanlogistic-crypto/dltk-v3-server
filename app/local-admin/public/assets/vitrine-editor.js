@@ -1035,6 +1035,8 @@
     net.type='text';
     net.autocomplete='off';
     window.VitrineCompactInput.decimalMoney.bind(net);
+    gross.setAttribute('data-expense-vat-amount','');
+    net.setAttribute('data-expense-vat-amount','');
     bindTripFormulaPaste(cell,net);
     const label=(title,body,tag='label')=>{
       const wrapper=element(tag,'vitrine-editor-field-group');
