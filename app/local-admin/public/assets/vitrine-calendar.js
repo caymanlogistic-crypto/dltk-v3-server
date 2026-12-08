@@ -83,14 +83,21 @@
 
   function attachPicker(panel,wrapper,toggle,field,config) {
     const isSlot = config.kind==='slot';
-    const originalPlaceholder = field?.placeholder;
+    const slot = window.VitrineSlot;
+    const twoDays = () => isSlot && slot.isDayMode(field);
     const slotHours = () => field.value.replace(/[^0-9]/g,'').slice(0,4);
     let pendingDay = '';
+    let firstSlotDay = '';
     let popup = null;
     let view;
     let bounds = config;
     const todayForPicker = () => field ? today : todayKey();
-    const pickerValue = () => field ? read(field,config.fullYear) : config.value?.() || '';
+    const pickerValue = () => twoDays() ? slot.readDayRange(field.value)?.[0] ?? ''
+      : field ? read(field,config.fullYear) : config.value?.() || '';
+    const nextDay = value => {
+      const day = parse(value);
+      return day ? iso(makeDate(day.getFullYear(),day.getMonth(),day.getDate()+1)) : '';
+    };
 
     function update(value, inputType='insertReplacementText') {
       field.value = value;
@@ -99,13 +106,18 @@
     }
 
     if (isSlot) {
+      field.addEventListener('vitrine-slot-mode',() => {
+        pendingDay = '';
+        close();
+      });
       field.addEventListener('input',() => {
-        const digits = window.VitrineSlot.read(field.value) || field.value.replace(/[^0-9]/g,'');
-        if (!pendingDay || digits.length<4) return;
+        if (!pendingDay || twoDays()) return;
+        const digits = slot.read(field.value) || field.value.replace(/[^0-9]/g,'');
+        if (digits.length<4) return;
         const date = pendingDay;
         pendingDay = '';
-        field.placeholder = originalPlaceholder;
-        if (digits.length===4) update(window.VitrineSlot.format(digits+format(date).replaceAll('.','')));
+        field.placeholder = slot.hourPlaceholder;
+        if (digits.length===4) update(slot.format(digits+format(date).replaceAll('.','')));
       });
     }
 
@@ -122,13 +134,23 @@
 
     function select(value) {
       if (value && !allowed(value)) return;
-      if (isSlot) {
+      if (twoDays()) {
+        if (value && value!==nextDay(firstSlotDay)) {
+          const end = nextDay(value);
+          if (!allowed(end)) return;
+          firstSlotDay = value;
+          view = parse(end);
+          draw(true);
+          return;
+        }
+        update(value ? slot.formatDayRange(firstSlotDay,value) : '');
+      } else if (isSlot) {
         const hours = slotHours();
         pendingDay = value && hours.length<4 ? value : '';
-        field.placeholder = pendingDay ? 'Введите часы · '+format(pendingDay) : originalPlaceholder;
+        field.placeholder = pendingDay ? 'Введите часы · '+format(pendingDay) : slot.hourPlaceholder;
         if (!pendingDay) {
           const suffix = value ? format(value).replaceAll('.','') : '';
-          update(window.VitrineSlot.format(hours+suffix),value ? 'insertReplacementText' : 'deleteContent');
+          update(slot.format(hours+suffix),value ? 'insertReplacementText' : 'deleteContent');
         }
       } else if (field) {
         update(value ? format(value,config.fullYear || fullYear.has(config.kind)) : '');
@@ -141,6 +163,7 @@
       if (!popup) return;
       popup.remove();
       popup = null;
+      firstSlotDay = '';
       dismiss = null;
       toggle.setAttribute('aria-expanded','false');
       toggle.removeAttribute('aria-controls');
@@ -159,13 +182,21 @@
     function draw(focusDay=false) {
       const year = view.getFullYear();
       const month = view.getMonth();
-      const selected = pendingDay || (field ? read(field) : pickerValue());
+      const selected = twoDays() ? (firstSlotDay ? [firstSlotDay] : slot.readDayRange(field.value) ?? [])
+        : [pendingDay || (field ? read(field) : pickerValue())];
       const today = todayForPicker();
+      const endDay = nextDay(firstSlotDay);
       const first = makeDate(year,month,1);
       const start = makeDate(year,month,1-((first.getDay()+6)%7));
       popup.querySelector('select').value = String(month);
       popup.querySelector('[aria-label="Год"]').value = String(year);
       const grid = popup.querySelector('.ui-calendar-grid');
+      if (twoDays()) {
+        grid.setAttribute('aria-label',firstSlotDay ? 'Выберите второй день' : 'Выберите первый день');
+        const quickPick = popup.querySelector('[data-date-today]');
+        quickPick.textContent = firstSlotDay ? 'Следующий день' : 'Сегодня';
+        quickPick.disabled = !allowed(endDay || today) || (!firstSlotDay && !allowed(nextDay(today)));
+      }
       const headings = weekdays.map(day => {
         const caption = document.createElement('span');
         caption.className = 'ui-calendar-weekday';
@@ -179,13 +210,13 @@
         button.type = 'button';
         button.className = 'ui-calendar-day';
         button.classList.toggle('is-outside',date.getMonth()!==month);
-        button.classList.toggle('is-selected',value===selected);
+        button.classList.toggle('is-selected',selected.includes(value));
         button.classList.toggle('is-today',value===today);
         button.dataset.day = value;
         button.setAttribute('aria-label',format(value,true));
-        button.setAttribute('aria-pressed',String(value===selected));
+        button.setAttribute('aria-pressed',String(selected.includes(value)));
         button.textContent = String(date.getDate());
-        button.disabled = !allowed(value);
+        button.disabled = !allowed(value) || (twoDays() && value!==endDay && !allowed(nextDay(value)));
         button.tabIndex = -1;
         return button;
       });
@@ -241,7 +272,7 @@
       popup.id = 'vitrine-date-menu';
       popup.className = 'ui-calendar';
       popup.setAttribute('role','dialog');
-      popup.setAttribute('aria-label',config.label || 'Выбор даты');
+      popup.setAttribute('aria-label',twoDays() ? 'Выбор двух дней' : config.label || 'Выбор даты');
       popup.setAttribute('popover','manual');
       popup.innerHTML = '<div class="ui-calendar-head"><button class="ui-calendar-nav" type="button" data-month-step="-1" aria-label="Предыдущий месяц">‹</button><select class="field-select" aria-label="Месяц"></select><input class="field-input" type="number" min="1" max="9999" aria-label="Год"><button class="ui-calendar-nav" type="button" data-month-step="1" aria-label="Следующий месяц">›</button></div><div class="ui-calendar-grid" role="group" aria-label="Дни месяца"></div><div class="ui-calendar-foot"><button type="button" data-date-clear>Очистить</button><button type="button" data-date-today>Сегодня</button><button type="button" data-date-close>Закрыть</button></div>';
       for (const [index,month] of months.entries()) popup.querySelector('select').add(new Option(month,String(index)));
@@ -261,7 +292,7 @@
         if (!button) return;
         if (button.dataset.day) select(button.dataset.day);
         else if ('dateClear' in button.dataset) select('');
-        else if ('dateToday' in button.dataset) select(today);
+        else if ('dateToday' in button.dataset) select(nextDay(firstSlotDay) || today);
         else if ('dateClose' in button.dataset) close(true);
         else {
           view = bounded(moveMonth(Number(button.dataset.monthStep)));

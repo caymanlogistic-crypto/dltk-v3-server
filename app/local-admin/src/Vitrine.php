@@ -101,13 +101,14 @@ function vitrine_rows_endpoint(): never {
     $data = $directory ? workspace_column_filtered_directory($directory,$ids)
         : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1',includeViewOptions:false));
     if (($_GET['tripStorage']??null)==='1') {
-        if ($directory!==null || !workspace_trip_storage_enabled($data['table'])) {
+        if ($directory!==null || (!workspace_trip_storage_enabled($data['table']) && !workspace_trip_margin_enabled($data['table']))) {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
         }
-        $amounts=$storage=$invoiceComparisons=$terminalFieldsBlocked=[];
+        $amounts=$storage=$invoiceComparisons=$terminalFieldsBlocked=$marginColors=[];
         foreach ($data['rows'] as $row) {
             $rowId=$row['rowIndex'];
             $terminalFieldsBlocked[$rowId]=$row['tripTerminalFieldsBlocked'];
+            if (isset($row['tripMarginColor'])) $marginColors[$rowId]=$row['tripMarginColor'];
             if (isset($row['tripInvoiceComparisons'])) {
                 $invoiceComparisons[$rowId]=['groups'=>$row['tripInvoiceComparisons'],'rowVersion'=>$row['tripRowVersion']??null];
             }
@@ -128,7 +129,7 @@ function vitrine_rows_endpoint(): never {
             if (isset($amounts[$rowId]['BF'])) $storage[$rowId]=$amounts[$rowId]['BF'];
         }
         json_response(['storage'=>(object)$storage,'calculations'=>(object)$amounts,'invoiceComparisons'=>(object)$invoiceComparisons,
-            'terminalFieldsBlocked'=>(object)$terminalFieldsBlocked]);
+            'terminalFieldsBlocked'=>(object)$terminalFieldsBlocked,'marginColors'=>(object)$marginColors]);
     }
     $catalogGrid = $data['catalogGrid'] ?? null;
     $columns=$data['columns']; $rows=$data['rows'];
@@ -705,7 +706,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             isset($body['paste']['source']) && vitrine_legacy_slot_interval($body['value'])) {
             $pasteData=vitrine_validate_paste($body,$data,$current,$pasteSourceRows);
         } elseif ($normalized === null) {
-            throw new ApiError('invalid_slot','Введите 10 цифр: часы начала и окончания от 00 до 23 и действительную дату ДДММГГ.');
+            throw new ApiError('invalid_slot','Введите часы и дату или два соседних дня, например 08–09/12/26.');
         } else {
             $body['value'] = $normalized;
         }

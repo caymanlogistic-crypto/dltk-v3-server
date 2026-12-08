@@ -883,6 +883,7 @@
     tariffControls.forEach(control=>control.disabled=true);
     if (editor.orderField) editor.orderField.disabled = true;
     if (editor.requestField) editor.requestField.disabled = true;
+    if (editor.slotDayField) editor.slotDayField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
     editor.unload?.disable(true);
     editor.fleetDriver?.fields.forEach(field=>field.disabled=true);
@@ -920,6 +921,7 @@
       tariffControls.forEach(control=>control.disabled=false);
       if (editor.orderField) editor.orderField.disabled = false;
       if (editor.requestField) editor.requestField.disabled = false;
+      if (editor.slotDayField) editor.slotDayField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
       editor.unload?.disable(false);
       editor.fleetDriver?.fields.forEach(field=>field.disabled=false);
@@ -931,7 +933,8 @@
         else report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       }
       position();
-      if (!isTripGrid || editor.tripLogistRevision!==undefined || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
+      if (!isTripGrid || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
+          || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
         editor.field.focus({preventScroll:true});
       }
     }
@@ -1247,10 +1250,11 @@
     if (fleetEditor && control) initialValue=control.field.value;
     if (tripLogistEditor) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
+    const initialDaySlot = isSlot && Boolean(window.VitrineSlot.readDayRange(initialValue));
     if (mask) {
       const digits = mask.read(initialValue);
-      const replaceLegacyValue = !isSlot && initialValue !== '' && digits === '';
-      if (!replaceLegacyValue && cell.dataset.compactInput !== 'phone' && !cell.hasAttribute('data-formula')) initialValue = mask.format(digits);
+      const keepText = isSlot ? initialDaySlot : initialValue !== '' && digits === '';
+      if (!keepText && cell.dataset.compactInput !== 'phone' && !cell.hasAttribute('data-formula')) initialValue = mask.format(digits);
       const digitsOnlyPaste = cell.dataset.compactInput === 'date';
       mask.bind(field,{digitsOnlyPaste,formula});
       if (cell.dataset.compactInput==='decimal-weight') bindWeightEditorPaste(field);
@@ -1272,7 +1276,7 @@
       if (cell.dataset.column==='H') field.maxLength=400;
       if (cell.dataset.column==='G') field.maxLength=50;
     }
-    field.value = mask && firstCharacter !== null && !(formula && firstCharacter==='=')
+    field.value = mask && !initialDaySlot && firstCharacter !== null && !(formula && firstCharacter==='=')
       ? mask.format(firstCharacter) : firstCharacter ?? initialValue;
     if (isContainer) {
       const prefix = /^(?:[A-Z]{0,3}|[A-Z]{3}U[0-9]{0,7})$/;
@@ -1310,6 +1314,7 @@
     let orderField = null;
     let orderControl = null;
     let requestField = null;
+    let slotDayField = null;
     const initialRequest = isSlot && window.VitrineSlot.isRequest(cell.textContent);
     let dropoff=null;
     let unload=null;
@@ -1329,14 +1334,22 @@
       panel.append(clientGroup);
     } else if (isSlot) {
       const group = element('div','vitrine-editor-field-group');
-      const label = element('label','checkbox-item');
-      requestField = element('input');
-      requestField.type = 'checkbox';
+      const checkbox = text => {
+        const label = element('label','checkbox-item');
+        const input = element('input');
+        input.type = 'checkbox';
+        const mark = element('span','checkbox-mark');
+        mark.setAttribute('aria-hidden','true');
+        label.append(input,mark,element('span','checkbox-label',text));
+        return {label,input};
+      };
+      const request = checkbox('Запросить слот');
+      const days = checkbox('Два дня');
+      requestField = request.input;
+      slotDayField = days.input;
       requestField.checked = initialRequest && firstCharacter === null;
-      const mark = element('span','checkbox-mark');
-      mark.setAttribute('aria-hidden','true');
-      label.append(requestField,mark,element('span','checkbox-label','Запросить слот'));
-      group.append(field,label);
+      window.VitrineSlot.bindDayMode(field,slotDayField,requestField,initialDaySlot);
+      group.append(field,days.label,request.label);
       panel.append(group);
       field.addEventListener('input',event=>{
         if (field.value && event.inputType?.startsWith('insert')) requestField.checked = false;
@@ -1443,7 +1456,7 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, dropoff, unload, fleetDriver, cargoWeights, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, fleetDriver, cargoWeights, clientFreeDays, resolveValue:control?.resolveValue, buttons, saveButton, error, saving:false };
     if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField}}));
     table?.classList.add('has-editor');
