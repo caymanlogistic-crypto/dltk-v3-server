@@ -35,6 +35,7 @@ $utc=new DateTimeZone('UTC');
         $checkCount=count(array_filter($checks,static fn(array $check): bool=>$check['outcome']==='ok'));
         $detailId='connection-details-'.(int)$entry['id'];
         $transport=$settings['transport']??'vpn';
+        $sync=($settings['operation']??null)==='sync';
         $parameters=[
             'OData'=>$settings['method'].' '.$settings['url'],
             'Логин 1С'=>$settings['odataLogin']?:'—',
@@ -45,9 +46,9 @@ $utc=new DateTimeZone('UTC');
             },
         ];
         if ($transport==='vpn') $parameters+=[
-            'Профиль OpenVPN'=>$settings['profile']?:'—',
-            'Сервер VPN'=>$settings['remote']?:'—',
-            'Логин VPN'=>$settings['vpnLogin']?:'—',
+            'Профиль OpenVPN'=>($settings['profile']??'')?:'—',
+            'Сервер VPN'=>($settings['remote']??'')?:'—',
+            'Логин VPN'=>($settings['vpnLogin']??'')?:'—',
             'Порт прокси'=>$settings['proxyPort']??'—',
         ];
     ?>
@@ -73,21 +74,28 @@ $utc=new DateTimeZone('UTC');
         <caption>Результат по этапам</caption>
         <thead><tr>
           <th scope="col">Этап</th><th scope="col">Результат</th><th scope="col">VPN</th>
-          <th scope="col">TLS</th><th scope="col">HTTP</th><th scope="col">Записей</th><th scope="col">Длительность</th>
+          <th scope="col">TLS</th><th scope="col">HTTP</th><th scope="col">Записей</th>
+          <?php if ($sync): ?><th scope="col">В 1С</th><th scope="col">Страниц</th><th scope="col">Новых</th><th scope="col">Обновлено</th><?php endif; ?>
+          <th scope="col">Длительность</th>
         </tr></thead>
         <tbody>
           <?php foreach ($checks as $check): ?>
           <tr>
-            <td><?= $escape(INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource']) ?></td>
+            <td><?= $escape($check['resource']==='metadata' ? 'Описание наборов 1С' : (INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource'])) ?></td>
             <td><?= $escape(INTEGRATION_ONEC_OUTCOMES[$check['outcome']]??$check['outcome']) ?></td>
             <td><?= $escape($check['proxy']??'—') ?></td>
             <td><?= $check['tls'] ? 'Да' : '—' ?></td>
             <td><?= $escape($check['http']??'—') ?></td>
-            <td><?= $escape($check['rowCount']??'—') ?></td>
+            <td><?= $escape($check['resource']==='metadata' ? '—' : ($check['rowCount']??'—')) ?></td>
+            <?php if ($sync): ?>
+            <?php foreach (['sourceCount','pages','inserted','updated'] as $metric): ?>
+            <td><?= $escape($check['resource']==='metadata' ? '—' : ($check[$metric]??'—')) ?></td>
+            <?php endforeach; ?>
+            <?php endif; ?>
             <td><?= (int)$check['durationMs'] ?>&nbsp;мс</td>
           </tr>
           <?php endforeach; ?>
-          <?php if (!$checks): ?><tr><td colspan="7">Нет сведений по этапам.</td></tr><?php endif; ?>
+          <?php if (!$checks): ?><tr><td colspan="<?= $sync ? 11 : 7 ?>">Нет сведений по этапам.</td></tr><?php endif; ?>
         </tbody>
       </table></div></div></td>
     </tr>
