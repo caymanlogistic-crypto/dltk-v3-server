@@ -398,13 +398,12 @@
           control.href = location.pathname+'?'+next;
           const label = el(active ? 'strong' : 'span','',text);
           if (total!==undefined) {
-            label.append(' ('+String(total-today));
+            label.append(' '+total);
             if (today) {
               const addition = el('span','analytics-today-count','+'+today);
               addition.title = 'Сегодня, МСК · '+today;
-              label.append(addition);
+              label.append(' (',addition,' сегодня)');
             }
-            label.append(')');
           }
           if (active) control.setAttribute('aria-current','page');
           control.append(label);
