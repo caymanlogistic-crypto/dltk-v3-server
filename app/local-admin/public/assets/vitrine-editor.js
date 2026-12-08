@@ -867,6 +867,14 @@
     }
     const expenseVat=!reset && !clear && !colorOnly ? editor.expenseVat?.input() : null;
     const copiedExpense=expenseVat && isTripExpenseCopy(editor.cell,editor.paste?.source);
+    if (expenseVat && !editor.expenseVat.canConfirm()) {
+      report('Подтвердить старый расход может логист.','danger');
+      return;
+    }
+    if (copiedExpense && editor.cell.hasAttribute('data-expense-vat-needs-review')) {
+      report('Укажите, в какое поле перенести старую сумму.','danger');
+      return;
+    }
     if (expenseVat && !expenseVat.rate) {
       report(editor.expenseVat.canChoose ? 'Выберите ставку НДС перевозчика.'
         : 'Сначала логисту нужно выбрать ставку НДС перевозчика в поле «Расход».','danger');
@@ -1035,7 +1043,7 @@
     const canChooseRate=document.body.hasAttribute('data-expense-vat-can-choose');
     const canCompleteLegacy=legacyExpense && document.body.hasAttribute('data-expense-vat-can-complete-legacy');
     const canChoose=()=>canChooseRate || (canCompleteLegacy && !initialRate);
-    picker.field.disabled=!canChoose();
+    const canConfirm=()=>!legacyExpense || canChoose();
     picker.field.classList.add('vitrine-editor-field','vitrine-expense-vat-rate');
     const net=element('input','field-input vitrine-editor-field vitrine-money-input');
     net.type='text';
@@ -1049,17 +1057,52 @@
       wrapper.append(element('span','field-label',title),body);
       return wrapper;
     };
-    if (legacyExpense) {
-      const previousFormula=cell.dataset.formula;
-      const previousAmount=cell.textContent.trim();
-      panel.append(element('p','vitrine-editor-note','Сохранённый расход — '+previousAmount+' ₽'+
-        (previousFormula ? ' ('+previousFormula+')' : '')+'. Введите сумму в нужное поле.'));
-    }
+    const previousFormula=legacyExpense ? cell.dataset.formula : null;
+    const savedGross=cell.textContent.trim();
+    const legacyNote=legacyExpense ? element('p','vitrine-editor-note') : null;
+    if (legacyNote) panel.append(legacyNote);
     const rateLine=element('div','vitrine-expense-vat-rate-line');
     const vatAmount=element('output','vitrine-expense-vat-amount');
     rateLine.append(picker.element,vatAmount);
     gross.removeAttribute('aria-label');
     panel.append(label('Расход с НДС',expenseFormulaField(gross)),label('Выбор НДС',rateLine,'div'),label('Расход без НДС',net));
+    const legacyButtons=[];
+    if (legacyExpense) {
+      const actions=element('div','vitrine-editor-actions');
+      for (const [field,title,value] of [
+        [gross,'В расход с НДС',previousFormula??savedGross],
+        [net,'В расход без НДС',savedGross],
+      ]) {
+        const button=element('button','btn btn-secondary',title);
+        button.type='button';
+        button.addEventListener('click',()=>{
+          field.value=value;
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+          field.focus({preventScroll:true});
+        });
+        legacyButtons.push(button);
+        actions.append(button);
+      }
+      panel.append(actions);
+    }
+    function syncFields(disabled=false) {
+      const allowConfirmation=canConfirm();
+      gross.disabled=net.disabled=disabled || !allowConfirmation;
+      picker.field.disabled=disabled || !canChoose();
+      for (const button of legacyButtons) button.disabled=disabled || !allowConfirmation;
+      if (legacyNote) {
+        const previous=previousFormula ? ' ('+previousFormula+')' : '';
+        legacyNote.textContent='Сохранённый расход — '+savedGross+' ₽'+previous+'. '+
+          (allowConfirmation ? 'Укажите, в какое поле перенести сумму.' : 'Подтвердить старый расход может логист.');
+      }
+    }
+    function focusField() {
+      if (canChoose() && !picker.resolveValue()) return picker.field;
+      if (canConfirm()) return gross;
+      const status=active?.orderField;
+      return status && !status.disabled ? status : (active?.buttons[1]??gross);
+    }
+    syncFields();
 
     const parse=value=>{
       const match=value.trim().replace(/[   ]/g,'').match(/^([0-9]{1,7})(?:[.,]([0-9]{1,2}))?$/);
@@ -1068,7 +1111,6 @@
     const format=minor=>window.VitrineCompactInput.money.format(String(Math.floor(minor/100)))+
       (minor%100 ? ','+String(minor%100).padStart(2,'0') : '');
     const initialGross=gross.value;
-    const savedGross=cell.textContent;
     let side='gross';
     let updatingGross=false;
     let formulaPreview;
@@ -1137,7 +1179,7 @@
 
     return {
       get canChoose() { return canChoose(); },
-      picker,net,
+      canConfirm,picker,net,
       useCopiedRate(rate) {
         if (rate!==null) picker.replaceOptions(options,rate);
         recalculate();
@@ -1145,8 +1187,8 @@
       dirty:()=>picker.resolveValue()!==initialRate || side==='net',
       input:()=>({side,rate:picker.resolveValue(),value:side==='gross' ? gross.value : net.value}),
       amountField:()=>side==='gross' ? gross : net,
-      focusField:()=>canChoose() && !picker.resolveValue() ? picker.field : gross,
-      disable:disabled=>{ net.disabled=disabled;picker.field.disabled=disabled || !canChoose(); },
+      focusField,
+      disable:syncFields,
       async refreshRate() {
         if (initialRate || Number(cell.dataset.row)<=0) return;
         try {
@@ -1157,7 +1199,9 @@
           if (!rate || active?.expenseVat?.net!==net || active.saving || picker.resolveValue()) return;
           cell.dataset.expenseVatRate=initialRate=rate;
           picker.replaceOptions(options,rate);
-          picker.field.disabled=!canChoose();
+          const focused=document.activeElement;
+          syncFields();
+          if (focused && panel.contains(focused) && focused.disabled) focusField().focus({preventScroll:true});
           recalculate();
         } catch (_) {
           // The write validates the current carrier and its rate again.

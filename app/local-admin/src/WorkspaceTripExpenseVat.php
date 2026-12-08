@@ -37,6 +37,12 @@ function workspace_expense_vat_needs_review(mixed $amount,?string $rate): bool {
     return $rate===null && (workspace_trip_amount_minor($amount)??0)>0;
 }
 
+function workspace_expense_vat_require_legacy_logist(): void {
+    if (!workspace_expense_vat_can_choose()) {
+        throw new ApiError('expense_vat_confirmation_logist','Подтвердить старый расход может логист.',403);
+    }
+}
+
 function workspace_expense_vat_input(mixed $value): array {
     $rate=is_array($value) ? workspace_expense_vat_rate($value['rate']??null) : null;
     $side=is_array($value) ? ($value['side']??null) : null;
@@ -63,6 +69,7 @@ function workspace_expense_vat_select(int $carrierId,?string $tripRate,?string $
     bool $sameCarrierCopy=false,bool $completeLegacy=false): string {
     $default=$tripRate===null ? workspace_expense_vat_carrier_rate($carrierId) : null;
     $current=$tripRate??$default;
+    if ($completeLegacy && $current!==null) workspace_expense_vat_require_legacy_logist();
     if ($submitted===null && $current!==null) return $current;
     $mayReuseCopiedRate=$sameCarrierCopy && $current!==null;
     $mayCompleteLegacy=$current===null && $completeLegacy && workspace_expense_vat_can_complete_legacy();
@@ -74,7 +81,7 @@ function workspace_expense_vat_select(int $carrierId,?string $tripRate,?string $
     if ($current===null) {
         wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$carrierId]);
         $default=workspace_expense_vat_carrier_rate($carrierId);
-        if ($default!==null && $default!==$submitted) {
+        if ($default!==null && ($default!==$submitted || ($completeLegacy && !workspace_expense_vat_can_choose()))) {
             throw new ApiError('expense_vat_conflict','Ставку для перевозчика уже указали. Откройте расход заново.',409);
         }
         if ($default===null) {

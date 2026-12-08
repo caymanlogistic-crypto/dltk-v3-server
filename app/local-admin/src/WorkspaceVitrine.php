@@ -947,14 +947,23 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $expenseVatResult=[];
         if ($key==='Y' && $t['slug']==='vyvoz') {
             $previousVat=workspace_expense_vat_rate($values['tripExpenseVatRate']??null);
+            $legacyExpense=workspace_expense_vat_needs_review($values['Y']??null,$previousVat);
+            if ($legacyExpense && ($value==='' || $body['reset']) &&
+                workspace_expense_vat_carrier_rate($previousCarrier)!==null) {
+                workspace_expense_vat_require_legacy_logist();
+            }
             $nextVat=null;
             if ($value!=='' && !$body['reset']) {
                 workspace_trip_expense_require_income($values);
                 $copy=$body['copiedExpense']??null;
                 $vat=$body['expenseVat']??($copy['vat']??null);
                 $sameCarrierCopy=$copy!==null && $vat===($copy['vat']??null) && $previousCarrier===$copy['carrier'];
-                $completeLegacy=$copy===null && $vat!==null && ($body['editAction']??null)==='edit'
-                    && workspace_expense_vat_needs_review($values['Y']??null,$previousVat);
+                $completeLegacy=$legacyExpense && $copy===null && isset($body['expenseVat'])
+                    && ($body['editAction']??null)==='edit';
+                if ($legacyExpense && !$completeLegacy) {
+                    throw new ApiError('expense_vat_confirmation_required',
+                        'Откройте «Расход» и укажите, в какое поле перенести старую сумму.',409);
+                }
                 $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null,$sameCarrierCopy,$completeLegacy);
                 $value=workspace_expense_vat_gross($value,$vat['side']??'gross',$nextVat);
             }
@@ -1088,6 +1097,11 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if ($checksCarrier && $key==='S') {
             $nextCarrier=(int)($reference ?: ($carrierNames[vitrine_catalog_key($value)]??0));
             $carrierChanged=$previousCarrier!==$nextCarrier || (!$nextCarrier && $writeValue);
+            if ($carrierChanged && workspace_expense_vat_needs_review($values['Y']??null,
+                workspace_expense_vat_rate($values['tripExpenseVatRate']??null)) &&
+                workspace_expense_vat_carrier_rate($previousCarrier)!==null) {
+                workspace_expense_vat_require_legacy_logist();
+            }
             $carrierResult=['expenseCarrierSelected'=>(bool)$nextCarrier];
         }
         if ($protectField && $fromTripTransport && ($carrierChanged || $writeValue || $fieldColorChange['changed'])) {
