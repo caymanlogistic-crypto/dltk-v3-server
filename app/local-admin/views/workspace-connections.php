@@ -34,9 +34,17 @@ $utc=new DateTimeZone('UTC');
         $timestamp=(new DateTimeImmutable($entry['created_at'],$utc))->setTimezone($timezone);
         $checkCount=count(array_filter($checks,static fn(array $check): bool=>$check['outcome']==='ok'));
         $detailId='connection-details-'.(int)$entry['id'];
+        $transport=$settings['transport']??'vpn';
         $parameters=[
             'OData'=>$settings['method'].' '.$settings['url'],
             'Логин 1С'=>$settings['odataLogin']?:'—',
+            'Подключение'=>match ($transport) {
+                'direct'=>'Прямое HTTPS',
+                'vpn'=>'OpenVPN',
+                default=>'Режим не настроен',
+            },
+        ];
+        if ($transport==='vpn') $parameters+=[
             'Профиль OpenVPN'=>$settings['profile']?:'—',
             'Сервер VPN'=>$settings['remote']?:'—',
             'Логин VPN'=>$settings['vpnLogin']?:'—',

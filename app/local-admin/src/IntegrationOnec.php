@@ -29,10 +29,12 @@ function integration_onec_field_valid(string $field, string $value): bool {
 
 function integration_onec_parameters(): array {
     $config=runtime_config();
+    $mode=$config['ONEC_DEMO_TRANSPORT']??'vpn';
     $port=filter_var($config['ONEC_DEMO_PROXY_PORT']??'',FILTER_VALIDATE_INT,
         ['options'=>['min_range'=>1024,'max_range'=>65535]]);
-    return [
-        'url'=>INTEGRATION_ONEC_URL,
+    $parameters=['url'=>INTEGRATION_ONEC_URL,'transport'=>in_array($mode,['vpn','direct'],true) ? $mode : 'invalid'];
+    if ($mode!=='vpn') return $parameters;
+    return $parameters+[
         'profile'=>$config['ONEC_DEMO_VPN_PROFILE']??'',
         'remote'=>$config['ONEC_DEMO_VPN_REMOTE']??'',
         'vpnLogin'=>$config['ONEC_DEMO_VPN_LOGIN']??'',
@@ -61,11 +63,12 @@ function integration_onec_resource_url(string $resource, array $query): string {
         .'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
 }
 
-function integration_onec_result(int $proxy, bool $tls, int $http, int $error, string $body, int $duration): array {
+function integration_onec_result(int $proxy, bool $tls, int $http, int $error, string $body, int $duration, bool $viaVpn=true): array {
     $rows=null;
     $outcome=match (true) {
         $error===CURLE_OPERATION_TIMEDOUT=>'timeout',
-        $proxy!==200=>'vpn',
+        $viaVpn && $proxy!==200=>'vpn',
+        !$tls && in_array($error,[CURLE_COULDNT_RESOLVE_HOST,CURLE_COULDNT_CONNECT],true)=>'unavailable',
         !$tls=>'tls',
         $error!==CURLE_OK=>'unavailable',
         $http===401=>'credentials',
@@ -85,10 +88,12 @@ function integration_onec_result(int $proxy, bool $tls, int $http, int $error, s
         'durationMs'=>$duration,'rowCount'=>$rows===null ? null : count($rows),'rows'=>$rows];
 }
 
-function integration_onec_http(array $urls, array $keys, ?int $port): array {
-    if ($port===null || !function_exists('curl_multi_init')) {
+function integration_onec_http(array $urls, array $keys, ?int $port, string $transport='vpn'): array {
+    $viaVpn=$transport==='vpn';
+    $invalid=!in_array($transport,['vpn','direct'],true) || ($viaVpn && $port===null);
+    if ($invalid || !function_exists('curl_multi_init')) {
         return array_fill_keys(array_keys($urls),[
-            'proxy'=>null,'tls'=>false,'http'=>null,'outcome'=>$port===null ? 'configuration' : 'unavailable',
+            'proxy'=>null,'tls'=>false,'http'=>null,'outcome'=>$invalid ? 'configuration' : 'unavailable',
             'durationMs'=>0,'rowCount'=>null,'rows'=>null,
         ]);
     }
@@ -101,9 +106,9 @@ function integration_onec_http(array $urls, array $keys, ?int $port): array {
             $connection=curl_init($url);
             $options=[
                 CURLOPT_HTTPGET=>true,
-                CURLOPT_PROXY=>'http://127.0.0.1:'.$port,
-                CURLOPT_NOPROXY=>'',
-                CURLOPT_HTTPPROXYTUNNEL=>true,
+                CURLOPT_PROXY=>$viaVpn ? 'http://127.0.0.1:'.$port : '',
+                CURLOPT_NOPROXY=>$viaVpn ? '' : '*',
+                CURLOPT_HTTPPROXYTUNNEL=>$viaVpn,
                 CURLOPT_FRESH_CONNECT=>true,
                 CURLOPT_FORBID_REUSE=>true,
                 CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
@@ -148,7 +153,7 @@ function integration_onec_http(array $urls, array $keys, ?int $port): array {
                 (float)curl_getinfo($connection,CURLINFO_APPCONNECT_TIME)>0,
                 (int)curl_getinfo($connection,CURLINFO_RESPONSE_CODE),
                 $errors[spl_object_id($connection)]??CURLE_FAILED_INIT,$bodies[$resource],
-                (int)round(1000*curl_getinfo($connection,CURLINFO_TOTAL_TIME)),
+                (int)round(1000*curl_getinfo($connection,CURLINFO_TOTAL_TIME)),$viaVpn,
             );
         }
         return $results;
@@ -168,7 +173,7 @@ function integration_onec_run(array $requests, array $keys, string $source, ?cal
     $state='ok';
     $details=[];
     try {
-        $results=($transport??'integration_onec_http')($urls,$keys,$parameters['proxyPort']);
+        $results=($transport??'integration_onec_http')($urls,$keys,$parameters['proxyPort']??null,$parameters['transport']);
         foreach ($requests as $resource=>$query) {
             $result=$results[$resource];
             if ($state==='ok') $state=$result['outcome'];
