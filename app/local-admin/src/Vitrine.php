@@ -706,7 +706,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             isset($body['paste']['source']) && vitrine_legacy_slot_interval($body['value'])) {
             $pasteData=vitrine_validate_paste($body,$data,$current,$pasteSourceRows);
         } elseif ($normalized === null) {
-            throw new ApiError('invalid_slot','Введите 10 цифр: часы начала и окончания от 00 до 23 и действительную дату ДДММГГ.');
+            throw new ApiError('invalid_slot','Введите часы и дату или два соседних дня, например 08–09/12/26.');
         } else {
             $body['value'] = $normalized;
         }

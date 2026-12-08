@@ -192,6 +192,12 @@ foreach (['2400','1260','999','08','8','abcd'] as $input) verify(vitrine_time_in
 foreach ([
     'Слот?'=>'Слот?',
     ' слот ? '=>'Слот?',
+    '08–09/12/26'=>'08–09/12/26',
+    '08/12/26 - 09/12/26'=>'08–09/12/26',
+    '30/11–01/12/26'=>'30/11–01/12/26',
+    '31/12/26–01/01/27'=>'31/12/26–01/01/27',
+    '31/12-01/01/27'=>'31/12/26–01/01/27',
+    '28–29/02/28'=>'28–29/02/28',
     '0012251026'=>'с 00 до 12 - 25.10.26',
     'с 00 до 12 - 25.10.26'=>'с 00 до 12 - 25.10.26',
     'с 00 до 12 - 25.10.2026'=>'с 00 до 12 - 25.10.26',
@@ -202,7 +208,8 @@ foreach ([
     verify(vitrine_slot_input((string)$input)===$expected,'Slot normalizes '.(string)$input);
     verify(vitrine_clipboard_accepts((string)$input,'slot'),'Slot accepts '.(string)$input);
 }
-foreach (['001225102','001225102026','2412251026','0024251026','0012310426','0012290227','слот? 12'] as $input) {
+foreach (['001225102','001225102026','2412251026','0024251026','0012310426','0012290227','слот? 12',
+    '08–10/12/26','09–08/12/26','08–08/12/26','29/02–01/03/27','31/11–01/12/26','31/12–01/01/00'] as $input) {
     verify(vitrine_slot_input((string)$input)===null,'Invalid slot rejected '.$input);
     verify(!vitrine_clipboard_accepts((string)$input,'slot'),'Invalid slot paste rejected '.$input);
 }

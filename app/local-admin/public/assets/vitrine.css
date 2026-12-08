@@ -3703,6 +3703,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine :is(.ui-date-field,.ui-time-field)>.vitrine-editor-field { padding-inline-end:34px; }
 .vitrine .ui-slot-field>.vitrine-editor-field { padding-inline-end:64px; }
+.vitrine .ui-slot-field>.vitrine-editor-field[data-slot-days] { padding-inline-end:34px; }
 .vitrine .vitrine-table tbody tr > td[data-edit-cell][style*="--preset-cell-fill"] {
   background-color:var(--preset-cell-fill);
   color:var(--preset-cell-text);
