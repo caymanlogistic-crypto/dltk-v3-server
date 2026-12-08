@@ -16,7 +16,7 @@
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=4',
-      'workspace-analytics.js?v=analytics-directions&header-reports=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1','workspace.js?v=analytics-route=1&analytics-width-save=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=analytics-directions&header-reports=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1&analytics-access=1','workspace.js?v=analytics-route=1&analytics-width-save=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -34,7 +34,13 @@
       <nav class="vitrine-catalog-actions" aria-label="Направления и общие отчёты" data-analytics-directions></nav>
       <nav class="vitrine-catalog-actions" aria-label="Разделы сводного отчёта" data-analytics-tabs></nav>
     </section>
-    <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>
+    <div class="analytics-period-band">
+      <?php if (workspace_analytics_can_share()): ?>
+        <div class="analytics-access" role="group" aria-label="Доступ к выбранному отчёту" data-analytics-access hidden></div>
+        <template data-analytics-eye-icon><?php require __DIR__.'/vitrine-eye-icon.php'; ?></template>
+      <?php endif; ?>
+      <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>
+    </div>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"></div>
     </div>

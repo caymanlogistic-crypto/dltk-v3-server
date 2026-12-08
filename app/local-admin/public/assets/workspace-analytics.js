@@ -38,6 +38,10 @@
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
+      const access = document.querySelector('[data-analytics-access]');
+      const eyeIcon = document.querySelector('[data-analytics-eye-icon]');
+      let accessScope = null;
+      const pendingGrants = new Set();
       const marginCatalogUrl = document.querySelector('[data-analytics-margin-catalog]')?.dataset.analyticsMarginCatalog;
       const marginMenu = document.querySelector('[data-analytics-margin-menu]');
       let params = new URLSearchParams(location.search);
@@ -77,6 +81,7 @@
         }
         if (state.has('trip') || report==='trip') {
           query.set('report','trip');
+          if (report!=='trip') query.set('sourceReport',report);
           for (const key of tripKeys) {
             if (state.has(key)) query.set(key,state.get(key));
           }
@@ -454,11 +459,15 @@
           text:tabs[key],total:key==='activity' ? undefined : data.cards[key][0],today:data.todayCounts?.[key]??0,
           next:new URLSearchParams({date,report:key}),active:tab===key
         }));
-        renderNavigation(directionNav,[
-          {text:'Автовывоз',next:new URLSearchParams({date}),active:directionActive && !terminal},
-          {text:'Терминальная обработка',next:new URLSearchParams({date,direction:'terminal'}),active:directionActive && terminal},
-          ...reportLinks
-        ]);
+        const directions = Object.entries({freight:'Автовывоз',terminal:'Терминальная обработка'}).flatMap(([direction,text]) => {
+          const first = data.accessibleReports ? data.accessibleReports[direction]?.[0] : 'summary';
+          if (!first) return [];
+          const next = new URLSearchParams({date});
+          if (direction==='terminal') next.set('direction',direction);
+          if (first!=='summary') next.set('report',first);
+          return [{text,next,active:directionActive && (direction==='terminal')===terminal}];
+        });
+        renderNavigation(directionNav,[...directions,...reportLinks]);
         const sectionLinks = directionActive
           ? Object.entries(tabs).filter(([key]) => !headerReports.includes(key) && Object.hasOwn(data.labels,key))
             .map(([key,label]) => ({text:label,next:reportParams(key),active:tab===key}))
@@ -466,9 +475,49 @@
         renderNavigation(nav,sectionLinks);
       }
 
+      function renderSharing(sharing) {
+        if (!access) return;
+        accessScope = sharing;
+        access.hidden = !sharing;
+        if (!sharing) {
+          access.replaceChildren();
+          return;
+        }
+        const {direction,report,roles} = sharing;
+        access.replaceChildren(...roles.map(({role,label,allowed}) => {
+          const key = [direction,report,role].join(':');
+          const control = button('',async () => {
+            if (pendingGrants.has(key)) return;
+            pendingGrants.add(key);
+            control.setAttribute('aria-busy','true');
+            try {
+              const saved = await api('analytics-access',{direction,report,role,allowed:control.getAttribute('aria-pressed')!=='true'});
+              if (accessScope?.direction===direction && accessScope.report===report) {
+                const current = access.querySelector('[data-analytics-role="'+role+'"]');
+                update(current,saved.allowed);
+              }
+            } finally {
+              pendingGrants.delete(key);
+              control.removeAttribute('aria-busy');
+            }
+          });
+          control.className = 'vitrine-tariff-back analytics-access-toggle';
+          control.dataset.analyticsRole = role;
+          control.setAttribute('aria-label',label);
+          control.append(eyeIcon.content.cloneNode(true),el('span'));
+          function update(target,enabled) {
+            target.setAttribute('aria-pressed',String(enabled));
+            target.querySelector('span').textContent = label+(enabled ? ' видит отчёт' : ' · открыть доступ');
+          }
+          update(control,allowed);
+          return control;
+        }));
+      }
+
       function render(data,tab,report,panel,focus) {
         renderPeriod(data);
         renderTabs(data,tab);
+        renderSharing(data.sharing);
         detachLayout.forEach(detach=>detach());
         detachLayout = [];
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');

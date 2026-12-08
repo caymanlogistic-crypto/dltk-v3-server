@@ -37,10 +37,23 @@ try {
         $diagnostics->startHandler();
     }
     if ($path==='/analytics' || ($path==='/workspace' && ($_GET['section']??null)==='analytics')) {
-        workspace_role_matrix_require('analytics.view');
-        if ($path==='/workspace' && ($_SERVER['REQUEST_METHOD']??'')==='GET') {
-            $query=$_GET;
-            unset($query['section']);
+        $scope=workspace_analytics_access_scope();
+        $query=$_GET;
+        unset($query['section']);
+        if ($scope!==null && !array_diff_key($query,['date'=>true])) {
+            $firstDirection=$scope['freight'] ? 'freight' : 'terminal';
+            $firstReport=$scope[$firstDirection][0]??null;
+            if ($firstReport===null) throw new ApiError('analytics_access','Нет доступных отчётов.',403);
+            if ($firstDirection==='terminal') $query['direction']='terminal';
+            if ($firstReport!=='summary') $query['report']=$firstReport;
+        }
+        if ($scope!==null) {
+            $report=is_string($query['report']??null) ? $query['report'] : 'summary';
+            $direction=($query['direction']??null)==='terminal' || $report==='terminals' ? 'terminal' : 'freight';
+            if ($direction==='terminal' && $report==='logists') $report='managers';
+            workspace_analytics_require_tab($scope,$direction,$report);
+        }
+        if (($_SERVER['REQUEST_METHOD']??'')==='GET' && ($path==='/workspace' || $query!==$_GET)) {
             header('Location: '.app_url_path('/analytics').($query ? '?'.http_build_query($query) : ''),true,302);
             return;
         }

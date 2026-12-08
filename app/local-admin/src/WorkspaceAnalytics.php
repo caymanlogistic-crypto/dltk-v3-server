@@ -25,6 +25,7 @@ function workspace_analytics_width_preferences(array $query,?array $body): array
             'trip-main','trip-terminal','trip-settlements','appendix','appendix-terminal','appendix-settlements','divider'],true)) {
         throw new ApiError('analytics_widths','Таблица отчёта не найдена.',404);
     }
+    workspace_analytics_require_tab(workspace_analytics_access_scope(),$direction,$report);
     if ($body!==null && (array_keys($body)!==['changes'] || !is_array($body['changes']) ||
         array_keys($body['changes'])!==['widths'])) {
         throw new ApiError('analytics_widths','Допустимо менять только ширину столбцов отчёта.');
@@ -600,9 +601,15 @@ function workspace_analytics_unload_address(array $row): string {
     return $addresses ? implode(', ',$addresses) : trim(workspace_string($row['values']['K']??''));
 }
 
-function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side,?array $exception,?string $cardView,bool $terminal): array {
+function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side,?array $exception,?string $cardView,
+    bool $terminal,bool $scoped=false): array {
     $mainView=$terminal ? 'terminal' : 'main';
-    $sections=[$mainView=>$terminal ? 'terminal-expenses' : '', 'settlements'=>'counterparty-settlements'];
+    $sections=[$mainView=>$terminal ? 'terminal-expenses' : ''];
+    if (!$scoped) $sections['settlements']='counterparty-settlements';
+    if ($scoped && (!in_array($view,$terminal ? ['','terminal'] : [''],true) ||
+        $side!==null || ($cardView!==null && $cardView!==$mainView))) {
+        throw new ApiError('analytics_access','Нет доступа к этому разделу карточки рейса.',403);
+    }
     if ($cardView===($terminal ? 'main' : 'terminal')) $cardView=null;
     $views=[];
     foreach ($sections as $key=>$tripView) {
@@ -986,6 +993,11 @@ function workspace_analytics_report(array $query): array {
         $selected='managers';
         unset($query['primary'],$query['secondary'],$query['page']);
     }
+    $direction=$terminal ? 'terminal' : 'freight';
+    $access=workspace_analytics_access_scope();
+    $scoped=$access!==null;
+    $accessReport=$selected==='trip' ? (workspace_analytics_selection($query,'sourceReport')??'') : $selected;
+    workspace_analytics_require_tab($access,$direction,$accessReport);
     $terminalReports=['summary','clients','terminals','managers','trip'];
     $terminalStorage=$selected==='operations' && ($query['filter']??null)==='storage';
     if ($terminal && !$terminalStorage && !in_array($selected,$terminalReports,true)) {
@@ -1015,7 +1027,7 @@ function workspace_analytics_report(array $query): array {
     $done=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['done']));
     $incomplete=array_values(array_filter($weekTrips,static fn(array $trip): bool=>$trip['freight']===null));
     $totals=workspace_analytics_totals($trips);
-    $exceptions=workspace_analytics_exceptions($table,$weekTrips);
+    $exceptions=$scoped ? [] : workspace_analytics_exceptions($table,$weekTrips);
     $todayExceptions=count(array_filter($exceptions,static fn(array $trip): bool=>$trip['lastEdit']!==null
         && workspace_analytics_event_time($trip['lastEdit']['created_at'])->format('Y-m-d')===$today));
     $todayCounts=['exceptions'=>$todayExceptions];
@@ -1064,7 +1076,7 @@ function workspace_analytics_report(array $query): array {
         'exceptions'=>[count($exceptions),$gaps ? 'До порога '.workspace_analytics_money(array_sum($gaps)) : null],
     ];
     $activity=null;
-    if (!workspace_activity_can_report()) {
+    if ($scoped || !workspace_activity_can_report()) {
         unset($choices['activity']);
         if ($selected==='activity') workspace_activity_require_report();
     } elseif (!$terminal) {
@@ -1078,6 +1090,10 @@ function workspace_analytics_report(array $query): array {
             $report==='clients' ? count($trips).' рейсов за период' : null];
     }
     if ($terminal) $cards['terminals']=[count(workspace_analytics_groups($trips,'E')),null];
+    if ($scoped) {
+        $choices=array_intersect_key($choices,array_fill_keys($access[$direction],true));
+        $cards=$todayCounts=[];
+    }
     $filter=workspace_analytics_selection($query,'filter');
     if ($selected==='invoices') {
         $invoices=workspace_analytics_invoices($table,$trips);
@@ -1091,13 +1107,13 @@ function workspace_analytics_report(array $query): array {
         $detail+=['options'=>$options,'selectedOption'=>$filter];
     } elseif ($selected==='trip') {
         $id=workspace_analytics_selection($query,'trip');
-        $trip=array_column($terminal ? $trips : $weekTrips,null,'id')[$id]??null;
+        $trip=array_column($terminal || $scoped ? $trips : $weekTrips,null,'id')[$id]??null;
         if (!$trip || ($loadingDay!==null && $trip['date']!==$loadingDay)) {
             throw new ApiError('analytics_trip','Рейс не найден в выбранном периоде.',404);
         }
         $exception=array_column($exceptions,null,'id')[$id]??null;
         $detail=workspace_analytics_trip_detail($table,$trip,workspace_analytics_selection($query,'view')??'',
-            workspace_analytics_selection($query,'side'),$exception,workspace_analytics_selection($query,'cardView'),$terminal);
+            workspace_analytics_selection($query,'side'),$exception,workspace_analytics_selection($query,'cardView'),$terminal,$scoped);
     } else {
         $detail=match($selected) {
             'summary'=>workspace_analytics_summary($start,$end,$trips,$totals,$loadingDay,$terminal),
@@ -1127,10 +1143,11 @@ function workspace_analytics_report(array $query): array {
     if (isset($detail['rowGroups'])) {
         $detail['rowGroups']=workspace_analytics_activity_page_groups($detail['rowGroups'],$offset,$pageSize);
     }
-    return ['date'=>$date,'from'=>$from,'to'=>$to,'latestDate'=>$latest,
-        'latestLoadingDay'=>$latestLoadingDay,
+    return ['date'=>$date,'from'=>$from,'to'=>$to,
         'weeks'=>workspace_analytics_adjacent_weeks($start),
-        'activityScope'=>$activityScope,'activityDay'=>$activityDay,
-        'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'todayCounts'=>$todayCounts,'tripCount'=>count($trips),
-        'activitySeconds'=>$activity['total']??null,'detail'=>$detail];
+        'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'todayCounts'=>$todayCounts,'detail'=>$detail,
+        'accessibleReports'=>$access,
+        'sharing'=>workspace_analytics_sharing_controls($direction,$selected)]
+        +($scoped ? [] : ['latestDate'=>$latest,'latestLoadingDay'=>$latestLoadingDay,
+            'activityScope'=>$activityScope,'activityDay'=>$activityDay,'tripCount'=>count($trips),'activitySeconds'=>$activity['total']??null]);
 }
