@@ -1539,13 +1539,15 @@
     const wantServices=['B','BL','AZ'].includes(column);
     const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
     const terminalField='td[data-trip-terminal-field]';
+    const margin=element.querySelector('td[data-trip-margin-color]');
+    const refreshMargin=margin && ['F','W','X','Y'].includes(column);
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"],'+serviceFields+','+terminalField)];
     const invoiceComparison=element.querySelector('[data-invoice-comparison]') &&
         ['X','Y','B','E','I','AZ','BA','BB','BD','BL','CV','CX','CZ','DB'].includes(column);
     if (!calculated.some(cell=>cell.dataset.derivedFrom?.split(' ').includes(column)
       || (column==='E' && cell.matches(terminalField))
-      || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields)))) && !invoiceComparison) return;
-    storageRequests.set(row,{element,calculated});
+      || (wantServices && (cell.dataset.column==='BL' || cell.matches(serviceFields)))) && !invoiceComparison && !refreshMargin) return;
+    storageRequests.set(row,{element,calculated,margin});
     if (storageFrame) return;
     storageFrame=requestAnimationFrame(async()=>{
       storageFrame=0;
@@ -1560,6 +1562,9 @@
           if (!response.ok) throw new Error(data.error?.message || 'Не удалось обновить сумму хранения.');
           for (const [id,request] of batch) {
             if (storageRequests.get(id)!==request || cache.get(id)!==request.element) continue;
+            if (request.margin && Object.hasOwn(data.marginColors??{},id)) {
+              request.margin.dataset.tripMarginColor=data.marginColors[id];
+            }
             const terminalBlocked=data.terminalFieldsBlocked?.[id]===true;
             request.element.toggleAttribute('data-trip-terminal-fields-blocked',terminalBlocked);
             const terminalButton=request.element.querySelector('[data-trip-services-button]');

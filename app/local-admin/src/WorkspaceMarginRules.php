@@ -85,13 +85,31 @@ function workspace_margin_rule_minimum(int $income,array $profile): int {
     return max($profile['rubles']*100,intdiv($income*$profile['basis']+9999,10000));
 }
 
+function workspace_margin_rule_for_date(array $rules,string $date): ?array {
+    foreach ($rules as $rule) {
+        if ($rule['starts']<=$date) return $rule;
+    }
+    return null;
+}
+
+function workspace_trip_margin_color(array $rules,?string $date,array $values): string {
+    if (!$rules || $date===null) return '';
+    $income=workspace_trip_amount_minor($values['X']??null);
+    $expense=workspace_trip_amount_minor($values['Y']??null);
+    if ($income===null || $expense===null) return '';
+    $rule=workspace_margin_rule_for_date($rules,$date);
+    if ($rule===null) return '';
+    $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);
+    return $income-$expense<workspace_margin_rule_minimum($income,$profile) ? 'red' : 'green';
+}
+
 function workspace_margin_rule_expense_limit(int $tableId,array $values): ?array {
     $rules=workspace_margin_rule_editions($tableId);
     if (!$rules) return null;
     $date=workspace_margin_trip_date($values['F']??null);
     if ($date===null) throw new ApiError('margin_rule_missing_date','Укажите одну дату рейса в F, чтобы проверить минимальную маржу.');
-    foreach ($rules as $rule) {
-        if ($rule['starts']>$date) continue;
+    $rule=workspace_margin_rule_for_date($rules,$date);
+    if ($rule!==null) {
         $income=workspace_trip_amount_minor($values['X']??null);
         if ($income===null) return null;
         $profile=json_decode($rule['value'],true,flags:JSON_THROW_ON_ERROR);

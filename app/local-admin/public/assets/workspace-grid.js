@@ -84,6 +84,10 @@
     }
     if(envelope.event==='catalog.changed'){
       window.VitrineRows?.catalogPatch(patch);
+      if (slug==='vyvoz' && patch.kind==='margin-rules' && document.querySelector('td[data-trip-margin-color]')) {
+        window.VitrineRows?.refreshManifest({keepViewport:true,reloadRows:true}).catch(e=>error(e.message));
+        return;
+      }
       const refreshed=patch.bindings?.some(binding=>binding.tableSlug===slug &&
         window.VitrineRows?.refreshMonthSummary(binding.fieldKey));
       if (!refreshed) window.VitrineRows?.refreshActiveColumnFilters();
