@@ -271,6 +271,10 @@ try {
     $latest=$journal[array_key_last($journal)];
     verify($error['lastCheck']['outcome']==='credentials' && $latest['checks'][0]['http']===401
         && $latest['parameters']['Адрес API']===INTEGRATION_TELEGRAM_API,'HTTP failure reaches the journal with its sanitized endpoint and code');
+    $invalidResponse=$check('telegram',2,static fn()=>['ok'=>true,'result'=>[]]);
+    $latest=$journal[array_key_last($journal)];
+    verify($invalidResponse['lastCheck']['outcome']==='response' && $latest['checks'][0]['http']===200,
+        'The journal distinguishes an invalid provider response from a transport failure');
     $journalData=json_encode($journal,JSON_THROW_ON_ERROR);
     foreach ([$fakeToken,$fakeMaxToken,$fakeApiKey,$fakeSecret,$fakeMailPassword,'synthetic-private-upstream-message'] as $sensitive) {
         verify(!str_contains($journalData,$sensitive),'Journal does not retain credentials or upstream messages');

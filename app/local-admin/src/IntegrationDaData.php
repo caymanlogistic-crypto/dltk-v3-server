@@ -13,7 +13,7 @@ function integration_dadata_suggestions(string $apiKey, string $method, array $q
         ['Authorization: Token '.$apiKey]);
     $suggestions=$payload['suggestions']??null;
     if (!is_array($suggestions) || !array_is_list($suggestions)) {
-        throw new IntegrationServiceError('response','DaData не вернула список результатов.');
+        throw new IntegrationServiceError('response','DaData не вернула список результатов.',200);
     }
     return $suggestions;
 }

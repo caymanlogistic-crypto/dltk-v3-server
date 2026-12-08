@@ -23,7 +23,7 @@ function integration_max_get_me(string $token, ?callable $transport=null): array
     $username=$bot['username']??null;
     if (!is_int($bot['user_id']??null) || $bot['user_id']<=0 || ($bot['is_bot']??null)!==true
         || ($username!==null && !is_string($username))) {
-        throw new IntegrationServiceError('response','MAX не подтвердил данные бота.');
+        throw new IntegrationServiceError('response','MAX не подтвердил данные бота.',200);
     }
     return ['id'=>$bot['user_id'],'username'=>$username];
 }

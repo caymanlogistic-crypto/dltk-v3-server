@@ -23,7 +23,7 @@ function integration_telegram_request(string $token, string $method, ?array $pay
     $transport??='integration_telegram_http';
     $data=$transport('Telegram',INTEGRATION_TELEGRAM_API.'/bot'.$token.'/'.$method,$payload,[]);
     if (($data['ok']??null)!==true || !is_array($data['result']??null)) {
-        throw new IntegrationServiceError('response','Telegram не подтвердил запрос.');
+        throw new IntegrationServiceError('response','Telegram не подтвердил запрос.',200);
     }
     return $data['result'];
 }
@@ -32,7 +32,7 @@ function integration_telegram_get_me(string $token, ?callable $transport=null): 
     $bot=integration_telegram_request($token,'getMe',null,$transport);
     if (!is_int($bot['id']??null) || $bot['id']<=0 || ($bot['is_bot']??null)!==true
         || !is_string($bot['username']??null) || $bot['username']==='') {
-        throw new IntegrationServiceError('response','Telegram не подтвердил данные бота.');
+        throw new IntegrationServiceError('response','Telegram не подтвердил данные бота.',200);
     }
     return ['id'=>$bot['id'],'username'=>$bot['username']];
 }
