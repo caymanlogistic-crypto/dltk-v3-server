@@ -259,7 +259,7 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
                     $values=array_replace($old['values'],array_intersect_key($values,array_flip(['A','B','C'])));
                 }
                 $clientId=workspace_margin_rule_client_input($values['D'],$old['detail']['clientId']??0);
-                $profile=workspace_margin_rule_profile($values,$clientId,$old===null);
+                $profile=workspace_margin_rule_profile($values,$clientId);
                 $values=workspace_margin_rule_values(workspace_margin_rule_date($values['A']),$profile,$marginClients);
             }
             if ($kind==='clients' && $old) {

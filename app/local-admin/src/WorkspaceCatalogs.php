@@ -172,7 +172,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
                 $ruleClient=array_key_exists('D',$b['marginRule'])
                     ? workspace_margin_rule_client_input($b['marginRule']['D'],$beforeRule['clientId']??0)
                     : ($beforeRule['clientId']??0);
-                $marginRule=workspace_margin_rule_profile($b['marginRule'],$ruleClient,$old===null);
+                $marginRule=workspace_margin_rule_profile($b['marginRule'],$ruleClient);
             }
             $norm=$marginRule===null ? $old['normalized'] : workspace_margin_rule_key($name,$ruleClient);
         }

@@ -100,6 +100,34 @@ if (workspace_margin_rule_minimum(7000000,$individual)!==700000 ||
     workspace_margin_rule_for_date($rules,'2026-11-30',15)['starts']!=='2026-11-01') {
     throw new RuntimeException('Applicable individual rule takes precedence, with date fallback and an inclusive lower tier');
 }
+$marginCases=[
+    [['B'=>'12'],7000000,840000],
+    [['C'=>'5 000'],8500000,500000],
+    [[],7000000,0],
+    [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000000,500000],
+    [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000001,840001],
+    [['B'=>'10','E'=>'70 000','G'=>'7 000'],7000001,700000],
+    [['B'=>'10','E'=>'70 000'],7000001,0],
+    [['E'=>'70 000','G'=>'7 000'],7000000,0],
+];
+foreach ($marginCases as [$values,$income,$expected]) {
+    $profile=workspace_margin_rule_profile($values);
+    if (workspace_margin_rule_minimum($income,$profile)!==$expected ||
+        workspace_margin_rule_profile(workspace_margin_rule_values('2026-12-08',$profile))!==$profile) {
+        throw new RuntimeException('Each optional margin tier must keep its threshold through the directory format.');
+    }
+}
+foreach (['2026-11-30'=>'2026-11-01','2026-12-01'=>'2026-12-01','2026-12-02'=>'2026-12-01'] as $date=>$starts) {
+    if (workspace_margin_rule_for_date($rules,$date,15)['starts']!==$starts) {
+        throw new RuntimeException('The individual rule begins on its effective date.');
+    }
+}
+try {
+    workspace_margin_rule_profile(['G'=>'7 000']);
+    throw new RuntimeException('An upper tier requires an income cutoff.');
+} catch (ApiError $error) {
+    if ($error->publicCode!=='invalid_margin_cutoff') throw $error;
+}
 try {
     workspace_trip_expense_require_income(['X'=>'']);
     throw new RuntimeException('An expense requires a numeric income');

@@ -62,7 +62,8 @@ function workspace_margin_rule_key(string $date,int $clientId): string {
     return $clientId ? $date.':'.$clientId : $date;
 }
 
-function workspace_margin_rule_percent(mixed $value): int {
+function workspace_margin_rule_percent(mixed $value): ?int {
+    if ($value===null || (is_string($value) && trim($value)==='')) return null;
     if (!is_string($value) || !preg_match('/^([0-9]{1,3})(?:[.,]([0-9]{1,2}))?\s*%?$/D',trim($value),$parts)) {
         throw new ApiError('invalid_margin_percent','Укажите процент от 0 до 100, до двух знаков после запятой.');
     }
@@ -71,8 +72,8 @@ function workspace_margin_rule_percent(mixed $value): int {
     return $basis;
 }
 
-function workspace_margin_rule_money(mixed $value,bool $optional): int {
-    if ($optional && ($value==='' || $value===null)) return 0;
+function workspace_margin_rule_money(mixed $value): int {
+    if ($value===null || (is_string($value) && trim($value)==='')) return 0;
     $formatted=is_string($value) ? vitrine_compact_input($value,'money') : null;
     if ($formatted===null || $formatted==='' || !vitrine_compact_integer_in_range($formatted,vitrine_compact_integer_bounds('money'))) {
         throw new ApiError('invalid_margin_amount','Укажите сумму от 1 000 до 9 999 999 ₽ целым числом.');
@@ -80,21 +81,18 @@ function workspace_margin_rule_money(mixed $value,bool $optional): int {
     return (int)str_replace(' ','',$formatted);
 }
 
-function workspace_margin_rule_profile(mixed $values,int $clientId=0,bool $requireCutoff=false): array {
+function workspace_margin_rule_profile(mixed $values,int $clientId=0): array {
     if (!is_array($values)) throw new ApiError('invalid_margin_rule','Заполните параметры минимальной маржи.');
     $profile=['basis'=>workspace_margin_rule_percent($values['B']??null),
-        'rubles'=>workspace_margin_rule_money($values['C']??null,true)];
+        'rubles'=>workspace_margin_rule_money($values['C']??null)];
     if ($clientId) $profile['clientId']=$clientId;
-    $cutoff=$values['E']??'';
-    $above=$values['F']??'';
-    $aboveMinimum=$values['G']??'';
-    if ($cutoff!=='' || $requireCutoff) {
-        $profile['cutoff']=workspace_margin_rule_money($cutoff,false);
-        $profile['aboveBasis']=workspace_margin_rule_percent($above==='' && !$requireCutoff ? ($values['B']??null) : $above);
-        $profile['aboveRubles']=$above==='' && !$requireCutoff && $aboveMinimum===''
-            ? $profile['rubles'] : workspace_margin_rule_money($aboveMinimum,true);
-    } elseif ($above!=='' || $aboveMinimum!=='') {
-        throw new ApiError('invalid_margin_cutoff','Сначала укажите границу дохода.');
+    $cutoff=workspace_margin_rule_money($values['E']??null);
+    $aboveBasis=workspace_margin_rule_percent($values['F']??null);
+    $aboveRubles=workspace_margin_rule_money($values['G']??null);
+    if ($cutoff>0) {
+        $profile+=['cutoff'=>$cutoff,'aboveBasis'=>$aboveBasis,'aboveRubles'=>$aboveRubles];
+    } elseif ($aboveBasis!==null || $aboveRubles>0) {
+        throw new ApiError('invalid_margin_cutoff','Укажите границу дохода для верхней ступени.');
     }
     return $profile;
 }
@@ -144,14 +142,14 @@ function workspace_margin_rule_editions(int $tableId,?array $catalogIds=null): a
 
 function workspace_margin_rule_tier(int $income,array $profile): array {
     if (isset($profile['cutoff']) && $income>$profile['cutoff']*100) {
-        return ['basis'=>$profile['aboveBasis'],'rubles'=>$profile['aboveRubles']];
+        return ['basis'=>$profile['aboveBasis']??null,'rubles'=>$profile['aboveRubles']??0];
     }
     return $profile;
 }
 
 function workspace_margin_rule_minimum(int $income,array $profile): int {
     $tier=workspace_margin_rule_tier($income,$profile);
-    return max($tier['rubles']*100,intdiv($income*$tier['basis']+9999,10000));
+    return max($tier['rubles']*100,intdiv($income*($tier['basis']??0)+9999,10000));
 }
 
 function workspace_margin_rule_for_date(array $rules,string $date,int $clientId=0): ?array {
@@ -200,10 +198,11 @@ function workspace_margin_rule_check_expense(int $tableId,array $values,string $
         if ($cost!==null && $cost<=$max) return false;
         if ($cost!==null && workspace_trip_can_override_minimum_margin()) return true;
         $formatted=number_format($minimum/100,$minimum%100 ? 2 : 0,',',' ');
-        $percent=workspace_margin_rule_percent_label($profile['basis']);
-        $threshold=number_format($profile['rubles'],0,',',' ');
+        $percent=isset($profile['basis']) ? workspace_margin_rule_percent_label($profile['basis']).'%' : null;
+        $threshold=number_format($profile['rubles'],0,',',' ').' ₽';
+        $minimumLabel=$percent===null ? $threshold : ($profile['rubles'] ? $percent.', но не менее '.$threshold : $percent);
         $ruleDate=workspace_margin_rule_date_label($rule['starts']);
-        $reason='По правилу от '.$ruleDate.' минимальная маржа — '.$percent.'%, но не менее '.$threshold.' ₽. Для этого рейса нужно сохранить '.$formatted.' ₽ маржи.';
+        $reason='По правилу от '.$ruleDate.' минимальная маржа — '.$minimumLabel.'. Для этого рейса нужно сохранить '.$formatted.' ₽ маржи.';
         if ($max<0) {
             throw new ApiError('margin_rule_rejected',$reason.' Доход ниже минимума.');
         }

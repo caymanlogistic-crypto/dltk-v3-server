@@ -533,6 +533,10 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $clients=workspace_margin_rule_clients();
         $previous=workspace_margin_rule_values($entry['name'],$stored,$clients);
         $values=array_replace($previous,[$column=>$value]);
+        if ($column==='E' && trim($value)!=='' && !isset($stored['cutoff'])) {
+            $values['F']=$previous['B'];
+            $values['G']=$previous['C'];
+        }
         $payload['name']=workspace_margin_rule_date($values['A']);
         $clientId=$stored['clientId']??0;
         if ($column==='D') {
