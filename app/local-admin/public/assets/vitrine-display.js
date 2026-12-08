@@ -287,8 +287,8 @@
     window.VitrineTheme.apply(state.preset);
     if (red) {
       const shown=color(red);
-      table.style.setProperty('--vitrine-preset-red',shown);
-      table.style.setProperty('--vitrine-preset-red-ink',ink(shown));
+      document.body.style.setProperty('--vitrine-preset-red',shown);
+      document.body.style.setProperty('--vitrine-preset-red-ink',ink(shown));
     }
     if (green) {
       const shown=color(green);

@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&expense-vat-layout=1'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -270,7 +270,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1&unload-row-menu=1&carrier-fleet=1&transport-copy=1&shared-row-operations=1&trip-formula-copy=1')) ?>"></script>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right&audit-v1=1&time-range=1'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&audit-v1=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&audit-v1=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1&expense-vat-layout=1')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js?view-mount=1')) ?>"></script>
   <?php endif; ?>
@@ -289,7 +289,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-undo.js?v=history-targets&view-mount=1&delivered-trip-lock=1&undo-scopes=5')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-delivered.js?v=trip-order-structured&view-mount=2&carrier-only=1&inline-expense-hint=1')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&unload-contacts=2&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&audit-v1=1&margin-override=1&international-order-date=1&shared-order-draft=1&shared-row-operations=1&international-summary=1&expense-distance-formula=2&time-range=1&cargo-weights=1&trip-formula-copy=1&column-status-catalogs=1&driver-documents=2&two-day-slot=1&margin-rule-tiers=1&expense-vat=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&unload-contacts=2&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&audit-v1=1&margin-override=1&international-order-date=1&shared-order-draft=1&shared-row-operations=1&international-summary=1&expense-distance-formula=2&time-range=1&cargo-weights=1&trip-formula-copy=1&column-status-catalogs=1&driver-documents=2&two-day-slot=1&margin-rule-tiers=1&expense-vat=2')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-order-structured-2&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=3&transport-statuses=3&inline-expense-hint=1&driver-documents=1')) ?>"></script>
   <?php endif; ?>

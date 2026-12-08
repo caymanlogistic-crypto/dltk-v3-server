@@ -1020,15 +1020,16 @@
     let initialRate=cell.dataset.expenseVatRate??'';
     const picker=window.VitrineSelect.create(options,initialRate,{showLabels:true});
     picker.field.setAttribute('aria-label','Выбор НДС');
+    picker.field.setAttribute('aria-required','true');
     const canChoose=document.body.hasAttribute('data-expense-vat-can-choose');
     picker.field.disabled=!canChoose;
-    picker.field.classList.add('vitrine-editor-field');
+    picker.field.classList.add('vitrine-editor-field','vitrine-expense-vat-rate');
     const net=element('input','field-input vitrine-editor-field vitrine-money-input');
     net.type='text';
     net.autocomplete='off';
     window.VitrineCompactInput.decimalMoney.bind(net);
     const label=(title,body)=>{
-      const wrapper=element('label','field');
+      const wrapper=element('label','vitrine-editor-field-group');
       wrapper.append(element('span','field-label',title),body);
       return wrapper;
     };
