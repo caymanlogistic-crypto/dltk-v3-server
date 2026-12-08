@@ -20,6 +20,8 @@ const WORKSPACE_TRIP_SERVICES = [
     'move-crane'=>['CM','Крановая операция при перемещении в другой сток','Дополнительные услуги','крановая операция при перемещении'],
     'parties'=>['BI','Несколько товарных партий в одном транспортном средстве','Дополнительные услуги'],
     'slot'=>['CN','Отмена или перенос слота клиентом','Дополнительные услуги','отмена перенос слота'],
+    'cargo-forwarding'=>['DN','Экспедирование груза','Дополнительные услуги'],
+    'paid-slot'=>['DO','Платный слот','Дополнительные услуги'],
 ];
 const WORKSPACE_TRIP_SERVICE_PRIMARY = ['BG'=>'crane','BH'=>'documents','BI'=>'parties','BJ'=>'manual-BJ','BK'=>'manual-BK'];
 const WORKSPACE_TRIP_SERVICE_VARIANTS = [
@@ -32,8 +34,8 @@ const WORKSPACE_TRIP_SERVICE_INPUTS = ['E','I','AZ','BB'];
 function workspace_trip_services_enabled(array $table): bool {
     if (!workspace_trip_storage_enabled($table)) return false;
     $columns=array_column($table['columns'],null,'letter');
-    if (array_diff([...WORKSPACE_TRIP_SERVICE_FIELDS,'BL'],array_keys($columns))) return false;
-    foreach (WORKSPACE_TRIP_SERVICE_NEW_COLUMNS as $column) {
+    if (array_diff([...WORKSPACE_TRIP_CHARGE_FIELDS,...WORKSPACE_TRIP_SERVICE_CATALOG_COLUMNS,'BL'],array_keys($columns))) return false;
+    foreach (WORKSPACE_TRIP_SERVICE_CATALOG_COLUMNS as $column) {
         if (empty($columns[$column]['tripService'])) return false;
     }
     return true;
@@ -612,6 +614,7 @@ function workspace_trip_services_read(int $number,bool $archive): array {
         if (!$saved && str_starts_with($code,'manual-')) continue;
         $items[]=['code'=>$code,'label'=>$label,'section'=>$section,'editable'=>$access[$column],
             'choiceGroup'=>WORKSPACE_TRIP_SERVICE_VARIANTS[$code]??null,
+            'manualAmount'=>in_array($column,WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,true),
             'rate'=>$quotes['rates'][$code]??null,'saved'=>(object)$saved];
     }
     $trip=[];
@@ -726,6 +729,12 @@ function workspace_trip_services_save(array $body): array {
             $base=trim($base);
             $priorBase=isset($prior['base']) ? trim($prior['base']) : null;
             $factor=workspace_trip_service_factor($factor);
+            if (in_array($definition[0],WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,true)) {
+                if ($id!==$code || $quotedRate!==null || $factor!==($base==='' ? '0' : '1')) {
+                    throw new ApiError('invalid_terminal_service','Укажите сумму услуги «'.$definition[1].'».');
+                }
+                if ($base==='') continue;
+            }
             $baseMinor=workspace_trip_amount_minor($base);
             if ($baseMinor===null && $base!=='' &&
                 !($base===$priorBase && in_array($factor,['0','1'],true))) {
