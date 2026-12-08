@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceCatalogs.php';
 require_once __DIR__.'/WorkspaceRoleMatrix.php';
+require_once __DIR__.'/WorkspaceAnalyticsAccess.php';
 require_once __DIR__.'/WorkspaceReports.php';
 require_once __DIR__.'/WorkspaceFleet.php';
 require_once __DIR__.'/WorkspaceFleetDetails.php';
@@ -661,13 +662,15 @@ function workspace_api(string $path): never {
     if ($path==='/api/workspace/activity-sample' && $method==='POST') workspace_activity_ingest();
     if ($path==='/api/workspace/employee-activity' && $method==='GET') workspace_activity_report();
     if ($path==='/api/workspace/analytics' && $method==='GET') {
-        workspace_role_matrix_require('analytics.view');
         require_once __DIR__.'/WorkspaceAnalytics.php';
         header('Cache-Control: no-store');
         json_response(workspace_analytics_report($_GET));
     }
+    if ($path==='/api/workspace/analytics-access') {
+        if ($method!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
+        json_response(workspace_analytics_save_grant(wbody()));
+    }
     if ($path==='/api/workspace/analytics-widths') {
-        workspace_role_matrix_require('analytics.view');
         require_once __DIR__.'/WorkspaceAnalytics.php';
         header('Cache-Control: no-store');
         json_response(workspace_analytics_width_preferences($_GET,$method==='POST' ? wbody() : null));
