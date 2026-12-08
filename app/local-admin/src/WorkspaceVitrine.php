@@ -701,7 +701,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($showMarginColor && $r['id']!==0) {
             $marginDate=workspace_margin_trip_date($values['F']??null)
                 ?? (empty($rowEdits['F']['active']) ? $originalMarginDate : null);
-            $rows[array_key_last($rows)]['tripMarginColor']=workspace_trip_margin_color($marginRules,$marginDate,$values);
+            $marginClientId=isset($links['B']) ? vitrine_trip_people_source_id($links['B'],$refs[(int)$r['id']]['B']??null,
+                $entriesByName['B']??[],workspace_string($values['B']??'')) : 0;
+            $rows[array_key_last($rows)]['tripMarginColor']=workspace_trip_margin_color($marginRules,$marginDate,$values,$marginClientId);
         }
         if ($tripVehicleBrands!==null && isset($visibleFields['S'],$visibleFields['O'])) {
             $rows[array_key_last($rows)]['tripVehicleBrands']=$tripVehicleBrands;
@@ -934,8 +936,20 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $expenseMarginResult=[];
         $expenseToCheck=$key==='Y' && $value!=='' && $value!==$before ? $value : $recalculatedExpense;
         $marginEnabled=workspace_trip_margin_enabled($t);
+        if ($marginEnabled && $key==='Y' && $value!=='' && $value===$before && $formulaChanged) {
+            workspace_trip_expense_require_income($values);
+        }
         if ($expenseToCheck!==null && $marginEnabled) {
-            $expenseMarginOverride=workspace_margin_rule_check_expense($t['id'],$values,$expenseToCheck);
+            $marginClientId=0;
+            if (isset($links['B'])) {
+                $clientReference=wquery('SELECT e.id,e.catalog_id AS catalogId FROM record_references rr
+                    JOIN catalog_entries e ON e.id=rr.entry_id WHERE rr.record_id=? AND rr.field_key=?',
+                    [$r['id'],'B'])->fetch()?:null;
+                $clientCatalogId=(int)$links['B']['id'];
+                $marginClientId=($clientReference && (int)$clientReference['catalogId']===$clientCatalogId) ? (int)$clientReference['id']
+                    : (int)(vitrine_find_catalog_entry($clientCatalogId,workspace_string($values['B']??''),true)['id']??0);
+            }
+            $expenseMarginOverride=workspace_margin_rule_check_expense($t['id'],$values,$expenseToCheck,$marginClientId);
         }
         $driverField=($link['kind']??null)==='fleet-drivers';
         $previousDriver=$driverField ? (int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$r['id']])->fetchColumn() : 0;

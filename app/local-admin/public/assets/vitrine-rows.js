@@ -1540,7 +1540,7 @@
     const serviceFields='td[data-trip-service-result],td[data-trip-storage-date]';
     const terminalField='td[data-trip-terminal-field]';
     const margin=element.querySelector('td[data-trip-margin-color]');
-    const refreshMargin=margin && ['F','W','X','Y'].includes(column);
+    const refreshMargin=margin && ['B','F','W','X','Y'].includes(column);
     const calculated=[...element.querySelectorAll('td[data-derived-source="Тарифы терминалов"],td[data-derived-source="Расчёт рейса"],'+serviceFields+','+terminalField)];
     const invoiceComparison=element.querySelector('[data-invoice-comparison]') &&
         ['X','Y','B','E','I','AZ','BA','BB','BD','BL','CV','CX','CZ','DB'].includes(column);

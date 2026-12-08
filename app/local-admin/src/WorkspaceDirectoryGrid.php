@@ -208,7 +208,9 @@ function workspace_directory_draft_fields(string $directory, array $roles = [], 
                 'E'=>['type'=>'choice','choices'=>array_values(array_unique(workspace_edo_operator_names()))],'F'=>['type'=>'text']]
                 +array_fill_keys(array_keys(workspace_edo_party_roles()),['type'=>'choice','choices'=>workspace_edo_party_role_choices()]),
             $catalogKind==='edo-operators'=>['A'=>$name,'B'=>$name],
-            $catalogKind==='margin-rules'=>array_map(static fn(string $kind): array=>$name+['compactInput'=>$kind],workspace_margin_rule_inputs()),
+            $catalogKind==='margin-rules'=>array_combine(array_keys(workspace_margin_rule_inputs()),array_map(static fn(string $kind,string $column): array=>array_replace($name,[
+                'compactInput'=>$kind,'allowEmpty'=>in_array($column,['C','G'],true)]),
+                workspace_margin_rule_inputs(),array_keys(workspace_margin_rule_inputs()))),
             $catalogKind==='carriers'=>['A'=>$name,'B'=>$optionalAssignment,'C'=>$optionalAssignment,
                 'E'=>array_replace($optionalAssignment,['type'=>'choice','choices'=>workspace_carrier_logist_choices()])],
             $catalogKind==='clients'=>workspace_directory_draft_fields('clients'),

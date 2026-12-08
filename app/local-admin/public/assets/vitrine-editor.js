@@ -832,7 +832,8 @@
       return;
     }
     if (editor.cell.dataset.kind === 'password' && editor.field.value === '') { close(); return; }
-    if (!reset && !clear && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') && !hasDraft(editor)) {
+    if (!reset && !clear && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') &&
+        !editor.cell.hasAttribute('data-draft-allow-empty') && !hasDraft(editor)) {
       close();
       return;
     }
@@ -940,7 +941,8 @@
         else report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       }
       position();
-      if (!isTripGrid || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
+      if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
+          || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
           || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
         editor.field.focus({preventScroll:true});
       }
@@ -1209,7 +1211,8 @@
     const typeEditor = isContainerTypeCell(cell);
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
     const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
-    const searchableCatalog = tripLogistEditor || isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
+    const marginClient = document.body.dataset.vitrineCatalogKind==='margin-rules' && cell.dataset.column==='D';
+    const searchableCatalog = marginClient || tripLogistEditor || isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
     const catalogOptions = () => {
       if (tripLogistEditor) {
         const selected=cell.dataset.selectedChoice;
@@ -1221,7 +1224,7 @@
         return [automatic,...choices,...previous];
       }
       const required = cell.hasAttribute('data-required-choice');
-      const options = required ? [] : [{value:'',label:cell.hasAttribute('data-selected-choice') ? 'По ID ЭДО' : 'Не выбран'}];
+      const options = required ? [] : [{value:'',label:marginClient ? 'Для всех' : (cell.hasAttribute('data-selected-choice') ? 'По ID ЭДО' : 'Не выбран')}];
       const items = isStatus ? (window.vitrineStatusCatalog?.statuses || []).map(status => ({value:status.name,label:status.name,color:status.color})) : choices.map(option => {
         if (!option || typeof option !== 'object') return {value:String(option),label:unloadEditor ? window.VitrineTripUnload.addressLabel(String(option)) : String(option)};
         return option;

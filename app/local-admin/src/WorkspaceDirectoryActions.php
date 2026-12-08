@@ -96,8 +96,13 @@ function workspace_catalog_row_action(string $directory, array $body): array {
             $payload['carrierDetails']=workspace_carrier_details(['B'=>$values['B']??'','edoId'=>$values['C']??'']);
             $payload['logist']=$values['E']??'';
         }
+        $normalized=match ($kind) {
+            'edo-counterparties'=>workspace_edo_party_key($name,$payload['edoParty']),
+            'margin-rules'=>workspace_margin_rule_key($name,workspace_margin_rule_client_input($values['D']??'')),
+            default=>vitrine_status_key($payload['operatorCode']??$name),
+        };
         $previous = wquery('SELECT id,revision FROM catalog_entries WHERE catalog_id=? AND normalized=? AND active=FALSE',
-            [$catalogId,$kind==='edo-counterparties' ? workspace_edo_party_key($name,$payload['edoParty']) : vitrine_status_key($payload['operatorCode']??$name)])->fetch();
+            [$catalogId,$normalized])->fetch();
         if ($previous) $payload += ['id'=>(int)$previous['id'],'revision'=>(int)$previous['revision']];
         return workspace_catalog_save($payload);
     }

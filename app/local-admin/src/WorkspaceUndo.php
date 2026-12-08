@@ -599,14 +599,19 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
     if ($table==='records' && $before!==null && !(int)$before['archived']) {
         $previousValues=workspace_undo_image($current['values_json']??null);
         $nextValues=workspace_undo_image($before['values_json']);
-        if (!empty($nextValues['tripExpenseMarginOverride'])
-            && workspace_trip_amount_minor($nextValues['Y']??null)!==workspace_trip_amount_minor($previousValues['Y']??null)
+        $nextExpense=workspace_trip_amount_minor($nextValues['Y']??null);
+        $amountChanged=$nextExpense!==workspace_trip_amount_minor($previousValues['Y']??null);
+        $formulaChanged=($nextValues['tripFormulas']['Y']??null)!==($previousValues['tripFormulas']['Y']??null);
+        if ($nextExpense!==null && ($amountChanged || $formulaChanged)
             && wquery('SELECT slug FROM table_definitions WHERE id=?',[$before['table_id']])->fetchColumn()==='vyvoz') {
-            if (!workspace_trip_can_override_minimum_margin()) {
-                throw new ApiError('margin_rule_override_forbidden','Восстановить расход с маржой ниже минимума может старший логист.',403);
+            workspace_trip_expense_require_income($nextValues);
+            if ($amountChanged && !empty($nextValues['tripExpenseMarginOverride'])) {
+                if (!workspace_trip_can_override_minimum_margin()) {
+                    throw new ApiError('margin_rule_override_forbidden','Восстановить расход с маржой ниже минимума может старший логист.',403);
+                }
+                $actor=workspace_current_user();
+                workspace_trip_expense_max_enqueue((int)$before['row_num'],$actor['name']);
             }
-            $actor=workspace_current_user();
-            workspace_trip_expense_max_enqueue((int)$before['row_num'],$actor['name']);
         }
     }
     $key = wjson([$table,$args]);

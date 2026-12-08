@@ -78,6 +78,7 @@ function workspace_directory_excel_entries(array $schema): array {
     $terminalDetails=$kind==='terminals-main' && isset($schema['labels']['E'])
         ? workspace_client_catalog_metadata('catalog_details_'.$id) : null;
     $palette=array_column(workspace_palette(),'name','fill');
+    $marginClients=$kind==='margin-rules' ? workspace_margin_rule_clients() : [];
     foreach ($entries as $entryId=>&$entry) {
         $detail=$secondary[$entryId]??null;
         if ((in_array($kind,['unload-points','managers'],true) && !$detail) || !empty($detail['review_required'])) {
@@ -93,7 +94,7 @@ function workspace_directory_excel_entries(array $schema): array {
             'carriers'=>$base+($detail??workspace_carrier_values([])),
             'edo-operators'=>workspace_edo_operator_values($entry),
             'edo-counterparties'=>workspace_edo_party_values($entry['name'],$detail??[]),
-            'margin-rules'=>workspace_margin_rule_values($entry['name'],$detail??[]),
+            'margin-rules'=>workspace_margin_rule_values($entry['name'],$detail??[],$marginClients),
             'status','order-statuses','assignment-statuses','etrn-statuses','etrn-signing-statuses'=>$base+['B'=>$palette[$entry['color']]??''],
             'dropoff-points'=>$base+($detail??workspace_dropoff_profile([])),
             'managers'=>workspace_manager_values($detail),
@@ -107,6 +108,14 @@ function workspace_directory_excel_entries(array $schema): array {
 
 function workspace_directory_excel_header(array $labels,array $sheet,string $kind,array $displayOnlyLabels): array {
     $header=array_filter(array_map('trim',$sheet[1]??[]),'strlen');
+    $legacyMargin=$kind==='margin-rules' && in_array('Минимум, %',$header,true) && in_array('Минимум, ₽',$header,true);
+    if ($legacyMargin) {
+        $header=array_map(static fn(string $label): string=>match ($label) {
+            'Минимум, %'=>$labels['B'],
+            'Минимум, ₽'=>$labels['C'],
+            default=>$label,
+        },$header);
+    }
     $exportedContacts=($labels['C']??'')==='Основной контакт' && in_array('Контакты',$header,true);
     if ($exportedContacts) $labels['C']='Контакты';
     $allowed=[...array_values($labels),...$displayOnlyLabels,'ID записи','Версия записи','Строка'];
@@ -118,6 +127,7 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
     if ($kind==='terminals-main') $required=array_diff_key($required,WORKSPACE_TERMINAL_REQUISITE_LABELS);
     if ($kind==='carriers') $required=array_diff_key($required,['D'=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
     if ($kind==='edo-counterparties') unset($required['E']);
+    if ($legacyMargin) $required=array_intersect_key($required,array_flip(['A','B','C']));
     if (count($header)!==count(array_unique($header)) || array_diff($header,$allowed) ||
         array_diff($required,$header) || (in_array('ID записи',$header,true)!==in_array('Версия записи',$header,true))) {
         directory_xlsx_error('Проверьте заголовки первой строки. Нужны столбцы: '.implode(', ',$labels).'.');
@@ -134,8 +144,9 @@ function workspace_directory_excel_payload(array $schema,array $values,?array $o
     if (in_array($kind,['roles','employees'],true)) return workspace_access_excel_payload($kind,$values,$old);
     if ($kind==='margin-rules') {
         $date=workspace_margin_rule_date($values['A']);
-        workspace_margin_rule_profile($values);
-        return [$date,$payload+['name'=>$date,'marginRule'=>$values]];
+        $clientId=workspace_margin_rule_client_input($values['D']??'',$old['detail']['clientId']??0);
+        workspace_margin_rule_profile($values,$clientId);
+        return [workspace_margin_rule_key($date,$clientId),$payload+['name'=>$date,'marginRule'=>$values]];
     }
     if ($kind==='edo-counterparties') {
         $name=workspace_catalog_validate_name($values['A']);
@@ -191,6 +202,7 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
         $key=$kind==='fleet-vehicles' ? workspace_fleet_plate_key($entry['name']) : $entry['normalized'];
         $keys[$key][]=(int)$id;
     }
+    $marginClients=$kind==='margin-rules' ? workspace_margin_rule_clients() : [];
     $aliases=in_array($kind,['clients','terminals-main'],true) ? workspace_client_catalog_aliases($schema['id']) : [];
     $seen=$names=$operations=[];
     $counts=['added'=>0,'updated'=>0,'archived'=>0,'restored'=>0,'unchanged'=>0];
@@ -204,7 +216,6 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
             if ($kind==='carriers') $values['D']=workspace_carrier_edo_operator(workspace_carrier_edo_id($values['C']));
             if ($kind==='edo-counterparties') $values=workspace_edo_party_values($values['A'],workspace_edo_party_profile($values));
             if ($kind==='edo-operators') $values['A']=workspace_edo_operator_code($values['A']);
-            if ($kind==='margin-rules') $values=workspace_margin_rule_values(workspace_margin_rule_date($values['A']),workspace_margin_rule_profile($values));
             if ($kind==='employees') {
                 if (!in_array($values['C'],['','Скрыт'],true)) directory_xlsx_error('Пароли сотрудников задаются только в карточке.');
                 $values['C']='Скрыт';
@@ -221,7 +232,14 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
             }
             if (!$id) {
                 $lookup=$kind==='employees' ? $values['B'] : $values['A'];
-                if (in_array($kind,['managers','unload-points','margin-rules','edo-counterparties',...WORKSPACE_FLEET_KINDS],true)) {
+                if ($kind==='margin-rules') {
+                    $clientId=0;
+                    if ($values['D']!=='') {
+                        $clientId=(int)array_search(vitrine_catalog_key($values['D']),
+                            array_map('vitrine_catalog_key',$marginClients),true);
+                    }
+                    $lookup=workspace_margin_rule_key(workspace_margin_rule_date($values['A']),$clientId);
+                } elseif (in_array($kind,['managers','unload-points','edo-counterparties',...WORKSPACE_FLEET_KINDS],true)) {
                     $lookupValues=$values;
                     if ($kind==='managers') $lookupValues['E']='';
                     if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) {
@@ -235,6 +253,14 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
                 if (count($matches)>1) directory_xlsx_error('Найдено несколько записей с таким названием. Укажите ID записи и её версию.');
                 $id=$matches[0]??0;
                 $old=$entries[$id]??null;
+            }
+            if ($kind==='margin-rules') {
+                if (!isset($positions[$schema['labels']['E']]) && $old) {
+                    $values=array_replace($old['values'],array_intersect_key($values,array_flip(['A','B','C'])));
+                }
+                $clientId=workspace_margin_rule_client_input($values['D'],$old['detail']['clientId']??0);
+                $profile=workspace_margin_rule_profile($values,$clientId,$old===null);
+                $values=workspace_margin_rule_values(workspace_margin_rule_date($values['A']),$profile,$marginClients);
             }
             if ($kind==='clients' && $old) {
                 foreach (WORKSPACE_CLIENT_REQUISITE_LABELS as $column=>$label) {

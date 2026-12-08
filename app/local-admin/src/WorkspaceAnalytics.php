@@ -108,6 +108,7 @@ function workspace_analytics_trip_source(array $table,string $from,string $to): 
                 $terminal=$dc!==null && $dd!==null ? $dc-$dd : null;
                 $trips[]=[
                     'id'=>(int)$candidate['id'],'row'=>$row['rowIndex'],'archive'=>(bool)$archive,'date'=>$candidate['day'],
+                    'clientReference'=>$row['references']['B']??null,
                     'sourceDate'=>workspace_margin_trip_date(json_decode($candidate['trip_date']??'null',true)),
                     'done'=>workspace_trip_delivered_name($status??'') || $status==='Сдан · исходный статус',
                     'override'=>$canViewExpense && (bool)$candidate['margin_override'],
@@ -400,6 +401,8 @@ function workspace_analytics_exceptions(array $table,array $trips): array {
     $marginCatalogs=array_filter(vitrine_bound_catalog_menu([$table]),
         static fn(array $catalog): bool=>$catalog['kind']==='margin-rules');
     $editions=workspace_margin_rule_editions($table['id'],array_column($marginCatalogs,'id'));
+    $clientLink=vitrine_catalog_links($table)['B']??null;
+    $clientNames=$editions && $clientLink ? vitrine_trip_people_catalog_names($clientLink['id']) : [];
     $edits=[];
     if (workspace_role_matrix_can('journal.history')) {
         $ids=array_column($flagged,'id');
@@ -415,11 +418,12 @@ function workspace_analytics_exceptions(array $table,array $trips): array {
     foreach ($flagged as $trip) {
         $income=$trip['amounts']['X']; $minimum=$ruleDate=null;
         if ($income!==null && $trip['sourceDate']!==null) {
-            foreach ($editions as $edition) {
-                if ($edition['starts']>$trip['sourceDate']) continue;
-                $minimum=workspace_margin_rule_minimum($income,json_decode($edition['value'],true,flags:JSON_THROW_ON_ERROR));
+            $clientId=$clientLink ? vitrine_trip_people_source_id($clientLink,$trip['clientReference'],$clientNames,
+                workspace_string($trip['values']['B']??'')) : 0;
+            $edition=workspace_margin_rule_for_date($editions,$trip['sourceDate'],$clientId);
+            if ($edition!==null) {
+                $minimum=workspace_margin_rule_minimum($income,$edition['profile']);
                 $ruleDate=$edition['starts'];
-                break;
             }
         }
         $result[]=$trip+['minimum'=>$minimum,'ruleDate'=>$ruleDate,'limit'=>$minimum===null ? null : $income-$minimum,

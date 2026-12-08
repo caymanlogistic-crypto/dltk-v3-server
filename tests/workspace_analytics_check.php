@@ -87,6 +87,25 @@ if (workspace_trip_margin_color($marginRules,'2026-12-08',$atLimit)!=='green' ||
     workspace_trip_margin_color($marginRules,'2026-12-08',['X'=>'78 000,51'])!=='') {
     throw new RuntimeException('Margin color must use the effective rule, precise boundary and complete amounts');
 }
+$individual=['clientId'=>15,'rubles'=>5000,'basis'=>1000,'cutoff'=>70000,'aboveBasis'=>1200,'aboveRubles'=>0];
+$rules=[
+    ['starts'=>'2027-01-01','value'=>wjson(['rubles'=>7000,'basis'=>900])],
+    ['starts'=>'2026-12-01','value'=>wjson($individual)],
+    $marginRules[1],
+];
+if (workspace_margin_rule_minimum(7000000,$individual)!==700000 ||
+    workspace_margin_rule_minimum(7000001,$individual)!==840001 ||
+    workspace_margin_rule_for_date($rules,'2027-01-01',15)['starts']!=='2026-12-01' ||
+    workspace_margin_rule_for_date($rules,'2027-01-01',16)['starts']!=='2027-01-01' ||
+    workspace_margin_rule_for_date($rules,'2026-11-30',15)['starts']!=='2026-11-01') {
+    throw new RuntimeException('Applicable individual rule takes precedence, with date fallback and an inclusive lower tier');
+}
+try {
+    workspace_trip_expense_require_income(['X'=>'']);
+    throw new RuntimeException('An expense requires a numeric income');
+} catch (ApiError $error) {
+    if ($error->publicCode!=='expense_income_required') throw $error;
+}
 $charges=['train'=>['base'=>'38000','factor'=>'1','discount'=>['baseMinor'=>4000000]]];
 $items=workspace_trip_services_client_items(['BK'=>'38000','BJ'=>'0','BG'=>'1500'],['segments'=>[]],
     ['client:BE'=>[['days'=>2,'rate'=>250000]]],$charges,230000,[]);
