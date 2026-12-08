@@ -2,6 +2,8 @@
 declare(strict_types=1);
 const APP_MARKER = 'dltk-v3-server-v1';
 const WORKSPACE_ENFORCE_DATE_RESTRICTIONS = false;
+const VYVOZ_DOCUMENT_BOT_LOOKUP = '/api/integrations/vyvoz-documents/lookup';
+const VYVOZ_DOCUMENT_BOT_MARKS = '/api/integrations/vyvoz-documents/marks';
 function project_root(): string { return dirname(__DIR__,3); }
 final class ApiError extends RuntimeException {
     public function __construct(public string $publicCode,public string $publicMessage,public int $httpStatus=400,public array $details=[]) { parent::__construct($publicCode); }
@@ -113,10 +115,11 @@ function app_frame_headers(bool $embeddedCatalog=false): void {
     header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ".configured_origin(runtime_config()['WS_URL'])."; frame-ancestors $ancestors; base-uri 'none'; form-action 'self'");
 }
 
-function secure_request(): void {
+function secure_request(bool $documentBot=false): void {
     $config=runtime_config();$origin=configured_origin($config['APP_URL']);$authority=substr($origin,strpos($origin,'://')+3);
     if(strtolower($_SERVER['HTTP_HOST']??'')!==$authority)throw new ApiError('invalid_host','Неизвестный адрес сервера.',403);
     header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');app_frame_headers();
+    if ($documentBot) return; // These exact routes authenticate with a dedicated header and never open a session.
     ini_set('display_errors','0');ini_set('log_errors','0');ini_set('session.use_strict_mode','1');
     session_name($config['APP_SESSION_COOKIE']);
     session_set_cookie_params(['httponly'=>true,'secure'=>str_starts_with($origin,'https://'),'samesite'=>'Strict','path'=>app_url_path('/')]);

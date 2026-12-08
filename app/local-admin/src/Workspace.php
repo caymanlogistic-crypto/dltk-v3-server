@@ -59,6 +59,8 @@ function workspace_user(int $id): ?array {
     return $u;
 }
 function workspace_current_user(): array {
+    if (class_exists(WorkspaceVyvozDocumentBot::class,false) &&
+        ($actor=WorkspaceVyvozDocumentBot::actor())!==null) return $actor;
     static $user;
     if($user)return $user;
     $u=isset($_SESSION['user_id'])?workspace_user((int)$_SESSION['user_id']):null;
