@@ -4937,7 +4937,27 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   white-space:nowrap;
 }
 .analytics-layout { display:grid; align-items:start; min-width:0; gap:12px; }
-.analytics-layout.has-panel { grid-template-columns:minmax(625px,2fr) minmax(0,3fr); }
+.analytics-layout.has-panel {
+  --analytics-divider-width:12px;
+  --analytics-list-min:360px;
+  --analytics-panel-min:420px;
+  --analytics-panel-space:calc(100% - var(--analytics-divider-width));
+  --analytics-default-list-width:max(625px,calc(var(--analytics-panel-space) * .4));
+  grid-template-columns:
+    clamp(var(--analytics-list-min),var(--analytics-list-size,var(--analytics-default-list-width)),calc(var(--analytics-panel-space) - var(--analytics-panel-min)))
+    var(--analytics-divider-width) minmax(0,1fr);
+  column-gap:0;
+}
+.analytics-panel-divider { position:relative; align-self:stretch; }
+.vitrine .analytics-panel-divider > .display-column-resize { inset-inline:0; width:auto; }
+.analytics-panel-divider > .display-column-resize::before {
+  content:"";
+  position:absolute;
+  inset-block-start:12px;
+  inset-inline-start:50%;
+  block-size:24px;
+  border-inline-start:1px solid var(--line);
+}
 .analytics-list,.analytics-panel {
   min-width:0;
   padding:12px;
@@ -5024,6 +5044,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 @media(max-width:1320px) {
   .analytics-layout.has-panel { grid-template-columns:minmax(0,1fr); }
+  .analytics-panel-divider { display:none; }
 }
 @media(max-width:850px) {
   .analytics-page .ws-table :is(th,td) { padding-inline:3px; }
