@@ -84,19 +84,10 @@
   }
   let invalidateOrderStatusOptions;
   if (isTripGrid) {
-    const statusColumns = {
-      'client-order-statuses':'B',
-      'slot-color-statuses':'C',
-      'unload-color-statuses':'K',
-      'dropoff-color-statuses':'M',
-      'slot-application-color-statuses':'N',
-      'driver-color-statuses':'P',
-      'carrier-color-statuses':'S',
-      'load-date-color-statuses':'F',
-      'load-time-color-statuses':'G',
-      'income-color-statuses':'X',
-      'expense-color-statuses':'Y',
-    };
+    const statusColumns = Object.fromEntries([
+      ['client-order-statuses','B'],
+      ...Object.entries(fieldColorLists).map(([column,{directory}])=>[directory,column]),
+    ]);
     const pending = new Set(), refreshed = new Map();
     const delay = scope?.delay ?? window.setTimeout.bind(window);
     let timer = null, loading = false, retried = false;
