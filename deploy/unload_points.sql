@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS unload_point_contacts (
     entry_id BIGINT NOT NULL,
     name VARCHAR(160) NOT NULL DEFAULT '',
     phone VARCHAR(100) NOT NULL DEFAULT '',
+    phone_extension VARCHAR(12) CHARACTER SET ascii DEFAULT NULL,
     email VARCHAR(254) NOT NULL DEFAULT '',
     original TEXT NOT NULL,
     is_primary BOOLEAN NOT NULL DEFAULT FALSE,

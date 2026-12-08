@@ -4492,6 +4492,34 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .ws-ticket-actions button { white-space:normal; }
 .vitrine .vitrine-catalog-dialog .modal-body { display:grid; gap:12px; padding:16px; }
 .vitrine .vitrine-catalog-dialog .modal-body p { margin:0; color:var(--text-muted); }
+.vitrine .vitrine-unload-contacts-dialog { width:min(520px,calc(100vw - 24px)); }
+.vitrine .vitrine-unload-contacts-dialog[open],
+.vitrine .vitrine-unload-contacts-dialog > form:not(.modal-foot) {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  overflow:hidden;
+}
+.vitrine .vitrine-unload-contacts-dialog > form:not(.modal-foot) { max-height:inherit; }
+.vitrine .vitrine-unload-contacts-dialog .modal-head h2 { min-width:0; overflow-wrap:anywhere; }
+.vitrine .vitrine-unload-contacts-dialog .modal-body { align-content:start; }
+.vitrine .vitrine-unload-contacts-dialog .modal-foot { flex-wrap:wrap; }
+.vitrine .vitrine-unload-contacts-dialog [data-unload-contact-list] { display:grid; gap:10px; }
+.vitrine .vitrine-unload-contacts-dialog fieldset {
+  min-inline-size:0;
+  margin:0;
+  padding:10px;
+  border:1px solid var(--line);
+}
+.vitrine-unload-contact-fields { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:8px; }
+.vitrine-unload-contact-fields .field-input { min-width:0; }
+.vitrine-unload-contact-field-full { grid-column:1 / -1; }
+.vitrine-unload-contact-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-block:8px 0; }
+.vitrine .vitrine-unload-contacts-dialog :is(details,[data-trip-unload-contact-list]) { overflow-wrap:anywhere; }
+.vitrine .vitrine-unload-contacts-dialog details { margin-top:8px; }
+@media (max-width:380px) {
+  .vitrine-unload-contact-fields { grid-template-columns:minmax(0,1fr); }
+}
 .vitrine.vitrine-catalog-page .vitrine-table { --vitrine-default-width-C:180px; }
 .vitrine .vitrine-client-relations-dialog { inset:auto; margin:0; max-height:calc(100dvh - 20px); width:570px; overflow:visible; }
 .vitrine .vitrine-client-relations-dialog [hidden] { display:none; }
