@@ -886,6 +886,10 @@
       editor.expenseVat.amountField().focus({preventScroll:true});
       return;
     }
+    if (expenseVat && editor.expenseVat.needsBasisConfirmation()) {
+      report('Подтвердите сумму кнопкой «В расход с НДС» или «В расход без НДС».','danger');
+      return;
+    }
     const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
       : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.cargoWeights ? editor.cargoWeights.value()
@@ -1059,8 +1063,6 @@
     };
     const previousFormula=legacyExpense ? cell.dataset.formula : null;
     const savedGross=cell.textContent.trim();
-    const legacyNote=legacyExpense ? element('p','vitrine-editor-note') : null;
-    if (legacyNote) panel.append(legacyNote);
     const rateLine=element('div','vitrine-expense-vat-rate-line');
     const vatAmount=element('output','vitrine-expense-vat-amount');
     rateLine.append(picker.element,vatAmount);
@@ -1090,11 +1092,6 @@
       gross.disabled=net.disabled=disabled || !allowConfirmation;
       picker.field.disabled=disabled || !canChoose();
       for (const button of legacyButtons) button.disabled=disabled || !allowConfirmation;
-      if (legacyNote) {
-        const previous=previousFormula ? ' ('+previousFormula+')' : '';
-        legacyNote.textContent='Сохранённый расход — '+savedGross+' ₽'+previous+'. '+
-          (allowConfirmation ? 'Укажите, в какое поле перенести сумму.' : 'Подтвердить старый расход может логист.');
-      }
     }
     function focusField() {
       if (canChoose() && !picker.resolveValue()) return picker.field;
@@ -1112,6 +1109,7 @@
       (minor%100 ? ','+String(minor%100).padStart(2,'0') : '');
     const initialGross=gross.value;
     let side='gross';
+    let legacyBasisChosen=false;
     let updatingGross=false;
     let formulaPreview;
     let formulaTimer;
@@ -1163,11 +1161,13 @@
     gross.addEventListener('input',()=>{
       if (updatingGross) return;
       side='gross';
+      legacyBasisChosen=legacyExpense;
       recalculate();
       previewFormula();
     });
     net.addEventListener('input',()=>{
       side='net';
+      legacyBasisChosen=legacyExpense;
       recalculate();
       if (active?.expenseVat?.net===net) active.paste=null;
     });
@@ -1184,7 +1184,8 @@
         if (rate!==null) picker.replaceOptions(options,rate);
         recalculate();
       },
-      dirty:()=>picker.resolveValue()!==initialRate || side==='net',
+      dirty:()=>picker.resolveValue()!==initialRate || side==='net' || legacyBasisChosen,
+      needsBasisConfirmation:()=>legacyExpense && !legacyBasisChosen,
       input:()=>({side,rate:picker.resolveValue(),value:side==='gross' ? gross.value : net.value}),
       amountField:()=>side==='gross' ? gross : net,
       focusField,
@@ -1480,7 +1481,7 @@
     field.setAttribute('aria-label', marginClient ? 'Юрлицо' : 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
-    if (expenseVatEditor && cell.hasAttribute('data-expense-vat-needs-review')) initialValue='';
+    if (expenseVatEditor) initialValue=initialValue.trim();
     if (marginClient || tripModeEditor || cell.hasAttribute('data-selected-choice')) initialValue=initialChoice;
     if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
