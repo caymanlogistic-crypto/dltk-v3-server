@@ -11,8 +11,12 @@ function workspace_trip_field_status_directories(): array {
         'S'=>['directory'=>'carrier-color-statuses','title'=>'Статусы перевозчика','label'=>'Статус перевозчика'],
         'F'=>['directory'=>'load-date-color-statuses','title'=>'Статусы даты загрузки','label'=>'Статус даты загрузки'],
         'G'=>['directory'=>'load-time-color-statuses','title'=>'Статусы времени загрузки','label'=>'Статус времени загрузки'],
+        'H'=>['directory'=>'container-number-color-statuses','title'=>'Статусы номера КТК','label'=>'Статус номера КТК'],
+        'I'=>['directory'=>'container-type-color-statuses','title'=>'Статусы типа контейнера','label'=>'Статус типа контейнера'],
         'X'=>['directory'=>'income-color-statuses','title'=>'Статусы дохода','label'=>'Статус дохода'],
         'Y'=>['directory'=>'expense-color-statuses','title'=>'Статусы расхода','label'=>'Статус расхода'],
+        'AC'=>['directory'=>'orderer-color-statuses','title'=>'Статусы заказчика','label'=>'Статус заказчика'],
+        'AE'=>['directory'=>'consignee-color-statuses','title'=>'Статусы грузополучателя','label'=>'Статус грузополучателя'],
     ];
 }
 
@@ -56,6 +60,9 @@ function workspace_client_order_statuses(bool $refresh = false,string $directory
         ],
         'carrier-color-statuses'=>[
             'confirmed'=>['id'=>1,'label'=>'Рейс подтверждён перевозчиком','color'=>workspace_directory_color('Жёлтый')],
+        ],
+        'orderer-color-statuses', 'consignee-color-statuses'=>[
+            'clarifying'=>['id'=>1,'label'=>'Уточняется','color'=>workspace_directory_color('Оранжевый')],
         ],
         default=>[],
     };

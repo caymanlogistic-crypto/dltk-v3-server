@@ -238,7 +238,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $fieldColorLists=[];
     foreach ($projecting ? [] : workspace_trip_field_status_directories() as $column=>$details) {
         if (workspace_trip_field_status_can($t,$column,'view')) {
-            $fieldColorLists[$column]=['label'=>$details['label'],
+            $fieldColorLists[$column]=['label'=>$details['label'],'directory'=>$details['directory'],
                 'statuses'=>workspace_active_client_order_statuses(false,$details['directory'])];
         }
     }
