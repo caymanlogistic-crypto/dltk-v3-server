@@ -1,34 +1,43 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/IntegrationClients.php';
+
 const INTEGRATION_MAIL_HOST='mail.dltkmsk.ru';
+const INTEGRATION_MAIL_PORTS=['IMAP'=>993,'SMTP'=>465];
 
 function integration_mail_field_valid(string $field, string $value): bool {
     if ($value==='' || strlen($value)>256 || preg_match('/[\x00-\x1f\x7f]/',$value)) return false;
     return $field==='password' || ($field==='login' && preg_match('/^\S+$/uD',$value)===1);
 }
 
-function integration_mail_check(string $login, string $password, ?callable $authenticate=null): void {
+function integration_mail_check(string $login, string $password, ?callable $authenticate=null): array {
     $authenticate??='integration_mail_authenticate';
-    $results=[];
+    $results=$checks=[];
     $outcome='ok';
-    foreach (['IMAP','SMTP'] as $protocol) {
+    foreach (INTEGRATION_MAIL_PORTS as $protocol=>$port) {
+        $started=hrtime(true);
+        $kind='ok';
         try {
             $authenticate($protocol,INTEGRATION_MAIL_HOST,$login,$password);
-            $results[]="$protocol: вход подтверждён.";
         } catch (IntegrationServiceError $error) {
-            if ($error->kind==='credentials') {
-                if ($outcome==='ok') $outcome='credentials';
-                $results[]="$protocol: не приняты учётные данные.";
-            } else {
-                $outcome='unavailable';
-                $results[]="$protocol: не удалось проверить подключение.";
-            }
+            $kind=$error->kind==='credentials' ? 'credentials' : 'unavailable';
         } catch (Throwable) {
-            $outcome='unavailable';
-            $results[]="$protocol: не удалось проверить подключение.";
+            $kind='unavailable';
         }
+        if ($kind==='unavailable' || $outcome==='ok') $outcome=$kind;
+        $results[]=$protocol.': '.match ($kind) {
+            'ok'=>'вход подтверждён.',
+            'credentials'=>'не приняты учётные данные.',
+            default=>'не удалось проверить подключение.',
+        };
+        $checks[]=['label'=>"$protocol $port",'outcome'=>$kind,'durationMs'=>(int)round((hrtime(true)-$started)/1000000)];
     }
-    if ($outcome!=='ok') throw new IntegrationServiceError($outcome,implode(' ',$results));
+    return [
+        'outcome'=>$outcome,
+        'message'=>$outcome==='ok' ? 'Почта подтвердила вход по IMAP и SMTP.' : implode(' ',$results),
+        'parameters'=>['Сервер'=>INTEGRATION_MAIL_HOST,'Подключение'=>'IMAP и SMTP по TLS'],
+        'checks'=>$checks,
+    ];
 }
 
 function integration_mail_unavailable(): never {
@@ -37,7 +46,7 @@ function integration_mail_unavailable(): never {
 
 function integration_mail_authenticate(string $protocol, string $host, string $login, string $password): void {
     if ($host!==INTEGRATION_MAIL_HOST) integration_mail_unavailable();
-    $port=match($protocol) { 'IMAP'=>993, 'SMTP'=>465 };
+    $port=INTEGRATION_MAIL_PORTS[$protocol]??throw new LogicException('Unsupported mail protocol.');
     $context=stream_context_create(['ssl'=>[
         'verify_peer'=>true,
         'verify_peer_name'=>true,

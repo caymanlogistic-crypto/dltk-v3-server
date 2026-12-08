@@ -24,6 +24,14 @@ function mail_commands(string $protocol, string $login, string $password, array 
 $directory=sys_get_temp_dir().'/dltk-integrations-'.bin2hex(random_bytes(6));
 mkdir($directory,0700);
 $config=$directory.'/runtime.ini';
+$journal=[];
+$check=static function(string $provider,int $version,?callable $transport=null,?callable $mailAuthenticate=null) use (&$journal): array {
+    $record=static function(string $name,string $source,string $outcome,int $duration,array $parameters,array $checks) use (&$journal): void {
+        $journal[]=['provider'=>$name,'outcome'=>$outcome,'parameters'=>$parameters,'checks'=>$checks];
+    };
+    return integrations_check($provider,$version,$transport,$mailAuthenticate,$record);
+};
+
 $settings=[
     'APP_URL'=>'http://127.0.0.1:10080','WS_URL'=>'ws://127.0.0.1:10081',
     'DB_NAME'=>'unused','DB_USER'=>'unused','DB_PASSWORD'=>'','PRIVATE_DIR'=>str_replace('\\','/',$directory),
@@ -99,9 +107,9 @@ try {
             'Mail uses the approved host and saved AUTH credentials');
         $mailProtocols[]=$protocol;
     };
-    verify(integrations_check('mail',2,null,$mailProbe)['lastCheck']['outcome']==='ok','Mock mail authorization succeeds');
+    verify($check('mail',2,null,$mailProbe)['lastCheck']['outcome']==='ok','Mock mail authorization succeeds');
     verify($mailProtocols===['IMAP','SMTP'],'Mail check authenticates to both protocols');
-    $partial=integrations_check('mail',2,null,static function(string $protocol): void {
+    $partial=$check('mail',2,null,static function(string $protocol): void {
         if ($protocol==='SMTP') throw new IntegrationServiceError('credentials','upstream-secret-placeholder');
     });
     verify($partial['lastCheck']['outcome']==='credentials'
@@ -133,14 +141,14 @@ try {
     verify(integrations_reveal('max','token',1)===$fakeMaxToken
         && !str_contains(file_get_contents($directory.'/integrations.enc'),$fakeMaxToken),'MAX token uses encrypted storage');
     $maxCalls=0;
-    $maxCheck=integrations_check('max',1,static function($service,$url,$payload,$headers) use ($fakeMaxToken,&$maxCalls): array {
+    $maxCheck=$check('max',1,static function($service,$url,$payload,$headers) use ($fakeMaxToken,&$maxCalls): array {
         $maxCalls++;
         verify($service==='MAX' && $url==='https://platform-api2.max.ru/me' && $payload===null
             && $headers===['Authorization: '.$fakeMaxToken],'MAX uses only GET /me with header authorization');
         return ['user_id'=>12345678901,'is_bot'=>true,'username'=>null];
     });
     verify($maxCalls===1 && $maxCheck['lastCheck']['outcome']==='ok','MAX accepts a bot with a nullable username');
-    $notBot=integrations_check('max',1,static fn()=>['user_id'=>1,'is_bot'=>false,'username'=>'example']);
+    $notBot=$check('max',1,static fn()=>['user_id'=>1,'is_bot'=>false,'username'=>'example']);
     verify($notBot['lastCheck']['outcome']==='response','MAX must confirm a bot identity');
     $maxGroup=-12345678901234;
     $maxSend=static function($service,$url,$payload,$headers) use ($fakeMaxToken,$maxGroup): array {
@@ -225,8 +233,8 @@ try {
         $calls[]='suggest';
         return ['suggestions'=>[['unrestricted_value'=>'QA address','data'=>['postal_code'=>'123456','fias_id'=>'qa']]]];
     };
-    verify(integrations_check('telegram',1,$mock)['lastCheck']['outcome']==='ok','Telegram probe succeeds by repeating getMe only');
-    verify(integrations_check('dadata',1,$mock)['lastCheck']['outcome']==='ok','DaData probe succeeds');
+    verify($check('telegram',1,$mock)['lastCheck']['outcome']==='ok','Telegram probe succeeds by repeating getMe only');
+    verify($check('dadata',1,$mock)['lastCheck']['outcome']==='ok','DaData probe succeeds');
     verify($calls===['getMe','find'],'Settings probes never send or query Telegram updates');
     verify(integration_telegram_send_message(integrations_enabled_keys('telegram')['token'],-123,'QA payload',$mock)===10,
         'Mock transport confirms sendMessage without network');
@@ -240,7 +248,7 @@ try {
     catch(IntegrationServiceError $error) { verify($error->kind==='disabled','Disabled service yields explicit status'); }
     try { integrations_save('telegram',1,true,[]); throw new RuntimeException('Stale save accepted'); }
     catch(ApiError $error) { verify($error->httpStatus===409,'Stale save is rejected'); }
-    $errorProbe=integrations_check('dadata',1,static fn()=>throw new IntegrationServiceError('rate_limit','DaData занята.'));
+    $errorProbe=$check('dadata',1,static fn()=>throw new IntegrationServiceError('rate_limit','DaData занята.'));
     verify(integrations_status('dadata',$errorProbe)['lastCheck']['outcome']==='rate_limit','Provider failure remains distinct from saved key');
     $changed=integrations_save('dadata',1,true,['apiKey'=>str_repeat('b',32)]);
     verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
@@ -254,6 +262,23 @@ try {
     file_put_contents($directory.'/integrations.enc',$legacyEnvelope);
     verify(integrations_read()===$current && file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,
         'Four-provider store loads with empty 1C without rewriting existing settings');
+    $providers=array_unique(array_column($journal,'provider'));
+    verify(!array_diff(['telegram','dadata','max','mail'],$providers),'Each connection check records an attempt');
+    $mailFailures=array_values(array_filter($journal,static fn(array $entry): bool=>$entry['provider']==='mail' && $entry['outcome']==='credentials'));
+    verify(count($mailFailures)===1 && array_column($mailFailures[0]['checks'],'label')===['IMAP 993','SMTP 465']
+        && array_column($mailFailures[0]['checks'],'outcome')===['ok','credentials'],'Mail logs each protocol and the combined outcome');
+    $error=$check('telegram',2,static fn()=>throw new IntegrationServiceError('credentials','synthetic-private-upstream-message',401));
+    $latest=$journal[array_key_last($journal)];
+    verify($error['lastCheck']['outcome']==='credentials' && $latest['checks'][0]['http']===401
+        && $latest['parameters']['Адрес API']===INTEGRATION_TELEGRAM_API,'HTTP failure reaches the journal with its sanitized endpoint and code');
+    $invalidResponse=$check('telegram',2,static fn()=>['ok'=>true,'result'=>[]]);
+    $latest=$journal[array_key_last($journal)];
+    verify($invalidResponse['lastCheck']['outcome']==='response' && $latest['checks'][0]['http']===200,
+        'The journal distinguishes an invalid provider response from a transport failure');
+    $journalData=json_encode($journal,JSON_THROW_ON_ERROR);
+    foreach ([$fakeToken,$fakeMaxToken,$fakeApiKey,$fakeSecret,$fakeMailPassword,'synthetic-private-upstream-message'] as $sensitive) {
+        verify(!str_contains($journalData,$sensitive),'Journal does not retain credentials or upstream messages');
+    }
     $onec=integrations_save('onec-demo',0,false,['login'=>'demo.odata','password'=>'1234']);
     $onecStatus=integrations_status('onec-demo',$onec);
     verify($onecStatus['canCheck'] && !str_contains(json_encode($onecStatus),'demo.odata'),

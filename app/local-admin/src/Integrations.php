@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/IntegrationClients.php';
+require_once __DIR__.'/IntegrationTelegram.php';
+require_once __DIR__.'/IntegrationDaData.php';
+require_once __DIR__.'/IntegrationMax.php';
 require_once __DIR__.'/IntegrationMail.php';
 require_once __DIR__.'/IntegrationOnec.php';
 
@@ -17,6 +20,13 @@ const INTEGRATION_REQUIRED_FIELDS=[
     'mail'=>['login','password'],
     'max'=>['token'],
     'onec-demo'=>['login','password'],
+];
+const INTEGRATION_NAMES=[
+    'telegram'=>'Telegram',
+    'dadata'=>'DaData',
+    'mail'=>'Системная почта',
+    'max'=>'MAX',
+    'onec-demo'=>'1С ДЛТК (Демо)',
 ];
 
 function integrations_superadmin(): bool {
@@ -124,9 +134,10 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
         if ($field!=='password') $value=trim($value);
         if ($value==='') continue;
         $valid=match ($provider) {
+            'telegram'=>integration_telegram_token_valid($value),
             'mail'=>integration_mail_field_valid($field,$value),
             'onec-demo'=>integration_onec_field_valid($field,$value),
-            default=>integration_key_valid($field,$value,$provider),
+            default=>integration_key_valid($value),
         };
         if (!$valid) {
             throw new ApiError('integration_input','Проверьте формат ключей.',422);
@@ -170,7 +181,9 @@ function integrations_reveal(string $provider, string $field, int $version): str
     return $settings['keys'][$field];
 }
 
-function integrations_check(string $provider, int $version, ?callable $transport=null, ?callable $mailAuthenticate=null): array {
+function integrations_check(
+    string $provider, int $version, ?callable $transport=null, ?callable $mailAuthenticate=null, ?callable $recordCheck=null
+): array {
     $settings=integrations_read()[$provider];
     integrations_version($settings,$version);
     $keys=$settings['keys'];
@@ -181,31 +194,46 @@ function integrations_check(string $provider, int $version, ?callable $transport
         $check=integration_onec_check($keys,$transport)+['checkedAt'=>gmdate('c')];
         return integrations_store_check($provider,$version,$check);
     }
-    $outcome='ok';
-    $message=match($provider) {
-        'telegram'=>'Telegram подтвердил данные бота.',
-        'dadata'=>'DaData нашла организацию по проверочному ИНН.',
-        'mail'=>'Почта подтвердила вход по IMAP и SMTP.',
-        'max'=>'MAX подтвердил данные бота.',
+    $started=hrtime(true);
+    $probe=$provider==='mail'
+        ? integration_mail_check($keys['login'],$keys['password'],$mailAuthenticate)
+        : integrations_http_probe($provider,$keys,$transport);
+    require_once __DIR__.'/IntegrationConnectionJournal.php';
+    ($recordCheck??'integration_connection_journal_add')($provider,'Интеграции · Проверить',$probe['outcome'],
+        (int)round((hrtime(true)-$started)/1000000),$probe['parameters'],$probe['checks']);
+    return integrations_store_check($provider,$version,[
+        'outcome'=>$probe['outcome'],'message'=>$probe['message'],'checkedAt'=>gmdate('c'),
+    ]);
+}
+
+function integrations_http_probe(string $provider, array $keys, ?callable $transport): array {
+    [$endpoint,$operation,$message]=match ($provider) {
+        'telegram'=>[INTEGRATION_TELEGRAM_API,'GET getMe','Telegram подтвердил данные бота.'],
+        'dadata'=>[INTEGRATION_DADATA_API,'POST findById/party','DaData нашла организацию по проверочному ИНН.'],
+        'max'=>[INTEGRATION_MAX_API,'GET /me','MAX подтвердил данные бота.'],
     };
+    $started=hrtime(true);
+    $outcome='ok';
+    $status=null;
     try {
         if ($provider==='telegram') {
             integration_telegram_get_me($keys['token'],$transport);
         } elseif ($provider==='max') {
             integration_max_get_me($keys['token'],$transport);
-        } elseif ($provider==='mail') {
-            integration_mail_check($keys['login'],$keys['password'],$mailAuthenticate);
         } elseif (!integration_dadata_find_company($keys['apiKey'],'7721581040',null,$transport)) {
-            throw new IntegrationServiceError('response','DaData не нашла организацию по проверочному ИНН.');
+            throw new IntegrationServiceError('response','DaData не нашла организацию по проверочному ИНН.',200);
         }
+        $status=200;
     } catch (IntegrationServiceError $error) {
         $outcome=$error->kind;
         $message=$error->getMessage();
+        $status=$error->httpStatus;
     } catch (Throwable) {
         $outcome='unavailable';
         $message='Не удалось проверить подключение.';
     }
-    return integrations_store_check($provider,$version,['outcome'=>$outcome,'message'=>$message,'checkedAt'=>gmdate('c')]);
+    $checks=[['label'=>$operation,'outcome'=>$outcome,'http'=>$status,'durationMs'=>(int)round((hrtime(true)-$started)/1000000)]];
+    return ['outcome'=>$outcome,'message'=>$message,'parameters'=>['Адрес API'=>$endpoint,'Операция'=>$operation],'checks'=>$checks];
 }
 
 function integrations_store_check(string $provider, int $version, array $check): array {
