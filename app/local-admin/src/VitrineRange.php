@@ -185,7 +185,7 @@ function vitrine_save_range(?string $directory, array $body): array {
                 if ($row<=0) continue;
                 if ($paste && ($changes['Y']['value']??'')!=='' && !empty($byRow[$row]['expenseVatNeedsReview'])) {
                     throw new ApiError('expense_vat_confirmation_required',
-                        'Y'.$row.' · Откройте «Расход» и укажите, в какое поле перенести старую сумму.',409);
+                        'Y'.$row.' · Откройте «Расход» и подтвердите сумму в редакторе.',409);
                 }
                 $protected=array_intersect_key($changes,WORKSPACE_TRIP_DELIVERED_FIELDS);
                 if (isset($changes['W']) && WorkspaceTripFormula::usesDistance($byRow[$row]['tripFormulas']['Y']??null)) {

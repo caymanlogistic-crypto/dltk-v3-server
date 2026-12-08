@@ -872,7 +872,7 @@
       return;
     }
     if (copiedExpense && editor.cell.hasAttribute('data-expense-vat-needs-review')) {
-      report('Укажите, в какое поле перенести старую сумму.','danger');
+      report('Введите сумму с НДС или без НДС вручную.','danger');
       return;
     }
     if (expenseVat && !expenseVat.rate) {
@@ -884,10 +884,6 @@
     if (expenseVat && !expenseVat.value.trim()) {
       report('Укажите сумму расхода.','danger');
       editor.expenseVat.amountField().focus({preventScroll:true});
-      return;
-    }
-    if (expenseVat && editor.expenseVat.needsBasisConfirmation()) {
-      report('Подтвердите сумму кнопкой «В расход с НДС» или «В расход без НДС».','danger');
       return;
     }
     const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
@@ -1061,37 +1057,16 @@
       wrapper.append(element('span','field-label',title),body);
       return wrapper;
     };
-    const previousFormula=legacyExpense ? cell.dataset.formula : null;
     const savedGross=cell.textContent.trim();
     const rateLine=element('div','vitrine-expense-vat-rate-line');
     const vatAmount=element('output','vitrine-expense-vat-amount');
     rateLine.append(picker.element,vatAmount);
     gross.removeAttribute('aria-label');
     panel.append(label('Расход с НДС',expenseFormulaField(gross)),label('Выбор НДС',rateLine,'div'),label('Расход без НДС',net));
-    const legacyButtons=[];
-    if (legacyExpense) {
-      const actions=element('div','vitrine-editor-actions');
-      for (const [field,title,value] of [
-        [gross,'В расход с НДС',previousFormula??savedGross],
-        [net,'В расход без НДС',savedGross],
-      ]) {
-        const button=element('button','btn btn-secondary',title);
-        button.type='button';
-        button.addEventListener('click',()=>{
-          field.value=value;
-          field.dispatchEvent(new Event('input',{bubbles:true}));
-          field.focus({preventScroll:true});
-        });
-        legacyButtons.push(button);
-        actions.append(button);
-      }
-      panel.append(actions);
-    }
     function syncFields(disabled=false) {
       const allowConfirmation=canConfirm();
       gross.disabled=net.disabled=disabled || !allowConfirmation;
       picker.field.disabled=disabled || !canChoose();
-      for (const button of legacyButtons) button.disabled=disabled || !allowConfirmation;
     }
     function focusField() {
       if (canChoose() && !picker.resolveValue()) return picker.field;
@@ -1109,7 +1084,6 @@
       (minor%100 ? ','+String(minor%100).padStart(2,'0') : '');
     const initialGross=gross.value;
     let side='gross';
-    let legacyBasisChosen=false;
     let updatingGross=false;
     let formulaPreview;
     let formulaTimer;
@@ -1161,13 +1135,11 @@
     gross.addEventListener('input',()=>{
       if (updatingGross) return;
       side='gross';
-      legacyBasisChosen=legacyExpense;
       recalculate();
       previewFormula();
     });
     net.addEventListener('input',()=>{
       side='net';
-      legacyBasisChosen=legacyExpense;
       recalculate();
       if (active?.expenseVat?.net===net) active.paste=null;
     });
@@ -1184,8 +1156,7 @@
         if (rate!==null) picker.replaceOptions(options,rate);
         recalculate();
       },
-      dirty:()=>picker.resolveValue()!==initialRate || side==='net' || legacyBasisChosen,
-      needsBasisConfirmation:()=>legacyExpense && !legacyBasisChosen,
+      dirty:()=>picker.resolveValue()!==initialRate || side==='net',
       input:()=>({side,rate:picker.resolveValue(),value:side==='gross' ? gross.value : net.value}),
       amountField:()=>side==='gross' ? gross : net,
       focusField,

@@ -962,7 +962,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     && ($body['editAction']??null)==='edit';
                 if ($legacyExpense && !$completeLegacy) {
                     throw new ApiError('expense_vat_confirmation_required',
-                        'Откройте «Расход» и укажите, в какое поле перенести старую сумму.',409);
+                        'Откройте «Расход» и подтвердите сумму в редакторе.',409);
                 }
                 $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null,$sameCarrierCopy,$completeLegacy);
                 $value=workspace_expense_vat_gross($value,$vat['side']??'gross',$nextVat);
