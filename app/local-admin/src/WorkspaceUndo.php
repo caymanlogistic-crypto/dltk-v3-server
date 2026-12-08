@@ -743,8 +743,10 @@ function workspace_undo_markup_rows(int|string $batchId): array {
         FROM workspace_undo_changes
         WHERE batch_id=? AND table_name='records' AND before_row->>'$.archived'='0' AND after_row->>'$.archived'='0'
         AND after_row->>'$.table_id'=(SELECT id FROM table_definitions WHERE slug='vyvoz')
-        AND NOT (JSON_EXTRACT(before_row->>'$.values_json','$.tripServiceCommissionOverrides') <=>
-            JSON_EXTRACT(after_row->>'$.values_json','$.tripServiceCommissionOverrides'))",[$batchId])->fetchAll(PDO::FETCH_COLUMN));
+        AND (NOT (JSON_EXTRACT(before_row->>'$.values_json','$.tripServiceCommissionOverrides') <=>
+            JSON_EXTRACT(after_row->>'$.values_json','$.tripServiceCommissionOverrides'))
+        OR NOT (JSON_EXTRACT(before_row->>'$.values_json','$.tripServiceClientPriceOverrides') <=>
+            JSON_EXTRACT(after_row->>'$.values_json','$.tripServiceClientPriceOverrides')))",[$batchId])->fetchAll(PDO::FETCH_COLUMN));
 }
 
 function workspace_undo_markup_totals(array $rows): array {

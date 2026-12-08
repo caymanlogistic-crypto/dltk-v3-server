@@ -750,7 +750,7 @@ function workspace_api(string $path): never {
                     !workspace_trip_invoice_field_allowed($r['field_key'],'view',(int)$r['table_id'])) continue;
                 $serviceFields=match ($r['category']) {
                     'terminal-services'=>['BL',...WORKSPACE_TRIP_SERVICE_FIELDS],
-                    'terminal-service-commission'=>['BL','BK'],
+                    'terminal-service-commission','terminal-service-client-price'=>['BL','BK'],
                     'terminal-storage-terminal','terminal-storage-client'=>['BL',...WORKSPACE_TRIP_STORAGE_FIELDS,...WORKSPACE_TRIP_STORAGE_INPUTS],
                     default=>array_intersect([$r['field_key']],[...WORKSPACE_TRIP_SERVICE_FIELDS,...array_keys(WORKSPACE_TRIP_STORAGE_DATES)]),
                 };
@@ -760,7 +760,7 @@ function workspace_api(string $path): never {
                         break;
                     }
                 }
-                if ($r['category']==='terminal-service-commission' && $r['before_value']!==null) {
+                if (in_array($r['category'],['terminal-service-commission','terminal-service-client-price'],true) && $r['before_value']!==null) {
                     require_once __DIR__.'/WorkspaceTripServices.php';
                     if (workspace_trip_storage_client_catalog((int)$r['table_id'])===null) {
                         $r['before_value']=$r['after_value']=null;

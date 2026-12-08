@@ -102,6 +102,21 @@ storage_check(workspace_trip_service_commission_changes(['train'=>''],$manualCom
     [],'Clearing commission restores the automatic amount');
 storage_check(workspace_trip_service_commission_changes([],$manualCommission,['train'=>['factor'=>'0']],null,false),
     [],'Removing processing clears its saved commission');
+$discountedProcessing=['train'=>['base'=>'41000','factor'=>'1','discount'=>['baseMinor'=>5125000]]];
+$clientPrice=workspace_trip_service_client_price_changes(['train'=>'53 500,50'],[],$discountedProcessing,true);
+storage_check($clientPrice,['train'=>5350050],'Store a fixed client processing price as integer kopecks');
+$priceItems=workspace_trip_services_client_items(
+    ['BK'=>'41 000','CN'=>'900'],$termsStorage(0,2),[],$discountedProcessing,100000,['train'=>225000],$clientPrice);
+storage_check([$priceItems['BK'],$priceItems['CN']],[5350050,90000],
+    'Fixed client processing price replaces the discounted charge and does not change other items');
+$discountedProcessing['train']['base']='39000';
+$priceItems=workspace_trip_services_client_items(
+    ['BK'=>'39 000'],$termsStorage(0,2),[],$discountedProcessing,100000,[],$clientPrice);
+storage_check($priceItems['BK'],5350050,'Changed terminal cost does not change the fixed client price');
+storage_check(workspace_trip_service_client_price_changes(['train'=>''],$clientPrice,$discountedProcessing,true),[],
+    'Clearing the fixed client price restores automatic calculation');
+storage_check(workspace_trip_service_client_price_changes([],$clientPrice,['train'=>['factor'=>'0']],true),[],
+    'Removing processing clears its saved client price');
 $inspection=['inspection-100'=>['factor'=>'1']];
 workspace_trip_service_validate_variants([], $processing+$inspection);
 workspace_trip_service_validate_variants([], $processing+['train:2'=>['factor'=>'1']]);

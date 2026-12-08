@@ -507,12 +507,13 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $tripServices=$servicesEnabled ? ($values['tripServices']??null) : null;
         $storageOverrides=$servicesEnabled ? ($values['tripStorageOverrides']??[]) : [];
         $commissionOverrides=$servicesEnabled ? ($values['tripServiceCommissionOverrides']??[]) : [];
+        $clientPriceOverrides=$servicesEnabled ? ($values['tripServiceClientPriceOverrides']??[]) : [];
         $serviceDateEdits=array_intersect_key($values['tripServiceDateEdits']??[],$servicesAccess,WORKSPACE_TRIP_STORAGE_DATES);
         $manualGrey=workspace_vitrine_supports_row_selection($t['slug']) && ($values['tripManualGrey']??null)===true;
         $logistAccountId=$readTripLogist ? (int)($values['tripLogistAccountId']??0) : 0;
         unset($values['tripLogistAccountId']);
         unset($values['tripFormulas'],$values['tripChargeOptions'],$values['tripServices'],$values['tripStorageOverrides'],
-            $values['tripServiceCommissionOverrides'],
+            $values['tripServiceCommissionOverrides'],$values['tripServiceClientPriceOverrides'],
             $values['tripServiceDateEdits'],$values['tripManualGrey']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
         $originalMarginDate=$showMarginColor ? workspace_margin_trip_date($values['F']??null) : null;
@@ -655,7 +656,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $clientItems=workspace_trip_services_client_items(
                 $values,$storage['clientBreakdown']??null,$storageOverrides,
                 $tripServices??workspace_trip_services_legacy($values,$tripChargeOptions),
-                workspace_trip_service_commission_rate($clientProfile),$commissionOverrides);
+                workspace_trip_service_commission_rate($clientProfile),$commissionOverrides,$clientPriceOverrides);
             $clientTotal=$clientItems===null ? '—' : workspace_trip_amount_label(array_sum($clientItems));
         }
         if ($terminalTotalsRequested) {
@@ -729,6 +730,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($tripChargeOptions) $rows[array_key_last($rows)]['tripChargeOptions']=$tripChargeOptions;
         if ($tripServices!==null && $servicesAccess) $rows[array_key_last($rows)]['tripServices']=$tripServices;
         if ($commissionOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripServiceCommissionOverrides']=$commissionOverrides;
+        if ($clientPriceOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripServiceClientPriceOverrides']=$clientPriceOverrides;
         if (!$terminalFieldsBlocked && $clientTotal!==null) $rows[array_key_last($rows)]['tripServicesClientTotal']=$clientTotal;
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;
