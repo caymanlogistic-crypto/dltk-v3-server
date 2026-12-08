@@ -91,8 +91,9 @@
         if (next.get('report')==='terminals' ||
             next.get('report')==='operations' && next.get('filter')==='storage') next.set('direction','terminal');
         const terminal = next.get('direction')==='terminal';
-        if (terminal && next.get('report')==='managers') {
-          for (const key of ['report','page',...drillKeys]) next.delete(key);
+        if (terminal && next.get('report')==='logists') {
+          for (const key of ['page',...drillKeys]) next.delete(key);
+          next.set('report','managers');
         }
         if (next.get('cardView')===(terminal ? 'main' : 'terminal')) next.delete('cardView');
         const report = next.get('report') || 'summary';
