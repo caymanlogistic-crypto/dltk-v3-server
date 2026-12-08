@@ -24,7 +24,7 @@ $canCreateTicket = workspace_tickets_can_create();
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       ...(function_exists('diagnostics_enabled') && diagnostics_enabled() ? ['vitrine-diagnostics.js?v=coverage-1'] : []),
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=4',
-      'workspace-analytics.js?v=analytics-directions&header-reports=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&diagnostics=1','workspace.js?v=analytics-route=1&diagnostics=1&analytics-width-save=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=analytics-directions&header-reports=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&diagnostics=1&unload-points=1','workspace.js?v=analytics-route=1&diagnostics=1&analytics-width-save=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
   <?php if ($canCreateTicket): ?>
