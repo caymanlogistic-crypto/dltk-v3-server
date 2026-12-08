@@ -281,9 +281,11 @@
               td.append(link);
             } else {
               const duration = detail.durationColumns?.includes(index);
+              const content = value?.text??value;
               td.textContent = duration && value!=null ? activityDuration(value)
-                : value==null || !isFooter && value==='' ? '—' : (value?.text??value);
-              if (td.textContent && td.textContent!=='—') td.title = td.textContent;
+                : content==null || !isFooter && content==='' ? '—' : content;
+              if (value?.wrap) td.classList.add('analytics-wrap-text');
+              else if (td.textContent && td.textContent!=='—') td.title = td.textContent;
             }
             tr.append(td);
           });
