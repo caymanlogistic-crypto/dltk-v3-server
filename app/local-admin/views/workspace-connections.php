@@ -51,6 +51,9 @@ $utc=new DateTimeZone('UTC');
             'Логин VPN'=>($settings['vpnLogin']??'')?:'—',
             'Порт прокси'=>$settings['proxyPort']??'—',
         ];
+        if ($sync && isset($settings['documentStart'])) {
+            $parameters['Документы с']=(new DateTimeImmutable($settings['documentStart'],$timezone))->format('d.m.Y');
+        }
     ?>
     <tr>
       <td><time datetime="<?= $escape($timestamp->format(DATE_ATOM)) ?>"><?= $escape($timestamp->format('d.m.Y H:i:s')) ?></time></td>
@@ -75,7 +78,7 @@ $utc=new DateTimeZone('UTC');
         <thead><tr>
           <th scope="col">Этап</th><th scope="col">Результат</th><th scope="col">VPN</th>
           <th scope="col">TLS</th><th scope="col">HTTP</th><th scope="col">Записей</th>
-          <?php if ($sync): ?><th scope="col">В 1С</th><th scope="col">Страниц</th><th scope="col">Новых</th><th scope="col">Обновлено</th><?php endif; ?>
+          <?php if ($sync): ?><th scope="col">В 1С</th><th scope="col">Страниц</th><th scope="col">Новых</th><th scope="col">Обновлено</th><th scope="col">Скрыто</th><?php endif; ?>
           <th scope="col">Длительность</th>
         </tr></thead>
         <tbody>
@@ -88,14 +91,14 @@ $utc=new DateTimeZone('UTC');
             <td><?= $escape($check['http']??'—') ?></td>
             <td><?= $escape($check['resource']==='metadata' ? '—' : ($check['rowCount']??'—')) ?></td>
             <?php if ($sync): ?>
-            <?php foreach (['sourceCount','pages','inserted','updated'] as $metric): ?>
+            <?php foreach (['sourceCount','pages','inserted','updated','hidden'] as $metric): ?>
             <td><?= $escape($check['resource']==='metadata' ? '—' : ($check[$metric]??'—')) ?></td>
             <?php endforeach; ?>
             <?php endif; ?>
             <td><?= (int)$check['durationMs'] ?>&nbsp;мс</td>
           </tr>
           <?php endforeach; ?>
-          <?php if (!$checks): ?><tr><td colspan="<?= $sync ? 11 : 7 ?>">Нет сведений по этапам.</td></tr><?php endif; ?>
+          <?php if (!$checks): ?><tr><td colspan="<?= $sync ? 12 : 7 ?>">Нет сведений по этапам.</td></tr><?php endif; ?>
         </tbody>
       </table></div></div></td>
     </tr>

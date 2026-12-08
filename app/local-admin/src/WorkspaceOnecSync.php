@@ -10,6 +10,51 @@ const ONEC_DATA_TABS=[
     'incoming'=>['Полученные счета',['incoming']],
     'outgoing'=>['Выставленные счета',['outgoing']],
 ];
+const ONEC_SYNC_LINE_PARENTS=['incomingLines'=>'incoming','outgoingLines'=>'outgoing'];
+
+function onec_sync_document_start(?string $initialDate=null): ?string {
+    if ($initialDate!==null) {
+        $date=DateTimeImmutable::createFromFormat('!Y-m-d',$initialDate);
+        if (!$date || $date->format('Y-m-d')!==$initialDate || $initialDate<'1000-01-01') {
+            throw new InvalidArgumentException('Укажите дату начала в формате ГГГГ-ММ-ДД.');
+        }
+        wquery('INSERT IGNORE INTO onec_sync_scope (id,document_start) VALUES (1,?)',[$initialDate]);
+    }
+    $start=wquery('SELECT document_start FROM onec_sync_scope WHERE id=1')->fetchColumn();
+    if ($initialDate!==null && $start!==$initialDate) {
+        throw new InvalidArgumentException('Дата первичной загрузки уже задана.');
+    }
+    return $start===false ? null : $start;
+}
+
+function onec_sync_date_field(string $resource): ?string {
+    return match ($resource) {
+        'statements'=>'Дата',
+        'receipts','debits','incoming','outgoing'=>'Date',
+        default=>null,
+    };
+}
+
+function onec_sync_reference(array $row): ?string {
+    $ref=$row['Ref_Key']??null;
+    return is_string($ref) && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iD',$ref)
+        ? strtolower($ref) : null;
+}
+
+function onec_sync_row_date(mixed $value): ?string {
+    return is_string($value) && strlen($value)<=32
+        && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?$/D',$value)
+        ? $value : null;
+}
+
+function onec_sync_scope_filters(?string $dateField, string $start, ?array $parentRefs): array {
+    if ($parentRefs!==null) {
+        return array_map(static fn(array $batch): array=>[
+            '$filter'=>implode(' or ',array_map(static fn(string $ref): string=>"Ref_Key eq guid'$ref'",$batch)),
+        ],array_chunk($parentRefs,25));
+    }
+    return [$dateField===null ? [] : ['$filter'=>"$dateField ge datetime'{$start}T00:00:00'"]];
+}
 
 function onec_sync_write_journal(int $id, string $state, array $checks, int $started): void {
     wquery('UPDATE integration_connection_journal SET outcome=?, duration_ms=?, checks_json=? WHERE id=?',
@@ -47,17 +92,15 @@ function onec_sync_store_page(string $resource, array $records): array {
             (resource,record_key,ref_key,record_date,payload,payload_hash)
             VALUES (?,?,?,?,?,?) AS incoming_row
             ON DUPLICATE KEY UPDATE
-                ref_key=incoming_row.ref_key, record_date=incoming_row.record_date,
+                ref_key=incoming_row.ref_key, record_date=incoming_row.record_date, source_present=1,
                 payload=IF(onec_data_records.payload_hash=incoming_row.payload_hash,onec_data_records.payload,incoming_row.payload),
                 payload_hash=incoming_row.payload_hash');
         $fieldKeys=[];
+        $dateField=onec_sync_date_field($resource);
         foreach ($records as $key=>$row) {
             $fieldKeys+=array_fill_keys(array_keys($row),true);
-            $ref=$row['Ref_Key']??null;
-            $ref=is_string($ref) && preg_match('/^[0-9a-f-]{36}$/iD',$ref) ? strtolower($ref) : null;
-            $date=$row['Date']??$row['Дата']??null;
-            $date=is_string($date) && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?$/D',$date)
-                && strlen($date)<=32 ? $date : null;
+            $ref=onec_sync_reference($row);
+            $date=onec_sync_row_date($dateField===null ? ($row['Date']??$row['Дата']??null) : ($row[$dateField]??null));
             ksort($row);
             $payload=wjson($row);
             $save->execute([$resource,$key,$ref,$date,$payload,hash('sha256',$payload)]);
@@ -78,13 +121,52 @@ function onec_sync_store_page(string $resource, array $records): array {
     return [$inserted,$updated];
 }
 
+function onec_sync_hide_missing(string $resource, array $seen): int {
+    $current=wquery('SELECT record_key FROM onec_data_records WHERE resource=? AND source_present=1',
+        [$resource])->fetchAll(PDO::FETCH_COLUMN);
+    $missing=array_diff_key(array_fill_keys($current,true),$seen);
+    if (!$missing) return 0;
+
+    $db=workspace_db();
+    $db->beginTransaction();
+    try {
+        foreach (array_chunk(array_keys($missing),500) as $keys) {
+            $placeholders=implode(',',array_fill(0,count($keys),'?'));
+            wquery("UPDATE onec_data_records SET source_present=0 WHERE resource=? AND record_key IN ($placeholders)",
+                [$resource,...$keys]);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        $db->rollBack();
+        throw $error;
+    }
+    return count($missing);
+}
+
 function onec_sync_download_resource(string $resource, array $keyFields, callable $fetch,
-    array &$check, callable $progress): void {
+    array &$check, callable $progress, string $start, ?array $parentRefs=null): array {
+    $dateField=onec_sync_date_field($resource);
+    $refs=[];
     $seen=[];
+    $check['sourceCount']=0;
+    $allowedRefs=$parentRefs===null ? null : array_fill_keys($parentRefs,true);
+    foreach (onec_sync_scope_filters($dateField,$start,$parentRefs) as $filter) {
+        onec_sync_download_selection($resource,$keyFields,$fetch,$check,$progress,
+            $filter,$dateField,$start,$allowedRefs,$seen,$refs);
+    }
+    $check['hidden']=onec_sync_hide_missing($resource,$seen);
+    return array_keys($refs);
+}
+
+function onec_sync_download_selection(string $resource, array $keyFields, callable $fetch,
+    array &$check, callable $progress, array $filter, ?string $dateField, string $start,
+    ?array $allowedRefs, array &$seen, array &$refs): void {
+    $offset=0;
     $pageSize=200;
+    $query=['allowedOnly'=>'true']+$filter;
     while (true) {
-        $url=integration_onec_resource_url($resource,[
-            '$orderby'=>implode(',',$keyFields),'$skip'=>$check['rowCount'],'$top'=>$pageSize,'allowedOnly'=>'true',
+        $url=integration_onec_resource_url($resource,$query+[
+            '$orderby'=>implode(',',$keyFields),'$skip'=>$offset,'$top'=>$pageSize,
         ]);
         $response=$fetch($resource,$url);
         onec_sync_http_check($check,$response);
@@ -100,6 +182,16 @@ function onec_sync_download_resource(string $resource, array $keyFields, callabl
         $records=[];
         foreach ($response['rows'] as $row) {
             if (!is_array($row)) throw new IntegrationServiceError('response','Некорректная запись 1С.');
+            $date=$dateField===null ? null : onec_sync_row_date($row[$dateField]??null);
+            $ref=onec_sync_reference($row);
+            if (($dateField!==null && ($date===null || $date<$start.'T00:00:00'))
+                || ($allowedRefs!==null && !isset($allowedRefs[$ref]))) {
+                throw new IntegrationServiceError('response','1С вернула запись за пределами выбранного периода.');
+            }
+            if (in_array($resource,ONEC_SYNC_LINE_PARENTS,true)) {
+                if ($ref===null) throw new IntegrationServiceError('response','1С вернула некорректную ссылку счёта.');
+                $refs[$ref]=true;
+            }
             $key=onec_sync_record_key($row,$keyFields);
             if (isset($seen[$key])) {
                 throw new IntegrationServiceError('response','1С повторила ключ записи при постраничном чтении.');
@@ -108,6 +200,7 @@ function onec_sync_download_resource(string $resource, array $keyFields, callabl
             $records[$key]=$row;
         }
         [$inserted,$updated]=onec_sync_store_page($resource,$records);
+        $offset+=count($records);
         $check['rowCount']+=count($records);
         $check['pages']++;
         $check['inserted']+=$inserted;
@@ -115,19 +208,20 @@ function onec_sync_download_resource(string $resource, array $keyFields, callabl
         $progress();
     }
 
-    $countUrl=INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0]).'/$count?allowedOnly=true';
+    $countUrl=INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
+        .'/$count?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
     $count=$fetch($resource.':count',$countUrl);
     onec_sync_http_check($check,$count);
     if ($count['outcome']!=='ok') {
         throw new IntegrationServiceError($count['outcome'],'Не удалось сверить число записей в 1С.');
     }
-    $check['sourceCount']=$count['sourceCount'];
-    if ($check['rowCount']!==$check['sourceCount']) {
+    $check['sourceCount']+=$count['sourceCount'];
+    if ($offset!==$count['sourceCount']) {
         throw new IntegrationServiceError('count_mismatch','Число загруженных записей не совпало с выдачей 1С.');
     }
 }
 
-function onec_sync_claim(array $parameters): ?int {
+function onec_sync_claim(array $parameters, bool $initial): ?int {
     $db=workspace_db();
     $db->beginTransaction();
     try {
@@ -136,13 +230,17 @@ function onec_sync_claim(array $parameters): ?int {
             wquery("UPDATE integration_connection_journal SET outcome='interrupted' WHERE id=? AND outcome='running'",
                 [(int)$schedule['last_run_id']]);
         }
-        $manual=$schedule['requested_by']!==null;
+        $manual=$initial || $schedule['requested_by']!==null;
         if (!$manual && (!$schedule['enabled'] || !$schedule['due'])) {
             $db->commit();
             return null;
         }
         $id=integration_connection_journal_add((int)$schedule['requested_by'],
-            $schedule['requested_name']??'Система', $manual ? 'CRONE · Ручная загрузка 1С' : 'CRONE · Автообновление 1С',
+            $schedule['requested_name']??'Система', match (true) {
+                $initial=>'CRONE · Первичная загрузка 1С',
+                $manual=>'CRONE · Ручная загрузка 1С',
+                default=>'CRONE · Автообновление 1С',
+            },
             'running',0,$parameters,[]);
         wquery('UPDATE crone_job_schedules
             SET last_run_id=?,
@@ -156,7 +254,7 @@ function onec_sync_claim(array $parameters): ?int {
     }
 }
 
-function onec_sync_run(?callable $transport=null): string {
+function onec_sync_run(?callable $transport=null, ?string $initialDate=null): string {
     $lock='dltk.onec.'.substr(hash('sha256',(string)workspace_db()->query('SELECT DATABASE()')->fetchColumn()),0,40);
     if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) return 'busy';
 
@@ -164,11 +262,13 @@ function onec_sync_run(?callable $transport=null): string {
     $checks=[];
     $started=hrtime(true);
     try {
+        $documentStart=onec_sync_document_start($initialDate);
+        if ($documentStart===null) return 'awaiting_initial_import';
         $parameters=integration_onec_parameters();
         // Keep only the routing mode and public endpoint in the import journal.
         $journalParameters=array_intersect_key($parameters,array_flip(['url','transport','proxyPort']))
-            +['operation'=>'sync','method'=>'GET','odataLogin'=>''];
-        $id=onec_sync_claim($journalParameters);
+            +['operation'=>'sync','method'=>'GET','odataLogin'=>'','documentStart'=>$documentStart];
+        $id=onec_sync_claim($journalParameters,$initialDate!==null);
         if ($id===null) return 'idle';
 
         $checks['metadata']=onec_sync_check('metadata');
@@ -190,19 +290,25 @@ function onec_sync_run(?callable $transport=null): string {
         }
         $keySets=array_column($metadata['rows'],'keys','resource');
         $resources=array_merge(...array_column(ONEC_DATA_TABS,1));
-        foreach (['incomingLines','outgoingLines'] as $resource) {
+        foreach (array_keys(ONEC_SYNC_LINE_PARENTS) as $resource) {
             if (isset($keySets[INTEGRATION_ONEC_RESOURCES[$resource][0]])) $resources[]=$resource;
         }
 
         $succeeded=0;
         $firstError='response';
+        $scopedRefs=[];
         foreach ($resources as $resource) {
             $checks[$resource]=onec_sync_check($resource);
             $progress();
             try {
                 $keyFields=$keySets[INTEGRATION_ONEC_RESOURCES[$resource][0]]??[];
                 if (!$keyFields) throw new IntegrationServiceError('response','Набор не опубликован в 1С.');
-                onec_sync_download_resource($resource,$keyFields,$fetch,$checks[$resource],$progress);
+                $parent=ONEC_SYNC_LINE_PARENTS[$resource]??null;
+                if ($parent!==null && !isset($scopedRefs[$parent])) {
+                    throw new IntegrationServiceError('response','Не удалось сверить счета для загрузки товарных строк.');
+                }
+                $scopedRefs[$resource]=onec_sync_download_resource($resource,$keyFields,$fetch,
+                    $checks[$resource],$progress,$documentStart,$parent===null ? null : $scopedRefs[$parent]);
                 $checks[$resource]['outcome']='ok';
                 $succeeded++;
             } catch (Throwable $error) {
