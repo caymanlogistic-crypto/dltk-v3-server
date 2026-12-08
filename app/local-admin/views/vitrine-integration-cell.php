@@ -29,6 +29,13 @@ $formId='integration-'.$integration['provider'];
   <?php elseif ($letter==='E'): ?>
   <button type="button" class="btn btn-secondary" data-integration-check data-directory-command-target="check"
           <?= $integration['canCheck'] ? '' : ' disabled' ?>>Проверить</button>
+  <?php if ($integration['provider']==='onec-demo'): ?>
+  <a class="btn btn-secondary" data-integration-journal href="<?= $escape(app_url_path('/workspace?section=connections')) ?>"
+     aria-label="Журнал подключений" title="Журнал подключений">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+  </a>
+  <?php endif; ?>
   <?php elseif ($letter==='F'): ?>
   <button type="submit" form="<?= $escape($formId) ?>" class="btn btn-primary" data-integration-save disabled>Сохранить</button>
   <button type="reset" form="<?= $escape($formId) ?>" class="btn btn-secondary" data-integration-cancel disabled>Отмена</button>

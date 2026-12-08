@@ -147,6 +147,7 @@
     async function send(action,changes={}) {
       if (pendingWrites.has(provider) || !active()) return;
       const previousCheckText = status.textContent;
+      const submittedDraft = action==='save' ? new Map(drafts.get(provider)) : null;
       disclosed?.hide();
       pendingWrites.add(provider);
       update();
@@ -174,7 +175,13 @@
           notice('Настройки сохранены.','success');
         }
       } catch (error) {
-        if (active()) notice(error.message,'danger');
+        if (active()) {
+          if (submittedDraft?.size) {
+            drafts.set(provider,submittedDraft);
+            liveRows.get(provider)?.restoreDraft(submittedDraft);
+          }
+          notice(error.message,'danger');
+        }
       } finally {
         pendingWrites.delete(provider);
         liveRows.get(provider)?.update();
@@ -200,6 +207,9 @@
     update();
     return {
       row,render,update,
+      restoreDraft(draft) {
+        for (const {input,key} of fields) input.value = draft.get(key) ?? '';
+      },
       clear() {
         controls.abort();
         for (const field of fields) {
@@ -227,6 +237,11 @@
     if (disclosed?.input.closest('[hidden]')) disclosed.hide();
   });
   on(table,'keydown',event => {
+    if (!event.altKey && ['Enter',' ','Tab'].includes(event.key)
+        && event.target.closest('[data-integration-check], [data-integration-journal]')) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key!=='Enter' || !event.altKey) return;
     const cell = event.target.closest('td[data-edit-cell]');
     const control = cell?.querySelector('[data-integration-key], [data-integration-toggle], [data-integration-check], [data-integration-save]');

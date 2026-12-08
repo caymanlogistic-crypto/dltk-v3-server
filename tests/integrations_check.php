@@ -37,12 +37,31 @@ try {
     $fakeMaxToken=str_repeat('m',34);
     $fakeApiKey=str_repeat('a',32);
     $fakeSecret=str_repeat('s',32);
+    $collection=integration_onec_resource_url('incoming',['$top'=>1,'$filter'=>"Number eq 'A/B'"]);
+    verify(str_starts_with($collection,INTEGRATION_ONEC_URL.'Document_')
+        && str_contains($collection,'%24filter=Number%20eq%20%27A%2FB%27'),'1C URL encodes filters and keeps the configured origin');
+    try { integration_onec_resource_url('https://elsewhere.invalid',[]); throw new RuntimeException('Unexpected 1C resource'); }
+    catch (IntegrationServiceError $error) { verify($error->kind==='input','1C rejects arbitrary URLs'); }
+    $connection=integration_onec_result(200,true,200,CURLE_OK,'{"value":[{"Ref_Key":"test-row"}]}',12);
+    verify($connection['rowCount']===1 && $connection['outcome']==='ok','1C recognizes a valid collection');
+    verify(integration_onec_result(200,true,401,CURLE_OK,'upstream-secret',12)['outcome']==='credentials',
+        '1C distinguishes invalid credentials after VPN and TLS succeed');
+    verify(integration_onec_result(503,false,0,CURLE_RECV_ERROR,'',12)['outcome']==='vpn',
+        '1C distinguishes an unavailable VPN route');
+    verify(integration_onec_result(0,true,200,CURLE_OK,'{"value":[]}',12,false)['outcome']==='ok',
+        '1C accepts direct HTTPS without an HTTP CONNECT response');
+    verify(integration_onec_result(0,false,0,CURLE_COULDNT_CONNECT,'',12,false)['outcome']==='unavailable',
+        'Direct reachability errors are distinct from VPN and certificate failures');
+    verify(integration_onec_http(['incoming'=>$collection],[],null,'invalid')['incoming']['outcome']==='configuration',
+        'An invalid transport does not send an OData request');
+    verify(integration_onec_result(200,true,200,CURLE_OK,'<html>',12)['outcome']==='response',
+        '1C rejects HTML even with status 200');
     verify(integrations_status('telegram',integrations_read()['telegram'])['saved']['token']===false,'Fresh configuration exposes no credential');
     $tg=integrations_save('telegram',0,true,['token'=>$fakeToken]);
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
     $legacy=integrations_read();
-    unset($legacy['mail'],$legacy['max']);
+    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -95,7 +114,7 @@ try {
 
     $previous=integrations_read();
     $legacy=$previous;
-    unset($legacy['max']);
+    unset($legacy['max'],$legacy['onec-demo']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -225,6 +244,21 @@ try {
     verify(integrations_status('dadata',$errorProbe)['lastCheck']['outcome']==='rate_limit','Provider failure remains distinct from saved key');
     $changed=integrations_save('dadata',1,true,['apiKey'=>str_repeat('b',32)]);
     verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
+    $current=integrations_read();
+    $legacy=$current;
+    unset($legacy['onec-demo']);
+    $iv=random_bytes(12);
+    $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
+        OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
+    $legacyEnvelope=base64_encode($iv.$tag.$cipher);
+    file_put_contents($directory.'/integrations.enc',$legacyEnvelope);
+    verify(integrations_read()===$current && file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,
+        'Four-provider store loads with empty 1C without rewriting existing settings');
+    $onec=integrations_save('onec-demo',0,false,['login'=>'demo.odata','password'=>'1234']);
+    $onecStatus=integrations_status('onec-demo',$onec);
+    verify($onecStatus['canCheck'] && !str_contains(json_encode($onecStatus),'demo.odata'),
+        '1C check is available with short credentials and hides the login');
+    verify(integrations_reveal('onec-demo','password',1)==='1234','1C stores a short password');
     echo "Integration checks passed.\n";
 } finally {
     foreach (['runtime.ini','integrations.enc','integrations.key','integrations.lock'] as $name) {

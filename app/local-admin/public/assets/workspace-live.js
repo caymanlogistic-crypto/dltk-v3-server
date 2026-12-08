@@ -5,7 +5,7 @@
   const gate = window.VitrineTabGate;
   const allowed = () => !gate || gate.active();
   if (!allowed()) return;
-  const pollOnly = ['history','reports'].includes(document.body?.dataset.workspaceSection);
+  const pollOnly = ['history','reports','connections'].includes(document.body?.dataset.workspaceSection);
   const scopeOnly = document.querySelector('meta[name="workspace-scoped-live"]')?.content === '1';
   const initialCursor = document.querySelector('meta[name="workspace-event-cursor"]')?.content;
   let socket = null, stopped = false, cursor = initialCursor != null && /^\d+$/.test(initialCursor) ? Number(initialCursor) : null, retry = 0, timer = null, fallbackTimer = null, polling = false;
