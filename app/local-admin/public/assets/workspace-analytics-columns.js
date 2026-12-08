@@ -5,6 +5,8 @@
   // Encode the share inside the range accepted by the shared preferences API.
   const layoutUnits=maximumWidth-minimumWidth;
   const sum=values=>values.reduce((total,value)=>total+value,0);
+  const encodeShare=(width,available)=>minimumWidth+Math.round(width*layoutUnits/available);
+  const decodeShare=units=>Number.isFinite(units) ? (units-minimumWidth)/layoutUnits : null;
 
   function distribute(available,weights,requested,minimum) {
     if (!requested.some(Number.isFinite)) return weights.map(weight=>weight/sum(weights));
@@ -31,6 +33,10 @@
         state.saved=data.widths;
         state.defaults=data.defaults;
       };
+      const system=new URLSearchParams(scope).get('layoutScope')==='system';
+      state.read=key=>state.draft.has(key)
+        ? state.draft.get(key).width??(system ? null : state.defaults[key])
+        : state.saved[key]??state.defaults[key];
       let queue=api(endpoint).then(receive).catch(error).finally(redraw);
       state.save=(key,width)=>{
         state.draft.set(key,{width});
@@ -54,7 +60,7 @@
       return state;
     }
 
-    return function attach({scope,wrap,columns,headers,weights,editable}) {
+    function attachColumns({scope,wrap,columns,headers,weights,editable}) {
       const state=layout(scope);
       const min=()=>Math.min(minimumWidth,Math.floor(wrap.clientWidth/headers.length));
       const max=()=>Math.min(maximumWidth,Math.max(min(),wrap.clientWidth-min()*(headers.length-1)));
@@ -66,9 +72,8 @@
         if (!available) return;
         const requested=keys.map((key,index)=>{
           if (preview?.index===index) return preview.width;
-          const preferred=state.draft.has(key) ? state.draft.get(key).width : state.saved[key];
-          const units=preferred??state.defaults[key];
-          return Number.isFinite(units) ? (units-minimumWidth)*available/layoutUnits : null;
+          const share=decodeShare(state.read(key));
+          return share===null ? null : share*available;
         });
         const shares=distribute(available,weights,requested,min());
         columns.forEach((column,index)=>column.style.setProperty('--analytics-column-width',100*shares[index]+'%'));
@@ -86,8 +91,7 @@
           },
           commit:width=>{
             preview=null;
-            const units=width===null ? null
-              : minimumWidth+Math.round(width*layoutUnits/wrap.clientWidth);
+            const units=width===null ? null : encodeShare(width,wrap.clientWidth);
             state.save(keys[index],units);
           }
         }));
@@ -100,7 +104,47 @@
         observer.disconnect();
         grips.forEach(grip=>grip.detach());
       };
-    };
+    }
+
+    function attachDivider({scope,container,gutter,list,editable}) {
+      const state=layout(scope);
+      let preview=null;
+      let grip;
+      const available=()=>container.clientWidth-gutter.offsetWidth;
+      const limit=name=>parseFloat(getComputedStyle(container).getPropertyValue(name))||0;
+      function paint() {
+        const share=preview ?? decodeShare(state.read('c0'));
+        if (share===null) container.style.removeProperty('--analytics-list-size');
+        else container.style.setProperty('--analytics-list-size','calc(var(--analytics-panel-space) * '+share+')');
+        if (gutter.offsetWidth) grip?.update();
+      }
+      if (editable) {
+        grip=window.VitrineColumnResize.attach(gutter,{
+          ariaLabel:'Граница между таблицами',
+          read:()=>list.getBoundingClientRect().width,
+          minimum:()=>limit('--analytics-list-min'),
+          maximum:()=>Math.max(limit('--analytics-list-min'),available()-limit('--analytics-panel-min')),
+          preview:width=>{
+            preview=width===null ? null : width/available();
+            paint();
+          },
+          commit:width=>{
+            preview=null;
+            state.save('c0',width===null ? null : encodeShare(width,available()));
+          }
+        });
+      }
+      state.watchers.add(paint);
+      const observer=new ResizeObserver(paint);
+      observer.observe(container);
+      return ()=>{
+        state.watchers.delete(paint);
+        observer.disconnect();
+        grip?.detach();
+      };
+    }
+
+    return {attachColumns,attachDivider};
   }
 
   window.WorkspaceAnalyticsColumns=Object.freeze({create});

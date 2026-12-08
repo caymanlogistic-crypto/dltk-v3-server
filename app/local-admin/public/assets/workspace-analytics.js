@@ -34,8 +34,8 @@
       page.style.setProperty('--analytics-today-fill',red);
       page.style.setProperty('--analytics-today-text',theme.paletteInk(preset.id,red));
       const widthScope = page.dataset.analyticsWidthScope;
-      const attachColumns = window.WorkspaceAnalyticsColumns.create(api,error);
-      let detachTables = [];
+      const {attachColumns,attachDivider} = window.WorkspaceAnalyticsColumns.create(api,error);
+      let detachLayout = [];
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
@@ -214,6 +214,12 @@
         return Object.hasOwn(query,key) && params.get(key)===query[key];
       }
 
+      function layoutScope(report,part) {
+        const scope = new URLSearchParams({direction:params.get('direction')==='terminal' ? 'terminal' : 'freight',report,part});
+        if (widthScope==='system') scope.set('layoutScope','system');
+        return String(scope);
+      }
+
       function renderTable(detail, location, report, appendix = null) {
         const wrap = el('div','ws-scroll analytics-table');
         wrap.tabIndex = 0;
@@ -247,9 +253,7 @@
           const part = appendix ?? (detail.activeTripView ? 'trip-'+detail.activeTripView
             : location==='main' ? 'main'
             : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
-          const scope = new URLSearchParams({direction:params.get('direction')==='terminal' ? 'terminal' : 'freight',report,part});
-          if (widthScope==='system') scope.set('layoutScope','system');
-          detachTables.push(attachColumns({scope:String(scope),wrap,columns:[...columns.children],
+          detachLayout.push(attachColumns({scope:layoutScope(report,part),wrap,columns:[...columns.children],
             headers:[...header.children],weights,editable:widthScope!=='readonly'}));
         }
         function renderRow(row, isFooter = false) {
@@ -468,12 +472,17 @@
       function render(data,tab,report,panel,focus) {
         renderPeriod(data);
         renderTabs(data,tab);
-        detachTables.forEach(detach=>detach());
-        detachTables = [];
+        detachLayout.forEach(detach=>detach());
+        detachLayout = [];
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
-        layout.append(renderReport(data.detail,'main',report,tab));
-        if (panel) layout.append(renderReport(panel,'panel',report));
-        else {
+        const list = renderReport(data.detail,'main',report,tab);
+        layout.append(list);
+        if (panel) {
+          const gutter = el('div','analytics-panel-divider');
+          layout.append(gutter,renderReport(panel,'panel',report));
+          detachLayout.push(attachDivider({scope:layoutScope(tab,'divider'),container:layout,gutter,list,
+            editable:widthScope!=='readonly'}));
+        } else {
           const emptyPanel = el('div');
           emptyPanel.id = 'analytics-panel';
           emptyPanel.hidden = true;
