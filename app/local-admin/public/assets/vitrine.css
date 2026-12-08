@@ -4951,6 +4951,32 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .analytics-page .analytics-header > .diagnostics-tabs { grid-column:1 / -1; }
 .vitrine .analytics-page .analytics-header > [data-analytics-tabs] { grid-column:1 / -1; }
 .vitrine .analytics-page .analytics-header > [data-analytics-tabs]:empty { display:none; }
+.vitrine .analytics-page .analytics-heading-with-access {
+  align-items:flex-start;
+  flex-wrap:wrap;
+}
+.vitrine .analytics-page .analytics-report-intro {
+  display:grid;
+  flex:1 1 190px;
+  gap:8px;
+  min-inline-size:0;
+}
+.vitrine .analytics-page .analytics-access {
+  display:grid;
+  justify-items:start;
+  margin-inline-start:auto;
+  max-inline-size:100%;
+}
+.vitrine .analytics-page .analytics-access-toggle {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  min-block-size:25px;
+  text-align:start;
+}
+.vitrine .analytics-page .analytics-access-toggle svg { flex:none; inline-size:16px; block-size:16px; }
+.vitrine .analytics-page .analytics-access-toggle[aria-pressed="true"] { color:var(--p-error); font-weight:700; }
+.vitrine .analytics-page .analytics-access-toggle[aria-pressed="true"] .auth-password-slash { display:none; }
 .vitrine .analytics-page .analytics-period {
   display:flex;
   flex:none;

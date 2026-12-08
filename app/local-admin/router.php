@@ -40,19 +40,31 @@ try {
         $diagnostics->startHandler();
     }
     if ($path==='/analytics' || ($path==='/workspace' && ($_GET['section']??null)==='analytics')) {
-        workspace_role_matrix_require('analytics.view');
-        if (($_SERVER['REQUEST_METHOD']??'')==='GET') {
-            $query=$_GET;
-            $transferLink=($_GET['report']??null)==='logist-transfers' || isset($_GET['transfer']);
-            if ($transferLink) {
-                require_once __DIR__.'/src/WorkspaceAnalytics.php';
-                if (!workspace_analytics_logist_transfers_enabled()) $query=array_intersect_key($_GET,['date'=>true]);
-            }
-            if ($path==='/workspace' || $query!==$_GET) {
-                unset($query['section']);
-                header('Location: '.app_url_path('/analytics').($query ? '?'.http_build_query($query) : ''),true,302);
-                return;
-            }
+        $scope=workspace_analytics_access_scope();
+        $query=$_GET;
+        unset($query['section']);
+        $transferLink=($query['report']??null)==='logist-transfers' || isset($query['transfer']);
+        if ($transferLink) {
+            if ($scope!==null) throw new ApiError('analytics_access','Нет доступа к этому отчёту.',403);
+            require_once __DIR__.'/src/WorkspaceAnalytics.php';
+            if (!workspace_analytics_logist_transfers_enabled()) $query=array_intersect_key($query,['date'=>true]);
+        }
+        if ($scope!==null && !array_diff_key($query,['date'=>true])) {
+            $firstDirection=$scope['freight'] ? 'freight' : 'terminal';
+            $firstReport=$scope[$firstDirection][0]??null;
+            if ($firstReport===null) throw new ApiError('analytics_access','Нет доступных отчётов.',403);
+            if ($firstDirection==='terminal') $query['direction']='terminal';
+            if ($firstReport!=='summary') $query['report']=$firstReport;
+        }
+        if ($scope!==null) {
+            $report=is_string($query['report']??null) ? $query['report'] : 'summary';
+            $direction=($query['direction']??null)==='terminal' || $report==='terminals' ? 'terminal' : 'freight';
+            if ($direction==='terminal' && $report==='logists') $report='managers';
+            workspace_analytics_require_tab($scope,$direction,$report);
+        }
+        if (($_SERVER['REQUEST_METHOD']??'')==='GET' && ($path==='/workspace' || $query!==$_GET)) {
+            header('Location: '.app_url_path('/analytics').($query ? '?'.http_build_query($query) : ''),true,302);
+            return;
         }
         require_once __DIR__.'/src/Vitrine.php';
         render_vitrine(analyticsView:true);
