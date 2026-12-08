@@ -118,7 +118,9 @@ function workspace_fleet_resolve_driver(?array $driver,?int $previous): ?array {
     $catalog=workspace_fleet_catalog('fleet-drivers');
     workspace_require('catalog',(string)$catalog,'view');
     $entry=wquery('SELECT e.id,e.active,e.revision,p.surname,p.given_name,p.patronymic,p.phone,p.additional_phone FROM catalog_entries e
-        JOIN fleet_driver_profiles p ON p.entry_id=e.id WHERE e.catalog_id=? AND e.normalized=? FOR UPDATE',
+        JOIN fleet_driver_profiles p ON p.entry_id=e.id WHERE e.catalog_id=? AND e.normalized=?
+        AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT(\'catalog_deleted_client_\',e.id))
+        FOR UPDATE',
         [$catalog,$driver['key']])->fetch();
     if (!$entry) return workspace_fleet_write('fleet-drivers',$catalog,$driver['values']);
     if (!$entry['active']) throw new ApiError('inactive_driver','Водитель находится в архиве.');
@@ -161,9 +163,16 @@ function workspace_fleet_write_entry(string $kind,int $catalogId,array $values,?
             }
         }
         $rev=$old ? $revision+1 : 1;
+        $sameName=$old && $kind==='fleet-drivers' && array_intersect_key($before,array_flip(['A','B','C']))===
+            array_intersect_key($next['values'],array_flip(['A','B','C']));
+        if ($kind==='fleet-drivers' && !$sameName) {
+            // A deleted driver keeps its own ID and profile. Only its unique name key is released.
+            wquery("UPDATE catalog_entries e SET e.normalized=CONCAT('#deleted-driver:',e.id)
+                WHERE e.catalog_id=? AND e.normalized=? AND e.active=FALSE
+                AND EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))",
+                [$catalogId,$next['key']]);
+        }
         if ($old) {
-            $sameName=$kind==='fleet-drivers' && array_intersect_key($before,array_flip(['A','B','C']))===
-                array_intersect_key($next['values'],array_flip(['A','B','C']));
             wquery('UPDATE catalog_entries SET name=?,normalized=?,revision=? WHERE id=?',
                 [$sameName?$old['name']:$next['name'],$sameName?$old['normalized']:$next['key'],$rev,$id]);
         } else {
