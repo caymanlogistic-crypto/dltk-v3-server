@@ -384,7 +384,8 @@ function workspace_table(?string $slug=null): array {
         if (workspace_trip_services_enabled($t)) {
             foreach (WORKSPACE_TRIP_SERVICES as [$letter,$label]) {
                 if (in_array($letter,WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,true)) {
-                    $t['columns'][]=['letter'=>$letter,'label'=>$label,'tripService'=>true,'tripServiceParent'=>'BL'];
+                    $t['columns'][]=['letter'=>$letter,'label'=>$label,'tripService'=>true,
+                        'tripServiceParent'=>'BL','compactInput'=>'decimalMoney'];
                 }
             }
             array_push($t['defaultHiddenColumns'],...WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS);
