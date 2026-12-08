@@ -49,6 +49,11 @@ def manager_directory_retired(cursor):
     return one(cursor, "SELECT 1 FROM workspace_meta m WHERE m.key='manager_directory_retired_v1'") is not None
 
 
+def supports_unload_contact_extensions(cursor):
+    return one(cursor, """SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='unload_point_contacts' AND COLUMN_NAME='phone_extension'""") is not None
+
+
 def valid_catalogs(catalogs):
     kinds = {catalog['kind'] for catalog in catalogs}
     return len(kinds) == len(catalogs) and REQUIRED_KINDS <= kinds <= BINDINGS.keys()
@@ -84,7 +89,8 @@ def export_data(profile, target):
                 ORDER BY l.client_id,l.position""")
         result['unloads'] = rows(cur, """SELECT p.entry_id,c.normalized client_key,p.client_label,p.address,p.schedule,p.instruction
             FROM unload_points p LEFT JOIN catalog_entries c ON c.id=p.client_id""")
-        result['contacts'] = rows(cur, """SELECT entry_id,name,phone,email,original,is_primary
+        extension = ',phone_extension' if supports_unload_contact_extensions(cur) else ''
+        result['contacts'] = rows(cur, f"""SELECT entry_id,name,phone,email,original,is_primary{extension}
             FROM unload_point_contacts ORDER BY id""")
         result['origins'] = rows(cur, """SELECT o.entry_id,r.row_num,
             JSON_UNQUOTE(JSON_EXTRACT(r.baseline_json,'$.K')) AS original_address
@@ -191,12 +197,19 @@ def import_profiles(cur, data, table, mapping, created, clients):
             missing_clients.add(point['client_key'])
         cur.execute('INSERT INTO unload_points VALUES(%s,%s,%s,%s,%s,%s)',
             (mapping[source], client, point['client_label'], point['address'], point['schedule'], point['instruction']))
+    extensions = supports_unload_contact_extensions(cur) if data['contacts'] else False
     for contact in data['contacts']:
         source = contact['entry_id']
         if source in created:
-            cur.execute("""INSERT INTO unload_point_contacts(entry_id,name,phone,email,original,is_primary)
-                VALUES(%s,%s,%s,%s,%s,%s)""",
-                (mapping[source], contact['name'], contact['phone'], contact['email'], contact['original'], contact['is_primary']))
+            values = (mapping[source], contact['name'], contact['phone'], contact['email'], contact['original'], contact['is_primary'])
+            if extensions:
+                cur.execute("""INSERT INTO unload_point_contacts(entry_id,name,phone,email,original,is_primary,phone_extension)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s)""", (*values, contact.get('phone_extension')))
+            else:
+                if contact.get('phone_extension') is not None:
+                    raise RuntimeError('Apply unload_contact_extensions.sql before importing contacts with extensions.')
+                cur.execute("""INSERT INTO unload_point_contacts(entry_id,name,phone,email,original,is_primary)
+                    VALUES(%s,%s,%s,%s,%s,%s)""", values)
     for profile in data['dropoffs']:
         source = profile['entry_id']
         if source in created:
