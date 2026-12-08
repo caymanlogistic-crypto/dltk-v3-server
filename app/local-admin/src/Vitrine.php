@@ -100,6 +100,15 @@ function vitrine_rows_endpoint(): never {
     }
     $data = $directory ? workspace_column_filtered_directory($directory,$ids)
         : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1',includeViewOptions:false));
+    if (($_GET['expenseVat']??null)==='1') {
+        if ($directory!==null || $data['table']['slug']!=='vyvoz' || count($ids)!==1) {
+            throw new ApiError('invalid_rows','Выберите один рейс Автовывоза.');
+        }
+        workspace_require('field','Y','view',$data['table']['id']);
+        $trip=$data['rows'][0]??null;
+        if ($trip===null || $trip['rowIndex']!==$ids[0]) throw new ApiError('not_found','Рейс не найден.',404);
+        json_response(['rate'=>$trip['expenseVatRate']??null]);
+    }
     if (($_GET['tripStorage']??null)==='1') {
         if ($directory!==null || (!workspace_trip_storage_enabled($data['table']) && !workspace_trip_margin_enabled($data['table']))) {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
@@ -400,6 +409,10 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             return ['legacyCatalogPaste'=>true];
         }
     }
+    if ($data['table']['slug']==='vyvoz' && $column==='Y') {
+        if ($value!=='') workspace_expense_vat_gross($value,'gross','none');
+        return [];
+    }
     $normalized = $compact ? vitrine_compact_input($value,$compactKind) : null;
     if ($compactKind==='documentDate' && $normalized===null && $sourceRow!==null &&
         ($source['table']??null)===$data['table']['slug'] &&
@@ -629,6 +642,14 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             table:$data['table'],deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit);
         return $result+['original'=>$current['originalValues'][$body['column']]??'','baseHash'=>$current['baseHash'],'conflict'=>false];
     }
+    $tripExpense=$data['table']['slug']==='vyvoz' && $body['column']==='Y';
+    $expenseVatInput=null;
+    if (array_key_exists('expenseVat',$body)) {
+        if (!$tripExpense || $body['reset'] || $clear) {
+            throw new ApiError('invalid_expense_vat','НДС задаётся при записи расхода по рейсу.');
+        }
+        $expenseVatInput=workspace_expense_vat_input($body['expenseVat']);
+    }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
     $copiedFormula=!$body['reset'] && !$clear ? vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],
         $body['paste']['source']??null,$pasteSourceRows??$data['rows']) : null;
@@ -644,7 +665,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     if ($formula!==null && !$distanceFormula && $compactKind!==null) vitrine_require_compact_numeric_range($numericInput,$compactKind);
     $compactInteger=$compactKind!==null && vitrine_compact_integer_bounds($compactKind)!==null;
     $pasteData = null;
-    if (!$distanceFormula && !$weightPaste && !$clear && !$body['reset'] && $compactKind !== null) {
+    if ($tripExpense && !$body['reset'] && !$clear && !$distanceFormula) {
+        $body['value']=trim($numericInput);
+    } elseif (!$distanceFormula && !$weightPaste && !$clear && !$body['reset'] && $compactKind !== null) {
         $normalized = vitrine_compact_input($numericInput,$compactKind);
         if ($normalized===null && $compactKind==='documentDate' && isset($body['paste']['source'])) {
             $pasteData=vitrine_validate_paste($body,$data,$current,$pasteSourceRows);
@@ -731,6 +754,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         $comparison['draftDaySlot']=($body['draftDaySlot']??null)===true;
     }
     if ($formulaField) $comparison['tripFormula']=$formula;
+    if ($expenseVatInput!==null) {
+        if ($formula!==null && $expenseVatInput['side']!=='gross') {
+            throw new ApiError('invalid_expense_vat','Формулу расхода введите в поле «Расход с НДС».');
+        }
+        $comparison['expenseVat']=$expenseVatInput;
+    }
     if (array_key_exists('tripChargeOption',$body)) {
         $option=$body['tripChargeOption'];
         $variants=WORKSPACE_TRIP_CHARGE_VARIANTS[$body['column']]??null;

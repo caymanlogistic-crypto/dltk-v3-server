@@ -74,7 +74,7 @@ function workspace_undo_capture(int $actorId,string $authority): string {
 /** Determine the owner from the saved changes, including batches created before scopes existed. */
 function workspace_undo_scope_table_id(int|string $batch): int {
     $tables=$records=[];
-    $tripLayout=false;
+    $vyvozScope=false;
     foreach (wquery('SELECT table_name,before_row,after_row FROM workspace_undo_changes WHERE batch_id=?',[$batch]) as $change) {
         foreach (array_unique(array_filter([$change['before_row'],$change['after_row']])) as $image) {
             $row=json_decode($image,true,512,JSON_THROW_ON_ERROR);
@@ -99,8 +99,9 @@ function workspace_undo_scope_table_id(int|string $batch): int {
                         $records[(int)$match[1]]=true;
                     } elseif (preg_match('/^grid_color_preset_\d+$/D',$key)) {
                         // A personal preset can accompany a table layout without changing its scope.
-                    } elseif (preg_match('/^directory_(?:(?:layout|width)_defaults|preferences_\d+)_vyvoz-(?:terminal-expenses|counterparty-settlements)$/D',$key)) {
-                        $tripLayout=true;
+                    } elseif (preg_match('/^carrier_vat_\d+$/D',$key)
+                        || preg_match('/^directory_(?:(?:layout|width)_defaults|preferences_\d+)_vyvoz-(?:terminal-expenses|counterparty-settlements)$/D',$key)) {
+                        $vyvozScope=true;
                     } else {
                         return 0;
                     }
@@ -110,7 +111,7 @@ function workspace_undo_scope_table_id(int|string $batch): int {
             }
         }
     }
-    if ($tripLayout) $tables[(int)wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn()]=true;
+    if ($vyvozScope) $tables[(int)wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn()]=true;
     foreach (array_chunk(array_keys($records),500) as $ids) {
         $placeholders=implode(',',array_fill(0,count($ids),'?'));
         foreach (wquery("SELECT id,table_id FROM records WHERE id IN ($placeholders)",$ids) as $record) {

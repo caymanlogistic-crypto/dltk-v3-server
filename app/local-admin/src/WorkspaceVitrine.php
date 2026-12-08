@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripExpenseVat.php';
 require_once __DIR__.'/WorkspaceTripFormula.php';
 require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
@@ -247,6 +248,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         && isset($compactInputs['Z']) && workspace_trip_margin_enabled($t);
     $showMarginColor=!$projecting && $showMargin && isset($visibleFields['F'],$visibleFields['X'],$visibleFields['Y']);
     $marginRules=$showMarginColor ? workspace_margin_rule_editions($t['id']) : [];
+    $carrierVatRates=$isAvtovyvoz && isset($visibleFields['Y']) ? workspace_expense_vat_carrier_rates() : [];
     if ($showMargin) {
         $derivedByColumn['Z']=['source'=>'Доход минус расход','empty'=>'Укажите доход и расход','field'=>'X Y'];
     }
@@ -504,6 +506,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $storageDates=array_intersect_key($values,WORKSPACE_TRIP_STORAGE_DATES);
         $tripFormulas=$isAvtovyvoz ? array_intersect_key($values['tripFormulas']??[],$compactInputs) : [];
         $tripChargeOptions=$isAvtovyvoz ? ($values['tripChargeOptions']??[]) : [];
+        $tripExpenseVatRate=workspace_expense_vat_rate($values['tripExpenseVatRate']??null);
+        unset($values['tripExpenseVatRate']);
         $tripServices=$servicesEnabled ? ($values['tripServices']??null) : null;
         $storageOverrides=$servicesEnabled ? ($values['tripStorageOverrides']??[]) : [];
         $commissionOverrides=$servicesEnabled ? ($values['tripServiceCommissionOverrides']??[]) : [];
@@ -721,8 +725,12 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             }
         }
         if (isset($links['S'])) {
-            $rows[array_key_last($rows)]['expenseCarrierSelected']=(bool)vitrine_trip_people_source_id(
+            $expenseCarrier=vitrine_trip_people_source_id(
                 $links['S'],$refs[(int)$r['id']]['S']??null,$entriesByName['S']??[],$values['S']??'');
+            $rows[array_key_last($rows)]['expenseCarrierSelected']=(bool)$expenseCarrier;
+            if (isset($visibleFields['Y'])) {
+                $rows[array_key_last($rows)]['expenseVatRate']=$tripExpenseVatRate??($carrierVatRates[$expenseCarrier]??null);
+            }
         }
         if ($tripUnloadView && isset($visibleFields['K'])) {
             unset($tripUnloadView['contact']);
@@ -931,6 +939,22 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             if ((($key==='Y' && $value!=='') || $recalculatedExpense!==null) && !$previousCarrier) {
                 throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
             }
+        }
+        $expenseVatChanged=false;
+        $expenseVatResult=[];
+        if ($key==='Y' && $t['slug']==='vyvoz') {
+            $previousVat=workspace_expense_vat_rate($values['tripExpenseVatRate']??null);
+            $nextVat=null;
+            if ($value!=='' && !$body['reset']) {
+                workspace_trip_expense_require_income($values);
+                $vat=$body['expenseVat']??null;
+                $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null);
+                $value=workspace_expense_vat_gross($value,$vat['side']??'gross',$nextVat);
+            }
+            $expenseVatChanged=$previousVat!==$nextVat;
+            if ($nextVat===null) unset($values['tripExpenseVatRate']);
+            else $values['tripExpenseVatRate']=$nextVat;
+            $expenseVatResult=['expenseVatRate'=>$nextVat??workspace_expense_vat_carrier_rate($previousCarrier)];
         }
         $expenseMarginOverride=false;
         $expenseMarginResult=[];
@@ -1176,11 +1200,12 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $updateMargin=$marginEnabled && ($carrierChanged || $recalculatedExpense!==null || ($writeValue && in_array($key,['X','Y'],true)));
         $previousMargin=$updateMargin ? workspace_trip_margin($values) : '';
         if ($carrierChanged) {
-            unset($values['tripExpenseMarginOverride'],$values['tripFormulas']['Y']);
+            unset($values['tripExpenseMarginOverride'],$values['tripFormulas']['Y'],$values['tripExpenseVatRate']);
             if (($values['tripFormulas']??null)===[]) unset($values['tripFormulas']);
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y','',workspace_string($values['Y']??''),
                 $u,'clear',$request,$operation,false,publish:false,forceRevision:true);
             $expensePatch['formula']=null;
+            $expensePatch['expenseVatRate']=workspace_expense_vat_carrier_rate($nextCarrier);
             workspace_event('cell.changed',$expensePatch);
             if (workspace_can('field','Y','view',$t['id'])) $derived['dependentCells'][]=$expensePatch;
         }
@@ -1193,8 +1218,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             workspace_event('cell.changed',$expensePatch);
             $derived['dependentCells'][]=$expensePatch;
         }
-        if(!$writeValue && !$carrierChanged && !$driverReferenceChanged && !$orderChanged && !$dropoffChanged && !$tripUnloadChanged && !$formulaChanged && !$chargeChanged && !$fieldColorChange['changed']){
-            $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$carrierResult+$deliveryPatch;
+        if(!$writeValue && !$carrierChanged && !$driverReferenceChanged && !$orderChanged && !$dropoffChanged && !$tripUnloadChanged && !$formulaChanged && !$chargeChanged && !$expenseVatChanged && !$fieldColorChange['changed']){
+            $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$carrierResult+$deliveryPatch+$expenseVatResult;
             if ($binding && $reference) {
                 wquery('INSERT INTO record_references VALUES(?,?,?) ON DUPLICATE KEY UPDATE entry_id=VALUES(entry_id)',[$r['id'],$key,$reference]);
                 $result+=['referenceId'=>$reference,'catalogId'=>(int)$binding];
@@ -1246,6 +1271,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if ($chargeChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>$key,
             'label'=>$label.' · Вид услуги','before'=>WORKSPACE_TRIP_CHARGE_VARIANTS[$key][$previousCharge??'']??'',
             'after'=>WORKSPACE_TRIP_CHARGE_VARIANTS[$key][$nextCharge??'']??'','action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
+        if ($expenseVatChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],
+            'column'=>'Y','label'=>'Расход · НДС','before'=>WORKSPACE_EXPENSE_VAT_OPTIONS[$previousVat??'']??'',
+            'after'=>WORKSPACE_EXPENSE_VAT_OPTIONS[$nextVat??'']??'','action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         if ($formulaChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>$key,
             'label'=>$label.' · Формула','before'=>$previousFormula??'','after'=>$nextFormula??'','action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         if ($tripUnloadChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>'K',
@@ -1261,12 +1289,12 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $savedRow=wquery('SELECT id,updated_at,archived,values_json FROM records WHERE id=?',[$r['id']])->fetch();
             $rowActionPatch=['rowToken'=>workspace_table_row_token($savedRow),'rowVersion'=>$savedRow['updated_at']];
         }
-        $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$deliveryPatch+$expenseMarginResult;
+        $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$deliveryPatch+$expenseMarginResult+$expenseVatResult;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
         $tripMoveEvent=!empty($body['tripMove']) ? ['tripMove'=>true] : [];
         $publishCell=!$batchTripDateEvents || $key!=='F' || $t['slug']!=='vyvoz';
         if ($publishCell) {
-            workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent+$expenseMarginResult);
+            workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent+$expenseMarginResult+$expenseVatResult);
         }
         if ($t['slug']==='vyvoz' && !$created && !$fromTripTransport && $action!=='undo'
             && !workspace_trip_values_have_content($values)
