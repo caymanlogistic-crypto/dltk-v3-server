@@ -198,7 +198,7 @@ function vitrine_save_range(?string $directory, array $body): array {
         }
         $directoryRows = $directory === null ? [] :
             array_column(workspace_directory_grid_data($directory,array_keys($targets))['rows'],null,'rowIndex');
-        $versions = $results = $updated = $refreshUnload = [];
+        $versions = $results = $updated = $refreshUnload = $carrierPatches = [];
         $batchTripDates=($data['table']['slug']??null)==='vyvoz' &&
             count(array_filter($targets,static fn(array $changes,int $row): bool=>$row>0 && isset($changes['F']),ARRAY_FILTER_USE_BOTH))>1;
         $changedTripDates=[];
@@ -211,10 +211,16 @@ function vitrine_save_range(?string $directory, array $body): array {
         if ($directory === null) {
             $rowOrder = array_flip(array_keys($targets));
             // Validate dependent values against the inputs from the same paste, regardless of column positions.
-            $priority = ['B'=>-1,'F'=>-1,'X'=>-1,'K'=>1,'Y'=>1];
+            $priority = static function(array $cell) use ($data,$targets): int {
+                $column=$cell['column'];
+                if ($data['table']['slug']==='vyvoz' && $column==='O' &&
+                    isset($targets[$cell['row']]['S']) && ($targets[$cell['row']]['Y']['value']??'')!=='' &&
+                    workspace_trip_transport_copy_source($cell['source']??null,'O')) return 2;
+                return ['B'=>-1,'F'=>-1,'X'=>-1,'K'=>1,'Y'=>1][$column]??0;
+            };
             usort($order,static fn(int $a,int $b): int=>
-                [$rowOrder[$cells[$a]['row']],$priority[$cells[$a]['column']]??0,$a] <=>
-                [$rowOrder[$cells[$b]['row']],$priority[$cells[$b]['column']]??0,$b]);
+                [$rowOrder[$cells[$a]['row']],$priority($cells[$a]),$a] <=>
+                [$rowOrder[$cells[$b]['row']],$priority($cells[$b]),$b]);
         }
         foreach ($order as $index) {
             $cell = $cells[$index];
@@ -242,9 +248,17 @@ function vitrine_save_range(?string $directory, array $body): array {
             try {
                 if ($directory === null) {
                     $cell['row'] = $newRows[$row] ?? $row;
+                    if (isset($newRows[$row],$byRow[$cell['row']])) {
+                        $cell['baseHash']=$byRow[$cell['row']]['baseHash'];
+                    }
                     if (isset($updated[$row][$column])) $cell['revision'] = $updated[$row][$column];
-                    // Refresh this destination after B may have replaced its choices and cleared K/L.
-                    $state = $column==='K' && isset($refreshUnload[$row])
+                    // Read destination fields changed by earlier cells while keeping the original clipboard snapshot.
+                    $refreshTransport=$column==='O' && isset($carrierPatches[$row]);
+                    if ($refreshTransport && isset($cell['transportRevisions'])) {
+                        workspace_trip_transport_copy_check($byRow[$cell['row']],$cell['transportRevisions'],array_keys($carrierPatches[$row]));
+                        $cell['transportRevisions']=array_replace($cell['transportRevisions'],$carrierPatches[$row]);
+                    }
+                    $state = ($column==='K' && isset($refreshUnload[$row])) || $refreshTransport
                         ? vitrine_data([$cell['row']],table:$data['table']) : $data;
                     $batchTripDate=$batchTripDates && $row>0 && $column==='F';
                     $result = vitrine_table_cell($cell,$state,$data['rows'],batchTripDateEvents:$batchTripDate,
@@ -253,7 +267,11 @@ function vitrine_save_range(?string $directory, array $body): array {
                     if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
                     unset($result['emptyTripCandidate']);
                     if ($column==='B' && isset($targets[$row]['K'])) $refreshUnload[$row] = true;
+                    if ($column==='S' && isset($targets[$row]['O'])) $carrierPatches[$row]=['S'=>$result['revision']];
                     foreach (array_merge($result['unloadCells']??[],$result['dependentCells']??[]) as $patch) {
+                        if ($column==='S' && isset($carrierPatches[$row]) && in_array($patch['column'],['O','P'],true)) {
+                            $carrierPatches[$row][$patch['column']]=$patch['revision'];
+                        }
                         $next = $targets[$row][$patch['column']]??null;
                         if ($next && ($updated[$row][$patch['column']]??$next['revision'])+1===$patch['revision']) {
                             $updated[$row][$patch['column']] = $patch['revision'];

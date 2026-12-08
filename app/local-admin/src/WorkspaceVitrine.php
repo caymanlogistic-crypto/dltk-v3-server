@@ -730,6 +730,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $rows[array_key_last($rows)]['expenseCarrierSelected']=(bool)$expenseCarrier;
             if (isset($visibleFields['Y'])) {
                 $rows[array_key_last($rows)]['expenseVatRate']=$tripExpenseVatRate??($carrierVatRates[$expenseCarrier]??null);
+                $rows[array_key_last($rows)]['expenseVatSavedRate']=$tripExpenseVatRate;
+                $rows[array_key_last($rows)]['expenseVatCarrier']=$expenseCarrier;
             }
         }
         if ($tripUnloadView && isset($visibleFields['K'])) {
@@ -947,8 +949,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $nextVat=null;
             if ($value!=='' && !$body['reset']) {
                 workspace_trip_expense_require_income($values);
-                $vat=$body['expenseVat']??null;
-                $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null);
+                $copy=$body['copiedExpense']??null;
+                $vat=$body['expenseVat']??($copy['vat']??null);
+                $sameCarrierCopy=$copy!==null && $vat===($copy['vat']??null) && $previousCarrier===$copy['carrier'];
+                $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null,$sameCarrierCopy);
                 $value=workspace_expense_vat_gross($value,$vat['side']??'gross',$nextVat);
             }
             $expenseVatChanged=$previousVat!==$nextVat;

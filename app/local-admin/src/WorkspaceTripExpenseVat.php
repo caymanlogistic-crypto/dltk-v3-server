@@ -51,11 +51,11 @@ function workspace_expense_vat_carrier_rate(int $carrierId): ?string {
     return workspace_expense_vat_rate($stored);
 }
 
-function workspace_expense_vat_select(int $carrierId,?string $tripRate,?string $submitted): string {
+function workspace_expense_vat_select(int $carrierId,?string $tripRate,?string $submitted,bool $sameCarrierCopy=false): string {
     $default=$tripRate===null ? workspace_expense_vat_carrier_rate($carrierId) : null;
     $current=$tripRate??$default;
     if ($submitted===null && $current!==null) return $current;
-    if ($submitted===null || ($submitted!==$current && !workspace_expense_vat_can_choose())) {
+    if ($submitted===null || ($submitted!==$current && !($sameCarrierCopy && $current!==null) && !workspace_expense_vat_can_choose())) {
         throw new ApiError('expense_vat_required',$current===null
             ? 'Сначала логисту нужно выбрать ставку НДС перевозчика в поле «Расход».'
             : 'Ставку НДС может изменить логист.',409);

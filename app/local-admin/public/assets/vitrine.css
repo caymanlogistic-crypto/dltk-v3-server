@@ -3615,6 +3615,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 
 .vitrine .vitrine-editor-field-group { display:grid; row-gap:6px; }
 .vitrine :is(.vitrine-editor-field-group + .vitrine-editor-field-group,.vitrine-editor-status-group) { margin-block-start:12px; }
+.vitrine .vitrine-expense-vat-rate-line { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:center; }
+.vitrine .vitrine-expense-vat-amount { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .vitrine .vitrine-editor .vitrine-expense-vat-rate:placeholder-shown {
   background:var(--vitrine-preset-red); color:var(--vitrine-preset-red-ink,var(--text-main));
 }
