@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Integrations.php';
-require_once __DIR__.'/IntegrationConnectionJournal.php';
+require_once __DIR__.'/WorkspaceCrone.php';
 
 const ONEC_DATA_TABS=[
     'clients'=>['Клиенты',['counterparties']],
@@ -10,35 +10,6 @@ const ONEC_DATA_TABS=[
     'incoming'=>['Полученные счета',['incoming']],
     'outgoing'=>['Выставленные счета',['outgoing']],
 ];
-
-function onec_sync_schedule(bool $lock=false): array {
-    $row=wquery('SELECT *, next_run_at<=UTC_TIMESTAMP(6) AS due
-        FROM onec_sync_schedule WHERE id=1'.($lock ? ' FOR UPDATE' : ''))->fetch();
-    if (!$row) throw new ApiError('onec_setup','Подготовьте таблицы синхронизации 1С.',503);
-    return $row;
-}
-
-function onec_sync_save_schedule(array $settings): void {
-    $enabled=$settings['enabled']??null;
-    $minutes=$settings['minutes']??null;
-    $version=$settings['version']??null;
-    if (!is_bool($enabled) || !is_int($minutes) || $minutes<1 || $minutes>1440 || !is_int($version)) {
-        throw new ApiError('onec_schedule','Укажите целый интервал от 1 до 1440 минут.',422);
-    }
-    $updated=wquery('UPDATE onec_sync_schedule
-        SET next_run_at=IF(enabled=0 AND ?=1,UTC_TIMESTAMP(6),
-            TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP() - INTERVAL SECOND(UTC_TIMESTAMP()) SECOND)),
-            enabled=?, interval_minutes=?, version=version+1
-        WHERE id=1 AND version=?',[(int)$enabled,$minutes,(int)$enabled,$minutes,$version]);
-    if ($updated->rowCount()!==1) {
-        throw new ApiError('onec_schedule_conflict','Расписание уже изменилось. Обновите страницу и повторите сохранение.',409);
-    }
-}
-
-function onec_sync_request(array $user): void {
-    wquery('UPDATE onec_sync_schedule SET requested_by=?, requested_name=? WHERE id=1 AND requested_by IS NULL',
-        [(int)$user['id'],$user['name']]);
-}
 
 function onec_sync_write_journal(int $id, string $state, array $checks, int $started): void {
     wquery('UPDATE integration_connection_journal SET outcome=?, duration_ms=?, checks_json=? WHERE id=?',
@@ -152,7 +123,7 @@ function onec_sync_claim(array $parameters): ?int {
     $db=workspace_db();
     $db->beginTransaction();
     try {
-        $schedule=onec_sync_schedule(true);
+        $schedule=crone_schedule(CRONE_ONEC_JOB,true);
         if ($schedule['last_run_id']!==null) {
             wquery("UPDATE integration_connection_journal SET outcome='interrupted' WHERE id=? AND outcome='running'",
                 [(int)$schedule['last_run_id']]);
@@ -165,10 +136,10 @@ function onec_sync_claim(array $parameters): ?int {
         $id=integration_connection_journal_add((int)$schedule['requested_by'],
             $schedule['requested_name']??'Система', $manual ? 'CRONE · Ручная загрузка 1С' : 'CRONE · Автообновление 1С',
             'running',0,$parameters,[]);
-        wquery('UPDATE onec_sync_schedule
+        wquery('UPDATE crone_job_schedules
             SET last_run_id=?,
                 next_run_at=TIMESTAMPADD(MINUTE,interval_minutes,UTC_TIMESTAMP() - INTERVAL SECOND(UTC_TIMESTAMP()) SECOND),
-                requested_by=NULL, requested_name=NULL WHERE id=1',[$id]);
+                requested_by=NULL, requested_name=NULL WHERE job_key=?',[$id,CRONE_ONEC_JOB]);
         $db->commit();
         return $id;
     } catch (Throwable $error) {
@@ -239,7 +210,7 @@ function onec_sync_run(?callable $transport=null): string {
             $db->beginTransaction();
             try {
                 onec_sync_write_journal($id,$outcome,$checks,$started);
-                wquery('UPDATE onec_sync_schedule SET last_success_at=UTC_TIMESTAMP(6) WHERE id=1');
+                wquery('UPDATE crone_job_schedules SET last_success_at=UTC_TIMESTAMP(6) WHERE job_key=?',[CRONE_ONEC_JOB]);
                 $db->commit();
             } catch (Throwable $error) {
                 $db->rollBack();

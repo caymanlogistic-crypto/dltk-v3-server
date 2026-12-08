@@ -10,6 +10,7 @@ $searchPlaceholder = match ($directory) {
     'clients'=>'Клиент или менеджер',
     'employees'=>'ФИО, логин или роль',
     'integrations'=>'Интеграция или результат проверки',
+    'crone'=>'Задание или результат запуска',
     'roles'=>'Название роли',
     'entries','terminal-discounts'=>'Поиск по справочнику',
     default=>'Название статуса',
@@ -39,8 +40,8 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <a href="<?= $escape($viewUrl($directoryUrl.$directoryFilters)) ?>"><?= $directory==='clients' ? 'Сбросить выбор клиента' : 'Все точки выгрузки' ?></a>
   <?php endif; ?>
   <?php endif; ?>
-  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($isIntegrationDirectory ? $directoryUrl : '/vitrine')) ?>">
-    <?php if (!$isIntegrationDirectory): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
+  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($isIntegrationDirectory || $isCroneDirectory ? $directoryUrl : '/vitrine')) ?>">
+    <?php if (!$isIntegrationDirectory && !$isCroneDirectory): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
     <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
     <?php if (in_array($directory,['entries','terminal-discounts'],true)): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
     <?php if ($embeddedCatalog): ?><input type="hidden" name="quickCatalog" value="<?= $escape($_GET['quickCatalog']) ?>"><?php endif; ?>
@@ -48,7 +49,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <?php if ($archive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
     <?php if (!empty($catalogGrid['showAll'])): ?><input type="hidden" name="archive" value="all"><?php endif; ?>
     <?php if (!empty($catalogGrid['clientFilter'])): ?><input type="hidden" name="client" value="<?= (int)$catalogGrid['clientFilter']['id'] ?>"><?php endif; ?>
-    <?php if (!$isIntegrationDirectory) require __DIR__.'/vitrine-archive-filter.php'; ?>
+    <?php if (!$isIntegrationDirectory && !$isCroneDirectory) require __DIR__.'/vitrine-archive-filter.php'; ?>
     <?php if (!empty($catalogGrid['partyRoles'])): ?>
     <div class="vitrine-directory-visibility" data-party-role="<?= $escape($catalogGrid['partyRole']) ?>"
          data-party-roles="<?= $escape(wjson($catalogGrid['partyRoles'])) ?>"></div>
@@ -56,7 +57,11 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
     <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
+    <?php if ($isCroneDirectory): ?>
+    <a class="btn btn-secondary" href="<?= $escape($viewUrl('/workspace?section=connections&q=CRONE')) ?>">Журнал подключений</a>
+    <?php else: ?>
     <?php require __DIR__.($embeddedCatalog ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
+    <?php endif; ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import
             aria-label="Загрузить Excel">

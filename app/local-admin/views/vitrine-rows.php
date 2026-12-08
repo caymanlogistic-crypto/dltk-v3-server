@@ -81,6 +81,10 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                   require __DIR__.'/vitrine-integration-cell.php';
                   continue;
               }
+              if (isset($row['crone'])) {
+                  require __DIR__.'/vitrine-crone-cell.php';
+                  continue;
+              }
               if ($kind==='terminal-price-action'):
             ?>
             <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"

@@ -24,7 +24,7 @@
           <a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=connections')) ?>">Журнал подключений</a>
           <?php endif; ?>
           <?php if ($showOnecMenu): ?>
-          <a class="nav-sub-item<?= ($onecView??null)==='crone' ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/crone')) ?>"<?= ($onecView??null)==='crone' ? ' aria-current="page"' : '' ?>>CRONE</a>
+          <a class="nav-sub-item<?= ($isCroneDirectory??false) ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/crone')) ?>"<?= ($isCroneDirectory??false) ? ' aria-current="page"' : '' ?>>CRONE</a>
           <?php endif; ?>
           <?php if ($showRoleMatrix): ?><a class="nav-sub-item<?= $roleMatrixView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/role-access')) ?>"<?= $roleMatrixView ? ' aria-current="page"' : '' ?>>Права доступа</a><?php endif; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
@@ -33,7 +33,7 @@
         </div>
       </details>
       <?php endif; ?>
-      <?php if (!$analyticsView && empty($onecView)): ?>
+      <?php if (!$analyticsView && ($onecView??null)!=='onec-data'): ?>
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">
@@ -41,8 +41,8 @@
               $layoutQuery=$_GET;
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
               if (!$systemLayout) $layoutQuery['layoutScope']='system';
-              if ($isIntegrationDirectory) unset($layoutQuery['catalog']);
-              $layoutUrl=($isIntegrationDirectory ? '/system/integrations' : '/vitrine')
+              if ($isIntegrationDirectory || !empty($isCroneDirectory)) unset($layoutQuery['catalog']);
+              $layoutUrl=(($isIntegrationDirectory || !empty($isCroneDirectory)) ? $directoryUrl : '/vitrine')
                   .($layoutQuery ? '?'.http_build_query($layoutQuery) : '');
               foreach (['personal'=>'Только для меня','system'=>'Общие настройки'] as $scope=>$label):
                   $current=$scope===($systemLayout ? 'system' : 'personal');

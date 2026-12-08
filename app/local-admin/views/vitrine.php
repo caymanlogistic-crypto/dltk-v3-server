@@ -17,6 +17,7 @@ if (!empty($diagnosticsReportView)) {
 $currentUser=workspace_current_user();
 $directory = $directory ?? null;
 $isIntegrationDirectory = $directory==='integrations';
+$isCroneDirectory = $directory==='crone';
 $clientCatalog = $directory === 'clients';
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
@@ -43,7 +44,7 @@ $showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
-    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
+    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
 $managementTable = $currentTable['sourceTable'] ?? ($directory ? 'vyvoz' : $currentTable['slug']);
 $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory) {
     'entries','terminal-discounts' => '&id='.$catalogGrid['id'],
@@ -51,6 +52,7 @@ $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory)
     default => '',
 } : null;
 if ($isIntegrationDirectory) $directoryUrl='/system/integrations';
+if ($isCroneDirectory) $directoryUrl='/system/crone';
 $workspaceTables=workspace_tables();
 $catalogFolders = [
     'Контрагенты' => [
@@ -124,7 +126,7 @@ $roleMatrixView=$roleMatrixView??false;
 $analyticsView=$analyticsView??false;
 $showRoleMatrix=workspace_role_matrix_is_admin();
 $showOnecMenu=in_array('superadmin',workspace_current_role_codes(),true);
-$isSystemDirectory = ($onecView??null)==='crone' || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
+$isSystemDirectory = $isCroneDirectory || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
 $showActivityMenu = workspace_role_matrix_can('activity.top');
@@ -270,7 +272,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1&unload-row-menu=1&carrier-fleet=1&transport-copy=1&shared-row-operations=1&trip-formula-copy=1')) ?>"></script>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
-  <?php if (($onecView??null)==='crone'): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js')) ?>"></script><?php endif; ?>
+  <?php if ($isCroneDirectory): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js?v=job-grid')) ?>"></script><?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right&audit-v1=1&time-range=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&audit-v1=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
@@ -377,8 +379,8 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php endif; ?>
   <main class="content ui-detail-card" id="workspace" tabindex="-1">
-    <?php if (!empty($onecView) && empty($error)): ?>
-    <?php require __DIR__.($onecView==='crone' ? '/vitrine-onec-crone.php' : '/vitrine-onec-data.php'); ?>
+    <?php if (($onecView??null)==='onec-data' && empty($error)): ?>
+    <?php require __DIR__.'/vitrine-onec-data.php'; ?>
     <?php elseif ($roleMatrixView && empty($error)): ?>
     <?php require __DIR__.'/vitrine-role-access.php'; ?>
     <?php elseif (!empty($error)): ?>
