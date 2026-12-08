@@ -242,6 +242,17 @@ function vitrine_verified_table_copy(array $table,string $column,string $value,m
     return null;
 }
 
+function vitrine_copied_trip_formula(array $table,string $column,string $value,mixed $source,array $rows): ?string {
+    if ($table['slug']!=='vyvoz' || !in_array($column,['W','Y'],true) ||
+        ($source['column']??null)!==$column || ($source['hasFormula']??null)!==true) return null;
+    $row=vitrine_verified_trip_copy($table,$column,$value,$source,$rows);
+    $formula=$row['tripFormulas'][$column]??null;
+    if ($formula===null || !vitrine_trip_copy_row_visible($table,$row)) {
+        throw new ApiError('revision_conflict','Формула исходной ячейки изменилась или недоступна. Скопируйте ячейку заново.',409);
+    }
+    return $formula;
+}
+
 function vitrine_historical_transport_amount(array $table,string $column,string $value,mixed $source,array $rows): ?string {
     if (!in_array($column,['X','Y'],true)) return null;
     $amount=workspace_trip_amount_minor($value);
@@ -538,7 +549,9 @@ function vitrine_save_cell(): never {
         'C'=>vitrine_legacy_slot_interval($body['value']),
         'M'=>$body['value']!=='',
         'O','S'=>workspace_trip_transport_copy_source($body['paste']['source'],$body['column']),
-        'X','Y'=>vitrine_compact_input($body['value'],'money')===null,
+        'W'=>($body['paste']['source']['hasFormula']??null)===true,
+        'Y'=>($body['paste']['source']['hasFormula']??null)===true || vitrine_compact_input($body['value'],'money')===null,
+        'X'=>vitrine_compact_input($body['value'],'money')===null,
         default=>$body['value']!=='' && (isset(VITRINE_HISTORICAL_COPY_CATALOGS[$body['column']])
             || isset(VITRINE_IMPORTED_COPY_KINDS[$body['column']])),
     } || ($body['column']===WORKSPACE_INTERNATIONAL_ORDER_DATE &&
@@ -603,7 +616,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         return $result+['original'=>$current['originalValues'][$body['column']]??'','baseHash'=>$current['baseHash'],'conflict'=>false];
     }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
-    $submittedValue=$body['value'];
+    $copiedFormula=!$body['reset'] && !$clear ? vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],
+        $body['paste']['source']??null,$pasteSourceRows??$data['rows']) : null;
+    $submittedValue=$copiedFormula??$body['value'];
     $weightPaste=isset($body['paste']) && !$body['reset'] && vitrine_trip_weight_paste($data['table']['slug'],$body['column']);
     if ($weightPaste) $body['value']=vitrine_trip_weight_paste_value($submittedValue);
     $formulaField=workspace_trip_supports_formula($data['table']['slug'],$body['column']);
