@@ -1,0 +1,142 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/IntegrationConnectionJournal.php';
+
+const CRONE_ONEC_JOB='onec-sync';
+const WORKSPACE_CRONE_JOBS=[
+    1=>['key'=>CRONE_ONEC_JOB,'title'=>'Синхронизация с 1С'],
+];
+
+function crone_require_admin(): void {
+    if (!in_array('superadmin',workspace_current_role_codes(),true)) {
+        throw new ApiError('forbidden','Раздел доступен суперадминистратору.',403);
+    }
+}
+
+function crone_schedule(string $jobKey,bool $lock=false): array {
+    $row=wquery('SELECT *, next_run_at<=UTC_TIMESTAMP(6) AS due
+        FROM crone_job_schedules WHERE job_key=?'.($lock ? ' FOR UPDATE' : ''),[$jobKey])->fetch();
+    if (!$row) throw new ApiError('crone_setup','Подготовьте таблицу расписаний CRONE.',503);
+    return $row;
+}
+
+function crone_save_schedule(string $jobKey,array $settings): void {
+    $enabled=$settings['enabled']??null;
+    $minutes=$settings['minutes']??null;
+    $version=$settings['version']??null;
+    if (($enabled!==null && !is_bool($enabled)) || !is_int($minutes)
+        || $minutes<1 || $minutes>1440 || !is_int($version)) {
+        throw new ApiError('crone_schedule','Укажите целый интервал от 1 до 1440 минут.',422);
+    }
+    $enabled=$enabled===null ? null : (int)$enabled;
+    crone_require_updated(wquery('UPDATE crone_job_schedules
+        SET next_run_at=IF(enabled=0 AND ?=1,UTC_TIMESTAMP(6),
+            TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP() - INTERVAL SECOND(UTC_TIMESTAMP()) SECOND)),
+            enabled=COALESCE(?,enabled), interval_minutes=?, version=version+1
+        WHERE job_key=? AND version=?',[$enabled,$minutes,$enabled,$minutes,$jobKey,$version]));
+}
+
+function crone_set_enabled(string $jobKey,array $settings): void {
+    $enabled=$settings['enabled']??null;
+    $version=$settings['version']??null;
+    if (!is_bool($enabled) || !is_int($version)) {
+        throw new ApiError('crone_schedule','Обновите расписание и повторите действие.',422);
+    }
+    crone_require_updated(wquery('UPDATE crone_job_schedules
+        SET next_run_at=IF(enabled=0 AND ?=1,UTC_TIMESTAMP(6),next_run_at),
+            enabled=?, version=version+1
+        WHERE job_key=? AND version=?',[(int)$enabled,(int)$enabled,$jobKey,$version]));
+}
+
+function crone_require_updated(PDOStatement $update): void {
+    if ($update->rowCount()!==1) {
+        throw new ApiError('crone_schedule_conflict','Расписание уже изменилось. Сверьте настройки задания и повторите действие.',409);
+    }
+}
+
+function crone_request_run(string $jobKey,array $user): void {
+    wquery('UPDATE crone_job_schedules SET requested_by=?, requested_name=? WHERE job_key=? AND requested_by IS NULL',
+        [(int)$user['id'],$user['name'],$jobKey]);
+}
+
+function crone_moscow_time(?string $value): string {
+    return $value===null ? '—' : (new DateTimeImmutable($value,new DateTimeZone('UTC')))
+        ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i:s');
+}
+
+function crone_status(string $jobKey): array {
+    $schedule=crone_schedule($jobKey);
+    $entry=$schedule['last_run_id']!==null ? wquery(
+        'SELECT outcome, created_at FROM integration_connection_journal WHERE id=?',[(int)$schedule['last_run_id']]
+    )->fetch() : false;
+    return [
+        'job'=>$jobKey,'enabled'=>(bool)$schedule['enabled'],'minutes'=>(int)$schedule['interval_minutes'],
+        'version'=>(int)$schedule['version'],
+        'next'=>$schedule['enabled'] ? crone_moscow_time($schedule['next_run_at']) : '—',
+        'last'=>crone_moscow_time($entry ? $entry['created_at'] : null),
+        'success'=>crone_moscow_time($schedule['last_success_at']),
+        'outcome'=>$entry ? (INTEGRATION_ONEC_OUTCOMES[$entry['outcome']]??$entry['outcome']) : '—',
+        'queued'=>$schedule['requested_by']!==null,'running'=>$entry && $entry['outcome']==='running',
+    ];
+}
+
+function crone_api(string $method): never {
+    crone_require_admin();
+    $jobKey=$_GET['job']??CRONE_ONEC_JOB;
+    if (!in_array($jobKey,array_column(WORKSPACE_CRONE_JOBS,'key'),true)) {
+        throw new ApiError('crone_job','Задание CRONE не найдено.',404);
+    }
+    if ($method==='POST') {
+        $body=wbody();
+        match ($body['action']??null) {
+            'schedule'=>crone_save_schedule($jobKey,$body),
+            'toggle'=>crone_set_enabled($jobKey,$body),
+            'run'=>crone_request_run($jobKey,workspace_current_user()),
+            default=>throw new ApiError('crone_action','Выберите действие задания CRONE.',422),
+        };
+    } elseif ($method!=='GET') {
+        throw new ApiError('method','Метод не поддерживается.',405);
+    }
+    json_response(crone_status($jobKey));
+}
+
+function crone_grid_model(): array {
+    crone_require_admin();
+    return [
+        'id'=>0,'directoryKey'=>'crone','slug'=>'catalog-crone','title'=>'CRONE',
+        'personalLayoutForAdmin'=>true,'defaultHiddenColumns'=>['G','H'],
+        'columns'=>[
+            ['letter'=>'A','label'=>'Задание'],
+            ['letter'=>'B','label'=>'Интервал, минут','filter'=>false,'copy'=>false],
+            ['letter'=>'C','label'=>'Следующий запуск, МСК','filter'=>false],
+            ['letter'=>'D','label'=>'Результат запуска'],
+            ['letter'=>'E','label'=>'Запуск','filter'=>false,'copy'=>false,'export'=>false],
+            ['letter'=>'F','label'=>'Изменения','filter'=>false,'copy'=>false,'export'=>false],
+            ['letter'=>'G','label'=>'Последний запуск, МСК','filter'=>false],
+            ['letter'=>'H','label'=>'Успешная загрузка, МСК','filter'=>false],
+        ],
+    ];
+}
+
+function crone_grid_data(?array $requestedRows,bool $complete,bool $ignoreToolbar): array {
+    $model=crone_grid_model();
+    $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
+    $rowIds=$rows=[];
+    foreach (WORKSPACE_CRONE_JOBS as $id=>$job) {
+        $state=crone_status($job['key']);
+        $outcome=$state['queued'] ? 'В очереди' : $state['outcome'];
+        if ($search!=='' && mb_stripos($job['title'].' '.$outcome,$search)===false) continue;
+        $rowIds[]=$id;
+        if (!$complete && $requestedRows!==null && !in_array($id,$requestedRows,true)) continue;
+        $rows[]=[
+            'rowIndex'=>$id,'rowLabel'=>count($rowIds),'crone'=>$job+$state,'rowActions'=>true,
+            'relatedUrl'=>'/workspace?section=connections&q=CRONE',
+            'values'=>['A'=>$job['title'],'B'=>(string)$state['minutes'],'C'=>$state['next'],
+                'D'=>$outcome,'G'=>$state['last'],'H'=>$state['success']],
+        ];
+    }
+    return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>[],
+        'catalogGrid'=>['archive'=>false,'canEdit'=>false,'search'=>$search,
+            'relatedLabel'=>'Журнал подключений']];
+}

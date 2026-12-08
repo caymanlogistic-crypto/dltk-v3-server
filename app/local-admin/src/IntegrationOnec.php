@@ -20,6 +20,9 @@ const INTEGRATION_ONEC_OUTCOMES=[
     'ok'=>'Успешно', 'configuration'=>'Не настроено', 'vpn'=>'Ошибка VPN', 'tls'=>'Ошибка TLS',
     'timeout'=>'Истекло время ожидания', 'credentials'=>'Ошибка входа', 'forbidden'=>'Нет доступа',
     'upstream'=>'Ошибка 1С', 'response'=>'Неожиданный ответ', 'unavailable'=>'Подключение недоступно',
+    'running'=>'Загрузка', 'partial'=>'Частично загружено', 'storage'=>'Ошибка сохранения',
+    'interrupted'=>'Загрузка прервана', 'disabled'=>'Интеграция отключена', 'size'=>'Слишком большой ответ 1С',
+    'count_mismatch'=>'Число записей не совпало с 1С',
 ];
 
 function integration_onec_field_valid(string $field, string $value): bool {
@@ -47,7 +50,7 @@ function integration_onec_resource_url(string $resource, array $query): string {
         throw new IntegrationServiceError('input','Неизвестный раздел 1С.');
     }
     foreach ($query as $field=>$value) {
-        if (!in_array($field,['$select','$filter','$orderby','$skip','$top'],true)
+        if (!in_array($field,['$select','$filter','$orderby','$skip','$top','allowedOnly'],true)
             || (!is_string($value) && !is_int($value)) || strlen((string)$value)>2048) {
             throw new IntegrationServiceError('input','Проверьте параметры запроса к 1С.');
         }
@@ -63,10 +66,11 @@ function integration_onec_resource_url(string $resource, array $query): string {
         .'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
 }
 
-function integration_onec_result(int $proxy, bool $tls, int $http, int $error, string $body, int $duration, bool $viaVpn=true): array {
-    $rows=null;
+function integration_onec_result(int $proxy, bool $tls, int $http, int $error, string $body, int $duration, bool $viaVpn=true, string $format='rows'): array {
+    $rows=$sourceCount=null;
     $outcome=match (true) {
         $error===CURLE_OPERATION_TIMEDOUT=>'timeout',
+        $error===CURLE_WRITE_ERROR=>'size',
         $viaVpn && $proxy!==200=>'vpn',
         !$tls && in_array($error,[CURLE_COULDNT_RESOLVE_HOST,CURLE_COULDNT_CONNECT],true)=>'unavailable',
         !$tls=>'tls',
@@ -77,15 +81,48 @@ function integration_onec_result(int $proxy, bool $tls, int $http, int $error, s
         default=>'ok',
     };
     if ($outcome==='ok') {
-        $data=json_decode($body,true,64);
-        $rows=is_array($data) ? ($data['value']??$data['d']['results']??null) : null;
-        if (!is_array($rows) || !array_is_list($rows)) {
+        if ($format==='count') {
+            $value=filter_var(trim($body),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            if ($value===false) $outcome='response';
+            else $sourceCount=$value;
+        } elseif ($format==='metadata') {
+            $rows=integration_onec_metadata_keys($body);
+        } else {
+            $data=json_decode($body,true,64);
+            $rows=is_array($data) ? ($data['value']??$data['d']['results']??null) : null;
+        }
+        if ($format!=='count' && (!is_array($rows) || !array_is_list($rows))) {
             $rows=null;
             $outcome='response';
         }
     }
     return ['proxy'=>$proxy?:null,'tls'=>$tls,'http'=>$http?:null,'outcome'=>$outcome,
-        'durationMs'=>$duration,'rowCount'=>$rows===null ? null : count($rows),'rows'=>$rows];
+        'durationMs'=>$duration,'rowCount'=>$rows===null ? null : count($rows),'rows'=>$rows,
+        'sourceCount'=>$sourceCount];
+}
+
+function integration_onec_metadata_keys(string $body): ?array {
+    if (!class_exists(DOMDocument::class) || $body==='' || stripos($body,'<!DOCTYPE')!==false) return null;
+    $xml=new DOMDocument();
+    if (!@$xml->loadXML($body,LIBXML_NONET)) return null;
+
+    $types=[];
+    foreach ($xml->getElementsByTagNameNS('*','EntityType') as $type) {
+        $namespace=$type->parentNode->getAttribute('Namespace');
+        $keys=[];
+        foreach ($type->getElementsByTagNameNS('*','PropertyRef') as $key) {
+            $name=$key->getAttribute('Name');
+            if (!preg_match('/^[\p{L}_][\p{L}\d_]*$/uD',$name)) return null;
+            $keys[]=$name;
+        }
+        $types[$namespace.'.'.$type->getAttribute('Name')]=$keys;
+    }
+    $sets=[];
+    foreach ($xml->getElementsByTagNameNS('*','EntitySet') as $set) {
+        $keys=$types[$set->getAttribute('EntityType')]??[];
+        if ($keys) $sets[]=['resource'=>$set->getAttribute('Name'),'keys'=>$keys];
+    }
+    return $sets ?: null;
 }
 
 function integration_onec_http(array $urls, array $keys, ?int $port, string $transport='vpn'): array {
@@ -120,9 +157,14 @@ function integration_onec_http(array $urls, array $keys, ?int $port, string $tra
                 CURLOPT_PASSWORD=>$keys['password'],
                 CURLOPT_CONNECTTIMEOUT=>12,
                 CURLOPT_TIMEOUT=>80,
-                CURLOPT_HTTPHEADER=>['Accept: application/json'],
+                CURLOPT_HTTPHEADER=>[match (true) {
+                    $resource==='metadata'=>'Accept: application/xml',
+                    str_ends_with($resource,':count')=>'Accept: text/plain',
+                    default=>'Accept: application/json',
+                }],
                 CURLOPT_WRITEFUNCTION=>static function ($handle,string $chunk) use (&$bodies,$resource): int {
-                    if (strlen($bodies[$resource])+strlen($chunk)>4194304) return 0;
+                    $limit=$resource==='metadata' ? 33554432 : 4194304;
+                    if (strlen($bodies[$resource])+strlen($chunk)>$limit) return 0;
                     $bodies[$resource].=$chunk;
                     return strlen($chunk);
                 },
@@ -148,12 +190,17 @@ function integration_onec_http(array $urls, array $keys, ?int $port, string $tra
         }
         $results=[];
         foreach ($requests as $resource=>$connection) {
+            $format=match (true) {
+                $resource==='metadata'=>'metadata',
+                str_ends_with($resource,':count')=>'count',
+                default=>'rows',
+            };
             $results[$resource]=integration_onec_result(
                 (int)curl_getinfo($connection,CURLINFO_HTTP_CONNECTCODE),
                 (float)curl_getinfo($connection,CURLINFO_APPCONNECT_TIME)>0,
                 (int)curl_getinfo($connection,CURLINFO_RESPONSE_CODE),
                 $errors[spl_object_id($connection)]??CURLE_FAILED_INIT,$bodies[$resource],
-                (int)round(1000*curl_getinfo($connection,CURLINFO_TOTAL_TIME)),$viaVpn,
+                (int)round(1000*curl_getinfo($connection,CURLINFO_TOTAL_TIME)),$viaVpn,$format,
             );
         }
         return $results;

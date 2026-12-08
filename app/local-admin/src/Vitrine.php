@@ -11,6 +11,11 @@ require_once __DIR__.'/WorkspaceVitrineQuickCatalog.php';
 require_once __DIR__.'/WorkspaceDirectoryExcel.php';
 require_once __DIR__.'/WorkspaceClientCatalogGrid.php';
 
+function vitrine_column_class(array $column): string {
+    if (!empty($column['alignRight'])) return ' registry-ui-number';
+    return mb_strtolower(trim($column['label']))==='время' ? ' vitrine-time-column' : '';
+}
+
 function vitrine_statuses_endpoint(): never {
     $key = 'workspace';
     if ($_SERVER['REQUEST_METHOD'] === 'GET') json_response(vitrine_store(['action'=>'statuses_list','source'=>$key]));
@@ -166,7 +171,7 @@ function vitrine_rows_endpoint(): never {
             ($column['export']??true) && isset($selectedColumns[$column['letter']]));
     }
     $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-    $columnClass=static fn(array $column): string => mb_strtolower(trim($column['label']))==='время'?' vitrine-time-column':'';
+    $columnClass='vitrine_column_class';
     ob_start(); require __DIR__.'/../views/vitrine-rows.php'; $html=ob_get_clean();
     json_response(['html'=>$html,'rowIds'=>array_column($rows,'rowIndex')]);
 }
@@ -512,6 +517,8 @@ function vitrine_save_cell(): never {
 function vitrine_save_cell_request(): never {
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
+    if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
+    if ($directory==='onec-data') throw new ApiError('readonly','Данные 1С доступны для просмотра.',403);
     if (isset($_GET['quickOrder'])) vitrine_quick_catalog_reorder();
     if (isset($_GET['tripOrder'])) {
         require_once __DIR__.'/WorkspaceTripRowOrder.php';
@@ -790,12 +797,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=!$analyticsView && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
+    $tripViewFragment=$onecView===null && !$analyticsView && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
         if (($_GET['table']??null)!=='vyvoz' || isset($_GET['catalog']) || isset($_GET['quickCatalog'])
@@ -810,9 +817,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false): v
     $error = null;
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
-        $roleMatrixView=>'role-access', $analyticsView=>'analytics', default=>vitrine_directory_requested(),
+        $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics',
+        default=>vitrine_directory_requested(),
     };
-    $embeddedCatalog = !$analyticsView && isset($_GET['quickCatalog']);
+    $embeddedCatalog = $onecView===null && !$analyticsView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {

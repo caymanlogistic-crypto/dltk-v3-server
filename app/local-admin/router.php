@@ -74,6 +74,11 @@ try {
         integrations_route($path);
         return;
     }
+    if (in_array($path,['/onec-data','/system/crone','/api/system/crone'],true)) {
+        require_once __DIR__.'/src/WorkspaceOnecPages.php';
+        onec_pages_route($path);
+        return;
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
     if ($path === '/api/vitrine/tab-session') {
         if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
@@ -141,7 +146,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/system/crone'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

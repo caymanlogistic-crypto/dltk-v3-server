@@ -238,7 +238,7 @@
   });
   on(table,'keydown',event => {
     if (!event.altKey && ['Enter',' ','Tab'].includes(event.key)
-        && event.target.closest('[data-integration-check], [data-integration-journal]')) {
+        && event.target.closest('[data-integration-check]')) {
       event.stopPropagation();
       return;
     }

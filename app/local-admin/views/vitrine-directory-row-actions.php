@@ -6,10 +6,15 @@ declare(strict_types=1);
   <button class="ctx-item" type="button" role="menuitem" data-directory-command="edit-discount">Редактировать</button>
   <button class="ctx-item is-danger" type="button" role="menuitem" data-discount-row-change hidden>Снять скидку</button>
   <?php endif; ?>
-  <?php if ($isIntegrationDirectory): ?>
+  <?php if ($isIntegrationDirectory || $isCroneDirectory): ?>
   <button class="ctx-item" type="button" role="menuitem" data-directory-command="configure">Настроить</button>
+  <?php if ($isCroneDirectory): ?>
+  <button class="ctx-item" type="button" role="menuitem" data-directory-command="run">Запустить</button>
+  <button class="ctx-item" type="button" role="menuitem" data-directory-command="toggle">Изменить автообновление</button>
+  <?php else: ?>
   <button class="ctx-item" type="button" role="menuitem" data-directory-command="check">Проверить</button>
   <button class="ctx-item" type="button" role="menuitem" data-directory-command="toggle">Изменить подключение</button>
+  <?php endif; ?>
   <?php endif; ?>
   <?php if ($rowRelatedLabel): ?>
   <a class="ctx-item" role="menuitem" data-directory-related hidden><?= $escape($rowRelatedLabel) ?></a>

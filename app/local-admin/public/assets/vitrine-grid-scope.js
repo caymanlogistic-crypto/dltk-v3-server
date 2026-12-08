@@ -10,6 +10,9 @@
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false,
     tripClientCopy = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
+    if (catalog==='onec-data') {
+      params.set('tab',pageFilters.get('tab')||'clients');
+    }
     const tripLayoutEndpoint = !catalog && tableSlug==='vyvoz'
         && ['/api/workspace/manifest','/api/vitrine/cell'].includes(path);
     if (!catalog && tableSlug==='vyvoz' && tripView
