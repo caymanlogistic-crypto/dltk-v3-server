@@ -203,6 +203,18 @@
    period.wrap.addEventListener('change',()=>load().catch(error));
    await load();
  }
+ if (section==='connections') {
+   root.addEventListener('click',event=>{
+     const button=event.target.closest('button[data-connection-details]');
+     if (!button) return;
+     const details=document.getElementById(button.getAttribute('aria-controls'));
+     if (!details) return;
+     const open=details.hidden;
+     details.hidden=!open;
+     button.setAttribute('aria-expanded',String(open));
+     button.textContent=open ? 'Свернуть' : 'Подробнее';
+   });
+ }
  async function start() {
    boot=await api('bootstrap');
    if (!usable()) return;
@@ -216,7 +228,7 @@
    for (const a of document.querySelectorAll('.ws-sections a')) {
      if (new URL(a.href).searchParams.get('section')===section) a.setAttribute('aria-current','page');
    }
-   if (section!=='tickets') await({history,catalogs,reports,activity}[section]||history)();
+   if (!['tickets','connections'].includes(section)) await({history,catalogs,reports,activity}[section]||history)();
  }
  window.addEventListener('workspace:event',event=>{if(['preferences.changed','grid.layout.changed','grid.color_default.changed','undo.available'].includes(event.detail?.event))return;clearTimeout(liveTimer);liveTimer=setTimeout(()=>{if(!document.querySelector('dialog[open]'))Promise.resolve(liveRefresh?.()).catch(error);},200);});
  const ready = start().catch(error);

@@ -7,7 +7,7 @@ try {
     $documentBot=in_array($path,[VYVOZ_DOCUMENT_BOT_LOOKUP,VYVOZ_DOCUMENT_BOT_MARKS],true);
     secure_request($documentBot);
     $workspaceSection = $_GET['section'] ?? 'history';
-    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets'], true)) $workspaceSection = 'history';
+    if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets','connections'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
     if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
     $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
@@ -64,6 +64,11 @@ try {
         integrations_route($path);
         return;
     }
+    if (in_array($path,['/onec-data','/system/crone','/api/system/crone'],true)) {
+        require_once __DIR__.'/src/WorkspaceOnecPages.php';
+        onec_pages_route($path);
+        return;
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
     if ($path === '/api/vitrine/tab-session') {
         if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
@@ -99,6 +104,12 @@ try {
         $currentUser=workspace_current_user();
         if ($workspaceSection==='activity') workspace_activity_require_report();
         if ($workspaceSection==='tickets') workspace_tickets_require_manage();
+        if ($workspaceSection==='connections') {
+            require_once __DIR__.'/src/WorkspaceIntegrationGrid.php';
+            workspace_role_matrix_require('integrations.view');
+            workspace_integration_require();
+            if ($_SERVER['REQUEST_METHOD']!=='GET') throw new ApiError('method','Метод не поддерживается.',405);
+        }
         if (($permission=workspace_role_matrix_journal($workspaceSection))!==null) workspace_role_matrix_require($permission);
         require __DIR__.'/views/workspace.php';
         return;
@@ -125,7 +136,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/system/crone'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

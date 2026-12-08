@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the DLTK 1C synchronization schedule every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

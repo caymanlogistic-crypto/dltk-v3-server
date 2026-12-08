@@ -1,4 +1,7 @@
-  <?php $account = workspace_employee_records((int)$currentUser['id'])[0] ?? []; ?>
+  <?php
+  $account=workspace_employee_records((int)$currentUser['id'])[0]??[];
+  $isConnectionData=($onecView??null)==='onec-data' || $directory==='onec-data';
+  ?>
   <header class="vitrine-topbar">
     <a class="sidebar-brand vitrine-brand" href="<?= htmlspecialchars(app_url_path('/vitrine'),ENT_QUOTES,'UTF-8') ?>"><span class="logo-mark" aria-hidden="true"></span><span class="brand-name">ЛК ДЛТК</span></a>
     <nav class="vitrine-topnav" aria-label="Основная навигация">
@@ -9,18 +12,33 @@
       <?php if ($showAnalyticsMenu): ?>
         <a class="nav-item<?= $analyticsView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/analytics')) ?>"<?= $analyticsView ? ' aria-current="page"' : '' ?>><span class="nav-label">Сводный отчёт</span></a>
       <?php endif; ?>
+
       </div>
-      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showRoleMatrix): ?>
+      <?php if ($systemDirectoryLinks || $showDiagnosticsMenu || $showActivityMenu || $showRoleMatrix || $showOnecMenu): ?>
       <details class="vitrine-folder">
         <summary class="nav-item is-parent<?= $isSystemDirectory ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Система</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Система">
           <?php foreach ($systemDirectoryLinks as $key => $label): ?>
           <a class="nav-sub-item<?= $directory === $key ? ' is-active' : '' ?>" href="<?= $escape($viewUrl($key==='integrations' ? '/system/integrations' : '/vitrine?catalog='.$key)) ?>"<?= $directory === $key ? ' aria-current="page"' : '' ?>><?= $escape($label) ?></a>
           <?php endforeach; ?>
+          <?php if (isset($systemDirectoryLinks['integrations']) && in_array('superadmin',workspace_current_role_codes(),true)): ?>
+          <a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=connections')) ?>">Журнал подключений</a>
+          <?php endif; ?>
+          <?php if ($showOnecMenu): ?>
+          <a class="nav-sub-item<?= ($isCroneDirectory??false) ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/crone')) ?>"<?= ($isCroneDirectory??false) ? ' aria-current="page"' : '' ?>>CRONE</a>
+          <?php endif; ?>
           <?php if ($showRoleMatrix): ?><a class="nav-sub-item<?= $roleMatrixView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/role-access')) ?>"<?= $roleMatrixView ? ' aria-current="page"' : '' ?>>Права доступа</a><?php endif; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
           <?php if ($showActivityMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
           <?php if (workspace_tickets_can_manage()): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
+        </div>
+      </details>
+      <?php endif; ?>
+      <?php if ($showOnecMenu): ?>
+      <details class="vitrine-folder">
+        <summary class="nav-item is-parent<?= $isConnectionData ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Данные подключений</span><?= $navChevron ?></summary>
+        <div class="vitrine-dropdown" aria-label="Данные подключений">
+          <a class="nav-sub-item<?= $isConnectionData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= $isConnectionData ? ' aria-current="page"' : '' ?>>1С-ДЕМО</a>
         </div>
       </details>
       <?php endif; ?>
@@ -32,8 +50,8 @@
               $layoutQuery=$_GET;
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
               if (!$systemLayout) $layoutQuery['layoutScope']='system';
-              if ($isIntegrationDirectory) unset($layoutQuery['catalog']);
-              $layoutUrl=($isIntegrationDirectory ? '/system/integrations' : '/vitrine')
+              if ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) unset($layoutQuery['catalog']);
+              $layoutUrl=(($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) ? $directoryUrl : '/vitrine')
                   .($layoutQuery ? '?'.http_build_query($layoutQuery) : '');
               foreach (['personal'=>'Только для меня','system'=>'Общие настройки'] as $scope=>$label):
                   $current=$scope===($systemLayout ? 'system' : 'personal');
@@ -70,7 +88,7 @@
       </details>
       <?php endif; ?>
       <details class="vitrine-folder" id="vitrine-catalogs">
-        <summary class="nav-item is-parent<?= !$analyticsView && $directory && !$isColorDirectory && !$isSystemDirectory && !$isGroupedCatalog ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Справочники</span><?= $navChevron ?></summary>
+        <summary class="nav-item is-parent<?= !$analyticsView && $directory && !$isColorDirectory && !$isSystemDirectory && !$isGroupedCatalog && !$isConnectionData ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Справочники</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Справочники">
           <?php $managerCatalog = $inCatalogContext ? 0 : workspace_manager_catalog_id(); if ($managerCatalog && workspace_can('catalog',(string)$managerCatalog,'view')):
               $managerCurrent=$directory==='entries'&&($catalogGrid['id']??0)===$managerCatalog; ?>

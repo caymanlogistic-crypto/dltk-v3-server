@@ -1,0 +1,186 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceOnecSync.php';
+require_once __DIR__.'/WorkspaceTripMargin.php';
+
+const ONEC_DATA_INITIAL_ROWS=50;
+
+function onec_pages_route(string $path): void {
+    if ($path==='/api/system/crone') crone_api($_SERVER['REQUEST_METHOD']??'');
+    crone_require_admin();
+    require_once __DIR__.'/Vitrine.php';
+    render_vitrine(onecView:$path==='/system/crone' ? 'crone' : 'onec-data');
+}
+
+function onec_data_tab(array $query): string {
+    $tab=$query['tab']??null;
+    return is_string($tab) && isset(ONEC_DATA_TABS[$tab]) ? $tab : 'clients';
+}
+
+function onec_data_path(string $tab): string {
+    $query=['tab'=>$tab];
+    if (($_GET['layoutScope']??null)==='system') $query['layoutScope']='system';
+    return '/onec-data?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+}
+
+function onec_data_field_label(string $field): string {
+    $standard=[
+        'Code'=>'Код','Description'=>'Наименование','Date'=>'Дата','Number'=>'Номер','Presentation'=>'Представление',
+        'Ref_Key'=>'Ссылка на запись 1С','DataVersion'=>'Версия записи','DeletionMark'=>'Пометка удаления',
+        'IsFolder'=>'Это группа','Posted'=>'Проведён','Predefined'=>'Предопределён',
+        'PredefinedDataName'=>'Имя предопределённой записи','LineNumber'=>'Номер строки',
+        'Parent'=>'Родительская группа','Owner'=>'Владелец','Recorder'=>'Регистратор','Period'=>'Период','Active'=>'Активен',
+        'Дата'=>'Дата выписки','СуммаДокумента'=>'Сумма документа','ИНН'=>'ИНН','КПП'=>'КПП',
+        'INN'=>'ИНН','KPP'=>'КПП','odata.type'=>'Тип записи 1С','odata.etag'=>'Метка версии записи',
+    ];
+    if (isset($standard[$field])) return $standard[$field];
+    foreach (['_Key'=>' (ссылка 1С)','_Type'=>' (тип значения)'] as $suffix=>$label) {
+        if (str_ends_with($field,$suffix)) return onec_data_field_label(substr($field,0,-strlen($suffix))).$label;
+    }
+    $spaced=preg_replace('/(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u',' ',str_replace('_',' ',$field))??$field;
+    $words=preg_split('/\s+/u',trim($spaced),-1,PREG_SPLIT_NO_EMPTY) ?: [$field];
+    foreach ($words as $index=>&$word) {
+        if ($index>0 && $word!==mb_strtoupper($word)) $word=mb_strtolower($word);
+    }
+    unset($word);
+    $label=implode(' ',$words);
+    return preg_match('/\p{Cyrillic}/u',$label) ? $label : 'Поле 1С «'.$label.'»';
+}
+
+function onec_data_grid_fields(array $resources,?string $lineResource): array {
+    if ($lineResource!==null) $resources[]=$lineResource;
+    $placeholders=implode(',',array_fill(0,count($resources),'?'));
+    return wquery("SELECT field_key, IF(resource=?,'invoice-line','record') AS field_source
+        FROM onec_data_fields WHERE resource IN ($placeholders)
+        GROUP BY field_key,field_source ORDER BY MIN(id)",[$lineResource,...$resources])->fetchAll();
+}
+
+function onec_data_line_resource(string $tab): ?string {
+    return in_array($tab,['incoming','outgoing'],true) ? $tab.'Lines' : null;
+}
+
+function onec_data_grid_model(string $tab): array {
+    crone_require_admin();
+    [, $resources]=ONEC_DATA_TABS[$tab];
+    $columns=[];
+    $add=static function (string $field,string $label,string $source='record') use (&$columns): void {
+        $columns[]=['letter'=>column_letter(count($columns)+1),'label'=>$label,'onecField'=>$field,'onecSource'=>$source,
+            'alignRight'=>(bool)preg_match('/Сумм|Цена|Количество|Курс/u',$label),
+            'filter'=>false,'readOnly'=>'Данные 1С доступны для просмотра.'];
+    };
+    if ($tab==='bank') $add('resource','Вид операции','record-type');
+
+    $primary=$tab==='clients' ? ['Code','Description','ИНН','КПП'] : ['Date','Number','СуммаДокумента'];
+    foreach ($primary as $field) $add($field,onec_data_field_label($field));
+    if ($tab!=='clients') $add('party_name','Контрагент','resolved-name');
+    foreach (onec_data_grid_fields($resources,onec_data_line_resource($tab)) as $entry) {
+        $field=$entry['field_key'];
+        $source=$entry['field_source'];
+        if ($source==='record' && in_array($field,$primary,true)) continue;
+        $label=onec_data_field_label($field);
+        $add($field,$source==='invoice-line' ? 'Товары · '.$label : $label,$source);
+    }
+
+    $key='onec-data-'.$tab;
+    return ['id'=>0,'directoryKey'=>$key,'slug'=>'catalog-'.$key,'title'=>'Данные 1С','columns'=>$columns];
+}
+
+function onec_data_value(mixed $value,string $field): string {
+    if (is_bool($value)) return $value ? 'Да' : 'Нет';
+    if ($value===null) return '';
+    if (is_array($value)) {
+        $parts=[];
+        $list=array_is_list($value);
+        foreach ($value as $key=>$part) {
+            $text=onec_data_value($part,(string)$key);
+            if ($text!=='') $parts[]=$list ? $text : onec_data_field_label((string)$key).' — '.$text;
+        }
+        return implode(' · ',$parts);
+    }
+    if (in_array($field,['Date','Дата'],true) && is_string($value)
+        && preg_match('/^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)$/D',$value,$date)) {
+        return $date[3].'.'.$date[2].'.'.$date[1].' '.$date[4];
+    }
+    if (in_array($field,['СуммаДокумента','Сумма'],true) && ($minor=workspace_trip_amount_minor($value))!==null) {
+        return workspace_trip_amount_label($minor);
+    }
+    return (string)$value;
+}
+
+function onec_data_lines(?string $resource,array $records): array {
+    if ($resource===null || !$records) return [];
+    $refs=array_values(array_unique(array_filter(array_column($records,'ref_key'))));
+    if (!$refs) return [];
+    $placeholders=implode(',',array_fill(0,count($refs),'?'));
+    $lines=[];
+    foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1 AND ref_key IN ($placeholders)
+        ORDER BY ref_key, CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.LineNumber')) AS UNSIGNED),record_key",
+        [$resource,...$refs]) as $row) {
+        $lines[$row['ref_key']][]=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+    }
+    return $lines;
+}
+
+function onec_data_line_values(array $lines,string $field): string {
+    $parts=[];
+    foreach ($lines as $index=>$line) {
+        $value=onec_data_value($line[$field]??null,$field);
+        if ($value==='') continue;
+        $parts[]=count($lines)>1 && $field!=='LineNumber' ? '№'.($line['LineNumber']??($index+1)).' — '.$value : $value;
+    }
+    return implode(' · ',$parts);
+}
+
+function onec_data_cell_value(array $column,array $record,array $payload,array $lines): string {
+    $field=$column['onecField'];
+    return match ($column['onecSource']) {
+        'record-type'=>INTEGRATION_ONEC_RESOURCES[$record['resource']][1],
+        'resolved-name'=>$record['party_name']??'',
+        'invoice-line'=>onec_data_line_values($lines,$field),
+        default=>onec_data_value($payload[$field]??null,$field),
+    };
+}
+
+function onec_data_grid_data(array $query,?array $requestedRows): array {
+    $tab=onec_data_tab($query);
+    [, $resources]=ONEC_DATA_TABS[$tab];
+    $model=onec_data_grid_model($tab);
+    $placeholders=implode(',',array_fill(0,count($resources),'?'));
+    $order=$tab==='clients' ? 'record_key' : 'record_date DESC,resource,record_key';
+    $start=$tab==='clients' ? null : onec_sync_document_start();
+    $dateCondition=$start===null ? '' : ' AND record_date>=?';
+    $bindings=$start===null ? $resources : [...$resources,$start.'T00:00:00'];
+    $rowIds=array_map('intval',wquery("SELECT record_id FROM onec_data_records WHERE resource IN ($placeholders) AND source_present=1
+        $dateCondition ORDER BY $order",$bindings)->fetchAll(PDO::FETCH_COLUMN));
+    $positions=array_flip($rowIds);
+    $visibleIds=$requestedRows===null ? array_slice($rowIds,0,ONEC_DATA_INITIAL_ROWS) :
+        array_values(array_filter($requestedRows,static fn(int $id): bool=>isset($positions[$id])));
+    $rows=[];
+    if ($visibleIds) {
+        $idPlaceholders=implode(',',array_fill(0,count($visibleIds),'?'));
+        $records=wquery("SELECT r.record_id,r.resource,r.ref_key,r.payload,
+                JSON_UNQUOTE(JSON_EXTRACT(c.payload,'$.Description')) AS party_name
+            FROM onec_data_records r LEFT JOIN onec_data_records c
+                ON c.resource='counterparties' AND c.ref_key=CONVERT(LOWER(
+                    JSON_UNQUOTE(JSON_EXTRACT(r.payload,?))) USING ascii) COLLATE ascii_bin
+            WHERE r.resource IN ($placeholders) AND r.source_present=1 AND r.record_id IN ($idPlaceholders)",
+            ['$."Контрагент_Key"',...$resources,...$visibleIds])->fetchAll();
+        $lines=onec_data_lines(onec_data_line_resource($tab),$records);
+        foreach (array_column($records,null,'record_id') as $id=>$record) {
+            $payload=json_decode($record['payload'],true,64,JSON_THROW_ON_ERROR);
+            $values=[];
+            $recordLines=$lines[$record['ref_key']??'']??[];
+            foreach ($model['columns'] as $column) {
+                $values[$column['letter']]=onec_data_cell_value($column,$record,$payload,$recordLines);
+            }
+            $rows[$id]=['rowIndex'=>$id,'rowLabel'=>$positions[$id]+1,'values'=>$values];
+        }
+    }
+    $orderedRows=[];
+    foreach ($visibleIds as $id) {
+        if (isset($rows[$id])) $orderedRows[]=$rows[$id];
+    }
+    return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$orderedRows,'rowIds'=>$rowIds,'palette'=>[],
+        'onecTab'=>$tab,'catalogGrid'=>['archive'=>false,'canEdit'=>false,'search'=>'']];
+}

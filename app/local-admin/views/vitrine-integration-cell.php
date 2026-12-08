@@ -7,6 +7,7 @@ $formId='integration-'.$integration['provider'];
 <td data-edit-cell data-column="<?= $escape($letter) ?>" data-label="<?= $escape($column['label']) ?>"
     data-row="<?= (int)$row['rowIndex'] ?>" data-kind="<?= in_array($letter,['B','C'],true) ? 'password' : 'text' ?>"
     data-readonly-cell="Изменения доступны через настройки интеграции." aria-readonly="true"
+    <?= $field || in_array($letter,['E','F'],true) ? 'class="vitrine-control-cell"' : '' ?>
     <?= ($column['export']??true) ? '' : 'data-no-export' ?><?= ($column['copy']??true) ? '' : ' data-no-copy' ?><?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>
     tabindex="-1"><?php if ($letter==='A'): ?>
   <span data-integration-public-value><?= $escape($integration['title']) ?></span><button type="button" class="vitrine-cell-icon"
@@ -17,7 +18,7 @@ $formId='integration-'.$integration['provider'];
       $passwordEyeField=$formId.'-'.$key;
       $passwordEyeLabel='Показать значение: '.$label;
       $passwordEyeInline=true; ?>
-  <div class="auth-password" data-vitrine-embedded-field>
+  <div class="auth-password vitrine-cell-controls" data-vitrine-embedded-field>
     <input class="field-input" type="password" id="<?= $escape($passwordEyeField) ?>" form="<?= $escape($formId) ?>"
            autocomplete="new-password" spellcheck="false" maxlength="256" data-integration-key="<?= $escape($key) ?>"
            data-directory-command-target="configure" aria-label="<?= $escape($integration['title'].': '.$label) ?>"
@@ -27,9 +28,13 @@ $formId='integration-'.$integration['provider'];
   <?php elseif ($letter==='D'): $description=$row['values'][$letter]; ?>
   <span data-integration-status data-integration-public-value role="status" title="<?= $escape($description) ?>"><?= $escape($description) ?></span>
   <?php elseif ($letter==='E'): ?>
-  <button type="button" class="btn btn-secondary" data-integration-check data-directory-command-target="check"
-          <?= $integration['canCheck'] ? '' : ' disabled' ?>>Проверить</button>
+  <div class="vitrine-cell-controls">
+    <button type="button" class="btn btn-secondary" data-integration-check data-directory-command-target="check"
+            <?= $integration['canCheck'] ? '' : ' disabled' ?>>Проверить</button>
+  </div>
   <?php elseif ($letter==='F'): ?>
-  <button type="submit" form="<?= $escape($formId) ?>" class="btn btn-primary" data-integration-save disabled>Сохранить</button>
-  <button type="reset" form="<?= $escape($formId) ?>" class="btn btn-secondary" data-integration-cancel disabled>Отмена</button>
+  <div class="vitrine-cell-controls">
+    <button type="submit" form="<?= $escape($formId) ?>" class="btn btn-primary" data-integration-save disabled>Сохранить</button>
+    <button type="reset" form="<?= $escape($formId) ?>" class="btn btn-secondary" data-integration-cancel disabled>Отмена</button>
+  </div>
   <?php else: ?>—<?php endif; ?></td>

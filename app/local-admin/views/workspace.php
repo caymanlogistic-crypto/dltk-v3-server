@@ -6,12 +6,12 @@ $canViewEmployees=workspace_role_matrix_can('users.journal') && workspace_employ
 $canViewActivity=workspace_role_matrix_can('activity.journal');
 $canViewTickets=workspace_tickets_can_manage();
 $canCreateTicket=workspace_tickets_can_create() && $workspaceSection!=='tickets';
-$ticketsMarkup='';
-if ($workspaceSection==='tickets') {
+$sectionMarkup='';
+if (in_array($workspaceSection,['tickets','connections'],true)) {
     ob_start();
     try {
-        require __DIR__.'/workspace-tickets.php';
-        $ticketsMarkup=ob_get_contents();
+        require __DIR__.($workspaceSection==='tickets' ? '/workspace-tickets.php' : '/workspace-connections.php');
+        $sectionMarkup=ob_get_contents();
     } finally {
         ob_end_clean();
     }
@@ -23,7 +23,7 @@ $personalPreset=workspace_role_matrix_can('colors.personal') ? workspace_read_co
 $colorPreset=$personalPreset['value']??workspace_read_default_color_preset()['value']??null;
 $sectionTitle=match ($workspaceSection) {
     'catalogs'=>'Справочники', 'reports'=>'Сводные', 'activity'=>'Активность сотрудников',
-    'tickets'=>'Тикеты', default=>'Журнал изменений',
+    'tickets'=>'Тикеты', 'connections'=>'Журнал подключений', default=>'Журнал изменений',
 };
 ?>
 <!doctype html><html lang="ru" data-color-preset="<?= $colorPreset==='night' ? 'night' : 'light' ?>"><head><meta name="app-base-path" content="<?= htmlspecialchars(runtime_config()['APP_BASE_PATH'],ENT_QUOTES,'UTF-8') ?>"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= $escape(csrf_token()) ?>"><meta name="workspace-event-cursor" content="<?= (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn() ?>"><title><?= $escape($sectionTitle) ?> — ЛК ДЛТК</title>
@@ -47,7 +47,7 @@ $sectionTitle=match ($workspaceSection) {
 <script defer src="<?= $asset('vitrine-calendar.js?v=trip-day-jump') ?>"></script>
 <?php endif; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=feedback-tickets', 'vitrine-select.js',
-    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&analytics-route=1', 'workspace-live.js?v=read-only-polling', 'workspace-activity.js?v=legacy-tables',
+    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&analytics-route=1&connections=2', 'workspace-live.js?v=read-only-polling&connections=1', 'workspace-activity.js?v=legacy-tables',
     'vitrine-clipboard-menu.js?v=trip-row-actions'] as $name): ?>
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
@@ -72,9 +72,10 @@ $sectionTitle=match ($workspaceSection) {
   <?php if (workspace_role_matrix_can('journal.reports')): ?><a href="<?= $escape(app_url_path('/workspace?section=reports')) ?>">Сводные</a><?php endif; ?>
   <?php if ($canViewActivity): ?><a href="<?= $escape(app_url_path('/workspace?section=activity')) ?>">Активность сотрудников</a><?php endif; ?>
   <?php if ($canViewTickets): ?><a href="<?= $escape(app_url_path('/workspace?section=tickets')) ?>">Тикеты</a><?php endif; ?>
+  <?php if (workspace_role_matrix_can('integrations.view') && in_array('superadmin',workspace_current_role_codes(),true)): ?><a href="<?= $escape(app_url_path('/workspace?section=connections')) ?>">Журнал подключений</a><?php endif; ?>
   <?php if ($canViewEmployees): ?><a href="<?= $escape(app_url_path('/vitrine?catalog=employees')) ?>">Учётные записи</a><?php endif; ?>
 </nav>
-<main class="ws-main"><div class="ws-caption"><h1 id="ws-title"><?= $escape($sectionTitle) ?></h1><?php if ($showUndo) require __DIR__.'/vitrine-undo-button.php'; ?><span id="ws-connection" data-live-status>Серверный стенд · БД</span></div><div id="ws-content" aria-live="polite"<?= $canViewEmployees ? ' data-employee-filter' : '' ?>><?= $ticketsMarkup ?></div></main>
+<main class="ws-main"><div class="ws-caption"><h1 id="ws-title"><?= $escape($sectionTitle) ?></h1><?php if ($showUndo) require __DIR__.'/vitrine-undo-button.php'; ?><span id="ws-connection" data-live-status>Серверный стенд · БД</span></div><div id="ws-content" aria-live="polite"<?= $canViewEmployees ? ' data-employee-filter' : '' ?>><?= $sectionMarkup ?></div></main>
 <?php if ($canCreateTicket) require __DIR__.'/vitrine-ticket-form.php'; ?>
 <?php if ($showUndo): ?><?php require __DIR__.'/vitrine-trip-delivered-dialog.php'; ?></div><?php endif; ?>
 </body></html>
