@@ -731,6 +731,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if (isset($visibleFields['Y'])) {
                 $rows[array_key_last($rows)]['expenseVatRate']=$tripExpenseVatRate??($carrierVatRates[$expenseCarrier]??null);
                 $rows[array_key_last($rows)]['expenseVatSavedRate']=$tripExpenseVatRate;
+                $rows[array_key_last($rows)]['expenseVatNeedsReview']=workspace_expense_vat_needs_review($values['Y']??null,$tripExpenseVatRate);
                 $rows[array_key_last($rows)]['expenseVatCarrier']=$expenseCarrier;
             }
         }
@@ -952,13 +953,18 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 $copy=$body['copiedExpense']??null;
                 $vat=$body['expenseVat']??($copy['vat']??null);
                 $sameCarrierCopy=$copy!==null && $vat===($copy['vat']??null) && $previousCarrier===$copy['carrier'];
-                $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null,$sameCarrierCopy);
+                $completeLegacy=$copy===null && $vat!==null && ($body['editAction']??null)==='edit'
+                    && workspace_expense_vat_needs_review($values['Y']??null,$previousVat);
+                $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null,$sameCarrierCopy,$completeLegacy);
                 $value=workspace_expense_vat_gross($value,$vat['side']??'gross',$nextVat);
             }
             $expenseVatChanged=$previousVat!==$nextVat;
             if ($nextVat===null) unset($values['tripExpenseVatRate']);
             else $values['tripExpenseVatRate']=$nextVat;
-            $expenseVatResult=['expenseVatRate'=>$nextVat??workspace_expense_vat_carrier_rate($previousCarrier)];
+            $expenseVatResult=[
+                'expenseVatRate'=>$nextVat??workspace_expense_vat_carrier_rate($previousCarrier),
+                'expenseVatNeedsReview'=>workspace_expense_vat_needs_review($value,$nextVat),
+            ];
         }
         $expenseMarginOverride=false;
         $expenseMarginResult=[];
@@ -1210,6 +1216,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 $u,'clear',$request,$operation,false,publish:false,forceRevision:true);
             $expensePatch['formula']=null;
             $expensePatch['expenseVatRate']=workspace_expense_vat_carrier_rate($nextCarrier);
+            $expensePatch['expenseVatNeedsReview']=false;
             workspace_event('cell.changed',$expensePatch);
             if (workspace_can('field','Y','view',$t['id'])) $derived['dependentCells'][]=$expensePatch;
         }
@@ -1218,7 +1225,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             else unset($values['tripExpenseMarginOverride']);
             $expensePatch=vitrine_update_catalog_value($t,$r,$values,'Y',$recalculatedExpense,$previousExpense,
                 $u,$action,$request,$operation,false,publish:false);
-            $expensePatch+=['formula'=>$expenseFormula,'expenseMarginOverride'=>$expenseMarginOverride];
+            $expensePatch+=['formula'=>$expenseFormula,'expenseMarginOverride'=>$expenseMarginOverride,
+                'expenseVatNeedsReview'=>workspace_expense_vat_needs_review(
+                    $recalculatedExpense,workspace_expense_vat_rate($values['tripExpenseVatRate']??null))];
             workspace_event('cell.changed',$expensePatch);
             $derived['dependentCells'][]=$expensePatch;
         }

@@ -247,6 +247,9 @@ foreach (['0830'=>'08:30','800'=>'08:00','8:00'=>'08:00','23:59'=>'23:59',''=>''
 verify(workspace_expense_vat_gross('1 234,56','gross','22')==='1 234,56','Gross expense preserves pasted kopecks');
 verify(workspace_expense_vat_gross('1 234,56','net','22')==='1 506,16','Expense from net rounds to kopecks');
 verify(workspace_expense_vat_amounts(150616,'gross','22')['net']===123456,'Expense from gross rounds to kopecks');
+verify(workspace_expense_vat_needs_review('50 000',null) && !workspace_expense_vat_needs_review('',null)
+    && !workspace_expense_vat_needs_review('0',null) && !workspace_expense_vat_needs_review('50 000','0')
+    && !workspace_expense_vat_needs_review('50 000','none'),'Only recorded expenses without a saved VAT rate need review');
 verify(workspace_expense_vat_rate('none')==='none' && workspace_expense_vat_rate('0')==='0'
     && workspace_expense_vat_rate('15')===null,'No VAT, zero-rated VAT and unsupported rates stay distinct');
 foreach (['24:00','12:60','08','08:00:15'] as $input) {

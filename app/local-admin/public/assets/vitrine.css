@@ -4356,6 +4356,15 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 
 /* Строки таблицы */
+.vitrine .vitrine-table tbody tr > td[data-column="Y"][data-expense-vat-needs-review] {
+  background:oklch(from var(--vitrine-preset-red,var(--p-error)) min(l,.4) max(c,.12) h) !important;
+  color:white !important;
+  font-weight:700;
+}
+.vitrine td[data-column="Y"][data-expense-vat-needs-review] [data-trip-delivered-value] {
+  color:inherit;
+  font-weight:inherit;
+}
 .vitrine .vitrine-table tr[data-virtual-spacer] > td { height:var(--spacer-height,0px); min-height:0; padding:0; border:0; background:transparent; line-height:0; font-size:0; width:auto; min-width:0; max-width:none; }
 .vitrine .vitrine-table-scroll { overflow-anchor:none; }
 

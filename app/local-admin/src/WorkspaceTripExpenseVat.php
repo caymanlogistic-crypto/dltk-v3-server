@@ -29,6 +29,14 @@ function workspace_expense_vat_can_choose(): bool {
     return (bool)array_intersect(['superadmin','logist','directory_senior_logist'],workspace_current_role_codes());
 }
 
+function workspace_expense_vat_can_complete_legacy(): bool {
+    return (bool)array_intersect(['manager','directory_senior_manager'],workspace_current_role_codes());
+}
+
+function workspace_expense_vat_needs_review(mixed $amount,?string $rate): bool {
+    return $rate===null && (workspace_trip_amount_minor($amount)??0)>0;
+}
+
 function workspace_expense_vat_input(mixed $value): array {
     $rate=is_array($value) ? workspace_expense_vat_rate($value['rate']??null) : null;
     $side=is_array($value) ? ($value['side']??null) : null;
@@ -51,11 +59,14 @@ function workspace_expense_vat_carrier_rate(int $carrierId): ?string {
     return workspace_expense_vat_rate($stored);
 }
 
-function workspace_expense_vat_select(int $carrierId,?string $tripRate,?string $submitted,bool $sameCarrierCopy=false): string {
+function workspace_expense_vat_select(int $carrierId,?string $tripRate,?string $submitted,
+    bool $sameCarrierCopy=false,bool $completeLegacy=false): string {
     $default=$tripRate===null ? workspace_expense_vat_carrier_rate($carrierId) : null;
     $current=$tripRate??$default;
     if ($submitted===null && $current!==null) return $current;
-    if ($submitted===null || ($submitted!==$current && !($sameCarrierCopy && $current!==null) && !workspace_expense_vat_can_choose())) {
+    $mayReuseCopiedRate=$sameCarrierCopy && $current!==null;
+    $mayCompleteLegacy=$current===null && $completeLegacy && workspace_expense_vat_can_complete_legacy();
+    if ($submitted===null || ($submitted!==$current && !$mayReuseCopiedRate && !$mayCompleteLegacy && !workspace_expense_vat_can_choose())) {
         throw new ApiError('expense_vat_required',$current===null
             ? 'Сначала логисту нужно выбрать ставку НДС перевозчика в поле «Расход».'
             : 'Ставку НДС может изменить логист.',409);

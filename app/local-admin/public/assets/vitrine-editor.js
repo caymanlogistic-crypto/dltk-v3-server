@@ -566,6 +566,9 @@
       cell.toggleAttribute('data-expense-margin-override',!!result.expenseMarginOverride && !!result.value);
     }
     if (Object.hasOwn(result,'expenseVatRate')) cell.dataset.expenseVatRate=result.expenseVatRate??'';
+    if (Object.hasOwn(result,'expenseVatNeedsReview')) {
+      cell.toggleAttribute('data-expense-vat-needs-review',Boolean(result.expenseVatNeedsReview));
+    }
     if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
@@ -1028,8 +1031,11 @@
     const picker=window.VitrineSelect.create(options,initialRate,{showLabels:true});
     picker.field.setAttribute('aria-label','Выбор НДС');
     picker.field.setAttribute('aria-required','true');
-    const canChoose=document.body.hasAttribute('data-expense-vat-can-choose');
-    picker.field.disabled=!canChoose;
+    const legacyExpense=cell.hasAttribute('data-expense-vat-needs-review');
+    const canChooseRate=document.body.hasAttribute('data-expense-vat-can-choose');
+    const canCompleteLegacy=legacyExpense && document.body.hasAttribute('data-expense-vat-can-complete-legacy');
+    const canChoose=()=>canChooseRate || (canCompleteLegacy && !initialRate);
+    picker.field.disabled=!canChoose();
     picker.field.classList.add('vitrine-editor-field','vitrine-expense-vat-rate');
     const net=element('input','field-input vitrine-editor-field vitrine-money-input');
     net.type='text';
@@ -1043,6 +1049,12 @@
       wrapper.append(element('span','field-label',title),body);
       return wrapper;
     };
+    if (legacyExpense) {
+      const previousFormula=cell.dataset.formula;
+      const previousAmount=cell.textContent.trim();
+      panel.append(element('p','vitrine-editor-note','Сохранённый расход — '+previousAmount+' ₽'+
+        (previousFormula ? ' ('+previousFormula+')' : '')+'. Введите сумму в нужное поле.'));
+    }
     const rateLine=element('div','vitrine-expense-vat-rate-line');
     const vatAmount=element('output','vitrine-expense-vat-amount');
     rateLine.append(picker.element,vatAmount);
@@ -1124,7 +1136,8 @@
     recalculate();
 
     return {
-      canChoose,picker,net,
+      get canChoose() { return canChoose(); },
+      picker,net,
       useCopiedRate(rate) {
         if (rate!==null) picker.replaceOptions(options,rate);
         recalculate();
@@ -1132,8 +1145,8 @@
       dirty:()=>picker.resolveValue()!==initialRate || side==='net',
       input:()=>({side,rate:picker.resolveValue(),value:side==='gross' ? gross.value : net.value}),
       amountField:()=>side==='gross' ? gross : net,
-      focusField:()=>canChoose && !picker.resolveValue() ? picker.field : gross,
-      disable:disabled=>{ net.disabled=disabled;picker.field.disabled=disabled || !canChoose; },
+      focusField:()=>canChoose() && !picker.resolveValue() ? picker.field : gross,
+      disable:disabled=>{ net.disabled=disabled;picker.field.disabled=disabled || !canChoose(); },
       async refreshRate() {
         if (initialRate || Number(cell.dataset.row)<=0) return;
         try {
@@ -1144,6 +1157,7 @@
           if (!rate || active?.expenseVat?.net!==net || active.saving || picker.resolveValue()) return;
           cell.dataset.expenseVatRate=initialRate=rate;
           picker.replaceOptions(options,rate);
+          picker.field.disabled=!canChoose();
           recalculate();
         } catch (_) {
           // The write validates the current carrier and its rate again.
@@ -1422,6 +1436,7 @@
     field.setAttribute('aria-label', marginClient ? 'Юрлицо' : 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
+    if (expenseVatEditor && cell.hasAttribute('data-expense-vat-needs-review')) initialValue='';
     if (marginClient || tripModeEditor || cell.hasAttribute('data-selected-choice')) initialValue=initialChoice;
     if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
