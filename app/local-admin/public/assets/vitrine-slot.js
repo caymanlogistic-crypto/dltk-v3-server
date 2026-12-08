@@ -122,6 +122,26 @@
     return iso ? iso.slice(1).reverse().join('') : '';
   }
 
+  function formatPassportNumber(value) {
+    const key=value.toUpperCase().replace(/[\s-]/g,'');
+    const groups=key.match(/^([0-9]{2})([0-9]{2})([0-9]{6})$/)
+      ?? key.match(/^(\p{L}{2})([0-9]{7})$/u);
+    return groups ? groups.slice(1).join(' ') : /^[0-9]{9}$/.test(key) ? key : value;
+  }
+
+  function bindPassportNumber(field) {
+    field.addEventListener('input',()=>{
+      const {value,selectionStart}=field;
+      const formatted=formatPassportNumber(value);
+      if (value===formatted) return;
+      const offset=value.slice(0,selectionStart).replace(/[\s-]/g,'').length;
+      const characters=Array.from(formatted.matchAll(/\S/g));
+      const caret=offset ? characters[offset-1].index+1 : 0;
+      field.value=formatted;
+      field.setSelectionRange(caret,caret);
+    });
+  }
+
   function readPhone(value) {
     const input=value.trim();
     if (!/^\+?[0-9(). \u00a0\u2009\u202f\-–—]+$/.test(input)) return '';
@@ -259,6 +279,9 @@
     date:{...mask(6,'25.10.26',digits=>digits.match(/.{1,2}/g)?.join('.') ?? '',readDate),
       valid:validDate,invalidMessage:'Введите действительную дату в формате ДДММГГ.'},
     documentDate:mask(8,'ДД.ММ.ГГГГ',digits=>[digits.slice(0,2),digits.slice(2,4),digits.slice(4)].filter(Boolean).join('.'),readDocumentDate),
+    passportNumber:{read:value=>value,format:formatPassportNumber,bind:bindPassportNumber},
+    passportDepartment:mask(6,'000-000',digits=>[digits.slice(0,3),digits.slice(3)].filter(Boolean).join('-'),
+      value=>/^(?:[0-9]{1,6}|[0-9]{3}[ -][0-9]{1,3})$/.test(value.trim()) ? digitsOnly(value) : ''),
     phone:{format:formatPhone,read:readPhone,bind:bindPhone},
     time:mask(4,'08:00',formatTime,readTime),
     'time-range':mask(8,'08:00–20:00',formatTimeRange,readTimeRange),

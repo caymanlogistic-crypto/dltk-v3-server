@@ -114,27 +114,110 @@ function workspace_driver_directory_fields(): array {
 }
 
 function workspace_driver_directory_requisites(array $ids): array {
+    return array_map(static fn(array $document): array=>$document['values'],workspace_driver_directory_documents($ids));
+}
+
+/** Load the displayed documents and their shared edit revision in one query. */
+function workspace_driver_directory_documents(array $ids): array {
     if (!$ids) return [];
     $slots=implode(',',array_fill(0,count($ids),'?'));
-    $source=wquery("SELECT e.id,d.birth_date,d.passport_number,d.passport_issuer,d.passport_issued,
+    $source=wquery("SELECT e.id,d.revision,d.birth_date,d.passport_number,d.passport_issuer,d.passport_issued,
         d.license_number,d.license_issued,d.license_expires,m.value AS imported
         FROM catalog_entries e LEFT JOIN fleet_driver_documents d ON d.driver_id=e.id
         LEFT JOIN workspace_meta m ON m.`key`=CONCAT('driver_import_details_',e.id)
         WHERE e.id IN ($slots)",$ids)->fetchAll();
-    $values=[];
-    $fields=workspace_driver_directory_fields();
+    $documents=[];
     foreach ($source as $driver) {
         $imported=json_decode($driver['imported']??'{}',true)??[];
-        foreach ($fields as $column=>[, $field]) {
-            $value=(string)($driver[$field]??$imported[$field]??'');
-            if ($value!=='' && in_array($column,['F','I','L','M'],true)) {
-                $value=implode('.',array_reverse(explode('-',$value)));
-            }
-            if ($field==='passport_number') $value=workspace_fleet_passport_format($value)??$value;
-            $values[(int)$driver['id']][$column]=$value;
+        $documents[(int)$driver['id']]=['values'=>workspace_driver_directory_document_values($driver,$imported),
+            'revision'=>(int)($driver['revision']??0)];
+    }
+    return $documents;
+}
+
+function workspace_driver_directory_document_values(array $documents,array $imported): array {
+    $values=[];
+    foreach (workspace_driver_directory_fields() as $column=>[, $field]) {
+        $value=(string)($documents[$field]??$imported[$field]??'');
+        if ($value!=='' && in_array($column,['F','I','L','M'],true)) {
+            $value=implode('.',array_reverse(explode('-',$value)));
         }
+        if ($field==='passport_number') $value=workspace_fleet_passport_format($value)??$value;
+        $values[$column]=$value;
     }
     return $values;
+}
+
+function workspace_driver_directory_editable_documents(): array {
+    return ['F'=>'P','G'=>'J','H'=>'N','I'=>'O','J'=>'passportDepartment'];
+}
+
+function workspace_driver_directory_document_hash(int $catalog,int $driver): string {
+    return hash('sha256',"driver-directory-documents:$catalog:$driver");
+}
+
+function workspace_driver_directory_document_edit(int $catalog,array $body,bool $pasteCheck): array {
+    return workspace_transaction(static function() use ($catalog,$body,$pasteCheck): array {
+        $driver=$body['row'];
+        $column=$body['column'];
+        if (!wquery('SELECT id FROM catalog_entries WHERE id=? AND catalog_id=? AND active=TRUE',[$driver,$catalog])->fetchColumn()) {
+            throw new ApiError('not_found','Запись не найдена.',404);
+        }
+        $previous=workspace_fleet_documents($driver);
+        $baseHash=workspace_driver_directory_document_hash($catalog,$driver);
+        if (!$pasteCheck && (($body['baseHash']??null)!==$baseHash || ($body['revision']??null)!==(int)$previous['revision'])) {
+            workspace_directory_conflict();
+        }
+
+        $key='driver_import_details_'.$driver;
+        $imported=json_decode(wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn()?:'{}',true)??[];
+        $next=$previous;
+        $requisites=$imported;
+        if ($column==='J') {
+            $department=workspace_fleet_passport_department($body['value']);
+            if ($department==='') unset($requisites['passportDepartment']);
+            else $requisites['passportDepartment']=$department;
+        } else {
+            $documentColumn=workspace_driver_directory_editable_documents()[$column];
+            $field=workspace_fleet_document_fields()[$documentColumn];
+            // Validate against the visible value, including any historical number kept in imported details.
+            $visiblePrevious=$previous;
+            if (($previous['driver_id']??null)===null) $visiblePrevious[$field]=$imported[$field]??$visiblePrevious[$field];
+            $next[$field]=workspace_fleet_validate_documents($visiblePrevious,[$documentColumn=>$body['value']])[$field];
+            // An explicitly cleared value must stay clear even if the import provided a fallback.
+            if ($next[$field]===null || $next[$field]==='') unset($requisites[$field]);
+        }
+        if ($pasteCheck) return ['accepted'=>true];
+
+        $requisitesChanged=$requisites!==$imported;
+        if (($previous['driver_id']??null)===null && ($previous!==$next || $requisitesChanged)) {
+            // The first saved document record has non-null text columns. Carry over other imported text.
+            foreach (workspace_fleet_document_text_limits() as $name=>$limit) {
+                if ($name!==($field??null) && is_string($imported[$name]??null) && mb_strlen($imported[$name])<=$limit) {
+                    $next[$name]=$imported[$name];
+                }
+            }
+        }
+        if ($requisitesChanged) {
+            wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+                [$key,wjson((object)$requisites)]);
+        }
+        $saved=workspace_fleet_store_documents($driver,$previous,$next,$requisitesChanged);
+        $values=workspace_driver_directory_requisites([$driver])[$driver];
+        if ((int)$saved['revision']!==(int)$previous['revision']) workspace_event('directory.changed',['key'=>$catalog]);
+        $document=['values'=>$values,'revision'=>(int)$saved['revision'],'baseHash'=>$baseHash,'readOnly'=>''];
+        return ['value'=>$values[$column],'original'=>$values[$column],'baseHash'=>$baseHash,'revision'=>$document['revision'],
+            'edited'=>false,'fleetDocumentEdit'=>true,'fleetDocuments'=>$document];
+    });
+}
+
+function workspace_fleet_passport_department(string $value): string {
+    $value=trim($value);
+    if ($value==='') return '';
+    if (!preg_match('/^([0-9]{3})[ -]?([0-9]{3})$/D',$value,$parts)) {
+        throw new ApiError('invalid_documents','Введите код подразделения из шести цифр.');
+    }
+    return $parts[1].'-'.$parts[2];
 }
 
 /** Create a driver and their requisites inside the caller's transaction. */
@@ -150,10 +233,7 @@ function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): 
         $value=trim($values[$column]??'');
         if ($value!=='') $documentValues[$documentColumn]=$value;
     }
-    $department=trim($values['J']??'');
-    if ($department!=='' && !preg_match('/^([0-9]{3})[ -]?([0-9]{3})$/D',$department,$parts)) {
-        throw new ApiError('invalid_documents','Введите код подразделения из шести цифр.');
-    }
+    $department=workspace_fleet_passport_department($values['J']??'');
     $inn=trim($values['N']??'');
     if ($inn!=='' && !preg_match('/^[0-9]{12}$/D',$inn)) {
         throw new ApiError('invalid_inn','ИНН водителя должен содержать 12 цифр.');
@@ -162,7 +242,7 @@ function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): 
     $next=workspace_fleet_validate_documents($previous,$documentValues);
     $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,array_intersect_key($values,$profile));
     workspace_fleet_store_documents($saved['id'],$previous,$next);
-    $requisites=array_filter(['passportDepartment'=>$department==='' ? '' : $parts[1].'-'.$parts[2],'inn'=>$inn],'strlen');
+    $requisites=array_filter(['passportDepartment'=>$department,'inn'=>$inn],'strlen');
     if ($requisites) {
         wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?)',
             ['driver_import_details_'.$saved['id'],wjson($requisites)]);
@@ -301,8 +381,8 @@ function workspace_fleet_validate_documents(array $previous,array $values): arra
     return $next;
 }
 
-function workspace_fleet_store_documents(int $driver,array $previous,array $next): array {
-    if ($previous===$next) return $next;
+function workspace_fleet_store_documents(int $driver,array $previous,array $next,bool $requisitesChanged=false): array {
+    if ($previous===$next && !$requisitesChanged) return $next;
     $next['revision']=(int)$previous['revision']+1;
     $columns=['revision',...array_values(workspace_fleet_document_fields())];
     $placeholders=implode(',',array_fill(0,count($columns)+1,'?'));
