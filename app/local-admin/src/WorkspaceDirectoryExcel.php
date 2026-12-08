@@ -109,12 +109,11 @@ function workspace_directory_excel_entries(array $schema): array {
 function workspace_directory_excel_header(array $labels,array $sheet,string $kind,array $displayOnlyLabels): array {
     $header=array_filter(array_map('trim',$sheet[1]??[]),'strlen');
     $legacyMargin=$kind==='margin-rules' && in_array('Минимум, %',$header,true) && in_array('Минимум, ₽',$header,true);
-    if ($legacyMargin) {
-        $header=array_map(static fn(string $label): string=>match ($label) {
-            'Минимум, %'=>$labels['B'],
-            'Минимум, ₽'=>$labels['C'],
-            default=>$label,
-        },$header);
+    if ($kind==='margin-rules') {
+        $marginAliases=['До границы, %'=>$labels['B'],'До границы, минимум ₽'=>$labels['C'],
+            'Свыше границы, %'=>$labels['F'],'Свыше границы, минимум ₽'=>$labels['G']];
+        if ($legacyMargin) $marginAliases+=['Минимум, %'=>$labels['B'],'Минимум, ₽'=>$labels['C']];
+        $header=array_map(static fn(string $label): string=>$marginAliases[$label]??$label,$header);
     }
     $exportedContacts=($labels['C']??'')==='Основной контакт' && in_array('Контакты',$header,true);
     if ($exportedContacts) $labels['C']='Контакты';
