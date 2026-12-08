@@ -75,6 +75,18 @@ if (workspace_margin_rule_minimum(7800050,['rubles'=>5000,'basis'=>1000])!==7800
     workspace_margin_rule_minimum(7800051,['rubles'=>5000,'basis'=>1000])!==780006) {
     throw new RuntimeException('Analytics and active enforcement must use the same rounding for the minimum margin');
 }
+$marginRules=[
+    ['starts'=>'2027-01-01','value'=>wjson(['rubles'=>7000,'basis'=>1200])],
+    ['starts'=>'2026-11-01','value'=>wjson(['rubles'=>5000,'basis'=>1000])],
+];
+$atLimit=['X'=>'78 000,51','Y'=>'70 200,45'];
+if (workspace_trip_margin_color($marginRules,'2026-12-08',$atLimit)!=='green' ||
+    workspace_trip_margin_color($marginRules,'2026-12-08',['X'=>'78 000,51','Y'=>'70 200,46'])!=='red' ||
+    workspace_trip_margin_color($marginRules,'2027-01-01',$atLimit)!=='red' ||
+    workspace_trip_margin_color($marginRules,'2026-10-31',$atLimit)!=='' ||
+    workspace_trip_margin_color($marginRules,'2026-12-08',['X'=>'78 000,51'])!=='') {
+    throw new RuntimeException('Margin color must use the effective rule, precise boundary and complete amounts');
+}
 $charges=['train'=>['base'=>'38000','factor'=>'1','discount'=>['baseMinor'=>4000000]]];
 $items=workspace_trip_services_client_items(['BK'=>'38000','BJ'=>'0','BG'=>'1500'],['segments'=>[]],
     ['client:BE'=>[['days'=>2,'rate'=>250000]]],$charges,230000,[]);

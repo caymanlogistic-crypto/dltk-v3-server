@@ -245,6 +245,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $derivedByColumn=vitrine_derived_catalog_columns($links);
     $showMargin=(!$projecting || isset($filterColumns['X']) || isset($filterColumns['Y']) || isset($filterColumns['Z']))
         && isset($compactInputs['Z']) && workspace_trip_margin_enabled($t);
+    $showMarginColor=!$projecting && $showMargin && isset($visibleFields['F'],$visibleFields['X'],$visibleFields['Y']);
+    $marginRules=$showMarginColor ? workspace_margin_rule_editions($t['id']) : [];
     if ($showMargin) {
         $derivedByColumn['Z']=['source'=>'Доход минус расход','empty'=>'Укажите доход и расход','field'=>'X Y'];
     }
@@ -513,6 +515,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $values['tripServiceCommissionOverrides'],
             $values['tripServiceDateEdits'],$values['tripManualGrey']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
+        $originalMarginDate=$showMarginColor ? workspace_margin_trip_date($values['F']??null) : null;
         $tripAmounts=$showMargin ? array_intersect_key($values,['X'=>true,'Y'=>true]) : [];
         $tripOriginals=$showMargin ? array_intersect_key($baseline,['X'=>true,'Y'=>true]) : [];
         $dropoffDetails=$dropoffCatalog ? ($values['dropoffDetails']??[]) : null;
@@ -694,6 +697,11 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills,
             'expenseMarginOverride'=>$isAvtovyvoz && isset($visibleFields['Y']) && !empty($values['tripExpenseMarginOverride']),
             'tripTerminalFieldsBlocked'=>$storageEnabled ? $terminalFieldsBlocked : null];
+        if ($showMarginColor && $r['id']!==0) {
+            $marginDate=workspace_margin_trip_date($values['F']??null)
+                ?? (empty($rowEdits['F']['active']) ? $originalMarginDate : null);
+            $rows[array_key_last($rows)]['tripMarginColor']=workspace_trip_margin_color($marginRules,$marginDate,$values);
+        }
         if ($tripVehicleBrands!==null && isset($visibleFields['S'],$visibleFields['O'])) {
             $rows[array_key_last($rows)]['tripVehicleBrands']=$tripVehicleBrands;
         }

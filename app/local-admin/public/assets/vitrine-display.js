@@ -286,7 +286,11 @@
       table.style.setProperty('--vitrine-preset-red',shown);
       table.style.setProperty('--vitrine-preset-red-ink',ink(shown));
     }
-    if (green) table.style.setProperty('--vitrine-preset-green',color(green));
+    if (green) {
+      const shown=color(green);
+      table.style.setProperty('--vitrine-preset-green',shown);
+      table.style.setProperty('--vitrine-preset-green-ink',ink(shown));
+    }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));
