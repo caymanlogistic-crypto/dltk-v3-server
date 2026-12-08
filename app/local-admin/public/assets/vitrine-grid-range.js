@@ -31,7 +31,7 @@
   let hiddenCopyVersion = 0;
   let rowCopyInFlight = null;
   const rowClipboardType = 'application/x-dltk-rows';
-  const linkedCopyColumns = ['M','O','S','W','Y'];
+  const linkedCopyColumns = ['B','M','O','S','W','Y'];
   const view=window.VitrineGridScope.currentTripView;
   let drag = null;
   let scrollFrame = 0;

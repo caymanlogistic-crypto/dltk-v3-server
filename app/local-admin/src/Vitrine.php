@@ -316,7 +316,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     if (($specialLinks['M']['kind']??null)==='dropoff-points' && $column==='M' && !empty($target['catalogBindings']['M'])) {
         $sourceRow=vitrine_copied_dropoff_terminal($data['table'],$target['catalogBindings']['M'],
             $body['value'],$paste['source'],$sourceRows??$data['rows']);
-        return isset($data['fieldColorLists']['M']) ? ['fieldColorStatus'=>$sourceRow['fieldColorStatuses']['M']??''] : [];
+        return ['dropoffDetails'=>workspace_dropoff_flight_details($sourceRow['dropoffDetails']??[])] +
+            (isset($data['fieldColorLists']['M']) ? ['fieldColorStatus'=>$sourceRow['fieldColorStatuses']['M']??''] : []);
     }
     $kind = $target['kinds'][$body['column']] ?? 'text';
     $compactKind=$target['compactInputs'][$column]??null;
@@ -417,6 +418,14 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             throw new ApiError('invalid_date','Вставьте дату шестью цифрами в формате ДДММГГ.');
         }
         if ($column==='F') vitrine_require_trip_date_limit($normalized);
+    }
+    if ($column==='B' && ($source['column']??null)==='B' &&
+        ($source['table']??$data['table']['slug'])===$data['table']['slug'] && !empty($data['orderStatusEnabled'])) {
+        $clientSource=vitrine_verified_trip_copy($data['table'],'B',$body['value'],$source,$sourceRows??$data['rows']);
+        if ($clientSource===null || !vitrine_trip_copy_row_visible($data['table'],$clientSource)) {
+            throw new ApiError('revision_conflict','Данные исходного рейса изменились. Скопируйте ячейку заново.',409);
+        }
+        return ['orderStatus'=>$clientSource['orderStatus']??''];
     }
     return [];
 }
@@ -558,6 +567,7 @@ function vitrine_save_cell_request(): never {
     if (($body['action']??null)==='setRowGrey') json_response(workspace_set_trip_row_grey($body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
     if (isset($body['paste']['source']) && is_string($body['value']??null) && is_string($body['column']??null) && (match ($body['column']) {
+        'B'=>($body['paste']['source']['column']??null)==='B',
         'C'=>vitrine_legacy_slot_interval($body['value']),
         'M'=>$body['value']!=='',
         'O','S'=>workspace_trip_transport_copy_source($body['paste']['source'],$body['column']),
@@ -721,7 +731,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         if (!is_string($code) || ($code!=='' && !isset(workspace_active_client_order_statuses()[$code]))) {
             throw new ApiError('invalid_order_status','Выберите статус из справочника.');
         }
-        $orderEdit=['orderStatus'=>$code];
+        if (!isset($pasteData['orderStatus'])) $orderEdit=['orderStatus'=>$code];
     }
     $comparison = ($pasteData??[]) + ($rangeEdit ? ['rangeEdit'=>true] : []);
     if ($dayDraft) {
