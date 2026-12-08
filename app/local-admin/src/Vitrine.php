@@ -242,6 +242,17 @@ function vitrine_verified_table_copy(array $table,string $column,string $value,m
     return null;
 }
 
+function vitrine_copied_trip_formula(array $table,string $column,string $value,mixed $source,array $rows): ?string {
+    if ($table['slug']!=='vyvoz' || !in_array($column,['W','Y'],true) ||
+        ($source['column']??null)!==$column || ($source['hasFormula']??null)!==true) return null;
+    $row=vitrine_verified_trip_copy($table,$column,$value,$source,$rows);
+    $formula=$row['tripFormulas'][$column]??null;
+    if ($formula===null || !vitrine_trip_copy_row_visible($table,$row)) {
+        throw new ApiError('revision_conflict','Формула исходной ячейки изменилась или недоступна. Скопируйте ячейку заново.',409);
+    }
+    return $formula;
+}
+
 function vitrine_historical_transport_amount(array $table,string $column,string $value,mixed $source,array $rows): ?string {
     if (!in_array($column,['X','Y'],true)) return null;
     $amount=workspace_trip_amount_minor($value);
@@ -305,7 +316,8 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     if (($specialLinks['M']['kind']??null)==='dropoff-points' && $column==='M' && !empty($target['catalogBindings']['M'])) {
         $sourceRow=vitrine_copied_dropoff_terminal($data['table'],$target['catalogBindings']['M'],
             $body['value'],$paste['source'],$sourceRows??$data['rows']);
-        return isset($data['fieldColorLists']['M']) ? ['fieldColorStatus'=>$sourceRow['fieldColorStatuses']['M']??''] : [];
+        return ['dropoffDetails'=>workspace_dropoff_flight_details($sourceRow['dropoffDetails']??[])] +
+            (isset($data['fieldColorLists']['M']) ? ['fieldColorStatus'=>$sourceRow['fieldColorStatuses']['M']??''] : []);
     }
     $kind = $target['kinds'][$body['column']] ?? 'text';
     $compactKind=$target['compactInputs'][$column]??null;
@@ -407,6 +419,14 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         }
         if ($column==='F') vitrine_require_trip_date_limit($normalized);
     }
+    if ($column==='B' && ($source['column']??null)==='B' &&
+        ($source['table']??$data['table']['slug'])===$data['table']['slug'] && !empty($data['orderStatusEnabled'])) {
+        $clientSource=vitrine_verified_trip_copy($data['table'],'B',$body['value'],$source,$sourceRows??$data['rows']);
+        if ($clientSource===null || !vitrine_trip_copy_row_visible($data['table'],$clientSource)) {
+            throw new ApiError('revision_conflict','Данные исходного рейса изменились. Скопируйте ячейку заново.',409);
+        }
+        return ['orderStatus'=>$clientSource['orderStatus']??''];
+    }
     return [];
 }
 
@@ -466,9 +486,12 @@ function vitrine_paste_check(): never {
     if ($body['column']==='Y' && $body['value']!=='' && ($target['expenseCarrierSelected']??true)===false) {
         throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
     }
-    vitrine_validate_paste($body,$data,$target);
+    $formula=vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],$body['paste']['source']??null,$data['rows']);
+    vitrine_validate_paste($formula===null ? $body : array_replace($body,['value'=>$formula]),$data,$target);
     $result=['accepted'=>true];
-    if (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
+    if ($formula!==null) {
+        $result['editorValue']=$formula;
+    } elseif (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
         $result['editorValue']=vitrine_trip_weight_paste_value($body['value']);
     } elseif (($target['compactInputs'][$body['column']]??null)==='cargo-weights') {
         $result['editorValue']=vitrine_cargo_weights_input($body['value']);
@@ -544,10 +567,13 @@ function vitrine_save_cell_request(): never {
     if (($body['action']??null)==='setRowGrey') json_response(workspace_set_trip_row_grey($body));
     if (is_array($body) && isset($body['action'])) json_response(workspace_table_row_action($body));
     if (isset($body['paste']['source']) && is_string($body['value']??null) && is_string($body['column']??null) && (match ($body['column']) {
+        'B'=>($body['paste']['source']['column']??null)==='B',
         'C'=>vitrine_legacy_slot_interval($body['value']),
         'M'=>$body['value']!=='',
         'O','S'=>workspace_trip_transport_copy_source($body['paste']['source'],$body['column']),
-        'X','Y'=>vitrine_compact_input($body['value'],'money')===null,
+        'W'=>($body['paste']['source']['hasFormula']??null)===true,
+        'Y'=>($body['paste']['source']['hasFormula']??null)===true || vitrine_compact_input($body['value'],'money')===null,
+        'X'=>vitrine_compact_input($body['value'],'money')===null,
         default=>$body['value']!=='' && (isset(VITRINE_HISTORICAL_COPY_CATALOGS[$body['column']])
             || isset(VITRINE_IMPORTED_COPY_KINDS[$body['column']])),
     } || ($body['column']===WORKSPACE_INTERNATIONAL_ORDER_DATE &&
@@ -612,7 +638,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         return $result+['original'=>$current['originalValues'][$body['column']]??'','baseHash'=>$current['baseHash'],'conflict'=>false];
     }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
-    $submittedValue=$body['value'];
+    $copiedFormula=!$body['reset'] && !$clear ? vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],
+        $body['paste']['source']??null,$pasteSourceRows??$data['rows']) : null;
+    $submittedValue=$copiedFormula??$body['value'];
     $weightPaste=isset($body['paste']) && !$body['reset'] && vitrine_trip_weight_paste($data['table']['slug'],$body['column']);
     if ($weightPaste) $body['value']=vitrine_trip_weight_paste_value($submittedValue);
     $formulaField=workspace_trip_supports_formula($data['table']['slug'],$body['column']);
@@ -703,7 +731,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         if (!is_string($code) || ($code!=='' && !isset(workspace_active_client_order_statuses()[$code]))) {
             throw new ApiError('invalid_order_status','Выберите статус из справочника.');
         }
-        $orderEdit=['orderStatus'=>$code];
+        if (!isset($pasteData['orderStatus'])) $orderEdit=['orderStatus'=>$code];
     }
     $comparison = ($pasteData??[]) + ($rangeEdit ? ['rangeEdit'=>true] : []);
     if ($dayDraft) {

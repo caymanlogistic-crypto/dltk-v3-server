@@ -296,6 +296,7 @@ verify(workspace_fleet_trailer_profile_key("АІ-7\n1234")==='AI12347'
     && workspace_fleet_plate_format('АІ-7 1234',true)==='АІ 1234-7','Belarusian type 3 keeps its region after reading both lines');
 verify(workspace_fleet_trailer_profile_key('ABCD')==='','Trailer requires letters, digits and region');
 foreach ([
+    '=20+35+20'=>'75',
     '=(30+40)+3*9333'=>'28069',
     '=1000+2*5-3'=>'1007',
     '=2999/3+1/3'=>'1000',
@@ -328,14 +329,14 @@ foreach ([
 }
 (static function (): void {
     $rows=[['rowIndex'=>-1,'tripDraft'=>true,'draftSlot'=>true]];
-    $columns=[['letter'=>'J','label'=>'Вес (брутто)'],['letter'=>'X','label'=>'Доход'],['letter'=>'AI','label'=>'Вес груза (нетто)']];
+    $columns=[['letter'=>'J','label'=>'Вес (брутто)'],['letter'=>'W','label'=>'КМ'],['letter'=>'X','label'=>'Доход'],['letter'=>'AI','label'=>'Вес груза (нетто)']];
     $escape=static fn($value): string=>htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8');
     $columnClass=static fn(array $column): string=>'';
     ob_start();
     require dirname(__DIR__).'/app/local-admin/views/vitrine-rows.php';
     $html=ob_get_clean();
     preg_match_all('/<td data-edit-cell data-formula-input[^>]*data-column="([^"]+)"/',$html,$matches);
-    verify($matches[1]===['J','X'],'A new trip exposes formula input for gross weight and income only');
+    verify($matches[1]===['J','W','X'],'A new trip exposes formula input for gross weight, mileage and income');
 })();
 $snapshot=[
     1=>['text'=>'\"22\": {escaped}', 'nested'=>[22=>['formattedValue'=>'wrong']]],

@@ -55,11 +55,13 @@ function checkClipboardIntent() {
 
 function checkClipboardIdentity() {
   const range=read('vitrine-grid-range.js');
+  const linkedCopyDeclaration=range.match(/^\s*const linkedCopyColumns\s*=\s*\[[^\r\n]+\];/m);
+  assert.ok(linkedCopyDeclaration, 'Read linked columns from the browser source');
   const mimeId='a-copy-id';
   const values=[[{value:'сдан',source:{row:7700}},{value:'QACU1411000'}]];
   const clipboard={text:'сдан\tQACU1411000',rowCopyId:mimeId,rowColumns:['A','H'],values};
   const helpers=range.slice(range.indexOf('  function matchesClipboard('),range.indexOf('  function isWholeRowText('));
-  const {copiedRowColumns,parse}=vm.runInNewContext(helpers+'\n({copiedRowColumns,parse})',{
+  const {copiedRowColumns,parse}=vm.runInNewContext(linkedCopyDeclaration[0]+'\n'+helpers+'\n({copiedRowColumns,parse})',{
     clipboard,isRangeData:data=>data.values.length>1 || data.values[0].length>1,
     rowClipboardClass:id=>'dltk-clipboard-rows-'+id,
     DOMParser:class {
@@ -89,7 +91,7 @@ function checkClipboardIdentity() {
   assert.equal(parse(clipboard.text,false,{})[0][0].source,undefined);
   assert.equal(parse(clipboard.text,false,{})[0][1].source,adjacent.source);
   assert.equal(parse(clipboard.text,false,{html:marker})[0][0].source,terminal.source);
-  for (const column of ['O','S']) {
+  for (const column of ['B','M','O','S','W','Y']) {
     const ref={row:7700,column,revision:2,baseHash:'base',value:'Учебный транспорт'};
     Object.assign(clipboard,{text:ref.value,values:[[{value:ref.value,source:ref}]]});
     assert.equal(parse(ref.value,false,{})[0][0].source,undefined);
