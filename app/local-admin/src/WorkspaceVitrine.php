@@ -176,13 +176,13 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
 }
 
 function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null,
-    bool $includeViewOptions=true,bool $includeTerminalItems=false): array {
+    bool $includeViewOptions=true,bool $includeTerminalItems=false,bool $fullArchive=false): array {
     return workspace_with_access_snapshot(static fn(): array=>
-        vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions,$includeTerminalItems));
+        vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions,$includeTerminalItems,$fullArchive));
 }
 
 function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table,
-    bool $includeViewOptions,bool $includeTerminalItems=false): array {
+    bool $includeViewOptions,bool $includeTerminalItems=false,bool $fullArchive=false): array {
     $t=$table??workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
     $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
@@ -370,7 +370,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $wanted=$requestedRows===null ? $initialRows
         : ($archive && $needsManifest ? array_values(array_intersect($requestedRows,$rowIds))
             : array_values(array_unique(array_filter($requestedRows,static fn($id)=>is_int($id)&&($archive||$id>1)))));
-    $fullArchive=$archive && ($needsManifest || $projecting || workspace_column_filters($t));
+    $fullArchive=$archive && ($fullArchive || $needsManifest || $projecting || workspace_column_filters($t));
     $importDisplayVersion=$isAvtovyvoz ? vitrine_import_display_version($metadataIndexes) : 0;
     $records=vitrine_requested_records($t,$wanted,$archive,$fullArchive,$importDisplayVersion);
     if ($initialWindow!==null || ($needsManifest && !empty($manifest['tripDateGroups']))) {
@@ -813,17 +813,22 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
 
 function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=null,?array $deliveryRequest=null,
     bool $rangeDeliveryChecked=false,bool $batchTripDateEvents=false,bool $clearCarrierAssignment=false,
-    bool $replaceTripExpense=false): array {
+    bool $replaceTripExpense=false,?int $documentBotRecordId=null): array {
     $t=$table??workspace_table();
     if($body['action']==='statuses_list')return workspace_status_catalog($t);
     if($body['action']==='status_save'){
         $catalog=workspace_status_catalog($t);workspace_catalog_save($body+['catalogId'=>$catalog['id']]);return workspace_status_catalog($t);
     }
     if($body['action']!=='save')throw new ApiError('invalid_action','Неизвестное действие.');
+    if ($documentBotRecordId!==null && ($t['slug']!=='vyvoz' || $body['row']<2
+        || !class_exists(WorkspaceVyvozDocumentBot::class,false) || WorkspaceVyvozDocumentBot::actor()===null
+        || !in_array($body['column'],WorkspaceVyvozDocumentBot::MARKS,true))) {
+        throw new ApiError('forbidden','Боту доступны отметки существующих рейсов Автовывоза.',403);
+    }
     if (!$fromTripTransport || !in_array($body['column'],['P','S'],true)) vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
-    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$clearCarrierAssignment,$replaceTripExpense) {
+    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$clearCarrierAssignment,$replaceTripExpense,$documentBotRecordId) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
         $activity = !$fromTripTransport && empty($body['tripMove']) ? WorkspaceActivityOperation::$current : null;
         if ($activity !== null) $activity->directTable = true;
@@ -843,7 +848,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 workspace_trip_claim_draft_slots($t,[$draft=>['row'=>$body['row'],'slot'=>!empty($body['draftDaySlot'])]],$request);
             }
         }
-        $r=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$t['id'],$body['row']])->fetch();if(!$r)throw new ApiError('not_found','Строка не найдена.',404);
+        $r=$documentBotRecordId===null
+            ? wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$t['id'],$body['row']])->fetch()
+            : wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND id=? FOR UPDATE',[$t['id'],$body['row'],$documentBotRecordId])->fetch();
+        if (!$r) throw new ApiError('not_found','Строка не найдена.',404);
         $old=wquery('SELECT * FROM cell_versions WHERE record_id=? AND field_key=? FOR UPDATE',[$r['id'],$body['column']])->fetch();$revision=$old?(int)$old['revision']:0;
         if($revision!==$body['revision'])throw new ApiError('revision_conflict','Коллега уже изменил эту ячейку. Ваш ввод сохранён; откройте актуальное значение перед повторным сохранением.',409);
         $values=json_decode($r['values_json'],true);$key=$body['column'];$before=$body['currentValue']??($old?$old['value']:workspace_string($values[$key]??''));
@@ -853,7 +861,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             workspace_trip_terminal_fields_require(workspace_trip_terminal_fields_blocked(
                 $terminal===false ? ($values['E']??null) : $terminal));
         }
-        if ($t['slug']==='vyvoz' && !isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$key]) &&
+        if ($documentBotRecordId===null && $t['slug']==='vyvoz' && !isset(WORKSPACE_TRIP_DELIVERED_FIELDS[$key]) &&
             !workspace_role_matrix_can('trip.delivered-other')) {
             $statusVersion=wquery("SELECT v.*,e.name AS status_name FROM cell_versions v
                 LEFT JOIN catalog_entries e ON e.id=v.status_id WHERE v.record_id=? AND v.field_key='A'",[$r['id']])->fetch()?:[];
