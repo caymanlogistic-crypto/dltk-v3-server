@@ -46,7 +46,7 @@ function integration_kontur_outcome(Throwable $error): string {
 }
 
 function integration_kontur_journal_parameters(string $operation): array {
-    return ['provider'=>INTEGRATION_KONTUR_PROVIDER,'method'=>'GET','url'=>INTEGRATION_KONTUR_URL,
+    return ['provider'=>INTEGRATION_KONTUR_PROVIDER,'method'=>$operation==='sync' ? 'GET, POST' : 'GET','url'=>INTEGRATION_KONTUR_URL,
         'transport'=>'direct','operation'=>$operation];
 }
 
@@ -78,26 +78,30 @@ function integration_kontur_archive_path(string $box,string $id,string $modified
     return private_dir().'/kontur-etrn/'.hash('sha256',$box.'|'.$id.'|'.$modified).'.zip';
 }
 
+function integration_kontur_epl_archive_path(string $box,string $id,string $modified): string {
+    return private_dir().'/kontur-epl/'.hash('sha256',$box.'|'.$id.'|'.$modified).'.zip';
+}
+
 const INTEGRATION_KONTUR_ARCHIVE_MAX_BYTES=134217728;
 
-function integration_kontur_archive_transfer(string $key,string $id,string $path): object {
+function integration_kontur_archive_transfer(string $key,string $id,string $path,bool $epl): object {
     if (!integration_kontur_uuid($id) || !integration_key_valid('apiKey',$key)) {
         throw new IntegrationServiceError('credentials','Проверьте реквизиты Контур.Логистики.');
     }
     $folder=dirname($path);
     if (!is_dir($folder) && !@mkdir($folder,0700,true) && !is_dir($folder)) {
-        throw new IntegrationServiceError('storage','Не удалось подготовить хранилище ЭТрН.');
+        throw new IntegrationServiceError('storage','Не удалось подготовить хранилище Контур.Логистики.');
     }
     $temp=tempnam($folder,'.etrn-');
     if ($temp===false) throw new IntegrationServiceError('storage','Не удалось подготовить файл ЭТрН.');
     $file=fopen($temp,'w+b');
     if ($file===false) {
         unlink($temp);
-        throw new IntegrationServiceError('storage','Не удалось открыть файл ЭТрН.');
+        throw new IntegrationServiceError('storage','Не удалось открыть файл архива Контур.Логистики.');
     }
     $transfer=(object)['file'=>$file,'temp'=>$temp,'path'=>$path,'size'=>0];
-    $url=INTEGRATION_KONTUR_URL.'/v1/transportations/'.$id
-        .'/full-docflow?includeAttachments=true&includePowersOfAttorney=true';
+    $url=$epl ? INTEGRATION_KONTUR_URL.'/v1/epls/'.$id.'/full-docflow'
+        : INTEGRATION_KONTUR_URL.'/v1/transportations/'.$id.'/full-docflow?includeAttachments=true&includePowersOfAttorney=true';
     $curl=curl_init($url);
     $options=[
         CURLOPT_HTTPHEADER=>['x-kontur-apikey: '.$key,'Accept: application/zip'],
@@ -110,6 +114,11 @@ function integration_kontur_archive_transfer(string $key,string $id,string $path
             return fwrite($transfer->file,$chunk) ?: 0;
         },
     ];
+    if ($epl) {
+        $options[CURLOPT_HTTPHEADER][]='Content-Type: application/json';
+        $options[CURLOPT_POST]=true;
+        $options[CURLOPT_POSTFIELDS]=wjson(['includeTitles'=>['includeSignatures'=>true],'includePrintForm'=>(object)[]]);
+    }
     if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
         $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
     }
@@ -147,13 +156,13 @@ function integration_kontur_save_archive(object $transfer,int $result): bool {
 }
 
 /** @return array<string,bool|IntegrationServiceError> */
-function integration_kontur_download_archives(string $key,array $requests): array {
+function integration_kontur_download_archives(string $key,array $requests,bool $epl=false): array {
     static $multi;
     $multi??=curl_multi_init();
     $transfers=$ids=$outcomes=[];
     try {
         foreach ($requests as $id=>$path) {
-            $transfer=integration_kontur_archive_transfer($key,$id,$path);
+            $transfer=integration_kontur_archive_transfer($key,$id,$path,$epl);
             $transfers[$id]=$transfer;
             $ids[spl_object_id($transfer->curl)]=$id;
             if (curl_multi_add_handle($multi,$transfer->curl)!==CURLM_OK) {
