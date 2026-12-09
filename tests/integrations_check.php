@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/../app/local-admin/src/bootstrap.php';
 require __DIR__.'/../app/local-admin/src/Integrations.php';
+require __DIR__.'/../app/local-admin/src/WorkspaceKonturSync.php';
 require __DIR__.'/../app/local-admin/src/WorkspaceTicketMax.php';
 
 function verify(bool $condition, string $test): void {
@@ -61,7 +62,7 @@ try {
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
     $legacy=integrations_read();
-    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo']);
+    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -114,7 +115,7 @@ try {
 
     $previous=integrations_read();
     $legacy=$previous;
-    unset($legacy['max'],$legacy['onec-demo']);
+    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -246,7 +247,7 @@ try {
     verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
     $current=integrations_read();
     $legacy=$current;
-    unset($legacy['onec-demo']);
+    unset($legacy['onec-demo'],$legacy['kontur-logistics']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -259,6 +260,59 @@ try {
     verify($onecStatus['canCheck'] && !str_contains(json_encode($onecStatus),'demo.odata'),
         '1C check is available with short credentials and hides the login');
     verify(integrations_reveal('onec-demo','password',1)==='1234','1C stores a short password');
+    $kontur=integrations_save(INTEGRATION_KONTUR_PROVIDER,0,false,['apiKey'=>$fakeApiKey]);
+    $konturStatus=integrations_status(INTEGRATION_KONTUR_PROVIDER,$kontur);
+    verify($konturStatus['saved']['apiKey'] && !$konturStatus['enabled']
+        && !str_contains(json_encode($konturStatus),$fakeApiKey),'Kontur API key remains hidden');
+    $organization=integration_kontur_organization($fakeApiKey,static function($service,$url,$payload,$headers) use ($fakeApiKey): array {
+        verify($service===INTEGRATION_KONTUR_TITLE && $url===INTEGRATION_KONTUR_URL.'/v1/organizations/my'
+            && $payload===null && $headers===['x-kontur-apikey: '.$fakeApiKey],'Kontur reads organization with the API key header');
+        return ['diadocBoxId'=>'11111111-2222-4333-8444-555555555555','inn'=>'7700000000'];
+    });
+    verify($organization['inn']==='7700000000','Kontur validates the organization response');
+    try {
+        integration_kontur_organization($fakeApiKey,static fn()=>['error'=>'test response']);
+        throw new RuntimeException('An error object was accepted as an organization');
+    } catch (IntegrationServiceError $error) {
+        verify($error->kind==='response' && $error->httpStatus===200,'Malformed Kontur response retains its HTTP status');
+    }
+    $moscow=new DateTimeZone('Europe/Moscow');
+    $begin=new DateTimeImmutable('2026-10-01',$moscow);
+    verify(kontur_sync_in_document_period(['created'=>'2026-09-30T21:00:00Z'],$begin),
+        'A draft at midnight Moscow time is included');
+    verify(!kontur_sync_in_document_period([
+        'waybillDocument'=>['date'=>'2026-09-30T20:59:59Z'],'created'=>'2026-10-01T10:00:00Z',
+    ],$begin),'The waybill date takes precedence over the time of creation');
+    $first=['id'=>'11111111-2222-4333-8444-555555555555'];
+    $second=['id'=>'99999999-2222-4333-8444-555555555555'];
+    $skips=[];
+    $pageTransport=static function(string $service,string $url) use ($first,$second,&$skips): array {
+        parse_str(parse_url($url,PHP_URL_QUERY),$query);
+        verify($query['TimeKind']==='Modified' && $query['Statuses']==='Archived','Archived list uses the source filter');
+        verify($query['From']==='2026-10-01T00:00:00+03:00','The query uses the Moscow cutoff instant');
+        $skips[]=(int)$query['Skip'];
+        return ['items'=>[$query['Skip']==='0' ? $first : $second],'totalCount'=>2,'hasMoreResults'=>false];
+    };
+    $rows=iterator_to_array(kontur_sync_transportations($fakeApiKey,$begin,$begin->modify('+1 day'),
+        $pageTransport,'Archived'),false);
+    verify($rows===[$first,$second] && $skips===[0,1],'False cap flag does not terminate pagination');
+    foreach ([true,false] as $capped) {
+        $limit=$begin->modify('+2 hours');
+        $splitTransport=static function(string $service,string $url)
+            use ($begin,$limit,$first,$second,$capped): array {
+            parse_str(parse_url($url,PHP_URL_QUERY),$query);
+            if ($query['From']===$begin->format(DATE_ATOM) && $query['To']===$limit->format(DATE_ATOM)) {
+                return $capped
+                    ? ['items'=>[$first],'totalCount'=>1000,'hasMoreResults'=>true]
+                    : ($query['Skip']==='0' ? ['items'=>[$second],'totalCount'=>2,'hasMoreResults'=>false]
+                        : ['items'=>[],'totalCount'=>1,'hasMoreResults'=>false]);
+            }
+            return ['items'=>[$query['From']===$begin->format(DATE_ATOM) ? $first : $second],
+                'totalCount'=>1,'hasMoreResults'=>false];
+        };
+        $rows=iterator_to_array(kontur_sync_transportations($fakeApiKey,$begin,$limit,$splitTransport),false);
+        verify($rows===[$first,$second],'Capped and changing windows are both split without yielding partial pages');
+    }
     echo "Integration checks passed.\n";
 } finally {
     foreach (['runtime.ini','integrations.enc','integrations.key','integrations.lock'] as $name) {

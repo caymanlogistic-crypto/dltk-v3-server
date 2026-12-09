@@ -11,6 +11,7 @@ $searchPlaceholder = match ($directory) {
     'employees'=>'ФИО, логин или роль',
     'integrations'=>'Интеграция или результат проверки',
     'crone'=>'Задание или результат запуска',
+    'kontur-data'=>'Номер ЭТрН, статус, участник или ID',
     'roles'=>'Название роли',
     'entries','terminal-discounts'=>'Поиск по справочнику',
     default=>'Название статуса',
@@ -40,8 +41,8 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <a href="<?= $escape($viewUrl($directoryUrl.$directoryFilters)) ?>"><?= $directory==='clients' ? 'Сбросить выбор клиента' : 'Все точки выгрузки' ?></a>
   <?php endif; ?>
   <?php endif; ?>
-  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($isIntegrationDirectory || $isCroneDirectory ? $directoryUrl : '/vitrine')) ?>">
-    <?php if (!$isIntegrationDirectory && !$isCroneDirectory): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
+  <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($isIntegrationDirectory || $isCroneDirectory || $isKonturData ? $directoryUrl : '/vitrine')) ?>">
+    <?php if (!$isIntegrationDirectory && !$isCroneDirectory && !$isKonturData): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
     <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
     <?php if (in_array($directory,['entries','terminal-discounts'],true)): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
     <?php if ($embeddedCatalog): ?><input type="hidden" name="quickCatalog" value="<?= $escape($_GET['quickCatalog']) ?>"><?php endif; ?>
@@ -49,7 +50,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <?php if ($archive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
     <?php if (!empty($catalogGrid['showAll'])): ?><input type="hidden" name="archive" value="all"><?php endif; ?>
     <?php if (!empty($catalogGrid['clientFilter'])): ?><input type="hidden" name="client" value="<?= (int)$catalogGrid['clientFilter']['id'] ?>"><?php endif; ?>
-    <?php if (!$isIntegrationDirectory && !$isCroneDirectory) require __DIR__.'/vitrine-archive-filter.php'; ?>
+    <?php if (!$isIntegrationDirectory && !$isCroneDirectory && !$isKonturData) require __DIR__.'/vitrine-archive-filter.php'; ?>
     <?php if (!empty($catalogGrid['partyRoles'])): ?>
     <div class="vitrine-directory-visibility" data-party-role="<?= $escape($catalogGrid['partyRole']) ?>"
          data-party-roles="<?= $escape(wjson($catalogGrid['partyRoles'])) ?>"></div>
@@ -67,6 +68,16 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     </button>
     <?php endif; ?>
   </form>
+  <?php if ($isKonturData && !empty($catalogGrid['selectedRecord'])):
+    $konturSelection=$catalogGrid['selectedRecord']; ?>
+  <a class="btn btn-secondary" href="<?= $escape($viewUrl('/kontur-data/transportation?id='.(int)$konturSelection['id'])) ?>">Скачать данные ЭТрН</a>
+  <?php if ($konturSelection['archive_present']!==null): ?>
+  <a class="btn btn-secondary" href="<?= $escape($viewUrl('/kontur-data/archive?id='.(int)$konturSelection['id'])) ?>">Скачать архив ЭТрН</a>
+  <?php endif; ?>
+  <?php endif; ?>
+  <?php if ($isKonturData && !empty($catalogGrid['hasOrganization'])): ?>
+  <a class="btn btn-secondary" href="<?= $escape($viewUrl('/kontur-data/organization')) ?>">Данные организации</a>
+  <?php endif; ?>
   <?php if ($catalogGrid['canEdit'] && !$archive && !empty($catalogGrid['syncLabel'])): ?>
   <button class="btn" type="button" id="client-catalog-sync"><?= $escape($catalogGrid['syncLabel']) ?></button>
   <?php endif; ?>

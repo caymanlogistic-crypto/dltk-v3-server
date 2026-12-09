@@ -91,6 +91,11 @@ try {
         onec_pages_route($path);
         return;
     }
+    if (in_array($path,['/kontur-data','/kontur-data/transportation','/kontur-data/organization','/kontur-data/archive'],true)) {
+        require_once __DIR__.'/src/WorkspaceKonturPages.php';
+        kontur_data_route($path);
+        return;
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
     if ($path === '/api/vitrine/tab-session') {
         if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
@@ -158,7 +163,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/system/crone'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)
