@@ -399,12 +399,23 @@ async function checkPendingGrid(retire, pause = false) {
   assert.ok(renderStart>=0 && renderEnd>renderStart);
   const [usable] = rowsSource.match(/^  const usable=.*;$/m);
   const renderSource = rowsSource.slice(renderStart, renderEnd);
-  const state = {active:true, paused:false, pages:[], mounted:0, errors:[]};
+  const rowPosition = rowsSource.slice(rowsSource.indexOf('  function setRowPosition('),rowsSource.indexOf('  function setCounts('));
+  const rowLabel = rowsSource.slice(rowsSource.indexOf('  function setRowLabel('),rowsSource.indexOf('  function setTripDraftKey('));
+  const state = {active:true, paused:false, pages:[], mounted:[], errors:[]};
   let answerFirstPage;
   const firstPage = new Promise(resolve => { answerFirstPage = resolve; });
-  const ids = Array.from({length:24}, (_, index) => index+1);
-  const cache = new Map(ids.map(id => [id, {dataset:{rowNumber:id}, setAttribute() {}}]));
-  const body = {querySelectorAll: () => [], insertBefore() { state.mounted++; }};
+  const ids = Array.from({length:24}, (_, index) => index+940);
+  const positions = new Map(ids.map((id,index) => [String(id),index]));
+  const buildRow = id => {
+    const header = {firstChild:{textContent:String(id)}, querySelector:() => null};
+    const attributes = new Map();
+    return {dataset:{rowNumber:String(id)}, querySelector:() => header,
+      getAttribute:name => attributes.get(name), setAttribute:(name,value) => attributes.set(name,value)};
+  };
+  const cache = new Map(ids.map(id => [id,buildRow(id)]));
+  const body = {querySelectorAll: () => [], insertBefore(row) { state.mounted.push(row); }};
+  const draft = buildRow(-1);
+  const laterTrip = buildRow(942);
   const context = {
     scope:{get inactive(){return state.paused;}},
     window:{dispatchEvent() {}, VitrineTabGate:{active:() => state.active}},
@@ -415,8 +426,8 @@ async function checkPendingGrid(retire, pause = false) {
     availableHeight:() => 60, scroll:{scrollTop:0}, height:10,
     compactDateDividers:false, unitOffset:unit=>unit*10, unitAtOffset:position=>Math.floor(position/10),
     first:-1, last:-1, refillMargin:0, bufferBefore:0, bufferAfter:0, compactWindow:false,
-    dateLayout:null, generation:0, pageSize:6, windowStartPage:0, windowEndPage:0,
-    statusCatalogVersion:0, ids, cache, body, removedRows:new Set(),
+    tripGrid:true, dateLayout:null, generation:0, pageSize:6, windowStartPage:0, windowEndPage:0,
+    statusCatalogVersion:0, ids, positions, cache, body, draft, laterTrip, removedRows:new Set(),
     top:{parentElement:body}, bottom:{parentElement:body},
     page:async number => { state.pages.push(number); if (number===0) await firstPage; },
     loaded:new Set(), performance:{now: () => 1}, mounts:0, lastScrollTop:0,
@@ -424,7 +435,11 @@ async function checkPendingGrid(retire, pause = false) {
     animateDayRefills() {}, animateTripDateMoves() {}, prune() {},
     report:error => state.errors.push(error)
   };
-  const render = vm.runInNewContext(usable + '\n' + renderSource + '\nrender();', context);
+  const render = vm.runInNewContext([usable,rowPosition,rowLabel,renderSource,
+    'setRowPosition(draft,2); setRowPosition(laterTrip,10); render();'].join('\n'), context);
+  assert.equal(draft.querySelector().firstChild.textContent.trim(),'');
+  assert.equal(laterTrip.querySelector().firstChild.textContent,'3');
+  assert.equal(laterTrip.getAttribute('aria-rowindex'),'12');
   assert.deepEqual(state.pages, [0]);
   state.active = !retire;
   state.paused = pause;
@@ -432,7 +447,8 @@ async function checkPendingGrid(retire, pause = false) {
   await render;
   assert.deepEqual(state.errors, []);
   assert.deepEqual(state.pages, retire || pause ? [0] : [0,1]);
-  assert.equal(state.mounted, retire || pause ? 0 : 6);
+  assert.deepEqual(state.mounted.map(row => row.querySelector().firstChild.textContent),
+    retire || pause ? [] : ['1','2','3','4','5','6']);
 }
 
 async function check() {

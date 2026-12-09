@@ -65,6 +65,7 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
             <?php endforeach; ?>
           </tr></thead>
           <tbody id="vitrine-rows">
+          <?php $tripRowOrdinals = $isAvtovyvoz ? array_flip($data['rowIds'] ?? []) : []; ?>
           <?php require __DIR__.($initialTripWindow!==null ? '/vitrine-initial-trip-rows.php' : '/vitrine-rows.php'); ?>
           </tbody>
           <?php if ($showDraftRows || $tripDraft) require __DIR__.'/vitrine-drafts.php'; ?>
