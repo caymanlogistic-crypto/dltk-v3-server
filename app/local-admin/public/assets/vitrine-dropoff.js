@@ -97,28 +97,32 @@
     else delete display.dataset.dropoffRelease;
   }
 
-  on(document,'click',async event=>{
-    const button=event.target.closest('[data-trip-dropoff-copy]:not([hidden])');
-    if (!button) return;
-    const cell=button.closest('td');
-    if (!supports(cell) || cell.hasAttribute('data-no-copy')) return;
-    const terminal=cell.querySelector('[data-trip-dropoff-value]').textContent.trim();
+  function copyText(cell,terminal,terminalLabel='Терминал сдачи') {
     const saved=details(cell);
     const fields=[
-      ['Терминал сдачи',terminal],
+      [terminalLabel,terminal],
       ...flightFields.map(([name,label])=>[label,saved[name]]),
       ['Статус сдачи',window.VitrineGrid?.fieldColorStatusLabel?.(cell)],
     ];
     const lines=fields.filter(([,value])=>value?.trim()).map(([label,value])=>label+': '+value);
     const profile=Number(cell.dataset.referenceId) ? profileText(terminal) : '';
     if (profile) lines.push(profile);
+    return lines.join('\n');
+  }
+
+  on(document,'click',async event=>{
+    const button=event.target.closest('[data-trip-dropoff-copy]:not([hidden])');
+    if (!button) return;
+    const cell=button.closest('td');
+    if (!supports(cell) || cell.hasAttribute('data-no-copy')) return;
+    const terminal=cell.querySelector('[data-trip-dropoff-value]').textContent.trim();
     try {
-      await navigator.clipboard.writeText(lines.join('\n'));
+      await navigator.clipboard.writeText(copyText(cell,terminal));
     } catch {
       window.PlanexNotifications.show({tone:'danger',message:'Не удалось скопировать данные в буфер обмена.'});
       return;
     }
     window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
   });
-  window.VitrineDropoff=Object.freeze({supports,hasActiveTerminal,profileText,attach,update,replaceOptions:options=>{catalog=options;}});
+  window.VitrineDropoff=Object.freeze({supports,hasActiveTerminal,copyText,attach,update,replaceOptions:options=>{catalog=options;}});
 }, ['VitrineDropoff']);
