@@ -70,9 +70,14 @@ def run(copy, http_port, db_port):
 
         first = seed('Сдан', AO='ручная отметка')
         second = seed('', day='05.12.26')
-        allowed = [seed(status) for status in ('в пути', 'сдал', 'выгрузили', 'загружен')]
-        grey, archived = seed('в пути', tripManualGrey=True), seed('в пути', archived=True)
-        read_only = {seed(status): status for status in ('Выгружают', 'Срыв', 'Отмена')}
+        statuses = {seed(status): status for status in ('в пути', 'сдал', 'выгрузили', 'загружен',
+                                                        'Выгружают', 'Срыв', 'Отмена')}
+        grey = seed('Выгружают', tripManualGrey=True)
+        archived = seed('Срыв', archived=True, tripManualGrey=True, AO='ручная отметка')
+        deleted = [seed('в пути', archived=True), seed('в пути')]
+        for trip in deleted:
+            sql.execute("INSERT INTO workspace_meta (`key`,value) VALUES(%s,'true')",
+                        (f'directory_deleted_record_{trip}',))
         request(bot, base, LOOKUP, lookup, status=401)
         request(bot, base, LOOKUP, lookup, {'X-DLTK-Document-Bot-Key': '0' * 64}, status=401)
         request(bot, base, '/api/workspace/bootstrap', headers=headers, status=401)
@@ -86,29 +91,40 @@ def run(copy, http_port, db_port):
                     'requestId': str(uuid.uuid4()), 'marks': marks}
 
         candidates = find()
-        assert set(candidates) == {first, second, *allowed, *read_only}
-        assert all(candidates[trip]['canMark'] is True for trip in (first, second, *allowed))
-        for trip, status in read_only.items():
-            assert candidates[trip]['canMark'] is False
-            assert candidates[trip]['status'] == status
+        assert set(candidates) == {first, second, grey, archived, *statuses}
+        assert all(row['canMark'] is True for row in candidates.values())
+        assert (candidates[first]['grey'], candidates[first]['archived']) == (False, False)
+        assert (candidates[grey]['grey'], candidates[grey]['archived']) == (True, False)
+        assert (candidates[archived]['grey'], candidates[archived]['archived']) == (True, True)
+        for trip, status in statuses.items():
+            assert candidates[trip]['status'].casefold() == status.casefold()
         assert candidates[second]['date'] == '2026-12-05'
         assert candidates[first]['release'] == 'Тестовый релиз'
         assert candidates[first]['driver'] == 'Тестовый водитель'
         assert candidates[first]['vehicle'] == 'Тестовый автомобиль'
         assert request(bot, base, LOOKUP, {'container': 'ZZZX0000000'}, headers)['candidates'] == []
-        for forbidden in (grey, archived):
-            body = mark(forbidden, {'AO': 'да'}, candidates[first]['selection'])
+        for trip in deleted:
+            body = mark(trip, {'AO': 'да'}, candidates[first]['selection'])
             assert request(bot, base, MARKS, body, headers, 409)['error']['code'] == 'trip_not_eligible'
-        for trip in read_only:
+        for trip in (*statuses, grey):
             body = mark(trip, {'AO': 'да'}, candidates[trip]['selection'])
-            assert request(bot, base, MARKS, body, headers, 409)['error']['code'] == 'trip_not_eligible'
+            assert request(bot, base, MARKS, body, headers)['marks'] == {'AO': 'saved'}
             sql.execute("SELECT COUNT(*) FROM change_history WHERE record_id=%s AND field_key='AO'", (trip,))
-            assert sql.fetchone()[0] == 0
-        changing = allowed[-1]
-        before_status_change = mark(changing, {'AO': 'да'}, candidates[changing]['selection'])
+            assert sql.fetchone()[0] == 1
+        archive_body = mark(archived, {'AO': 'да', 'AP': 'да', 'AR': '2026-12-09'}, candidates[archived]['selection'])
+        archive_receipt = request(bot, base, MARKS, archive_body, headers)
+        assert archive_receipt['marks'] == {'AO': 'protected', 'AP': 'saved', 'AR': 'saved'}
+        assert request(bot, base, MARKS, archive_body, headers) == archive_receipt
+        sql.execute("SELECT field_key FROM change_history WHERE record_id=%s ORDER BY id", (archived,))
+        assert sql.fetchall() == (('AP',), ('AR',))
+        sql.execute("SELECT archived, values_json->>'$.tripManualGrey', values_json->>'$.AO',"
+                    " values_json->>'$.AR' FROM records WHERE id=%s", (archived,))
+        assert sql.fetchone() == (1, 'true', 'ручная отметка', '09.12.2026')
+        changing = next(iter(statuses))
+        before_status_change = mark(changing, {'AP': 'да'})
         sql.execute("UPDATE records SET values_json=JSON_SET(values_json,'$.A','Выгружают') WHERE id=%s", (changing,))
-        assert request(bot, base, MARKS, before_status_change, headers, 409)['error']['code'] == 'trip_not_eligible'
-        assert find()[changing]['canMark'] is False
+        assert request(bot, base, MARKS, before_status_change, headers, 409)['error']['code'] == 'trip_changed'
+        assert request(bot, base, MARKS, mark(changing, {'AP': 'да'}), headers)['marks'] == {'AP': 'saved'}
 
         for invalid in ({'H': container}, {'AP': 'нет'}, {'AR': '2026-02-30'}, {'AO': 'да', 'A': 'в пути'}):
             request(bot, base, MARKS, mark(first, invalid), headers, 400)
@@ -142,13 +158,20 @@ def run(copy, http_port, db_port):
         manual = {'row': row, 'column': 'AP', 'value': 'ручная проверка', 'revision': 0, 'reset': False,
                   'baseHash': hashlib.sha256(baseline.encode()).hexdigest()}
         request(human, base, '/api/vitrine/cell?table=vyvoz', manual, {'Origin': base, 'X-CSRF-Token': csrf})
+        sql.execute('SELECT row_num,baseline_json FROM records WHERE id=%s', (archived,))
+        archive_row, archive_baseline = sql.fetchone()
+        archive_attempt = {**manual, 'row': archive_row,
+                           'baseHash': hashlib.sha256(archive_baseline.encode()).hexdigest(),
+                           'documentBotRecordId': archived}
+        request(human, base, '/api/vitrine/cell?table=vyvoz', archive_attempt,
+                {'Origin': base, 'X-CSRF-Token': csrf}, 409)
         assert request(bot, base, MARKS, stale, headers, 409)['error']['code'] == 'trip_changed'
         assert request(bot, base, MARKS, mark(second, {'AP': 'да', 'AQ': 'да'}), headers)['marks'] == {
             'AP': 'protected', 'AQ': 'saved'}
 
-        changed_h = mark(allowed[0], {'AO': 'да'})
+        changed_h = mark(changing, {'AQ': 'да'})
         sql.execute("UPDATE records SET values_json=JSON_SET(values_json,'$.H','AAAU0000000'),"
-                    "baseline_json=JSON_SET(baseline_json,'$.H','AAAU0000000') WHERE id=%s", (allowed[0],))
+                    "baseline_json=JSON_SET(baseline_json,'$.H','AAAU0000000') WHERE id=%s", (changing,))
         assert request(bot, base, MARKS, changed_h, headers, 409)['error']['code'] == 'trip_not_eligible'
 
         sql.execute("SELECT category,actor_name,field_key,after_value FROM change_history WHERE record_id=%s ORDER BY id", (first,))
@@ -162,7 +185,7 @@ def run(copy, http_port, db_port):
         sql.execute("SELECT JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.AO')),JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.AR')) "
                     'FROM records WHERE id=%s', (first,))
         assert sql.fetchone() == ('ручная отметка', '09.12.2026')
-        print('PASS: key scope, lookup and duplicates, read/write statuses, archive, row shift, validation, replay, '
+        print('PASS: key scope, lookup and duplicates, all statuses, grey and archive writes, deleted exclusion, row shift, validation, replay, '
               'manual and concurrent changes, H recheck, date, audit and realtime outbox')
         print(f'Synthetic container for acceptance: {container}')
 

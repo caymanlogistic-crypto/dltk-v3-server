@@ -8,9 +8,8 @@ final class WorkspaceVyvozDocumentBot {
     public const PASSWORD_DISABLED = '!vyvoz-document-bot';
     public const KEY_FILE = 'vyvoz-document-bot.sha256';
 
-    private const MARKS = ['AO','AP','AQ','AR'];
+    public const MARKS = ['AO','AP','AQ','AR'];
     private const MATCH_FIELDS = ['A','D','F','H','O','P'];
-    private const WRITABLE_STATUSES = ['', 'в пути', 'сдал', 'выгрузили', 'сдан', 'загружен'];
     private const REQUEST_PREFIX = 'vyvoz-document-bot:';
 
     private static ?array $actor = null;
@@ -55,14 +54,6 @@ final class WorkspaceVyvozDocumentBot {
             ? strtoupper(preg_replace('/[-\s\p{Z}]+/u','',$value)??'') : '';
     }
 
-    private static function matchesContainer(array $row,string $container): bool {
-        return empty($row['tripManualGrey']) && self::container($row['values']['H']??null)===$container;
-    }
-
-    private static function hasWritableStatus(array $row): bool {
-        return in_array(vitrine_status_key($row['values']['A']??''),self::WRITABLE_STATUSES,true);
-    }
-
     private static function selection(array $row,string $secret): string {
         $match=array_intersect_key($row['values'],array_fill_keys(self::MATCH_FIELDS,true));
         $values=array_intersect_key($row['values'],array_fill_keys(self::MARKS,true));
@@ -76,17 +67,22 @@ final class WorkspaceVyvozDocumentBot {
         try {
             $table=workspace_table('vyvoz');
             foreach (self::MATCH_FIELDS as $field) workspace_require('field',$field,'view',$table['id']);
-            $rows=wquery("SELECT row_num FROM records WHERE table_id=? AND archived=FALSE AND row_num>1
-                AND UPPER(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.H')),'[-[:space:]]+',''))=?
-                ORDER BY row_num LIMIT 101",[$table['id'],$container])->fetchAll(PDO::FETCH_COLUMN);
-            if (count($rows)>100) throw new ApiError('too_many_trips','Найдено слишком много совпадений по H.',409);
+            $archiveVisible=workspace_archive_row_visible();
+            $numbers=[[],[]];
+            foreach (wquery("SELECT r.row_num,r.archived FROM records r WHERE r.table_id=? AND r.row_num>1
+                AND $archiveVisible
+                AND UPPER(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.H')),'[-[:space:]]+',''))=?",
+                [$table['id'],$container])->fetchAll() as $record) {
+                $numbers[(int)$record['archived']][]=(int)$record['row_num'];
+            }
             $candidates=[];
-            if ($rows) {
-                foreach (vitrine_data(array_map('intval',$rows),table:$table,includeViewOptions:false)['rows'] as $row) {
-                    if ($row['recordId']<1 || !self::matchesContainer($row,$container)) continue;
+            foreach ($numbers as $archived=>$rows) {
+                if (!$rows) continue;
+                foreach (vitrine_data($rows,(bool)$archived,table:$table,includeViewOptions:false,fullArchive:true)['rows'] as $row) {
                     $values=$row['values'];
+                    if ($row['recordId']<1 || self::container($values['H']??null)!==$container) continue;
                     $candidates[]=['tripId'=>$row['recordId'],'status'=>$values['A']??'',
-                        'canMark'=>self::hasWritableStatus($row),
+                        'canMark'=>true,'archived'=>(bool)$archived,'grey'=>!empty($row['tripManualGrey']),
                         'date'=>workspace_trip_date_key($values['F']??null),'dateText'=>$values['F']??'',
                         'release'=>$values['D']??'','driver'=>$values['P']??'','vehicle'=>$values['O']??'',
                         'selection'=>self::selection($row,$secret)];
@@ -136,10 +132,12 @@ final class WorkspaceVyvozDocumentBot {
             }
             $table=workspace_table('vyvoz');
             foreach (self::MATCH_FIELDS as $field) workspace_require('field',$field,'view',$table['id']);
-            $number=wquery('SELECT row_num FROM records WHERE id=? AND table_id=? AND archived=FALSE AND row_num>1 FOR UPDATE',
-                [$trip,$table['id']])->fetchColumn();
-            $row=$number===false ? null : (vitrine_data([(int)$number],table:$table,includeViewOptions:false)['rows'][0]??null);
-            if (!$row || $row['recordId']!==$trip || !self::matchesContainer($row,$container) || !self::hasWritableStatus($row)) {
+            $archiveVisible=workspace_archive_row_visible();
+            $record=wquery("SELECT r.row_num,r.archived FROM records r WHERE r.id=? AND r.table_id=? AND r.row_num>1
+                AND $archiveVisible FOR UPDATE",[$trip,$table['id']])->fetch();
+            $row=$record ? (vitrine_data([(int)$record['row_num']],(bool)$record['archived'],table:$table,
+                includeViewOptions:false,fullArchive:true)['rows'][0]??null) : null;
+            if (!$row || $row['recordId']!==$trip || self::container($row['values']['H']??null)!==$container) {
                 throw new ApiError('trip_not_eligible','Рейс больше не подходит для записи. Повторите поиск.',409);
             }
             if (!hash_equals(self::selection($row,$secret),$selection)) {
@@ -159,9 +157,9 @@ final class WorkspaceVyvozDocumentBot {
                     $result['marks'][$field]='protected';
                     continue;
                 }
-                vitrine_store(['action'=>'save','row'=>(int)$number,'column'=>$field,'value'=>$value,'revision'=>$revision,
+                vitrine_store(['action'=>'save','row'=>(int)$record['row_num'],'column'=>$field,'value'=>$value,'revision'=>$revision,
                     'reset'=>false,'original'=>$row['originalValues'][$field]??'','currentValue'=>$current,
-                    'requestId'=>$receiptId.':'.$field],table:$table);
+                    'requestId'=>$receiptId.':'.$field],table:$table,documentBotRecordId:$trip);
                 $result['marks'][$field]='saved';
             }
             wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$receiptId,wjson(['payload'=>$payload,'result'=>$result])]);
