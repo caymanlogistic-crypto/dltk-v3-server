@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/IntegrationClients.php';
 require_once __DIR__.'/IntegrationMail.php';
 require_once __DIR__.'/IntegrationOnec.php';
+require_once __DIR__.'/IntegrationKontur.php';
 
 const INTEGRATION_FIELDS=[
     'telegram'=>['token'],
@@ -10,6 +11,7 @@ const INTEGRATION_FIELDS=[
     'mail'=>['login','password'],
     'max'=>['token'],
     'onec-demo'=>['login','password'],
+    'kontur-logistics'=>['apiKey'],
 ];
 const INTEGRATION_REQUIRED_FIELDS=[
     'telegram'=>['token'],
@@ -17,6 +19,7 @@ const INTEGRATION_REQUIRED_FIELDS=[
     'mail'=>['login','password'],
     'max'=>['token'],
     'onec-demo'=>['login','password'],
+    'kontur-logistics'=>['apiKey'],
 ];
 
 function integrations_superadmin(): bool {
@@ -63,6 +66,7 @@ function integrations_read(): array {
     if (is_array($state) && array_keys($state)===['telegram','dadata']) $state['mail']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail']) $state['max']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max']) $state['onec-demo']=$empty;
+    if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max','onec-demo']) $state['kontur-logistics']=$empty;
     if (!is_array($state) || array_keys($state)!==array_keys(INTEGRATION_FIELDS)) integrations_storage_error();
     return $state;
 }
@@ -180,6 +184,10 @@ function integrations_check(string $provider, int $version, ?callable $transport
     if ($provider==='onec-demo') {
         $check=integration_onec_check($keys,$transport)+['checkedAt'=>gmdate('c')];
         return integrations_store_check($provider,$version,$check);
+    }
+    if ($provider==='kontur-logistics') {
+        $check=integration_kontur_check($keys['apiKey'],$transport);
+        return integrations_store_check($provider,$version,$check+['checkedAt'=>gmdate('c')]);
     }
     $outcome='ok';
     $message=match($provider) {

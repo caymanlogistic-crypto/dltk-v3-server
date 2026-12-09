@@ -9,6 +9,7 @@ const WORKSPACE_INTEGRATION_ROWS=[
     3=>['provider'=>'mail','title'=>'Системная почта','fields'=>['B'=>['login','Логин'],'C'=>['password','Пароль']]],
     4=>['provider'=>'max','title'=>'MAX','fields'=>['B'=>['token','Токен бота']]],
     5=>['provider'=>'onec-demo','title'=>'1С ДЛТК (Демо)','fields'=>['B'=>['login','Логин 1С'],'C'=>['password','Пароль 1С']]],
+    6=>['provider'=>'kontur-logistics','title'=>'Контур.Логистика','fields'=>['B'=>['apiKey','API-ключ']]],
 ];
 
 function workspace_integration_require(): void {

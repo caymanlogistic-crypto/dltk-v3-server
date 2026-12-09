@@ -2,6 +2,7 @@ config/runtime.ini
 .env
 *.cnf
 *.sql
+!deploy/kontur_logistics.sql
 *.sql.gz
 *.sqlite*
 *.pem

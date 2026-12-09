@@ -61,7 +61,7 @@ try {
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
     $legacy=integrations_read();
-    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo']);
+    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -114,7 +114,7 @@ try {
 
     $previous=integrations_read();
     $legacy=$previous;
-    unset($legacy['max'],$legacy['onec-demo']);
+    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -246,7 +246,7 @@ try {
     verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
     $current=integrations_read();
     $legacy=$current;
-    unset($legacy['onec-demo']);
+    unset($legacy['onec-demo'],$legacy['kontur-logistics']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -259,6 +259,22 @@ try {
     verify($onecStatus['canCheck'] && !str_contains(json_encode($onecStatus),'demo.odata'),
         '1C check is available with short credentials and hides the login');
     verify(integrations_reveal('onec-demo','password',1)==='1234','1C stores a short password');
+    $kontur=integrations_save(INTEGRATION_KONTUR_PROVIDER,0,false,['apiKey'=>$fakeApiKey]);
+    $konturStatus=integrations_status(INTEGRATION_KONTUR_PROVIDER,$kontur);
+    verify($konturStatus['saved']['apiKey'] && !$konturStatus['enabled']
+        && !str_contains(json_encode($konturStatus),$fakeApiKey),'Kontur API key remains hidden');
+    $organization=integration_kontur_organization($fakeApiKey,static function($service,$url,$payload,$headers) use ($fakeApiKey): array {
+        verify($service===INTEGRATION_KONTUR_TITLE && $url===INTEGRATION_KONTUR_URL.'/v1/organizations/my'
+            && $payload===null && $headers===['x-kontur-apikey: '.$fakeApiKey],'Kontur reads organization with the API key header');
+        return ['diadocBoxId'=>'11111111-2222-4333-8444-555555555555','inn'=>'7700000000'];
+    });
+    verify($organization['inn']==='7700000000','Kontur validates the organization response');
+    try {
+        integration_kontur_organization($fakeApiKey,static fn()=>['error'=>'test response']);
+        throw new RuntimeException('An error object was accepted as an organization');
+    } catch (IntegrationServiceError $error) {
+        verify($error->kind==='response' && $error->httpStatus===200,'Malformed Kontur response retains its HTTP status');
+    }
     echo "Integration checks passed.\n";
 } finally {
     foreach (['runtime.ini','integrations.enc','integrations.key','integrations.lock'] as $name) {

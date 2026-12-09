@@ -1,6 +1,6 @@
   <?php
   $account=workspace_employee_records((int)$currentUser['id'])[0]??[];
-  $isConnectionData=($onecView??null)==='onec-data' || $directory==='onec-data';
+  $isConnectionData=$isOnecData || $isKonturData;
   ?>
   <header class="vitrine-topbar">
     <a class="sidebar-brand vitrine-brand" href="<?= htmlspecialchars(app_url_path('/vitrine'),ENT_QUOTES,'UTF-8') ?>"><span class="logo-mark" aria-hidden="true"></span><span class="brand-name">ЛК ДЛТК</span></a>
@@ -38,7 +38,8 @@
       <details class="vitrine-folder">
         <summary class="nav-item is-parent<?= $isConnectionData ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Данные подключений</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Данные подключений">
-          <a class="nav-sub-item<?= $isConnectionData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= $isConnectionData ? ' aria-current="page"' : '' ?>>1С-ДЕМО</a>
+          <a class="nav-sub-item<?= $isOnecData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= $isOnecData ? ' aria-current="page"' : '' ?>>1С-ДЕМО</a>
+          <a class="nav-sub-item<?= $isKonturData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/kontur-data')) ?>"<?= $isKonturData ? ' aria-current="page"' : '' ?>>Контур.Логистика</a>
         </div>
       </details>
       <?php endif; ?>
