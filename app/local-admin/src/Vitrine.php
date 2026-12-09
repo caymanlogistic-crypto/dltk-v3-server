@@ -568,6 +568,7 @@ function vitrine_save_cell_request(): never {
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
     if ($directory==='onec-data') throw new ApiError('readonly','Данные 1С доступны для просмотра.',403);
+    if ($directory==='kontur-data') throw new ApiError('readonly','Данные Контур.Логистики доступны для просмотра.',403);
     if (isset($_GET['quickOrder'])) vitrine_quick_catalog_reorder();
     if (isset($_GET['tripOrder'])) {
         require_once __DIR__.'/WorkspaceTripRowOrder.php';

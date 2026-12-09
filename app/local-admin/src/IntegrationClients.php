@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 final class IntegrationServiceError extends RuntimeException {
-    public function __construct(public readonly string $kind, string $message) {
+    public function __construct(public readonly string $kind, string $message, public readonly ?int $httpStatus=null) {
         parent::__construct($message);
     }
 }
@@ -51,16 +51,16 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
         throw new IntegrationServiceError('forbidden','MAX не разрешил боту отправить сообщение в этот чат.');
     }
     if (in_array($status,[401,403],true)) {
-        throw new IntegrationServiceError('credentials',"$service отклонил учётные данные.");
+        throw new IntegrationServiceError('credentials',"$service отклонил учётные данные.",$status);
     }
-    if ($status===429) throw new IntegrationServiceError('rate_limit',"$service ограничил частоту запросов. Повторите позже.");
-    if ($status!==200) throw new IntegrationServiceError('upstream',"$service не выполнил запрос.");
+    if ($status===429) throw new IntegrationServiceError('rate_limit',"$service ограничил частоту запросов. Повторите позже.",$status);
+    if ($status!==200) throw new IntegrationServiceError('upstream',"$service не выполнил запрос.",$status);
     try {
         $data=json_decode($body,true,64,JSON_THROW_ON_ERROR);
     } catch (JsonException) {
         $data=null;
     }
-    if (!is_array($data)) throw new IntegrationServiceError('response',"$service вернул неожиданный ответ.");
+    if (!is_array($data)) throw new IntegrationServiceError('response',"$service вернул неожиданный ответ.",$status);
     return $data;
 }
 

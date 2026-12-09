@@ -19,6 +19,7 @@ $directory = $directory ?? null;
 $isIntegrationDirectory = $directory==='integrations';
 $isCroneDirectory = $directory==='crone';
 $isOnecData = $directory==='onec-data';
+$isKonturData = $directory==='kontur-data';
 $clientCatalog = $directory === 'clients';
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
@@ -45,7 +46,7 @@ $showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
-    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','onec-data'=>'Данные 1С','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
+    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','onec-data'=>'Данные 1С','kontur-data'=>'Контур.Логистика','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
 $managementTable = $currentTable['sourceTable'] ?? ($directory ? 'vyvoz' : $currentTable['slug']);
 $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory) {
     'entries','terminal-discounts' => '&id='.$catalogGrid['id'],
@@ -55,6 +56,7 @@ $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory)
 if ($isIntegrationDirectory) $directoryUrl='/system/integrations';
 if ($isCroneDirectory) $directoryUrl='/system/crone';
 if ($isOnecData) $directoryUrl='/onec-data';
+if ($isKonturData) $directoryUrl='/kontur-data';
 $workspaceTables=workspace_tables();
 $catalogFolders = [
     'Контрагенты' => [
