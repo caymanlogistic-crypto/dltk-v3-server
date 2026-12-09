@@ -925,12 +925,14 @@
     const options=[{value:'gross',label:'С НДС'},{value:'net',label:'Без НДС'}];
     const fields=[['income','Показывать доход'],['expense','Показывать расход']];
     const groups=fields.map(([key,title])=>{
-      const select=window.VitrineSelect.create(options,draft.tripVatDisplay[key],{showLabels:true});
-      select.field.setAttribute('aria-label',title);
+      const select=window.VitrineSelect.create(options,draft.tripVatDisplay[key],{showLabels:true,floating:true});
+      select.field.id='vitrine-trip-vat-'+key;
       select.field.autofocus=key==='income';
       select.field.addEventListener('change',()=>draft.tripVatDisplay[key]=select.resolveValue());
       const group=el('div','vitrine-display-vat-field');
-      group.append(el('div','field-label',title),select.element);
+      const label=el('label','field-label',title);
+      label.htmlFor=select.field.id;
+      group.append(label,select.element);
       return group;
     });
     body.replaceChildren(...groups);
@@ -1032,6 +1034,7 @@
     if(hasOpenEditor()){window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});return;}
     document.querySelectorAll('.vitrine-folder[open]').forEach(folder=>folder.open=false);
     createDialog();opener=trigger;mode=trigger.dataset.displayOpen;draft=copy(state);
+    dialog.dataset.displayMode=mode;
     if(mode==='trip-vat')draft.tripVatDisplay=copy(tripVatDisplay.settings);
     const options=dialogModes[mode];
     title.textContent=trigger.dataset.displayTitle||options.title;
