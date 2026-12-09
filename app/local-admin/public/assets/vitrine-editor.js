@@ -572,6 +572,10 @@
     if (Object.hasOwn(result,'expenseVatNeedsReview')) {
       cell.toggleAttribute('data-expense-vat-needs-review',Boolean(result.expenseVatNeedsReview));
     }
+    const netAmount=cell.querySelector('[data-trip-vat-net]');
+    if (netAmount && (Object.hasOwn(result,'tripVatNet') || result.value==='')) {
+      netAmount.dataset.tripVatNet=result.tripVatNet??'';
+    }
     if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
@@ -1377,7 +1381,8 @@
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
     const slotApplicationEditor = !catalog && cell.dataset.column==='N' && document.body.dataset.workspaceTable==='vyvoz';
     const commentEditor = !catalog && ['V','AJ','AK'].includes(cell.dataset.column) && document.body.dataset.workspaceTable==='vyvoz';
-    const dialogName = cell.dataset.column + cell.dataset.row + (cell.dataset.label ? ' · ' + cell.dataset.label : '');
+    const label = incomeEditor ? 'Доход с НДС' : cell.dataset.label;
+    const dialogName = cell.dataset.column + cell.dataset.row + (label ? ' · ' + label : '');
     const compactEditor = mask || isSingleLine || isStatus || catalogEditor || incomeEditor || tripModeEditor || commentEditor || slotApplicationEditor || catalog;
     if (compactEditor && !unloadEditor) {
       panel.setAttribute('aria-label', dialogName);
@@ -1449,7 +1454,7 @@
     }
     if (['money','cargo-value'].includes(cell.dataset.compactInput)) field.classList.add('vitrine-money-input');
     field.id = 'vitrine-editor-field';
-    field.setAttribute('aria-label', marginClient ? 'Юрлицо' : 'Значение ячейки');
+    field.setAttribute('aria-label', incomeEditor ? label : (marginClient ? 'Юрлицо' : 'Значение ячейки'));
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
     if (expenseVatEditor) initialValue=initialValue.trim();

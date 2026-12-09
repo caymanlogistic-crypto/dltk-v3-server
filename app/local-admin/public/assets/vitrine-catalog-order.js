@@ -88,7 +88,8 @@
       const rect=cell.getBoundingClientRect();
       if (!rect.width) continue;
       const style=getComputedStyle(cell);
-      cells.push({x:rect.left-left,width:rect.width,text:cell.innerText.trim(),
+      const text=window.VitrineDisplay?.tripVatText(cell) ?? cell.innerText.trim();
+      cells.push({x:rect.left-left,width:rect.width,text,
         frozen:cell.matches('[data-frozen-column],.vitrine-row-number'),
         fill:style.backgroundColor,ink:style.color,font:style.font,align:style.textAlign,
         padding:style.paddingInline,border:style.borderRight});

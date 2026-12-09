@@ -66,6 +66,9 @@
           <?php if (workspace_role_matrix_can('display.colors')): ?><a class="nav-sub-item" href="#color-presets" data-display-open="colors">Цветовые пресеты</a><?php endif; ?>
           <?php if (workspace_role_matrix_can('display.lines')): ?><a class="nav-sub-item" href="#table-lines" data-display-open="lines">Линии таблицы</a><?php endif; ?>
           <?php if (workspace_role_matrix_can('display.width')): ?><a class="nav-sub-item" href="#grid-width" data-display-open="width">Ширина блока</a><?php endif; ?>
+          <?php if (!empty($preferences['tripVatDisplay']) && !$systemLayout && workspace_role_matrix_can('display.personal')): ?>
+          <a class="nav-sub-item" href="#trip-vat-display" data-display-open="trip-vat" aria-haspopup="dialog">Автовыв. НДС</a>
+          <?php endif; ?>
         </div>
       </details>
       <?php endif; ?>

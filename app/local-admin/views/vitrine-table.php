@@ -34,6 +34,10 @@ $dragGrip = '<svg aria-hidden="true" class="vitrine-drag-grip" viewBox="0 0 16 1
         <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns
           <?= !empty($tripClientCopy) ? 'data-trip-client-copy' : '' ?>
           data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
+          <?php if ($isAvtovyvoz && isset($preferences['tripVatDisplay'])): ?>
+          data-trip-vat-income="<?= $escape($preferences['tripVatDisplay']['settings']['income']) ?>"
+          data-trip-vat-expense="<?= $escape($preferences['tripVatDisplay']['settings']['expense']) ?>"
+          <?php endif; ?>
           <?php if ($initialLayout['widths']): ?>data-initial-widths="<?= $escape(wjson($initialLayout['widths'])) ?>"<?php endif; ?>
           <?php if ($initialLayout['visiblePinned']): ?>data-initial-pinned="<?= $escape(implode(',',$initialLayout['visiblePinned'])) ?>"<?php endif; ?>
           <?php if ($initialTripWindow!==null): ?>data-initial-window="<?= $escape(wjson(array_diff_key($initialTripWindow,['entries'=>true]))) ?>"<?php endif; ?>

@@ -4338,6 +4338,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-display-dialog .modal-foot { gap:8px; flex-wrap:wrap; }
 .vitrine .display-actions { margin-left:auto; }
+.vitrine .vitrine-display-vat-income { margin-bottom:16px; }
+.vitrine .vitrine-display-vat-expense { display:flex; flex-wrap:wrap; gap:0 24px; padding:0; border:0; margin:0; }
+.vitrine .vitrine-display-vat-expense .display-preset-title { margin:0; }
+.vitrine .vitrine-display-vat-expense > legend { margin-bottom:6px; }
 .vitrine td.has-status-color { color:var(--status-display-text,var(--text-main)) !important; }
 .vitrine .vitrine-table tbody tr[data-trip-row-grey] > :is(td,th) {
   background:var(--vitrine-preset-gray,var(--p-border)) !important;
@@ -4398,6 +4402,28 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   color:inherit;
   font-weight:inherit;
 }
+.vitrine td[data-trip-vat-amount] > [data-trip-vat-net] { display:none; }
+.vitrine .vitrine-table[data-trip-vat-income="net"] td[data-trip-vat-amount][data-column="X"]:has(> [data-trip-vat-net]:not([data-trip-vat-net=""])) > [data-trip-vat-gross],
+.vitrine .vitrine-table[data-trip-vat-expense="net"] td[data-trip-vat-amount][data-column="Y"]:has(> [data-trip-vat-net]:not([data-trip-vat-net=""])) > [data-trip-vat-gross] {
+  display:none;
+}
+.vitrine .vitrine-table[data-trip-vat-income="net"] td[data-trip-vat-amount][data-column="X"] > [data-trip-vat-net]:not([data-trip-vat-net=""]),
+.vitrine .vitrine-table[data-trip-vat-expense="net"] td[data-trip-vat-amount][data-column="Y"] > [data-trip-vat-net]:not([data-trip-vat-net=""]) {
+  display:inline;
+}
+.vitrine td[data-trip-vat-amount] > [data-trip-vat-net]::after { content:attr(data-trip-vat-net); }
+.vitrine .vitrine-table[data-trip-vat-expense="both"] td[data-trip-vat-amount][data-column="Y"]:has(> [data-trip-vat-net]:not([data-trip-vat-net=""])) { padding-inline-start:2px; }
+.vitrine .vitrine-table[data-trip-vat-expense="both"] td[data-trip-vat-amount][data-column="Y"]:has(> [data-trip-vat-net]:not([data-trip-vat-net=""])):not(:has(> [data-trip-delivered-lock]:not([hidden]))) { padding-inline-end:2px; }
+.vitrine .vitrine-table[data-trip-vat-expense="both"] td[data-trip-vat-amount][data-column="Y"]:has(> [data-trip-vat-net]:not([data-trip-vat-net=""])) > :is([data-trip-vat-gross],[data-trip-vat-net]) {
+  display:block;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font-size:10px;
+  line-height:1.15;
+}
+.vitrine .vitrine-table[data-trip-vat-expense="both"] td[data-trip-vat-amount][data-column="Y"]:has(> [data-trip-vat-net]:not([data-trip-vat-net=""])) > [data-trip-vat-gross]::after { content:' с НДС'; }
+.vitrine .vitrine-table[data-trip-vat-expense="both"] td[data-trip-vat-amount][data-column="Y"] > [data-trip-vat-net]::after { content:attr(data-trip-vat-net) ' без НДС'; }
+.vitrine .vitrine-table td[data-expense-margin-override] > [data-trip-vat-net] { color:var(--p-error); font-weight:700; }
 .vitrine .vitrine-table tr[data-virtual-spacer] > td { height:var(--spacer-height,0px); min-height:0; padding:0; border:0; background:transparent; line-height:0; font-size:0; width:auto; min-width:0; max-width:none; }
 .vitrine .vitrine-table-scroll { overflow-anchor:none; }
 

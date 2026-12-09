@@ -12,6 +12,8 @@
   let serverPreferences={};try{serverPreferences=JSON.parse(document.getElementById('workspace-preferences')?.content||'{}');}catch{}
   let personalPreset=serverPreferences.colorPreset;
   let defaultPreset=serverPreferences.defaultColorPreset;
+  let tripVatDisplay=serverPreferences.tripVatDisplay;
+  let tripVatDisplayChanged=false;
   const activePreset=()=>personalPreset?.value||defaultPreset?.value||'base';
   let layoutDefaults=serverPreferences.layoutDefaults;
   let defaultsChanged=false;
@@ -62,10 +64,18 @@
     if(Object.keys(pendingChanges).length)flushPreferences(keepalive);else applyBuffered();
   }
   function queueRemote(result){
+    receiveTripVatDisplay(result.tripVatDisplay);
     if(!result.settings||Number(result.version)<preferenceVersion)return;
     preferenceEpoch++;
     if(!bufferedRemote||Number(result.version)>=Number(bufferedRemote.version))bufferedRemote=result;
     receiveLayoutDefaults(result.layoutDefaults);
+    applyBuffered();
+  }
+  function receiveTripVatDisplay(incoming){
+    if (!tripVatDisplay || !incoming || Number(incoming.version)<=Number(tripVatDisplay.version)) return;
+    tripVatDisplay=incoming;
+    tripVatDisplayChanged=true;
+    preferenceEpoch++;
     applyBuffered();
   }
   function receiveColorPreset(personal,incomingDefault) {
@@ -105,7 +115,7 @@
     return document.querySelector('.vitrine-editor:not(dialog):not([hidden]), dialog.vitrine-editor[open], .vitrine-time-inline:not([hidden])')!==null;
   }
   function applyBuffered(){
-    if(!bufferedRemote && !defaultsChanged && activePreset()===state.preset)return;
+    if(!bufferedRemote && !defaultsChanged && !tripVatDisplayChanged && activePreset()===state.preset)return;
     if(inFlight||Object.keys(pendingChanges).length||document.querySelector('.vitrine-display-dialog[open], [data-column-hide-dialog][open]')||hasOpenEditor()||
         (bufferedRemote?.fromStorage && document.querySelector('dialog[open]'))||
         document.body.matches('.is-column-resizing,.display-column-dragging'))return;
@@ -115,6 +125,8 @@
       defaultPreset=incoming.defaultColorPreset;
       layoutDefaults=incoming.layoutDefaults;
       defaultsChanged=true;
+      tripVatDisplay=incoming.tripVatDisplay;
+      tripVatDisplayChanged=true;
     }
     if(incoming && (incoming.fromStorage || Number(incoming.version)>=preferenceVersion)){
       preferenceVersion=Number(incoming.version);
@@ -125,6 +137,7 @@
     if(JSON.stringify(state)!==JSON.stringify(next)||defaultsChanged){
       state=next;applyWidths(state.widths);applyLines();applyLayoutWidth();applyColumns();paintAll();
     }
+    if(tripVatDisplayChanged)applyTripVatDisplay();
     defaultsChanged=false;
     lastLocalSnapshot=copy(state);
     if (incoming?.fromStorage) window.dispatchEvent(new CustomEvent('vitrine:preferences-replayed',{detail:incoming}));
@@ -150,6 +163,7 @@
     }
     if(item?.event!=='preferences.changed'||!data||(data.userId&&String(data.userId)!==userId))return;
     receiveColorPreset(data.colorPreset,data.defaultColorPreset);
+    receiveTripVatDisplay(data.tripVatDisplay);
     if(data.tableSlug===tableSlug && data.layoutDefaultsKey===serverPreferences.layoutDefaultsKey)queueRemote(data);
   });
   scope?.beforeLeave(async () => {
@@ -256,7 +270,36 @@
   function ink(fill) {
     return window.VitrineTheme.paletteInk(state.preset,fill);
   }
+  function tripVatText(cell) {
+    if (!cell.hasAttribute('data-trip-vat-amount')) return null;
+    const gross=cell.querySelector('[data-trip-vat-gross]').textContent;
+    const net=cell.querySelector('[data-trip-vat-net]').dataset.tripVatNet;
+    if (cell.hasAttribute('data-expense-vat-needs-review')) return gross ? `${gross} · уточните НДС` : '';
+    if (!net || !tripVatDisplay) return gross;
+    const mode=tripVatDisplay.settings[cell.dataset.column==='X' ? 'income' : 'expense'];
+    if (mode==='both') return `${gross} с НДС / ${net} без НДС`;
+    return mode==='net' ? `${net} без НДС` : `${gross} с НДС`;
+  }
+  function describeTripVat(cell) {
+    const text=tripVatText(cell);
+    if (text===null) return;
+    if (text) {
+      cell.title=text;
+      cell.setAttribute('aria-label',`${cell.dataset.label} ${text}`);
+    } else {
+      cell.removeAttribute('title');
+      cell.removeAttribute('aria-label');
+    }
+  }
+  function applyTripVatDisplay() {
+    tripVatDisplayChanged=false;
+    if (!tripVatDisplay) return;
+    table.dataset.tripVatIncome=tripVatDisplay.settings.income;
+    table.dataset.tripVatExpense=tripVatDisplay.settings.expense;
+    table.querySelectorAll('td[data-trip-vat-amount]').forEach(describeTripVat);
+  }
   function paintCell(cell) {
+    describeTripVat(cell);
     const globalRuleLabel = document.body.dataset.marginGlobalLabel;
     if (globalRuleLabel && cell.dataset.column==='D') {
       cell.toggleAttribute('data-global-margin-rule',cell.textContent===globalRuleLabel);
@@ -515,7 +558,7 @@
         if (cell.dataset.kind!=='password' && !cell.hasAttribute('data-no-copy')) {
           const carrier = cell.querySelector('[data-trip-carrier-placeholder]');
           text.textContent = carrier && cell.closest('[data-trip-row-grey]')
-            ? carrier.dataset.tripCarrierPlaceholder : cell.innerText.trim();
+            ? carrier.dataset.tripCarrierPlaceholder : (tripVatText(cell) ?? cell.innerText.trim());
         }
         sample.append(text);
       }
@@ -742,9 +785,9 @@
       row.append(fragment);
     }
   }
-  window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows,refreshPreferences,
+  window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows,refreshPreferences,tripVatText,
     layoutDefaultsKey:serverPreferences.layoutDefaultsKey});
-  applyWidths(state.widths,initialWidths);applyLines();applyLayoutWidth();applyColumns(initialColumns);paintAll();
+  applyWidths(state.widths,initialWidths);applyLines();applyLayoutWidth();applyColumns(initialColumns);paintAll();applyTripVatDisplay();
   let dialog,body,foot,title,opener,draft,mode,dragged,columnContext;
   scope?.cleanup(() => dialog?.remove());
   let savingDialog=false;
@@ -755,7 +798,7 @@
     dialog.close();
     dialog.removeAttribute('aria-busy');
     columnContext=null;
-    const focusTarget=mode==='additional' ? opener.closest('details')?.querySelector('summary') : opener;
+    const focusTarget=['additional','trip-vat'].includes(mode) ? opener.closest('details')?.querySelector('summary') : opener;
     focusTarget?.focus({preventScroll:true});
   }
   function createDialog() {
@@ -879,25 +922,54 @@
     label.append(checkbox,el('span','checkbox-label','Распределить рейсы по датам'));
     body.replaceChildren(label);
   }
-  async function saveAdditional(button) {
-    if(draft.groupTripsByDate===state.groupTripsByDate){close();return;}
+  const vatLabels={gross:'С НДС',net:'Без НДС'};
+  function renderTripVat() {
+    const title='Показывать доход';
+    const income=window.VitrineSelect.create(Object.entries(vatLabels).map(([value,label])=>({value,label})),
+      draft.tripVatDisplay.income,{showLabels:true});
+    income.field.setAttribute('aria-label',title);
+    income.field.autofocus=true;
+    income.field.addEventListener('change',()=>draft.tripVatDisplay.income=income.resolveValue());
+    const incomeGroup=el('div','vitrine-display-vat-income');
+    incomeGroup.append(el('div','field-label',title),income.element);
+
+    const expenseGroup=el('fieldset','vitrine-display-vat-expense');
+    expenseGroup.append(el('legend','field-label','Показывать расход'));
+    const options=Object.entries(vatLabels).map(([value,label])=>{
+      const wrapper=el('label','display-preset-title');
+      const checkbox=el('input','ui-checkbox field-input');
+      checkbox.type='checkbox';
+      checkbox.checked=[value,'both'].includes(draft.tripVatDisplay.expense);
+      wrapper.append(checkbox,el('span','checkbox-label',label));
+      expenseGroup.append(wrapper);
+      return [value,checkbox];
+    });
+    for (const [,checkbox] of options) checkbox.addEventListener('change',()=>{
+      const checked=options.filter(([,option])=>option.checked).map(([value])=>value);
+      draft.tripVatDisplay.expense=checked.length===2 ? 'both' : checked[0];
+    });
+    body.replaceChildren(incomeGroup,expenseGroup);
+  }
+  async function saveDisplayPatch(button,changes) {
+    if (!Object.keys(changes).length){close();return;}
     if(inFlight){
       window.PlanexNotifications.show({tone:'warning',message:'Настройки отображения ещё сохраняются. Повторите попытку.'});
       return;
     }
     savingDialog=inFlight=true;
-    const checkbox=body.querySelector('input');
-    button.disabled=checkbox.disabled=true;
+    body.inert=foot.inert=true;
+    dialog.setAttribute('aria-busy','true');
     let saved=false;
     try{
-      await writePreferences({groupTripsByDate:draft.groupTripsByDate});
+      await writePreferences(changes);
       saved=true;
     }catch(error){
       window.PlanexNotifications.show({tone:'danger',message:error.message});
     }finally{
       savingDialog=inFlight=false;
-      button.disabled=checkbox.disabled=false;
-      if(saved)close();else checkbox.focus();
+      body.inert=foot.inert=false;
+      dialog.removeAttribute('aria-busy');
+      if(saved)close();else button.focus({preventScroll:true});
       if(Object.keys(pendingChanges).length)flushPreferences();else applyBuffered();
     }
   }
@@ -929,7 +1001,21 @@
     }
   }
   function save(event) {
-    if(mode==='additional'){saveAdditional(event.currentTarget);return;}
+    if(mode==='additional'){
+      saveDisplayPatch(event.currentTarget,draft.groupTripsByDate===state.groupTripsByDate ? {} : {groupTripsByDate:draft.groupTripsByDate});
+      return;
+    }
+    if(mode==='trip-vat'){
+      if(!draft.tripVatDisplay.expense){
+        window.PlanexNotifications.show({tone:'danger',message:'Выберите хотя бы один вариант отображения расхода.'});
+        body.querySelector('input[type="checkbox"]')?.focus();
+        return;
+      }
+      const changes=Object.fromEntries(Object.entries(draft.tripVatDisplay)
+        .filter(([key,value])=>value!==tripVatDisplay.settings[key]));
+      saveDisplayPatch(event.currentTarget,Object.keys(changes).length ? {tripVatDisplay:changes} : {});
+      return;
+    }
     if(!matrix && draft.hidden.length>=(columnContext?.originalOrder||originalOrder).length){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
     const invalidWidth=Object.entries(draft.widths).find(([,width])=>!Number.isInteger(width) || width<44 || width>1200);
     if (invalidWidth) {
@@ -950,6 +1036,7 @@
     colors:{title:'Цветовые пресеты',render:renderColors,resetLabel:'Базовый пресет',reset:()=>{draft.preset='base';}},
     width:{title:'Ширина блока',render:renderWidth,resetLabel:'По умолчанию',reset:()=>{draft.layoutWidth=defaultWidth;}},
     additional:{title:'Дополнительные настройки',render:renderAdditional},
+    'trip-vat':{title:'Автовыв. НДС',render:renderTripVat},
   };
   function renderDisplay(options) {
     foot.replaceChildren();
@@ -965,6 +1052,7 @@
     if(hasOpenEditor()){window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});return;}
     document.querySelectorAll('.vitrine-folder[open]').forEach(folder=>folder.open=false);
     createDialog();opener=trigger;mode=trigger.dataset.displayOpen;draft=copy(state);
+    if(mode==='trip-vat')draft.tripVatDisplay=copy(tripVatDisplay.settings);
     const options=dialogModes[mode];
     title.textContent=trigger.dataset.displayTitle||options.title;
     const tripView=trigger.dataset.displayTripSettings;
