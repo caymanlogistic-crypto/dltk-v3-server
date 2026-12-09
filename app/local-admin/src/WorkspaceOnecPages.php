@@ -122,23 +122,79 @@ function onec_data_lines(?string $resource,array $records): array {
     return $lines;
 }
 
-function onec_data_line_values(array $lines,string $field): string {
+function onec_data_line_values(array $lines,string $field,array $labels=[]): string {
     $parts=[];
     foreach ($lines as $index=>$line) {
-        $value=onec_data_value($line[$field]??null,$field);
+        $value=onec_data_reference_value($line,$field,$labels);
         if ($value==='') continue;
         $parts[]=count($lines)>1 && $field!=='LineNumber' ? '№'.($line['LineNumber']??($index+1)).' — '.$value : $value;
     }
     return implode(' · ',$parts);
 }
 
-function onec_data_cell_value(array $column,array $record,array $payload,array $lines): string {
+function onec_data_party_reference(array $payload): ?string {
+    foreach (['Контрагент_Key','Контрагент'] as $field) {
+        if ($field==='Контрагент' && ($payload['Контрагент_Type']??null)!=='StandardODATA.Catalog_Контрагенты') continue;
+        $ref=onec_data_guid($payload[$field]??null);
+        if ($ref!==null) return $ref;
+    }
+    return null;
+}
+
+function onec_data_party_name(array $payload,array $labels): string {
+    $ref=onec_data_party_reference($payload);
+    $name=$ref===null ? '' : ($labels['counterparties'][$ref]??'');
+    if ($name!=='') return $name;
+
+    $details=$payload['РеквизитыКонтрагента']??null;
+    if (!is_array($details)) return '';
+    $names=[];
+    foreach ($details as $entry) {
+        if (!is_array($entry)) continue;
+        $field=$entry['Реквизит']??null;
+        $text=$entry['Значение']??null;
+        if (in_array($field,['Наименование','НаименованиеРасширен'],true) && is_string($text) && trim($text)!=='') {
+            $names[$field][trim($text)]=true;
+        }
+    }
+    $candidates=array_keys($names['Наименование']??$names['НаименованиеРасширен']??[]);
+    return count($candidates)===1 ? (string)$candidates[0] : '';
+}
+
+function onec_data_catalog_labels(array $refs): array {
+    $labels=[];
+    foreach ($refs as $resource=>$ids) {
+        $active=$resource==='counterparties' ? '' : ' AND source_present=1';
+        foreach (array_chunk(array_keys($ids),500) as $keys) {
+            $placeholders=implode(',',array_fill(0,count($keys),'?'));
+            foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND ref_key IN ($placeholders)$active",
+                [$resource,...$keys]) as $record) {
+                $payload=json_decode($record['payload'],true,64,JSON_THROW_ON_ERROR);
+                $number=$resource==='bankAccounts' ? ($payload['НомерСчета']??null) : null;
+                $name=is_string($number) && trim($number)!=='' ? $number : ($payload['Description']??null);
+                $labels[$resource][$record['ref_key']]=is_string($name) ? trim($name) : '';
+            }
+        }
+    }
+    return $labels;
+}
+
+function onec_data_reference_value(array $payload,string $field,array $labels): string {
+    $value=$payload[$field]??null;
+    $catalog=onec_data_catalog_for_field($field,$payload);
+    $raw=onec_data_value($value,$field);
+    $ref=onec_data_guid($value);
+    $name=$catalog===null || $ref===null ? '' : ($labels[$catalog][$ref]??'');
+    return $name!=='' && $name!==$raw ? $name.' · '.$raw : $raw;
+}
+
+function onec_data_cell_value(array $column,array $record,array $payload,array $lines,array $labels=[]): string {
     $field=$column['onecField'];
     return match ($column['onecSource']) {
         'record-type'=>INTEGRATION_ONEC_RESOURCES[$record['resource']][1],
-        'resolved-name'=>$record['party_name']??'',
-        'invoice-line'=>onec_data_line_values($lines,$field),
-        default=>onec_data_value($payload[$field]??null,$field),
+        'resolved-name'=>onec_data_party_name($payload,$labels),
+        'invoice-line'=>onec_data_line_values($lines,$field,$labels),
+        default=>onec_data_reference_value($payload,$field,$labels),
     };
 }
 
@@ -159,20 +215,36 @@ function onec_data_grid_data(array $query,?array $requestedRows): array {
     $rows=[];
     if ($visibleIds) {
         $idPlaceholders=implode(',',array_fill(0,count($visibleIds),'?'));
-        $records=wquery("SELECT r.record_id,r.resource,r.ref_key,r.payload,
-                JSON_UNQUOTE(JSON_EXTRACT(c.payload,'$.Description')) AS party_name
-            FROM onec_data_records r LEFT JOIN onec_data_records c
-                ON c.resource='counterparties' AND c.ref_key=CONVERT(LOWER(
-                    JSON_UNQUOTE(JSON_EXTRACT(r.payload,?))) USING ascii) COLLATE ascii_bin
-            WHERE r.resource IN ($placeholders) AND r.source_present=1 AND r.record_id IN ($idPlaceholders)",
-            ['$."Контрагент_Key"',...$resources,...$visibleIds])->fetchAll();
+        $records=wquery("SELECT record_id,resource,ref_key,payload FROM onec_data_records
+            WHERE resource IN ($placeholders) AND source_present=1 AND record_id IN ($idPlaceholders)",
+            [...$resources,...$visibleIds])->fetchAll();
         $lines=onec_data_lines(onec_data_line_resource($tab),$records);
-        foreach (array_column($records,null,'record_id') as $id=>$record) {
+        $payloads=[];
+        $refs=[];
+        foreach ($records as $record) {
             $payload=json_decode($record['payload'],true,64,JSON_THROW_ON_ERROR);
+            if ($record['resource']==='statements') $payload['Date']=$payload['Дата']??null;
+            if (in_array($record['resource'],['receipts','debits'],true)
+                && onec_data_guid($payload['БанковскийСчет_Key']??null)===null) {
+                $payload['БанковскийСчет_Key']=$payload['СчетОрганизации_Key']??null;
+            }
+            $payloads[$record['record_id']]=$payload;
+            $ref=onec_data_party_reference($payload);
+            if ($tab!=='clients' && $ref!==null) $refs['counterparties'][$ref]=true;
+            foreach ([$payload,...($lines[$record['ref_key']??'']??[])] as $item) {
+                foreach (onec_data_related_refs($item) as $catalog=>$ids) {
+                    foreach ($ids as $ref) $refs[$catalog][$ref]=true;
+                }
+            }
+        }
+        $labels=onec_data_catalog_labels($refs);
+        foreach ($records as $record) {
+            $id=$record['record_id'];
+            $payload=$payloads[$id];
             $values=[];
             $recordLines=$lines[$record['ref_key']??'']??[];
             foreach ($model['columns'] as $column) {
-                $values[$column['letter']]=onec_data_cell_value($column,$record,$payload,$recordLines);
+                $values[$column['letter']]=onec_data_cell_value($column,$record,$payload,$recordLines,$labels);
             }
             $rows[$id]=['rowIndex'=>$id,'rowLabel'=>$positions[$id]+1,'values'=>$values];
         }

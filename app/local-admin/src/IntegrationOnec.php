@@ -14,6 +14,11 @@ const INTEGRATION_ONEC_RESOURCES=[
     'outgoing'=>['Document_СчетНаОплатуПокупателю','Исходящие счета','Ref_Key'],
     'incomingLines'=>['Document_СчетНаОплатуПоставщика_Товары','Строки входящих счетов','Ref_Key'],
     'outgoingLines'=>['Document_СчетНаОплатуПокупателю_Товары','Строки исходящих счетов','Ref_Key'],
+    'organizations'=>['Catalog_Организации','Организации','Ref_Key'],
+    'bankAccounts'=>['Catalog_БанковскиеСчета','Банковские счета','Ref_Key'],
+    'currencies'=>['Catalog_Валюты','Валюты','Ref_Key'],
+    'products'=>['Catalog_Номенклатура','Номенклатура','Ref_Key'],
+    'contracts'=>['Catalog_ДоговорыКонтрагентов','Договоры контрагентов','Ref_Key'],
 ];
 const INTEGRATION_ONEC_CHECK=['organization','counterparties','statements','receipts','debits','incoming','outgoing'];
 const INTEGRATION_ONEC_OUTCOMES=[
@@ -23,6 +28,8 @@ const INTEGRATION_ONEC_OUTCOMES=[
     'running'=>'Загрузка', 'partial'=>'Частично загружено', 'storage'=>'Ошибка сохранения',
     'interrupted'=>'Загрузка прервана', 'disabled'=>'Интеграция отключена', 'size'=>'Слишком большой ответ 1С',
     'count_mismatch'=>'Число записей не совпало с 1С',
+    'not_published'=>'Справочник не опубликован в 1С',
+    'references_missing'=>'В 1С отсутствуют доступные записи по части ссылок',
 ];
 
 function integration_onec_field_valid(string $field, string $value): bool {
