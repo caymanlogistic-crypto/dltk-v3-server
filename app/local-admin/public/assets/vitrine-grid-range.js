@@ -403,7 +403,9 @@
     const values = mountedRows.map(row=>area.columns.map(column=>{
       const cell=row.querySelector('td[data-column="'+column+'"]');
       const value=cellText(cell);
-      const ref=!cell.hasAttribute('data-no-copy') && Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
+      const dropoff=window.VitrineDropoff;
+      const copyLink=!(area.wholeRows && dropoff?.supports(cell) && !dropoff.hasActiveTerminal(cell,value));
+      const ref=copyLink && !cell.hasAttribute('data-no-copy') && Number(cell.dataset.row)>0 ? {row:Number(cell.dataset.row),column,revision:Number(cell.dataset.revision),
         table:document.body.dataset.workspaceTable,baseHash:window.VitrineGridScope.baseHash(cell),value} : null;
       if (ref && isTripGrid && column==='O') ref.transportRevisions=transportRevisions(row);
       if (ref && isTripGrid && ['W','Y'].includes(column) && cell.hasAttribute('data-formula') &&

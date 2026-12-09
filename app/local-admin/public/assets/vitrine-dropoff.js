@@ -15,9 +15,14 @@
   function details(cell) {
     return JSON.parse(cell.parentElement.dataset.dropoffDetails || '{}');
   }
+  function catalogKey(value) {
+    return (value||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
+  }
+  function hasActiveTerminal(cell,value) {
+    return Number(cell.dataset.referenceId)>0 && Object.hasOwn(catalog,catalogKey(value));
+  }
   function profileText(value) {
-    const key=(value||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
-    const profile=catalog[key];
+    const profile=catalog[catalogKey(value)];
     return [profile?.B,profile?.C,profile?.D].filter(Boolean).join('\n');
   }
   function attach(panel,control,cell) {
@@ -115,5 +120,5 @@
     }
     window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
   });
-  window.VitrineDropoff=Object.freeze({supports,profileText,attach,update,replaceOptions:options=>{catalog=options;}});
+  window.VitrineDropoff=Object.freeze({supports,hasActiveTerminal,profileText,attach,update,replaceOptions:options=>{catalog=options;}});
 }, ['VitrineDropoff']);
