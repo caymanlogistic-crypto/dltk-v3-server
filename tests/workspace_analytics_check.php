@@ -2,7 +2,23 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalyticsAccess.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalytics.php';
+
+$logist='directory_senior_logist';
+$manager='directory_senior_manager';
+$grants=array_fill_keys([
+    workspace_analytics_grant_key('freight','clients',$logist),
+    workspace_analytics_grant_key('terminal','clients',$manager),
+    workspace_analytics_grant_key('terminal','summary',$manager),
+    workspace_analytics_grant_key('freight','exceptions',$logist),
+],true);
+if (workspace_analytics_scoped_tabs([$logist],$grants)!==['freight'=>['clients'],'terminal'=>[]] ||
+    workspace_analytics_scoped_tabs([$manager],$grants)!==['freight'=>[],'terminal'=>['summary','clients']] ||
+    workspace_analytics_scoped_tabs([$logist,$manager],$grants)!==['freight'=>['clients'],'terminal'=>['summary','clients']] ||
+    workspace_analytics_scoped_tabs(['manager'],$grants)!==['freight'=>[],'terminal'=>[]]) {
+    throw new RuntimeException('Report access must be scoped by role, direction and visible report');
+}
 
 if (workspace_analytics_unload_address(['values'=>['K'=>'Учебная улица, 10']])!=='Учебная улица, 10' ||
     workspace_analytics_unload_address(['tripUnloadPoints'=>[
