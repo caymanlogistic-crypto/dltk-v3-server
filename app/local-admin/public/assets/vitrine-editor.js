@@ -1809,6 +1809,7 @@
     cell.focus({preventScroll:true});
   });
   table?.addEventListener('dblclick', event => {
+    if (isTripGrid && (event.ctrlKey || event.metaKey)) return;
     const cell = clickedCell(event);
     if (!cell || window.VitrineRangePaste?.busy()) return;
     open(cell,null,event.timeStamp);
