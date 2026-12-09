@@ -23,6 +23,9 @@
       ? JSON.parse(cell.parentElement.dataset.fieldColorStatuses || '{}')[cell.dataset.column] || ''
       : undefined;
   }
+  function fieldColorStatusLabel(cell) {
+    return fieldColorLists[cell.dataset.column]?.statuses[fieldColorStatus(cell)]?.label ?? '';
+  }
   function repaintFieldColor(cell,fill) {
     if (cell.style.getPropertyValue('--order-status-fill').trim()===fill) return;
     if (fill) cell.style.setProperty('--order-status-fill',fill);
@@ -602,10 +605,12 @@
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
     } else {
-      const output=tripValue ?? cell.querySelector('[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]') ?? cell;
+      const output=tripValue ?? cell.querySelector('[data-trip-dropoff-value],[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]') ?? cell;
       output.textContent=displayValue;
       window.VitrineRows?.updateSettlementAmount?.(output,displayValue);
     }
+    const copyDropoff=cell.querySelector('[data-trip-dropoff-copy]');
+    if (copyDropoff) copyDropoff.hidden=!String(displayValue ?? '').trim();
     const driverCard=cell.querySelector('[data-trip-driver-button]');
     if (driverCard) driverCard.hidden=!String(displayValue ?? '').trim();
     if (['O','P'].includes(cell.dataset.column)) window.VitrineRows?.updateVehicleDriver(cell.parentElement);
@@ -630,7 +635,7 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const output=sibling.querySelector('[data-trip-services-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]')||sibling;
+      const output=sibling.querySelector('[data-trip-dropoff-value],[data-trip-services-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]')||sibling;
       const changed=output.textContent!==value;
       output.textContent=value;
       window.VitrineRows?.updateSettlementAmount?.(output,value);
@@ -984,7 +989,10 @@
         else report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       }
       position();
-      if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
+      if (editor.dropoff) {
+        const focusField=error.code==='invalid_dropoff_date' ? editor.dropoff.dateField : editor.field;
+        focusField.focus({preventScroll:true});
+      } else if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
           || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
           || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
         (editor.expenseVat?.amountField() ?? (editor.globalRule?.checked ? editor.globalRule : editor.field)).focus({preventScroll:true});
@@ -1619,6 +1627,7 @@
       orderField=orderControl.field;
       panel.append(cellStatus.group);
     }
+    if (dropoff) panel.append(dropoff.profile);
     if (control) window.VitrineQuickCatalog?.attach(control,cell.dataset.column,cell,data=>{
       if (isStatus) window.vitrineStatusCatalog={...window.vitrineStatusCatalog,statuses:data.statuses};
       else {
@@ -1702,7 +1711,8 @@
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || event.target === orderField || event.target === requestField
           || event.target === globalRule || event.target === expenseVat?.net || event.target === expenseVat?.picker.field
-          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross)
+          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross
+          || (dropoff?.fields.includes(event.target) && event.target.tagName === 'INPUT'))
           && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
         const focusable = [...panel.querySelectorAll('input,textarea,button,select')].filter(node=>
@@ -2125,10 +2135,10 @@
       open(cell,null,event.timeStamp);
       return;
     }
-    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell]')) {
+    if (event.key === 'Enter' && event.altKey && cell.matches('[data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell],[data-trip-dropoff-cell]')) {
       event.preventDefault();
       if (!terminalFieldBlocked(cell)) {
-        cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]:not([hidden])')?.click();
+        cell.querySelector('[data-trip-driver-button]:not([hidden]),[data-trip-services-button]:not([hidden]),[data-trip-dropoff-copy]:not([hidden])')?.click();
       }
       return;
     }
@@ -2383,7 +2393,7 @@
   window.VitrineGrid=Object.freeze({select,focusInitialTripCell,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
     openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),
-    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,colorStatusControl,invalidateOrderStatusOptions,
+    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,fieldColorStatusLabel,colorStatusControl,invalidateOrderStatusOptions,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),
     applyRangeSave(cell,result,editAction){
