@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=1'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=2'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -279,7 +279,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isCroneDirectory): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js?v=job-grid')) ?>"></script><?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right&audit-v1=1&time-range=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-column-resize.js?v=2')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?column-resize=1&v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&audit-v1=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1&expense-vat-layout=1&cancelled-carrier=1&trip-vat-display=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?column-resize=1&v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&audit-v1=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1&expense-vat-layout=1&cancelled-carrier=1&trip-vat-display=2')) ?>"></script>
   <?php if (!empty($data['containerTypeRules']) || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-container-rules.js?view-mount=1')) ?>"></script>
   <?php endif; ?>

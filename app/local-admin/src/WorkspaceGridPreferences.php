@@ -322,7 +322,7 @@ function workspace_edits_layout_defaults(int $userId): bool {
 
 const WORKSPACE_TRIP_VAT_DISPLAY_OPTIONS = [
     'income'=>['gross','net'],
-    'expense'=>['gross','net','both'],
+    'expense'=>['gross','net'],
 ];
 
 function workspace_trip_vat_display_supported(array $grid): bool {
@@ -344,7 +344,8 @@ function workspace_trip_vat_display_preferences(array $grid,int $userId,?array $
     $read='SELECT value FROM workspace_meta WHERE `key`=?';
     $saved=wquery($read.($changes!==null ? ' FOR UPDATE' : ''),[$key])->fetchColumn();
     $stored=$saved===false ? [] : json_decode($saved,true);
-    $personal=$stored['overrides']??[];
+    $personal=array_filter($stored['overrides']??[],static fn($value,$key): bool=>
+        in_array($value,WORKSPACE_TRIP_VAT_DISPLAY_OPTIONS[$key]??[],true),ARRAY_FILTER_USE_BOTH);
     $version=(int)($stored['version']??0);
     if ($changes!==null) {
         $personal=$changes+$personal;
