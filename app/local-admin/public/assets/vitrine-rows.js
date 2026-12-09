@@ -102,13 +102,21 @@
   const draftIndex=cell=>drafts.indexOf(cell.closest?.('[data-draft-slot]'));
   const dataRowCount=()=>dateLayout?.rowKeys.length ?? ids.length;
   const rowIndex=cell=>dateLayout?.rowIndex(cell.dataset.row) ?? positions.get(cell.dataset.row) ?? dataRowCount()+draftIndex(cell);
+  function setRowPosition(row,index) {
+    const ariaIndex=String(index+2);
+    if (row.getAttribute('aria-rowindex')!==ariaIndex) row.setAttribute('aria-rowindex',ariaIndex);
+    if (tripGrid) {
+      const position=positions.get(row.dataset.rowNumber);
+      setRowLabel(row,position===undefined ? '' : String(position+1));
+    }
+  }
   function setCounts() {
     table.dataset.totalRows=String(ids.length);
     if (directoryRowCount && directoryRowCount.textContent!==table.dataset.totalRows) {
       directoryRowCount.textContent=table.dataset.totalRows;
     }
     table.setAttribute('aria-rowcount',String(dataRowCount()+draftCount()+1));
-    drafts.forEach((row,index)=>row.setAttribute('aria-rowindex',String(dataRowCount()+index+2)));
+    drafts.forEach((row,index)=>setRowPosition(row,dataRowCount()+index));
     if (empty) {
       const filtered=appliedSearch || appliedColumnFilters!=='{}';
       empty.hidden = Boolean(dateLayout?.length || ids.length || (draftCount()>0 && !filtered));
@@ -164,6 +172,13 @@
     stamp(generalDraftSpacer,(deferredDraftKeys.length-drafts.length)*height);
     tripDraftBody.append(generalDraftSpacer);
   }
+  if (tripGrid) {
+    for (const row of body.querySelectorAll('tr[data-row-number]')) {
+      const key=row.dataset.rowNumber;
+      const index=dateLayout?.rowIndex(key) ?? positions.get(key);
+      if (index!==undefined) setRowPosition(row,index);
+    }
+  }
   setCounts();
   table.setAttribute('aria-colcount',String(table.querySelectorAll('thead th').length));
   function report(error){
@@ -196,17 +211,22 @@
     }
     for(const [key,row] of inlineDraftRows) if(!row.isConnected) inlineDraftRows.delete(key);
   }
-  function setTripDraftLabel(row,number) {
-    const label='П'+number;
+  function setRowLabel(row,label) {
     const header=row.querySelector('th');
-    if (header.firstChild.textContent===label) return;
-    header.firstChild.textContent=label;
-    header.querySelector('[data-directory-row-menu]')?.setAttribute('aria-label','Действия со строкой '+label);
-    header.querySelector('[data-trip-copy-details]')?.setAttribute('aria-label','Скопировать данные рейса, строка '+label);
+    const text=label || ' ';
+    if (header.firstChild.textContent!==text) header.firstChild.textContent=text;
+    for (const [selector,accessibleLabel] of [
+      ['[data-directory-row-menu]',label ? 'Действия со строкой '+label : 'Действия с пустой строкой'],
+      ['[data-trip-copy-details]',label ? 'Скопировать данные рейса, строка '+label : 'Скопировать данные рейса'],
+      ['[data-quick-row-drag]',label ? 'Переместить строку '+label : 'Переместить пустую строку'],
+    ]) {
+      const button=header.querySelector(selector);
+      if (button && button.getAttribute('aria-label')!==accessibleLabel) button.setAttribute('aria-label',accessibleLabel);
+    }
   }
   function setTripDraftKey(row,key,number) {
     row.dataset.rowNumber=key;
-    setTripDraftLabel(row,number);
+    setRowLabel(row,tripGrid ? '' : 'П'+number);
     for (const cell of row.querySelectorAll('td[data-edit-cell]')) {
       cell.dataset.row=key;
       cell.tabIndex=-1;
@@ -254,14 +274,13 @@
   function mountedInlineDraft(key) {
     const slot=dateLayout.draft(key);
     const row=inlineDraftRows.get(key) ?? buildInlineDraft(key,slot);
-    setTripDraftLabel(row,slot.label);
+    if (!tripGrid) setRowLabel(row,'П'+slot.label);
     const anchor=slot.anchor===null ? undefined : String(slot.anchor);
     if (row.dataset.tripDraftAnchor!==anchor) {
       if (anchor===undefined) delete row.dataset.tripDraftAnchor;
       else row.dataset.tripDraftAnchor=anchor;
     }
-    const index=String(dateLayout.rowIndex(key)+2);
-    if (row.getAttribute('aria-rowindex')!==index) row.setAttribute('aria-rowindex',index);
+    setRowPosition(row,dateLayout.rowIndex(key));
     inlineDraftRows.set(key,row);
     return row;
   }
@@ -392,7 +411,8 @@
         }
         return [cell.dataset.column,value];
       }));
-      values.set(Number(row.dataset.rowNumber),[row.querySelector('th')?.firstChild?.textContent ?? '',...columns.map(column=>cells.get(column) ?? '')]);
+      const rowNumber=tripGrid ? row.dataset.rowNumber : row.querySelector('th')?.firstChild?.textContent;
+      values.set(Number(row.dataset.rowNumber),[rowNumber ?? '',...columns.map(column=>cells.get(column) ?? '')]);
     }
     for(const id of selectedIds){
       const row=cache.get(id);
@@ -576,10 +596,7 @@
     for (const row of mounted) {
       const id=row.dataset.rowNumber;
       if (dateLayout.draft(id)) mountedInlineDraft(id);
-      else if (id) {
-        const rowIndex=String(dateLayout.rowIndex(id)+2);
-        if (row.getAttribute('aria-rowindex')!==rowIndex) row.setAttribute('aria-rowindex',rowIndex);
-      }
+      else if (id) setRowPosition(row,dateLayout.rowIndex(id));
     }
     first=start;last=end;
     const firstRecord=dateLayout.firstRecord(start), lastRecord=dateLayout.firstRecord(end);
@@ -592,6 +609,7 @@
     clearRemovedRows();
     table.removeAttribute('aria-busy');
     prune();
+    window.dispatchEvent(new CustomEvent('vitrine-rows-updated'));
     return true;
   }
   // The fetched rows contain saved state. Keep interactive state owned by the mounted grid.
@@ -784,7 +802,7 @@
         ? document.activeElement : null;
       if (historyRefresh) rows=keepMountedHistoryRows(rows);
       rows.forEach((row,index)=>{
-        row.setAttribute('aria-rowindex',String((dateLayout?.rowIndex(row.dataset.rowNumber)??start+index)+2));
+        setRowPosition(row,dateLayout?.rowIndex(row.dataset.rowNumber)??startRecord+index);
         if (dateLayout) {
           row.dataset.tripDate=dateLayout.keyAt(startRecord+index)??'flat';
         }
