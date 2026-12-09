@@ -3,6 +3,7 @@ config/runtime.ini
 *.cnf
 *.sql
 !deploy/kontur_logistics.sql
+!deploy/kontur_additional_documents.sql
 *.sql.gz
 *.sqlite*
 *.pem
