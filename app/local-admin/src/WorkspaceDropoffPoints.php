@@ -27,22 +27,29 @@ function workspace_dropoff_profile(array $values): array {
     ];
 }
 
-function workspace_dropoff_flight_details(mixed $input): array {
+function workspace_dropoff_flight_details(mixed $input, bool $isCopy=false): array {
     if (!is_array($input)) throw new ApiError('invalid_dropoff','Проверьте данные сдачи по рейсу.');
     $date=workspace_dropoff_text($input['validUntil']??'',10);
     $validUntil=$date==='' ? '' : vitrine_compact_input($date,'date');
     if ($validUntil===null) throw new ApiError('invalid_dropoff_date','Укажите действительную дату в формате ДД.ММ.ГГ.');
-    return [
+    $details=[
         'release'=>workspace_dropoff_text($input['release']??'',160),
         'booking'=>workspace_dropoff_text($input['booking']??'',160),
         'validUntil'=>$validUntil,
     ];
+    if ($isCopy || array_key_exists('stock',$input)) {
+        $details['stock']=workspace_dropoff_text($input['stock']??'',160);
+    }
+    if ($isCopy || array_key_exists('comment',$input)) {
+        $details['comment']=workspace_dropoff_text($input['comment']??'',6000,true);
+    }
+    return $details;
 }
 
 function workspace_dropoff_update_flight(array &$values,array $body,string $previous,bool $hadPoint): array {
     $old=is_array($values['dropoffDetails']??null) ? $values['dropoffDetails'] : [];
     if (!array_key_exists('dropoffDetails',$body)) return [$old,$old];
-    $next=$body['dropoffDetails'];
+    $next=$body['dropoffDetails']+array_intersect_key($old,['stock'=>true,'comment'=>true]);
     if (isset($old['legacy'])) $next['legacy']=$old['legacy'];
     elseif (!$hadPoint && $previous!=='') $next['legacy']=$previous;
     $values['dropoffDetails']=$next;
