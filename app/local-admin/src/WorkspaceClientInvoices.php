@@ -9,13 +9,18 @@ function client_invoice_catalog(bool $write=false): int {
     $directory=workspace_client_grid_catalog();
     if (!$directory) throw new ApiError('forbidden','Справочник «Клиенты» недоступен.',403);
     $catalog=(int)$directory['id'];
+    if ($write) workspace_role_matrix_require('catalog.edit');
     workspace_require('catalog',(string)$catalog,$write?'edit':'view');
     return $catalog;
 }
 
+function client_invoice_can_edit(int $catalog): bool {
+    return workspace_role_matrix_can('catalog.edit') && workspace_can('catalog',(string)$catalog,'edit');
+}
+
 function client_invoice_context(int $clientId,bool $write=false): array {
     $catalog=client_invoice_catalog($write);
-    $canEdit=workspace_can('catalog',(string)$catalog,'edit');
+    $canEdit=client_invoice_can_edit($catalog);
     if ($clientId===0) return ['id'=>0,'name'=>'Базовый шаблон счёта','inn'=>'','legalName'=>'','canEdit'=>$canEdit];
     $client=wquery('SELECT id,name,active FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalog,$clientId])->fetch();
     if (!$client || !$client['active']) throw new ApiError('not_found','Активный клиент не найден.',404);
@@ -38,7 +43,7 @@ function client_invoice_page(array $query): array {
             .' ORDER BY t.revision IS NULL,e.name,e.id',
             $search==='' ? [$catalog] : [$catalog,mb_strtolower($search)])->fetchAll();
     }
-    return ['view'=>$view,'search'=>$search,'clients'=>$clients];
+    return ['view'=>$view,'search'=>$search,'clients'=>$clients,'canEdit'=>client_invoice_can_edit($catalog)];
 }
 
 function client_invoice_json(array $row): array {

@@ -36,7 +36,7 @@ $invoicePath='/accounting/invoice-templates';
             <th scope="row"><?= $escape($client['name']) ?></th>
             <td data-invoice-template-count><?= $client['line_count']===null ? '—' : (int)$client['line_count'] ?></td>
             <td><button class="btn btn-secondary" type="button" data-invoice-template-open="<?= (int)$client['id'] ?>"
-              aria-haspopup="dialog" aria-controls="client-invoice-dialog"><?= $client['revision']===null ? 'Создать шаблон' : 'Открыть шаблон' ?></button></td>
+              aria-haspopup="dialog" aria-controls="client-invoice-dialog"><?= $client['revision']===null && $invoicePage['canEdit'] ? 'Создать шаблон' : 'Открыть шаблон' ?></button></td>
           </tr>
         <?php endforeach; ?>
       </tbody>
