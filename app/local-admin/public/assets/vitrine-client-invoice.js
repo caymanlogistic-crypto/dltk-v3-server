@@ -122,10 +122,19 @@
       }
       return;
     }
-    const buyers=Object.fromEntries(Object.entries(state.buyers).map(([key,value])=>[key,buyerLabel(value)]));
+    const buyers=Object.fromEntries(Object.entries(state.buyers).map(([key,value])=>
+      [key,[value.kpp ? 'КПП '+value.kpp : '',value.name].filter(Boolean).join(' · ')]));
     const buyer=select('Покупатель 1С',buyers,current.buyer,changeBuyer,
       Object.keys(buyers).length ? 'Выберите покупателя' : 'Покупатель 1С с таким ИНН не найден');
-    requisites.append(namedField('Покупатель 1С',buyer.element));
+    const buyerField=namedField('Покупатель 1С',buyer.element);
+    const buyerDetails=state.buyers[current.buyer];
+    if (buyerDetails) {
+      const identification=document.createElement('span');
+      identification.className='field-label';
+      identification.textContent='ИНН '+buyerDetails.inn+(buyerDetails.kpp ? ' · КПП '+buyerDetails.kpp : '');
+      buyerField.append(identification);
+    }
+    requisites.append(buyerField);
     for (const [field,label,resource] of [
       ['contract','Договор','contracts'],['seller','Поставщик','organizations'],['currency','Валюта','currencies'],
     ]) {
@@ -143,7 +152,7 @@
       current.seller=next.defaults.seller || current.seller;
       current.currency=next.defaults.currency || current.currency;
       renderRequisites();
-      history.hidden=!current.buyer || !state.defaults.lines.length;
+      updateHistoryAction();
       markDirty();
       return requisites.querySelector('[role=combobox]');
     });
@@ -250,6 +259,13 @@
       row.insertCell().append(remove);
       rowList.append(row);
     });
+    updateHistoryAction();
+  }
+
+  function updateHistoryAction() {
+    const existing=new Set(current.lines.map(line=>line.product));
+    history.hidden=Boolean(draft) || !state.client.canEdit || !current.buyer
+      || !state.defaults.lines.some(line=>!existing.has(line.product));
   }
 
   function showTotals(totals) {
@@ -293,7 +309,6 @@
     renderDraftPicker();
     content.hidden=false;
     find('loading').hidden=true;
-    history.hidden=Boolean(draft) || !state.client.canEdit || !current.buyer || !state.defaults.lines.length;
     back.hidden=!draft;
     save.hidden=!state.client.canEdit;
     save.classList.toggle('btn-primary',Boolean(draft));
