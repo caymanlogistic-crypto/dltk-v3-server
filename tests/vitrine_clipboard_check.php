@@ -259,6 +259,10 @@ verify(workspace_trip_expense_net_minor('60 000','20')===5000000 &&
     workspace_trip_expense_net_minor('60 000',null)===null,'Freight expense uses only its saved VAT rate');
 verify(workspace_trip_margin(['X'=>'122 000','Y'=>'60 000','tripExpenseVatRate'=>'20'])==='50 000' &&
     workspace_trip_margin(['X'=>'122 000','Y'=>'60 000'])==='', 'Trip margin uses both net amounts and omits unresolved legacy expenses');
+foreach ([''=>'','0'=>'0','0,49'=>'0','0,50'=>'1','0,51'=>'1','-0,49'=>'0','-0,50'=>'-1',
+    '-0,51'=>'-1','1 234,49'=>'1 234','1 234,50'=>'1 235','-1 234,50'=>'-1 235'] as $exact=>$shown) {
+    verify(workspace_trip_margin_display((string)$exact)===$shown, "Trip margin display rounds $exact to whole rubles");
+}
 foreach (['24:00','12:60','08','08:00:15'] as $input) {
     verify(vitrine_compact_input($input,'time')===null,'Compact time rejects '.$input);
 }
@@ -417,6 +421,16 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     'Every filtered column must have a matching condition');
 (static function (): void {
     require_once dirname(__DIR__).'/app/local-admin/src/Workspace.php';
+    $observerEdo=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
+    $settings=['order'=>['AH','AG','H'],'hidden'=>['AH'],'pinned'=>['H'],'widths'=>['AG'=>230]];
+    verify(workspace_prune_preference_columns($settings,['H','AG',$observerEdo,'AH'],'vyvoz')===
+        array_replace($settings,['order'=>['AH','AG',$observerEdo,'H']]),
+        'The observer operator follows AG in a saved order without changing other preferences');
+    $columns=[['letter'=>'AG'],['letter'=>$observerEdo,'tripObserverCatalog'=>1],['letter'=>'AH']];
+    verify(array_column(workspace_trip_view_columns($columns,''),'letter')===['AG',$observerEdo,'AH'] &&
+        array_column(workspace_trip_view_columns($columns,'terminal-expenses'),'letter')===['AG','AH'] &&
+        array_column(workspace_trip_view_columns($columns,'counterparty-settlements'),'letter')===['AG','AH'],
+        'The observer operator only expands the main trip view');
     $currentTable=['id'=>1,'slug'=>'vyvoz','title'=>'Автовывоз'];
     $data=['table'=>$currentTable,'tripDateToday'=>'2026-12-03','tripGeneralDrafts'=>[]];
     $columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],

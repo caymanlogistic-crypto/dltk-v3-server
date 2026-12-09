@@ -15,6 +15,7 @@
   const save=form.querySelector('button[type="submit"]');
   const cancel=dialog.querySelector('[data-transport-cancel]');
   const copyData=dialog.querySelector('[data-transport-copy-data]');
+  const clearAssignment=dialog.querySelector('[data-transport-clear-assignment]');
   const status=dialog.querySelector('[data-transport-status]');
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
   const saveError=dialog.querySelector('[data-transport-error]');
@@ -46,7 +47,9 @@
   }
   function assignmentWarning(state,carrierKey) {
     if (carrierKey!==state.originalCarrier) return {message:'Изменение перевозчика ещё не сохранено.',showModal:true};
-    if (!carrierKey) return {message:'Перевозчик пока не назначен.',showModal:true};
+    if (!carrierKey) return state.data.clearAssignmentToken ?
+      {message:'Для нового назначения сначала выберите перевозчика и сохраните расход в столбце Y.',showModal:false} :
+      {message:'Перевозчик пока не назначен.',showModal:true};
     return state.data.expenseSaved ? null :
       {message:'Сначала сохраните расход в столбце Y.',showModal:false};
   }
@@ -125,6 +128,8 @@
     }
     state.ready=(canSaveTransport || state.driverChanged || Object.keys(state.fieldStatuses).length>0) && validTransport && validDriver;
     save.disabled=state.saving || !state.ready;
+    clearAssignment.hidden=!state.data.clearAssignmentToken || Boolean(carrierLocked);
+    clearAssignment.disabled=state.saving || state.transportChanged || state.driverChanged || Object.keys(state.fieldStatuses).length>0;
     const useSavedTransport=!state.transportChanged && (carrierKey==='legacy' || state.legacyVehicle);
     state.preview=validTransport && validDriver && (carrierKey || driverKey || useSavedTransport) ? {
       ...(!useSavedTransport ? {transport:{carrierId:Number(carrierKey),tractor:tractorKey,trailer:trailerKey}} : {}),
@@ -264,6 +269,7 @@
     status.textContent='Загрузка…';
     save.disabled=true;
     copyData.disabled=true;
+    clearAssignment.hidden=true;
     dialog.showModal();
     try {
       const url=window.VitrineGridScope.url('/api/vitrine/rows',{tripTransportRow:number});
@@ -315,7 +321,7 @@
         first.field.value=firstCharacter;
         first.field.dispatchEvent(new Event('input',{bubbles:true}));
       }
-      if (state.assignmentWarning && ['O','P'].includes(origin.dataset.column)) explainOrder(state.assignmentWarning);
+      if (!data.clearAssignmentToken && state.assignmentWarning && ['O','P'].includes(origin.dataset.column)) explainOrder(state.assignmentWarning);
     } catch (error) {
       if (signal.aborted) return;
       status.hidden=true;
@@ -333,7 +339,7 @@
     dialog.close();
   });
 
-  form.addEventListener('submit',async event=>{
+  form.addEventListener('submit',event=>{
     event.preventDefault();
     const state=active;
     if (!state?.ready || state.saving) return;
@@ -347,6 +353,18 @@
       ...(Object.keys(state.fieldStatuses).length ? {fieldStatuses:state.fieldStatuses,carrierRevision,driverRevision} : {}),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
       ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
+    submit(state,payload);
+  });
+
+  clearAssignment.addEventListener('click',()=>{
+    const state=active;
+    if (!state?.data?.clearAssignmentToken || clearAssignment.disabled) return;
+    submit(state,{action:'clearCancelledTripTransport',row:Number(state.origin.dataset.row),rowToken:state.data.clearAssignmentToken});
+  });
+
+  async function submit(state,payload) {
+    const origin=state.origin;
+    const clearing=payload.action==='clearCancelledTripTransport';
     const signature=JSON.stringify(payload);
     if (state.signature!==signature) {
       state.signature=signature;
@@ -367,19 +385,23 @@
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
         body:JSON.stringify({...payload,requestId:state.requestId})};
       const write=(window.VitrineTripDelivered?.write(fetch,url,options,{inlineExpenseHint}) ?? fetch(url,options)).then(readResult);
-      const rowChange=write.then(value=>Boolean(value.createdRow || value.carrierChanged),()=>false);
-      for (const field of ['o','s','p']) window.VitrineRows.trackRowWrite(state.requestId+'.'+field,rowChange);
+      const rowChange=write.then(value=>clearing || Boolean(value.createdRow || value.carrierChanged),()=>false);
+      if (clearing) window.VitrineRows.trackRowWrite(state.requestId,rowChange);
+      else for (const field of ['o','s','p']) window.VitrineRows.trackRowWrite(state.requestId+'.'+field,rowChange);
       result=await write;
       if (!result.createdRow) {
         for (const patch of result.patches) window.VitrineRows.patch(patch);
         if (typeof result.fleetDocumentValue==='string') {
-          window.VitrineRows.applyFleetDocuments(origin.dataset.row,result.fleetDocumentValue,payload.driverId===0);
+          window.VitrineRows.applyFleetDocuments(origin.dataset.row,result.fleetDocumentValue,clearing || payload.driverId===0);
         }
       }
       dialog.close();
       if (result.createdRow) {
         window.VitrineGrid.rememberCreatedTripRows({[origin.dataset.row]:result.createdRow});
         await window.VitrineRows.refreshManifest({keepViewport:true,filledDrafts:[origin.dataset.row]});
+      } else if (clearing) {
+        await window.VitrineRows.refreshManifest({keepViewport:true,rowIds:[payload.row]});
+        window.PlanexNotifications.show({tone:'success',message:'Машина и водитель сняты с рейса.'});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
@@ -387,7 +409,8 @@
       if (expenseMissing) state.data.expenseSaved=false;
       if (!cancelled && !error.tripOrderExplained && !(expenseMissing && inlineExpenseHint && dialog.open)) {
         const message=result ? 'Рейс сохранён. Обновите таблицу.' : error.message;
-        if (dialog.open) showError(saveError,message);
+        if (clearing) window.PlanexNotifications.show({tone:'danger',message});
+        else if (dialog.open) showError(saveError,message);
         else window.VitrineTripDelivered?.tripError(message);
       }
     } finally {
@@ -399,7 +422,7 @@
         if (cancelled && returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus({preventScroll:true});
       }
     }
-  });
+  }
   cancel.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('cancel',event=>{if (active?.saving) event.preventDefault();});
   dialog.addEventListener('close',()=>{

@@ -404,6 +404,7 @@
     function capture(row){
       const cells=new Map(Array.from(row.querySelectorAll('td[data-column]:not([data-no-export])'),cell=>{
         const value=cell.dataset.unloadValue ?? cell.dataset.tripPersonName
+          ?? cell.querySelector('[data-trip-margin-value]')?.dataset.tripMarginValue
           ?? cell.querySelector('[data-trip-vehicle-value],[data-integration-public-value]')?.textContent ?? cell.textContent;
         const weight=cell.dataset.compactInput==='decimal-weight' && /^[0-9 ]+(?:,[0-9]{1,2})?$/.test(value)
           || cell.dataset.compactInput==='cargo-weights' && /^[0-9 ]+(?:,[0-9]{1,3})?$/.test(value);
