@@ -108,9 +108,18 @@ $recentException['values']['B']='ХАР';
 $olderException['values']['B']='Горенье БТ';
 $exceptions=workspace_analytics_exception_table([$recentException,$olderException],'2026-12-08');
 if (($exceptions['rows'][0][0]['today']??false)!==true || isset($exceptions['rows'][1][0]['today']) ||
-    $exceptions['rows'][0][2]!=='ХАР' || $exceptions['rows'][0][10]!=='08.12.2026 00:00' ||
-    $exceptions['rows'][1][10]!=='07.12.2026 23:59') {
+    $exceptions['rows'][0][2]!=='ХАР' || $exceptions['rows'][0][11]!=='08.12.2026 00:00' ||
+    $exceptions['rows'][1][11]!=='07.12.2026 23:59') {
     throw new RuntimeException('Exception rows preserve event order and mark today by the audit date');
+}
+unset($olderException['values']['S']);
+$withoutCarrier=workspace_analytics_exception_table([$olderException],'2026-12-08');
+if (array_slice($exceptions['headers'],2,3)!==['Клиент','Перевозчик','Лимит'] ||
+    $exceptions['rows'][0][3]!=='Тестовый перевозчик' || $exceptions['rows'][1][3]!=='' ||
+    $withoutCarrier['rows'][0][3]!==null || $exceptions['numericColumns']!==[4,5,6,7,8] ||
+    $exceptions['footer'][3]!=='' || $exceptions['footer'][4]!==workspace_analytics_money(1750000) ||
+    array_slice($exceptions['columnKeys'],2,3)!==['c2','c11','c3']) {
+    throw new RuntimeException('The exception carrier follows the client and preserves totals and existing width preferences');
 }
 $record=['trip_date'=>wjson('07.12.26'),'placement'=>'2026-12-06','blank_values'=>null,'has_reference'=>false];
 if (workspace_analytics_loading_group($record)!=='2026-12-06' ||
