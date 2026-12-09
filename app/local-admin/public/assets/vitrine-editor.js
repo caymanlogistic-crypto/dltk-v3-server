@@ -203,6 +203,9 @@
   }
   const isEdoPartyCell = cell => /^(AA|AC|AE|AG)$/.test(cell.dataset.sharedChoices || '');
   const isDropoffCell = cell => Boolean(window.VitrineDropoff?.supports(cell));
+  function isTripExpenseCopy(cell,source) {
+    return isActiveTripGrid && source?.table==='vyvoz' && source.column==='Y' && cell.dataset.column==='Y';
+  }
   function isTripFormulaCopy(cell,source) {
     return isActiveTripGrid && source?.hasFormula===true && source.table==='vyvoz' &&
       source.column===cell.dataset.column && ['W','Y'].includes(source.column);
@@ -210,6 +213,7 @@
   function hasDraft(editor) {
     return (editor.cargoWeights ? editor.cargoWeights.dirty() : editor.field.value!==editor.initialValue)
       || isTripFormulaCopy(editor.cell,editor.paste?.source)
+      || editor.expenseVat?.dirty()
       || (editor.globalRule && editor.globalRule.checked!==editor.initialGlobal)
       || editor.tripChargeOption!==editor.initialTripChargeOption
       || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
@@ -391,7 +395,7 @@
 
   function bindTripFormulaPaste(cell,field) {
     field.addEventListener('paste',event=>{
-      if (active?.field!==field || !event.clipboardData) return;
+      if (active?.cell!==cell || !event.clipboardData) return;
       const value=event.clipboardData.getData('text/plain');
       const copiedCell=event.clipboardData.getData('application/x-dltk-cell');
       const html=event.clipboardData.getData('text/html');
@@ -404,12 +408,12 @@
           if (cells?.length===1 && cells[0].length===1) source=cells[0][0].source;
         }
       } catch { return; }
-      if (!isTripFormulaCopy(cell,source)) return;
+      if (!isTripFormulaCopy(cell,source) && !isTripExpenseCopy(cell,source)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const editor=active;
       const pending=pasteText(cell,value,{inEditor:true,copiedCell:JSON.stringify(source)}).catch(error=>{
-        report(error.message || 'Не удалось вставить формулу.','danger');
+        report(error.message || 'Не удалось вставить данные.','danger');
         return false;
       });
       editor.formulaPaste=pending;
@@ -418,7 +422,9 @@
       });
     },true);
     field.addEventListener('input',()=>{
-      if (active?.field===field && isTripFormulaCopy(cell,active.paste?.source)) active.paste=null;
+      if (active?.cell===cell && (isTripFormulaCopy(cell,active.paste?.source) || isTripExpenseCopy(cell,active.paste?.source))) {
+        active.paste=null;
+      }
     });
   }
 
@@ -491,9 +497,9 @@
   function snapshot(cell) {
     return {cell, value:cell.dataset.formula??cell.textContent, edited:cell.classList.contains('local-edited'), beforeRevision:Number(cell.dataset.revision), beforeHash:window.VitrineGridScope.baseHash(cell)};
   }
-  function rememberPaste(before, result) {
+  function rememberPaste(before, result, source) {
     pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash,
-      tripChargeOption:result.previousTripChargeOption,blocked:result.transportCopied});
+      tripChargeOption:result.previousTripChargeOption,blocked:result.transportCopied || isTripExpenseCopy(before.cell,source)});
   }
   function updatePreviousUndo(state) {
     for (let index=pasteUndo.length-1;index>=0;index--) {
@@ -513,7 +519,7 @@
     if (undoing || pendingCells.size) { report('Дождитесь сохранения ячейки.'); return; }
     const entry = pasteUndo.at(-1);
     if (!entry) return;
-    if (entry.blocked) { report('Используйте общую историю для отмены изменений транспорта.'); return; }
+    if (entry.blocked) { report('Используйте общую историю для отмены вставки со связанными полями.'); return; }
     if (entry.range) {
       try {
         const restored=await window.VitrineRangePaste.undo(entry.range);
@@ -558,6 +564,10 @@
     }
     if (cell.dataset.column==='Y' && (Object.hasOwn(result,'expenseMarginOverride') || !result.value)) {
       cell.toggleAttribute('data-expense-margin-override',!!result.expenseMarginOverride && !!result.value);
+    }
+    if (Object.hasOwn(result,'expenseVatRate')) cell.dataset.expenseVatRate=result.expenseVatRate??'';
+    if (Object.hasOwn(result,'expenseVatNeedsReview')) {
+      cell.toggleAttribute('data-expense-vat-needs-review',Boolean(result.expenseVatNeedsReview));
     }
     if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
@@ -833,7 +843,7 @@
       return;
     }
     if (editor.cell.dataset.kind === 'password' && editor.field.value === '') { close(); return; }
-    if (!reset && !clear && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') &&
+    if (!reset && !clear && !editor.expenseVat && (editor.cell.dataset.compactInput || editor.cell.dataset.kind==='slot') &&
         !editor.cell.hasAttribute('data-draft-allow-empty') && !hasDraft(editor)) {
       close();
       return;
@@ -842,7 +852,8 @@
     const selectedStatus = !reset && editor.orderControl ? editor.orderControl.resolveValue() : undefined;
     const colorChanged = colorList && selectedStatus!==undefined && selectedStatus!==editor.initialOrder;
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
-      editor.field.value===editor.initialValue && !editor.dropoff?.dirty() && !editor.unload?.dirty() && !editor.paste &&
+      editor.field.value===editor.initialValue && !editor.expenseVat?.dirty() &&
+      !editor.dropoff?.dirty() && !editor.unload?.dirty() && !editor.paste &&
       (!editor.requestField || editor.requestField.checked===editor.initialRequest);
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
     if (editor.unload && !reset && !clear && !colorChanged && !editor.unload.dirty() && !editor.paste) {
@@ -854,10 +865,32 @@
       report('Выберите адрес для каждой точки выгрузки.','danger');
       return;
     }
+    const expenseVat=!reset && !clear && !colorOnly ? editor.expenseVat?.input() : null;
+    const copiedExpense=expenseVat && isTripExpenseCopy(editor.cell,editor.paste?.source);
+    if (expenseVat && !editor.expenseVat.canConfirm()) {
+      report('Подтвердить старый расход может логист.','danger');
+      return;
+    }
+    if (copiedExpense && editor.cell.hasAttribute('data-expense-vat-needs-review')) {
+      report('Введите сумму с НДС или без НДС вручную.','danger');
+      return;
+    }
+    if (expenseVat && !expenseVat.rate) {
+      report(editor.expenseVat.canChoose ? 'Выберите ставку НДС перевозчика.'
+        : 'Сначала логисту нужно выбрать ставку НДС перевозчика в поле «Расход».','danger');
+      (editor.expenseVat.canChoose ? editor.expenseVat.picker.field : editor.field).focus({preventScroll:true});
+      return;
+    }
+    if (expenseVat && !expenseVat.value.trim()) {
+      report('Укажите сумму расхода.','danger');
+      editor.expenseVat.amountField().focus({preventScroll:true});
+      return;
+    }
     const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
       : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.cargoWeights ? editor.cargoWeights.value()
-      : !reset && isTripFormulaCopy(editor.cell,editor.paste?.source) ? editor.paste.source.value
+      : copiedExpense || (!reset && isTripFormulaCopy(editor.cell,editor.paste?.source)) ? editor.paste.source.value
+      : expenseVat ? expenseVat.value
       : editor.resolveValue ? editor.resolveValue() : editor.field.value;
     if (editor.tripLogistRevision!==undefined && (value===null || !/^\d+$/.test(value))) {
       report('Выберите логиста из списка.','danger');
@@ -892,6 +925,7 @@
     editor.buttons.forEach(button => { button.disabled = true; });
     editor.field.disabled = true;
     if (editor.globalRule) editor.globalRule.disabled=true;
+    editor.expenseVat?.disable(true);
     if (editor.cargoWeights) editor.cargoWeights.gross.disabled=true;
     if (editor.tripChargeControl) editor.tripChargeControl.disabled=true;
     const tariffControls=[editor.tariff?.checkbox,multiplier].filter(control=>control && !control.disabled);
@@ -910,7 +944,7 @@
       const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
         colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
-        {...fieldColorEdit,unloadPoints,tripChargeOption:clear || reset ? undefined : editor.tripChargeOption,
+        {...fieldColorEdit,unloadPoints,...(expenseVat && (!copiedExpense || !editor.paste.expenseRate) ? {expenseVat:{rate:expenseVat.rate,side:expenseVat.side}} : {}),tripChargeOption:clear || reset ? undefined : editor.tripChargeOption,
           tripLogistRevision:editor.tripLogistRevision});
       if(result.createdRow){
         editor.saving=false;
@@ -919,7 +953,7 @@
         return;
       }
       applyResult(cell,result);
-      if (!reset && !clear && editor.paste && !result.draft) rememberPaste(before,result);
+      if (!reset && !clear && editor.paste && !result.draft) rememberPaste(before,result,editor.paste.source);
       editor.saving = false;
       close();
       if (result.draftSaved) {
@@ -932,6 +966,7 @@
       editor.buttons.forEach(button => { button.disabled = false; });
       editor.field.disabled = Boolean(editor.globalRule?.checked);
       if (editor.globalRule) editor.globalRule.disabled=false;
+      editor.expenseVat?.disable(false);
       if (editor.cargoWeights) editor.cargoWeights.gross.disabled=false;
       if (editor.tripChargeControl) editor.tripChargeControl.disabled=false;
       tariffControls.forEach(control=>control.disabled=false);
@@ -952,7 +987,7 @@
       if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
           || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
           || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
-        (editor.globalRule?.checked ? editor.globalRule : editor.field).focus({preventScroll:true});
+        (editor.expenseVat?.amountField() ?? (editor.globalRule?.checked ? editor.globalRule : editor.field)).focus({preventScroll:true});
       }
     }
   }
@@ -995,6 +1030,156 @@
     return {fields, birthRevision:fleetBirthRevision(cell),
       dirty:() => fields.some((input,index) => input.value !== initial[index]),
       values:() => Object.fromEntries(peers.map((peer,index) => [peer.dataset.column,fields[index].value]))};
+  }
+  function expenseVatFields(panel,cell,gross) {
+    const labels=JSON.parse(document.body.dataset.expenseVatOptions);
+    const options=[{value:'',label:'Выберите ставку НДС'},
+      ...Object.entries(labels).map(([value,label])=>({value,label}))];
+    let initialRate=cell.dataset.expenseVatRate??'';
+    const picker=window.VitrineSelect.create(options,initialRate,{showLabels:true});
+    picker.field.setAttribute('aria-label','Выбор НДС');
+    picker.field.setAttribute('aria-required','true');
+    const legacyExpense=cell.hasAttribute('data-expense-vat-needs-review');
+    const canChooseRate=document.body.hasAttribute('data-expense-vat-can-choose');
+    const canCompleteLegacy=legacyExpense && document.body.hasAttribute('data-expense-vat-can-complete-legacy');
+    const canChoose=()=>canChooseRate || (canCompleteLegacy && !initialRate);
+    const canConfirm=()=>!legacyExpense || canChoose();
+    picker.field.classList.add('vitrine-editor-field','vitrine-expense-vat-rate');
+    const net=element('input','field-input vitrine-editor-field vitrine-money-input');
+    net.type='text';
+    net.autocomplete='off';
+    window.VitrineCompactInput.decimalMoney.bind(net);
+    gross.setAttribute('data-expense-vat-amount','');
+    net.setAttribute('data-expense-vat-amount','');
+    bindTripFormulaPaste(cell,net);
+    const label=(title,body,tag='label')=>{
+      const wrapper=element(tag,'vitrine-editor-field-group');
+      wrapper.append(element('span','field-label',title),body);
+      return wrapper;
+    };
+    const savedGross=cell.textContent.trim();
+    const rateLine=element('div','vitrine-expense-vat-rate-line');
+    const vatAmount=element('output','vitrine-expense-vat-amount');
+    rateLine.append(picker.element,vatAmount);
+    gross.removeAttribute('aria-label');
+    panel.append(label('Расход с НДС',expenseFormulaField(gross)),label('Выбор НДС',rateLine,'div'),label('Расход без НДС',net));
+    function syncFields(disabled=false) {
+      const allowConfirmation=canConfirm();
+      gross.disabled=net.disabled=disabled || !allowConfirmation;
+      picker.field.disabled=disabled || !canChoose();
+    }
+    function focusField() {
+      if (canChoose() && !picker.resolveValue()) return picker.field;
+      if (canConfirm()) return gross;
+      const status=active?.orderField;
+      return status && !status.disabled ? status : (active?.buttons[1]??gross);
+    }
+    syncFields();
+
+    const parse=value=>{
+      const match=value.trim().replace(/[   ]/g,'').match(/^([0-9]{1,7})(?:[.,]([0-9]{1,2}))?$/);
+      return match ? Number(match[1])*100+Number((match[2]??'').padEnd(2,'0')) : null;
+    };
+    const format=minor=>window.VitrineCompactInput.money.format(String(Math.floor(minor/100)))+
+      (minor%100 ? ','+String(minor%100).padStart(2,'0') : '');
+    const initialGross=gross.value;
+    let side='gross';
+    let updatingGross=false;
+    let formulaPreview;
+    let formulaTimer;
+    let previewVersion=0;
+    function recalculate() {
+      const rate=picker.resolveValue();
+      const factor=100+(Number(rate)||0);
+      let grossMinor;
+      let netMinor;
+      if (side==='gross') {
+        const input=gross.value===formulaPreview?.expression ? formulaPreview.amount
+          : gross.value===initialGross && gross.value.trimStart().startsWith('=') ? savedGross : gross.value;
+        grossMinor=parse(input);
+        netMinor=rate && grossMinor!==null ? Math.floor((grossMinor*100+Math.floor(factor/2))/factor) : null;
+        net.value=netMinor===null ? '' : format(netMinor);
+      } else {
+        netMinor=parse(net.value);
+        grossMinor=rate && netMinor!==null ? Math.floor((netMinor*factor+50)/100) : null;
+        gross.value=grossMinor===null ? '' : format(grossMinor);
+        updatingGross=true;
+        gross.dispatchEvent(new Event('input',{bubbles:true}));
+        updatingGross=false;
+      }
+      vatAmount.textContent=rate && grossMinor!==null && netMinor!==null
+        ? (rate==='none' ? 'НДС' : 'НДС '+rate+'%')+' = '+format(grossMinor-netMinor)+' ₽' : '';
+    }
+    function previewFormula() {
+      clearTimeout(formulaTimer);
+      const version=++previewVersion;
+      const expression=gross.value;
+      if (!expression.trimStart().startsWith('=') || expression===initialGross || expression===formulaPreview?.expression) return;
+      formulaTimer=setTimeout(async()=>{
+        if (active?.expenseVat?.net!==net) return;
+        try {
+          const url=window.VitrineGridScope.url('/api/vitrine/paste-check');
+          const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{
+            'Content-Type':'application/json','X-CSRF-Token':csrf
+          },body:JSON.stringify({action:'previewExpenseFormula',row:Number(cell.dataset.row),column:'Y',value:expression})});
+          if (!response.ok) return;
+          const {gross:amount}=await response.json();
+          if (version!==previewVersion || active?.expenseVat?.net!==net || gross.value!==expression) return;
+          formulaPreview={expression,amount};
+          recalculate();
+        } catch (_) {
+          // Saving also evaluates the formula and reports any server error.
+        }
+      },220);
+    }
+    gross.addEventListener('input',()=>{
+      if (updatingGross) return;
+      side='gross';
+      recalculate();
+      previewFormula();
+    });
+    net.addEventListener('input',()=>{
+      side='net';
+      recalculate();
+      if (active?.expenseVat?.net===net) active.paste=null;
+    });
+    picker.field.addEventListener('change',()=>{
+      if (active?.expenseVat?.net===net && isTripExpenseCopy(cell,active.paste?.source)) active.paste=null;
+      recalculate();
+    });
+    recalculate();
+
+    return {
+      get canChoose() { return canChoose(); },
+      canConfirm,picker,net,
+      useCopiedRate(rate) {
+        if (rate!==null) picker.replaceOptions(options,rate);
+        recalculate();
+      },
+      dirty:()=>picker.resolveValue()!==initialRate || side==='net',
+      input:()=>({side,rate:picker.resolveValue(),value:side==='gross' ? gross.value : net.value}),
+      amountField:()=>side==='gross' ? gross : net,
+      focusField,
+      disable:syncFields,
+      async refreshRate() {
+        if (initialRate || Number(cell.dataset.row)<=0) return;
+        try {
+          const url=window.VitrineGridScope.url('/api/vitrine/rows',{ids:[Number(cell.dataset.row)],expenseVat:'1'});
+          const response=await fetch(url,{credentials:'same-origin',cache:'no-store'});
+          if (!response.ok) return;
+          const {rate}=await response.json();
+          if (!rate || active?.expenseVat?.net!==net || active.saving || picker.resolveValue()) return;
+          cell.dataset.expenseVatRate=initialRate=rate;
+          picker.replaceOptions(options,rate);
+          const focused=document.activeElement;
+          syncFields();
+          if (focused && panel.contains(focused) && focused.disabled) focusField().focus({preventScroll:true});
+          recalculate();
+        } catch (_) {
+          // The write validates the current carrier and its rate again.
+        }
+      },
+    };
   }
   const tripChargeWholeRubles=new Intl.NumberFormat('ru-RU');
   function multiplyTripCharge(rate, coefficient) {
@@ -1187,6 +1372,7 @@
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
     const catalogEditor = tripLogistEditor || documentStatusEditor || fleetEditor || dropoffEditor || pickupEditor || (['B', 'I', 'K', 'S'].includes(cell.dataset.column) && document.body.dataset.workspaceTable === 'vyvoz');
     const incomeEditor = !catalog && cell.dataset.column==='X' && document.body.dataset.workspaceTable==='vyvoz';
+    const expenseVatEditor = isTripGrid && cell.dataset.column==='Y' && document.body.hasAttribute('data-expense-vat-options');
     const tripCharge = isTripGrid && ['BG','BH','BI','BJ','BK'].includes(cell.dataset.column) && Number(cell.dataset.row)>0;
     const tripModeEditor = !catalog && cell.dataset.column==='AZ' && document.body.dataset.workspaceTable==='vyvoz';
     const slotApplicationEditor = !catalog && cell.dataset.column==='N' && document.body.dataset.workspaceTable==='vyvoz';
@@ -1266,6 +1452,7 @@
     field.setAttribute('aria-label', marginClient ? 'Юрлицо' : 'Значение ячейки');
     const formula = cell.hasAttribute('data-formula-input');
     let initialValue = accountPassword ? '' : password ? window.VitrineDirectoryDrafts.secret(cell) : (cell.dataset.formula ?? cell.textContent);
+    if (expenseVatEditor) initialValue=initialValue.trim();
     if (marginClient || tripModeEditor || cell.hasAttribute('data-selected-choice')) initialValue=initialChoice;
     if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
     if (fleetEditor && control) initialValue=control.field.value;
@@ -1277,7 +1464,8 @@
       const keepText = isSlot ? initialDaySlot : initialValue !== '' && digits === '';
       if (!keepText && cell.dataset.compactInput !== 'phone' && !cell.hasAttribute('data-formula')) initialValue = mask.format(digits);
       const digitsOnlyPaste = cell.dataset.compactInput === 'date';
-      mask.bind(field,{digitsOnlyPaste,formula});
+      if (expenseVatEditor) window.VitrineCompactInput.decimalMoney.bind(field);
+      else mask.bind(field,{digitsOnlyPaste,formula});
       if (cell.dataset.compactInput==='decimal-weight') bindWeightEditorPaste(field);
       if (formula && ['W','Y'].includes(cell.dataset.column)) bindTripFormulaPaste(cell,field);
     }
@@ -1376,8 +1564,9 @@
       });
     } else if (cell.dataset.compactInput==='cargo-weights') {
       cargoWeights=attachCargoWeights(panel,field,initialValue,firstCharacter);
-    } else if (formula && cell.dataset.column==='Y') panel.append(expenseFormulaField(field));
-    else panel.append(control?.element || field);
+    } else if (formula && cell.dataset.column==='Y' && !expenseVatEditor) panel.append(expenseFormulaField(field));
+    else if (!expenseVatEditor) panel.append(control?.element || field);
+    const expenseVat=expenseVatEditor ? expenseVatFields(panel,cell,field) : null;
     let globalRule=null;
     if (marginClient) {
       const label=element('label','checkbox-item');
@@ -1496,7 +1685,7 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, fleetDriver, cargoWeights, clientFreeDays, globalRule, initialGlobal,
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, orderOptions:cellStatus?.options, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, fleetDriver, cargoWeights, clientFreeDays, globalRule, initialGlobal, expenseVat,
       resolveValue:globalRule ? ()=>globalRule.checked ? globalRuleLabel : control.resolveValue() : control?.resolveValue, buttons, saveButton, error, saving:false };
     if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField,opening}}));
@@ -1512,7 +1701,8 @@
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || event.target === orderField || event.target === requestField
-          || event.target === globalRule || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross)
+          || event.target === globalRule || event.target === expenseVat?.net || event.target === expenseVat?.picker.field
+          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross)
           && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
         const focusable = [...panel.querySelectorAll('input,textarea,button,select')].filter(node=>
@@ -1524,7 +1714,8 @@
     });
     field.addEventListener('input',fitEditor);
     fitEditor();
-    (globalRule?.checked ? globalRule : field).focus();
+    (globalRule?.checked ? globalRule : (expenseVat?.focusField() ?? field)).focus();
+    if (expenseVat) expenseVat.refreshRate();
     if (tariff) fillTripCharge(active,tariff,firstCharacter===null);
     const caret=firstCharacter===null && searchableCatalog ? 0 : field.value.length;
     field.setSelectionRange(caret,caret);
@@ -2121,20 +2312,29 @@
     if (inEditor) {
       const editor = active;
       const copiedFormula=isTripFormulaCopy(target,source);
+      const copiedExpense=isTripExpenseCopy(target,source);
       const fieldValue=editor.field.value;
+      const netValue=editor.expenseVat?.net.value;
       try {
         const response = await fetch(window.VitrineGridScope.url('/api/vitrine/paste-check'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({row:Number(target.dataset.row),column:target.dataset.column,value,paste,
           revision:Number(target.dataset.revision || 0),baseHash:window.VitrineGridScope.baseHash(target),
           ...(fleetGroups.length && target.dataset.column==='P' ? {fleetGroup:{P:value},birthRevision:fleetBirthRevision(target)} : {})})});
         const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || 'Не удалось проверить формат.');
-        if (active!==editor || (copiedFormula && (editor.saving || editor.field.value!==fieldValue))) return false;
+        if (active!==editor || ((copiedFormula || copiedExpense) &&
+          (editor.saving || editor.field.value!==fieldValue || editor.expenseVat?.net.value!==netValue))) return false;
         const editorValue = typeof result.editorValue === 'string' ? result.editorValue : value;
-        if (copiedFormula) {
+        if (copiedFormula || copiedExpense) {
           editor.field.value=editorValue;
           editor.field.dispatchEvent(new Event('input',{bubbles:true}));
         } else if (target.dataset.kind === 'container') active.field.value = normalizeContainer(value);
         else if (active.field.dataset.customSelect) active.field.value = value;
         else active.field.setRangeText(editorValue,active.field.selectionStart,active.field.selectionEnd,'end');
+        if (copiedExpense && result.copiedExpense) {
+          const {rate,status}=result.copiedExpense;
+          editor.expenseVat.useCopiedRate(rate);
+          paste.expenseRate=rate;
+          if (status!==null && editor.orderControl) editor.orderControl.replaceOptions(editor.orderOptions(),status);
+        }
         active.paste = paste;
         if (editor.tariff) editor.field.dispatchEvent(new Event('input',{bubbles:true}));
         window.VitrineRange?.pasted();
@@ -2161,7 +2361,7 @@
       }
       applyResult(target,result);
       if (result.draftSaved) await window.VitrineDirectoryDrafts.finish(target);
-      if (!result.draft) { flash(target); rememberPaste(before,result); }
+      if (!result.draft) { flash(target); rememberPaste(before,result,source); }
     } catch(error) {
       if (error instanceof TypeError) error.message='Нет связи с сервером. Вставка не выполнена.';
       reportTripChangeError(target,error,'Не удалось вставить значение.');

@@ -13,6 +13,11 @@ function scope_change(string $table,?array $before,?array $after): array {
 }
 
 function wquery(string $sql,array $args=[]): ArrayIterator {
+    if ($sql==="SELECT id FROM table_definitions WHERE slug='vyvoz'") {
+        return new class extends ArrayIterator {
+            public function fetchColumn(): int { return 1; }
+        };
+    }
     $recordOwners=[22=>1,33=>7];
     if (str_starts_with($sql,'SELECT id,table_id FROM records')) {
         $records=[];
@@ -39,6 +44,7 @@ scope_check([$international,scope_change('cell_versions',null,['record_id'=>'22'
 scope_check([$avtoNote],7);
 scope_check([$international,$avtoNote],0);
 scope_check([scope_change('workspace_meta',null,['key'=>'trip-row-order-1-2026-12-06'])],1);
+scope_check([$international,scope_change('workspace_meta',null,['key'=>'carrier_vat_29'])],1);
 scope_check([scope_change('workspace_meta',null,['key'=>'directory_deleted_record_22'])],1);
 scope_check([scope_change('workspace_meta',null,['key'=>'table_layout_defaults_7'])],7);
 scope_check([scope_change('user_view_preferences',null,['table_id'=>'7'])],7);

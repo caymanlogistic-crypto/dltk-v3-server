@@ -96,12 +96,12 @@ final class WorkspaceTripFormula {
             $this->offset+=strlen($variable[0]);
             return [$sign*$this->distance,1];
         }
-        if (!preg_match('/\G([0-9]+)(?:[.,]([0-9]+))?/',$this->expression,$number,0,$this->offset)) {
+        if (!preg_match('/\G([0-9]{1,3}(?: [0-9]{3})+|[0-9]+)(?:[.,]([0-9]+))?/',$this->expression,$number,0,$this->offset)) {
             self::invalid();
         }
         $this->offset+=strlen($number[0]);
         $fraction=rtrim($number[2]??'','0');
-        $digits=ltrim($number[1].$fraction,'0');
+        $digits=ltrim(str_replace(' ','',$number[1]).$fraction,'0');
         if (strlen($digits)>18 || strlen($fraction)>18) self::overflow();
         return self::reduce($sign*(int)$digits,10**strlen($fraction));
     }

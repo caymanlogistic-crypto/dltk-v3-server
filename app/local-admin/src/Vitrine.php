@@ -105,6 +105,15 @@ function vitrine_rows_endpoint(): never {
     }
     $data = $directory ? workspace_column_filtered_directory($directory,$ids)
         : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1',includeViewOptions:false));
+    if (($_GET['expenseVat']??null)==='1') {
+        if ($directory!==null || $data['table']['slug']!=='vyvoz' || count($ids)!==1) {
+            throw new ApiError('invalid_rows','Выберите один рейс Автовывоза.');
+        }
+        workspace_require('field','Y','view',$data['table']['id']);
+        $trip=$data['rows'][0]??null;
+        if ($trip===null || $trip['rowIndex']!==$ids[0]) throw new ApiError('not_found','Рейс не найден.',404);
+        json_response(['rate'=>$trip['expenseVatRate']??null]);
+    }
     if (($_GET['tripStorage']??null)==='1') {
         if ($directory!==null || (!workspace_trip_storage_enabled($data['table']) && !workspace_trip_margin_enabled($data['table']))) {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
@@ -259,6 +268,22 @@ function vitrine_copied_trip_formula(array $table,string $column,string $value,m
     return $formula;
 }
 
+function vitrine_copied_trip_expense(array $table,string $column,string $value,mixed $source,array $rows): ?array {
+    if ($table['slug']!=='vyvoz' || $column!=='Y' || ($source['column']??null)!=='Y' ||
+        ($source['table']??'vyvoz')!=='vyvoz' || $value==='') return null;
+    $row=vitrine_verified_trip_copy($table,'Y',$value,$source,$rows);
+    if ($row===null || !vitrine_trip_copy_row_visible($table,$row)) {
+        throw new ApiError('revision_conflict','Данные исходного расхода изменились или недоступны. Скопируйте ячейку заново.',409);
+    }
+    $rate=$row['expenseVatSavedRate']??null;
+    return [
+        'formula'=>$row['tripFormulas']['Y']??null,
+        'vat'=>$rate===null ? null : ['rate'=>$rate,'side'=>'gross'],
+        'carrier'=>$row['expenseVatCarrier']??0,
+        'status'=>workspace_trip_field_status_can($table,'Y','view') ? ($row['fieldColorStatuses']['Y']??'') : null,
+    ];
+}
+
 function vitrine_historical_transport_amount(array $table,string $column,string $value,mixed $source,array $rows): ?string {
     if (!in_array($column,['X','Y'],true)) return null;
     $amount=workspace_trip_amount_minor($value);
@@ -405,6 +430,10 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             return ['legacyCatalogPaste'=>true];
         }
     }
+    if ($data['table']['slug']==='vyvoz' && $column==='Y') {
+        if ($value!=='') workspace_expense_vat_gross($value,'gross','none');
+        return [];
+    }
     $normalized = $compact ? vitrine_compact_input($value,$compactKind) : null;
     if ($compactKind==='documentDate' && $normalized===null && $sourceRow!==null &&
         ($source['table']??null)===$data['table']['slug'] &&
@@ -489,12 +518,32 @@ function vitrine_paste_check(): never {
     $data=vitrine_data(vitrine_edit_row_ids($body)); $target=null;
     foreach ($data['rows'] as $row) if ($row['rowIndex']===$body['row']) $target=$row;
     if (!$target || !isset($target['kinds'][$body['column']])) throw new ApiError('clipboard_target_missing','Ячейка не найдена.',404);
+    if (($body['action']??null)==='previewExpenseFormula') {
+        $table=$data['table'];
+        if ($table['slug']!=='vyvoz' || $body['column']!=='Y') {
+            throw new ApiError('invalid_formula','Формула расхода доступна в поле Y «Расход».');
+        }
+        workspace_require('field','Y','edit',$table['id']);
+        $expression=$body['value'];
+        if (WorkspaceTripFormula::usesDistance($expression)) {
+            workspace_require('field','W','view',$table['id']);
+            $value=workspace_trip_expense_formula_amount($expression,$target['values']['W']??null);
+        } else {
+            $value=workspace_expense_vat_gross(WorkspaceTripFormula::evaluate($expression),'gross','none');
+        }
+        header('Cache-Control: no-store');
+        json_response(['gross'=>$value]);
+    }
     if ($body['column']==='Y' && $body['value']!=='' && ($target['expenseCarrierSelected']??true)===false) {
         throw new ApiError('carrier_required',VITRINE_TRIP_EXPENSE_CARRIER_REQUIRED,409);
     }
-    $formula=vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],$body['paste']['source']??null,$data['rows']);
+    $source=$body['paste']['source']??null;
+    $expense=vitrine_copied_trip_expense($data['table'],$body['column'],$body['value'],$source,$data['rows']);
+    $formula=$expense!==null ? $expense['formula']
+        : vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],$source,$data['rows']);
     vitrine_validate_paste($formula===null ? $body : array_replace($body,['value'=>$formula]),$data,$target);
     $result=['accepted'=>true];
+    if ($expense!==null) $result['copiedExpense']=['rate'=>$expense['vat']['rate']??null,'status'=>$expense['status']];
     if ($formula!==null) {
         $result['editorValue']=$formula;
     } elseif (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
@@ -571,7 +620,7 @@ function vitrine_save_cell(): never {
         'M'=>$body['value']!=='',
         'O','S'=>workspace_trip_transport_copy_source($body['paste']['source'],$body['column']),
         'W'=>($body['paste']['source']['hasFormula']??null)===true,
-        'Y'=>($body['paste']['source']['hasFormula']??null)===true || vitrine_compact_input($body['value'],'money')===null,
+        'Y'=>($body['paste']['source']['column']??null)==='Y',
         'X'=>vitrine_compact_input($body['value'],'money')===null,
         default=>$body['value']!=='' && (isset(VITRINE_HISTORICAL_COPY_CATALOGS[$body['column']])
             || isset(VITRINE_IMPORTED_COPY_KINDS[$body['column']])),
@@ -636,9 +685,26 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             table:$data['table'],deliveryRequest:$deliveryRequest,rangeDeliveryChecked:$rangeEdit);
         return $result+['original'=>$current['originalValues'][$body['column']]??'','baseHash'=>$current['baseHash'],'conflict'=>false];
     }
+    $tripExpense=$data['table']['slug']==='vyvoz' && $body['column']==='Y';
+    $expenseVatInput=null;
+    if (array_key_exists('expenseVat',$body)) {
+        if (!$tripExpense || $body['reset'] || $clear) {
+            throw new ApiError('invalid_expense_vat','НДС задаётся при записи расхода по рейсу.');
+        }
+        $expenseVatInput=workspace_expense_vat_input($body['expenseVat']);
+    }
     $compactKind = $current['compactInputs'][$body['column']] ?? null;
-    $copiedFormula=!$body['reset'] && !$clear ? vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],
-        $body['paste']['source']??null,$pasteSourceRows??$data['rows']) : null;
+    $copiedExpense=$copiedFormula=null;
+    if (!$body['reset'] && !$clear) {
+        $source=$body['paste']['source']??null;
+        $sources=$pasteSourceRows??$data['rows'];
+        $copiedExpense=vitrine_copied_trip_expense($data['table'],$body['column'],$body['value'],$source,$sources);
+        $copiedFormula=$copiedExpense!==null ? $copiedExpense['formula']
+            : vitrine_copied_trip_formula($data['table'],$body['column'],$body['value'],$source,$sources);
+    }
+    if ($copiedExpense!==null && $copiedExpense['status']!==null) {
+        $fieldColorEdit+=['fieldColorStatus'=>$copiedExpense['status']];
+    }
     $submittedValue=$copiedFormula??$body['value'];
     $weightPaste=isset($body['paste']) && !$body['reset'] && vitrine_trip_weight_paste($data['table']['slug'],$body['column']);
     if ($weightPaste) $body['value']=vitrine_trip_weight_paste_value($submittedValue);
@@ -651,7 +717,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     if ($formula!==null && !$distanceFormula && $compactKind!==null) vitrine_require_compact_numeric_range($numericInput,$compactKind);
     $compactInteger=$compactKind!==null && vitrine_compact_integer_bounds($compactKind)!==null;
     $pasteData = null;
-    if (!$distanceFormula && !$weightPaste && !$clear && !$body['reset'] && $compactKind !== null) {
+    if ($tripExpense && !$body['reset'] && !$clear && !$distanceFormula) {
+        $body['value']=trim($numericInput);
+    } elseif (!$distanceFormula && !$weightPaste && !$clear && !$body['reset'] && $compactKind !== null) {
         $normalized = vitrine_compact_input($numericInput,$compactKind);
         if ($normalized===null && $compactKind==='documentDate' && isset($body['paste']['source'])) {
             $pasteData=vitrine_validate_paste($body,$data,$current,$pasteSourceRows);
@@ -738,6 +806,13 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         $comparison['draftDaySlot']=($body['draftDaySlot']??null)===true;
     }
     if ($formulaField) $comparison['tripFormula']=$formula;
+    if ($copiedExpense!==null) $comparison['copiedExpense']=$copiedExpense;
+    if ($expenseVatInput!==null) {
+        if ($formula!==null && $expenseVatInput['side']!=='gross') {
+            throw new ApiError('invalid_expense_vat','Формулу расхода введите в поле «Расход с НДС».');
+        }
+        $comparison['expenseVat']=$expenseVatInput;
+    }
     if (array_key_exists('tripChargeOption',$body)) {
         $option=$body['tripChargeOption'];
         $variants=WORKSPACE_TRIP_CHARGE_VARIANTS[$body['column']]??null;
