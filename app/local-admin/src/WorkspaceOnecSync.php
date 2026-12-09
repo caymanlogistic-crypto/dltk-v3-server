@@ -9,6 +9,7 @@ const ONEC_DATA_TABS=[
     'bank'=>['Банковские выписки',['statements','receipts','debits']],
     'incoming'=>['Полученные счета',['incoming']],
     'outgoing'=>['Выставленные счета',['outgoing']],
+    'products'=>['Номенклатура',['products']],
 ];
 const ONEC_SYNC_LINE_PARENTS=['incomingLines'=>'incoming','outgoingLines'=>'outgoing'];
 const ONEC_DATA_RELATED_FIELDS=[
@@ -368,6 +369,9 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
             $progress();
             try {
                 $keyFields=$keySets[INTEGRATION_ONEC_RESOURCES[$resource][0]]??[];
+                if ($resource==='products' && $keyFields!==['Ref_Key']) {
+                    throw new IntegrationServiceError('not_published','Справочник недоступен в публикации 1С.');
+                }
                 if (!$keyFields) throw new IntegrationServiceError('response','Набор не опубликован в 1С.');
                 $parent=ONEC_SYNC_LINE_PARENTS[$resource]??null;
                 if ($parent!==null && !isset($scopedRefs[$parent])) {
@@ -385,7 +389,11 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
             $progress();
         }
         $outcome=$succeeded===count($resources) ? 'ok' : ($succeeded ? 'partial' : $firstError);
-        if ($outcome==='ok' && !onec_sync_related_catalogs($related,$keySets,$fetch,$checks,$progress,$documentStart)) {
+        // Full catalogs must never be resynced as a subset of document references.
+        $related=array_diff_key($related,$checks);
+        $otherSetsOk=$outcome==='ok'
+            || ($checks['products']['outcome']!=='ok' && $succeeded===count($resources)-1);
+        if ($otherSetsOk && !onec_sync_related_catalogs($related,$keySets,$fetch,$checks,$progress,$documentStart)) {
             $outcome='partial';
         }
         if ($outcome==='ok') {
