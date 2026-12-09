@@ -17,8 +17,10 @@ function workspace_trip_expense_max_text(array $record,string $actor,array $valu
     $dated=workspace_trip_move_date_valid($day);
     $income=workspace_trip_amount_minor($values['X']??null);
     $expense=workspace_trip_amount_minor($values['Y']??null);
-    $margin=$income===null || $expense===null ? null : $income-$expense;
-    $percent=$margin!==null && $income>0 ? ' ('.number_format($margin/$income*100,1,',',' ').' %)' : '';
+    $netIncome=workspace_trip_income_net_minor($values['X']??null);
+    $netExpense=workspace_trip_expense_net_minor($values['Y']??null,$values['tripExpenseVatRate']??null);
+    $margin=$netIncome===null || $netExpense===null ? null : $netIncome-$netExpense;
+    $percent=$margin!==null && $netIncome>0 ? ' ('.number_format($margin/$netIncome*100,1,',',' ').' %)' : '';
     $lines=[
         'Исключение по минимальной марже',
         'Автовывоз · рейс №'.$record['row_num'],
@@ -29,16 +31,16 @@ function workspace_trip_expense_max_text(array $record,string $actor,array $valu
         'Сотрудник · '.workspace_trip_expense_max_field($actor),
         'Сохранено · '.$time->setTimezone(workspace_activity_moscow())->format('d.m.Y H:i:s').' МСК',
         '',
-        'Доход · '.workspace_trip_expense_max_amount($income),
-        'Расход до изменения · '.workspace_trip_expense_max_amount(workspace_trip_amount_minor($previousExpense)),
-        'Сохранённый расход · '.workspace_trip_expense_max_amount($expense),
-        'Маржа · '.workspace_trip_expense_max_amount($margin).$percent,
+        'Доход с НДС · '.workspace_trip_expense_max_amount($income),
+        'Расход до изменения с НДС · '.workspace_trip_expense_max_amount(workspace_trip_amount_minor($previousExpense)),
+        'Сохранённый расход с НДС · '.workspace_trip_expense_max_amount($expense),
+        'Маржа без НДС · '.workspace_trip_expense_max_amount($margin).$percent,
     ];
     if ($rule!==null) {
-        $lines[]='Минимальная маржа · '.workspace_trip_expense_max_amount($rule['minimum']);
-        $lines[]='Лимит расхода · '.($rule['limit']<0 ? 'доход ниже минимума' : workspace_trip_expense_max_amount($rule['limit']));
+        $lines[]='Минимальная маржа без НДС · '.workspace_trip_expense_max_amount($rule['minimum']);
+        $lines[]='Лимит расхода без НДС · '.($rule['limit']<0 ? 'доход ниже минимума' : workspace_trip_expense_max_amount($rule['limit']));
         if ($margin!==null && $margin<$rule['minimum']) {
-            $lines[]='До минимальной маржи · '.workspace_trip_expense_max_amount($rule['minimum']-$margin);
+            $lines[]='До минимальной маржи без НДС · '.workspace_trip_expense_max_amount($rule['minimum']-$margin);
         }
         $lines[]='Редакция правила · '.workspace_margin_rule_date_label($rule['date']);
     }
