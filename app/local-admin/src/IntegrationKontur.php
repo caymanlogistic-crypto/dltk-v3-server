@@ -9,7 +9,7 @@ const INTEGRATION_KONTUR_URL='https://logist-api.kontur.ru';
 const INTEGRATION_KONTUR_OUTCOMES=[
     'ok'=>'Успешно', 'credentials'=>'Ошибка входа', 'rate_limit'=>'Превышен лимит запросов',
     'upstream'=>'Ошибка Контур.Логистики', 'response'=>'Неожиданный ответ',
-    'unavailable'=>'Подключение недоступно', 'storage'=>'Ошибка сохранения',
+    'unavailable'=>'Подключение недоступно', 'storage'=>'Ошибка сохранения', 'configuration'=>'Не настроено',
     'size'=>'Архив превышает 128 МБ', 'running'=>'Загрузка', 'interrupted'=>'Загрузка прервана', 'disabled'=>'Интеграция отключена',
 ];
 
@@ -78,7 +78,9 @@ function integration_kontur_archive_path(string $box,string $id,string $modified
     return private_dir().'/kontur-etrn/'.hash('sha256',$box.'|'.$id.'|'.$modified).'.zip';
 }
 
-function integration_kontur_download_archive(string $key,string $id,string $path): bool {
+const INTEGRATION_KONTUR_ARCHIVE_MAX_BYTES=134217728;
+
+function integration_kontur_archive_transfer(string $key,string $id,string $path): object {
     if (!integration_kontur_uuid($id) || !integration_key_valid('apiKey',$key)) {
         throw new IntegrationServiceError('credentials','Проверьте реквизиты Контур.Логистики.');
     }
@@ -88,56 +90,100 @@ function integration_kontur_download_archive(string $key,string $id,string $path
     }
     $temp=tempnam($folder,'.etrn-');
     if ($temp===false) throw new IntegrationServiceError('storage','Не удалось подготовить файл ЭТрН.');
-    $file=null;
-    try {
-        $file=fopen($temp,'w+b');
-        if ($file===false) throw new IntegrationServiceError('storage','Не удалось открыть файл ЭТрН.');
-        $size=0;
-        $url=INTEGRATION_KONTUR_URL.'/v1/transportations/'.$id
-            .'/full-docflow?includeAttachments=true&includePowersOfAttorney=true';
-        $curl=curl_init($url);
-        $options=[
-            CURLOPT_HTTPHEADER=>['x-kontur-apikey: '.$key,'Accept: application/zip'],
-            CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
-            CURLOPT_CONNECTTIMEOUT=>5, CURLOPT_TIMEOUT=>90,
-            CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
-            CURLOPT_WRITEFUNCTION=>static function($connection,string $chunk) use ($file,&$size): int {
-                $size+=strlen($chunk);
-                if ($size>134217728) return 0;
-                return fwrite($file,$chunk) ?: 0;
-            },
-        ];
-        if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
-            $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
-        }
-        if ($curl===false || !curl_setopt_array($curl,$options)) {
-            throw new IntegrationServiceError('unavailable','Не удалось запустить загрузку архива ЭТрН.');
-        }
-        $result=curl_exec($curl);
-        $http=curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
-        if ($http===404) return false;
-        if ($result===false || $http!==200) {
-            $outcome=match (true) {
-                in_array($http,[401,403],true)=>'credentials',
-                $http===429=>'rate_limit',
-                $size>134217728=>'size',
-                $result===false=>'unavailable',
-                default=>'upstream',
-            };
-            throw new IntegrationServiceError($outcome,'Не удалось загрузить архив ЭТрН.',$http ?: null);
-        }
-        rewind($file);
-        if (!in_array(fread($file,4),["PK\x03\x04","PK\x05\x06"],true)) {
-            throw new IntegrationServiceError('response','Вместо архива ЭТрН получен неожиданный ответ.',200);
-        }
+    $file=fopen($temp,'w+b');
+    if ($file===false) {
+        unlink($temp);
+        throw new IntegrationServiceError('storage','Не удалось открыть файл ЭТрН.');
+    }
+    $transfer=(object)['file'=>$file,'temp'=>$temp,'path'=>$path,'size'=>0];
+    $url=INTEGRATION_KONTUR_URL.'/v1/transportations/'.$id
+        .'/full-docflow?includeAttachments=true&includePowersOfAttorney=true';
+    $curl=curl_init($url);
+    $options=[
+        CURLOPT_HTTPHEADER=>['x-kontur-apikey: '.$key,'Accept: application/zip'],
+        CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+        CURLOPT_CONNECTTIMEOUT=>5, CURLOPT_TIMEOUT=>90,
+        CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
+        CURLOPT_WRITEFUNCTION=>static function($connection,string $chunk) use ($transfer): int {
+            $transfer->size+=strlen($chunk);
+            if ($transfer->size>INTEGRATION_KONTUR_ARCHIVE_MAX_BYTES) return 0;
+            return fwrite($transfer->file,$chunk) ?: 0;
+        },
+    ];
+    if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
+        $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
+    }
+    if ($curl===false || !curl_setopt_array($curl,$options)) {
         fclose($file);
-        $file=null;
-        if (!chmod($temp,0600) || !rename($temp,$path)) {
-            throw new IntegrationServiceError('storage','Не удалось сохранить архив ЭТрН.');
+        unlink($temp);
+        throw new IntegrationServiceError('unavailable','Не удалось запустить загрузку архива ЭТрН.');
+    }
+    $transfer->curl=$curl;
+    return $transfer;
+}
+
+function integration_kontur_save_archive(object $transfer,int $result): bool {
+    $http=curl_getinfo($transfer->curl,CURLINFO_RESPONSE_CODE);
+    if ($http===404) return false;
+    if ($result!==CURLE_OK || $http!==200) {
+        $outcome=match (true) {
+            in_array($http,[401,403],true)=>'credentials',
+            $http===429=>'rate_limit',
+            $transfer->size>INTEGRATION_KONTUR_ARCHIVE_MAX_BYTES=>'size',
+            $result!==CURLE_OK=>'unavailable',
+            default=>'upstream',
+        };
+        throw new IntegrationServiceError($outcome,'Не удалось загрузить архив ЭТрН.',$http ?: null);
+    }
+    rewind($transfer->file);
+    if (!in_array(fread($transfer->file,4),["PK\x03\x04","PK\x05\x06"],true)) {
+        throw new IntegrationServiceError('response','Вместо архива ЭТрН получен неожиданный ответ.',200);
+    }
+    fclose($transfer->file);
+    if (!chmod($transfer->temp,0600) || !rename($transfer->temp,$transfer->path)) {
+        throw new IntegrationServiceError('storage','Не удалось сохранить архив ЭТрН.');
+    }
+    return true;
+}
+
+/** @return array<string,bool|IntegrationServiceError> */
+function integration_kontur_download_archives(string $key,array $requests): array {
+    static $multi;
+    $multi??=curl_multi_init();
+    $transfers=$ids=$outcomes=[];
+    try {
+        foreach ($requests as $id=>$path) {
+            $transfer=integration_kontur_archive_transfer($key,$id,$path);
+            $transfers[$id]=$transfer;
+            $ids[spl_object_id($transfer->curl)]=$id;
+            if (curl_multi_add_handle($multi,$transfer->curl)!==CURLM_OK) {
+                throw new IntegrationServiceError('unavailable','Не удалось начать запрос архива ЭТрН.');
+            }
         }
-        return true;
+        do {
+            $state=curl_multi_exec($multi,$active);
+            if ($state!==CURLM_OK) {
+                throw new IntegrationServiceError('unavailable','Прервана загрузка архивов ЭТрН.');
+            }
+            while ($finished=curl_multi_info_read($multi)) {
+                $id=$ids[spl_object_id($finished['handle'])];
+                try {
+                    $outcomes[$id]=integration_kontur_save_archive($transfers[$id],$finished['result']);
+                } catch (IntegrationServiceError $error) {
+                    $outcomes[$id]=$error;
+                }
+            }
+            if ($active && curl_multi_select($multi,1.0)===-1) usleep(10000);
+        } while ($active);
+        if (count($outcomes)!==count($transfers)) {
+            throw new IntegrationServiceError('unavailable','Не все запросы архивов ЭТрН завершились.');
+        }
+        return $outcomes;
     } finally {
-        if (is_resource($file)) fclose($file);
-        if (is_file($temp)) unlink($temp);
+        foreach ($transfers as $transfer) {
+            curl_multi_remove_handle($multi,$transfer->curl);
+            if (is_resource($transfer->file)) fclose($transfer->file);
+            if (is_file($transfer->temp)) unlink($transfer->temp);
+        }
     }
 }
