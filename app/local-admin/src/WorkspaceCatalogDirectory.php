@@ -58,7 +58,7 @@ function workspace_catalog_directory_model(): array {
             (workspace_catalog_shows_terminal_requisites($catalog['kind']) ? WORKSPACE_TERMINAL_REQUISITE_LABELS : []),
         'container-types'=>['A'=>'Тип контейнера','B'=>'Цвет типа','C'=>'Порог веса, кг','D'=>'Цвет превышения'],
         'trip-customs-modes'=>['A'=>'Режим'],
-        'unload-points'=>['A'=>'Клиент','B'=>'Адрес','C'=>'Контакты'],
+        'unload-points'=>['A'=>'Клиент','B'=>'Адрес','C'=>'Контакты','D'=>'Цвет'],
         'dropoff-points'=>['A'=>'Точка сдачи','B'=>'Адрес','C'=>'Контакты','D'=>'Постоянная инструкция'],
         'fleet-drivers'=>['A'=>'Фамилия','B'=>'Имя','C'=>'Отчество','D'=>'Телефон','E'=>'Доп. телефон']+
             array_map(static fn(array $field): string=>$field[0], workspace_driver_directory_fields()),
@@ -305,7 +305,9 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             }
         }
         if ($unload) {
-            $row['singleLine']=['A'=>true];
+            $row['singleLine']=['A'=>true,'D'=>true];
+            $row['choices']['D']=$choices;
+            $row['catalogFills']['D']=$entry['color']??'';
             $row['readOnly']['A']='Клиент сохранённой точки закреплён.';
             if ($clientCatalog && $entry['client_id']) {
                 $row['relatedUrl']='/vitrine?catalog=clients&client='.(int)$entry['client_id'].($entry['client_active']?'':'&archive=1');
@@ -496,7 +498,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         }
         $point=workspace_unload_points($id)[$body['row']]??null;
         if (!$point) throw new ApiError('not_found','Точка выгрузки не найдена.',404);
-        $values=['B'=>$body['value']];
+        $values=[$column=>$body['value']]+['B'=>$point['address']];
         $baseHash=workspace_catalog_directory_hash($id,$body['row']);
         if ($pasteCheck) {
             workspace_unload_validate_point($values,$point);
@@ -505,7 +507,8 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         if (($body['baseHash']??null)!==$baseHash || !is_int($body['revision']??null)) workspace_directory_conflict();
         $result=workspace_unload_save_point($id,$values,$body['row'],$body['revision']);
         $value=$result['values'][$column];
-        return $result+['value'=>$value,'original'=>$value,'baseHash'=>$baseHash,'edited'=>false];
+        $style=$column==='D' ? ['catalogFill'=>$value==='' ? null : workspace_directory_color($value)] : [];
+        return $result+['value'=>$value,'original'=>$value,'baseHash'=>$baseHash,'edited'=>false]+$style;
     }
     if ($kind==='carriers' && $column==='D') {
         throw new ApiError('derived_field','Оператор определяется по идентификатору ЭДО.',403);

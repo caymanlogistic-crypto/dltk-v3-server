@@ -190,6 +190,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
         if ($partyChanged && $old) workspace_edo_party_assert_roles($beforeParty,$partyProfile,(int)$old['id']);
         $revision=$old?(int)$old['revision']+1:1;
         if($catalog['kind']==='terminals-main'&&!array_key_exists('color',$b))$color=$old['color']??null;
+        if($catalog['kind']==='unload-points')$color=$old['color']??null;
         if(in_array($catalog['kind'],['clients','terminals-main'],true)){
             $formerOwner=(int)(workspace_client_catalog_aliases($cid)[$norm]??0);
             if($formerOwner&&$formerOwner!==(int)($old['id']??0)){

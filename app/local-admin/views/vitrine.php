@@ -264,7 +264,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php if (!empty($data['dropoffEnabled']) || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-dropoff.js?view-mount=1&dropoff-release=1&trip-copy-profile=1')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1&point-color=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1')) ?>"></script><?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1')) ?>"></script>
@@ -312,7 +312,7 @@ if ($tripViewFragment) ob_start();
   <?php if (($isAvtovyvoz && !$rowArchive) || $internationalDates): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=3&undated-drafts=1&live-window=2&order-proof=1&days-ahead=1&trip-opening=2&international-months=1&international-summary=1')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=3&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=3&row-ranges=1&latest-query=2&trip-opening=2&unload-contacts=1&decimal-weight=1&terminal-fields=1&live-driver-phone=1&carrier-only=1&audit-v1=1&international-months=1&international-position=2&shared-row-operations=1&compact-order-geometry=2&international-summary=1&ticket-42-trip-copy=1&cargo-weights=1&margin-color=1&margin-rule-tiers=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-rows.js?v=stable-trip-drop&integration-grid=1&trip-status=normal&row-token=1&numbered-rows=3&row-feedback=2&undated-drafts=1&invoice-actual-margins=3&invoice-comparison=1&settlement-amounts=1&delivered-trip-lock=1&unload-points=1&undo-scopes=1&live-window=2&deferred-drafts=3&row-ranges=1&latest-query=2&trip-opening=2&unload-contacts=1&decimal-weight=1&terminal-fields=1&live-driver-phone=1&carrier-only=1&audit-v1=1&international-months=1&international-position=2&shared-row-operations=1&compact-order-geometry=2&international-summary=1&ticket-42-trip-copy=1&cargo-weights=1&margin-color=1&margin-rule-tiers=1&unload-point-color=1')) ?>"></script>
   <?php if (($isAvtovyvoz && !$rowArchive) || $internationalDates): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>
