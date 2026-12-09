@@ -23,6 +23,7 @@
   const dateDisplay = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeZone:'Europe/Moscow'});
   let state, template, draft, current, productPicker, client, returnFocus;
   let busy = false, dirty = false, searchVersion = 0, searchTimer, requestKey = null;
+  const isBase=()=>client===0;
 
   async function request(query={},body=null) {
     const url = endpoint+'?'+new URLSearchParams({client,...query});
@@ -122,22 +123,24 @@
       }
       return;
     }
-    const buyers=Object.fromEntries(Object.entries(state.buyers).map(([key,value])=>
-      [key,[value.kpp ? 'КПП '+value.kpp : '',value.name].filter(Boolean).join(' · ')]));
-    const buyer=select('Покупатель 1С',buyers,current.buyer,changeBuyer,
-      Object.keys(buyers).length ? 'Выберите покупателя' : 'Покупатель 1С с таким ИНН не найден');
-    const buyerField=namedField('Покупатель 1С',buyer.element);
-    const buyerDetails=state.buyers[current.buyer];
-    if (buyerDetails) {
-      const identification=document.createElement('span');
-      identification.className='field-label';
-      identification.textContent='ИНН '+buyerDetails.inn+(buyerDetails.kpp ? ' · КПП '+buyerDetails.kpp : '');
-      buyerField.append(identification);
+    if (!isBase()) {
+      const buyers=Object.fromEntries(Object.entries(state.buyers).map(([key,value])=>
+        [key,[value.kpp ? 'КПП '+value.kpp : '',value.name].filter(Boolean).join(' · ')]));
+      const buyer=select('Покупатель 1С',buyers,current.buyer,changeBuyer,
+        Object.keys(buyers).length ? 'Выберите покупателя' : 'Покупатель 1С с таким ИНН не найден');
+      const buyerField=namedField('Покупатель 1С',buyer.element);
+      const buyerDetails=state.buyers[current.buyer];
+      if (buyerDetails) {
+        const identification=document.createElement('span');
+        identification.className='field-label';
+        identification.textContent='ИНН '+buyerDetails.inn+(buyerDetails.kpp ? ' · КПП '+buyerDetails.kpp : '');
+        buyerField.append(identification);
+      }
+      requisites.append(buyerField);
     }
-    requisites.append(buyerField);
-    for (const [field,label,resource] of [
-      ['contract','Договор','contracts'],['seller','Поставщик','organizations'],['currency','Валюта','currencies'],
-    ]) {
+    const header=isBase() ? [] : [['contract','Договор','contracts']];
+    header.push(['seller','Поставщик','organizations'],['currency','Валюта','currencies']);
+    for (const [field,label,resource] of header) {
       const picker=select(label,state.references[resource],current[field],value=>{current[field]=value;markDirty();});
       requisites.append(namedField(label,picker.element));
     }
@@ -302,7 +305,8 @@
 
   function render() {
     current=draft?.details ?? template;
-    title.textContent=(draft ? 'Черновик №'+draft.id+' · ' : 'Шаблон счёта · ')+state.client.name;
+    title.textContent=isBase() ? state.client.name :
+      (draft ? 'Черновик №'+draft.id+' · ' : 'Шаблон счёта · ')+state.client.name;
     renderRequisites();
     renderProductPicker();
     renderRows();
@@ -311,26 +315,27 @@
     find('loading').hidden=true;
     back.hidden=!draft;
     save.hidden=!state.client.canEdit;
-    save.classList.toggle('btn-primary',Boolean(draft));
-    save.classList.toggle('btn-secondary',!draft);
+    save.classList.toggle('btn-primary',Boolean(draft) || isBase());
+    save.classList.toggle('btn-secondary',!draft && !isBase());
     save.textContent=draft ? 'Сохранить черновик' : 'Сохранить шаблон';
-    create.hidden=Boolean(draft) || !state.client.canEdit;
+    create.hidden=Boolean(draft) || isBase() || !state.client.canEdit;
     markDirty(false);
     showTotals(draft?.totals);
   }
 
   function readTemplate() {
-    const saved=state.template.lines ? state.template : state.defaults;
+    const saved=state.template.lines ? state.template : state.initial;
     return {buyer:'',contract:'',seller:'',currency:'',lines:[],...structuredClone(saved)};
   }
 
-  on(window,'vitrine-client-invoice-open',event=>{
-    if (dialog.open) return;
-    client=event.detail.client;
-    returnFocus=event.detail.focus;
+  on(document,'click',event=>{
+    const trigger=event.target.closest('[data-invoice-template-open]');
+    if (!trigger || dialog.open) return;
+    client=Number(trigger.dataset.invoiceTemplateOpen);
+    returnFocus=trigger;
     state=template=draft=current=null;
     requestKey=null;
-    title.textContent='Шаблон счёта';
+    title.textContent=isBase() ? 'Базовый шаблон счёта' : 'Шаблон счёта';
     content.hidden=back.hidden=save.hidden=create.hidden=true;
     find('loading').hidden=false;
     find('loading').textContent='Загрузка…';
@@ -371,6 +376,12 @@
     renderRows();
     markDirty();
   });
+  function updateTemplateRow() {
+    const row=returnFocus?.closest('[data-invoice-template-row]');
+    if (!row) return;
+    row.querySelector('[data-invoice-template-count]').textContent=String(template.lines.length);
+    returnFocus.textContent='Открыть шаблон';
+  }
   dialog.querySelector('form').addEventListener('submit',event=>{
     event.preventDefault();
     if (!state?.client.canEdit || save.hidden) return;
@@ -378,7 +389,7 @@
       const result=await request({},draft ? {action:'draft',draft:draft.id,revision:draft.revision,details:current} :
         {action:'template',revision:state.revision,details:current});
       if (draft) draft=result.draft;
-      else {state=result.state;template=readTemplate();}
+      else {state=result.state;template=readTemplate();updateTemplateRow();}
       render();
       notice(draft ? 'Черновик сохранён.' : 'Шаблон сохранён.','success');
       return save;
@@ -395,6 +406,7 @@
       state=result.state;
       draft=result.draft;
       template=readTemplate();
+      updateTemplateRow();
       requestKey=null;
       render();
       notice('Черновик создан.','success');

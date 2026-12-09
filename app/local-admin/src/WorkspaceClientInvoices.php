@@ -3,16 +3,40 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceOnecPages.php';
 
-function client_invoice_context(int $clientId,bool $write=false): array {
+function client_invoice_catalog(bool $write=false): int {
     crone_require_admin();
     workspace_role_matrix_require('catalog.clients');
     $catalog=(int)(workspace_client_grid_catalog()['id']??0);
     workspace_require('catalog',(string)$catalog,$write?'edit':'view');
+    return $catalog;
+}
+
+function client_invoice_context(int $clientId,bool $write=false): array {
+    $catalog=client_invoice_catalog($write);
+    $canEdit=workspace_can('catalog',(string)$catalog,'edit');
+    if ($clientId===0) return ['id'=>0,'name'=>'Базовый шаблон счёта','inn'=>'','legalName'=>'','canEdit'=>$canEdit];
     $client=wquery('SELECT id,name,active FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalog,$clientId])->fetch();
     if (!$client || !$client['active']) throw new ApiError('not_found','Активный клиент не найден.',404);
     $requisites=workspace_client_requisites($catalog,[$clientId])[$clientId]??[];
     return ['id'=>$clientId,'name'=>$client['name'],'inn'=>$requisites['D']??'',
-        'legalName'=>$requisites['E']??'', 'canEdit'=>workspace_can('catalog',(string)$catalog,'edit')];
+        'legalName'=>$requisites['E']??'', 'canEdit'=>$canEdit];
+}
+
+function client_invoice_page(array $query): array {
+    $catalog=client_invoice_catalog();
+    $view=($query['tab']??null)==='individual' ? 'individual' : 'base';
+    $search=is_string($query['q']??null) ? mb_substr(trim($query['q']),0,100) : '';
+    $clients=[];
+    if ($view==='individual') {
+        $clients=wquery("SELECT e.id,e.name,t.revision,JSON_LENGTH(t.details,'$.lines') AS line_count
+            FROM catalog_entries e LEFT JOIN client_invoice_templates t ON t.client_id=e.id
+            WHERE e.catalog_id=? AND e.active=1
+            AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
+            AND ".($search==='' ? 't.revision IS NOT NULL' : 'LOCATE(?,LOWER(e.name))>0')
+            .' ORDER BY t.revision IS NULL,e.name,e.id',
+            $search==='' ? [$catalog] : [$catalog,mb_strtolower($search)])->fetchAll();
+    }
+    return ['view'=>$view,'search'=>$search,'clients'=>$clients];
 }
 
 function client_invoice_json(array $row): array {
@@ -161,18 +185,21 @@ function client_invoice_lines(mixed $input,array $existing=[]): array {
 }
 
 function client_invoice_details(array $client,array $input): array {
+    $isBase=$client['id']===0;
     $buyers=client_invoice_buyers($client['inn']);
     $buyer=onec_data_guid($input['buyer']??null);
-    if ($buyer===null || !isset($buyers[$buyer])) {
+    if (!$isBase && ($buyer===null || !isset($buyers[$buyer]))) {
         throw new ApiError('invalid_invoice','Выберите покупателя 1С с ИНН из карточки клиента.');
     }
-    $refs=client_invoice_references($buyer,client_invoice_history($buyer));
-    $details=['buyer'=>$buyer,'buyerDetails'=>$buyers[$buyer]];
-    foreach (['contract'=>'contracts','seller'=>'organizations','currency'=>'currencies'] as $field=>$resource) {
+    $refs=client_invoice_references($isBase ? null : $buyer,$isBase ? [] : client_invoice_history($buyer));
+    $details=$isBase ? [] : ['buyer'=>$buyer,'buyerDetails'=>$buyers[$buyer]];
+    $fields=['seller'=>'organizations','currency'=>'currencies'];
+    if (!$isBase) $fields=['contract'=>'contracts',...$fields];
+    foreach ($fields as $field=>$resource) {
         $selected=onec_data_guid($input[$field]??null);
         if ($selected===null || !isset($refs[$resource][$selected])) {
-            if ($field==='contract' && ($input[$field]??null)==='') {
-                $details+=['contract'=>'','contractLabel'=>''];
+            if (($isBase || $field==='contract') && ($input[$field]??null)==='') {
+                $details+=[$field=>'',$field.'Label'=>''];
                 continue;
             }
             throw new ApiError('invalid_invoice','Проверьте договор, поставщика и валюту из 1С.');
@@ -223,10 +250,20 @@ function client_invoice_state(array $client,mixed $requestedBuyer=null): array {
             $defaults[$field]=array_key_first($references[$resource]);
         }
     }
-    $drafts=wquery('SELECT id,created_at FROM client_invoice_drafts WHERE client_id=? ORDER BY id DESC',[$id])->fetchAll();
+    $initial=$defaults;
+    if ($id!==0 && (int)$row['revision']===0) {
+        $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
+        if (isset($base['lines'])) {
+            $initial['lines']=$base['lines'];
+            foreach (['seller'=>'organizations','currency'=>'currencies'] as $field=>$resource) {
+                if (isset($references[$resource][$base[$field]??''])) $initial[$field]=$base[$field];
+            }
+        }
+    }
+    $drafts=$id===0 ? [] : wquery('SELECT id,created_at FROM client_invoice_drafts WHERE client_id=? ORDER BY id DESC',[$id])->fetchAll();
     return ['client'=>$client,'revision'=>(int)$row['revision'],'template'=>$template,'buyers'=>(object)$buyers,
         'references'=>array_map(static fn(array $items): object=>(object)$items,$references),
-        'defaults'=>$defaults,'drafts'=>$drafts,'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
+        'initial'=>$initial,'defaults'=>$defaults,'drafts'=>$drafts,'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
 }
 
 function client_invoice_draft(int $clientId,int $draftId): array {
@@ -246,10 +283,15 @@ function client_invoice_store_template(array $client,int $revision,array $detail
     }
     $previous=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
     if ($revision>0 && $previous==$details) return $revision;
-    wquery('INSERT INTO client_invoice_templates (client_id,revision,details,updated_at) VALUES (?,?,?,UTC_TIMESTAMP(6))
-        ON DUPLICATE KEY UPDATE revision=revision+1,details=VALUES(details),updated_at=VALUES(updated_at)',
-        [$id,$revision+1,wjson($details)]);
-    workspace_audit(['row'=>$id,'label'=>'Шаблон счёта','category'=>'client_invoice',
+    $write=$revision===0
+        ? wquery('INSERT IGNORE INTO client_invoice_templates (client_id,revision,details,updated_at) VALUES (?,1,?,UTC_TIMESTAMP(6))',
+            [$id,wjson($details)])
+        : wquery('UPDATE client_invoice_templates SET revision=revision+1,details=?,updated_at=UTC_TIMESTAMP(6)
+            WHERE client_id=? AND revision=?',[wjson($details),$id,$revision]);
+    if (!$write->rowCount()) {
+        throw new ApiError('stale_invoice','Шаблон уже изменён. Скопируйте свой ввод и откройте актуальную версию.',409);
+    }
+    workspace_audit(['row'=>$id,'label'=>$id===0 ? 'Базовый шаблон счёта' : 'Шаблон счёта','category'=>'client_invoice',
         'before'=>$revision>0 ? ['revision'=>$revision,'lines'=>count($previous['lines'])] : null,
         'after'=>['revision'=>$revision+1,'lines'=>count($details['lines'])],'action'=>'save_invoice_template']);
     return $revision+1;
@@ -258,8 +300,8 @@ function client_invoice_store_template(array $client,int $revision,array $detail
 function client_invoice_api(string $method): never {
     if (!in_array($method,['GET','POST'],true)) throw new ApiError('method','Метод не поддерживается.',405);
     $input=$method==='POST' ? wbody(4000000) : $_GET;
-    $id=filter_var($input['client']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    if (!$id) throw new ApiError('invalid_invoice','Выберите клиента.');
+    $id=filter_var($input['client']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    if ($id===false) throw new ApiError('invalid_invoice','Выберите шаблон.');
     $client=client_invoice_context($id,$method==='POST');
     $draftId=filter_var($input['draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if ($method==='GET') {
@@ -267,17 +309,18 @@ function client_invoice_api(string $method): never {
             $search=client_invoice_text($input['search'],100,'Поиск номенклатуры');
             json_response(['products'=>(object)($search==='' ? [] : client_invoice_products(null,$search))]);
         }
-        if ($draftId) json_response(['draft'=>client_invoice_draft($id,$draftId)]);
+        if ($draftId && $id!==0) json_response(['draft'=>client_invoice_draft($id,$draftId)]);
         json_response(client_invoice_state($client,$input['buyer']??null));
     }
     $action=$input['action']??null;
-    if (!in_array($action,['template','create','draft'],true) || !is_int($input['revision']??null)
+    if (!in_array($action,$id===0 ? ['template'] : ['template','create','draft'],true) || !is_int($input['revision']??null)
         || !is_array($input['details']??null)) throw new ApiError('invalid_invoice','Проверьте данные счёта.');
     $db=workspace_db();
     $db->beginTransaction();
     try {
-        $active=wquery('SELECT active FROM catalog_entries WHERE id=? FOR UPDATE',[$id])->fetchColumn();
-        if (!$active) throw new ApiError('not_found','Активный клиент не найден.',404);
+        if ($id!==0 && !wquery('SELECT active FROM catalog_entries WHERE id=? FOR UPDATE',[$id])->fetchColumn()) {
+            throw new ApiError('not_found','Активный клиент не найден.',404);
+        }
         $result=client_invoice_mutate($client,$input,$draftId?:null);
         $db->commit();
     } catch (Throwable $error) {

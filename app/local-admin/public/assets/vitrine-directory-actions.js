@@ -14,7 +14,6 @@
   const archiveToggle = actions?.querySelector('[data-directory-archive-toggle]');
   const greyToggle = actions?.querySelector('[data-trip-row-grey-toggle]');
   const related = actions?.querySelector('[data-directory-related]');
-  const clientInvoice = actions?.querySelector('[data-directory-client-invoice]');
   const commands = Array.from(actions?.querySelectorAll('[data-directory-command]') ?? []);
   const commandControl = (row,command) => Array.from(row.querySelectorAll('[data-directory-command-target]'))
     .find(control => control.dataset.directoryCommandTarget===command && !control.disabled &&
@@ -82,7 +81,6 @@
       if (href) related.setAttribute('href',href);
       else related.removeAttribute('href');
     }
-    if (clientInvoice) clientInvoice.hidden = row.hasAttribute('data-directory-archived') || !Number(row.dataset.rowNumber);
     for (const command of commands) {
       const control=commandControl(cell.parentElement,command.dataset.directoryCommand);
       command.disabled=!control;
@@ -129,14 +127,6 @@
     if (control.matches('input')) control.focus({preventScroll:true});
     else if (command.dataset.directoryCommand==='edit-discount') control.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
     else control.click();
-  });
-  clientInvoice?.addEventListener('click',()=>{
-    const row=trigger?.closest('tr');
-    if (!row) return;
-    const client=Number(row.dataset.rowNumber);
-    const focus=returnFocus;
-    closeMenu(true);
-    window.dispatchEvent(new CustomEvent('vitrine-client-invoice-open',{detail:{client,focus}}));
   });
   actions?.addEventListener('keydown',event=>{
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
