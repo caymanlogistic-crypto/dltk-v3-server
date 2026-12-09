@@ -49,10 +49,26 @@ if (workspace_analytics_status('УНВ','Сдан',false)!=='Сдан · исх�
     throw new RuntimeException('Analytics must preserve active status edits and recognize the original delivered status');
 }
 $trips=[
-    ['done'=>true,'freight'=>250000,'terminal'=>null,'amounts'=>['X'=>1000000,'Y'=>750000,'DC'=>null,'DD'=>120000,'BF'=>20000]],
-    ['done'=>true,'freight'=>null,'terminal'=>-25000,'amounts'=>['X'=>500000,'Y'=>null,'DC'=>200000,'DD'=>225000,'BF'=>0]],
-    ['done'=>false,'freight'=>900000,'terminal'=>null,'amounts'=>['X'=>900000,'Y'=>0,'DC'=>null,'DD'=>null,'BF'=>null]],
+    ['done'=>true,'freight'=>250000,'freightRatesPresent'=>true,'terminal'=>null,'amounts'=>['X'=>1000000,'Y'=>750000,'DC'=>null,'DD'=>120000,'BF'=>20000]],
+    ['done'=>true,'freight'=>null,'freightRatesPresent'=>false,'terminal'=>-25000,'amounts'=>['X'=>500000,'Y'=>null,'DC'=>200000,'DD'=>225000,'BF'=>0]],
+    ['done'=>false,'freight'=>900000,'freightRatesPresent'=>true,'terminal'=>null,'amounts'=>['X'=>900000,'Y'=>0,'DC'=>null,'DD'=>null,'BF'=>null]],
 ];
+$net=workspace_analytics_trip_economics(['X'=>'122 000','Y'=>'60 000','DC'=>'61 000','DD'=>'36 600','BF'=>'1 220'],'20');
+$legacy=workspace_analytics_trip_economics(['X'=>'122 000','Y'=>'60 000'],null);
+$noVat=workspace_analytics_trip_economics(['X'=>'122 000','Y'=>'60 000','DC'=>'0','DD'=>'0'],'none');
+if ($net['amounts']!==['X'=>10000000,'Y'=>5000000,'DC'=>5000000,'DD'=>3000000,'BF'=>100000] ||
+    $net['freight']!==5000000 || $net['terminal']!==2000000 || $net['expenseVatPending'] ||
+    !$legacy['expenseVatPending'] || $legacy['freight']!==null || $legacy['amounts']['Y']!==null ||
+    $noVat['freight']!==4000000 || $noVat['terminal']!==0 ||
+    workspace_analytics_pending_expense_vat_note([$net,$legacy,$noVat])!=='Рейсов с расходом, ожидающим подтверждения НДС: 1.') {
+    throw new RuntimeException('Analytics economics must use saved freight VAT and the terminal tariff VAT basis independently');
+}
+$netTotals=workspace_analytics_totals([$net+['done'=>true],$legacy+['done'=>true]]);
+if ($netTotals['income']!==10000000 || $netTotals['cost']!==5000000 || $netTotals['margin']!==5000000 ||
+    $netTotals['freightCount']!==1 || $netTotals['terminal']!==2000000 ||
+    count(workspace_analytics_freight_trips([$net,$legacy]))!==2 || $netTotals['done']!==2) {
+    throw new RuntimeException('The incompletely confirmed freight trip must contribute no money to paired report totals');
+}
 $totals=workspace_analytics_totals($trips);
 if ($totals['income']!==1900000 || $totals['cost']!==750000 || $totals['margin']!==1150000 ||
     $totals['freightCount']!==2 || $totals['terminalCount']!==1 || $totals['terminalCost']!==225000 || $totals['done']!==2) {
@@ -200,13 +216,14 @@ $marginRules=[
     ['starts'=>'2027-01-01','value'=>wjson(['rubles'=>7000,'basis'=>1200])],
     ['starts'=>'2026-11-01','value'=>wjson(['rubles'=>5000,'basis'=>1000])],
 ];
-$atLimit=['X'=>'78 000,51','Y'=>'70 200,45'];
+$atLimit=['X'=>'95 160,62','Y'=>'84 240,54','tripExpenseVatRate'=>'20'];
 if (workspace_trip_margin_color($marginRules,'2026-12-08',$atLimit)!=='green' ||
-    workspace_trip_margin_color($marginRules,'2026-12-08',['X'=>'78 000,51','Y'=>'70 200,46'])!=='red' ||
+    workspace_trip_margin_color($marginRules,'2026-12-08',array_replace($atLimit,['Y'=>'84 240,55']))!=='red' ||
     workspace_trip_margin_color($marginRules,'2027-01-01',$atLimit)!=='red' ||
     workspace_trip_margin_color($marginRules,'2026-10-31',$atLimit)!=='' ||
-    workspace_trip_margin_color($marginRules,'2026-12-08',['X'=>'78 000,51'])!=='') {
-    throw new RuntimeException('Margin color must use the effective rule, precise boundary and complete amounts');
+    workspace_trip_margin_color($marginRules,'2026-12-08',['X'=>'95 160,62'])!=='' ||
+    workspace_trip_margin_color($marginRules,'2026-12-08',['X'=>'95 160,62','Y'=>'84 240,54'])!=='') {
+    throw new RuntimeException('Margin color must use the effective rule, precise net boundary and saved VAT rate');
 }
 $individual=['clientId'=>15,'rubles'=>5000,'basis'=>1000,'cutoff'=>70000,'aboveBasis'=>1200,'aboveRubles'=>0];
 $rules=[
@@ -215,26 +232,28 @@ $rules=[
     $marginRules[1],
 ];
 if (workspace_margin_rule_minimum(6999999,$individual)!==700000 ||
-    workspace_margin_rule_minimum(7000000,$individual)!==840000 ||
+    workspace_margin_rule_minimum(7000000,$individual)!==700000 ||
     workspace_margin_rule_minimum(7000001,$individual)!==840001 ||
-    workspace_trip_margin_color($rules,'2026-12-08',['X'=>'70 000','Y'=>'61 600'],15)!=='green' ||
-    workspace_trip_margin_color($rules,'2026-12-08',['X'=>'70 000','Y'=>'61 600,01'],15)!=='red' ||
+    workspace_trip_margin_color($rules,'2026-12-08',['X'=>'85 400','Y'=>'75 600','tripExpenseVatRate'=>'20'],15)!=='green' ||
+    workspace_trip_margin_color($rules,'2026-12-08',['X'=>'85 400','Y'=>'75 600,01','tripExpenseVatRate'=>'20'],15)!=='red' ||
+    workspace_trip_margin_color($rules,'2026-12-08',['X'=>'85 401','Y'=>'75 600','tripExpenseVatRate'=>'20'],15)!=='red' ||
     workspace_margin_rule_for_date($rules,'2027-01-01',15)['starts']!=='2026-12-01' ||
     workspace_margin_rule_for_date($rules,'2027-01-01',16)['starts']!=='2027-01-01' ||
     workspace_margin_rule_for_date($rules,'2026-11-30',15)['starts']!=='2026-11-01') {
-    throw new RuntimeException('Applicable individual rule takes precedence, with date fallback and an inclusive upper tier');
+    throw new RuntimeException('Effective individual rule takes precedence and an exact net cutoff uses the first tier');
 }
 $marginCases=[
     [['B'=>'12'],7000000,840000],
     [['C'=>'5 000'],8500000,500000],
     [[],7000000,0],
     [['C'=>'5 000','E'=>'70 000','F'=>'12'],6999999,500000],
-    [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000000,840000],
+    [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000000,500000],
     [['C'=>'5 000','E'=>'70 000','F'=>'12'],7000001,840001],
     [['B'=>'10','E'=>'70 000','G'=>'7 000'],7000001,700000],
     [['B'=>'10','E'=>'70 000'],7000001,0],
     [['E'=>'70 000','G'=>'7 000'],6999999,0],
-    [['E'=>'70 000','G'=>'7 000'],7000000,700000],
+    [['E'=>'70 000','G'=>'7 000'],7000000,0],
+    [['E'=>'70 000','G'=>'7 000'],7000001,700000],
 ];
 foreach ($marginCases as [$values,$income,$expected]) {
     $profile=workspace_margin_rule_profile($values);

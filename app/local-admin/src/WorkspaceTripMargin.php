@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripVatAmounts.php';
+
 function workspace_trip_margin_enabled(array $table): bool {
     if ($table['slug']!=='vyvoz') return false;
     $labels=array_column($table['columns'],'label','letter');
@@ -22,9 +24,20 @@ function workspace_trip_amount_minor(mixed $value): ?int {
     return $parts[1]==='-' ? -$minor : $minor;
 }
 
-function workspace_trip_margin(array $values): string {
-    $income=workspace_trip_amount_minor($values['X']??null);
-    $cost=workspace_trip_amount_minor($values['Y']??null);
+function workspace_trip_income_net_minor(mixed $gross): ?int {
+    $amount=workspace_trip_amount_minor($gross);
+    return $amount===null ? null : workspace_trip_gross_to_net_minor($amount,22);
+}
+
+function workspace_trip_expense_net_minor(mixed $gross,mixed $rate): ?int {
+    $amount=workspace_trip_amount_minor($gross);
+    $savedRate=workspace_expense_vat_rate($rate);
+    return $amount===null || $savedRate===null ? null : workspace_trip_gross_to_net_minor($amount,(int)$savedRate);
+}
+
+function workspace_trip_margin(array $values,?string $savedExpenseVatRate=null): string {
+    $income=workspace_trip_income_net_minor($values['X']??null);
+    $cost=workspace_trip_expense_net_minor($values['Y']??null,$savedExpenseVatRate??$values['tripExpenseVatRate']??null);
     if ($income===null || $cost===null) return '';
     return workspace_trip_amount_label($income-$cost);
 }
