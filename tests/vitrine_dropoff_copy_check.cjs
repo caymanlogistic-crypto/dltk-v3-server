@@ -14,19 +14,22 @@ const expected=[
   'Релиз сдачи: REL84','Действует до: 10.12.26','Статус сдачи: Учебный статус',profile.B,profile.C,profile.D,
 ].join('\n');
 
-function mount(view='') {
+function mount(view='',offscreen=false) {
   const handlers=new Map();
+  const writes=[];
   const row={dataset:{rowNumber:'1',dropoffDetails:JSON.stringify(details)},hasAttribute:name=>name==='data-dropoff-details'};
   const source={
     dataset:{row:'1',column:'M',revision:'2',catalogId:'5',referenceId:'6'},
     parentElement:row,textContent:terminal,protected:false,setAttribute(){},
-    closest:()=>row,querySelector:selector=>selector==='[data-trip-dropoff-value]' ? {textContent:source.textContent} : null,
-    hasAttribute:name=>name==='data-no-copy' && source.protected,
+    closest(selector){return selector==='tr' ? row : selector.startsWith('td[') ? this : null;},
+    querySelector:selector=>selector==='[data-trip-dropoff-value]' ? {textContent:source.textContent} : null,
+    hasAttribute(name){return name==='data-no-copy' && this.protected;},
   };
   const adjacent={...source,dataset:{row:'1',column:'N',revision:'0'},textContent:'Учебная заявка',querySelector:()=>null};
+  let active=source;
   row.querySelector=selector=>selector.includes('"M"') ? source : adjacent;
   const table={
-    closest:()=>null,querySelector:selector=>selector==='.is-current-cell' ? source : null,
+    closest:()=>null,querySelector:selector=>selector==='.is-current-cell' ? active : null,
     querySelectorAll:()=>[],setAttribute(){},addEventListener(type,receive){handlers.set('table:'+type,receive);},
   };
   const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
@@ -53,25 +56,39 @@ function mount(view='') {
       }};
     }
   }
-  const window={fetch(){},requestAnimationFrame(){},cancelAnimationFrame(){},addEventListener(){},
-    VitrineGrid:{fieldColorStatusLabel:()=> 'Учебный статус',editing:()=>false,rangeBusy:()=>false},
+  class ClipboardItem {
+    constructor(formats){this.formats=formats;}
+  }
+  const window={fetch(){},requestAnimationFrame(){},cancelAnimationFrame(){},addEventListener(type,receive){handlers.set('window:'+type,receive);},
+    VitrineGrid:{fieldColorStatusLabel:()=> 'Учебный статус',editing:()=>false,rangeBusy:()=>false,select(cell){active=cell;}},
+    PlanexNotifications:{show(){}},
     VitrineGridScope:{currentTripView:view,baseHash:()=> 'base-hash'},
-    VitrineRows:{rangeRows:()=>['1'],visibleColumns:()=>['M','N'],cachedRangeRows:()=>[row]},
+    VitrineRows:{rangeRows:()=>['1'],visibleColumns:()=>['M','N'],cachedRangeRows:()=>[offscreen ? undefined : row],readRangeRows:async()=>[row]},
+    ClipboardItem,
   };
-  const context=vm.createContext({window,document,DOMParser:Parser,crypto:{randomUUID:()=> 'proof-id'}});
+  const navigator={clipboard:{async write([item]) {
+    writes.push(Object.fromEntries(await Promise.all(
+      Object.entries(item.formats).map(async([type,blob])=>[type,await (await blob).text()])
+    )));
+  }}};
+  const context=vm.createContext({window,document,DOMParser:Parser,crypto:{randomUUID:()=> 'proof-id'},navigator,Promise,ClipboardItem,Blob,DOMException});
   for (const script of ['vitrine-dropoff.js','vitrine-grid-range.js']) {
     vm.runInContext(readFileSync(path.join(assets,script),'utf8'),context);
   }
   async function copy(wholeRows=false) {
     const data={};
-    await window.VitrineRange.copy(source,{preventDefault(){},clipboardData:{setData:(type,value)=>{data[type]=value;}}},wholeRows,['1']);
+    await window.VitrineRange.copy(active,{preventDefault(){},clipboardData:{clearData(){},setData:(type,value)=>{data[type]=value;}}},wholeRows,['1']);
     return data;
   }
-  return {source,adjacent,window,handlers,copy};
+  function click(target,ctrlKey=false) {
+    handlers.get('table:pointerdown')({target,button:0,pointerId:1,ctrlKey,preventDefault(){},stopPropagation(){}});
+    handlers.get('window:pointerup')({pointerId:1});
+  }
+  return {source,adjacent,window,handlers,copy,click,writes};
 }
 
 (async()=>{
-  const {source,adjacent,window,handlers,copy}=mount();
+  const {source,adjacent,window,handlers,copy,click}=mount();
   const copied=await copy();
   const provenance={html:copied['text/html'],copiedCell:copied['application/x-dltk-cell']};
   const reference=JSON.parse(provenance.copiedCell);
@@ -91,11 +108,34 @@ function mount(view='') {
   assert.equal((await copy())['text/plain'],terminal+'\tУчебная заявка');
   assert.equal((await copy(true))['text/plain'],terminal+'\tУчебная заявка');
   window.VitrineRange.clearSelection();
+  click(source);
+  click(adjacent,true);
+  assert.deepEqual(await copy(),{'text/plain':terminal+'\r\nУчебная заявка'});
+  adjacent.textContent='';
+  assert.deepEqual(await copy(),{'text/plain':terminal},'A second selected empty cell keeps the separate-list format');
+  click(adjacent,true);
+  assert.deepEqual(await copy(),copied,'One selected M copies the same full text and provenance as a normal click');
+  assert.equal(parse(window,provenance),JSON.stringify([[{value:terminal,source:reference}]]));
+  click(source);
+  adjacent.protected=true;
+  click(adjacent,true);
+  assert.deepEqual(await copy(),copied,'Protected positions do not prevent single M copying');
+  adjacent.protected=false;
+  window.VitrineRange.clearSelection();
+  click(source);
   source.textContent='';
   assert.equal((await copy())['text/plain'],'');
   source.textContent=terminal;
   source.protected=true;
-  assert.equal((await copy())['text/plain'],'');
+  assert.deepEqual(await copy(),{});
   assert.equal((await mount('counterparty-settlements').copy())['text/plain'],terminal);
-  console.log('PASS M plain and rich text, verified single-cell provenance, range shape, empty and protected cells');
+
+  const offscreen=mount('',true);
+  offscreen.click(offscreen.source);
+  offscreen.click(offscreen.adjacent,true);
+  offscreen.click(offscreen.adjacent,true);
+  assert.deepEqual(await offscreen.copy(),{});
+  assert.deepEqual(offscreen.writes.at(-1),{'text/plain':expected,'text/html':provenance.html});
+  assert.equal(parse(offscreen.window,{html:provenance.html}),JSON.stringify([[{value:terminal,source:reference}]]));
+  console.log('PASS M plain and rich text, single-cell provenance after Ctrl toggle, range shape, empty and protected cells');
 })().catch(error=>{console.error(error);process.exitCode=1;});
