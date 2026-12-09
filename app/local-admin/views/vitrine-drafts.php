@@ -16,7 +16,7 @@ $compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGenera
 <?php endif; ?>
 <?php if ($dayDraftTemplate): ?><template data-trip-day-draft-template><?php endif; ?>
 <?php
-(static function (array $columns, ?array $tripDraft, array $tripGeneralDrafts, array $fields, int $draftRowCount, Closure $escape, Closure $columnClass, array $initialColumnHidden, bool $tripDraftActions, bool $isAvtovyvoz): void {
+(static function (array $columns, ?array $tripDraft, array $tripGeneralDrafts, array $fields, int $draftRowCount, Closure $escape, callable $columnClass, array $initialColumnHidden, bool $tripDraftActions, bool $isAvtovyvoz): void {
     $template = $tripDraft ?? ['rowLabel'=>'','draftSlot'=>true,
         'readOnly'=>array_fill_keys(array_column(array_filter($columns,static fn(array $column): bool=>($column['export']??true)===false),'letter'),
             'Сначала сохраните машину и укажите водителя.'),
