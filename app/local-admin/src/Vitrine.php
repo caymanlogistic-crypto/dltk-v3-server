@@ -609,6 +609,7 @@ function vitrine_save_cell(): never {
         json_response(workspace_trip_transport_preview($body));
     }
     if (($body['action']??null)==='addTripTransportOption') json_response(workspace_trip_transport_add_option($body));
+    if (($body['action']??null)==='clearCancelledTripTransport') json_response(workspace_trip_transport_clear_cancelled($body));
     if (($body['action']??null)==='saveTripTransport') json_response(workspace_trip_transport_save($body));
     if (($body['action']??null)==='saveTripLogist') json_response(workspace_trip_logist_save($body));
     if (in_array($body['action']??null,['pasteRange','clearRange','undoRange'],true)) json_response(vitrine_save_range(null,$body));
