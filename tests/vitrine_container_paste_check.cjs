@@ -127,6 +127,7 @@ async function checkSeries() {
     [extra,makeRow(extra,true)],
   ]);
   const writes=[],refreshes=[],history=[];
+  let dropoffTargetText='';
   const window={
     VitrineGrid:{
       rangeBusy:()=>false,editing:()=>false,fieldColorStatus:()=>'',
@@ -135,7 +136,7 @@ async function checkSeries() {
     },
     VitrineGridScope:{url:()=>'/api/vitrine/cell',currentTripView:'main',baseHash:cell=>cell.dataset.base},
     VitrineRange:{
-      cellText:()=>'',pasted:()=>{},
+      cellText:cell=>cell.dataset.column==='M' ? dropoffTargetText : '',pasted:()=>{},
       destination(anchor,source,keys) {
         return {rowKeys:keys.slice(keys.indexOf(anchor.dataset.row),keys.indexOf(anchor.dataset.row)+source.length),columns:['H']};
       },
@@ -198,8 +199,12 @@ async function checkSeries() {
   await window.VitrineRangePaste.paste(anchor,[[values[0][0],linkedDropoff]],wholeTrip);
   assert.deepEqual(writes[5].cells.map(cell=>cell.column),['H','M']);
   assert.deepEqual(writes[5].cells[1].source,linkedDropoff.source);
+  dropoffTargetText=linkedDropoff.value;
+  await window.VitrineRangePaste.paste(anchor,[[values[0][0],linkedDropoff]],wholeTrip);
+  assert.deepEqual(writes[6].cells.map(cell=>cell.column),['H','M']);
+  assert.deepEqual(writes[6].cells[1].source,linkedDropoff.source);
   await window.VitrineRangePaste.paste(anchor,[[values[0][0],{value:linkedDropoff.value}]],wholeTrip);
-  assert.deepEqual(writes[6].cells.map(cell=>cell.column),['H']);
+  assert.deepEqual(writes[7].cells.map(cell=>cell.column),['H']);
 }
 
 function checkWeightEditorClipboard() {
