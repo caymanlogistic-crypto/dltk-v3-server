@@ -10,7 +10,7 @@ final class WorkspaceVyvozDocumentBot {
 
     private const MARKS = ['AO','AP','AQ','AR'];
     private const MATCH_FIELDS = ['A','D','F','H','O','P'];
-    private const STATUSES = ['', 'в пути', 'сдал', 'выгрузили', 'сдан', 'загружен'];
+    private const WRITABLE_STATUSES = ['', 'в пути', 'сдал', 'выгрузили', 'сдан', 'загружен'];
     private const REQUEST_PREFIX = 'vyvoz-document-bot:';
 
     private static ?array $actor = null;
@@ -55,9 +55,12 @@ final class WorkspaceVyvozDocumentBot {
             ? strtoupper(preg_replace('/[-\s\p{Z}]+/u','',$value)??'') : '';
     }
 
-    private static function eligible(array $row,string $container): bool {
-        return empty($row['tripManualGrey']) && self::container($row['values']['H']??null)===$container
-            && in_array(vitrine_status_key($row['values']['A']??''),self::STATUSES,true);
+    private static function matchesContainer(array $row,string $container): bool {
+        return empty($row['tripManualGrey']) && self::container($row['values']['H']??null)===$container;
+    }
+
+    private static function hasWritableStatus(array $row): bool {
+        return in_array(vitrine_status_key($row['values']['A']??''),self::WRITABLE_STATUSES,true);
     }
 
     private static function selection(array $row,string $secret): string {
@@ -80,9 +83,10 @@ final class WorkspaceVyvozDocumentBot {
             $candidates=[];
             if ($rows) {
                 foreach (vitrine_data(array_map('intval',$rows),table:$table,includeViewOptions:false)['rows'] as $row) {
-                    if ($row['recordId']<1 || !self::eligible($row,$container)) continue;
+                    if ($row['recordId']<1 || !self::matchesContainer($row,$container)) continue;
                     $values=$row['values'];
                     $candidates[]=['tripId'=>$row['recordId'],'status'=>$values['A']??'',
+                        'canMark'=>self::hasWritableStatus($row),
                         'date'=>workspace_trip_date_key($values['F']??null),'dateText'=>$values['F']??'',
                         'release'=>$values['D']??'','driver'=>$values['P']??'','vehicle'=>$values['O']??'',
                         'selection'=>self::selection($row,$secret)];
@@ -135,7 +139,7 @@ final class WorkspaceVyvozDocumentBot {
             $number=wquery('SELECT row_num FROM records WHERE id=? AND table_id=? AND archived=FALSE AND row_num>1 FOR UPDATE',
                 [$trip,$table['id']])->fetchColumn();
             $row=$number===false ? null : (vitrine_data([(int)$number],table:$table,includeViewOptions:false)['rows'][0]??null);
-            if (!$row || $row['recordId']!==$trip || !self::eligible($row,$container)) {
+            if (!$row || $row['recordId']!==$trip || !self::matchesContainer($row,$container) || !self::hasWritableStatus($row)) {
                 throw new ApiError('trip_not_eligible','Рейс больше не подходит для записи. Повторите поиск.',409);
             }
             if (!hash_equals(self::selection($row,$secret),$selection)) {

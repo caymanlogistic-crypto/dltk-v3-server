@@ -71,8 +71,8 @@ def run(copy, http_port, db_port):
         first = seed('Сдан', AO='ручная отметка')
         second = seed('', day='05.12.26')
         allowed = [seed(status) for status in ('в пути', 'сдал', 'выгрузили', 'загружен')]
-        grey, failed, archived = seed('в пути', tripManualGrey=True), seed('Срыв'), seed('в пути', archived=True)
-        other = seed('Отмена')
+        grey, archived = seed('в пути', tripManualGrey=True), seed('в пути', archived=True)
+        read_only = {seed(status): status for status in ('Выгружают', 'Срыв', 'Отмена')}
         request(bot, base, LOOKUP, lookup, status=401)
         request(bot, base, LOOKUP, lookup, {'X-DLTK-Document-Bot-Key': '0' * 64}, status=401)
         request(bot, base, '/api/workspace/bootstrap', headers=headers, status=401)
@@ -86,15 +86,29 @@ def run(copy, http_port, db_port):
                     'requestId': str(uuid.uuid4()), 'marks': marks}
 
         candidates = find()
-        assert set(candidates) == {first, second, *allowed}
+        assert set(candidates) == {first, second, *allowed, *read_only}
+        assert all(candidates[trip]['canMark'] is True for trip in (first, second, *allowed))
+        for trip, status in read_only.items():
+            assert candidates[trip]['canMark'] is False
+            assert candidates[trip]['status'] == status
         assert candidates[second]['date'] == '2026-12-05'
         assert candidates[first]['release'] == 'Тестовый релиз'
         assert candidates[first]['driver'] == 'Тестовый водитель'
         assert candidates[first]['vehicle'] == 'Тестовый автомобиль'
         assert request(bot, base, LOOKUP, {'container': 'ZZZX0000000'}, headers)['candidates'] == []
-        for forbidden in (grey, failed, archived, other):
+        for forbidden in (grey, archived):
             body = mark(forbidden, {'AO': 'да'}, candidates[first]['selection'])
             assert request(bot, base, MARKS, body, headers, 409)['error']['code'] == 'trip_not_eligible'
+        for trip in read_only:
+            body = mark(trip, {'AO': 'да'}, candidates[trip]['selection'])
+            assert request(bot, base, MARKS, body, headers, 409)['error']['code'] == 'trip_not_eligible'
+            sql.execute("SELECT COUNT(*) FROM change_history WHERE record_id=%s AND field_key='AO'", (trip,))
+            assert sql.fetchone()[0] == 0
+        changing = allowed[-1]
+        before_status_change = mark(changing, {'AO': 'да'}, candidates[changing]['selection'])
+        sql.execute("UPDATE records SET values_json=JSON_SET(values_json,'$.A','Выгружают') WHERE id=%s", (changing,))
+        assert request(bot, base, MARKS, before_status_change, headers, 409)['error']['code'] == 'trip_not_eligible'
+        assert find()[changing]['canMark'] is False
 
         for invalid in ({'H': container}, {'AP': 'нет'}, {'AR': '2026-02-30'}, {'AO': 'да', 'A': 'в пути'}):
             request(bot, base, MARKS, mark(first, invalid), headers, 400)
@@ -148,7 +162,7 @@ def run(copy, http_port, db_port):
         sql.execute("SELECT JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.AO')),JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.AR')) "
                     'FROM records WHERE id=%s', (first,))
         assert sql.fetchone() == ('ручная отметка', '09.12.2026')
-        print('PASS: key scope, lookup and duplicates, statuses, archive, row shift, validation, replay, '
+        print('PASS: key scope, lookup and duplicates, read/write statuses, archive, row shift, validation, replay, '
               'manual and concurrent changes, H recheck, date, audit and realtime outbox')
         print(f'Synthetic container for acceptance: {container}')
 
