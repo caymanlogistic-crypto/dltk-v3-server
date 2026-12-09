@@ -6,7 +6,9 @@ require_once __DIR__.'/WorkspaceOnecPages.php';
 function client_invoice_catalog(bool $write=false): int {
     crone_require_admin();
     workspace_role_matrix_require('catalog.clients');
-    $catalog=(int)(workspace_client_grid_catalog()['id']??0);
+    $directory=workspace_client_grid_catalog();
+    if (!$directory) throw new ApiError('forbidden','Справочник «Клиенты» недоступен.',403);
+    $catalog=(int)$directory['id'];
     workspace_require('catalog',(string)$catalog,$write?'edit':'view');
     return $catalog;
 }
