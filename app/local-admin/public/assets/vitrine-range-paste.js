@@ -178,6 +178,7 @@
           const carrierCopy=tripGrid && value!=='' && column==='S' && ref?.column==='S' && cell?.hasAttribute('data-trip-transport-editor');
           const transportCopy=tripGrid && value!=='' && ['O','S'].includes(column) && ref?.column===column;
           const expenseCopy=withExpense && column==='Y' && cell?.hasAttribute('data-expense-carrier-message');
+          const dropoffCopy=column==='M' && ref?.column==='M' && value!=='' && cell && requiresForm(cell);
           const allowedCopy=carrierCopy || expenseCopy;
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
           if (wholeRows && ((!allowedCopy && !writable(cell)) || (requiresForm(cell) && ref?.column!==column))) continue;
@@ -193,7 +194,7 @@
           })) continue;
           check(cell,allowedCopy);
           const change=rememberBefore(cell);
-          if (wholeRows && value===change.before && !(transportCopy && column==='O') &&
+          if (wholeRows && value===change.before && !(transportCopy && column==='O') && !dropoffCopy &&
               !(tripGrid && column==='Y' && ref?.column==='Y' && value!=='')) continue;
           if (value!=='' && requiresForm(cell) && ref?.column!==column) {
             throw new Error('Откройте форму «Сдача» для выбора точки.');
