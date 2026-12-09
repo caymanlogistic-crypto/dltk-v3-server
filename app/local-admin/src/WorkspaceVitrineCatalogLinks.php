@@ -121,7 +121,10 @@ function vitrine_apply_catalog_dependents(array &$values,array $references,array
     foreach ($links as $source=>$link) {
         if ($link['kind']==='edo-counterparties') {
             $reference=$references[$source]??null;
-            if (!$reference || $reference['catalogId']!==$link['id']) continue;
+            if (!$reference || $reference['catalogId']!==$link['id']) {
+                if ($link['target']===WORKSPACE_TRIP_OBSERVER_EDO_COLUMN) $values[$link['target']]='';
+                continue;
+            }
             $entryId=$reference['id'];
         } elseif (in_array($link['kind'],['clients','carriers'],true)) {
             $entryId=vitrine_trip_people_source_id($link,$references[$source]??null,$names[$source]??[],workspace_string($values[$source]??''));
@@ -244,6 +247,9 @@ function vitrine_derived_catalog_columns(array $links): array {
 }
 
 function vitrine_require_manual_field(array $table,string $column): void {
+    if ($table['slug']==='vyvoz' && $column===WORKSPACE_TRIP_OBSERVER_EDO_COLUMN) {
+        throw new ApiError('derived_field','Данные берутся из справочника. Эту ячейку нельзя редактировать.',403);
+    }
     if ($table['slug']==='vyvoz' && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || $column===WORKSPACE_TRIP_IDLE_INVOICE_COLUMN || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {
         throw new ApiError('readonly',WORKSPACE_TRIP_INVOICE_EDIT_NOTE,403);
     }

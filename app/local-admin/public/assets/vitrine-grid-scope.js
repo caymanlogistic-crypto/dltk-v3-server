@@ -30,6 +30,7 @@
       params.set('tripOperationColumns','1');
       params.set('tripServiceSubtotals','1');
       params.set('tripManualServiceColumns','1');
+      params.set('tripObserverEdo','1');
     }
     if (['entries','terminal-discounts'].includes(catalog) && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/vitrine/rows' && catalog === 'entries' && pageFilters.get('quickCatalog') === 'E') {

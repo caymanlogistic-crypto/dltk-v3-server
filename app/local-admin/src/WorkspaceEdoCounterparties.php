@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_TRIP_OBSERVER_EDO_COLUMN = 'DP';
+
 function workspace_edo_party_roles(): array {
     return ['G'=>'Грузоотправитель','H'=>'Заказчик','I'=>'Грузополучатель','J'=>'Наблюдатель'];
 }
@@ -14,7 +16,7 @@ function workspace_edo_party_role_choices(): array {
 }
 
 function workspace_edo_party_links(): array {
-    return ['AA'=>['G','AB'],'AC'=>['H','AD'],'AE'=>['I','AF'],'AG'=>['J',null]];
+    return ['AA'=>['G','AB'],'AC'=>['H','AD'],'AE'=>['I','AF'],'AG'=>['J',WORKSPACE_TRIP_OBSERVER_EDO_COLUMN]];
 }
 
 function workspace_edo_party_profile(array $input): array {

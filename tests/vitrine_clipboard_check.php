@@ -417,6 +417,16 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     'Every filtered column must have a matching condition');
 (static function (): void {
     require_once dirname(__DIR__).'/app/local-admin/src/Workspace.php';
+    $observerEdo=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
+    $settings=['order'=>['AH','AG','H'],'hidden'=>['AH'],'pinned'=>['H'],'widths'=>['AG'=>230]];
+    verify(workspace_prune_preference_columns($settings,['H','AG',$observerEdo,'AH'],'vyvoz')===
+        array_replace($settings,['order'=>['AH','AG',$observerEdo,'H']]),
+        'The observer operator follows AG in a saved order without changing other preferences');
+    $columns=[['letter'=>'AG'],['letter'=>$observerEdo,'tripObserverCatalog'=>1],['letter'=>'AH']];
+    verify(array_column(workspace_trip_view_columns($columns,''),'letter')===['AG',$observerEdo,'AH'] &&
+        array_column(workspace_trip_view_columns($columns,'terminal-expenses'),'letter')===['AG','AH'] &&
+        array_column(workspace_trip_view_columns($columns,'counterparty-settlements'),'letter')===['AG','AH'],
+        'The observer operator only expands the main trip view');
     $currentTable=['id'=>1,'slug'=>'vyvoz','title'=>'Автовывоз'];
     $data=['table'=>$currentTable,'tripDateToday'=>'2026-12-03','tripGeneralDrafts'=>[]];
     $columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],
