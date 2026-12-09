@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=1&stable-trip-toolbar=2'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -417,7 +417,7 @@ if ($tripViewFragment) ob_start();
           $settingsViewLabel=$label;
         ?>
         <?php if (!$firstView): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; $firstView=false; ?>
-        <span class="vitrine-trip-view-tab" data-trip-view-label="<?= $escape($label) ?>">
+        <span class="vitrine-catalog-actions">
           <a class="vitrine-tariff-back" data-trip-view-link="<?= $escape($view) ?>"
              href="<?= $escape($viewUrl('/vitrine?'.http_build_query($query))) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
             <?php if ($selected): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
@@ -434,18 +434,20 @@ if ($tripViewFragment) ob_start();
         <?php foreach (['tripStatus','tripClient'] as $filter): ?>
           <?php if (isset($tripViewQuery[$filter])): ?><input type="hidden" name="<?= $escape($filter) ?>" value="<?= $escape($tripViewQuery[$filter]) ?>"><?php endif; ?>
         <?php endforeach; ?>
-        <div class="vitrine-trip-search-controls">
-          <?php if (isset($data['terminalPickupFilter'])): ?>
-            <div class="vitrine-directory-visibility" data-terminal-pickup-filter="<?= $escape($data['terminalPickupFilter']) ?>"></div>
-          <?php endif; ?>
-          <?php $searchValue=workspace_vyvoz_filter('q'); $searchLabel='Поиск по рейсам'; $searchProgress='Поиск рейсов…';
-          require __DIR__.'/vitrine-search-field.php'; ?>
-        </div>
+        <?php if (isset($data['terminalPickupFilter'])): ?>
+          <div class="vitrine-directory-visibility" data-terminal-pickup-filter="<?= $escape($data['terminalPickupFilter']) ?>"></div>
+        <?php endif;
+        $searchValue=workspace_vyvoz_filter('q'); $searchLabel='Поиск по рейсам'; $searchProgress='Поиск рейсов…';
+        require __DIR__.'/vitrine-search-field.php'; ?>
+        <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
+        <?php if (!$rowArchive): ?>
         <div class="vitrine-catalog-actions" role="group" aria-label="Действия с рейсами">
-          <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
           <?php require __DIR__.'/vitrine-undo-button.php'; ?>
-          <?php if (!$rowArchive) require __DIR__.'/vitrine-day-jump-button.php'; ?>
+          <?php require __DIR__.'/vitrine-day-jump-button.php'; ?>
         </div>
+        <?php else: ?>
+        <?php require __DIR__.'/vitrine-undo-button.php'; ?>
+        <?php endif; ?>
       </form>
       <?php else: ?>
       <?php require __DIR__.'/vitrine-grid-settings-button.php'; ?>
