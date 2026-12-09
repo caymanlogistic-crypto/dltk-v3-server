@@ -22,12 +22,13 @@ for (const row of [9,310,399,899,901]) assert.equal(rangeContainsRow(ranges,row)
 
 const from='2026-12-03',to='2026-12-04';
 const oldSlots={before:[[1,10000]],next:1},newSlots={before:[[0,10000]],next:1};
-const projectFor=({search='',slots=oldSlots,active=true}={})=>vm.runInNewContext(
+const projectFor=({search='',slots=oldSlots,active=true,depot=false}={})=>vm.runInNewContext(
   extract('async function projectTripOrder(','  async function refreshManifest(')+'; projectTripOrder',{
     activeTrips:active,ids:[11,12,13],positions:new Map([['11',0],['12',1],['13',2]]),manifestToday:to,
     window:{VitrineCalendar:{todayKey:()=>to}},crypto:webcrypto,TextEncoder,
     dateLayout:{keyAt:index=>[from,from,to][index],groupSlotProjection:day=>day===from ? slots : null},
     requestedSearch:search,appliedSearch:search,appliedTripFilter:'none',noTripFilter:'none',appliedColumnFilters:'{}',
+    onlyDepotTrips:()=>depot,
   });
 const signature=input=>createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -78,6 +79,7 @@ async function checkOrder() {
   const project=projectFor();
   const order={today:to,after:true,slots:[newSlots,null],
     signature:signature([from,to,[11,12],[13],[12],[13,11],[oldSlots,null],[newSlots,null]])};
+  assert.equal(await projectFor({depot:true})({row:11,target:13,order}),null);
   assert.deepEqual(plain(await project({row:11,target:13,order})),{
     before:{[from]:[11,12],[to]:[13]},after:{[from]:[12],[to]:[13,11]},slots:{[from]:newSlots},
   });

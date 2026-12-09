@@ -496,9 +496,19 @@ function workspace_search_visible_grid(array $table,string $rows,array $args,str
 
 function workspace_manifest_payload(array $table,bool $archive,?bool $groupTripsByDate=null): array {
     $filters=workspace_column_filters($table);
+    $terminalPickupFilter=workspace_terminal_pickup_filter($table);
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
+    if ($terminalPickupFilter==='depot') {
+        $matching=[];
+        foreach (workspace_column_filter_table_values($table,$ids,$archive,['E'=>true]) as $id=>$row) {
+            $name=trim($row['E']??'');
+            if (workspace_terminal_tariff_base($name)!==$name) $matching[$id]=true;
+        }
+        $ids=array_values(array_filter($ids,static fn(int $id): bool=>isset($matching[$id])));
+    }
     if ($filters) $ids=workspace_filter_table_rows($table,$ids,$archive,$filters);
     $state=['columnFilters'=>(object)$filters];
+    if ($terminalPickupFilter!==null) $state['terminalPickupFilter']=$terminalPickupFilter;
     if (!$archive && $table['slug']==='international') {
         require_once __DIR__.'/WorkspaceInternationalDates.php';
         $order=workspace_international_date_order($table,$ids);

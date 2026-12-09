@@ -826,6 +826,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         'unloadOptions'=>$unloadOptions,'unloadClients'=>$entriesByName['B']??[],'containerTypeRules'=>$containerTypeRules,
         'orderStatusEnabled'=>$orderStatusEnabled,'fieldColorLists'=>$fieldColorLists,'preferences'=>$preferences,'initialTripWindow'=>$initialWindow,
         'tripGeneralDrafts'=>$manifest['tripGeneralDrafts']??[],'tripRowMenu'=>$tripRowMenu,
+        'terminalPickupFilter'=>$manifest['terminalPickupFilter']??null,
         'tripDeliveredOverride'=>$isAvtovyvoz && !$archive && workspace_trip_delivered_can_confirm()];
 }
 

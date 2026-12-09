@@ -356,6 +356,35 @@ function workspace_trip_vat_display_preferences(array $grid,int $userId,?array $
     return ['settings'=>$personal+workspace_trip_vat_display_defaults(workspace_current_role_codes()),'version'=>$version];
 }
 
+function workspace_terminal_pickup_filter_available(array $grid): bool {
+    return ($grid['slug']??null)==='vyvoz' && ($_GET['tripView']??null)==='terminal-expenses'
+        && workspace_role_matrix_can(workspace_role_matrix_trip_view('terminal-expenses'))
+        && workspace_can('field','E','view',$grid['id']);
+}
+
+function workspace_terminal_pickup_filter_key(int $userId): string {
+    return 'grid_terminal_pickup_filter_'.$userId;
+}
+
+function workspace_terminal_pickup_filter(array $grid): ?string {
+    if (!workspace_terminal_pickup_filter_available($grid)) return null;
+    $key=workspace_terminal_pickup_filter_key((int)workspace_current_user()['id']);
+    return wquery('SELECT JSON_UNQUOTE(value) FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn()==='all' ? 'all' : 'depot';
+}
+
+function workspace_save_terminal_pickup_filter(array $grid,int $userId,array $patch): array {
+    if (!workspace_terminal_pickup_filter_available($grid)) {
+        throw new ApiError('forbidden','Фильтр по постановке недоступен для этого вида.',403);
+    }
+    $mode=$patch['terminalPickupFilter'];
+    if (count($patch)!==1 || !in_array($mode,['all','depot'],true)) {
+        throw new ApiError('invalid_preferences','Выберите вариант показа рейсов.');
+    }
+    wquery('INSERT INTO workspace_meta(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+        [workspace_terminal_pickup_filter_key($userId),wjson($mode)]);
+    return ['terminalPickupFilter'=>$mode];
+}
+
 function workspace_preferences(array $grid, ?array $body = null): array {
     $userId = (int)workspace_current_user()['id'];
     $systemLayout=($_GET['layoutScope']??null)==='system';
@@ -366,6 +395,9 @@ function workspace_preferences(array $grid, ?array $body = null): array {
     $hasPersonalColors=workspace_role_matrix_can('colors.personal');
     $patch=$body['changes']??null;
     if ($patch!==null && !is_array($patch)) throw new ApiError('invalid_preferences','Некорректные изменения настроек.');
+    if ($patch!==null && array_key_exists('terminalPickupFilter',$patch)) {
+        return workspace_save_terminal_pickup_filter($grid,$userId,$patch);
+    }
     $vatChanges=$patch['tripVatDisplay']??null;
     if ($patch!==null && array_key_exists('tripVatDisplay',$patch)) {
         if ($systemLayout || !workspace_trip_vat_display_supported($grid) || !is_array($vatChanges) || !$vatChanges) {
