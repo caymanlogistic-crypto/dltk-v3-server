@@ -111,9 +111,9 @@ try {
     }
     $tabIssue = $_GET['tabIssue'] ?? null;
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
-        && (in_array($path, ['/vitrine', '/vitrine/'], true)
+        && (in_array($path, ['/vitrine', '/vitrine/', '/accounting/invoice-templates'], true)
             || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
-        $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
+        $tabMessageEmbedded = in_array($path,['/vitrine','/vitrine/'],true) && isset($_GET['quickCatalog']);
         if ($tabMessageEmbedded) {
             require_once __DIR__.'/src/Vitrine.php';
             vitrine_quick_catalog_validate_directory($_GET['quickCatalog'], vitrine_directory_requested());
@@ -123,6 +123,13 @@ try {
         unset($query['tabIssue']);
         $tabRetryUrl = app_url_path($path).($query ? '?'.http_build_query($query) : '');
         require __DIR__.'/views/vitrine.php';
+        return;
+    }
+    if ($path==='/accounting/invoice-templates') {
+        require_once __DIR__.'/src/WorkspaceClientInvoices.php';
+        client_invoice_catalog();
+        require_once __DIR__.'/src/Vitrine.php';
+        render_vitrine(invoiceTemplatesView:true);
         return;
     }
     if ($path === '/workspace' && $workspaceSection === 'users') {

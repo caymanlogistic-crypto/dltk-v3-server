@@ -21,7 +21,7 @@ $isCroneDirectory = $directory==='crone';
 $isOnecData = $directory==='onec-data';
 $isKonturData = $directory==='kontur-data';
 $clientCatalog = $directory === 'clients';
-$canUseClientInvoice = $clientCatalog && in_array('superadmin',workspace_current_role_codes(),true);
+$invoiceTemplatesView = $invoiceTemplatesView ?? false;
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
 $terminalDiscountDirectory = $data['terminalDiscountDirectory'] ?? null;
@@ -39,7 +39,7 @@ $tripRowMenu = $data['tripRowMenu'] ?? null;
 $rowRelatedLabel = $directory ? ($catalogGrid['relatedLabel']??null)
     : (($tripRowMenu['history']??workspace_role_matrix_can('journal.history'))?'История строки':null);
 $showRowActions = $tripRowMenu===null ? ($canManageRows || $canDeleteRows || $rowRelatedLabel
-    || $isIntegrationDirectory || $canManageDiscountRows || $canUseClientInvoice) : in_array(true,$tripRowMenu,true);
+    || $isIntegrationDirectory || $canManageDiscountRows) : in_array(true,$tripRowMenu,true);
 if ($tripRowMenu!==null) {
     $canDeleteRows = $canDeleteRows && ($_GET['archive']??null)!=='all' && workspace_role_matrix_can('trip.delete');
 }
@@ -67,10 +67,15 @@ $catalogFolders = [
         'fleet-drivers' => null,
         'edo-counterparties' => null,
     ],
-    'Тех. справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
 ];
+if (in_array('superadmin',workspace_current_role_codes(),true) && workspace_role_matrix_can('catalog.clients')
+    && workspace_client_grid_catalog()) {
+    $catalogFolders['Бухгалтерия']=[
+        'invoice-templates'=>['title'=>'Шаблоны счетов','url'=>'/accounting/invoice-templates','current'=>$invoiceTemplatesView],
+    ];
+}
 $boundCatalogMenu = $documentColorMenu = [];
-$isGroupedCatalog = $clientCatalog;
+$isGroupedCatalog = $clientCatalog || $invoiceTemplatesView;
 $currentCatalogId = in_array($directory,['entries','terminal-discounts'],true) ? (int)($catalogGrid['id'] ?? 0) : 0;
 $previewTable = vitrine_login_preview_table();
 if ($previewTable && !in_array($previewTable['id'],array_column($workspaceTables,'id'),true)) $workspaceTables[] = $previewTable;
@@ -344,10 +349,10 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&shared-row-operations=1&client-invoice=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&shared-row-operations=1')) ?>"></script>
   <?php endif; ?>
-  <?php if ($canUseClientInvoice): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=5')) ?>"></script>
+  <?php if ($invoiceTemplatesView): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=accounting')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=1')) ?>"></script>
@@ -392,6 +397,8 @@ if ($tripViewFragment) ob_start();
     <?php require __DIR__.'/vitrine-role-access.php'; ?>
     <?php elseif (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
+    <?php elseif ($invoiceTemplatesView): ?>
+    <?php require __DIR__.'/vitrine-invoice-templates.php'; ?>
     <?php else: ?>
     <?php if ($terminalTariffs !== null): ?>
       <?php require __DIR__.'/vitrine-terminal-tariffs.php'; ?>
@@ -490,7 +497,6 @@ if ($tripViewFragment) ob_start();
     if (in_array(true,array_column($columns,'tripUnloadContacts'),true)) require __DIR__.'/vitrine-trip-unload-contacts-dialog.php';
     if (in_array(true,array_column($columns,'tripServicesCard'),true)) require __DIR__.'/vitrine-trip-services-dialog.php'; ?>
     <?php if ($invoiceGroups) require __DIR__.'/vitrine-trip-invoices-dialog.php'; ?>
-    <?php if ($canUseClientInvoice) require __DIR__.'/vitrine-client-invoice-dialog.php'; ?>
     <?php if ($isIntegrationDirectory): foreach (WORKSPACE_INTEGRATION_ROWS as $integrationRow): ?>
     <form id="integration-<?= $escape($integrationRow['provider']) ?>" method="post" autocomplete="off" hidden></form>
     <?php endforeach; endif; ?>

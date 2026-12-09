@@ -6,11 +6,11 @@ require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceClientInvoices.php';
 
 if (PHP_SAPI!=='cli') exit(1);
-$options=getopt('', ['actor:', 'input:', 'apply']);
+$options=getopt('', ['actor:', 'input:', 'apply', 'base']);
 $actorId=filter_var($options['actor']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 $source=$options['input']??null;
 if (!$actorId || !is_string($source) || !is_file($source)) {
-    fwrite(STDERR,"Usage: php tools/seed_client_invoice_templates.php --actor ID --input PRIVATE_FILE [--apply]\n");
+    fwrite(STDERR,"Usage: php tools/seed_client_invoice_templates.php --actor ID --input PRIVATE_FILE [--base] [--apply]\n");
     exit(2);
 }
 $db=workspace_db();
@@ -26,6 +26,9 @@ try {
     $catalogId=(int)(workspace_client_grid_catalog()['id']??0);
     $db->beginTransaction();
     $outcome=[];
+    $seedBase=array_key_exists('base',$options) && (int)client_invoice_template(0)['revision']===0;
+    $baseCodes=null;
+    $baseSource=null;
     foreach ($configuration as $item) {
         $inn=workspace_client_validate_requisites(['D'=>$item['inn']??null])['D'];
         $kpp=client_invoice_text($item['kpp']??null,9,'КПП');
@@ -35,12 +38,14 @@ try {
             || !is_array($base) || !$base || array_diff($base,$expected)) {
             throw new InvalidArgumentException('Укажите ИНН, КПП и коды услуг с основными позициями.');
         }
+        $baseCodes=$baseCodes===null ? $base : array_values(array_intersect($baseCodes,$base));
         $entries=wquery("SELECT e.id FROM catalog_entries e JOIN workspace_meta m ON m.key=CONCAT('client_requisites_',e.id)
             WHERE e.catalog_id=? AND e.active=1 AND JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.D'))=? ORDER BY e.id FOR UPDATE",
             [$catalogId,$inn])->fetchAll(PDO::FETCH_COLUMN);
         if (count($entries)!==1) throw new RuntimeException('ИНН должен соответствовать одной активной карточке ERP.');
         $client=client_invoice_context((int)$entries[0],true);
-        if ((int)client_invoice_template($client['id'])['revision']>0) {
+        $exists=(int)client_invoice_template($client['id'])['revision']>0;
+        if ($exists && (!$seedBase || $baseSource!==null)) {
             $outcome[]=['client'=>$client['id'],'status'=>'exists'];
             continue;
         }
@@ -53,8 +58,22 @@ try {
             throw new RuntimeException('Часть согласованных услуг не найдена в проведённых счетах или номенклатуре.');
         }
         $details=client_invoice_details($client,$suggestion);
+        $baseSource??=$details;
+        if ($exists) {
+            $outcome[]=['client'=>$client['id'],'status'=>'exists'];
+            continue;
+        }
         if ($apply) client_invoice_store_template($client,0,$details);
         $outcome[]=['client'=>$client['id'],'status'=>$apply ? 'saved' : 'ready','services'=>count($details['lines'])];
+    }
+    if ($seedBase) {
+        if (!$baseCodes || !$baseSource) throw new RuntimeException('Общие услуги для базового шаблона не найдены.');
+        $baseSource['lines']=array_values(array_filter($baseSource['lines'],
+            static fn(array $line): bool=>in_array($line['code'],$baseCodes,true)));
+        $context=client_invoice_context(0,true);
+        $details=client_invoice_details($context,$baseSource);
+        if ($apply) client_invoice_store_template($context,0,$details);
+        $outcome[]=['base'=>true,'status'=>$apply ? 'saved' : 'ready','services'=>count($details['lines'])];
     }
     if ($apply) $db->commit();
     else $db->rollBack();
