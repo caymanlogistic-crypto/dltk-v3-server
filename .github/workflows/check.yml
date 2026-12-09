@@ -48,6 +48,7 @@ jobs:
           node tests/vitrine_realtime_projection_check.cjs
           node tests/vitrine_directory_export_check.cjs
           node tests/vitrine_container_paste_check.cjs
+          node tests/vitrine_offscreen_copy_check.cjs
           php tests/workspace_directory_excel_header_check.php
           php tests/workspace_undo_scope_check.php
           php tests/onec_data_sync_check.php

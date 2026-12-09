@@ -2227,7 +2227,10 @@
     if (active || !event.clipboardData || !range) return;
     const wholeRows=Boolean(clipboardRowContext(event) && range.rowSelection().length);
     const cell=eventCell(event);
-    if (!cell && !wholeRows) return;
+    if (!cell && !wholeRows) {
+      const gridBackground=event.target===document.body || event.target.matches('.vitrine-table-scroll');
+      if (!isTripGrid || !gridBackground || document.querySelector('dialog[open]') || window.getSelection()?.isCollapsed===false) return;
+    }
     range.copy(cell,event,wholeRows).catch(error=>report(error.message || 'Не удалось скопировать диапазон.','danger'));
   });
   on(document,'paste', event => {
@@ -2396,6 +2399,7 @@
   },{passive:true});
   on(window,'resize', fitEditor);
   window.VitrineGrid=Object.freeze({select,focusInitialTripCell,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
+    tripSelection:()=>tripGridUsed ? remembered : null,
     openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),
     editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,fieldColorStatusLabel,colorStatusControl,invalidateOrderStatusOptions,
