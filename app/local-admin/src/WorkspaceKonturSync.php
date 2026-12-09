@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/Integrations.php';
 require_once __DIR__.'/WorkspaceCrone.php';
+require_once __DIR__.'/WorkspaceKonturEpl.php';
 
 const KONTUR_SYNC_PAGE_SIZE=100;
 const KONTUR_SYNC_MAX_SKIP=9799;
@@ -319,6 +320,23 @@ function kontur_sync_run(?callable $transport=null,?callable $archive=null): str
                 default=>null,
             };
             $archiveCheck['tls']=$count>0;
+            $eplStarted=hrtime(true);
+            try {
+                $eplDownload=$archive===null
+                    ? static fn(string $key,array $requests): array=>integration_kontur_download_archives($key,$requests,true)
+                    : $download;
+                $epl=kontur_epl_sync($box,$key,$begin,$transport,$eplDownload);
+                $eplCheck=integration_kontur_diagnostics('ЭПЛ',$eplStarted,null,$epl['updated'])+['updated'=>$epl['updated']];
+                if ($epl['pending']>0) {
+                    $eplCheck['resource'].=' · архивов в очереди '.$epl['pending'];
+                    $eplCheck['outcome']='partial';
+                    $eplCheck['http']=$epl['http'];
+                    $outcome='partial';
+                }
+            } catch (Throwable $eplError) {
+                $eplCheck=integration_kontur_diagnostics('ЭПЛ',$eplStarted,$eplError,0);
+                $outcome='partial';
+            }
             $db=workspace_db();
             $db->beginTransaction();
             try {
@@ -327,7 +345,7 @@ function kontur_sync_run(?callable $transport=null,?callable $archive=null): str
                     synced_through=fresh.synced_through, event_cursor=fresh.event_cursor',
                     [$box,wjson($organization),$to->format('Y-m-d H:i:s'),$cursor]);
                 wquery('UPDATE crone_job_schedules SET last_success_at=UTC_TIMESTAMP(6) WHERE job_key=?',[CRONE_KONTUR_JOB]);
-                kontur_sync_write_journal($id,$outcome,$started,[...$checks,$archiveCheck]);
+                kontur_sync_write_journal($id,$outcome,$started,[...$checks,$archiveCheck,$eplCheck]);
                 $db->commit();
             } catch (Throwable $error) {
                 $db->rollBack();

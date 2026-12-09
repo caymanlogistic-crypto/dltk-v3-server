@@ -13,6 +13,10 @@
     if (catalog==='onec-data') {
       params.set('tab',pageFilters.get('tab')||'clients');
     }
+    if (catalog==='kontur-data') {
+      params.set('tab',pageFilters.get('tab')||'etrn');
+      if (pageFilters.has('id')) params.set('id',pageFilters.get('id'));
+    }
     const tripLayoutEndpoint = !catalog && tableSlug==='vyvoz'
         && ['/api/workspace/manifest','/api/vitrine/cell'].includes(path);
     if (!catalog && tableSlug==='vyvoz' && tripView
