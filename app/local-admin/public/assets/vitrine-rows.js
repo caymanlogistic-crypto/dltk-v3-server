@@ -1404,6 +1404,7 @@
         manifestVersion++;generation++;navigationGeneration++;navigation=null;pending.clear();loaded.clear();first=last=-1;
         const allowed=new Set(ids);
         window.VitrineGrid?.clearUnavailableSelection?.(allowed);
+        if (tripGrid && selectionChanged) window.VitrineRange?.clearSelection?.();
         const reloadRanges=[...rowRangesToReload.values()].flat();
         // Explicit trip rows are identical across searches and filters within the same view.
         const discardSelectionRows=!tripGrid && selectionChanged;

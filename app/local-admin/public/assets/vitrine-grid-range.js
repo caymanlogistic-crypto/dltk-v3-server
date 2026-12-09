@@ -200,13 +200,16 @@
     if (event.button!==0 || grid.editing() || grid.rangeBusy() || event.target.closest('button, a, input, select, textarea')) return;
     const cell = event.target.closest(cellSelector);
     if (!cell) return;
-    const current = table.querySelector('.is-current-cell');
-    if (event.shiftKey && current) {
-      event.preventDefault();
-      event.stopPropagation();
-      extend(range?.anchor??point(current),point(cell));
-      swallowClick=true;
-      return;
+    if (event.shiftKey) {
+      const current = table.querySelector('.is-current-cell');
+      const anchor = range?.anchor ?? (current ? point(current) : grid.tripSelection?.());
+      if (anchor && rows.rangeRows().includes(anchor.row) && rows.visibleColumns().includes(anchor.column)) {
+        event.preventDefault();
+        event.stopPropagation();
+        extend(anchor,point(cell));
+        swallowClick=true;
+        return;
+      }
     }
     if (selectedRows.size) clearRows();
     clearSelection();
@@ -283,7 +286,9 @@
     const control=event.target.closest('button,a,input,select,textarea,[contenteditable="true"],dialog,[role="menu"]');
     const header=control && event.key!=='Escape' ? null : event.target.closest(rowHeaders);
     const cell=event.target.closest(cellSelector);
-    const focusLeftViewport=(range || copiedRange || selectedRows.size) && (event.target===document.body || event.target===scroll);
+    const gridBackground=event.target===document.body || event.target===scroll;
+    const remembered=gridBackground ? grid.tripSelection?.() : null;
+    const focusLeftViewport=gridBackground && (range || copiedRange || selectedRows.size || remembered);
     if (event.key==='Delete' && selectedRows.size && !control && (header || cell || focusLeftViewport) &&
       !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
       !grid.editing() && !grid.rangeBusy() && !document.querySelector('dialog[open]')) {
@@ -313,11 +318,15 @@
     }
     const movement = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]}[event.key];
     if (!event.shiftKey || !movement || event.altKey || event.ctrlKey || event.metaKey) return;
+    const anchor=range?.anchor ?? (cell ? point(cell) : remembered);
+    if (!anchor) return;
     event.preventDefault();
     event.stopPropagation();
-    const anchor=range?.anchor??point(cell), end=range?.end??anchor;
+    const end=range?.end??anchor;
     const rowKeys=rows.rangeRows(), columns=rows.visibleColumns();
-    const row=rowKeys[rowKeys.indexOf(end.row)+movement[0]], column=columns[columns.indexOf(end.column)+movement[1]];
+    const rowIndex=rowKeys.indexOf(end.row), columnIndex=columns.indexOf(end.column);
+    if (rowIndex<0 || columnIndex<0) return;
+    const row=rowKeys[rowIndex+movement[0]], column=columns[columnIndex+movement[1]];
     if (!row || !column) return;
     extend(anchor,{row,column});
     rows.revealRangeEnd(row,column).catch(report);
@@ -551,8 +560,8 @@
 
   async function copySelection(cell,event,wholeRows,keys) {
     const area=wholeRows || selectedRows.size
-      ? {rowKeys:keys??rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : addresses(cell);
-    if (!area.rowKeys.length) return;
+      ? {rowKeys:keys??rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : cell ? addresses(cell) : bounds();
+    if (!area?.rowKeys.length) return;
     event?.preventDefault();
     const protectedHeaders=area.wholeRows ? 'thead th:is([data-no-copy],[data-no-row-copy])' : 'thead th[data-no-copy]';
     const protectedColumns=new Set(Array.from(table.querySelectorAll(protectedHeaders),header=>header.dataset.column));
