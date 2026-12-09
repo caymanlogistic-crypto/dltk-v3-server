@@ -107,14 +107,15 @@ async function checkSeries() {
     const element={
       dataset:{rowNumber:row,...(draft ? {tripDraftAnchor:'7715'} : {})},
       hasAttribute:name=>name==='data-trip-draft' ? draft : name==='data-trip-day-slot' ? draft : name==='data-trip-delivered' && delivered,
-      querySelector:()=>cell,
+      querySelector:selector=>cells[selector?.match(/data-column="([A-Z]+)"/)?.[1]??'H']??null,
     };
-    const cell={
-      dataset:{row,column:'H',revision:'0',base:'base'},
+    const cells=Object.fromEntries(['H','M'].map(column=>[column,{
+      dataset:{row,column,revision:'0',base:'base',...(column==='M' ? {catalogId:'57'} : {})},
       classList:{contains:()=>false},
+      hasAttribute:()=>false,
       matches:()=>false,
       closest:name=>name==='[data-trip-draft]' && draft ? element : null,
-    };
+    }]));
     return element;
   };
   const records=new Map([
@@ -188,6 +189,17 @@ async function checkSeries() {
   assert.equal(writes[4].insertBeforeDraftAnchor,7715);
   assert.deepEqual(writes[4].insertRows,[Number(tail)]);
   assert.deepEqual(writes[4].cells,[]);
+
+  const linkedDropoff={value:'Учебный терминал',source:{
+    row:7714,column:'M',revision:2,baseHash:'source',value:'Учебный терминал',
+  }};
+  const wholeTrip={columns:['H','M'],wholeRows:true};
+  const anchor=records.get('7713').querySelector();
+  await window.VitrineRangePaste.paste(anchor,[[values[0][0],linkedDropoff]],wholeTrip);
+  assert.deepEqual(writes[5].cells.map(cell=>cell.column),['H','M']);
+  assert.deepEqual(writes[5].cells[1].source,linkedDropoff.source);
+  await window.VitrineRangePaste.paste(anchor,[[values[0][0],{value:linkedDropoff.value}]],wholeTrip);
+  assert.deepEqual(writes[6].cells.map(cell=>cell.column),['H']);
 }
 
 function checkWeightEditorClipboard() {

@@ -180,7 +180,7 @@
           const expenseCopy=withExpense && column==='Y' && cell?.hasAttribute('data-expense-carrier-message');
           const allowedCopy=carrierCopy || expenseCopy;
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
-          if (wholeRows && ((!allowedCopy && !writable(cell)) || requiresForm(cell))) continue;
+          if (wholeRows && ((!allowedCopy && !writable(cell)) || (requiresForm(cell) && ref?.column!==column))) continue;
           if (tripGrid && ['P','Q','R','S'].includes(column) && !(withExpense && column==='S') && ref?.column===column &&
               copiedVehicle?.value && copiedVehicle.source?.column==='O' && copiedVehicle.source.row===ref.row) continue;
           if (ref?.column===column && cell?.matches('[data-trip-service-result],[data-trip-storage-date]')) {
@@ -293,5 +293,5 @@
       });
     });
   }
-  window.VitrineRangePaste=Object.freeze({busy:()=>busy,paste,prepareClear,clear,undo,requiresForm});
+  window.VitrineRangePaste=Object.freeze({busy:()=>busy,paste,prepareClear,clear,undo});
 }, ['VitrineRangePaste']);
