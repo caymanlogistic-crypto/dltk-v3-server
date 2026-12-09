@@ -244,6 +244,14 @@ verify(vitrine_compact_display('legacy date','documentDate')==='legacy date','An
 foreach (['0830'=>'08:30','800'=>'08:00','8:00'=>'08:00','23:59'=>'23:59',''=>''] as $input=>$expected) {
     verify(vitrine_compact_input((string)$input,'time')===$expected,'Compact time normalizes '.$input);
 }
+verify(workspace_expense_vat_gross('1 234,56','gross','22')==='1 234,56','Gross expense preserves pasted kopecks');
+verify(workspace_expense_vat_gross('1 234,56','net','22')==='1 506,16','Expense from net rounds to kopecks');
+verify(workspace_expense_vat_amounts(150616,'gross','22')['net']===123456,'Expense from gross rounds to kopecks');
+verify(workspace_expense_vat_needs_review('50 000',null) && !workspace_expense_vat_needs_review('',null)
+    && !workspace_expense_vat_needs_review('0',null) && !workspace_expense_vat_needs_review('50 000','0')
+    && !workspace_expense_vat_needs_review('50 000','none'),'Only recorded expenses without a saved VAT rate need review');
+verify(workspace_expense_vat_rate('none')==='none' && workspace_expense_vat_rate('0')==='0'
+    && workspace_expense_vat_rate('15')===null,'No VAT, zero-rated VAT and unsupported rates stay distinct');
 foreach (['24:00','12:60','08','08:00:15'] as $input) {
     verify(vitrine_compact_input($input,'time')===null,'Compact time rejects '.$input);
 }
@@ -331,6 +339,8 @@ foreach ([
     '=2,5*(400-(-400))'=>'2000',
     '=5000/(−10+5)'=>'-1000',
     '=1/123456789*123456789*1000'=>'1000',
+    '=1 234 567 + 8'=>'1234575',
+    "=(1\u{00A0}234,50+1\u{202F}765,50)*2"=>'6000',
 ] as $formula=>$result) {
     verify(WorkspaceTripFormula::evaluate($formula)===$result,'Exact trip formula '.$formula);
 }
@@ -340,11 +350,15 @@ foreach (['w','W','км','КМ','km','KM','Км','kM'] as $alias) {
         && WorkspaceTripFormula::evaluate($formula,300)==='65000'
         && WorkspaceTripFormula::evaluate($formula,400)==='80000','Live mileage formula '.$alias);
 }
+verify(WorkspaceTripFormula::evaluate('=29 110*км',47)==='1368170','Expense formula treats grouped digits as one number');
 verify(!WorkspaceTripFormula::usesDistance('=20000+300*150'),'Numeric expense is independent of mileage');
 verify(!WorkspaceTripFormula::usesDistance('=20000+WK*150'),'Only whole mileage aliases are recognized');
 foreach ([
     '='=>'invalid_formula',
     '=2(2000)'=>'invalid_formula',
+    '=29 11*2'=>'invalid_formula',
+    '=29 1100*2'=>'invalid_formula',
+    '=1 234  567'=>'invalid_formula',
     '=sum(2,3)'=>'invalid_formula',
     '=20000+W*150'=>'invalid_formula',
     '=2000/(1-1)'=>'formula_division',

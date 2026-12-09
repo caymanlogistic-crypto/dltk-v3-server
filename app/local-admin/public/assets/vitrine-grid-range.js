@@ -668,6 +668,7 @@
     copy, copyHeader, parse, cellText, destination, addresses, transportRevisions,
     pendingRowCopy:()=>rowCopyInFlight,
     clipboardText:()=>clipboard?.text,
+    clipboardHtml:()=>clipboard && (clipboard.rowCopyId || clipboard.linkedCopyId) ? rangeHtml(clipboard) : '',
     restoreClipboard(state,area) {
       showClipboard(state);
       if (state.view===view) flashCopiedCells(state.copiedRange??area);
