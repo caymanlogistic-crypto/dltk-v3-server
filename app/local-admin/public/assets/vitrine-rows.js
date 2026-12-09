@@ -82,6 +82,8 @@
   const noTripFilter=tripFilterKey(new URLSearchParams());
   let appliedTripFilter=tripFilterKey(pageParams);
   let appliedColumnFilters=document.getElementById('vitrine-column-filters')?.content ?? '{}';
+  const terminalPickupFilter=document.querySelector('[data-terminal-pickup-filter]');
+  const onlyDepotTrips=()=>terminalPickupFilter?.dataset.terminalPickupFilter==='depot';
   const unfilteredTrips=()=>!appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}';
 
   function focusFirstTripRow() {
@@ -762,9 +764,13 @@
       prepared?.();
       return;
     }
-    const displayTop=plan?.top??scroll.scrollTop;
     const length=windowLength();
-    const visible=Math.max(1,Math.ceil(availableHeight()/height));
+    const viewportHeight=availableHeight();
+    // A shorter result must mount the window at the same offset the browser can display.
+    const displayTop=plan?.selectionChanged
+      ? Math.min(plan.top,Math.max(0,unitOffset(length)-viewportHeight))
+      : plan?.top??scroll.scrollTop;
+    const visible=Math.max(1,Math.ceil(viewportHeight/height));
     const viewportStart=Math.max(0,Math.min(length-1,unitAtOffset(displayTop)));
     const viewportEnd=Math.min(length,viewportStart+visible+1);
     if (windowCovers(viewportStart,viewportEnd,length)) {
@@ -1182,8 +1188,8 @@
   on(window,'vitrine-editor-closed',()=>{for(const row of cache.values())for(const patch of catalogPatches.values())applyCatalogPatch(row,patch);});
   let refreshTask=null,manifestRead=null,refreshAgain=false,manifestDeferred=false,keepAbsoluteTop=false,keepLiveWindow=false,manifestWriteEpoch=0;
   let filterRefresh=0,keepFilteredWindow=false;
-  function refreshActiveColumnFilters({keepVisible=false}={}) {
-    if (appliedColumnFilters==='{}') return;
+  function refreshActiveColumnFilters({keepVisible=false,pickupChanged=false}={}) {
+    if (appliedColumnFilters==='{}' && !(pickupChanged && onlyDepotTrips())) return;
     keepFilteredWindow ||= keepVisible;
     clearTimeout(filterRefresh);
     filterRefresh=setTimeout(()=>{
@@ -1247,7 +1253,7 @@
     if (!activeTrips || !dateLayout || !manifestToday || !order || order.today!==manifestToday ||
         order.today!==window.VitrineCalendar?.todayKey() || typeof order.after!=='boolean' ||
         !Array.isArray(order.slots) || order.slots.length!==2 || !/^[0-9a-f]{64}$/.test(order.signature) || !crypto.subtle ||
-        requestedSearch || appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}') return null;
+        requestedSearch || appliedSearch || appliedTripFilter!==noTripFilter || appliedColumnFilters!=='{}' || onlyDepotTrips()) return null;
     const sourceIndex=positions.get(String(row)),targetIndex=positions.get(String(target));
     if (sourceIndex===undefined || targetIndex===undefined || row===target) return null;
     const from=dateLayout.keyAt(sourceIndex),to=dateLayout.keyAt(targetIndex);
@@ -1308,7 +1314,7 @@
     if(refreshTask){refreshAgain=true;return refreshTask;}
     const reorderedGroups=requestedSearch ? (searchGroups?.search===requestedSearch && ids.length<searchGroups.limit ? searchGroups : null) : groups;
     let updated=!internationalRegister && reorderedGroups && !filtersChanged && requestedSearch===appliedSearch &&
-      appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && manifestToday && (!orderToday || orderToday===manifestToday) &&
+      appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && !onlyDepotTrips() && manifestToday && (!orderToday || orderToday===manifestToday) &&
       dateLayout?.reorderedManifest(ids,reorderedGroups,manifestToday,Boolean(requestedSearch));
     if (updated && requestedSearch && updated.rowIds.length>=searchGroups.limit) updated=null;
     let requestedEpoch=manifestWriteEpoch;
@@ -1358,7 +1364,9 @@
         const searchChanged=query!==appliedSearch;
         const tripFilter=tripFilterKey(new URL(urlRequested,location.href).searchParams);
         const columnFilters=JSON.stringify(result.columnFilters??{});
-        const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters;
+        const pickupFilterChanged=terminalPickupFilter && result.terminalPickupFilter!==undefined &&
+          result.terminalPickupFilter!==terminalPickupFilter.dataset.terminalPickupFilter;
+        const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters || pickupFilterChanged;
         const selectionChanged=searchChanged || filterChanged;
         window.VitrineColumnFilters?.sync(result.columnFilters??{});
         const generalDraftsChanged=tripDraftBody && result.tripGeneralDrafts &&
@@ -1418,6 +1426,10 @@
         }
         appliedTripFilter=tripFilter;
         appliedColumnFilters=columnFilters;
+        if (pickupFilterChanged) {
+          terminalPickupFilter.dataset.terminalPickupFilter=result.terminalPickupFilter;
+          terminalPickupFilter.dispatchEvent(new Event('vitrine:terminal-pickup-filter-changed'));
+        }
         setCounts();
         const top=hadRows && preserveViewport && !preserveLiveWindow && !searchChanged && !filterChanged
           ? physicalViewport.top : viewportTop(preserveLiveWindow ? physicalViewport : viewport);
@@ -1742,7 +1754,7 @@
     cachedRangeRows,
     readRangeRows,
     reportHiddenPastedRows(rowIds){
-      if (!appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}') return;
+      if (!appliedSearch && appliedTripFilter===noTripFilter && appliedColumnFilters==='{}' && !onlyDepotTrips()) return;
       const hidden=rowIds.filter(row=>!positions.has(String(row)));
       if (!hidden.length) return;
       const message=rowIds.length===1
@@ -1768,7 +1780,7 @@
       }
     },
     filterDirectory(query,{force=false}={}){
-      const replacePendingRead=query!==requestedSearch;
+      const replacePendingRead=force || query!==requestedSearch;
       requestedSearch=query;
       if(!force&&!replacePendingRead&&refreshTask)return query!==appliedSearch ? refreshTask : undefined;
       if(force||query!==appliedSearch||refreshTask)return refreshManifest({replacePendingRead});

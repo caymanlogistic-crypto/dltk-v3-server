@@ -49,7 +49,7 @@
         const orderDate=slug==='international' && patch.column===document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn;
         if (orderDate) window.VitrineRows?.refreshTripDates({dataset:{row:patch.row}});
         else if (!window.VitrineRows?.refreshMonthSummary(patch.column)) {
-          window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true});
+          window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true,pickupChanged:patch.column==='E'});
         }
       }
     }
@@ -90,7 +90,9 @@
       }
       const refreshed=patch.bindings?.some(binding=>binding.tableSlug===slug &&
         window.VitrineRows?.refreshMonthSummary(binding.fieldKey));
-      if (!refreshed) window.VitrineRows?.refreshActiveColumnFilters();
+      if (!refreshed) window.VitrineRows?.refreshActiveColumnFilters({
+        pickupChanged:patch.kind==='terminals-main' || patch.bindings?.some(binding=>binding.tableSlug===slug && binding.fieldKey==='E')
+      });
       if(patch.tableSlug&&patch.tableSlug!==slug)return;
       if (typeof patch.kind==='string' && patch.kind!=='' && patch.kind!=='status') return;
       fetch(window.DltkPaths.path('/api/vitrine/statuses?table='+encodeURIComponent(slug)),{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(data=>{if(data?.statuses){window.vitrineStatusCatalog=data;window.dispatchEvent(new CustomEvent('vitrine-statuses-updated',{detail:data}));}}).catch(()=>{});
