@@ -316,7 +316,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     unset($column);
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'])&&
-        $link['kind']!=='unload-points' && (!$projecting || isset($filterColumns[$link['target']])));
+        $link['kind']!=='unload-points' && (!$projecting || isset($filterColumns[$link['target']])) &&
+        ($link['target']!==WORKSPACE_TRIP_OBSERVER_EDO_COLUMN || isset($visibleFields[$link['target']])));
     $valueFields=$filterColumns;
     if ($projecting) {
         $valueFields+=$dependentLinks;
@@ -1253,7 +1254,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             if(!$historicalCatalog&&!$entry&&$value!=='')$entry=vitrine_find_catalog_entry($binding,$value,$link['kind']==='terminals-main');
             $catalogStyle=['catalogFill'=>$entry['color']??null];
         }
-        $derived=$created+($dependentPatch&&workspace_can('field',$link['target'],'view',$t['id'])?['dependentCell'=>$dependentPatch]:[]);
+        $dependentColumn=$dependentPatch ? (array_column($t['columns'],null,'letter')[$link['target']]??['letter'=>$link['target']]) : null;
+        $derived=$created+($dependentColumn && workspace_vitrine_field_visible($dependentColumn,$t['id']) ? ['dependentCell'=>$dependentPatch] : []);
         if ($phonePatch && workspace_can('field',$phonePatch['column'],'view',$t['id'])) $derived['dependentCells']=[$phonePatch];
         if ($documentsChanged) $derived['fleetDocumentsChanged']=true;
         if ($carrierChanged && $clearCarrierAssignment) {

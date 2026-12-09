@@ -60,11 +60,10 @@
       return state;
     }
 
-    function attachColumns({scope,wrap,columns,headers,weights,editable}) {
+    function attachColumns({scope,wrap,columns,headers,keys=headers.map((_,index)=>'c'+index),weights,editable}) {
       const state=layout(scope);
       const min=()=>Math.min(minimumWidth,Math.floor(wrap.clientWidth/headers.length));
       const max=()=>Math.min(maximumWidth,Math.max(min(),wrap.clientWidth-min()*(headers.length-1)));
-      const keys=headers.map((_,index)=>'c'+index);
       const grips=[];
       let preview=null;
       function paint() {

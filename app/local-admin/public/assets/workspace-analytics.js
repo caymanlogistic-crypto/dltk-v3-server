@@ -264,7 +264,7 @@
             : location==='main' ? 'main'
             : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
           detachLayout.push(attachColumns({scope:layoutScope(report,part),wrap,columns:[...columns.children],
-            headers:[...header.children],weights,editable:widthScope!=='readonly'}));
+            headers:[...header.children],keys:detail.columnKeys,weights,editable:widthScope!=='readonly'}));
         }
         function renderRow(row, isFooter = false) {
           const tr = el('tr');

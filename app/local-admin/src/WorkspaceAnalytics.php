@@ -603,15 +603,18 @@ function workspace_analytics_exception_table(array $exceptions,string $today): a
         if ($edited?->format('Y-m-d')===$today) $link['today']=true;
         $amounts=[$trip['limit'],$trip['amounts']['Y'],$trip['minimum'],$trip['freight'],$trip['gap']];
         if ($trip['freight']!==null) $moneyRows[]=$amounts;
-        $rows[]=[$link,workspace_analytics_date($trip['date']),$trip['values']['B']??null,
+        $rows[]=[$link,workspace_analytics_date($trip['date']),$trip['values']['B']??null,$trip['values']['S']??null,
             ...array_map('workspace_analytics_money',$amounts),$trip['ruleDate']===null ? null : workspace_analytics_date($trip['ruleDate']),
             $last['actor_name']??null,$edited?->format('d.m.Y H:i')];
     }
+    // Keep the saved width of each existing column when inserting the carrier.
+    $columnKeys=['c0','c1','c2','c11','c3','c4','c5','c6','c7','c8','c9','c10'];
     return workspace_analytics_table('Рейсы с исключением по минимальной марже',
-        ['Рейс','Загрузка','Клиент','Лимит','Расход','Мин. маржа','Маржа',
+        ['Рейс','Загрузка','Клиент','Перевозчик','Лимит','Расход','Мин. маржа','Маржа',
             'До порога','Редакция','Автор','Правка'],$rows,
         'Суммы без НДС. В выборке рейсы с сохранённой отметкой исключения. Редакция правила определяется по дате рейса в F. Сверху последние правки расхода по МСК.',
-        [3,4,5,6,7],['Итого · рейсов: '.count($exceptions),'','',...workspace_analytics_money_totals($moneyRows,5)],sortByClient:false);
+        [4,5,6,7,8],['Итого · рейсов: '.count($exceptions),'','','',...workspace_analytics_money_totals($moneyRows,5)],sortByClient:false)
+        +compact('columnKeys');
 }
 
 const WORKSPACE_ANALYTICS_INVOICE_FILTERS=['different'=>'Сумма расходится','missing'=>'Нет номера или суммы',

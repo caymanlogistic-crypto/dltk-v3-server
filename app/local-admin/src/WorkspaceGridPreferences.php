@@ -161,7 +161,7 @@ function workspace_layout_overrides(array $grid, array $preferences): array {
     $baseline=workspace_layout_baseline($grid);
     $columns=$baseline['order'];
     $settings=workspace_prune_preference_columns(
-        array_intersect_key($preferences['settings']??[], $baseline),$columns);
+        array_intersect_key($preferences['settings']??[], $baseline),$columns,$grid['slug']);
     if (empty($preferences['settings']['_layoutOverrides'])) {
         // Old writers stored a full baseline even when the user only changed one setting.
         foreach ($baseline as $key=>$value) {
@@ -195,7 +195,7 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         $defaults=workspace_upgrade_settlement_default_visibility($grid,json_decode($saved,true));
         $defaults=workspace_upgrade_grid_preferences($grid,$defaults);
         $defaults=workspace_upgrade_grid_order($grid,$defaults);
-        $defaults['settings']=workspace_prune_preference_columns($defaults['settings'],$columns)+$baseline;
+        $defaults['settings']=workspace_prune_preference_columns($defaults['settings'],$columns,$grid['slug'])+$baseline;
         return $defaults;
     }
 
@@ -210,7 +210,7 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
     }
     $widths=workspace_read_width_defaults($grid);
     if ($widths['version'] || $widths['widths']) $settings['widths']=$widths['widths'];
-    return ['settings'=>workspace_prune_preference_columns($settings,$columns)+$baseline,
+    return ['settings'=>workspace_prune_preference_columns($settings,$columns,$grid['slug'])+$baseline,
         'version'=>0,'columnOrderVersion'=>$orderVersion,'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null];
 }
 
@@ -269,7 +269,7 @@ function workspace_read_default_color_preset(): ?array {
     return $stored===false ? null : json_decode($stored,true);
 }
 
-function workspace_prune_preference_columns(array $settings,array $columns): array {
+function workspace_prune_preference_columns(array $settings,array $columns,string $table): array {
     foreach (['order','hidden','pinned'] as $key) {
         if (isset($settings[$key]) && is_array($settings[$key])) {
             $settings[$key]=array_values(array_filter($settings[$key],
@@ -282,6 +282,11 @@ function workspace_prune_preference_columns(array $settings,array $columns): arr
         if ($prior!==false || $next!==false) {
             array_splice($settings['order'],$prior!==false ? $prior+1 : $next,0,['U2']);
         }
+    }
+    if ($table==='vyvoz' && in_array(WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,$columns,true) && !empty($settings['order']) &&
+        !in_array(WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,$settings['order'],true)) {
+        $observer=array_search('AG',$settings['order'],true);
+        if ($observer!==false) array_splice($settings['order'],$observer+1,0,[WORKSPACE_TRIP_OBSERVER_EDO_COLUMN]);
     }
     if (isset($settings['widths']) && is_array($settings['widths'])) {
         $settings['widths']=array_intersect_key($settings['widths'],array_fill_keys($columns,true));
@@ -461,6 +466,9 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if ($grid['slug']==='vyvoz' && ($_GET['tripServiceSubtotals']??null)!=='1') {
             $subtotals=array_filter($grid['columns'],static fn(array $column): bool=>!empty($column['tripServiceSubtotal']));
             $optional=array_unique([...$optional,...array_column($subtotals,'letter')]);
+        }
+        if ($grid['slug']==='vyvoz' && ($_GET['tripObserverEdo']??null)!=='1' && in_array(WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,$columns,true)) {
+            $optional[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
         }
         $optional=array_unique([...$optional,...array_intersect($columns,$legacySettlementColumns)]);
         if ($optional) {
