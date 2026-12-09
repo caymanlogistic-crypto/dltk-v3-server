@@ -17,7 +17,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
 ];
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
-const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В денежные итоги входят рейсы с «(Д)» и суммами клиенту и терминалу без НДС.';
+const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В отчёт входят рейсы с «(Д)» и ненулевой маржой ТО. Суммы без НДС.';
 const WORKSPACE_ANALYTICS_FREIGHT_NOTE='В денежные итоги входят рейсы с доходом и расходом без НДС.';
 
 function workspace_analytics_logist_transfers_enabled(): bool {
@@ -265,7 +265,8 @@ function workspace_analytics_scope_money(array $totals,bool $terminal): array {
 function workspace_analytics_terminal_trips(array $trips): array {
     return array_filter($trips,static function(array $trip): bool {
         $placement=trim($trip['values']['E']??'');
-        return $trip['terminal']!==null && $placement!=='' && !workspace_trip_terminal_fields_blocked($placement);
+        return $trip['terminal']!==null && $trip['terminal']!==0
+            && $placement!=='' && !workspace_trip_terminal_fields_blocked($placement);
     });
 }
 
@@ -704,10 +705,9 @@ function workspace_analytics_unload_address(array $row): string {
 function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side,?array $exception,?string $cardView,
     bool $terminal,bool $scoped=false): array {
     $mainView=$terminal ? 'terminal' : 'main';
-    $sections=[$mainView=>$terminal ? 'terminal-expenses' : ''];
-    if (!$scoped) $sections['settlements']='counterparty-settlements';
+    $sections=[$mainView=>$terminal ? 'terminal-expenses' : '', 'settlements'=>'counterparty-settlements'];
     if ($scoped && (!in_array($view,$terminal ? ['','terminal'] : [''],true) ||
-        $side!==null || ($cardView!==null && $cardView!==$mainView))) {
+        $side!==null || ($cardView!==null && !isset($sections[$cardView])))) {
         throw new ApiError('analytics_access','Нет доступа к этому разделу карточки рейса.',403);
     }
     if ($cardView===($terminal ? 'main' : 'terminal')) $cardView=null;
@@ -1285,7 +1285,7 @@ function workspace_analytics_report(array $query): array {
         $detail['note']=trim(($detail['note']??'').' '.workspace_analytics_pending_expense_vat_note($pendingTrips));
     }
     if (!$detail['rows']) {
-        if ($terminal) $detail['emptyMessage']??='В выборке нет рейсов с полным расчётом ТО.';
+        if ($terminal) $detail['emptyMessage']??='В выборке нет рейсов с ненулевой маржой ТО.';
         elseif (in_array($selected,['summary','clients','carriers','managers','logists'],true)) {
             $detail['emptyMessage']??='В выборке нет рейсов с обеими ставками перевозки.';
         }
