@@ -10,7 +10,7 @@ const INTEGRATION_KONTUR_OUTCOMES=[
     'ok'=>'Успешно', 'credentials'=>'Ошибка входа', 'rate_limit'=>'Превышен лимит запросов',
     'upstream'=>'Ошибка Контур.Логистики', 'response'=>'Неожиданный ответ',
     'unavailable'=>'Подключение недоступно', 'storage'=>'Ошибка сохранения', 'configuration'=>'Не настроено',
-    'size'=>'Архив превышает 128 МБ', 'running'=>'Загрузка', 'interrupted'=>'Загрузка прервана', 'disabled'=>'Интеграция отключена',
+    'size'=>'Архив превышает 128 МБ', 'partial'=>'Частично загружено', 'running'=>'Загрузка', 'interrupted'=>'Загрузка прервана', 'disabled'=>'Интеграция отключена',
 ];
 
 function integration_kontur_uuid(mixed $value): bool {

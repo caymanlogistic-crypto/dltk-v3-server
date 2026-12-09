@@ -115,10 +115,13 @@ function kontur_sync_remove_old_archive(string $box,string $id,string $modified,
     if (is_file($path)) @unlink($path);
 }
 
-function kontur_sync_retry_archives(string $box,string $key,callable $archive,int &$count,callable $progress): int {
+function kontur_sync_retry_archives(string $box,string $key,callable $archive,int &$count,
+    callable $progress,callable $verifyAccess): array {
     // A postponed 404 cannot come due again within the same import.
     $cutoff=gmdate('Y-m-d H:i:s');
     $saved=0;
+    $accessHttp=[];
+    $accessChecked=false;
     do {
         $rows=wquery('SELECT transportation_id, source_modified, archive_present FROM kontur_logistics_transportations
             WHERE box_id=? AND archive_retry_at<=? ORDER BY archive_retry_at, transportation_id LIMIT '.KONTUR_SYNC_ARCHIVE_BATCH,
@@ -144,7 +147,18 @@ function kontur_sync_retry_archives(string $box,string $key,callable $archive,in
             } else {
                 wquery('UPDATE kontur_logistics_transportations SET archive_retry_at=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6))
                     WHERE box_id=? AND transportation_id=?',[$box,$id]);
-                if ($result!==false) {
+                if ($result instanceof IntegrationServiceError && $result->kind==='credentials'
+                    && in_array($result->httpStatus,[401,403],true)) {
+                    if (!$accessChecked) {
+                        $accessChecked=true;
+                        try {
+                            $verifyAccess();
+                        } catch (Throwable $error) {
+                            $failure=$error;
+                        }
+                    }
+                    $accessHttp[]=$result->httpStatus;
+                } elseif ($result!==false) {
                     $failure??=$result instanceof IntegrationServiceError ? $result
                         : new IntegrationServiceError('unavailable','Получены результаты по части запрошенных архивов ЭТрН.');
                 }
@@ -153,7 +167,8 @@ function kontur_sync_retry_archives(string $box,string $key,callable $archive,in
         $progress($count,$saved);
         if ($failure!==null) throw $failure;
     } while (count($rows)===KONTUR_SYNC_ARCHIVE_BATCH);
-    return $saved;
+    $codes=array_unique($accessHttp);
+    return ['saved'=>$saved,'denied'=>count($accessHttp),'deniedHttp'=>count($codes)===1 ? reset($codes) : null];
 }
 
 function kontur_sync_events(string $box,string $key,DateTimeImmutable $begin,?string $cursor,?callable $transport,int &$count): string {
@@ -285,9 +300,19 @@ function kontur_sync_run(?callable $transport=null,?callable $archive=null): str
                 ]]);
                 $lastProgress=hrtime(true);
             };
-            $updated=kontur_sync_retry_archives($box,$key,$download,$count,$progress);
-            $archiveCheck=integration_kontur_diagnostics($resource,$stageStarted,null,$count)+['updated'=>$updated];
+            $archived=kontur_sync_retry_archives($box,$key,$download,$count,$progress,
+                static fn(): array=>integration_kontur_organization($key,$transport));
+            $updated=$archived['saved'];
+            $pending=(int)wquery('SELECT COUNT(*) FROM kontur_logistics_transportations
+                WHERE box_id=? AND archive_retry_at IS NOT NULL',[$box])->fetchColumn();
+            $outcome=$pending===0 ? 'ok' : 'partial';
+            $archiveCheck=integration_kontur_diagnostics($resource,$stageStarted,null,$count)
+                +['updated'=>$updated,'pending'=>$pending,'accessDenied'=>$archived['denied']];
+            $archiveCheck['outcome']=$outcome;
+            if ($pending>0) $archiveCheck['resource'].=' · в очереди '.$pending;
+            if ($archived['denied']>0) $archiveCheck['resource'].=' · отказов '.$archived['denied'];
             $archiveCheck['http']=match (true) {
+                $archived['denied']>0=>$archived['deniedHttp'],
                 $count===0=>null,
                 $updated===$count=>200,
                 $updated===0=>404,
@@ -302,13 +327,13 @@ function kontur_sync_run(?callable $transport=null,?callable $archive=null): str
                     synced_through=fresh.synced_through, event_cursor=fresh.event_cursor',
                     [$box,wjson($organization),$to->format('Y-m-d H:i:s'),$cursor]);
                 wquery('UPDATE crone_job_schedules SET last_success_at=UTC_TIMESTAMP(6) WHERE job_key=?',[CRONE_KONTUR_JOB]);
-                kontur_sync_write_journal($id,'ok',$started,[...$checks,$archiveCheck]);
+                kontur_sync_write_journal($id,$outcome,$started,[...$checks,$archiveCheck]);
                 $db->commit();
             } catch (Throwable $error) {
                 $db->rollBack();
                 throw $error;
             }
-            return 'ok';
+            return $outcome;
         } catch (Throwable $error) {
             $outcome=integration_kontur_outcome($error);
             $checks[]=integration_kontur_diagnostics($resource,$stageStarted,$error,$count)+['updated'=>$updated];
