@@ -1,13 +1,13 @@
-<dialog class="vitrine-catalog-dialog vitrine-client-invoice-dialog" id="client-invoice-dialog" aria-labelledby="client-invoice-title">
-  <form novalidate>
+<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="client-invoice-dialog" aria-labelledby="client-invoice-title">
+  <form data-trip-services-form novalidate>
     <header class="modal-head">
       <h2 class="modal-title" id="client-invoice-title">Шаблон счёта</h2>
     </header>
     <div class="modal-body">
       <p data-client-invoice-loading role="status">Загрузка…</p>
       <div data-client-invoice-content hidden>
-        <div class="vitrine-client-invoice-requisites" data-client-invoice-requisites></div>
-        <div class="vitrine-client-invoice-tools">
+        <div class="vitrine-invoice-party-fields" data-client-invoice-requisites></div>
+        <div class="vitrine-invoice-party-fields">
           <label data-client-invoice-product>
             <span class="field-label">Добавить услугу из 1С</span>
           </label>
@@ -17,7 +17,17 @@
           </label>
         </div>
         <div class="vitrine-client-relations-scroll">
-          <table class="vitrine-client-relations-table">
+          <table class="vitrine-service-rates">
+            <colgroup>
+              <col>
+              <col class="vitrine-service-rate-column" data-client-invoice-included>
+              <col>
+              <col class="vitrine-service-rate-column">
+              <col class="vitrine-service-rate-column">
+              <col class="vitrine-service-amount-column">
+              <col class="vitrine-service-rate-column">
+              <col width="41">
+            </colgroup>
             <thead>
               <tr><th scope="col">Услуга 1С</th><th scope="col" data-client-invoice-included>В черновик</th>
               <th scope="col">Текст в счёте</th><th scope="col">Кол-во</th><th scope="col">Ед.</th>
