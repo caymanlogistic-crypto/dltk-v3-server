@@ -347,7 +347,7 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     if (($specialLinks['M']['kind']??null)==='dropoff-points' && $column==='M' && !empty($target['catalogBindings']['M'])) {
         $sourceRow=vitrine_copied_dropoff_terminal($data['table'],$target['catalogBindings']['M'],
             $body['value'],$paste['source'],$sourceRows??$data['rows']);
-        return ['dropoffDetails'=>workspace_dropoff_flight_details($sourceRow['dropoffDetails']??[])] +
+        return ['dropoffDetails'=>workspace_dropoff_flight_details($sourceRow['dropoffDetails']??[],isCopy:true)] +
             (isset($data['fieldColorLists']['M']) ? ['fieldColorStatus'=>$sourceRow['fieldColorStatuses']['M']??''] : []);
     }
     $kind = $target['kinds'][$body['column']] ?? 'text';
