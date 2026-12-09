@@ -277,7 +277,6 @@
     if (cell.hasAttribute('data-expense-vat-needs-review')) return gross ? `${gross} · уточните НДС` : '';
     if (!net || !tripVatDisplay) return gross;
     const mode=tripVatDisplay.settings[cell.dataset.column==='X' ? 'income' : 'expense'];
-    if (mode==='both') return `${gross} с НДС / ${net} без НДС`;
     return mode==='net' ? `${net} без НДС` : `${gross} с НДС`;
   }
   function describeTripVat(cell) {
@@ -922,33 +921,19 @@
     label.append(checkbox,el('span','checkbox-label','Распределить рейсы по датам'));
     body.replaceChildren(label);
   }
-  const vatLabels={gross:'С НДС',net:'Без НДС'};
   function renderTripVat() {
-    const title='Показывать доход';
-    const income=window.VitrineSelect.create(Object.entries(vatLabels).map(([value,label])=>({value,label})),
-      draft.tripVatDisplay.income,{showLabels:true});
-    income.field.setAttribute('aria-label',title);
-    income.field.autofocus=true;
-    income.field.addEventListener('change',()=>draft.tripVatDisplay.income=income.resolveValue());
-    const incomeGroup=el('div','vitrine-display-vat-income');
-    incomeGroup.append(el('div','field-label',title),income.element);
-
-    const expenseGroup=el('fieldset','vitrine-display-vat-expense');
-    expenseGroup.append(el('legend','field-label','Показывать расход'));
-    const options=Object.entries(vatLabels).map(([value,label])=>{
-      const wrapper=el('label','display-preset-title');
-      const checkbox=el('input','ui-checkbox field-input');
-      checkbox.type='checkbox';
-      checkbox.checked=[value,'both'].includes(draft.tripVatDisplay.expense);
-      wrapper.append(checkbox,el('span','checkbox-label',label));
-      expenseGroup.append(wrapper);
-      return [value,checkbox];
+    const options=[{value:'gross',label:'С НДС'},{value:'net',label:'Без НДС'}];
+    const fields=[['income','Показывать доход'],['expense','Показывать расход']];
+    const groups=fields.map(([key,title])=>{
+      const select=window.VitrineSelect.create(options,draft.tripVatDisplay[key],{showLabels:true});
+      select.field.setAttribute('aria-label',title);
+      select.field.autofocus=key==='income';
+      select.field.addEventListener('change',()=>draft.tripVatDisplay[key]=select.resolveValue());
+      const group=el('div','vitrine-display-vat-field');
+      group.append(el('div','field-label',title),select.element);
+      return group;
     });
-    for (const [,checkbox] of options) checkbox.addEventListener('change',()=>{
-      const checked=options.filter(([,option])=>option.checked).map(([value])=>value);
-      draft.tripVatDisplay.expense=checked.length===2 ? 'both' : checked[0];
-    });
-    body.replaceChildren(incomeGroup,expenseGroup);
+    body.replaceChildren(...groups);
   }
   async function saveDisplayPatch(button,changes) {
     if (!Object.keys(changes).length){close();return;}
@@ -1006,11 +991,6 @@
       return;
     }
     if(mode==='trip-vat'){
-      if(!draft.tripVatDisplay.expense){
-        window.PlanexNotifications.show({tone:'danger',message:'Выберите хотя бы один вариант отображения расхода.'});
-        body.querySelector('input[type="checkbox"]')?.focus();
-        return;
-      }
       const changes=Object.fromEntries(Object.entries(draft.tripVatDisplay)
         .filter(([key,value])=>value!==tripVatDisplay.settings[key]));
       saveDisplayPatch(event.currentTarget,Object.keys(changes).length ? {tripVatDisplay:changes} : {});
