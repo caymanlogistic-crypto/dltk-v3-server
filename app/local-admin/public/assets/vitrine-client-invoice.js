@@ -214,14 +214,14 @@
   function renderRows() {
     rowList.replaceChildren();
     find('empty').hidden=current.lines.length!==0;
-    find('included').hidden=Boolean(draft);
+    for (const column of dialog.querySelectorAll('[data-client-invoice-included]')) column.hidden=Boolean(draft);
     current.lines.forEach((line,index)=>{
       const row=document.createElement('tr');
       const number=index+1;
       const name=document.createElement('span');
       name.textContent=line.name;
       const code=document.createElement('small');
-      code.className='field-label';
+      code.className='vitrine-trip-tariff-source';
       code.textContent=line.code;
       row.insertCell().append(name,code);
       const include=document.createElement('input');
