@@ -602,11 +602,12 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
         $nextValues=workspace_undo_image($before['values_json']);
         $nextExpense=workspace_trip_amount_minor($nextValues['Y']??null);
         $amountChanged=$nextExpense!==workspace_trip_amount_minor($previousValues['Y']??null);
+        $rateChanged=($nextValues['tripExpenseVatRate']??null)!==($previousValues['tripExpenseVatRate']??null);
         $formulaChanged=($nextValues['tripFormulas']['Y']??null)!==($previousValues['tripFormulas']['Y']??null);
-        if ($nextExpense!==null && ($amountChanged || $formulaChanged)
+        if ($nextExpense!==null && ($amountChanged || $rateChanged || $formulaChanged)
             && wquery('SELECT slug FROM table_definitions WHERE id=?',[$before['table_id']])->fetchColumn()==='vyvoz') {
             workspace_trip_expense_require_income($nextValues);
-            if ($amountChanged && !empty($nextValues['tripExpenseMarginOverride'])) {
+            if (($amountChanged || $rateChanged) && !empty($nextValues['tripExpenseMarginOverride'])) {
                 if (!workspace_trip_can_override_minimum_margin()) {
                     throw new ApiError('margin_rule_override_forbidden','Восстановить расход с маржой ниже минимума может старший логист.',403);
                 }

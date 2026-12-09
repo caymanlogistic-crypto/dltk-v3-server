@@ -3,26 +3,12 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
-const WORKSPACE_EXPENSE_VAT_OPTIONS = [
-    'none'=>'Без НДС',
-    '0'=>'0%',
-    '5'=>'5%',
-    '7'=>'7%',
-    '10'=>'10%',
-    '20'=>'20%',
-    '22'=>'22%',
-];
-
-function workspace_expense_vat_rate(mixed $value): ?string {
-    return is_string($value) && array_key_exists($value,WORKSPACE_EXPENSE_VAT_OPTIONS) ? $value : null;
-}
-
 function workspace_expense_vat_amounts(int $amount,string $side,string $rate): array {
-    $factor=100+(int)$rate;
     if ($side==='net') {
+        $factor=100+(int)$rate;
         return ['gross'=>intdiv($amount*$factor+50,100),'net'=>$amount];
     }
-    return ['gross'=>$amount,'net'=>intdiv($amount*100+intdiv($factor,2),$factor)];
+    return ['gross'=>$amount,'net'=>workspace_trip_gross_to_net_minor($amount,(int)$rate)];
 }
 
 function workspace_expense_vat_can_choose(): bool {

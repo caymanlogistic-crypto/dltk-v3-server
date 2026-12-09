@@ -23,16 +23,16 @@ function workspace_analytics_expense_attempt_detail(array $table,array $trip,int
         $rows[]=[$at->format('Y-m-d')===$today ? ['text'=>$label,'today'=>true] : $label,
             $attempt['actor_name'],workspace_analytics_money((int)$attempt['expense_minor'])];
     }
-    $savedExpense=$trip['amounts']['Y'];
+    $savedExpense=workspace_trip_amount_minor($trip['values']['Y']??null);
     $last=$savedExpense===null ? false : wquery("SELECT actor_name,created_at,after_value FROM change_history
         WHERE table_id=? AND record_id=? AND field_key='Y' AND category='cell'
         AND NOT (before_value <=> after_value) ORDER BY id DESC LIMIT 1",[$table['id'],$trip['id']])->fetch();
     $savedEdit=$last && workspace_trip_amount_minor(json_decode($last['after_value']??'null',true))===$savedExpense ? $last : null;
     $detail=workspace_analytics_table('Подбор ставки · рейс №'.$trip['row'],
-        ['Время попытки, МСК','Сотрудник','Введённый расход'],$rows,
+        ['Время попытки, МСК','Сотрудник','Введённый расход с НДС'],$rows,
         'Суммы, которые отклонило правило минимальной маржи.',[2],['Итого · попыток: '.count($rows)]);
     $detail['appendix']=workspace_analytics_table('Расход по рейсу',
-        ['Рейс','Расход сейчас','Кем сохранён','Время сохранения, МСК'],[[
+        ['Рейс','Расход сейчас с НДС','Кем сохранён','Время сохранения, МСК'],[[
             workspace_analytics_trip_link($trip),workspace_analytics_money($savedExpense),$savedEdit['actor_name']??null,
             $savedEdit ? workspace_analytics_event_time($savedEdit['created_at'])->format('d.m.Y H:i:s') : null,
         ]],'',[1],['Итого · рейсов: 1',workspace_analytics_money($savedExpense)]);
@@ -72,10 +72,10 @@ function workspace_analytics_expense_attempts(array $table,array $trips,?string 
         if ($group['lastAttempt']->format('Y-m-d')===$today) $link['today']=true;
         $rows[]=[$link,workspace_analytics_date($trip['date']),$trip['values']['B']??null,$group['actor'],$group['count'],
             $group['lastAttempt']->format('d.m.Y H:i:s'),
-            workspace_analytics_money($group['lastExpense']),workspace_analytics_money($trip['amounts']['Y'])];
+            workspace_analytics_money($group['lastExpense']),workspace_analytics_money(workspace_trip_amount_minor($trip['values']['Y']??null))];
     }
     return workspace_analytics_table('Подбор ставки',
         ['Рейс','Загрузка','Клиент','Сотрудник','Попыток','Попытка, МСК','Посл. ввод','Расход'],$rows,
-        'Отклонённые ставки по рейсам выбранной недели. Сверху последние попытки сохранить расход.',
+        'Отклонённые ставки по рейсам выбранной недели. Суммы ввода и сохранённый расход показаны с НДС. Сверху последние попытки сохранить расход.',
         [4,6,7],['Итого · рейсов: '.count($affected),'','','',$count],sortByClient:false)+['expenseAttemptCounts'=>[$count,$todayCount]];
 }

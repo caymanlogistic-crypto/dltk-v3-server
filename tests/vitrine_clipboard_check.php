@@ -252,6 +252,13 @@ verify(workspace_expense_vat_needs_review('50 000',null) && !workspace_expense_v
     && !workspace_expense_vat_needs_review('50 000','none'),'Only recorded expenses without a saved VAT rate need review');
 verify(workspace_expense_vat_rate('none')==='none' && workspace_expense_vat_rate('0')==='0'
     && workspace_expense_vat_rate('15')===null,'No VAT, zero-rated VAT and unsupported rates stay distinct');
+verify(workspace_trip_income_net_minor('122 000')===10000000 && workspace_trip_income_net_minor('1 234,56')===101193,
+    'Gross freight income always uses 22% and rounds to kopecks');
+verify(workspace_trip_expense_net_minor('60 000','20')===5000000 &&
+    workspace_trip_expense_net_minor('60 000','none')===6000000 && workspace_trip_expense_net_minor('60 000','0')===6000000 &&
+    workspace_trip_expense_net_minor('60 000',null)===null,'Freight expense uses only its saved VAT rate');
+verify(workspace_trip_margin(['X'=>'122 000','Y'=>'60 000','tripExpenseVatRate'=>'20'])==='50 000' &&
+    workspace_trip_margin(['X'=>'122 000','Y'=>'60 000'])==='', 'Trip margin uses both net amounts and omits unresolved legacy expenses');
 foreach (['24:00','12:60','08','08:00:15'] as $input) {
     verify(vitrine_compact_input($input,'time')===null,'Compact time rejects '.$input);
 }

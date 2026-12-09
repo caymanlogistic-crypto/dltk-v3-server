@@ -320,6 +320,42 @@ function workspace_edits_layout_defaults(int $userId): bool {
     return workspace_role_matrix_can('display.defaults');
 }
 
+const WORKSPACE_TRIP_VAT_DISPLAY_OPTIONS = [
+    'income'=>['gross','net'],
+    'expense'=>['gross','net'],
+];
+
+function workspace_trip_vat_display_supported(array $grid): bool {
+    return ($grid['slug']??null)==='vyvoz' && !isset($grid['catalogId'])
+        && (!isset($grid['directoryKey']) || isset($grid['tripView']));
+}
+
+function workspace_trip_vat_display_defaults(array $roles): array {
+    $logist=array_intersect($roles,['logist','directory_senior_logist']);
+    $manager=array_intersect($roles,['manager','directory_senior_manager']);
+    $side=$logist && !$manager ? 'net' : 'gross';
+    return ['income'=>$side,'expense'=>$side];
+}
+
+function workspace_trip_vat_display_preferences(array $grid,int $userId,?array $changes=null): ?array {
+    if (!workspace_trip_vat_display_supported($grid)) return null;
+
+    $key='grid_trip_vat_display_'.$userId;
+    $read='SELECT value FROM workspace_meta WHERE `key`=?';
+    $saved=wquery($read.($changes!==null ? ' FOR UPDATE' : ''),[$key])->fetchColumn();
+    $stored=$saved===false ? [] : json_decode($saved,true);
+    $personal=array_filter($stored['overrides']??[],static fn($value,$key): bool=>
+        in_array($value,WORKSPACE_TRIP_VAT_DISPLAY_OPTIONS[$key]??[],true),ARRAY_FILTER_USE_BOTH);
+    $version=(int)($stored['version']??0);
+    if ($changes!==null) {
+        $personal=$changes+$personal;
+        $version++;
+        wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+            [$key,wjson(['overrides'=>$personal,'version'=>$version])]);
+    }
+    return ['settings'=>$personal+workspace_trip_vat_display_defaults(workspace_current_role_codes()),'version'=>$version];
+}
+
 function workspace_preferences(array $grid, ?array $body = null): array {
     $userId = (int)workspace_current_user()['id'];
     $systemLayout=($_GET['layoutScope']??null)==='system';
@@ -330,6 +366,18 @@ function workspace_preferences(array $grid, ?array $body = null): array {
     $hasPersonalColors=workspace_role_matrix_can('colors.personal');
     $patch=$body['changes']??null;
     if ($patch!==null && !is_array($patch)) throw new ApiError('invalid_preferences','Некорректные изменения настроек.');
+    $vatChanges=$patch['tripVatDisplay']??null;
+    if ($patch!==null && array_key_exists('tripVatDisplay',$patch)) {
+        if ($systemLayout || !workspace_trip_vat_display_supported($grid) || !is_array($vatChanges) || !$vatChanges) {
+            throw new ApiError('invalid_preferences','Некорректные настройки отображения НДС.');
+        }
+        foreach ($vatChanges as $key=>$value) {
+            if (!in_array($value,WORKSPACE_TRIP_VAT_DISPLAY_OPTIONS[$key]??[],true)) {
+                throw new ApiError('invalid_preferences','Выберите вариант отображения НДС.');
+            }
+        }
+    }
+    $vatOnly=$vatChanges!==null && count($patch)===1;
     if ($body!==null && $systemLayout && !$editsDefaults &&
         (!$editsColorDefaults || $patch===null || array_diff_key($patch,['preset'=>true]))) {
         throw new ApiError('forbidden','Системные настройки недоступны для вашей роли.',403);
@@ -342,7 +390,8 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         return workspace_effective_preferences($grid,workspace_read_preferences($grid,$userId),
             workspace_read_layout_defaults($grid,$layoutKey),$editsDefaults)+
             ['colorPreset'=>($editsColorDefaults || !$hasPersonalColors) ? null : workspace_read_color_preset($userId),
-                'defaultColorPreset'=>workspace_read_default_color_preset(),'layoutDefaultsKey'=>$layoutKey];
+                'defaultColorPreset'=>workspace_read_default_color_preset(),'layoutDefaultsKey'=>$layoutKey,
+                'tripVatDisplay'=>workspace_trip_vat_display_preferences($grid,$userId)];
     }
     $columns = array_column($grid['columns'], 'letter');
     $orderVersion=$grid['columnOrderVersion']??null;
@@ -362,6 +411,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         $prior=$editsDefaults ? $defaults['settings'] : workspace_layout_overrides($grid,$previous);
         $submitted=$patch ?? ($body['settings']??null);
         if (!is_array($submitted)) throw new ApiError('invalid_preferences','Некорректные настройки отображения.');
+        if ($patch!==null) unset($submitted['tripVatDisplay']);
         if (array_key_exists('groupTripsByDate',$submitted) &&
             ($grid['slug']!=='vyvoz' || !is_bool($submitted['groupTripsByDate']))) {
             throw new ApiError('invalid_preferences','Некорректное значение группировки рейсов.');
@@ -411,6 +461,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         $settings=($editsDefaults ? [] : $layout)+['_layoutOverrides'=>true];
         $colorPreset=($editsColorDefaults || !$hasPersonalColors) ? null : workspace_read_color_preset($userId);
         $defaultColorPreset=workspace_read_default_color_preset();
+        $tripVatDisplay=workspace_trip_vat_display_preferences($grid,$userId,$vatChanges);
         if (array_key_exists('preset',$submitted)) {
             $chosen=$submitted['preset'];
             if (!in_array($chosen,['base','saturated','acid','night'],true)) {
@@ -431,9 +482,11 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if (($colorPreset['version']??null)===0 && isset($previous['settings']['preset'])) {
             $settings['preset']=$previous['settings']['preset'];
         }
-        if ($editsDefaults) {
-            $result=workspace_effective_preferences($grid,$previous,$defaults,true)+
-                ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];
+        if ($editsDefaults || $vatOnly) {
+            $result=workspace_effective_preferences($grid,$previous,$defaults,$editsDefaults)+
+                ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset,
+                    'tripVatDisplay'=>$tripVatDisplay];
+            if ($vatOnly) workspace_event('preferences.changed',['userId'=>$userId,'tableSlug'=>$grid['slug']]+$result);
             workspace_commit();
             return $result;
         }
@@ -452,7 +505,8 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             wquery('INSERT INTO user_view_preferences(user_id,table_id,settings,version) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE settings=VALUES(settings),version=VALUES(version)', [$userId, $grid['id'], wjson($stored), $result['version']]);
         }
         $result=workspace_effective_preferences($grid,$result,$defaults,$editsDefaults)+
-            ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset];
+            ['layoutDefaultsKey'=>$layoutKey,'colorPreset'=>$colorPreset,'defaultColorPreset'=>$defaultColorPreset,
+                'tripVatDisplay'=>$tripVatDisplay];
         workspace_event('preferences.changed', ['userId'=>$userId, 'tableSlug'=>$grid['slug']] + $result);
         workspace_commit();
         return $result;
