@@ -346,7 +346,7 @@ function vitrine_update_catalog_value(array $table,array $record,array &$values,
     wquery("INSERT INTO cell_versions(record_id,field_key,value,revision,active) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE value=VALUES(value),revision=VALUES(revision),active=VALUES(active)",[$record['id'],$column,$value,$revision,(int)$edited]);
     if ($changed) workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>(int)$record['row_num'],'column'=>$column,'label'=>next_label($table['columns'],$column),'before'=>$previous!==$value?$previous:$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
     $patch=['tableSlug'=>$table['slug'],'row'=>(int)$record['row_num'],'column'=>$column,'value'=>$shown??$value,'revision'=>$revision,'edited'=>$edited,'original'=>$original,'baseHash'=>hash('sha256',$record['baseline_json']),'actorId'=>$user['id'],'actorName'=>$user['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation];
-    if ($column==='K') $patch['referenceId']=0;
+    if ($column==='K') $patch+=['referenceId'=>0,'catalogFill'=>null];
     if ($column==='L' && $table['slug']==='vyvoz') {
         $parts=workspace_unload_contact_preview($patch['value']);
         $patch['unloadContactParts']=$parts;

@@ -1118,6 +1118,17 @@
   function applyCatalogPatch(row,patch){
     if(!row || patch.kind==='edo-counterparties')return;
     const active=window.VitrineGrid?.editingCell();
+    if (patch.kind==='unload-points') {
+      const address=row.querySelector('td[data-column="K"]');
+      if (document.body.dataset.workspaceTable==='vyvoz' && address && address!==active &&
+          !address.hasAttribute('data-unload-redirected') &&
+          Number(address.dataset.unloadPrimaryPoint??address.dataset.referenceId)===Number(patch.id)) {
+        if (patch.color) address.style.setProperty('--catalog-fill',patch.color);
+        else address.style.removeProperty('--catalog-fill');
+        window.VitrineDisplay?.paintCell(address);
+      }
+      return;
+    }
     for(const cell of row.querySelectorAll('td[data-catalog-id]')){
       if(String(cell.dataset.catalogId)!==String(patch.catalogId)||cell===active)continue;
       const bindings=patch.bindings||[];

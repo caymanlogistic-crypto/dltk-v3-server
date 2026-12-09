@@ -33,6 +33,8 @@
     if (cell.dataset.column!=='K' || (!Object.hasOwn(result,'tripUnload') && result.value!=='')) return;
     const route=result.tripUnload;
     cell.toggleAttribute('data-unload-redirected',Boolean(route?.redirected));
+    if (route?.pointId) cell.dataset.unloadPrimaryPoint=String(route.pointId);
+    else delete cell.dataset.unloadPrimaryPoint;
     if (route) {
       cell.dataset.unloadPoints=JSON.stringify(route.details);
       cell.dataset.unloadValue=route.value;
