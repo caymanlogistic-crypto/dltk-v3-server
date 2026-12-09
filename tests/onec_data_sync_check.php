@@ -33,6 +33,10 @@ $count=integration_onec_result(0,true,200,CURLE_OK,'not numeric',1,false,'count'
 check_onec($count['outcome']==='response','Reject nonnumeric source count');
 
 $start='2026-11-01';
+check_onec(onec_data_tab(['tab'=>'products'])==='products' && ONEC_DATA_TABS['products'][1]===['products'],
+    'Expose the synchronized nomenclature catalog in 1C data');
+check_onec(onec_sync_scope_filters(onec_sync_date_field('products'),$start,null)===[[]],
+    'No document date or invoice references constrain the full catalog');
 check_onec(onec_sync_scope_filters(onec_sync_date_field('counterparties'),$start,null)===[[]],
     'No date filter for clients');
 check_onec(onec_sync_scope_filters(onec_sync_date_field('statements'),$start,null)===[
