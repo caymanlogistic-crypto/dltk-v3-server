@@ -14,7 +14,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
 ];
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
-const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В денежные итоги входят рейсы с «(Д)» и суммами клиенту и терминалу без НДС.';
+const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В отчёт входят рейсы с «(Д)» и ненулевой маржой ТО. Суммы без НДС.';
 const WORKSPACE_ANALYTICS_FREIGHT_NOTE='В денежные итоги входят рейсы с доходом и расходом без НДС.';
 
 function workspace_analytics_width_preferences(array $query,?array $body): array {
@@ -253,7 +253,8 @@ function workspace_analytics_scope_money(array $totals,bool $terminal): array {
 function workspace_analytics_terminal_trips(array $trips): array {
     return array_filter($trips,static function(array $trip): bool {
         $placement=trim($trip['values']['E']??'');
-        return $trip['terminal']!==null && $placement!=='' && !workspace_trip_terminal_fields_blocked($placement);
+        return $trip['terminal']!==null && $trip['terminal']!==0
+            && $placement!=='' && !workspace_trip_terminal_fields_blocked($placement);
     });
 }
 
@@ -509,15 +510,18 @@ function workspace_analytics_exception_table(array $exceptions,string $today): a
         if ($edited?->format('Y-m-d')===$today) $link['today']=true;
         $amounts=[$trip['limit'],$trip['amounts']['Y'],$trip['minimum'],$trip['freight'],$trip['gap']];
         if ($trip['freight']!==null) $moneyRows[]=$amounts;
-        $rows[]=[$link,workspace_analytics_date($trip['date']),$trip['values']['B']??null,
+        $rows[]=[$link,workspace_analytics_date($trip['date']),$trip['values']['B']??null,$trip['values']['S']??null,
             ...array_map('workspace_analytics_money',$amounts),$trip['ruleDate']===null ? null : workspace_analytics_date($trip['ruleDate']),
             $last['actor_name']??null,$edited?->format('d.m.Y H:i')];
     }
+    // Keep the saved width of each existing column when inserting the carrier.
+    $columnKeys=['c0','c1','c2','c11','c3','c4','c5','c6','c7','c8','c9','c10'];
     return workspace_analytics_table('Рейсы с исключением по минимальной марже',
-        ['Рейс','Загрузка','Клиент','Лимит','Расход','Мин. маржа','Маржа',
+        ['Рейс','Загрузка','Клиент','Перевозчик','Лимит','Расход','Мин. маржа','Маржа',
             'До порога','Редакция','Автор','Правка'],$rows,
         'Суммы без НДС. В выборке рейсы с сохранённой отметкой исключения. Редакция правила определяется по дате рейса в F. Сверху последние правки расхода по МСК.',
-        [3,4,5,6,7],['Итого · рейсов: '.count($exceptions),'','',...workspace_analytics_money_totals($moneyRows,5)],sortByClient:false);
+        [4,5,6,7,8],['Итого · рейсов: '.count($exceptions),'','','',...workspace_analytics_money_totals($moneyRows,5)],sortByClient:false)
+        +compact('columnKeys');
 }
 
 const WORKSPACE_ANALYTICS_INVOICE_FILTERS=['different'=>'Сумма расходится','missing'=>'Нет номера или суммы',
@@ -634,10 +638,9 @@ function workspace_analytics_unload_address(array $row): string {
 function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side,?array $exception,?string $cardView,
     bool $terminal,bool $scoped=false): array {
     $mainView=$terminal ? 'terminal' : 'main';
-    $sections=[$mainView=>$terminal ? 'terminal-expenses' : ''];
-    if (!$scoped) $sections['settlements']='counterparty-settlements';
+    $sections=[$mainView=>$terminal ? 'terminal-expenses' : '', 'settlements'=>'counterparty-settlements'];
     if ($scoped && (!in_array($view,$terminal ? ['','terminal'] : [''],true) ||
-        $side!==null || ($cardView!==null && $cardView!==$mainView))) {
+        $side!==null || ($cardView!==null && !isset($sections[$cardView])))) {
         throw new ApiError('analytics_access','Нет доступа к этому разделу карточки рейса.',403);
     }
     if ($cardView===($terminal ? 'main' : 'terminal')) $cardView=null;
@@ -1168,7 +1171,7 @@ function workspace_analytics_report(array $query): array {
         $detail['note']=trim($detail['note'].' '.workspace_analytics_pending_expense_vat_note($pendingTrips));
     }
     if (!$detail['rows']) {
-        if ($terminal) $detail['emptyMessage']??='В выборке нет рейсов с полным расчётом ТО.';
+        if ($terminal) $detail['emptyMessage']??='В выборке нет рейсов с ненулевой маржой ТО.';
         elseif (in_array($selected,['summary','clients','carriers','managers','logists'],true)) {
             $detail['emptyMessage']??='В выборке нет рейсов с обеими ставками перевозки.';
         }

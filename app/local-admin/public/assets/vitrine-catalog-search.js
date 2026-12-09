@@ -2,6 +2,7 @@
 (window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
   const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
+  const fetch = scope?.request ?? window.fetch.bind(window);
   const form = document.querySelector('.vitrine-catalog-search');
   const grid = window.VitrineRows;
   const field = form?.elements.q;
@@ -58,6 +59,57 @@
     });
   }
   if (!field || !grid) return;
+  const pickupFilter = form.querySelector('[data-terminal-pickup-filter]');
+  if (pickupFilter) {
+    const options = [{value:'all',label:'Показать все'},{value:'depot',label:'Показать (Д)'}];
+    const selector = window.VitrineSelect.create(options,pickupFilter.dataset.terminalPickupFilter,{showLabels:true});
+    const sync = () => {
+      selector.field.value=options.find(option=>option.value===pickupFilter.dataset.terminalPickupFilter)?.label ?? '';
+    };
+    selector.field.setAttribute('aria-label','Показ рейсов по постановке');
+    pickupFilter.append(selector.element);
+    pickupFilter.addEventListener('vitrine:terminal-pickup-filter-changed',sync);
+    selector.field.addEventListener('change',async()=>{
+      const mode=selector.resolveValue();
+      if (mode===pickupFilter.dataset.terminalPickupFilter) return;
+      if (window.VitrineGrid.editing() || document.querySelector('dialog[open]')) {
+        sync();
+        window.PlanexNotifications.show({tone:'info',message:'Завершите редактирование перед сменой фильтра.'});
+        return;
+      }
+      clearTimeout(timer);
+      selector.field.setAttribute('aria-busy','true');
+      let savedMode=false;
+      try {
+        const csrf=document.querySelector('meta[name=csrf-token]')?.content ?? '';
+        const response=await fetch(window.VitrineGridScope.url('/api/workspace/preferences'),{
+          method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+          body:JSON.stringify({changes:{terminalPickupFilter:mode}})
+        });
+        const saved=await response.json();
+        if (!response.ok || saved.terminalPickupFilter!==mode) {
+          throw new Error(saved.error?.message || 'Не удалось сохранить фильтр.');
+        }
+        savedMode=true;
+        await grid.filterDirectory(field.value.trim(),{force:true});
+      } catch (error) {
+        if (!scope?.inactive) window.PlanexNotifications.show({tone:'danger',message:savedMode
+          ? 'Режим сохранён. Обновите страницу, чтобы увидеть список.'
+          : error.message || 'Не удалось сохранить фильтр.'});
+      } finally {
+        selector.field.removeAttribute('aria-busy');
+        sync();
+      }
+    });
+    for (const type of ['click','keydown']) {
+      selector.field.addEventListener(type,event=>{
+        if (selector.field.hasAttribute('aria-busy') && event.key!=='Tab') {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      },true);
+    }
+  }
   const progress=form.querySelector('[data-vitrine-search-progress]');
   let updateSequence=0;
   async function update() {

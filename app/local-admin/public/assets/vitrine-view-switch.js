@@ -20,7 +20,7 @@
   const info = message => window.PlanexNotifications.show({tone: 'info', message});
   const error = message => window.PlanexNotifications.show({tone: 'danger', message});
   const guards = () => window.VitrineGrid?.editing() || window.VitrineGrid?.rangeBusy() ||
-    document.querySelector('dialog[open],#vitrine-column-filter-editor,[data-quick-order-saving],[data-vitrine-export]:disabled') ||
+    document.querySelector('dialog[open],#vitrine-column-filter-editor,[data-quick-order-saving],[data-vitrine-export]:disabled,[data-terminal-pickup-filter] input[aria-busy]') ||
     window.VitrineClipboardHistory?.busy?.() || lifecycle.busy;
 
   function withSearch(href, root) {

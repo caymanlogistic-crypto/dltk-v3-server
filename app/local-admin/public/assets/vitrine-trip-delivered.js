@@ -93,6 +93,13 @@
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
+  function confirmTransportClear() {
+    if (!showOrder('Снять машину и водителя?',
+      'Тягач, полуприцеп и водитель будут сняты с рейса. Перевозчик, доход и расход сохранятся.',
+      {confirmation:'Снять машину и водителя'})) return Promise.resolve(false);
+    return new Promise(resolve=>{settleOrder=resolve;});
+  }
+
   async function write(fetch,endpoint,options,{inlineExpenseHint=false}={}) {
     for (let attempt=0;;attempt++) {
       const response=await fetch(endpoint,options);
@@ -104,11 +111,12 @@
       }
       const delivered=error?.code==='trip_delivered_confirmation';
       const carrier=orderDialog && error?.code==='trip_carrier_expense_confirmation';
-      if (response.status!==409 || (!delivered && !carrier) || attempt>=3 || typeof error.details?.token!=='string') return response;
-      const key=delivered ? 'deliveredConfirmation' : 'carrierExpenseConfirmation';
+      const clearTransport=orderDialog && error?.code==='trip_transport_clear_confirmation';
+      if (response.status!==409 || (!delivered && !carrier && !clearTransport) || attempt>=3 || typeof error.details?.token!=='string') return response;
+      const key=delivered ? 'deliveredConfirmation' : clearTransport ? 'transportClearConfirmation' : 'carrierExpenseConfirmation';
       const body=JSON.parse(options.body);
       if (body[key]===error.details.token) return response;
-      if (!await (delivered ? confirm() : confirmCarrier(error.details))) {
+      if (!await (delivered ? confirm() : clearTransport ? confirmTransportClear() : confirmCarrier(error.details))) {
         throw Object.assign(new Error('Изменение отменено.'),{code:'trip_delivered_cancelled'});
       }
       options={...options,body:JSON.stringify({...body,[key]:error.details.token})};

@@ -557,6 +557,14 @@
     if (value) cell.removeAttribute('aria-label');
     else cell.setAttribute('aria-label',cell.dataset.emptyLabel);
   }
+  function paintOutput(output,value) {
+    if (output.hasAttribute('data-trip-margin-value')) {
+      const exact=String(value??'');
+      output.dataset.tripMarginValue=exact;
+      output.textContent=window.VitrineCompactInput.tripMarginDisplay(exact);
+    } else output.textContent=value;
+    window.VitrineRows?.updateSettlementAmount?.(output,value);
+  }
   function applyResult(cell, result) {
     if (Number(cell.dataset.revision || 0) > result.revision) return;
     if (result.fieldColorOnly) {
@@ -609,9 +617,8 @@
       cell.dataset.tripPersonName = fullName;
       cell.textContent = window.VitrinePersonNames.shortNames(fullName);
     } else {
-      const output=tripValue ?? cell.querySelector('[data-trip-dropoff-value],[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]') ?? cell;
-      output.textContent=displayValue;
-      window.VitrineRows?.updateSettlementAmount?.(output,displayValue);
+      const output=tripValue ?? cell.querySelector('[data-trip-dropoff-value],[data-password-cell-value],[data-employee-name-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value],[data-trip-margin-value]') ?? cell;
+      paintOutput(output,displayValue);
     }
     const copyDropoff=cell.querySelector('[data-trip-dropoff-copy]');
     if (copyDropoff) copyDropoff.hidden=!String(displayValue ?? '').trim();
@@ -639,10 +646,9 @@
     if (result.values) for (const sibling of cell.parentElement.querySelectorAll('td[data-edit-cell]')) {
       if (!Object.hasOwn(result.values,sibling.dataset.column)) continue;
       const value=result.values[sibling.dataset.column];
-      const output=sibling.querySelector('[data-trip-dropoff-value],[data-trip-services-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value]')||sibling;
-      const changed=output.textContent!==value;
-      output.textContent=value;
-      window.VitrineRows?.updateSettlementAmount?.(output,value);
+      const output=sibling.querySelector('[data-trip-dropoff-value],[data-trip-services-value],[data-trip-invoice-value],[data-settlement-amount],[data-trip-delivered-value],[data-trip-margin-value]')||sibling;
+      const changed=(output.dataset.tripMarginValue??output.textContent)!==value;
+      paintOutput(output,value);
       if (sibling.dataset.derivedSource) {
         updateDerivedLabel(sibling,value);
         if (changed) flash(sibling);
@@ -769,7 +775,9 @@
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
     if (!result.createdRow && cell.dataset.column!==dateColumn &&
-        !window.VitrineRows?.refreshMonthSummary(cell.dataset.column)) window.VitrineRows?.refreshActiveColumnFilters();
+        !window.VitrineRows?.refreshMonthSummary(cell.dataset.column)) {
+      window.VitrineRows?.refreshActiveColumnFilters({pickupChanged:cell.dataset.column==='E'});
+    }
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');
   }
   async function showCreatedTrip(cell,row,pasted=false) {
@@ -790,7 +798,8 @@
   }
   function applyRemote(cell, result) {
     const changed = Number(result.revision) > Number(cell.dataset.revision || 0);
-    const valueChanged = (cell.dataset.unloadValue ?? cell.textContent) !== result.value;
+    const valueChanged = (cell.dataset.unloadValue ?? cell.querySelector('[data-trip-margin-value]')?.dataset.tripMarginValue
+      ?? cell.textContent) !== result.value;
     applyResult(cell,result);
     if (!changed || !cell.isConnected) return;
     if (result.action==='clear' && !result.value) {
@@ -1807,6 +1816,7 @@
     cell.focus({preventScroll:true});
   });
   table?.addEventListener('dblclick', event => {
+    if (isTripGrid && (event.ctrlKey || event.metaKey)) return;
     const cell = clickedCell(event);
     if (!cell || window.VitrineRangePaste?.busy()) return;
     open(cell,null,event.timeStamp);

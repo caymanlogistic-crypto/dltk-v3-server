@@ -255,6 +255,7 @@ function workspace_project_trip_api_columns(array $columns): array {
         if ((!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))
             || (($_GET['tripServiceSubtotals']??null)!=='1' && !empty($column['tripServiceSubtotal']))
             || (($_GET['tripManualServiceColumns']??null)!=='1' && in_array($column['letter'],WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,true))
+            || (($_GET['tripObserverEdo']??null)!=='1' && isset($column['tripObserverCatalog']))
             || in_array($column['letter'],$unsupportedSettlementColumns,true)) continue;
         if (!$services) unset($column['tripServicesCard']);
         $projected[]=$column;
@@ -265,6 +266,8 @@ function workspace_project_trip_api_columns(array $columns): array {
 function workspace_vitrine_field_visible(array $column,int $tableId): bool {
     return workspace_can('field',$column['letter'],'view',$tableId)
         && (!isset($column['tripServiceParent']) || workspace_can('field',$column['tripServiceParent'],'view',$tableId))
+        && (!isset($column['tripObserverCatalog']) || (workspace_can('field','AG','view',$tableId)
+            && workspace_can('catalog',(string)$column['tripObserverCatalog'],'view',$tableId)))
         && (!isset($column['tripInvoiceParent']) || workspace_can('field',$column['tripInvoiceParent'],'view',$tableId));
 }
 
@@ -277,6 +280,7 @@ function workspace_trip_invoice_field_allowed(string $column,string $action,int 
 function workspace_trip_view_columns(array $columns,string $view,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
     $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
+    if ($view!=='') $omitted[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
     $byLetter=array_diff_key($byLetter,array_fill_keys($omitted,true));
     $ordered=[];
     foreach (WORKSPACE_TRIP_VIEW_COLUMNS[$view]??[] as $letter) {
@@ -337,6 +341,17 @@ function workspace_table(?string $slug=null): array {
             $column['label']=$labels[$column['letter']]??$column['label'];
         }
         unset($column);
+        $observerPosition=array_search('AG',array_column($t['columns'],'letter'),true);
+        if ($observerPosition!==false) {
+            require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
+            $observerCatalog=vitrine_catalog_links($t)['AG']['id']??null;
+            if ($observerCatalog!==null) {
+                array_splice($t['columns'],$observerPosition+1,0,[[
+                    'letter'=>WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,'label'=>'Оператор ЭДО наблюдателя',
+                    'tripObserverCatalog'=>$observerCatalog,
+                ]]);
+            }
+        }
         $invoiceLabels=WORKSPACE_TRIP_INVOICE_NUMBERS+WORKSPACE_TRIP_INVOICE_AMOUNTS;
         foreach (WORKSPACE_TRIP_INVOICE_GROUPS as $group=>$sides) {
             foreach ($sides as $side=>$fields) {
@@ -496,9 +511,19 @@ function workspace_search_visible_grid(array $table,string $rows,array $args,str
 
 function workspace_manifest_payload(array $table,bool $archive,?bool $groupTripsByDate=null): array {
     $filters=workspace_column_filters($table);
+    $terminalPickupFilter=workspace_terminal_pickup_filter($table);
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
+    if ($terminalPickupFilter==='depot') {
+        $matching=[];
+        foreach (workspace_column_filter_table_values($table,$ids,$archive,['E'=>true]) as $id=>$row) {
+            $name=trim($row['E']??'');
+            if (workspace_terminal_tariff_base($name)!==$name) $matching[$id]=true;
+        }
+        $ids=array_values(array_filter($ids,static fn(int $id): bool=>isset($matching[$id])));
+    }
     if ($filters) $ids=workspace_filter_table_rows($table,$ids,$archive,$filters);
     $state=['columnFilters'=>(object)$filters];
+    if ($terminalPickupFilter!==null) $state['terminalPickupFilter']=$terminalPickupFilter;
     if (!$archive && $table['slug']==='international') {
         require_once __DIR__.'/WorkspaceInternationalDates.php';
         $order=workspace_international_date_order($table,$ids);

@@ -108,9 +108,18 @@ $recentException['values']['B']='ХАР';
 $olderException['values']['B']='Горенье БТ';
 $exceptions=workspace_analytics_exception_table([$recentException,$olderException],'2026-12-08');
 if (($exceptions['rows'][0][0]['today']??false)!==true || isset($exceptions['rows'][1][0]['today']) ||
-    $exceptions['rows'][0][2]!=='ХАР' || $exceptions['rows'][0][10]!=='08.12.2026 00:00' ||
-    $exceptions['rows'][1][10]!=='07.12.2026 23:59') {
+    $exceptions['rows'][0][2]!=='ХАР' || $exceptions['rows'][0][11]!=='08.12.2026 00:00' ||
+    $exceptions['rows'][1][11]!=='07.12.2026 23:59') {
     throw new RuntimeException('Exception rows preserve event order and mark today by the audit date');
+}
+unset($olderException['values']['S']);
+$withoutCarrier=workspace_analytics_exception_table([$olderException],'2026-12-08');
+if (array_slice($exceptions['headers'],2,3)!==['Клиент','Перевозчик','Лимит'] ||
+    $exceptions['rows'][0][3]!=='Тестовый перевозчик' || $exceptions['rows'][1][3]!=='' ||
+    $withoutCarrier['rows'][0][3]!==null || $exceptions['numericColumns']!==[4,5,6,7,8] ||
+    $exceptions['footer'][3]!=='' || $exceptions['footer'][4]!==workspace_analytics_money(1750000) ||
+    array_slice($exceptions['columnKeys'],2,3)!==['c2','c11','c3']) {
+    throw new RuntimeException('The exception carrier follows the client and preserves totals and existing width preferences');
 }
 $record=['trip_date'=>wjson('07.12.26'),'placement'=>'2026-12-06','blank_values'=>null,'has_reference'=>false];
 if (workspace_analytics_loading_group($record)!=='2026-12-06' ||
@@ -152,17 +161,20 @@ $terminalTrips=[
     $terminalTrip(14,'',300000,150000),
     $terminalTrip(15,'Ворсино (Д)',0,0),
     $terminalTrip(16,'Ворсино (Д)',null,20000),
+    $terminalTrip(17,'Селятино (Д)',50000,60000),
+    array_replace($terminalTrip(18,'Ворсино (Д)',2595000,2595000),['date'=>'2026-12-09']),
 ];
 $eligible=workspace_analytics_terminal_trips($terminalTrips);
 $terminalReport=workspace_analytics_terminal_table('Рейсы',$eligible);
 $terminalSelected=workspace_analytics_business_table('terminals',$eligible,'Селятино (Д)',null,true);
-if (array_column($eligible,'id')!==[10,15] ||
-    array_slice($terminalReport['rows'][1],5)!==array_map('workspace_analytics_money',[0,0,0]) ||
+if (array_column($eligible,'id')!==[10,17] ||
+    array_slice($terminalReport['rows'][1],5)!==array_map('workspace_analytics_money',[50000,60000,-10000]) ||
     $terminalReport['footer'][0]!=='Итого · рейсов: 2' ||
-    array_slice($terminalReport['footer'],5)!==array_map('workspace_analytics_money',[100000,70000,30000]) ||
-    count($terminalSelected['rows'])!==1 ||
+    array_slice($terminalReport['footer'],5)!==array_map('workspace_analytics_money',[150000,130000,20000]) ||
+    count($terminalSelected['rows'])!==2 ||
+    workspace_analytics_business_table('terminals',$eligible,'Ворсино (Д)',null,true)['rows']!==[] ||
     workspace_analytics_business_table('terminals',$eligible,'Селятино',null,true)['rows']!==[]) {
-    throw new RuntimeException('Terminal economics must show complete (Д) trips only, including paired zeros');
+    throw new RuntimeException('Terminal economics must exclude zero margins and retain losses');
 }
 $commonTrip=$eligible[0];
 $commonTrip['freight']=250000;
@@ -185,7 +197,7 @@ if (array_keys(workspace_analytics_invoice_groups(false))!==['transport','idle']
 }
 $terminalWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_analytics_totals($eligible),true);
 $freightWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_analytics_totals($eligible));
-$expectedTerminalMoney=array_map('workspace_analytics_money',[100000,70000,30000]);
+$expectedTerminalMoney=array_map('workspace_analytics_money',[150000,130000,20000]);
 if (count($terminalWeek['rows'])!==1 || $terminalWeek['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
     array_slice($terminalWeek['footer'],3)!==$expectedTerminalMoney ||
     array_slice($freightWeek['footer'],3)!==array_map('workspace_analytics_money',[1000000,750000,250000])) {
@@ -193,7 +205,7 @@ if (count($terminalWeek['rows'])!==1 || $terminalWeek['rows'][0][0]['query']!==[
 }
 foreach (['clients','terminals','managers'] as $report) {
     $grouped=workspace_analytics_business_table($report,$eligible,null,null,true);
-    if ($grouped['footer']!==['Итого',2,...$expectedTerminalMoney,workspace_analytics_rate(30000,100000)]) {
+    if ($grouped['footer']!==['Итого',2,...$expectedTerminalMoney,workspace_analytics_rate(20000,150000)]) {
         throw new RuntimeException('Every terminal breakdown must reconcile to the terminal week with paired margin');
     }
 }

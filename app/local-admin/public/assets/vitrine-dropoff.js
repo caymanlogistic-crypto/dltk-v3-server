@@ -97,7 +97,7 @@
     else delete display.dataset.dropoffRelease;
   }
 
-  function copyText(cell,terminal,terminalLabel='Терминал сдачи') {
+  function copyText(cell,terminal=cell.querySelector('[data-trip-dropoff-value]')?.textContent.trim()??'',terminalLabel='Терминал сдачи') {
     const saved=details(cell);
     const fields=[
       [terminalLabel,terminal],
@@ -115,9 +115,8 @@
     if (!button) return;
     const cell=button.closest('td');
     if (!supports(cell) || cell.hasAttribute('data-no-copy')) return;
-    const terminal=cell.querySelector('[data-trip-dropoff-value]').textContent.trim();
     try {
-      await navigator.clipboard.writeText(copyText(cell,terminal));
+      await navigator.clipboard.writeText(copyText(cell));
     } catch {
       window.PlanexNotifications.show({tone:'danger',message:'Не удалось скопировать данные в буфер обмена.'});
       return;
