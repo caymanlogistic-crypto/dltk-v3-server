@@ -17,7 +17,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
 ];
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
-const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В денежные итоги входят рейсы с «(Д)» и суммами клиенту и терминалу без НДС.';
+const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В отчёт входят рейсы с «(Д)» и ненулевой маржой ТО. Суммы без НДС.';
 const WORKSPACE_ANALYTICS_FREIGHT_NOTE='В денежные итоги входят рейсы с доходом и расходом без НДС.';
 
 function workspace_analytics_logist_transfers_enabled(): bool {
@@ -265,7 +265,8 @@ function workspace_analytics_scope_money(array $totals,bool $terminal): array {
 function workspace_analytics_terminal_trips(array $trips): array {
     return array_filter($trips,static function(array $trip): bool {
         $placement=trim($trip['values']['E']??'');
-        return $trip['terminal']!==null && $placement!=='' && !workspace_trip_terminal_fields_blocked($placement);
+        return $trip['terminal']!==null && $trip['terminal']!==0
+            && $placement!=='' && !workspace_trip_terminal_fields_blocked($placement);
     });
 }
 
@@ -1284,7 +1285,7 @@ function workspace_analytics_report(array $query): array {
         $detail['note']=trim(($detail['note']??'').' '.workspace_analytics_pending_expense_vat_note($pendingTrips));
     }
     if (!$detail['rows']) {
-        if ($terminal) $detail['emptyMessage']??='В выборке нет рейсов с полным расчётом ТО.';
+        if ($terminal) $detail['emptyMessage']??='В выборке нет рейсов с ненулевой маржой ТО.';
         elseif (in_array($selected,['summary','clients','carriers','managers','logists'],true)) {
             $detail['emptyMessage']??='В выборке нет рейсов с обеими ставками перевозки.';
         }
