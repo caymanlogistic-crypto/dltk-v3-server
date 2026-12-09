@@ -534,7 +534,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $fieldColorFills[$column]=$fieldColorLists[$column]['statuses'][$code]['color']??'';
         }
         $tripUnloadPoints=$values['tripUnloadPoints']??[];
-        $tripUnloadView=null;
+        $tripUnloadView=$unloadPoint=null;
         unset($values['clientOrderStatus'],$values['dropoffDetails'],$values['fieldColorStatuses'],$values['tripUnloadPoints']);
         foreach($valueColumns as $f){$key=$f['letter'];$cell=vitrine_cell_metadata($raw,$key);
             $display=$imported!==null && $key!=='U2' ? ($imported[column_number($key)]??null) : display_cell($cell);
@@ -639,14 +639,14 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if ($storageEnabled && !isset($links['AZ'])) $choices['AZ']=TERMINAL_STORAGE_MODES;
         }
         if ($unloadLink) {
-            $point=$unloadPoints[$refs[(int)$r['id']]['K']['id']??0]??null;
+            $unloadPoint=$unloadPoints[$refs[(int)$r['id']]['K']['id']??0]??null;
             if ($tripUnloadPoints) {
                 $tripUnloadView=workspace_trip_unload_view($tripUnloadPoints,$unloadPoints,$unloadPhones,$readUnloadContacts);
                 $values['K']=$tripUnloadView['value'];
                 if ($readUnloadContacts) $values['L']=$tripUnloadView['contact'];
-            } elseif ($point) {
-                $values['K']=$point['address'];
-                if ($readUnloadContacts) $values['L']=workspace_unload_trip_contact($point,$unloadPhones[$point['id']]??[]);
+            } elseif ($unloadPoint) {
+                $values['K']=$unloadPoint['address'];
+                if ($readUnloadContacts) $values['L']=workspace_unload_trip_contact($unloadPoint,$unloadPhones[$unloadPoint['id']]??[]);
             }
             if ($canChooseUnload) {
                 $clientName=$values['B']??'';
@@ -703,6 +703,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         foreach ($colorLinks as $column=>$link) {
             $entryId=$refs[(int)$r['id']][$column]['id']??($entriesByName[$column][vitrine_catalog_key($values[$column]??'')]??0);
             $catalogFills[$column]=$catalogColors[$entryId]??'';
+        }
+        if ($isAvtovyvoz && isset($visibleFields['K'])) {
+            $catalogFills['K']=$tripUnloadView===null ? ($unloadPoint['color']??'') : ($tripUnloadView['color']??'');
         }
         $rows[]=['catalogFills'=>$catalogFills,'references'=>$refs[(int)$r['id']]??[],'catalogBindings'=>$boundCatalogs,'recordId'=>(int)$r['id'],'rowIndex'=>(int)$r['row_num'],'values'=>$displayValues,'originalValues'=>$baseline,'baseHash'=>hash('sha256',$r['baseline_json']),'choices'=>$choices,'kinds'=>$kinds,'compactInputs'=>$compactInputs,'singleLine'=>$singleLine,'edits'=>$rowEdits,'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,'orderStatus'=>$orderStatus,'tripDate'=>$tripDate,
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills,
@@ -1210,7 +1213,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 !$clear&&empty($party)&&$key!=='K'&&$link['target']!=='AM',shown:$shown,forceRevision:$shown!==null && $tripUnloadChanged);
         }
         $catalogStyle=[];
-        if(vitrine_catalog_uses_cell_fill($link['kind']??'')){
+        if ($t['slug']==='vyvoz' && ($link['kind']??null)==='unload-points') {
+            $catalogStyle=['catalogFill'=>$tripUnloadView===null ? ($entry['color']??null) : $tripUnloadView['color']];
+        } elseif(vitrine_catalog_uses_cell_fill($link['kind']??'')){
             if(!$historicalCatalog&&!$entry&&$value!=='')$entry=vitrine_find_catalog_entry($binding,$value,$link['kind']==='terminals-main');
             $catalogStyle=['catalogFill'=>$entry['color']??null];
         }

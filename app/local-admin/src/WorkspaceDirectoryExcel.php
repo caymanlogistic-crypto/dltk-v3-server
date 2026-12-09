@@ -98,7 +98,8 @@ function workspace_directory_excel_entries(array $schema): array {
             'status','order-statuses','assignment-statuses','etrn-statuses','etrn-signing-statuses'=>$base+['B'=>$palette[$entry['color']]??''],
             'dropoff-points'=>$base+($detail??workspace_dropoff_profile([])),
             'managers'=>workspace_manager_values($detail),
-            'unload-points'=>workspace_unload_point_values($detail)+['C'=>workspace_unload_primary($detail)],
+            'unload-points'=>array_replace(array_fill_keys(array_keys($schema['labels']),''),
+                workspace_unload_point_values($detail),['C'=>workspace_unload_primary($detail)]),
             default=>$base,
         };
     }
@@ -126,6 +127,7 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
     if ($kind==='terminals-main') $required=array_diff_key($required,WORKSPACE_TERMINAL_REQUISITE_LABELS);
     if ($kind==='carriers') $required=array_diff_key($required,['D'=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
     if ($kind==='edo-counterparties') unset($required['E']);
+    if ($kind==='unload-points') unset($required['D']);
     if ($legacyMargin) $required=array_intersect_key($required,array_flip(['A','B','C']));
     if (count($header)!==count(array_unique($header)) || array_diff($header,$allowed) ||
         array_diff($required,$header) || (in_array('ID записи',$header,true)!==in_array('Версия записи',$header,true))) {
@@ -290,6 +292,9 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
             if ($kind==='fleet-vehicles' && $old) {
                 if (!isset($positions[$schema['labels']['Q']])) $values['Q']=$old['values']['Q'];
                 $values=array_replace($old['values'],$values);
+            }
+            if ($kind==='unload-points' && !isset($positions[$schema['labels']['D']])) {
+                $values['D']=$old['values']['D']??'';
             }
             if ($exportedContacts) {
                 $primary=$old['values']['C']??'';

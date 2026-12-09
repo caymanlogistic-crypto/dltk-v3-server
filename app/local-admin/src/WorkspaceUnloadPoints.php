@@ -14,7 +14,7 @@ function workspace_unload_review_ids(int $catalogId): array {
 function workspace_unload_points(int $catalogId,?int $clientId=null): array {
     $filter=$clientId===null ? '' : ' AND p.client_id=?';
     $args=$clientId===null ? [$catalogId] : [$catalogId,$clientId];
-    $rows = wquery("SELECT e.id,e.name,e.active,e.revision,p.client_id,
+    $rows = wquery("SELECT e.id,e.name,e.active,e.revision,e.color,p.client_id,
         COALESCE(client.name,p.client_label) AS client,client.active AS client_active,p.address,p.schedule,p.instruction,
         contact.id AS primary_contact_id,contact.name AS contact_name,contact.phone,contact.phone_extension,contact.email,contact.original,
         (SELECT COUNT(*) FROM unload_point_contacts c WHERE c.entry_id=e.id) AS contact_count
@@ -45,7 +45,7 @@ function workspace_unload_row_options(array $options,?int $clientId,string $clie
 
 function workspace_unload_primary(array $point): string {
     $original=workspace_unload_contact_original($point);
-    return $original!=='' ? $original : implode(' · ',array_filter([$point['contact_name'],workspace_unload_phone_label($point),$point['email']],'strlen'));
+    return $original!=='' ? $original : implode(' · ',array_filter([$point['contact_name']??'',workspace_unload_phone_label($point),$point['email']??''],'strlen'));
 }
 
 function workspace_unload_phone_label(array $contact): string {
@@ -183,7 +183,9 @@ function workspace_trip_unload_view(array $selections,array $points,array $addit
         $address=$numbered($addressLines);
         $contact=$hasContact ? $numbered(array_map('workspace_unload_contact_line',$contactLines)) : '';
     }
-    return ['details'=>$details,'label'=>$label,'value'=>$address,'contact'=>$contact,'redirected'=>$redirected];
+    $firstPoint=$points[$selections[0]['pointId']??0]??null;
+    return ['details'=>$details,'label'=>$label,'value'=>$address,'contact'=>$contact,'redirected'=>$redirected,
+        'pointId'=>$firstPoint ? (int)$firstPoint['id'] : null,'color'=>$redirected ? null : ($firstPoint['color']??null)];
 }
 
 function workspace_unload_contact_line(string $value): string {
@@ -209,12 +211,14 @@ function workspace_unload_client_entries(): array {
 }
 
 function workspace_unload_point_values(array $point): array {
-    return ['A'=>$point['client'],'B'=>$point['address']];
+    $palette=array_column(workspace_palette(),'name','fill');
+    return ['A'=>$point['client'],'B'=>$point['address'],'D'=>$palette[$point['color']??'']??''];
 }
 
 function workspace_unload_draft_fields(array $choices): array {
     return ['A'=>['type'=>'choice','required'=>true,'choices'=>$choices],
-        'B'=>['type'=>'text','singleLine'=>false,'required'=>true,'maxLength'=>6000]];
+        'B'=>['type'=>'text','singleLine'=>false,'required'=>true,'maxLength'=>6000],
+        'D'=>['type'=>'choice','choices'=>workspace_directory_palette_options()]];
 }
 
 function workspace_unload_text(mixed $value,int $limit,bool $multiline=false): string {
@@ -229,15 +233,20 @@ function workspace_unload_text(mixed $value,int $limit,bool $multiline=false): s
 function workspace_unload_validate_point(array $values,?array $old=null): array {
     $address=workspace_unload_text($values['B']??'',6000,true);
     if ($address==='') throw new ApiError('invalid_unload_address','Укажите адрес выгрузки.');
+    $color=$old['color']??null;
+    if (array_key_exists('D',$values)) {
+        $label=workspace_unload_text($values['D'],80);
+        $color=$label==='' ? null : workspace_directory_color($label);
+    }
     if ($old) {
         if (array_key_exists('A',$values) && $values['A']!==$old['client']) {
             throw new ApiError('fixed_unload_client','У сохранённой точки нельзя изменить клиента.',409);
         }
-        return ['client'=>$old['client'],'client_id'=>$old['client_id'],'address'=>$address];
+        return ['client'=>$old['client'],'client_id'=>$old['client_id'],'address'=>$address,'color'=>$color];
     }
     $name=workspace_unload_text($values['A']??'',160);
     foreach (workspace_unload_client_entries() as $client) {
-        if ($name===$client['name']) return ['client'=>$name,'client_id'=>(int)$client['id'],'address'=>$address];
+        if ($name===$client['name']) return ['client'=>$name,'client_id'=>(int)$client['id'],'address'=>$address,'color'=>$color];
     }
     throw new ApiError('invalid_unload_client','Выберите клиента из справочника.');
 }
@@ -270,10 +279,12 @@ function workspace_unload_write_point(int $catalogId,array $values,?int $entryId
         $key=workspace_unload_address_key($client,$point['client'],$point['address']);
         $revision=$old ? (int)$old['revision']+1 : 1;
         if ($old) {
-            wquery('UPDATE catalog_entries SET normalized=?,revision=? WHERE id=?',[$key,$revision,$entryId]);
-            wquery('UPDATE unload_points SET address=? WHERE entry_id=?',[$point['address'],$entryId]);
+            wquery('UPDATE catalog_entries SET normalized=?,revision=?,color=? WHERE id=?',[$key,$revision,$point['color'],$entryId]);
+            if ($point['address']!==$old['address']) {
+                wquery('UPDATE unload_points SET address=? WHERE entry_id=?',[$point['address'],$entryId]);
+            }
         } else {
-            wquery('INSERT INTO catalog_entries(catalog_id,name,normalized) VALUES(?,?,?)',[$catalogId,$point['client'],$key]);
+            wquery('INSERT INTO catalog_entries(catalog_id,name,normalized,color) VALUES(?,?,?,?)',[$catalogId,$point['client'],$key,$point['color']]);
             $entryId=(int)workspace_db()->lastInsertId();
             wquery("INSERT INTO unload_points(entry_id,client_id,client_label,address,schedule,instruction) VALUES(?,?,?,?,'','')",
                 [$entryId,$client,$point['client'],$point['address']]);
@@ -294,7 +305,12 @@ function workspace_unload_write_point(int $catalogId,array $values,?int $entryId
         }
         workspace_audit(['category'=>'catalog','label'=>'Точки выгрузки','before'=>$before,
             'after'=>$after,'action'=>$old?'edit':'create']);
-        workspace_event('directory.changed',['key'=>$catalogId]);
+        if ($point['color']!==($old['color']??null)) {
+            workspace_event('catalog.changed',['catalogId'=>$catalogId,'id'=>$entryId,'kind'=>'unload-points',
+                'name'=>$point['client'],'color'=>$point['color'],'revision'=>$revision]);
+        } else {
+            workspace_event('directory.changed',['key'=>$catalogId]);
+        }
         return ['id'=>$entryId,'revision'=>$revision,'values'=>workspace_unload_point_values($point)];
     } catch (Throwable $error) {
         if ($error instanceof PDOException && $error->getCode()==='23000') {
