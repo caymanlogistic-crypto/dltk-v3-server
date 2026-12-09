@@ -3837,6 +3837,24 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-invoice-difference[data-tone="success"] { color:var(--p-success); }
 .vitrine-invoice-difference[data-tone="warning"] { color:var(--p-warning); }
 .vitrine-trip-invoice-dialog .modal-foot { flex-wrap:wrap; }
+.vitrine .vitrine-catalog-dialog.vitrine-client-invoice-dialog { width:min(1120px,calc(100vw - 24px)); }
+.vitrine-client-invoice-dialog form { display:flex; flex-direction:column; max-block-size:calc(100dvh - 26px); }
+.vitrine-client-invoice-dialog [hidden] { display:none; }
+.vitrine-client-invoice-dialog .modal-foot { flex-wrap:wrap; }
+.vitrine-client-invoice-requisites, .vitrine-client-invoice-tools {
+  display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));
+}
+.vitrine-client-invoice-tools { margin-top:12px; align-items:end; }
+.vitrine-client-invoice-dialog .vitrine-client-relations-table { min-width:850px; }
+.vitrine .vitrine-client-invoice-dialog .vitrine-client-relations-table th:nth-child(1) { width:22%; }
+.vitrine .vitrine-client-invoice-dialog .vitrine-client-relations-table th:nth-child(2) { width:84px; }
+.vitrine .vitrine-client-invoice-dialog .vitrine-client-relations-table th:nth-child(4) { width:76px; }
+.vitrine .vitrine-client-invoice-dialog .vitrine-client-relations-table th:nth-child(5) { width:65px; }
+.vitrine .vitrine-client-invoice-dialog .vitrine-client-relations-table th:nth-child(6) { width:116px; }
+.vitrine .vitrine-client-invoice-dialog .vitrine-client-relations-table th:nth-child(7) { width:84px; }
+.vitrine .vitrine-client-invoice-dialog .vitrine-client-relations-table th:nth-child(8) { width:42px; }
+.vitrine-client-invoice-dialog .vitrine-client-relations-table td :is(.field-input,.vitrine-select) { width:100%; min-width:0; }
+.vitrine-client-invoice-dialog .vitrine-client-relations-table td:first-child .field-label { display:block; }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-services-dialog {
   width:min(860px,calc(100vw - 24px));
   overflow:hidden;

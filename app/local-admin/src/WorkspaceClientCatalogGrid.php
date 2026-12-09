@@ -144,7 +144,8 @@ function workspace_client_grid_data(?array $requestedRows=null,bool $complete=fa
         $rows[] = [
             'rowIndex'=>$entryId, 'rowLabel'=>count($rowIds), 'values'=>$values,
             'originalValues'=>$values, 'baseHash'=>workspace_client_grid_hash($entryId),
-            'kinds'=>$kinds, 'rowActions'=>$canEdit, 'archived'=>!(bool)$entry['active'],
+            'kinds'=>$kinds, 'rowActions'=>$canEdit || ($entry['active'] && in_array('superadmin',workspace_current_role_codes(),true)),
+            'archived'=>!(bool)$entry['active'],
             'singleLine'=>array_fill_keys(array_keys($values),true),
             'edits'=>array_fill_keys(['A','B',...array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS)],$version),
             'readOnly'=>workspace_manager_catalog_id() && !$table['hasManagerCard']

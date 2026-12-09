@@ -1,0 +1,389 @@
+'use strict';
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const dialog = document.getElementById('client-invoice-dialog');
+  if (!dialog) return;
+  const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
+  const fetch = scope?.request ?? window.fetch.bind(window);
+  const find = name => dialog.querySelector('[data-client-invoice-'+name+']');
+  const title = dialog.querySelector('h2');
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const endpoint = document.querySelector('meta[name="app-base-path"]').content + '/api/workspace/client-invoices';
+  const requisites = find('requisites');
+  const rowList = find('lines');
+  const productBox = find('product');
+  const draftBox = find('draft-list');
+  const content = find('content');
+  const close = find('close');
+  const back = find('back');
+  const save = find('save');
+  const create = find('create');
+  const history = find('history');
+  const notice = (message,tone) => window.PlanexNotifications.show({message,tone});
+  const errorNotice = error => notice(error.message || 'Не удалось сохранить счёт.','danger');
+  const dateDisplay = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeZone:'Europe/Moscow'});
+  let state, template, draft, current, productPicker, client, returnFocus;
+  let busy = false, dirty = false, searchVersion = 0, searchTimer, requestKey = null;
+
+  async function request(query={},body=null) {
+    const url = endpoint+'?'+new URLSearchParams({client,...query});
+    const options = body===null ? {} : {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+      body:JSON.stringify({client,...body})};
+    const response = await fetch(url,{credentials:'same-origin',...options});
+    const result = await response.json();
+    if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось выполнить действие.');
+    return result;
+  }
+
+  async function perform(task) {
+    if (busy) return;
+    const previousFocus=document.activeElement;
+    let nextFocus;
+    busy=true;
+    dialog.setAttribute('aria-busy','true');
+    close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=true;
+    content.inert=true;
+    try { nextFocus=await task(); }
+    catch (error) { errorNotice(error); }
+    finally {
+      busy=false;
+      dialog.removeAttribute('aria-busy');
+      content.inert=false;
+      close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=false;
+      const focus=nextFocus ?? previousFocus;
+      if (dialog.open) (focus?.isConnected ? focus : close).focus({preventScroll:true});
+    }
+  }
+
+  function markDirty(value=true) {
+    dirty=value;
+    close.textContent=value ? 'Отмена' : 'Закрыть';
+    create.textContent=value ? 'Сохранить и создать черновик' : 'Создать черновик';
+    if (draft && value) showTotals(null);
+  }
+
+  function newLabel(text) {
+    const label=document.createElement('label');
+    const name=document.createElement('span');
+    name.className='field-label';
+    name.textContent=text;
+    label.append(name);
+    return label;
+  }
+
+  function select(label,values,selected,onSelect,emptyLabel='Не выбран') {
+    const options=[{value:'',label:emptyLabel},...Object.entries(values).map(([value,label])=>({value,label}))];
+    const picker=window.VitrineSelect.create(options,selected,{showLabels:true,floating:true,onSelect});
+    picker.field.setAttribute('aria-label',label);
+    picker.field.disabled=!state.client.canEdit || Boolean(draft);
+    return picker;
+  }
+
+  function input(label,value,onInput,{maxLength=1000,decimal=false}={}) {
+    const field=document.createElement('input');
+    field.className='field-input';
+    field.type='text';
+    field.value=value;
+    field.maxLength=maxLength;
+    if (decimal) field.inputMode='decimal';
+    field.readOnly=!state.client.canEdit;
+    field.setAttribute('aria-label',label);
+    field.addEventListener('input',()=>{ onInput(field.value);markDirty(); });
+    return field;
+  }
+
+  function namedField(label,node) {
+    const field=newLabel(label);
+    field.append(node);
+    return field;
+  }
+
+  function buyerLabel(value) {
+    return [value.name,value.inn,value.kpp].filter(Boolean).join(' · ');
+  }
+
+  function renderRequisites() {
+    requisites.replaceChildren();
+    if (draft) {
+      for (const [label,value] of [
+        ['Покупатель',buyerLabel(current.buyerDetails)],
+        ['Договор',current.contractLabel],
+        ['Поставщик',current.sellerLabel],
+        ['Валюта',current.currencyLabel],
+        ['Создан',dateDisplay.format(new Date(draft.date))],
+      ]) {
+        const field=document.createElement('div');
+        const caption=document.createElement('span');
+        caption.className='field-label';
+        caption.textContent=label;
+        const text=document.createElement('div');
+        text.textContent=value || '—';
+        field.append(caption,text);
+        requisites.append(field);
+      }
+      return;
+    }
+    const buyers=Object.fromEntries(Object.entries(state.buyers).map(([key,value])=>[key,buyerLabel(value)]));
+    const buyer=select('Покупатель 1С',buyers,current.buyer,changeBuyer,
+      Object.keys(buyers).length ? 'Выберите покупателя' : 'Покупатель 1С с таким ИНН не найден');
+    requisites.append(namedField('Покупатель 1С',buyer.element));
+    for (const [field,label,resource] of [
+      ['contract','Договор','contracts'],['seller','Поставщик','organizations'],['currency','Валюта','currencies'],
+    ]) {
+      const picker=select(label,state.references[resource],current[field],value=>{current[field]=value;markDirty();});
+      requisites.append(namedField(label,picker.element));
+    }
+  }
+
+  async function changeBuyer(buyer) {
+    await perform(async()=>{
+      const next=await request({buyer});
+      state={...state,references:next.references,defaults:next.defaults};
+      current.buyer=buyer;
+      current.contract=buyer ? next.defaults.contract || '' : '';
+      current.seller=next.defaults.seller || current.seller;
+      current.currency=next.defaults.currency || current.currency;
+      renderRequisites();
+      history.hidden=!current.buyer || !state.defaults.lines.length;
+      markDirty();
+      return requisites.querySelector('[role=combobox]');
+    });
+    if (current.buyer!==buyer) {
+      renderRequisites();
+      requisites.querySelector('[role=combobox]').focus();
+    }
+  }
+
+  function addProduct(ref,value) {
+    if (!draft && current.lines.some(line=>line.product===ref)) {
+      notice('Эта услуга уже есть в шаблоне.','info');
+      return;
+    }
+    const preset=template.lines.find(line=>line.product===ref);
+    current.lines.push(preset ? {...preset,included:true} : {
+      product:ref,name:value.name,code:value.code,text:value.name,included:true,quantity:'1',unit:'',price:'',vat:'',
+    });
+    markDirty();
+    renderRows();
+    productPicker.field.value='';
+    rowList.lastElementChild?.querySelector('[data-invoice-line-text]')?.focus();
+  }
+
+  function renderProductPicker() {
+    clearTimeout(searchTimer);
+    searchVersion++;
+    productBox.querySelector('.vitrine-select')?.remove();
+    productBox.hidden=!state.client.canEdit;
+    let products=draft ? Object.fromEntries(template.lines.map(line=>[line.product,line])) : {};
+    const options=()=>Object.entries(products).map(([value,p])=>({value,label:p.name+' · '+p.code}));
+    productPicker=window.VitrineSelect.create(options(),'',{
+      searchable:true,showLabels:true,floating:true,showEmpty:true,
+      onSelect:ref=>addProduct(ref,products[ref]),
+    });
+    productPicker.field.placeholder='Название или код услуги';
+    productPicker.field.setAttribute('aria-label','Добавить услугу из 1С');
+    productPicker.field.addEventListener('input',()=>{
+      const query=productPicker.field.value.trim();
+      const version=++searchVersion;
+      clearTimeout(searchTimer);
+      searchTimer=setTimeout(async()=>{
+        try {
+          const result=query ? await request({search:query}) : {products:{}};
+          if (version!==searchVersion || document.activeElement!==productPicker.field
+              || productPicker.field.getAttribute('aria-expanded')!=='true') return;
+          products=query ? result.products : (draft ? Object.fromEntries(template.lines.map(line=>[line.product,line])) : {});
+          productPicker.replaceOptions(options());
+          productPicker.field.placeholder='Название или код услуги';
+          productPicker.open();
+        } catch (error) {
+          if (version===searchVersion && dialog.open) errorNotice(error);
+        }
+      },180);
+    });
+    productBox.append(productPicker.element);
+  }
+
+  function renderRows() {
+    rowList.replaceChildren();
+    find('empty').hidden=current.lines.length!==0;
+    find('included').hidden=Boolean(draft);
+    current.lines.forEach((line,index)=>{
+      const row=document.createElement('tr');
+      const number=index+1;
+      const name=document.createElement('span');
+      name.textContent=line.name;
+      const code=document.createElement('small');
+      code.className='field-label';
+      code.textContent=line.code;
+      row.insertCell().append(name,code);
+      const include=document.createElement('input');
+      include.type='checkbox';
+      include.checked=line.included;
+      include.disabled=!state.client.canEdit;
+      include.setAttribute('aria-label','Включить в черновик, строка '+number);
+      include.addEventListener('change',()=>{line.included=include.checked;markDirty();});
+      const included=row.insertCell();
+      included.hidden=Boolean(draft);
+      included.append(include);
+      const desc=input('Текст в счёте, строка '+number,line.text,value=>line.text=value);
+      desc.dataset.invoiceLineText='';
+      row.insertCell().append(desc);
+      row.insertCell().append(input('Количество, строка '+number,line.quantity,value=>line.quantity=value,
+        {maxLength:10,decimal:true}));
+      row.insertCell().append(input('Единица, строка '+number,line.unit,value=>line.unit=value,{maxLength:30}));
+      row.insertCell().append(input('Цена без НДС, строка '+number,line.price,value=>line.price=value,
+        {maxLength:24,decimal:true}));
+      const vat=select('НДС, строка '+number,state.vatOptions,line.vat,value=>{line.vat=value;markDirty();},'—');
+      vat.field.disabled=!state.client.canEdit;
+      row.insertCell().append(vat.element);
+      const remove=document.createElement('button');
+      remove.type='button';
+      remove.className='btn btn-secondary';
+      remove.setAttribute('aria-label','Убрать услугу, строка '+number);
+      remove.textContent='×';
+      remove.hidden=!state.client.canEdit;
+      remove.addEventListener('click',()=>{
+        current.lines.splice(index,1);
+        markDirty();
+        renderRows();
+        (rowList.children[index]?.querySelector('[data-invoice-line-text]') ?? productPicker.field).focus();
+      });
+      row.insertCell().append(remove);
+      rowList.append(row);
+    });
+  }
+
+  function showTotals(totals) {
+    const summary=find('totals');
+    summary.hidden=!draft;
+    summary.textContent=dirty ? 'Сохраните изменения для пересчёта итога.' : totals ?
+      'Без НДС '+totals.net+' · НДС '+totals.vat+' · К оплате '+totals.gross+' '+current.currencyLabel :
+      'Для итога заполните цены и ставки НДС во всех строках.';
+  }
+
+  function renderDraftPicker() {
+    draftBox.querySelector('.vitrine-select')?.remove();
+    draftBox.hidden=Boolean(draft) || state.drafts.length===0;
+    if (draftBox.hidden) return;
+    const choices=Object.fromEntries(state.drafts.map(item=>[item.id,'№'+item.id+' от '+
+      dateDisplay.format(new Date(item.created_at.replace(' ','T')+'Z'))]));
+    const picker=select('Сохранённые черновики',choices,'',async value=>{
+      if (!value) return;
+      if (dirty) {
+        notice('Сохраните шаблон, чтобы перейти к черновику.','info');
+        renderDraftPicker();
+        return;
+      }
+      await perform(async()=>{
+        const result=await request({draft:value});
+        draft=result.draft;
+        render();
+        return close;
+      });
+    },'Выберите черновик');
+    picker.field.disabled=false;
+    draftBox.append(picker.element);
+  }
+
+  function render() {
+    current=draft?.details ?? template;
+    title.textContent=(draft ? 'Черновик №'+draft.id+' · ' : 'Шаблон счёта · ')+state.client.name;
+    renderRequisites();
+    renderProductPicker();
+    renderRows();
+    renderDraftPicker();
+    content.hidden=false;
+    find('loading').hidden=true;
+    history.hidden=Boolean(draft) || !state.client.canEdit || !current.buyer || !state.defaults.lines.length;
+    back.hidden=!draft;
+    save.hidden=!state.client.canEdit;
+    save.classList.toggle('btn-primary',Boolean(draft));
+    save.classList.toggle('btn-secondary',!draft);
+    save.textContent=draft ? 'Сохранить черновик' : 'Сохранить шаблон';
+    create.hidden=Boolean(draft) || !state.client.canEdit;
+    markDirty(false);
+    showTotals(draft?.totals);
+  }
+
+  function readTemplate() {
+    const saved=state.template.lines ? state.template : state.defaults;
+    return {buyer:'',contract:'',seller:'',currency:'',lines:[],...structuredClone(saved)};
+  }
+
+  on(window,'vitrine-client-invoice-open',event=>{
+    if (dialog.open) return;
+    client=event.detail.client;
+    returnFocus=event.detail.focus;
+    state=template=draft=current=null;
+    requestKey=null;
+    title.textContent='Шаблон счёта';
+    content.hidden=back.hidden=save.hidden=create.hidden=true;
+    find('loading').hidden=false;
+    find('loading').textContent='Загрузка…';
+    markDirty(false);
+    dialog.showModal();
+    void perform(async()=>{
+      try {
+        state=await request();
+        template=readTemplate();
+        render();
+        return close;
+      } catch (error) {
+        find('loading').textContent='Не удалось открыть шаблон. Закройте окно и повторите.';
+        throw error;
+      }
+    });
+  });
+  on(dialog,'close',()=>{
+    clearTimeout(searchTimer);
+    searchVersion++;
+    if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+  });
+  on(dialog,'cancel',event=>{
+    if (!busy && !dirty) return;
+    event.preventDefault();
+    if (!busy) notice('Сохраните изменения или закройте окно кнопкой «Отмена».','info');
+  });
+  close.addEventListener('click',()=>dialog.close());
+  back.addEventListener('click',()=>{
+    if (dirty) { notice('Сохраните черновик перед возвратом к шаблону.','info');return; }
+    draft=null;
+    render();
+    create.focus();
+  });
+  history.addEventListener('click',()=>{
+    const added=new Set(current.lines.map(line=>line.product));
+    current.lines.push(...state.defaults.lines.filter(line=>!added.has(line.product)).map(line=>({...line})));
+    renderRows();
+    markDirty();
+  });
+  dialog.querySelector('form').addEventListener('submit',event=>{
+    event.preventDefault();
+    if (!state?.client.canEdit || save.hidden) return;
+    void perform(async()=>{
+      const result=await request({},draft ? {action:'draft',draft:draft.id,revision:draft.revision,details:current} :
+        {action:'template',revision:state.revision,details:current});
+      if (draft) draft=result.draft;
+      else {state=result.state;template=readTemplate();}
+      render();
+      notice(draft ? 'Черновик сохранён.' : 'Шаблон сохранён.','success');
+      return save;
+    });
+  });
+  create.addEventListener('click',()=>{
+    if (!current.lines.some(line=>line.included)) {
+      notice('Отметьте хотя бы одну услугу для черновика.','info');
+      return;
+    }
+    void perform(async()=>{
+      requestKey??=crypto.randomUUID();
+      const result=await request({},{action:'create',revision:state.revision,details:current,request:requestKey});
+      state=result.state;
+      draft=result.draft;
+      template=readTemplate();
+      requestKey=null;
+      render();
+      notice('Черновик создан.','success');
+      return close;
+    });
+  });
+});
