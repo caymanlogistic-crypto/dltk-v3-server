@@ -8,23 +8,10 @@
   function details(cell) {
     return JSON.parse(cell.parentElement.dataset.dropoffDetails || '{}');
   }
-  function profile(value) {
-    const key=(value||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
-    return catalog[key]??{};
-  }
   function profileText(value) {
-    const {B,C,D}=profile(value);
-    return [B,C,D].filter(Boolean).join('\n');
-  }
-  function profileSections(value) {
-    const {B,C,D=''}=profile(value);
-    let stock='';
-    const instruction=D.replace(/^[ \t]*Сток[ \t]*:[ \t]*([^\r\n]+)/imu,(line,content)=>{
-      const [name,coordinates]=content.split(/\.\s+(?=Координаты[ \t]*:)/iu,2);
-      stock=name.trim().replace(/\.$/,'');
-      return stock ? (coordinates??'') : line;
-    }).trim();
-    return {stock,comment:[B,C,instruction].filter(Boolean).join('\n')};
+    const key=(value||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
+    const profile=catalog[key];
+    return [profile?.B,profile?.C,profile?.D].filter(Boolean).join('\n');
   }
   function attach(panel,control,cell) {
     const initial=details(cell);
@@ -35,39 +22,43 @@
     label.htmlFor=control.field.id;
     label.textContent='Терминал сдачи';
     control.field.setAttribute('aria-label','Терминал сдачи');
-    const stockLabel=document.createElement('div');
-    stockLabel.className='field-label';
-    stockLabel.textContent='Сток сдачи';
-    const stockValue=document.createElement('div');
-    stockValue.className='registry-ui-secondary';
-    const commentLabel=document.createElement('div');
-    commentLabel.className='field-label';
-    commentLabel.textContent='Комментарий';
-    const commentValue=document.createElement('div');
-    commentValue.className='vitrine-editor-note vitrine-dropoff-profile registry-ui-secondary';
+    group.append(label,control.element);
+    panel.append(group);
+
+    const profile=document.createElement('div');
+    profile.className='vitrine-editor-field-group ui-detail-card';
+    const note=document.createElement('div');
+    note.className='vitrine-dropoff-profile registry-ui-secondary';
+    profile.append(note);
     const showPoint=()=>{
-      const {stock,comment}=profileSections(control.resolveValue());
-      stockValue.textContent=stock || '—';
-      commentValue.textContent=comment;
-      commentLabel.hidden=commentValue.hidden=!comment;
+      note.textContent=profileText(control.resolveValue());
+      profile.hidden=!note.textContent;
     };
     control.field.addEventListener('input',showPoint);
     control.field.addEventListener('change',showPoint);
-    group.append(label,control.element,stockLabel,stockValue,commentLabel,commentValue);
-    panel.append(group);
     showPoint();
 
     const fields={};
-    for (const [name,title] of [['release','Релиз сдачи'],['validUntil','Действует до']]) {
+    for (const [name,title,maxLength] of [
+      ['stock','Сток сдачи',160],
+      ['comment','Комментарий',6000],
+      ['release','Релиз сдачи',160],
+      ['validUntil','Действует до',8],
+    ]) {
       const wrap=document.createElement('label');
       wrap.className='vitrine-editor-field-group';
       const heading=document.createElement('span');
       heading.className='field-label';
       heading.textContent=title;
-      const field=document.createElement('input');
-      field.className='field-input';
-      field.type='text';
-      field.maxLength=name==='validUntil' ? 8 : 160;
+      const field=name==='comment' ? document.createElement('textarea') : document.createElement('input');
+      if (name==='comment') {
+        field.className='field-textarea';
+        field.rows=2;
+      } else {
+        field.className='field-input';
+        field.type='text';
+      }
+      field.maxLength=maxLength;
       field.value=initial[name]??'';
       field.autocomplete='off';
       if (name==='validUntil') window.VitrineCompactInput.date.bind(field);
@@ -78,7 +69,14 @@
     return {
       fields:Object.values(fields),
       dateField:fields.validUntil,
-      values:()=>({release:fields.release.value,booking:initial.booking??'',validUntil:fields.validUntil.value}),
+      profile,
+      values:()=>({
+        stock:fields.stock.value,
+        comment:fields.comment.value,
+        release:fields.release.value,
+        booking:initial.booking??'',
+        validUntil:fields.validUntil.value,
+      }),
       dirty:()=>Object.entries(fields).some(([name,field])=>field.value!==(initial[name]??'')),
     };
   }

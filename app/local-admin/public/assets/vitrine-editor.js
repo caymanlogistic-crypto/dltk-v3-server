@@ -1622,6 +1622,7 @@
       orderField=orderControl.field;
       panel.append(cellStatus.group);
     }
+    if (dropoff) panel.append(dropoff.profile);
     if (control) window.VitrineQuickCatalog?.attach(control,cell.dataset.column,cell,data=>{
       if (isStatus) window.vitrineStatusCatalog={...window.vitrineStatusCatalog,statuses:data.statuses};
       else {
@@ -1705,7 +1706,8 @@
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || event.target === orderField || event.target === requestField
           || event.target === globalRule || event.target === expenseVat?.net || event.target === expenseVat?.picker.field
-          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross)
+          || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross
+          || (dropoff?.fields.includes(event.target) && event.target.tagName === 'INPUT'))
           && !event.shiftKey && !event.isComposing) { event.preventDefault(); save(); }
       if (event.key === 'Tab') {
         const focusable = [...panel.querySelectorAll('input,textarea,button,select')].filter(node=>
