@@ -46,6 +46,8 @@ function manifestForScope(window, location, history, document, scope, fieldValue
   const dateLayout=null,tripDraftBody=null,tripGrid=true,tripFilterKey=()=>'',captureViewport=()=>({top:0}),rememberLiveViewport=()=>null;
   const viewportTop=()=>0,setCounts=()=>{},render=async()=>{},preparingView=false;
   const rowsToReload=new Map(),rowRangesToReload=new Map(),manifestEditorOpen=()=>false;
+  const terminalPickupFilter=options.pickupFilter;
+  const onlyDepotTrips=()=>terminalPickupFilter?.dataset.terminalPickupFilter==='depot';
   let requestedSearch=initialQuery,appliedSearch=requestedSearch,appliedTripFilter='',appliedColumnFilters='{}';
   const internationalRegister=false;
   let noTripFilter='',ids=options.initialRows??[],manifestToday,refreshTask,manifestRead,manifestDeferred,manifestWriteEpoch=0;
@@ -78,12 +80,17 @@ async function waitFor(test) {
 
 async function checkSupersededSelection() {
   const requests=[],addresses=[];
+  let filterChanges=0;
+  const pickupFilter={dataset:{terminalPickupFilter:'depot'},dispatchEvent(event){
+    assert.equal(event.type,'vitrine:terminal-pickup-filter-changed');
+    filterChanges++;
+  }};
   let text='initial';
   const location={href:address('',text)};
   const manifest=manifestForScope({VitrineGridScope:{url:(_path,{search})=>address('',search)}},location,{
     replaceState(_state,_title,url){location.href=url.href;addresses.push(url.searchParams.get('q'));},
   },{body:{hasAttribute:()=>false}},null,()=>text,text,{
-    initialRows:[42,43],
+    initialRows:[42,43],pickupFilter,
     fetch:(url,{signal})=>new Promise((resolve,reject)=>{
       requests.push({url,signal,resolve});
       signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
@@ -110,6 +117,13 @@ async function checkSupersededSelection() {
   await Promise.all([older,newer]);
   assert.deepEqual(addresses,['current']);
   assert.deepEqual(manifest.cached(),[43]);
+
+  const pickupChanged=manifest.refresh({filtersChanged:true});
+  await waitFor(()=>requests.length===5);
+  requests[4].resolve({ok:true,json:async()=>({rowIds:[42,43],columnFilters:{},terminalPickupFilter:'all'})});
+  await pickupChanged;
+  assert.equal(pickupFilter.dataset.terminalPickupFilter,'all');
+  assert.equal(filterChanges,1);
 }
 
 async function checkFilterSaveAndRefreshAreSeparate() {
