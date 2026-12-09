@@ -48,15 +48,29 @@ $clientCopy=vitrine_trip_client_copy_text([
     'values'=>['F'=>'07.12.26','G'=>'0900','C'=>'с 08 до 12 - 05.12.26','J'=>'15000.25',
         'L'=>'Restricted contact','S'=>'Carrier name'],
 ], [
-    'Автотранспорт'=>['Перевозчик'=>'Carrier name','Машина'=>'TEST TRACTOR / TEST TRAILER','Марка тягача'=>'TEST BRAND'],
-    'Водитель'=>['ФИО'=>'Test Driver'],
+    'Автотранспорт'=>['Перевозчик'=>'Carrier name','Машина'=>'TEST TRACTOR / TEST TRAILER','Марка тягача'=>' TEST BRAND ',
+        'Марка полуприцепа'=>'TEST TRAILER BRAND'],
+    'Водитель'=>['ФИО'=>'Test Driver','Телефоны'=>'+7 000 000 00 04','Дата рождения'=>' 03.04.1988 '],
     'Водительское удостоверение'=>['Серия и номер ВУ'=>'12  34 567890'],
 ]);
 verify($clientCopy===implode("\n",[
     'Постановка:','с 08 до 12 - 05.12.26','','15 000,25','Дата и время доставки: 07.12.26 09:00',
-    '','','Машина: TEST TRACTOR / TEST TRAILER','','Водитель','ФИО: Test Driver',
+    '','','Машина: TEST TRACTOR / TEST TRAILER','Марка тягача: TEST BRAND','',
+    'Водитель','ФИО: Test Driver','Телефоны: +7 000 000 00 04','Дата рождения: 03.04.1988',
     '','Водительское удостоверение','Серия и номер ВУ: 12  34 567890',
 ]), 'Client trip copy formats authorized values and excludes carrier and inaccessible contact');
+
+$visibleVehicle=['kinds'=>['O'=>'text']];
+$emptyOptionalFields=[
+    'Автотранспорт'=>['Машина'=>'TEST TRACTOR','Марка тягача'=>' '],
+    'Водитель'=>['ФИО'=>'Test Driver','Телефоны'=>'','Дата рождения'=>' '],
+];
+verify(vitrine_trip_client_copy_text($visibleVehicle,$emptyOptionalFields)==="Машина: TEST TRACTOR\n\nВодитель\nФИО: Test Driver\nТелефоны: —",
+    'Client trip copy omits blank tractor brand and birth date while preserving existing placeholders');
+verify(vitrine_trip_client_copy_text(['kinds'=>[]],[
+    'Автотранспорт'=>['Машина'=>'TEST TRACTOR','Марка тягача'=>'TEST BRAND'],
+    'Водитель'=>['ФИО'=>'Test Driver'],
+])==="Водитель\nФИО: Test Driver", 'Client trip copy omits unavailable transport and document data');
 
 $unloadContact=['id'=>1,'contact_name'=>'Диспетчер','phone'=>'+79990006001','phone_extension'=>null,'email'=>'',
     'original'=>'Диспетчер: +7 (999) 000 60 01, доб. 041; пропуск у КПП'];

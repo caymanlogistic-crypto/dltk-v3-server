@@ -57,11 +57,13 @@ function vitrine_trip_client_copy_text(array $row,array $sections): string {
     if ($vehicle!=='') {
         $vehicle=preg_replace('~\h*/\h*~u',' / ',$vehicle)??$vehicle;
         $text.=($text==='' ? '' : "\n\n\n").'Машина: '.$vehicle;
+        $tractorBrand=trim(workspace_string($sections['Автотранспорт']['Марка тягача']??''));
+        if ($tractorBrand!=='') $text.="\nМарка тягача: ".$tractorBrand;
     }
 
     $blocks=[$text];
     $driverLabels=[
-        'Водитель'=>['ФИО','Телефоны'],
+        'Водитель'=>['ФИО','Телефоны','Дата рождения'],
         'Паспорт'=>['Серия и номер паспорта','Кем выдан паспорт','Дата выдачи паспорта','Код подразделения'],
         'Водительское удостоверение'=>['Серия и номер ВУ'],
     ];
@@ -70,6 +72,7 @@ function vitrine_trip_client_copy_text(array $row,array $sections): string {
         foreach ($labels as $label) {
             if (!array_key_exists($label,$sections[$title]??[])) continue;
             $value=trim(workspace_string($sections[$title][$label]));
+            if ($label==='Дата рождения' && $value==='') continue;
             $lines[]="$label: ".$orDash($value);
         }
         if ($lines) $blocks[]=$title."\n".implode("\n",$lines);
