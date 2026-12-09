@@ -1,5 +1,12 @@
 'use strict';
 (window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
+  const on=scope?.on ?? ((target,...event)=>target.addEventListener(...event));
+  const flightFields=[
+    ['stock','Сток сдачи',160],
+    ['comment','Комментарий',6000],
+    ['release','Релиз сдачи',160],
+    ['validUntil','Действует до',8],
+  ];
   let catalog = JSON.parse(document.getElementById('vitrine-dropoff-options')?.content || '{}');
   function supports(cell) {
     return cell.dataset.column==='M' && Number(cell.dataset.catalogId)>0 &&
@@ -39,12 +46,7 @@
     showPoint();
 
     const fields={};
-    for (const [name,title,maxLength] of [
-      ['stock','Сток сдачи',160],
-      ['comment','Комментарий',6000],
-      ['release','Релиз сдачи',160],
-      ['validUntil','Действует до',8],
-    ]) {
+    for (const [name,title,maxLength] of flightFields) {
       const wrap=document.createElement('label');
       wrap.className='vitrine-editor-field-group';
       const heading=document.createElement('span');
@@ -85,8 +87,33 @@
     const previous=Object.keys(result.dropoffDetails).length ? details(cell) : {};
     const updated={...previous,...result.dropoffDetails};
     cell.parentElement.dataset.dropoffDetails=JSON.stringify(updated);
-    if (updated.release) cell.dataset.dropoffRelease=updated.release;
-    else delete cell.dataset.dropoffRelease;
+    const display=cell.querySelector('[data-trip-dropoff-value]') ?? cell;
+    if (updated.release) display.dataset.dropoffRelease=updated.release;
+    else delete display.dataset.dropoffRelease;
   }
+
+  on(document,'click',async event=>{
+    const button=event.target.closest('[data-trip-dropoff-copy]:not([hidden])');
+    if (!button) return;
+    const cell=button.closest('td');
+    if (!supports(cell) || cell.hasAttribute('data-no-copy')) return;
+    const terminal=cell.querySelector('[data-trip-dropoff-value]').textContent.trim();
+    const saved=details(cell);
+    const fields=[
+      ['Терминал сдачи',terminal],
+      ...flightFields.map(([name,label])=>[label,saved[name]]),
+      ['Статус сдачи',window.VitrineGrid?.fieldColorStatusLabel?.(cell)],
+    ];
+    const lines=fields.filter(([,value])=>value?.trim()).map(([label,value])=>label+': '+value);
+    const profile=Number(cell.dataset.referenceId) ? profileText(terminal) : '';
+    if (profile) lines.push(profile);
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+    } catch {
+      window.PlanexNotifications.show({tone:'danger',message:'Не удалось скопировать данные в буфер обмена.'});
+      return;
+    }
+    window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
+  });
   window.VitrineDropoff=Object.freeze({supports,profileText,attach,update,replaceOptions:options=>{catalog=options;}});
 }, ['VitrineDropoff']);
