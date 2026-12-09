@@ -634,10 +634,9 @@ function workspace_analytics_unload_address(array $row): string {
 function workspace_analytics_trip_detail(array $table,array $trip,string $view,?string $side,?array $exception,?string $cardView,
     bool $terminal,bool $scoped=false): array {
     $mainView=$terminal ? 'terminal' : 'main';
-    $sections=[$mainView=>$terminal ? 'terminal-expenses' : ''];
-    if (!$scoped) $sections['settlements']='counterparty-settlements';
+    $sections=[$mainView=>$terminal ? 'terminal-expenses' : '', 'settlements'=>'counterparty-settlements'];
     if ($scoped && (!in_array($view,$terminal ? ['','terminal'] : [''],true) ||
-        $side!==null || ($cardView!==null && $cardView!==$mainView))) {
+        $side!==null || ($cardView!==null && !isset($sections[$cardView])))) {
         throw new ApiError('analytics_access','Нет доступа к этому разделу карточки рейса.',403);
     }
     if ($cardView===($terminal ? 'main' : 'terminal')) $cardView=null;
