@@ -984,7 +984,10 @@
         else report(editor.error.textContent,error.code==='trip_delivered_locked' ? 'info' : 'danger');
       }
       position();
-      if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
+      if (editor.dropoff) {
+        const focusField=error.code==='invalid_dropoff_date' ? editor.dropoff.dateField : editor.field;
+        focusField.focus({preventScroll:true});
+      } else if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
           || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
           || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
         (editor.expenseVat?.amountField() ?? (editor.globalRule?.checked ? editor.globalRule : editor.field)).focus({preventScroll:true});
