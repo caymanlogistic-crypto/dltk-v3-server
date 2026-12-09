@@ -514,8 +514,18 @@
       return {value,source:ref};
     }));
     const one=values.length===1 && values[0].length===1;
+    if (one) {
+      const {value}=values[0][0];
+      // Outside LK, expose the dispatch instructions. Within LK, keep the linked terminal value and source.
+      if (isTripGrid && !view && !area.wholeRows && area.columns[0]==='M' && value.trim()) {
+        const cell=mountedRows[0].querySelector('td[data-column="M"]');
+        const dropoff=window.VitrineDropoff;
+        if (dropoff?.supports(cell)) return {text:dropoff.copyText(cell),values,formattedDropoff:true};
+      }
+      return {text:value,values};
+    }
     const escape=value=>/["\t\n\r]/.test(value) ? '"'+value.replaceAll('"','""')+'"' : value;
-    const text=one ? values[0][0].value : values.map(row=>row.map(cell=>escape(cell.value)).join('\t')).join('\r\n');
+    const text=values.map(row=>row.map(cell=>escape(cell.value)).join('\t')).join('\r\n');
     return {text,values};
   }
 
@@ -546,12 +556,18 @@
     return 'dltk-clipboard-rows-'+id;
   }
 
-  function rangeHtml({values,rowCopyId,linkedCopyId}) {
+  function rangeHtml({values,rowCopyId,linkedCopyId,text,formattedDropoff}) {
     if (linkedCopyId && values.length===1 && values[0].length===1) {
-      const text=document.createElement('span');
-      text.className='dltk-clipboard-linked-'+linkedCopyId;
-      text.textContent=values[0][0].value;
-      return text.outerHTML;
+      const element=document.createElement('span');
+      element.className='dltk-clipboard-linked-'+linkedCopyId;
+      if (formattedDropoff) {
+        element.setAttribute('data-dltk-clipboard-dropoff',values[0][0].value);
+        for (const [index,line] of text.split(/\r\n?|\n/).entries()) {
+          if (index>0) element.append(document.createElement('br'));
+          element.append(line);
+        }
+      } else element.textContent=values[0][0].value;
+      return element.outerHTML;
     }
     const table=document.createElement('table');
     table.className='dltk-clipboard-range';
@@ -753,6 +769,15 @@
         return clipboard.values;
       }
       return clipboard.values.map(row=>row.map(cell=>linkedCopyColumns.includes(cell.source?.column) ? {value:cell.value} : cell));
+    }
+    if (!wholeRows && provenance?.html?.includes('data-dltk-clipboard-dropoff') && isTripGrid) {
+      const marker=new DOMParser().parseFromString(provenance.html,'text/html').querySelector('span[data-dltk-clipboard-dropoff]');
+      const value=marker?.getAttribute('data-dltk-clipboard-dropoff');
+      if (value) {
+        let source;
+        try { source=JSON.parse(provenance.copiedCell || 'null'); } catch {}
+        return [[source?.table==='vyvoz' && source.column==='M' && source.value===value ? {value,source} : {value}]];
+      }
     }
     if (!/[\t\r\n]/.test(text)) return [[{value:text}]];
     const input=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
