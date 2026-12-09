@@ -71,9 +71,13 @@ function onec_data_grid_model(string $tab): array {
     };
     if ($tab==='bank') $add('resource','Вид операции','record-type');
 
-    $primary=$tab==='clients' ? ['Code','Description','ИНН','КПП'] : ['Date','Number','СуммаДокумента'];
+    $primary=match ($tab) {
+        'clients'=>['Code','Description','ИНН','КПП'],
+        'products'=>['Code','Description','IsFolder','DeletionMark'],
+        default=>['Date','Number','СуммаДокумента'],
+    };
     foreach ($primary as $field) $add($field,onec_data_field_label($field));
-    if ($tab!=='clients') $add('party_name','Контрагент','resolved-name');
+    if (onec_sync_date_field($resources[0])!==null) $add('party_name','Контрагент','resolved-name');
     foreach (onec_data_grid_fields($resources,onec_data_line_resource($tab)) as $entry) {
         $field=$entry['field_key'];
         $source=$entry['field_source'];
@@ -203,8 +207,9 @@ function onec_data_grid_data(array $query,?array $requestedRows): array {
     [, $resources]=ONEC_DATA_TABS[$tab];
     $model=onec_data_grid_model($tab);
     $placeholders=implode(',',array_fill(0,count($resources),'?'));
-    $order=$tab==='clients' ? 'record_key' : 'record_date DESC,resource,record_key';
-    $start=$tab==='clients' ? null : onec_sync_document_start();
+    $documents=onec_sync_date_field($resources[0])!==null;
+    $order=$documents ? 'record_date DESC,resource,record_key' : 'record_key';
+    $start=$documents ? onec_sync_document_start() : null;
     $dateCondition=$start===null ? '' : ' AND record_date>=?';
     $bindings=$start===null ? $resources : [...$resources,$start.'T00:00:00'];
     $rowIds=array_map('intval',wquery("SELECT record_id FROM onec_data_records WHERE resource IN ($placeholders) AND source_present=1
@@ -230,7 +235,7 @@ function onec_data_grid_data(array $query,?array $requestedRows): array {
             }
             $payloads[$record['record_id']]=$payload;
             $ref=onec_data_party_reference($payload);
-            if ($tab!=='clients' && $ref!==null) $refs['counterparties'][$ref]=true;
+            if ($documents && $ref!==null) $refs['counterparties'][$ref]=true;
             foreach ([$payload,...($lines[$record['ref_key']??'']??[])] as $item) {
                 foreach (onec_data_related_refs($item) as $catalog=>$ids) {
                     foreach ($ids as $ref) $refs[$catalog][$ref]=true;
