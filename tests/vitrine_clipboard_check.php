@@ -259,6 +259,10 @@ verify(workspace_trip_expense_net_minor('60 000','20')===5000000 &&
     workspace_trip_expense_net_minor('60 000',null)===null,'Freight expense uses only its saved VAT rate');
 verify(workspace_trip_margin(['X'=>'122 000','Y'=>'60 000','tripExpenseVatRate'=>'20'])==='50 000' &&
     workspace_trip_margin(['X'=>'122 000','Y'=>'60 000'])==='', 'Trip margin uses both net amounts and omits unresolved legacy expenses');
+foreach ([''=>'','0'=>'0','0,49'=>'0','0,50'=>'1','0,51'=>'1','-0,49'=>'0','-0,50'=>'-1',
+    '-0,51'=>'-1','1 234,49'=>'1 234','1 234,50'=>'1 235','-1 234,50'=>'-1 235'] as $exact=>$shown) {
+    verify(workspace_trip_margin_display((string)$exact)===$shown, "Trip margin display rounds $exact to whole rubles");
+}
 foreach (['24:00','12:60','08','08:00:15'] as $input) {
     verify(vitrine_compact_input($input,'time')===null,'Compact time rejects '.$input);
 }

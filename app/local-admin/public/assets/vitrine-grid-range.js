@@ -440,7 +440,8 @@
 
   function cellText(cell) {
     if (cell.hasAttribute('data-no-copy')) return '';
-    return cell.dataset.unloadValue ?? cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value],[data-trip-invoice-value],[data-integration-public-value],[data-trip-delivered-value]')?.textContent ?? cell.textContent;
+    return cell.dataset.unloadValue ?? cell.querySelector('[data-trip-margin-value]')?.dataset.tripMarginValue
+      ?? cell.querySelector('[data-trip-vehicle-value],[data-password-cell-value],[data-trip-services-value],[data-trip-invoice-value],[data-integration-public-value],[data-trip-delivered-value]')?.textContent ?? cell.textContent;
   }
 
   if (isTripGrid) {
