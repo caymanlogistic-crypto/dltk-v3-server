@@ -515,7 +515,11 @@
         }
       } else {
         const text=document.createElement('span');
-        if (cell.dataset.kind!=='password' && !cell.hasAttribute('data-no-copy')) text.textContent=cell.innerText.trim();
+        if (cell.dataset.kind!=='password' && !cell.hasAttribute('data-no-copy')) {
+          const carrier = cell.querySelector('[data-trip-carrier-placeholder]');
+          text.textContent = carrier && cell.closest('[data-trip-row-grey]')
+            ? carrier.dataset.tripCarrierPlaceholder : cell.innerText.trim();
+        }
         sample.append(text);
       }
       return sample;

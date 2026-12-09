@@ -4343,6 +4343,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   background:var(--vitrine-preset-gray,var(--p-border)) !important;
   color:var(--vitrine-preset-gray-ink,var(--text-main)) !important;
 }
+.vitrine tr[data-trip-row-grey] [data-trip-carrier-placeholder] > [data-trip-delivered-value] {
+  display:none;
+}
+.vitrine tr[data-trip-row-grey] [data-trip-carrier-placeholder]::before {
+  content:attr(data-trip-carrier-placeholder);
+}
 .vitrine .vitrine-table tbody tr[data-vitrine-row-moving] {
   position:relative;
   z-index:1;
