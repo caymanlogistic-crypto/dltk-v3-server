@@ -16,6 +16,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
     'exceptions'=>'Исключения по марже', 'expense-attempts'=>'Подбор ставки',
 ];
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
+const WORKSPACE_ANALYTICS_FIRST_LOADING_DAY='2026-12-09';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
 const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В отчёт входят рейсы с «(Д)» и ненулевой маржой ТО. Суммы без НДС.';
 const WORKSPACE_ANALYTICS_FREIGHT_NOTE='В денежные итоги входят рейсы с доходом и расходом без НДС.';
@@ -89,7 +90,7 @@ function workspace_analytics_loading_group(array $record): ?string {
         if (!workspace_trip_values_have_content($values)) return null;
     }
     $day=workspace_trip_record_group($record);
-    return workspace_trip_move_date_valid($day) ? $day : null;
+    return workspace_trip_move_date_valid($day) && $day>=WORKSPACE_ANALYTICS_FIRST_LOADING_DAY ? $day : null;
 }
 
 function workspace_analytics_trip_source(array $table,string $from,string $to,?int $recordId=null): array {
@@ -117,9 +118,10 @@ function workspace_analytics_trip_source(array $table,string $from,string $to,?i
     $latestLoadingDay=null;
     foreach ($candidates as $candidate) {
         $day=workspace_analytics_loading_group($candidate);
-        if ($day!==null && ($latestLoadingDay===null || $day>$latestLoadingDay)) $latestLoadingDay=$day;
-        if ($recordId===null && ($day===null || $day<$from || $day>$to)) continue;
-        $candidate['day']=$day??'';
+        if ($day===null) continue;
+        if ($latestLoadingDay===null || $day>$latestLoadingDay) $latestLoadingDay=$day;
+        if ($recordId===null && ($day<$from || $day>$to)) continue;
+        $candidate['day']=$day;
         $byArchive[(int)$candidate['archived']][(int)$candidate['row_num']]=$candidate;
     }
     $letters=['A','B','C','E','F','H','S','AL','AM','X','Y','BF','BG','BH','BI','BJ','BK','CJ','CK','CL','CM','CN','DC','DD'];
@@ -218,7 +220,7 @@ function workspace_analytics_freight_trips(array $trips): array {
     return array_values(array_filter($trips,static fn(array $trip): bool=>$trip['freightRatesPresent']));
 }
 
-function workspace_analytics_client_order(array $rows,int $column): array {
+function workspace_analytics_client_order(array $rows,int $column,?int $countColumn=null): array {
     $priority=['горенье бт'=>0,'хар'=>1,'хаир'=>2];
     $collator=class_exists(Collator::class) ? Collator::create('ru_RU') : null;
     $client=static function(array $row) use ($column): string {
@@ -226,7 +228,8 @@ function workspace_analytics_client_order(array $rows,int $column): array {
         $name=is_array($cell) ? ($cell['query']['secondary']??$cell['query']['primary']??$cell['text']) : (string)$cell;
         return vitrine_status_key($name);
     };
-    usort($rows,static function(array $a,array $b) use ($client,$priority,$collator): int {
+    usort($rows,static function(array $a,array $b) use ($client,$countColumn,$priority,$collator): int {
+        if ($countColumn!==null && ($byCount=$b[$countColumn]<=>$a[$countColumn])!==0) return $byCount;
         $left=$client($a);
         $right=$client($b);
         $leftRank=$priority[$left]??($left==='' ? 4 : 3);
@@ -240,9 +243,11 @@ function workspace_analytics_client_order(array $rows,int $column): array {
 }
 
 function workspace_analytics_table(string $title,array $headers,array $rows,string $note,array $numericColumns,array $footer,
-    bool $sortByClient=true): array {
+    bool $sortByClient=true,?int $clientCountColumn=null): array {
     $clientColumn=array_search('Клиент',$headers,true);
-    if ($sortByClient && $clientColumn!==false && count($rows)>1) $rows=workspace_analytics_client_order($rows,$clientColumn);
+    if ($sortByClient && $clientColumn!==false && count($rows)>1) {
+        $rows=workspace_analytics_client_order($rows,$clientColumn,$clientCountColumn);
+    }
     $footer=array_replace(array_fill(0,count($headers),''),$footer);
     return compact('title','headers','rows','note','numericColumns','footer');
 }
@@ -275,18 +280,30 @@ function workspace_analytics_loading_metrics(array $trips,array $totals,bool $te
     return [...$values,...workspace_analytics_scope_money($totals,$terminal)];
 }
 
+function workspace_analytics_day_cell(DateTimeImmutable $day,string $today,?array $query): array {
+    $key=$day->format('Y-m-d');
+    $isToday=$key===$today;
+    $weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+    $text=workspace_analytics_date($key).' · '.$weekdays[(int)$day->format('N')-1];
+    $cell=['text'=>$text.($isToday ? ' · СЕГОДНЯ' : '')];
+    if ($query!==null) $cell['query']=$query;
+    if ($isToday) $cell['emphasized']=true;
+    return $cell;
+}
+
 function workspace_analytics_loading_week(DateTimeImmutable $start,DateTimeImmutable $end,array $trips,array $totals,bool $terminal=false): array {
     $rows=[];
-    $weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+    $today=workspace_trip_today()->format('Y-m-d');
     if ($trips) {
         $groups=[];
         foreach ($trips as $trip) $groups[$trip['date']][]=$trip;
         for ($date=$start; $date<=$end; $date=$date->modify('+1 day')) {
             $day=$date->format('Y-m-d');
+            if ($day<WORKSPACE_ANALYTICS_FIRST_LOADING_DAY) continue;
             $group=$groups[$day]??[];
             if ($terminal && !$group) continue;
             $rows[]=[
-                workspace_analytics_drill(workspace_analytics_date($day).' · '.$weekdays[(int)$date->format('N')-1],['loadingDay'=>$day]),
+                workspace_analytics_day_cell($date,$today,['loadingDay'=>$day]),
                 ...workspace_analytics_loading_metrics($group,workspace_analytics_totals($group),$terminal),
             ];
         }
@@ -423,7 +440,7 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
         default=>WORKSPACE_ANALYTICS_FREIGHT_NOTE,
     };
     return workspace_analytics_table($title,$columns,$rows,$note,range(1,count($columns)-1),
-        ['Итого',...workspace_analytics_business_metrics($trips,$mode)]);
+        ['Итого',...workspace_analytics_business_metrics($trips,$mode)],clientCountColumn:1);
 }
 
 function workspace_analytics_freight_totals(array $trips): array {
@@ -480,14 +497,20 @@ function workspace_analytics_logist_transfers(array $table,DateTimeImmutable $st
     $realTrip=workspace_analytics_real_trip_sql();
     $before='TRIM(JSON_UNQUOTE(h.before_value))';
     $after='TRIM(JSON_UNQUOTE(h.after_value))';
-    return wquery("SELECT h.id,r.id AS record_id,COALESCE(r.row_num,h.row_num) AS row_num,h.actor_name,h.created_at,
+    $intentionalBlank="r.values_json->>'$.tripIntentionalBlank'='true'";
+    $events=wquery("SELECT h.id,r.id AS record_id,r.row_num,h.actor_name,h.created_at,
+          JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
+          JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement,
+          IF($intentionalBlank,r.values_json,NULL) AS blank_values,
+          IF($intentionalBlank,EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id),FALSE) AS has_reference,
           $before AS previous_logist,$after AS new_logist
-        FROM change_history h LEFT JOIN records r ON r.id=h.record_id AND r.table_id=h.table_id
+        FROM change_history h JOIN records r ON r.id=h.record_id AND r.table_id=h.table_id
         WHERE h.table_id=? AND h.created_at>=? AND h.created_at<? AND h.field_key='AM' AND h.category='cell'
-          AND h.row_num>1 AND (r.id IS NULL OR (r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip))
+          AND h.row_num>1 AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip
           AND JSON_TYPE(h.before_value)='STRING' AND JSON_TYPE(h.after_value)='STRING'
           AND $before<>'' AND $after<>'' AND LOWER($before)<>LOWER($after)$eventFilter
         ORDER BY h.created_at DESC,h.id DESC",$args)->fetchAll();
+    return array_values(array_filter($events,static fn(array $event): bool=>workspace_analytics_loading_group($event)!==null));
 }
 
 function workspace_analytics_transfer_time(array $event): string {
@@ -907,10 +930,11 @@ function workspace_analytics_activity_week(DateTimeImmutable $start,DateTimeImmu
     $rows=[];
     $activeAccounts=[];
     $hasCoverage=false;
+    $todayKey=$today->format('Y-m-d');
     for ($day=$start;$day<=$end;$day=$tomorrow) {
         $tomorrow=$day->modify('+1 day');
         $key=$day->format('Y-m-d');
-        $link=workspace_analytics_drill(workspace_trip_date_group_label($key),['activityDate'=>$key]);
+        $link=workspace_analytics_day_cell($day,$todayKey,['activityDate'=>$key]);
         if ($day>$today || $since===0 || $tomorrow->getTimestamp()<=$since) {
             $rows[]=[$link,null,null,null,null,null];
             continue;
@@ -966,16 +990,16 @@ function workspace_analytics_activity_employee(array $person,DateTimeImmutable $
         WHERE user_id IN ($placeholders) AND work_date>=? AND work_date<? GROUP BY work_date",
         [...$ids,$from->format('Y-m-d'),$to->format('Y-m-d')])->fetchAll(PDO::FETCH_KEY_PAIR);
     $today=workspace_trip_today();
+    $todayKey=$today->format('Y-m-d');
     for ($day=$from;$day<$to;$day=$day->modify('+1 day')) {
         $key=$day->format('Y-m-d');
-        $label=workspace_trip_date_group_label($key);
         if ($day>$today || $day->modify('+1 day')->getTimestamp()<=$since) {
-            $rows[]=[$label,null,null,null,null];
+            $rows[]=[workspace_analytics_day_cell($day,$todayKey,null),null,null,null,null];
             continue;
         }
         $reading=$daily[$key]['reading']??0;
         $active=$daily[$key]['active']??0;
-        $rows[]=[workspace_analytics_drill($label,$selection+['activityHourDay'=>$key]),$reading+$active,
+        $rows[]=[workspace_analytics_day_cell($day,$todayKey,$selection+['activityHourDay'=>$key]),$reading+$active,
             $reading,$active,(int)($operations[$key]??0)];
     }
     return workspace_analytics_activity_table($person['name'].' · По дням',['День, МСК'],$rows,$note,1);

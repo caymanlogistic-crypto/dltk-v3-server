@@ -19,7 +19,7 @@
     'С расч.':11,'Без расч.':13,'Расчёт ТО':13,'Готово':10,'Без пары':13,'Маржа, %':14,
     'Доход':17,'Расход':17,'Маржа':17,'Маржа / рейс':16,'Клиенту':17,'Терминалу':17,'Маржа ТО':16,
     'Лимит':18,'Мин. маржа':18,'До порога':15,'Редакция':17,'Правка':25,'Автор':10,
-    'Загрузка':17,'День, МСК':24,'Контейнер':20,'Клиент':17,'Постановка':15,'Статус':11,
+    'Загрузка':17,'День, МСК':32,'Контейнер':20,'Клиент':17,'Постановка':15,'Статус':11,
     'Всего в ЛК':16,'Просмотр':16,'Активно':16,'Попытка, МСК':30,'Время попытки, МСК':23,'Попыток':10,'Посл. ввод':17,
     'Менеджер':18,'Логист':18,'Сотрудник':18,'Отдел':16,'Перевозчик':18,'Терминал':18,'Услуга / сторона':22,'Номер счёта':14
   };
@@ -240,7 +240,7 @@
         const weightsByLabel = detail.headers.includes('Рейс')
           ? {...columnWeights,'Клиент':13,'Перевозчик':15} : columnWeights;
         const weights = detail.headers.map((label,index) => index===0 && label==='Загрузка'
-          ? 24 : weightsByLabel[label]??12);
+          ? 32 : weightsByLabel[label]??12);
         const totalWeight = weights.reduce((sum,weight) => sum+weight,0);
         for (const weight of weights) {
           const column = el('col');
@@ -293,12 +293,14 @@
               };
               td.title = value.text;
               link.title = value.text;
+              if (value.emphasized) link.replaceChildren(el('strong','',value.text));
               td.append(link);
             } else {
               const duration = detail.durationColumns?.includes(index);
               const content = value?.text??value;
               td.textContent = duration && value!=null ? activityDuration(value)
                 : content==null || !isFooter && content==='' ? '—' : content;
+              if (value?.emphasized) td.replaceChildren(el('strong','',value.text));
               if (value?.wrap) td.classList.add('analytics-wrap-text');
               else if (td.textContent && td.textContent!=='—') td.title = td.textContent;
             }

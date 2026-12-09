@@ -38,6 +38,13 @@ $clients=workspace_analytics_table('Рейсы',['Рейс','Клиент'],[
 if (array_column($clients['rows'],0)!==[3,4,8,1,5,7,2,6,9,10] || $clients['footer']!==['Итого','']) {
     throw new RuntimeException('Client priority, alphabetical remainder, stable trip order and totals must be preserved');
 }
+$ranking=workspace_analytics_table('Клиенты',['Клиент','Рейсы'],[
+    ['Горенье БТ',2],['ХАИР',5],['ХАР',5],['База',7],['Альфа',5],
+],'',[1],['Итого',24],clientCountColumn:1);
+if (array_column($ranking['rows'],0)!==['База','ХАР','ХАИР','Альфа','Горенье БТ'] ||
+    $ranking['footer']!==['Итого',24]) {
+    throw new RuntimeException('Client rankings must sort by trip count first and preserve ties and totals');
+}
 $chronologicalRows=[[1,'ХАР'],[2,'Горенье БТ']];
 if (workspace_analytics_table('Попытки',['Рейс','Клиент'],$chronologicalRows,'',[],[],sortByClient:false)['rows']!==$chronologicalRows) {
     throw new RuntimeException('Attempt timestamps must take priority over the shared client order');
@@ -113,18 +120,27 @@ if (($exceptions['rows'][0][0]['today']??false)!==true || isset($exceptions['row
     $exceptions['rows'][1][10]!=='07.12.2026 23:59') {
     throw new RuntimeException('Exception rows preserve event order and mark today by the audit date');
 }
-$record=['trip_date'=>wjson('07.12.26'),'placement'=>'2026-12-06','blank_values'=>null,'has_reference'=>false];
-if (workspace_analytics_loading_group($record)!=='2026-12-06' ||
-    workspace_analytics_loading_group(array_replace($record,['trip_date'=>null]))!=='2026-12-06' ||
-    workspace_analytics_loading_group(array_replace($record,['placement'=>null]))!=='2026-12-07' ||
+$record=['trip_date'=>wjson('10.12.26'),'placement'=>'2026-12-09','blank_values'=>null,'has_reference'=>false];
+if (workspace_analytics_loading_group($record)!=='2026-12-09' ||
+    workspace_analytics_loading_group(array_replace($record,['trip_date'=>null]))!=='2026-12-09' ||
+    workspace_analytics_loading_group(array_replace($record,['placement'=>null]))!=='2026-12-10' ||
+    workspace_analytics_loading_group(array_replace($record,['placement'=>'2026-12-08']))!==null ||
+    workspace_analytics_loading_group(array_replace($record,['placement'=>null,'trip_date'=>wjson('08.12.26')]))!==null ||
+    workspace_analytics_loading_group(array_replace($record,['trip_date'=>wjson('08.12.26')]))!=='2026-12-09' ||
     workspace_analytics_loading_group(array_replace($record,['placement'=>'undated']))!==null ||
-    workspace_analytics_loading_group(array_replace($record,['blank_values'=>wjson(['F'=>'07.12.26','tripIntentionalBlank'=>true])]))!==null ||
-    workspace_analytics_loading_group(array_replace($record,['blank_values'=>wjson(['B'=>'Учебный клиент','tripIntentionalBlank'=>true])]))!=='2026-12-06') {
+    workspace_analytics_loading_group(array_replace($record,['blank_values'=>wjson(['F'=>'10.12.26','tripIntentionalBlank'=>true])]))!==null ||
+    workspace_analytics_loading_group(array_replace($record,['blank_values'=>wjson(['B'=>'Учебный клиент','tripIntentionalBlank'=>true])]))!=='2026-12-09') {
     throw new RuntimeException('Analytics must use the visible Vitrine day, including placements overriding F, and skip empty placeholders');
 }
 $start=new DateTimeImmutable('2026-12-07',new DateTimeZone('Europe/Moscow'));
 $end=$start->modify('+6 days');
-$undelivered=[$trips[2]+['date'=>'2026-12-08','values'=>['B'=>'Учебный клиент']]];
+$wednesday=$start->modify('+2 days');
+if (workspace_analytics_day_cell($wednesday,'2026-12-09',['activityDate'=>'2026-12-09'])!==
+        ['text'=>'09.12.2026 · Ср · СЕГОДНЯ','query'=>['activityDate'=>'2026-12-09'],'emphasized'=>true] ||
+    workspace_analytics_day_cell($wednesday,'2026-12-10',null)!==['text'=>'09.12.2026 · Ср']) {
+    throw new RuntimeException('Calendar lists must use Moscow today and share the short label format');
+}
+$undelivered=[$trips[2]+['date'=>'2026-12-10','values'=>['B'=>'Учебный клиент']]];
 $transfer=['id'=>34,'record_id'=>21,'row_num'=>12,'actor_name'=>'Учебный автор',
     'created_at'=>'2026-12-06 21:15:00','previous_logist'=>'Первый логист','new_logist'=>'Второй логист'];
 $historicalTransfer=array_replace($transfer,['id'=>35,'record_id'=>null]);
@@ -136,13 +152,14 @@ if ($transfers['rows'][0]!==['07.12.2026 00:15','Учебный автор',
     throw new RuntimeException('Transfer rows must preserve the audit actor, Moscow time and selected event in the trip link');
 }
 $week=workspace_analytics_loading_week($start,$end,$undelivered,workspace_analytics_totals($undelivered));
-if (count($week['rows'])!==7 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
-    $week['rows'][0][0]['text']!=='07.12.2026 · Пн' || $week['rows'][6][0]['text']!=='13.12.2026 · Вс' ||
+if (count($week['rows'])!==5 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-09'] ||
+    !str_starts_with($week['rows'][0][0]['text'],'09.12.2026 · Ср') ||
+    !str_starts_with($week['rows'][4][0]['text'],'13.12.2026 · Вс') ||
     $week['rows'][0][1]!==0 || $week['rows'][1][1]!==1 ||
     $week['rows'][1][3]!==workspace_analytics_money(900000) || $week['rows'][1][4]!==workspace_analytics_money(0) ||
     $week['footer'][1]!==1 || $week['footer'][5]!==workspace_analytics_money(900000) ||
     workspace_analytics_loading_week($start,$end,[],workspace_analytics_totals([]))['rows']!==[]) {
-    throw new RuntimeException('The weekly table shows seven loading days and matching totals even with no delivered trips');
+    throw new RuntimeException('The first reporting week starts on 9 December and reconciles even with no delivered trips');
 }
 $logistTrips=array_map(static fn(array $trip): array=>array_replace($trip,['values'=>['AM'=>'Учебный логист']]),$eligibleFreight);
 $logists=workspace_analytics_business_table('logists',$logistTrips,null,null);
@@ -158,7 +175,7 @@ if ($logists['headers']!==['Логист','Рейсы','Маржа',
     throw new RuntimeException('Logist tables must show freight margin rate from the same paired rates as carriers');
 }
 $terminalTrip=static function(int $id,string $placement,?int $income,?int $expense): array {
-    return ['id'=>$id,'row'=>$id,'date'=>'2026-12-07','archive'=>false,'done'=>false,'freight'=>null,
+    return ['id'=>$id,'row'=>$id,'date'=>'2026-12-09','archive'=>false,'done'=>false,'freight'=>null,
         'terminal'=>$income===null || $expense===null ? null : $income-$expense,
         'values'=>['E'=>$placement,'DC'=>'','DD'=>'','B'=>'Клиент','AL'=>'Менеджер','AM'=>'Логист'],
         'amounts'=>['X'=>null,'Y'=>null,'DC'=>$income,'DD'=>$expense,'BF'=>null]];
@@ -208,7 +225,7 @@ if (array_keys(workspace_analytics_invoice_groups(false))!==['transport','idle']
 $terminalWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_analytics_totals($eligible),true);
 $freightWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_analytics_totals($eligible));
 $expectedTerminalMoney=array_map('workspace_analytics_money',[150000,130000,20000]);
-if (count($terminalWeek['rows'])!==1 || $terminalWeek['rows'][0][0]['query']!==['loadingDay'=>'2026-12-07'] ||
+if (count($terminalWeek['rows'])!==1 || $terminalWeek['rows'][0][0]['query']!==['loadingDay'=>'2026-12-09'] ||
     array_slice($terminalWeek['footer'],3)!==$expectedTerminalMoney ||
     array_slice($freightWeek['footer'],3)!==array_map('workspace_analytics_money',[1000000,750000,250000])) {
     throw new RuntimeException('The same trip must contribute distinct money to the freight and terminal summaries');
