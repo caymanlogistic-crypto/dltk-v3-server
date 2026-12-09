@@ -39,10 +39,10 @@
       cell.dataset.draftType!=='password' && cell.dataset.kind!=='password';
   }
 
-  function check(cell,carrierCopy=false) {
+  function check(cell,allowedCopy=false) {
     const delivered=window.VitrineTripDelivered;
     if (delivered?.blocked(cell,false)) throw Object.assign(new Error(delivered.message),{code:'trip_delivered_locked'});
-    if (!writable(cell) && !carrierCopy) {
+    if (!writable(cell) && !allowedCopy) {
       if (cell?.dataset.readonlyCell && (cell.hasAttribute('data-expense-carrier-message') ||
         (document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog && cell.dataset.column==='P'))) {
         const tripOrderExplained=delivered?.tripOrderHint(cell.dataset.readonlyCell);
@@ -164,16 +164,24 @@
       const byTarget=new Set();
       for (const [r,row] of loaded.entries()) {
         const copiedRow=source[r%source.length];
-        const vehicleOffset=columns.indexOf('O');
-        const copiedVehicle=vehicleOffset>=0 ? copiedRow[vehicleOffset%copiedRow.length] : null;
+        const copiedField=column=>{
+          const offset=columns.indexOf(column);
+          return offset>=0 ? copiedRow[offset%copiedRow.length] : null;
+        };
+        const copiedVehicle=copiedField('O');
+        const copiedCarrier=copiedField('S');
+        const withExpense=tripGrid && Boolean(copiedField('Y')?.value && copiedCarrier?.value &&
+          (writable(cellAt(row,'S')) || copiedCarrier.source?.column==='S'));
         for (const [c,column] of columns.entries()) {
           const cell=cellAt(row,column);
           const {value,source:ref}=copiedRow[c%copiedRow.length];
           const carrierCopy=tripGrid && value!=='' && column==='S' && ref?.column==='S' && cell?.hasAttribute('data-trip-transport-editor');
           const transportCopy=tripGrid && value!=='' && ['O','S'].includes(column) && ref?.column===column;
+          const expenseCopy=withExpense && column==='Y' && cell?.hasAttribute('data-expense-carrier-message');
+          const allowedCopy=carrierCopy || expenseCopy;
           if (row.hasAttribute('data-trip-draft') && value.trim()==='') continue;
-          if (wholeRows && ((!carrierCopy && !writable(cell)) || requiresForm(cell))) continue;
-          if (tripGrid && ['P','Q','R','S'].includes(column) && ref?.column===column &&
+          if (wholeRows && ((!allowedCopy && !writable(cell)) || requiresForm(cell))) continue;
+          if (tripGrid && ['P','Q','R','S'].includes(column) && !(withExpense && column==='S') && ref?.column===column &&
               copiedVehicle?.value && copiedVehicle.source?.column==='O' && copiedVehicle.source.row===ref.row) continue;
           if (ref?.column===column && cell?.matches('[data-trip-service-result],[data-trip-storage-date]')) {
             const tripInputs=cell.hasAttribute('data-trip-storage-date') ? ['E','I'] : ['E','I','BB'];
@@ -183,9 +191,10 @@
             const offset=columns.indexOf(primary);
             return offset>=0 && copiedRow[offset%copiedRow.length].source?.column===primary;
           })) continue;
-          check(cell,carrierCopy);
+          check(cell,allowedCopy);
           const change=rememberBefore(cell);
-          if (wholeRows && value===change.before && !(transportCopy && column==='O')) continue;
+          if (wholeRows && value===change.before && !(transportCopy && column==='O') &&
+              !(tripGrid && column==='Y' && ref?.column==='Y' && value!=='')) continue;
           if (value!=='' && requiresForm(cell) && ref?.column!==column) {
             throw new Error('Откройте форму «Сдача» для выбора точки.');
           }
@@ -217,7 +226,7 @@
         const {initial,before,reset,fieldColorStatus}=change;
         const key=initial.row+':'+initial.column;
         const {cell,result}=saved.get(key);
-        if (result.transportCopied) blocked=true;
+        if (result.transportCopied || (tripGrid && initial.column==='Y' && change.payload.source?.column==='Y')) blocked=true;
         const createdRow=createdRows[initial.row];
         if (createdRow) {
           history.push({row:createdRow,column:initial.column,value:'',reset:false,
@@ -257,7 +266,7 @@
   }
 
   function undo(history) {
-    if (history.blocked) throw new Error('Связанные поля требуют проверки. Отмена вставки не выполнена.');
+    if (history.blocked) throw new Error('Используйте общую историю для отмены вставки со связанными полями.');
     const snapshot=history.cells;
     return transaction(async ()=>{
       const removed=new Set(history.removedRows??[]);

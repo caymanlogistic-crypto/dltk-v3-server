@@ -154,9 +154,11 @@
           catch (error) { report(error.message); }
           return;
         }
-        let value;
+        let value, html;
         try {
-          value = await navigator.clipboard.readText();
+          if (target.hasAttribute('data-expense-vat-amount') && window.VitrineRowClipboard) {
+            ({text:value,html}=await window.VitrineRowClipboard.readClipboard());
+          } else value=await navigator.clipboard.readText();
         }
         catch {
           value=target.closest('[data-trip-draft]') ? window.VitrineRange?.clipboardText() : undefined;
@@ -166,7 +168,7 @@
         if (value === '') { report('В буфере обмена нет текста.'); return; }
         try {
           const original = target.value;
-          await pasteValue(target,value);
+          await pasteValue(target,value,html);
           if (original!==undefined && original!==target.value) window.VitrineRange?.pasted();
         }
         catch (error) { report(error.message); }

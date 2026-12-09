@@ -8,7 +8,7 @@
   const tripFilters = ['tripStatus','tripClient'];
   const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false,
-    tripClientCopy = false, tripTransportRow, tripStorage = false, tripView = currentTripView, column} = {}) {
+    tripClientCopy = false, tripTransportRow, tripStorage = false, expenseVat = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     if (catalog==='onec-data') {
       params.set('tab',pageFilters.get('tab')||'clients');
@@ -65,6 +65,7 @@
     if (tripClientCopy) params.set('tripClientCopy','1');
     if (Number.isInteger(tripTransportRow)) params.set('tripTransportRow',String(tripTransportRow));
     if (tripStorage) params.set('tripStorage','1');
+    if (expenseVat) params.set('expenseVat','1');
     const endpoint = path + '?' + params;
     return window.DltkPaths?.path(endpoint) ?? endpoint;
   }
