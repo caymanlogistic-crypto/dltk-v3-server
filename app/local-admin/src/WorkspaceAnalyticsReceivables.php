@@ -5,16 +5,17 @@ require_once __DIR__.'/WorkspaceOnecSync.php';
 
 const WORKSPACE_RECEIVABLES_LIMIT_PREFIX='analytics-receivable-limit:';
 
-function workspace_receivables_snapshot(): array {
+function workspace_receivables_snapshot(?string $party=null): array {
+    $partyFilter=$party===null ? '' : ' AND counterparty_key=?';
     try {
         $rows=wquery("SELECT report.balance_at,report.updated_at,journal.outcome,debt.counterparty_key,debt.amount
             FROM onec_receivable_reports report
             LEFT JOIN integration_connection_journal journal ON journal.id=report.last_run_id
             LEFT JOIN (
                 SELECT counterparty_key,SUM(debit_minor) AS amount
-                FROM onec_receivable_rows WHERE report_key='latest' GROUP BY counterparty_key
+                FROM onec_receivable_rows WHERE report_key='latest'$partyFilter GROUP BY counterparty_key
             ) debt ON TRUE
-            WHERE report.report_key='latest'")->fetchAll();
+            WHERE report.report_key='latest'",$party===null ? [] : [$party])->fetchAll();
     } catch (PDOException $error) {
         if (($error->errorInfo[1]??null)!==1146) throw $error;
         $rows=[];
@@ -27,6 +28,10 @@ function workspace_receivables_snapshot(): array {
         }
     }
     return [$snapshot,$debts];
+}
+
+function workspace_receivables_blocked(?int $debt,?int $limit): bool {
+    return $debt!==null && $limit!==null && $limit<$debt;
 }
 
 function workspace_receivables_parties(array $keys,string $search): array {
@@ -86,9 +91,11 @@ function workspace_receivables_table(array $query): array {
                 'amount'=>$limit===null ? '' : workspace_trip_amount_label($limit),
             ],
         ];
+        $blocked=workspace_receivables_blocked($debt,$limit);
         $balance=workspace_analytics_money($remaining);
-        $rows[]=[$label,$debt,$limitCell,
-            $remaining!==null && $remaining<0 ? ['text'=>$balance,'emphasized'=>true] : $balance];
+        if ($blocked && $remaining>-50) $balance='< 0 ₽';
+        $rows[]=[$blocked ? ['text'=>$label,'receivableBlocked'=>true] : $label,$debt,$limitCell,
+            $blocked ? ['text'=>$balance,'emphasized'=>true,'receivableOverdue'=>true] : $balance];
         $debtTotal+=$debt??0;
         if ($limit!==null) {
             ++$configured;
@@ -139,16 +146,23 @@ function workspace_receivables_save_limit(array $body): array {
     }
 
     $metaKey=WORKSPACE_RECEIVABLES_LIMIT_PREFIX.$party;
-    return workspace_transaction(static function() use ($party,$limit,$metaKey): array {
-        wquery('INSERT IGNORE INTO workspace_meta (`key`,value) VALUES (?,?)',[$metaKey,'null']);
+    $confirmation=$body['confirmation']??null;
+    return workspace_transaction(static function() use ($party,$limit,$metaKey,$confirmation): array {
+        $created=wquery('INSERT IGNORE INTO workspace_meta (`key`,value) VALUES (?,?)',[$metaKey,'null'])->rowCount()===1;
         $saved=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$metaKey])->fetchColumn();
         $before=json_decode($saved,true,flags:JSON_THROW_ON_ERROR);
         $name=wquery("SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Description')) FROM onec_data_records
             WHERE resource='counterparties' AND ref_key=?",[$party])->fetchColumn();
-        if ($name===false && $before===null) {
-            [, $debts]=workspace_receivables_snapshot();
-            if (!array_key_exists($party,$debts)) {
-                throw new ApiError('analytics_receivable_client','Контрагент 1С не найден.',404);
+        [$snapshot,$debts]=workspace_receivables_snapshot($party);
+        if ($name===false && $before===null && !array_key_exists($party,$debts)) {
+            throw new ApiError('analytics_receivable_client','Контрагент 1С не найден.',404);
+        }
+        $debt=($snapshot['updated_at']??null)!==null ? ($debts[$party]??0) : null;
+        if (workspace_receivables_blocked($debt,$limit) && !workspace_receivables_blocked($debt,$before)) {
+            $pending=hash('sha256',wjson([$party,$debt,$before,$limit]));
+            if ($confirmation!==$pending) {
+                if ($created) wquery('DELETE FROM workspace_meta WHERE `key`=?',[$metaKey]);
+                return ['confirmation'=>$pending];
             }
         }
         if ($before!==$limit) {

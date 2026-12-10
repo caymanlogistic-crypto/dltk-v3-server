@@ -5077,6 +5077,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .analytics-page .analytics-receivables-editor input { inline-size:10em; text-align:right; }
 .analytics-page .analytics-receivables-editor button { min-height:26px; padding:2px 6px; }
+.analytics-page .analytics-receivable-warning { color:var(--p-error); }
+.analytics-page .analytics-blocked-client { display:flex; align-items:baseline; gap:.45em; }
+.analytics-page .analytics-blocked-client-name { overflow:hidden; text-overflow:ellipsis; }
+.analytics-page .analytics-blocked-client strong { flex:none; }
 .vitrine .analytics-page .analytics-week-arrow {
   flex:none;
   inline-size:40px;

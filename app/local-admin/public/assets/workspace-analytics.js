@@ -311,7 +311,14 @@
             }
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value?.today) tr.classList.add('analytics-today');
-            if (value?.receivableLimit) {
+            if (value?.receivableOverdue) td.classList.add('analytics-receivable-warning');
+            if (value?.receivableBlocked) {
+              const label = el('span','analytics-blocked-client');
+              label.append(el('span','analytics-blocked-client-name',value.text),
+                el('strong','analytics-receivable-warning','ЗАБЛОКИРОВАН'));
+              td.title = value.text+' · ЗАБЛОКИРОВАН';
+              td.append(label);
+            } else if (value?.receivableLimit) {
               td.append(receivableLimitControl(value));
             } else if (value?.query) {
               const link = button(value.text,() => openRow(value.query,location));
@@ -405,6 +412,17 @@
         return group;
       }
 
+      function confirmReceivableBlock(client) {
+        const dialog = document.querySelector('[data-receivable-block-dialog]');
+        dialog.querySelector('#analytics-receivable-block-message').textContent =
+          'Клиент «'+client+'» будет заблокирован по лимиту. Сохранить новый лимит?';
+        dialog.returnValue = '';
+        dialog.showModal();
+        return new Promise(resolve => {
+          dialog.addEventListener('close',() => resolve(dialog.returnValue==='confirm'),{once:true});
+        });
+      }
+
       function receivableLimitControl(value) {
         const {key,client,amount} = value.receivableLimit;
         const edit = button(value.text,() => {
@@ -433,8 +451,16 @@
             if (save.disabled) return;
             save.disabled = cancel.disabled = true;
             const request = sequence;
+            const payload = {party:key,amount:input.value};
             try {
-              await api('analytics-receivable-limit',{party:key,amount:input.value});
+              let result = await api('analytics-receivable-limit',payload);
+              while (result.confirmation && sequence===request) {
+                if (!await confirmReceivableBlock(client) || sequence!==request) {
+                  input.focus();
+                  return;
+                }
+                result = await api('analytics-receivable-limit',{...payload,confirmation:result.confirmation});
+              }
               if (sequence===request) {
                 await load();
                 for (const control of root.querySelectorAll('[data-receivable-party]')) {
