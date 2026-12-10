@@ -2,6 +2,8 @@
 (window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   const dialog = document.getElementById('client-invoice-dialog');
   if (!dialog) return;
+  dialog.style.setProperty('--vitrine-editor-left','0px');
+  dialog.style.setProperty('--vitrine-editor-top','0px');
   const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
   const fetch = scope?.request ?? window.fetch.bind(window);
   const find = name => dialog.querySelector('[data-client-invoice-'+name+']');
@@ -326,14 +328,19 @@
       }
       const include=document.createElement('input');
       include.type='checkbox';
-      include.className='ui-checkbox';
       include.checked=line.included;
       include.disabled=!state.client.canEdit;
       include.setAttribute('aria-label','Включить в черновик, строка '+number);
       include.addEventListener('change',()=>{line.included=include.checked;markDirty();});
       const included=row.insertCell();
       included.hidden=Boolean(draft);
-      included.append(include);
+      const inclusion=document.createElement('label');
+      inclusion.className='checkbox-item';
+      const mark=document.createElement('span');
+      mark.className='checkbox-mark';
+      mark.setAttribute('aria-hidden','true');
+      inclusion.append(include,mark);
+      included.append(inclusion);
       if (picking) {
         rowList.append(row);
         return;

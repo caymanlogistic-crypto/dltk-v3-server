@@ -1,4 +1,4 @@
-<dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog" id="client-invoice-dialog" aria-labelledby="client-invoice-title">
+<dialog class="vitrine-editor vitrine-catalog-dialog vitrine-trip-services-dialog" id="client-invoice-dialog" aria-labelledby="client-invoice-title">
   <form data-trip-services-form novalidate>
     <header class="modal-head">
       <h2 class="modal-title" id="client-invoice-title" tabindex="-1">Шаблон счёта</h2>
