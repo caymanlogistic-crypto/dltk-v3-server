@@ -22,7 +22,7 @@
   const compareForm=q('compare');
   const tripForm=q('create-form');
   const dialog=q('dialog');
-  let register=null,carrier='',selection=null,source='',draftDirty=false,carriers=[];
+  let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[];
 
   function node(tag,text='',className='') {
     const element=document.createElement(tag);
@@ -220,7 +220,8 @@
   }
   function markDirty() {
     draftDirty=true;
-    q('post').disabled=true;
+    draftVersion++;
+    renderResult();
   }
   function editorLine(data={}) {
     const labels={ordinal:'Номер строки',container:'Номер КТК',date:'Дата по документу',rate:'Ставка',idle:'Простой и перевес'};
@@ -279,10 +280,17 @@
   }
   function renderResult() {
     const review=register.review;
+    const needsRecheck=Boolean(review && isOpen() && draftDirty);
+    q('state').textContent=needsRecheck ? 'Требуется повторная сверка' : labels[register.status];
     q('result').hidden=!review;
-    q('post').hidden=register.status!=='matched' || !register.canPost;
-    q('post').disabled=draftDirty;
+    q('post').hidden=register.status!=='matched' || !register.canPost || needsRecheck;
+    q('post').disabled=needsRecheck;
+    q('result-rows').closest('.table-card').hidden=needsRecheck;
     if (!review) return;
+    if (needsRecheck) {
+      q('summary').textContent='Данные изменились. Нажмите «Сверить», чтобы проверить их заново.';
+      return;
+    }
     const hint=register.status==='posted' ? 'Счёт разнесён по рейсам.' :
       register.status==='received' ? 'Загружены новые документы. Выполните сверку заново.' :
       review.matched ? 'Суммы сходятся. Подтвердите разноску.' : 'Есть расхождения. Исправьте строки или загрузите исправленный комплект.';
@@ -314,7 +322,6 @@
       setIncoming(review?.lines.filter(line=>line.state!=='absent').map(line=>({...line,rate:amountValue(line.rate),idle:amountValue(line.idle)}))??[]);
     }
     q('title').textContent=register.number+' · '+register.carrier;
-    q('state').textContent=labels[register.status];
     q('sent').hidden=register.status!=='prepared';
     q('cancel').hidden=!editable;
     q('file-actions').hidden=!editable;
@@ -399,13 +406,14 @@
     event.preventDefault();
     const fields=event.currentTarget.elements;
     const lines=[...q('incoming').rows].map(tr=>Object.fromEntries([...tr.querySelectorAll('input')].map(control=>[control.name,control.value])));
+    const submittedDraft=draftVersion;
     run(async()=>{
       if (!source) throw new Error('Выберите источник строк.');
       const result=await mutate('compare',{fileId:Number(source),invoice:fields.invoice.value,invoiceDate:fields.invoiceDate.value,
         total:fields.total.value,registerNumber:fields.registerNumber.value,scanReviewed:fields.scanReviewed.checked,lines});
-      draftDirty=false;
+      draftDirty=draftVersion!==submittedDraft;
       renderDetail(result,true);
-      notice(result.status==='matched' ? 'Реестр сверён.' : 'Сверка выявила расхождения.',result.status==='matched' ? 'success' : 'warning');
+      if (!draftDirty) notice(result.status==='matched' ? 'Реестр сверён.' : 'Сверка выявила расхождения.',result.status==='matched' ? 'success' : 'warning');
     },event.submitter);
   });
   q('post').addEventListener('click',event=>{
