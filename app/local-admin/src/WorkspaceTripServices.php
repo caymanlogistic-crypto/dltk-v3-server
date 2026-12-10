@@ -809,7 +809,9 @@ function workspace_trip_services_save(array $body): array {
             if (!$prior && $factor==='0' && $normalized===$baselineBase) continue;
             $rate=$rates[$code]??[];
             $canReprice=$definition[0]==='BK' && isset($dates['BB'],$prior['from']) && empty($prior['modified']['base']);
-            $useQuote=!$manualRate && (!$prior || $canReprice) && $baseMinor!==null && ($rate['minor']??null)===$baseMinor;
+            $canFillSaved=$definition[0]==='BK' && $priorBase==='' && $factor!=='0';
+            $useQuote=!$manualRate && (!$prior || $canReprice || $canFillSaved)
+                && $baseMinor!==null && ($rate['minor']??null)===$baseMinor;
             if ($canReprice && !$manualRate && $factor!=='0' && $rate===[]) {
                 throw new ApiError('invalid_tariff_context','На новую дату выпуска нет ставки «'.$definition[1].'». Введите ставку вручную или проверьте дату.',422);
             }
@@ -828,6 +830,7 @@ function workspace_trip_services_save(array $body): array {
             }
             $entry=['base'=>$normalized,'factor'=>$factor,'from'=>$from];
             if ($discount!==null) $entry['discount']=$discount;
+            if ($canFillSaved && $useQuote) unset($prior['modified']['base']);
             $services[$id]=workspace_trip_service_record($entry,$prior,
                 ['base'=>$useQuote ? $normalized : $baselineBase,'factor'=>$baselineFactor]);
             if ($manualRate) $services[$id]['modified']['base']=true;
