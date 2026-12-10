@@ -161,6 +161,8 @@ function workspace_receivables_save_limit(array $body): array {
     $expectedAmount=workspace_receivables_limit_amount($expected['amount']);
     $expectedBlock=$expected['blocked'];
     $requestedLimit=$changeAmount ? workspace_receivables_limit_amount($input) : null;
+    $changeAmount=$changeAmount && $requestedLimit!==$expectedAmount;
+    if ($block===$expectedBlock) $block=null;
     $metaKey=WORKSPACE_RECEIVABLES_LIMIT_PREFIX.$party;
     $blockKey=WORKSPACE_RECEIVABLES_BLOCK_PREFIX.$party;
     $confirmation=$body['confirmation']??null;
@@ -210,6 +212,8 @@ function workspace_receivables_save_limit(array $body): array {
             workspace_audit(['category'=>'management','label'=>'Лимит дебиторской задолженности','action'=>'edit',
                 'before'=>$context+['amountMinor'=>$before,'blocked'=>$beforeBlock],
                 'after'=>$context+['amountMinor'=>$limit,'blocked'=>$afterBlock]]);
+        } elseif ($created) {
+            wquery('DELETE FROM workspace_meta WHERE `key`=?',[$metaKey]);
         }
         return ['limit'=>workspace_analytics_money($limit),'blocked'=>$afterBlock];
     });
