@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+function workspace_trip_cancelled_name(string $name): bool {
+    return vitrine_status_key($name)==='отмена';
+}
+
 function workspace_flight_status_grid(): array {
     $table = workspace_table();
     $catalog = workspace_status_catalog($table);
