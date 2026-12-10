@@ -1,0 +1,14 @@
+[Unit]
+Description=Synchronize DLTK data from Kontur Diadoc
+After=network-online.target mysql.service
+Wants=network-online.target
+ConditionPathExists=/srv/dltk-v3-test/current/tools/sync_diadoc.php
+
+[Service]
+Type=oneshot
+User=dltk-v3-test
+Group=dltk-v3-test
+Environment=DLTK_CONFIG_FILE=/srv/dltk-v3-test/shared/runtime.ini
+ExecStart=/usr/bin/php8.4 -d memory_limit=512M /srv/dltk-v3-test/current/tools/sync_diadoc.php
+UMask=0077
+NoNewPrivileges=true

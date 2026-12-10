@@ -91,6 +91,11 @@ function kontur_data_route(string $path): void {
         render_vitrine();
         return;
     }
+    if ($path!=='/kontur-data/organization' && kontur_data_tab($_GET)==='forwarding') {
+        require_once __DIR__.'/WorkspaceDiadocPages.php';
+        diadoc_data_download('LogisticsForwardingOrder',$path==='/kontur-data/archive');
+        return;
+    }
     $box=kontur_data_box();
     if ($path==='/kontur-data/organization') {
         $json=$box===null ? false : wquery('SELECT payload FROM kontur_logistics_organizations WHERE box_id=?',[$box])->fetchColumn();
@@ -253,6 +258,10 @@ function kontur_data_row_values(string $tab,string $box,array $record,array $col
 
 function kontur_data_grid_data(?array $requestedRows,bool $complete,bool $ignoreToolbar): array {
     $tab=kontur_data_tab($_GET);
+    if ($tab==='forwarding') {
+        require_once __DIR__.'/WorkspaceDiadocPages.php';
+        return diadoc_data_grid_data($requestedRows,$complete,$ignoreToolbar,true);
+    }
     $model=kontur_data_grid_model($tab);
     $box=kontur_data_box();
     $selected=kontur_data_selected_id();
@@ -274,7 +283,6 @@ function kontur_data_grid_data(?array $requestedRows,bool $complete,bool $ignore
     }
     $notice=null;
     if (!$rowIds && $search==='' && $selected===null) {
-        if ($tab==='forwarding') $notice='Для загрузки поручений нужен доступ к API Диадока.';
         if ($tab==='epl' && $box!==null && wquery("SELECT 1 FROM kontur_logistics_additional_cursors
             WHERE box_id=? AND kind='epl'",[$box])->fetchColumn()) {
             $notice='Контур.Логистика не вернула путевые листы за период загрузки.';

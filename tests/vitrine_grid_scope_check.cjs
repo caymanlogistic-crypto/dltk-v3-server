@@ -1,0 +1,31 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const source = fs.readFileSync('app/local-admin/public/assets/vitrine-grid-scope.js', 'utf8');
+
+function grid(catalog, search) {
+  const window = {};
+  vm.runInNewContext(source, {
+    window,
+    document: {body: {dataset: {vitrineCatalog: catalog}}, querySelector: () => null},
+    location: {search, href: 'http://localhost/diadoc-data' + search},
+    URL,
+    URLSearchParams,
+  });
+  return window.VitrineGridScope;
+}
+
+const selected = grid('diadoc-data', '?tab=LogisticsForwardingOrder&id=18&q=123&layoutScope=system');
+const rows = new URL(selected.url('/api/vitrine/rows', {rowFilters: true, ids: [18]}), 'http://localhost');
+assert.equal(rows.searchParams.get('tab'), 'LogisticsForwardingOrder');
+assert.equal(rows.searchParams.get('id'), '18');
+assert.equal(rows.searchParams.get('q'), '123');
+const preferences = new URL(selected.url('/api/workspace/preferences'), 'http://localhost');
+assert.equal(preferences.searchParams.get('tab'), 'LogisticsForwardingOrder');
+assert.equal(preferences.searchParams.get('layoutScope'), 'system');
+const all = new URL(grid('diadoc-data', '').url('/api/vitrine/rows'), 'http://localhost');
+assert.equal(all.searchParams.get('tab'), 'all');
+const logistics = new URL(grid('kontur-data', '').url('/api/vitrine/rows'), 'http://localhost');
+assert.equal(logistics.searchParams.get('tab'), 'etrn');
+console.log('Connection grids retain their tab and selected document.');
