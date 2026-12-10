@@ -33,7 +33,7 @@
   let hiddenCopyVersion = 0;
   let rowCopyInFlight = null;
   const rowClipboardType = 'application/x-dltk-rows';
-  const linkedCopyColumns = ['B','M','O','S','W','Y'];
+  const linkedCopyColumns = ['B','M','O','S','W','Y','AG','DP'];
   const view=window.VitrineGridScope.currentTripView;
   let drag = null;
   let scrollFrame = 0;
@@ -576,10 +576,26 @@
     return 'dltk-clipboard-rows-'+id;
   }
 
+  const observerClipboardAttribute='data-dltk-clipboard-observer';
+  function observerClipboardSource(raw,value,column) {
+    if (!raw) return null;
+    let source;
+    try { source=JSON.parse(raw); } catch { return null; }
+    if (source?.table!=='vyvoz' || !['AG','DP'].includes(source.column) || (column && source.column!==column) ||
+        typeof source.value!=='string' || source.value.replace(/\r\n?/g,'\n')!==value.replace(/\r\n?/g,'\n')) return null;
+    return source;
+  }
+  function markObserverClipboard(cell,source) {
+    if (source?.table==='vyvoz' && ['AG','DP'].includes(source.column)) {
+      cell.setAttribute(observerClipboardAttribute,JSON.stringify(source));
+    }
+  }
+
   function rangeHtml({values,rowCopyId,linkedCopyId,text,formattedDropoff}) {
     if (linkedCopyId && values.length===1 && values[0].length===1) {
       const element=document.createElement('span');
       element.className='dltk-clipboard-linked-'+linkedCopyId;
+      markObserverClipboard(element,values[0][0].source);
       if (formattedDropoff) {
         element.setAttribute('data-dltk-clipboard-dropoff',values[0][0].value);
         for (const [index,line] of text.split(/\r\n?|\n/).entries()) {
@@ -595,7 +611,11 @@
     if (linkedCopyId) table.classList.add('dltk-clipboard-linked-'+linkedCopyId);
     for (const cells of values) {
       const row=table.insertRow();
-      for (const {value} of cells) row.insertCell().textContent=value;
+      for (const {value,source} of cells) {
+        const cell=row.insertCell();
+        cell.textContent=value;
+        markObserverClipboard(cell,source);
+      }
     }
     return table.outerHTML;
   }
@@ -801,6 +821,7 @@
   }
 
   function parse(text,wholeRows=false,provenance=null) {
+    let clipboardWithoutLinks;
     if (matchesClipboard(text) && (!clipboard.rowColumns || wholeRows)) {
       if (!provenance || !clipboard.linkedCopyId) return clipboard.values;
       const {html,copiedCell,fromGrid}=provenance;
@@ -809,7 +830,7 @@
         (copiedCell && !isRangeData(clipboard) && copiedCell===JSON.stringify(clipboard.values[0][0].source))) {
         return clipboard.values;
       }
-      return clipboard.values.map(row=>row.map(cell=>linkedCopyColumns.includes(cell.source?.column) ? {value:cell.value} : cell));
+      clipboardWithoutLinks=clipboard.values.map(row=>row.map(cell=>linkedCopyColumns.includes(cell.source?.column) ? {value:cell.value} : cell));
     }
     if (!wholeRows && provenance?.html?.includes('data-dltk-clipboard-dropoff') && isTripGrid) {
       const marker=new DOMParser().parseFromString(provenance.html,'text/html').querySelector('span[data-dltk-clipboard-dropoff]');
@@ -820,6 +841,15 @@
         return [[source?.table==='vyvoz' && source.column==='M' && source.value===value ? {value,source} : {value}]];
       }
     }
+    const observerMarkup=isTripGrid && !wholeRows && provenance?.html?.includes(observerClipboardAttribute)
+      ? new DOMParser().parseFromString(provenance.html,'text/html') : null;
+    if (isTripGrid && !wholeRows) {
+      const marker=observerMarkup?.querySelector('span['+observerClipboardAttribute+']');
+      const source=observerClipboardSource(provenance?.copiedCell,text,'AG')
+        ?? observerClipboardSource(marker?.getAttribute(observerClipboardAttribute),text,'AG');
+      if (source) return [[{value:source.value,source}]];
+    }
+    if (clipboardWithoutLinks && !observerMarkup) return clipboardWithoutLinks;
     if (!/[\t\r\n]/.test(text)) return [[{value:text}]];
     const input=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
     const result=[];
@@ -840,7 +870,15 @@
     if (quoted) throw new Error('В буфере не завершено значение в кавычках.');
     if (!lastBreak) {add();result.push(line);}
     if (!result.every(row=>row.length===result[0].length)) throw new Error('Вставьте прямоугольный диапазон с одинаковым числом столбцов в каждой строке.');
-    return result;
+    const markedRows=observerMarkup?.querySelector('table.dltk-clipboard-range')?.rows;
+    if (markedRows?.length!==result.length || !result.every((row,index)=>row.length===markedRows[index].cells.length)) {
+      return clipboardWithoutLinks??result;
+    }
+    return result.map((row,index)=>row.map((cell,column)=>{
+      const marker=markedRows[index].cells[column];
+      const source=observerClipboardSource(marker.getAttribute(observerClipboardAttribute),cell.value);
+      return source ? {value:source.value,source} : cell;
+    }));
   }
 
   function isWholeRowText(text) {

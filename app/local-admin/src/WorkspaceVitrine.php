@@ -427,6 +427,12 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ? workspace_unload_additional_phones($unloadPoints) : [];
     $unloadOptions=$canChooseUnload ? workspace_unload_options_by_client($unloadPoints,$unloadLink['id']) : [];
     if ($canChooseUnload) $boundCatalogs['K']=$unloadLink['id'];
+    $observerCatalog=$isAvtovyvoz && isset($links['AG']) && workspace_can('catalog',(string)$links['AG']['id'],'view',$t['id'])
+        ? $links['AG']['id'] : null;
+    $readObservedEdo=$observerCatalog!==null && isset($visibleFields['AG'],$visibleFields[WORKSPACE_TRIP_OBSERVER_EDO_COLUMN])
+        && (!$projecting || isset($filterColumns[WORKSPACE_TRIP_OBSERVER_EDO_COLUMN]));
+    $readObservers=$observerCatalog!==null && isset($visibleFields['AG']) && (!$projecting || isset($filterColumns['AG']));
+    $observerDirectory=$readObservers || $readObservedEdo ? workspace_trip_observer_directory($observerCatalog) : [];
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
     $logistPeople=$readTripLogist ? workspace_carrier_logist_people() : [];
     $colorLinks=$projecting ? [] : array_filter(array_intersect_key($links,$boundCatalogs),
@@ -539,6 +545,11 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $fieldColorFills[$column]=$fieldColorLists[$column]['statuses'][$code]['color']??'';
         }
         $tripUnloadPoints=$values['tripUnloadPoints']??[];
+        if ($isAvtovyvoz && ($observerCatalog===null || !isset($visibleFields['AG']))) unset($refs[(int)$r['id']]['AG']);
+        $observerReference=$refs[(int)$r['id']]['AG']??null;
+        $observerIds=$isAvtovyvoz ? workspace_trip_observer_ids($values,
+            $observerReference && $observerReference['catalogId']===$observerCatalog ? $observerReference['id'] : 0) : [];
+        unset($values['tripObserverIds']);
         $tripUnloadView=$unloadPoint=null;
         unset($values['clientOrderStatus'],$values['dropoffDetails'],$values['fieldColorStatuses'],$values['tripUnloadPoints']);
         foreach($valueColumns as $f){$key=$f['letter'];$cell=vitrine_cell_metadata($raw,$key);
@@ -576,6 +587,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($isAvtovyvoz) unset($refs[(int)$r['id']]['O']);
         foreach($refs[(int)$r['id']]??[] as $key=>$ref) {
             if (isset($links['P']) && in_array($key,['P',$links['P']['phoneTarget'],$documentsColumn],true)) continue;
+            if ($isAvtovyvoz && $key==='AG' && $observerIds) continue;
             $values[$key]=vitrine_catalog_reference_label($ref,$links[$key]??null);
         }
         $driverReference=$refs[(int)$r['id']]['P']??null;
@@ -638,6 +650,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $values['Z']=workspace_trip_margin($values,$tripExpenseVatRate);
         }
         vitrine_apply_catalog_dependents($values,$refs[(int)$r['id']]??[],$dependentLinks,$entriesByName,$dependentValues);
+        $observerLabels=$readObservers ? workspace_trip_observer_labels($observerIds,$observerDirectory) : [];
+        if ($observerLabels) $values['AG']=implode(' · ',$observerLabels);
+        if ($readObservedEdo) $values[WORKSPACE_TRIP_OBSERVER_EDO_COLUMN]=workspace_trip_observer_operators($observerIds,$observerDirectory);
         if ($logistAccountId) $values['AM']=$logistPeople[$logistAccountId]['label']??'';
         if (!$projecting) {
             $choices=array_diff_key(array_replace($choices,$boundChoices),$slots,$singleLine,$compactInputs,$blockedGeneric);
@@ -727,6 +742,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills,
             'expenseMarginOverride'=>$isAvtovyvoz && isset($visibleFields['Y']) && !empty($values['tripExpenseMarginOverride']),
             'tripTerminalFieldsBlocked'=>$storageEnabled ? $terminalFieldsBlocked : null];
+        if ($readObservers) {
+            $rows[array_key_last($rows)]['tripObservers']=$observerLabels;
+            $rows[array_key_last($rows)]['tripObserverIds']=$observerIds;
+        }
         if ($tripVatEnabled) {
             $netAmounts=[];
             if (isset($visibleFields['X'])) $netAmounts['X']=workspace_trip_income_net_minor($values['X']??null);
@@ -1047,6 +1066,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $driverField=($link['kind']??null)==='fleet-drivers';
         $previousDriver=$driverField ? (int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$r['id']])->fetchColumn() : 0;
+        $observerField=$t['slug']==='vyvoz' && $key==='AG' && ($link['kind']??null)==='edo-counterparties';
+        $observerChanged=false;
+        $observerResult=[];
         $copiedUnload=$body['copiedUnload']??null;
         $historicalUnload=false;
         $oldTripUnload=$values['tripUnloadPoints']??[];
@@ -1083,12 +1105,43 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $party=$link['kind']==='edo-counterparties';
             if ($party) {
                 $oldPartyId=(int)wquery('SELECT entry_id FROM record_references WHERE record_id=? AND field_key=?',[$r['id'],$key])->fetchColumn();
-                $partyProfiles=workspace_edo_party_profiles($binding);
+                if (!$observerField) $partyProfiles=workspace_edo_party_profiles($binding);
             }
             if (isset($body['unloadPoints']) && $key==='K' && $link['kind']==='unload-points') {
                 [$nextTripUnload,$tripUnloadView]=vitrine_trip_unload_selection($t,$r,$values,$binding,$body['unloadPoints']);
                 $reference=$nextTripUnload[0]['pointId']??null;
                 $value=$tripUnloadView['value'];
+            } elseif ($observerField) {
+                $observerDirectory=workspace_trip_observer_directory($binding,fresh:true);
+                $previousObservers=workspace_trip_observer_ids($values,$oldPartyId);
+                $nextObservers=[];
+                if (!$body['reset'] && !isset($body['legacyTripObserver'])) {
+                    if (isset($body['copiedTripObservers'])) {
+                        $nextObservers=$body['copiedTripObservers'];
+                    } elseif (isset($body['observerLabels']) || $value!=='') {
+                        $choices=[];
+                        foreach ($observerDirectory as $id=>$observer) {
+                            if ($observer['available'] || in_array($id,$previousObservers,true)) {
+                                $choices[vitrine_catalog_key($observer['label'])]=$id;
+                            }
+                        }
+                        foreach ($body['observerLabels']??[$value] as $label) {
+                            $id=$choices[vitrine_catalog_key($label)]??null;
+                            if (!$id) throw new ApiError('invalid_reference',$link['invalid']);
+                            $nextObservers[]=$id;
+                        }
+                    }
+                    $nextObservers=workspace_trip_observer_selection($nextObservers,$previousObservers,$observerDirectory,$link);
+                }
+                $observerChanged=$previousObservers!==$nextObservers;
+                if ($observerChanged) {
+                    if ($nextObservers) $values['tripObserverIds']=$nextObservers;
+                    else unset($values['tripObserverIds']);
+                }
+                $reference=$nextObservers[0]??null;
+                $observerLabels=workspace_trip_observer_labels($nextObservers,$observerDirectory);
+                if (!$body['reset'] && !isset($body['legacyTripObserver'])) $value=implode(' · ',$observerLabels);
+                $observerResult=['tripObservers'=>$observerLabels];
             } elseif (!$historicalCatalog && $party && $value!=='' && !$body['reset']) {
                 [,, $partyOptions]=vitrine_catalog_options($t,[$key=>$link]);
                 $reference=$partyOptions[$key][vitrine_catalog_key($value)]??null;
@@ -1191,7 +1244,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $unloadResult['unloadChoices']=workspace_unload_row_options(
                 workspace_unload_options_by_client($points,$unloadId),$reference,$value);
         }
-        $active=$nextFormula!==null || $nextCharge!==null || (bool)$nextTripUnload || $value!==($body['comparisonOriginal']??$body['original']);
+        $active=$nextFormula!==null || $nextCharge!==null || (bool)$nextTripUnload ||
+            ($observerField && !empty($values['tripObserverIds'])) || $value!==($body['comparisonOriginal']??$body['original']);
         $action=$body['editAction']??($body['reset']?'reset':'edit');if(!in_array($action,['edit','paste','undo','reset','clear'],true))$action='edit';
         $operation=bin2hex(random_bytes(16));
         $unloadChanged=false;
@@ -1221,7 +1275,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $fieldColorChange=workspace_trip_field_color_change($t,$key,$values,null,true);
         }
         $keepTripLogist=$t['slug']==='vyvoz' && $key==='S' && !empty($values['tripLogistAccountId']);
-        if(!$keepTripLogist&&isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$value!==$before||(!empty($party)&&$body['reset'])||($key==='K'&&$body['reset']))){
+        if(!$keepTripLogist&&isset($link['target'])&&($clear||$reference||$historicalUnload||$tripUnloadChanged||$observerChanged||$value!==$before||(!empty($party)&&$body['reset'])||($key==='K'&&$body['reset']))){
             $shown=null;
             if ($key==='K') {
                 $previous=workspace_string($values['L']??'');
@@ -1234,6 +1288,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     $shown=$next;
                     $next=mb_strcut($next,0,65535,'UTF-8');
                 }
+            } elseif ($observerField) {
+                $previous=workspace_trip_observer_operators($previousObservers,$observerDirectory);
+                $next=workspace_trip_observer_operators($nextObservers,$observerDirectory);
             } elseif (!empty($party)) {
                 $target=$link['target'];
                 $previous=$oldPartyId ? workspace_edo_party_operator($partyProfiles[$oldPartyId]??[])
@@ -1303,8 +1360,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             workspace_event('cell.changed',$expensePatch);
             $derived['dependentCells'][]=$expensePatch;
         }
-        if(!$writeValue && !$carrierChanged && !$driverReferenceChanged && !$orderChanged && !$dropoffChanged && !$tripUnloadChanged && !$formulaChanged && !$chargeChanged && !$expenseVatChanged && !$fieldColorChange['changed']){
-            $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$carrierResult+$deliveryPatch+$expenseVatResult;
+        if(!$writeValue && !$carrierChanged && !$driverReferenceChanged && !$orderChanged && !$dropoffChanged && !$tripUnloadChanged && !$observerChanged && !$formulaChanged && !$chargeChanged && !$expenseVatChanged && !$fieldColorChange['changed']){
+            $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request]+$derived+$orderResult+$catalogStyle+$unloadResult+$observerResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$carrierResult+$deliveryPatch+$expenseVatResult;
             if ($binding && $reference) {
                 wquery('INSERT INTO record_references VALUES(?,?,?) ON DUPLICATE KEY UPDATE entry_id=VALUES(entry_id)',[$r['id'],$key,$reference]);
                 $result+=['referenceId'=>$reference,'catalogId'=>(int)$binding];
@@ -1342,7 +1399,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if($statusId){$valid=wquery("SELECT e.id FROM catalog_entries e JOIN catalog_bindings b ON b.catalog_id=e.catalog_id WHERE e.id=? AND e.active=TRUE AND b.table_id=? AND b.field_key='A'",[$statusId,$t['id']])->fetchColumn();if(!$valid)throw new ApiError('invalid_status','Статус не принадлежит справочнику этой таблицы.');}
         wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$r['id']]);
         wquery('INSERT INTO cell_versions(record_id,field_key,value,revision,active,status_id) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE value=VALUES(value),revision=VALUES(revision),active=VALUES(active),status_id=VALUES(status_id)',[$r['id'],$key,$value,$revision,(int)$active,$statusId]);
-        if($key!=='A' && ($writeValue || $driverReferenceChanged || $reference || $historicalUnload || ($key==='K' && $tripUnloadChanged))){wquery('DELETE FROM record_references WHERE record_id=? AND field_key=?',[$r['id'],$key]);if($reference)wquery('INSERT INTO record_references VALUES(?,?,?)',[$r['id'],$key,$reference]);}
+        if($key!=='A' && ($writeValue || $driverReferenceChanged || $reference || $historicalUnload || $observerChanged || ($key==='K' && $tripUnloadChanged))){wquery('DELETE FROM record_references WHERE record_id=? AND field_key=?',[$r['id'],$key]);if($reference)wquery('INSERT INTO record_references VALUES(?,?,?)',[$r['id'],$key,$reference]);}
         $label=next_label($t['columns'],$key);
         workspace_trip_field_color_audit($fieldColorChange,$t,$r,$key,$action,$request,$operation);
         if ($orderChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>'B','label'=>'Статус заказа','before'=>workspace_client_order_status($oldOrderStatus)['label'],'after'=>workspace_client_order_status($nextOrderStatus)['label'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
@@ -1350,6 +1407,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             workspace_trip_expense_max_enqueue($body['row'],$u['name']);
         }
         if ($before!==$value) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>$key,'label'=>$label,'before'=>$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
+        elseif ($observerChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],
+            'column'=>$key,'label'=>$label,'before'=>$previousObservers,'after'=>$nextObservers,
+            'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         elseif ($driverReferenceChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],
             'column'=>$key,'label'=>$label,'before'=>['entryId'=>$previousDriver],'after'=>['entryId'=>(int)$reference],
             'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
@@ -1374,12 +1434,13 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $savedRow=wquery('SELECT id,updated_at,archived,values_json FROM records WHERE id=?',[$r['id']])->fetch();
             $rowActionPatch=['rowToken'=>workspace_table_row_token($savedRow),'rowVersion'=>$savedRow['updated_at']];
         }
-        $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$deliveryPatch+$expenseMarginResult+$expenseVatResult;
+        $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$observerResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$deliveryPatch+$expenseMarginResult+$expenseVatResult;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
         $tripMoveEvent=!empty($body['tripMove']) ? ['tripMove'=>true] : [];
         $publishCell=!$batchTripDateEvents || $key!=='F' || $t['slug']!=='vyvoz';
         if ($publishCell) {
-            workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent+$expenseMarginResult+$expenseVatResult);
+            workspace_event('cell.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'column'=>$key,'value'=>vitrine_compact_display($value,$body['compactKind']??null),'revision'=>$revision,'edited'=>$active,'statusId'=>$statusId,'statusColor'=>$status['color']??null,'original'=>$body['original'],'baseHash'=>hash('sha256',$r['baseline_json']),'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0),'actorId'=>$u['id'],'actorName'=>$u['name'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]+$orderResult+$catalogStyle+array_intersect_key($unloadResult,['tripUnload'=>true])+$dropoffEvent+$formulaResult+$fieldColorChange['result']+$carrierResult+$rowActionPatch+$deliveryPatch+$tripMoveEvent+$expenseMarginResult+$expenseVatResult
+                +($observerChanged ? ['tripObserversChanged'=>true] : []));
         }
         if ($t['slug']==='vyvoz' && !$created && !$fromTripTransport && $action!=='undo'
             && !workspace_trip_values_have_content($values)

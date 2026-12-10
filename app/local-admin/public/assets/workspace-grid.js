@@ -4,6 +4,8 @@
   if(!slug)return;
   const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
   const delayed=new Map();
+  const observerRows=new Set();
+  let observersCatalogChanged=false;
   const error=message=>window.PlanexNotifications.show({tone:'danger',message});
   const selected=()=>document.querySelector('.vitrine-table td.is-current-cell')||document.querySelector('.vitrine-table td[tabindex="0"]');
   const historyUrl=row=>window.DltkPaths.path('/workspace?section=history&table='+encodeURIComponent(slug)+(row?'&row='+encodeURIComponent(row):''));
@@ -33,6 +35,14 @@
     } catch (e) { error(e.message); }
   });
   if (document.body.dataset.vitrineCatalog) return;
+  function refreshObserverRows() {
+    if (window.VitrineGrid?.editing() || (!observerRows.size && !observersCatalogChanged)) return;
+    const rowIds=[...observerRows];
+    const reloadRows=observersCatalogChanged;
+    observerRows.clear();
+    observersCatalogChanged=false;
+    window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true,rowIds,reloadRows}).catch(e=>error(e.message));
+  }
   window.addEventListener('workspace:event',event=>{
     const envelope=event.detail,patch=envelope?.data;
     if(!patch)return;
@@ -43,6 +53,10 @@
         if(!old||Number(old.revision)<Number(patch.revision))delayed.set(key,patch);
       }else window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(patch.row,patch.column);
+      if (patch.tripObserversChanged) {
+        observerRows.add(patch.row);
+        refreshObserverRows();
+      }
       // The following trip.row.reordered event refreshes the filtered manifest.
       const moveRefreshesManifest=patch.tripMove===true && document.querySelector('[data-trip-row-order]');
       if (!moveRefreshesManifest && Number(patch.actorId)!==Number(document.body.dataset.workspaceUser)) {
@@ -84,6 +98,13 @@
     }
     if(envelope.event==='catalog.changed'){
       window.VitrineRows?.catalogPatch(patch);
+      const observerCell=slug==='vyvoz' && document.querySelector('td[data-trip-observers]');
+      if (observerCell && (['edo-counterparties','edo-operators'].includes(patch.kind)
+          || (patch.bulk && Number(observerCell.dataset.catalogId)===Number(patch.catalogId)))) {
+        observersCatalogChanged=true;
+        refreshObserverRows();
+        return;
+      }
       if (slug==='vyvoz' && patch.kind==='margin-rules' && document.querySelector('td[data-trip-margin-color]')) {
         window.VitrineRows?.refreshManifest({keepViewport:true,reloadRows:true}).catch(e=>error(e.message));
         return;
@@ -100,5 +121,6 @@
   });
   window.addEventListener('vitrine-editor-closed',()=>{
     for(const patch of delayed.values())window.VitrineRows?.patch(patch);delayed.clear();
+    refreshObserverRows();
   });
 })();
