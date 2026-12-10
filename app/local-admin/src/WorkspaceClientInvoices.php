@@ -70,20 +70,40 @@ function client_invoice_page(array $query): array {
             $where.=' AND d.id<?';
             $args[]=$before;
         }
+        [$drafts,$older]=client_invoice_draft_list($where,$args);
+    }
+    return compact('view','search','clients','drafts','compose','before','older')+['canEdit'=>client_invoice_can_edit($catalog)];
+}
+
+function client_invoice_draft_list(string $where,array $args): array {
+    $db=workspace_db();
+    $buffering=defined('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY')
+        ? Pdo\Mysql::ATTR_USE_BUFFERED_QUERY : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
+    $buffered=$db->getAttribute($buffering);
+    $db->setAttribute($buffering,false);
+    $drafts=[];
+    $older=null;
+    try {
         $rows=wquery("SELECT d.id,d.client_id,d.revision,d.details,d.created_at,e.name
             FROM client_invoice_drafts d JOIN catalog_entries e ON e.id=d.client_id
             WHERE e.catalog_id=? AND e.active=1
             AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
-            $where ORDER BY d.id DESC LIMIT 51",$args)->fetchAll();
-        if (count($rows)>50) {
-            array_pop($rows);
-            $older=(int)$rows[array_key_last($rows)]['id'];
-        }
+            $where ORDER BY d.id DESC LIMIT 51",$args);
         foreach ($rows as $row) {
-            $drafts[]=client_invoice_draft_projection($row)+['clientId'=>(int)$row['client_id'],'name'=>$row['name']];
+            if (count($drafts)===50) {
+                $older=$drafts[array_key_last($drafts)]['id'];
+                break;
+            }
+            $draft=client_invoice_draft_projection($row);
+            $currency=$draft['details']['currencyLabel'];
+            unset($draft['details']);
+            $drafts[]=$draft+['clientId'=>(int)$row['client_id'],'name'=>$row['name'],'currency'=>$currency];
         }
+    } finally {
+        if (isset($rows)) $rows->closeCursor();
+        $db->setAttribute($buffering,$buffered);
     }
-    return compact('view','search','clients','drafts','compose','before','older')+['canEdit'=>client_invoice_can_edit($catalog)];
+    return [$drafts,$older];
 }
 
 function client_invoice_json(array $row): array {
