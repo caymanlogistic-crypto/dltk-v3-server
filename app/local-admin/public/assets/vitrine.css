@@ -5137,6 +5137,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .analytics-page .analytics-layout.has-panel .ws-table :is(th,td) { padding:4px; }
 .analytics-page .ws-table thead th { position:relative; font-weight:700; }
 .analytics-page .ws-table thead th:has(.display-column-resize) { padding-inline-end:9px; }
+.analytics-page .analytics-layout.has-panel [data-analytics-column-order] thead th { padding-block-start:26px; }
+.analytics-page [data-analytics-column-order] .display-column-controls {
+  inset-block-start:2px; inset-inline-end:8px; inline-size:21px;
+}
+.analytics-page [data-analytics-column-order] .display-column-controls button { display:grid; }
+.analytics-page [data-analytics-column-order] [data-analytics-column-drop="before"] {
+  box-shadow:inset 2px 0 var(--p-info);
+}
+.analytics-page [data-analytics-column-order] [data-analytics-column-drop="after"] {
+  box-shadow:inset -2px 0 var(--p-info);
+}
 .analytics-page .ws-table tbody th { background:transparent; font-weight:500; }
 .analytics-page .ws-table tbody tr:last-child > * { border-bottom:0; }
 .analytics-page .ws-table tfoot :is(th,td) {
