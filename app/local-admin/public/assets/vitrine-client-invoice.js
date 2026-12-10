@@ -186,6 +186,14 @@
     return field;
   }
 
+  function openSearchOnEnter(picker) {
+    picker.field.addEventListener('keydown',event=>{
+      if (event.key!=='Enter' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      picker.open();
+    });
+  }
+
   function buyerLabel(value) {
     return [value.name,value.inn,value.kpp].filter(Boolean).join(' · ');
   }
@@ -281,6 +289,7 @@
     });
     productPicker.field.placeholder='Название или код услуги';
     productPicker.field.setAttribute('aria-label','Добавить услугу из 1С');
+    openSearchOnEnter(productPicker);
     productPicker.field.addEventListener('input',()=>{
       const query=productPicker.field.value.trim();
       const version=++searchVersion;
@@ -435,6 +444,7 @@
     });
     picker.field.setAttribute('aria-label','Сохранённые черновики');
     picker.field.placeholder='Номер или дата черновика';
+    openSearchOnEnter(picker);
     draftBox.append(picker.element);
   }
 
