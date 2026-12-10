@@ -83,7 +83,7 @@ $registerLabel=$tab==='base' ? 'Базовый шаблон' : $currentTable['ti
                 data-invoice-template-open="<?= $tab==='drafts' ? (int)$entry['clientId'] : $id ?>"
                 <?php if ($tab==='drafts'): ?>data-invoice-draft-open="<?= $id ?>"<?php endif; ?>
                 <?= $compose ? 'data-invoice-compose' : '' ?>
-                aria-label="<?= $escape($openLabel.' · '.$rowLabel) ?>" title="<?= $escape($openLabel.' · '.$rowLabel) ?>"
+                aria-label="<?= $escape($openLabel.' · '.$rowLabel) ?>"
                 aria-haspopup="dialog" aria-controls="client-invoice-dialog"><?= $escape($rowLabel) ?></button>
               <?php if ($tab==='individual' && !$compose && $canEdit): ?>
                 <button type="button" hidden data-directory-command-target="compose" data-invoice-compose
@@ -91,7 +91,7 @@ $registerLabel=$tab==='base' ? 'Базовый шаблон' : $currentTable['ti
               <?php endif; ?>
             </td>
             <?php if ($tab==='drafts'): ?>
-              <td><?= $escape($draftDate($entry['date'])) ?></td><td title="<?= $escape($name) ?>"><?= $escape($name) ?></td>
+              <td><?= $escape($draftDate($entry['date'])) ?></td><td><?= $escape($name) ?></td>
               <td><span data-invoice-draft-status><?= $entry['missing'] ? 'Нужно заполнить' : 'Данные заполнены' ?></span>
                 <small class="vitrine-trip-tariff-source" data-invoice-draft-missing><?= $escape(implode(' · ',$entry['missing'])) ?></small></td>
               <td class="registry-ui-number" data-invoice-draft-total><?= $entry['totals'] ? $escape($entry['totals']['gross'].' '.$entry['currency']) : '—' ?></td>

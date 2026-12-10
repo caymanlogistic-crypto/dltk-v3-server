@@ -545,9 +545,7 @@
     count.textContent=String(template.lines.length);
     const open=row.querySelector('[data-directory-command-target="open"]');
     if (compose || !open) return;
-    const label='Открыть шаблон · '+open.textContent.trim();
-    open.setAttribute('aria-label',label);
-    open.title=label;
+    open.setAttribute('aria-label','Открыть шаблон · '+open.textContent.trim());
     const newDraft=row.querySelector('[data-directory-command-target="compose"]');
     if (newDraft) newDraft.disabled=false;
   }
