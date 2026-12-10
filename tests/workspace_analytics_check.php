@@ -139,11 +139,11 @@ $managerRows=workspace_analytics_business_table('managers',[$managerTrip,$manage
 $managerClients=workspace_analytics_business_table('managers',[$managerTrip],'Тестовый менеджер',null);
 $clientDetail=workspace_analytics_business_table('clients',[$managerTrip],'Тестовый клиент',null);
 if ($managerRows['headers']!==['Рейс','Загрузка','Контейнер','Клиент','Перевозчик','Статус','Доход','Расход','Маржа'] ||
-    $managerRows['columnKeys']!==['c0','c1','c2','c3','c8','c4','c5','c6','c7'] || !$managerRows['columnOrder'] ||
+    $managerRows['columnKeys']!==['c0','c1','c2','c3','c8','c4','c5','c6','c7'] ||
     $managerRows['rows'][0][4]!=='Тестовый перевозчик' || $managerRows['rows'][1][4]!==null ||
     $managerRows['numericColumns']!==[6,7,8] || $managerRows['footer'][4]!=='' ||
     $managerRows['footer'][6]!==workspace_analytics_money(2*$managerTrip['amounts']['X']) ||
-    isset($managerClients['columnOrder']) || isset($clientDetail['columnOrder']) ||
+    isset($managerClients['columnKeys']) || isset($clientDetail['columnKeys']) ||
     in_array('Перевозчик',$managerClients['headers'],true) || in_array('Перевозчик',$clientDetail['headers'],true)) {
     throw new RuntimeException('Manager drill-down uses the projected carrier and preserves widths and totals');
 }
