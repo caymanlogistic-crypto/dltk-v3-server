@@ -251,9 +251,7 @@
     return hidden.length === knownOrder.length ? hidden.slice(1) : hidden;
   }
   function validPinned(value) {
-    if (!freezeColumns) return [];
-    const pinned=Array.isArray(value) ? value.filter(letter=>headersByColumn.has(letter)) : [];
-    return [...new Set([...fixedColumns,...pinned])];
+    return freezeColumns && Array.isArray(value) ? [...new Set(value.filter(letter=>configurableOrder.includes(letter)))] : [];
   }
   function validWidths(value,knownOrder=originalOrder) {
     const widths={};
@@ -359,7 +357,7 @@
     }
   }
   function displayOrder() {
-    return [...state.pinned,...state.order.filter(letter=>!state.pinned.includes(letter))];
+    return [...state.pinned,...state.order.filter(letter=>!state.pinned.includes(letter) && !fixedColumns.includes(letter)),...fixedColumns];
   }
   function applyColumns(alreadyRendered = false) {
     if (matrix) return;

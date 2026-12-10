@@ -42,10 +42,10 @@ function workspace_carrier_register_columns(int $id,array $active): array {
         'label'=>'','templateEntryId'=>$column['id'],'templateHeading'=>$column['label'],
     ],$active);
     if (count($ids)<column_number(WORKSPACE_CARRIER_REGISTER_DRAFT) && workspace_carrier_register_editable($id)) {
-        array_unshift($columns,[
+        $columns[]=[
             'letter'=>WORKSPACE_CARRIER_REGISTER_DRAFT,'label'=>'Новый столбец',
             'templateEntryId'=>0,'carrierTemplateDraft'=>true,'export'=>false,'copy'=>false,
-        ]);
+        ];
     }
     return $columns;
 }
@@ -117,7 +117,7 @@ function workspace_carrier_register_cell(array $model,array $body,bool $check): 
             $archived=wquery('SELECT id,revision FROM catalog_entries WHERE catalog_id=? AND normalized=? AND active=FALSE',
                 [$id,mb_strtolower($value)])->fetch();
             $new=workspace_catalog_write(['catalogId'=>$id,'name'=>$value]+($archived ?: []));
-            workspace_carrier_register_write_order($id,[$new['id'],...array_column($current,'id')]);
+            workspace_carrier_register_write_order($id,[...array_column($current,'id'),$new['id']]);
             return ['revision'=>$new['revision'],'value'=>$value,'original'=>$value,'baseHash'=>$base,
                 'edited'=>false,'templateStructureChanged'=>true];
         }
@@ -189,7 +189,7 @@ function workspace_carrier_register_order(array $model,array $letters): array {
         workspace_audit(['category'=>'catalog','label'=>'Порядок столбцов реестра для перевозчика',
             'before'=>$before,'after'=>['order'=>$order,'_historyCatalogId'=>$id]]);
     }
-    return $draft ? [$draft,...$ordered] : $ordered;
+    return $draft ? [...$ordered,$draft] : $ordered;
 }
 
 function workspace_carrier_register_template(): never {
