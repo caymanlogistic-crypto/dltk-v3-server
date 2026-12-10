@@ -331,6 +331,23 @@ foreach ([
 }
 verify(vitrine_trip_weight_paste('vyvoz','J') && !vitrine_trip_weight_paste('vyvoz','AI')
     && !vitrine_trip_weight_paste('vyvoz','AJ'),'Cargo weights preserve decimals and the slash when pasted');
+foreach ([
+    ['10 125 460,66','10 125 460,66'],
+    ["10\u{00A0}125\u{202F}460.6",'10 125 460,60'],
+    ["\u{00A0}2150,08\u{202F}",'2 150,08'],
+    ['1234567','1 234 567'],
+    ['1234567,00','1 234 567'],
+    ['',''],
+    ['10 125 460,666',null],
+    ['10125 460,66',null],
+    ['1,234.50',null],
+    ['-1 250,50',null],
+] as [$raw,$expected]) {
+    verify(vitrine_compact_input($raw,'cargo-value')===$expected,'Cargo value keeps exact kopecks '.$raw);
+}
+foreach ([['1 000',true],['999,99',false],['99 999 998,99',true],['99 999 999',true],['99 999 999,01',false]] as [$raw,$accepted]) {
+    verify(vitrine_cargo_value_in_range($raw)===$accepted,'Cargo value respects inclusive ruble limits '.$raw);
+}
 verify(vitrine_trip_weight_paste_value('Вес: 12 500,5 кг')==='125005','Weight paste preserves every digit');
 verify(vitrine_trip_weight_paste_value('- 003,05 кг')==='00305','Weight paste retains leading zeroes in storage');
 verify(vitrine_trip_weight_paste_value('')==='','An empty pasted weight can clear the cell');

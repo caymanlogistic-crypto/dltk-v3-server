@@ -1018,7 +1018,7 @@
         focusField.focus({preventScroll:true});
       } else if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
           || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
-          || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
+          || ['decimal-weight','cargo-weights','cargo-value'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
         (editor.expenseVat?.amountField() ?? (editor.globalRule?.checked ? editor.globalRule : editor.field)).focus({preventScroll:true});
       }
     }
