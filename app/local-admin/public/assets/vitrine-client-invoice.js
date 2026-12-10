@@ -305,7 +305,13 @@
   function renderRows() {
     rowList.replaceChildren();
     const picking=compose && !draft;
-    find('empty').hidden=current.lines.length!==0;
+    const empty=find('empty');
+    empty.hidden=current.lines.length!==0;
+    if (!empty.hidden) {
+      empty.textContent=!state.client.canEdit ? 'Услуг пока нет.' : preview ?
+        'Услуг пока нет. Нажмите «К черновику», чтобы добавить услугу.' :
+        'Добавьте услуги из номенклатуры 1С.';
+    }
     for (const column of dialog.querySelectorAll('[data-client-invoice-included]')) column.hidden=Boolean(draft);
     for (const column of dialog.querySelectorAll('[data-client-invoice-detail]')) {
       column.hidden=picking || (preview && column.hasAttribute('data-client-invoice-edit-actions'));
@@ -387,9 +393,9 @@
 
   function showTotals(totals) {
     const summary=find('totals');
-    summary.hidden=!draft;
+    summary.hidden=!draft || current.lines.length===0;
     summary.replaceChildren();
-    if (!draft) return;
+    if (summary.hidden) return;
     if (!totals || dirty) {
       summary.textContent=dirty ? 'Сохраните изменения для пересчёта итога.' :
         'Для итога заполните цены и ставки НДС во всех строках.';
@@ -408,23 +414,27 @@
     draftBox.querySelector('.vitrine-select')?.remove();
     draftBox.hidden=compose || Boolean(draft) || state.drafts.length===0;
     if (draftBox.hidden) return;
-    const choices=Object.fromEntries(state.drafts.map(item=>[item.id,'№'+item.id+' от '+
-      dateDisplay.format(new Date(item.created_at.replace(' ','T')+'Z'))]));
-    const picker=select('Сохранённые черновики',choices,'',async value=>{
-      if (!value) return;
-      if (dirty) {
-        notice('Сохраните шаблон, чтобы перейти к черновику.','info');
-        renderDraftPicker();
-        return;
-      }
-      await perform(async()=>{
-        const result=await request({draft:value});
-        draft=result.draft;
-        render();
-        return close;
-      });
-    },'Выберите черновик');
-    picker.field.disabled=false;
+    const choices=state.drafts.map(item=>({value:String(item.id),label:'№'+item.id+' от '+
+      dateDisplay.format(new Date(item.created_at.replace(' ','T')+'Z'))}));
+    const picker=window.VitrineSelect.create(choices,'',{
+      searchable:true,showLabels:true,floating:true,showEmpty:true,
+      onSelect:async value=>{
+        if (dirty) {
+          notice('Сохраните шаблон, чтобы перейти к черновику.','info');
+          renderDraftPicker();
+          draftBox.querySelector('[role="combobox"]').focus();
+          return;
+        }
+        await perform(async()=>{
+          const result=await request({draft:value});
+          draft=result.draft;
+          render();
+          return close;
+        });
+      },
+    });
+    picker.field.setAttribute('aria-label','Сохранённые черновики');
+    picker.field.placeholder='Номер или дата черновика';
     draftBox.append(picker.element);
   }
 
@@ -559,6 +569,7 @@
   }
   function draftFocus() {
     if (!state.client.canEdit) return title;
+    if (!current.lines.length) return productPicker.field;
     const fields=[...rowList.querySelectorAll('input[aria-label^="Цена без НДС"],input[aria-label^="НДС"]')];
     return fields.find(field=>field.value==='' || field.value==='—') ?? title;
   }
@@ -599,11 +610,12 @@
     }
     void perform(async()=>{
       requestKey??=crypto.randomUUID();
-      const result=await request({},{action:compose ? 'copy' : 'create',revision:state.revision,details:current,request:requestKey});
+      const saveTemplate=!compose && dirty;
+      const result=await request({},{action:saveTemplate ? 'create' : 'copy',revision:state.revision,details:current,request:requestKey});
       state=result.state;
       draft=result.draft;
       template=readTemplate();
-      if (!compose) updateTemplateRow();
+      if (saveTemplate) updateTemplateRow();
       requestKey=null;
       render();
       notice('Черновик создан.','success');
