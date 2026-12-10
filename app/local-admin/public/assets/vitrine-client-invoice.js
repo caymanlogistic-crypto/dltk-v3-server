@@ -326,6 +326,7 @@
       }
       const include=document.createElement('input');
       include.type='checkbox';
+      include.className='ui-checkbox';
       include.checked=line.included;
       include.disabled=!state.client.canEdit;
       include.setAttribute('aria-label','Включить в черновик, строка '+number);
