@@ -16,7 +16,7 @@
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=7',
-      'workspace-analytics.js?v=analytics-directions&header-reports=2&summary-client-split=4&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=3','workspace.js?v=analytics-route=1&analytics-width-save=1&analytics-order=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=analytics-directions&header-reports=2&summary-client-split=4&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=4','workspace.js?v=analytics-route=1&analytics-width-save=1&analytics-order=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -43,19 +43,30 @@
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"></div>
     </div>
-    <dialog class="vitrine-catalog-dialog" data-receivable-block-dialog
-            aria-labelledby="analytics-receivable-block-title" aria-describedby="analytics-receivable-block-message">
-      <form method="dialog">
-        <header class="modal-head">
-          <h2 class="modal-title" id="analytics-receivable-block-title">Превышение лимита</h2>
-        </header>
-        <div class="modal-body"><p id="analytics-receivable-block-message"></p></div>
-        <footer class="modal-foot">
-          <button type="submit" class="btn btn-secondary" value="cancel" autofocus>Отмена</button>
-          <button type="submit" class="btn btn-primary" value="confirm">Сохранить лимит</button>
-        </footer>
-      </form>
-    </dialog>
+    <?php if (workspace_role_matrix_can('analytics.view')): ?>
+      <dialog class="vitrine-catalog-dialog" data-receivable-editor
+              aria-labelledby="analytics-receivable-title" aria-describedby="analytics-receivable-client">
+        <form method="dialog">
+          <header class="modal-head">
+            <h2 class="modal-title" id="analytics-receivable-title">Лимит клиента</h2>
+          </header>
+          <div class="modal-body analytics-receivable-form">
+            <p><strong id="analytics-receivable-client"></strong></p>
+            <label class="ws-field">Новый лимит, ₽
+              <input class="field-input" type="text" name="amount" inputmode="decimal" maxlength="24" autofocus>
+            </label>
+            <label class="analytics-receivable-check">
+              <input type="checkbox" name="blocked"> Заблокировать вручную
+            </label>
+            <p data-receivable-warning class="analytics-receivable-warning" role="status" hidden></p>
+          </div>
+          <footer class="modal-foot">
+            <button type="button" class="btn btn-secondary" data-receivable-cancel>Отмена</button>
+            <button type="submit" class="btn btn-primary" data-receivable-save>Сохранить</button>
+          </footer>
+        </form>
+      </dialog>
+    <?php endif; ?>
     <?php if ($marginCatalogId!==null) require __DIR__.'/vitrine-quick-catalog-dialog.php'; ?>
   </main>
 </div>

@@ -57,7 +57,6 @@
       const openMarginRules = params.get('editMarginRules')==='1';
       params.delete('editMarginRules');
       let sequence = 0;
-      let savingReceivableLimit = false;
 
       function openMarginCatalog(trigger,focus) {
         window.VitrineQuickCatalog.open(marginCatalogUrl,() => {
@@ -413,82 +412,75 @@
         return group;
       }
 
-      function confirmReceivableBlock(client) {
-        const dialog = document.querySelector('[data-receivable-block-dialog]');
-        dialog.querySelector('#analytics-receivable-block-message').textContent =
-          'Клиент «'+client+'» будет заблокирован по лимиту. Сохранить новый лимит?';
-        dialog.returnValue = '';
-        dialog.showModal();
-        return new Promise(resolve => {
-          dialog.addEventListener('close',() => resolve(dialog.returnValue==='confirm'),{once:true});
-        });
-      }
-
       function receivableLimitControl(value) {
-        const {key,client,amount} = value.receivableLimit;
+        const {key,client,amount,blocked,overdue} = value.receivableLimit;
         const edit = button(value.text,() => {
-          const form = el('form','analytics-receivables-editor');
-          const input = el('input','ws-input analytics-receivables-input');
-          input.type = 'text';
-          input.inputMode = 'decimal';
-          input.maxLength = 24;
+          const dialog = document.querySelector('[data-receivable-editor]');
+          if (!dialog || dialog.open) return;
+          const form = dialog.querySelector('form');
+          const input = form.elements.amount;
+          const block = form.elements.blocked;
+          const warning = dialog.querySelector('[data-receivable-warning]');
+          const save = dialog.querySelector('[data-receivable-save]');
+          const cancel = dialog.querySelector('[data-receivable-cancel]');
+          let confirmation;
+          dialog.querySelector('#analytics-receivable-client').textContent = client;
           input.value = amount;
-          input.setAttribute('aria-label','Лимит: '+client);
-          const cancel = button('×',close);
-          const save = button('✓',() => form.requestSubmit());
-          save.setAttribute('aria-label','Сохранить лимит');
-          cancel.setAttribute('aria-label','Отменить редактирование');
-          save.title = 'Сохранить лимит';
-          cancel.title = 'Отменить редактирование';
-          function close() {
-            form.replaceWith(edit);
-            edit.focus();
+          block.checked = blocked;
+          function showWarning(message) {
+            warning.textContent = message;
+            warning.hidden = !message;
           }
-          form.addEventListener('keydown',event => {
-            if (event.key==='Escape' && !save.disabled) close();
-          });
-          form.addEventListener('submit',async event => {
+          function resetConfirmation() {
+            confirmation = undefined;
+            save.textContent = 'Сохранить';
+            showWarning('');
+          }
+          resetConfirmation();
+          if (overdue) showWarning('По текущему лимиту есть превышение.');
+          form.oninput = resetConfirmation;
+          cancel.onclick = () => dialog.close();
+          dialog.oncancel = event => {
+            if (save.disabled) event.preventDefault();
+          };
+          dialog.onclose = () => edit.focus();
+          form.onsubmit = async event => {
             event.preventDefault();
-            if (savingReceivableLimit) return;
-            savingReceivableLimit = true;
-            save.disabled = cancel.disabled = true;
+            if (save.disabled) return;
+            const payload = {party:key,amount:input.value,blocked:block.checked,confirmation};
+            save.disabled = cancel.disabled = input.disabled = block.disabled = true;
             const request = sequence;
-            const payload = {party:key,amount:input.value};
             try {
-              let result = await api('analytics-receivable-limit',payload);
-              while (result.confirmation && sequence===request) {
-                if (!await confirmReceivableBlock(client) || sequence!==request) {
-                  input.focus();
-                  return;
-                }
-                result = await api('analytics-receivable-limit',{...payload,confirmation:result.confirmation});
+              const result = await api('analytics-receivable-limit',payload);
+              if (result.confirmation) {
+                confirmation = result.confirmation;
+                showWarning('Клиент «'+client+'» будет заблокирован по лимиту.');
+                save.textContent = 'Подтвердить и сохранить';
+                return;
               }
               if (sequence===request) {
                 await load();
-                for (const control of root.querySelectorAll('[data-receivable-party]')) {
-                  if (control.dataset.receivableParty===key) {
-                    control.focus();
-                    break;
-                  }
-                }
               }
+              dialog.close();
+              (root.querySelector('[data-receivable-party="'+key+'"]')??
+                root.querySelector('#analytics-main-title'))?.focus();
             } catch (failure) {
               error(failure);
-              input.focus();
+              showWarning(failure.message);
             } finally {
-              savingReceivableLimit = false;
-              save.disabled = cancel.disabled = false;
+              save.disabled = cancel.disabled = input.disabled = block.disabled = false;
+              if (dialog.open) input.focus();
             }
-          });
-          form.append(input,save,cancel);
-          edit.replaceWith(form);
+          };
+          dialog.showModal();
           input.focus();
           input.select();
         });
         edit.className = 'vitrine-tariff-back analytics-text-button';
         edit.dataset.receivableParty = key;
         edit.setAttribute('aria-label','Лимит: '+client+' · '+value.text);
-        edit.title = 'Изменить лимит';
+        edit.setAttribute('aria-haspopup','dialog');
+        edit.title = 'Изменить лимит или блокировку';
         return edit;
       }
 
@@ -509,6 +501,17 @@
           title.append(intro,sharing);
         } else {
           title.append(heading);
+        }
+        if (typeof detail.receivablesSearch==='string') {
+          title.classList.add('analytics-receivables-heading');
+          if (detail.receivablesUpdatedAt) {
+            const updated = el('span','analytics-receivables-updated',' (последнее обновление ');
+            updated.append(el('strong','',detail.receivablesUpdatedAt),')');
+            heading.append(updated);
+          }
+          const total = el('p','analytics-receivables-total','Общая задолженность');
+          total.append(el('strong','',detail.receivablesTotal??'—'));
+          title.append(total);
         }
         if (location==='main' && report==='exceptions' && marginCatalogUrl) {
           const editRules = button('Редактировать правила минимальной маржи',() => openMarginCatalog(editRules,'margin-rules'));
