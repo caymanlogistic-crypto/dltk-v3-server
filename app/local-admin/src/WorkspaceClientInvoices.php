@@ -231,16 +231,19 @@ function client_invoice_lines(mixed $input,array $existing=[]): array {
         if (!$product) throw new ApiError('invalid_invoice','Услуга в строке '.($index+1).' недоступна в 1С.');
         $quantity=str_replace(',','.',client_invoice_text($line['quantity']??null,10,'Количество'));
         if (!preg_match('/^[0-9]{1,6}(?:\.[0-9]{1,3})?$/D',$quantity) || (float)$quantity<=0) {
-            throw new ApiError('invalid_invoice','Введите положительное количество в строке '.($index+1).'.');
+            throw new ApiError('invalid_invoice','Введите положительное количество в строке '.($index+1).'.',400,
+                ['line'=>$index,'field'=>'quantity']);
         }
         $price=client_invoice_text($line['price']??null,24,'Цена без НДС');
         $minor=$price==='' ? null : workspace_trip_amount_minor($price);
         if ($price!=='' && ($minor===null || $minor<0 || $minor>999999999)) {
-            throw new ApiError('invalid_invoice','Проверьте цену без НДС в строке '.($index+1).'.');
+            throw new ApiError('invalid_invoice','Проверьте цену без НДС в строке '.($index+1).'.',400,
+                ['line'=>$index,'field'=>'price']);
         }
         $vat=$line['vat']??null;
         if ($vat!=='' && workspace_expense_vat_rate($vat)===null) {
-            throw new ApiError('invalid_invoice','Выберите ставку НДС в строке '.($index+1).'.');
+            throw new ApiError('invalid_invoice','Выберите ставку НДС в строке '.($index+1).'.',400,
+                ['line'=>$index,'field'=>'vat']);
         }
         $text=client_invoice_text($line['text']??null,1000,'Текст в счёте');
         $lines[]=['product'=>$ref,...$product,'text'=>$text!=='' ? $text : $product['name'],
