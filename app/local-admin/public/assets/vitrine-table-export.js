@@ -17,13 +17,13 @@
   }
 
   const carrierPrintWidths = {
-    number:4, E:15, 'unloading-date':12, G:7, H:15, I:5, J:8, K:24, M:16, O:13, P:20, Y:12,
+    number:4, E:15, F:12, 'unloading-date':12, G:7, H:15, I:5, J:8, K:24, M:16, O:12, P:18, Y:12, 'idle-overweight':12,
   };
-  const carrierPrintStyles = {'unloading-date':4, G:5, Y:3, J:8};
+  const carrierPrintStyles = {F:4, 'unloading-date':4, G:5, Y:3, J:8, 'idle-overweight':3};
 
   function templateCellStyle(print, row, column) {
     if (row === 0) return 1;
-    if (row === 2) return column === print.total.index ? 7 : 6;
+    if (row === 2) return print.totals.includes(column) ? 7 : 6;
     return carrierPrintStyles[print.fields[column]] ?? 2;
   }
 
@@ -33,9 +33,12 @@
       + row.map((value, column) => {
         const attrs = print ? ' r="' + excelColumn(column) + (index + 1) + '" s="'
           + templateCellStyle(print, index, column) + '"' : '';
-        if (print?.total && index === 2 && column === print.total.index) {
+        if (print && index === 2 && print.totals.includes(column)) {
           const ref = excelColumn(column);
           return '<c' + attrs + '><f>SUM(' + ref + '$2:INDEX(' + ref + ':' + ref + ',ROW()-1))</f><v>0</v></c>';
+        }
+        if (print && index === 1 && print.fields[column] === 'idle-overweight') {
+          return '<c' + attrs + '><f>IF(COUNT(INDEX(Доплаты!A:B,ROW(),1),INDEX(Доплаты!A:B,ROW(),2))=0,"",SUM(INDEX(Доплаты!A:B,ROW(),1),INDEX(Доплаты!A:B,ROW(),2)))</f><v>0</v></c>';
         }
         if (print && value === '') return '<c' + attrs + '/>';
         return typeof value === 'number' ? '<c' + attrs + '><v>' + value + '</v></c>' :
@@ -92,13 +95,19 @@
     const stylesLink = print ? '<Relationship Id="rId2" Type="' + relationships + '/styles" Target="styles.xml"/>' : '';
     const sheetName = print ? 'Реестр' : 'Таблица';
     const printTitles = print ? '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">Реестр!$1:$1</definedName></definedNames>' : '';
+    const extras = print?.fields.includes('idle-overweight');
+    const extrasType = extras ? '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' : '';
+    const extrasLink = extras ? '<Relationship Id="rId3" Type="' + relationships + '/worksheet" Target="worksheets/sheet2.xml"/>' : '';
+    const extrasSheet = extras ? '<sheet name="Доплаты" sheetId="2" r:id="rId3"/>' : '';
     const files = {
-      '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' + stylesType + '</Types>',
+      '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' + stylesType + extrasType + '</Types>',
       '_rels/.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-      'xl/workbook.xml': '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + relationships + '"><sheets><sheet name="' + sheetName + '" sheetId="1" r:id="rId1"/></sheets>' + printTitles + '</workbook>',
-      'xl/_rels/workbook.xml.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/worksheet" Target="worksheets/sheet1.xml"/>' + stylesLink + '</Relationships>',
+      'xl/workbook.xml': '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + relationships + '"><sheets><sheet name="' + sheetName + '" sheetId="1" r:id="rId1"/>' + extrasSheet + '</sheets>' + printTitles + '</workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/worksheet" Target="worksheets/sheet1.xml"/>' + stylesLink + extrasLink + '</Relationships>',
       'xl/worksheets/sheet1.xml': worksheet(rows, widths, print),
       ...(print ? {'xl/styles.xml': printStyles()} : {}),
+      ...(extras ? {'xl/worksheets/sheet2.xml': worksheet([['Простой, ₽','Перевес, ₽'],['','']], [20,20],
+        {fields:['Y','Y'],totals:[]})} : {}),
     };
     // XLSX is an Open Packaging Convention ZIP. Store the XML parts without compression.
     const encoder = new TextEncoder(), parts = [], directory = [];
@@ -173,20 +182,31 @@
     const fields = result.columns.map(column => column.field);
     const widths = headings.map((heading, index) => carrierPrintWidths[fields[index]]
       ?? Math.min(22, Math.max(10, Math.ceil(heading.length / 2) + 3)));
-    const rateIndex = fields.indexOf('Y');
-    let total;
-    if (rateIndex >= 0) {
-      const row = Array(Math.max(values.length, 2)).fill('');
-      row[rateIndex === 0 ? 1 : rateIndex - 1] = 'Итого';
-      total = {index: rateIndex};
+    const totals = fields.flatMap((field,index) => field === 'Y' || field === 'idle-overweight' ? [index] : []);
+    if (totals.length) {
+      const row = Array(values.length).fill('');
+      const label = fields.findLastIndex((field,index)=>index<totals[0] && !totals.includes(index));
+      const target = label>=0 ? label : fields.findIndex((field,index)=>!totals.includes(index));
+      row[target<0 ? values.length : target] = 'Итого';
       rows.push(row);
     }
-    downloadBlob(workbook(rows, widths, {fields,total}), name);
+    downloadBlob(workbook(rows, widths, {fields,totals}), name);
   }
 
   window.VitrineTableExport = Object.freeze({download,downloadFile});
-  if (!button || !table) return;
+  if (!button || (!table && !button.dataset.carrierRegisterTemplate)) return;
   button.addEventListener('click', async () => {
+    if (button.dataset.carrierRegisterTemplate) {
+      button.disabled = true;
+      try {
+        await downloadCarrierRegisterTemplate(button.dataset.carrierRegisterTemplate, button.dataset.vitrineExport);
+      } catch (error) {
+        window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось скачать Excel.'});
+      } finally {
+        button.disabled = false;
+      }
+      return;
+    }
     const directory = document.body.hasAttribute('data-vitrine-catalog');
     const canExport = column => !column.hasAttribute('data-no-export');
     const columns = Array.from(table.querySelectorAll('thead th[data-column]:not([hidden])'))
@@ -195,10 +215,6 @@
     const heading = ['Строка', ...columns.map(column => column.querySelector('.vitrine-column-label').textContent.trim())];
     button.disabled = true;
     try {
-      if (button.dataset.carrierRegisterTemplate) {
-        await downloadCarrierRegisterTemplate(button.dataset.carrierRegisterTemplate, button.dataset.vitrineExport);
-        return;
-      }
       const rows = await window.VitrineRows.exportRows(exportColumns);
       const exportPositions = new Map(exportColumns.map((column,index) => [column,index + 1]));
       const sheetRows = exportColumns.length === columns.length ? rows : rows.map(row =>

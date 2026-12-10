@@ -22,9 +22,9 @@ CREATE TEMPORARY TABLE carrier_register_template_columns (
 ) DEFAULT CHARSET=utf8mb4;
 
 INSERT INTO carrier_register_template_columns(position,label,field_code) VALUES
-    (1,'#','number'), (2,'Постановка','E'), (3,'Дата выгрузки','unloading-date'),
+    (1,'#','number'), (2,'Постановка','E'), (3,'Дата выгрузки','F'),
     (4,'Время','G'), (5,'Номер ктк','H'), (6,'Тип','I'), (7,'Вес','J'),
-    (8,'Выгрузка','K'), (9,'Сдача','M'), (10,'АМ','O'), (11,'ФИО','P'), (12,'Ставка','Y');
+    (8,'Выгрузка','K'), (9,'Сдача','M'), (10,'АМ','O'), (11,'ФИО','P'), (12,'Ставка','Y'), (13,'Простой','idle-overweight');
 
 INSERT INTO catalog_entries(catalog_id,name,normalized,color)
 SELECT @register_catalog,label,LOWER(label),NULL FROM carrier_register_template_columns
@@ -45,7 +45,7 @@ HAVING COUNT(*)>0;
 
 INSERT INTO change_history(actor_name,table_id,column_label,after_value,action,category,operation_id)
 SELECT 'system',@register_table,'Шаблон реестра рейсов для перевозчика',
-    JSON_OBJECT('catalogId',@register_catalog,'columnCount',12),
+    JSON_OBJECT('catalogId',@register_catalog,'columnCount',13),
     'create','catalog','carrier_register_template_v1'
 WHERE @register_seed;
 

@@ -45,6 +45,14 @@ function workspace_catalog_directory_model(): array {
         });
     }
     workspace_require('catalog',(string)$id,'view');
+    if ($catalog['kind']==='carrier-register-template' && ($_GET['columns']??null)!=='1') {
+        require_once __DIR__.'/WorkspaceCarrierRegisterTemplate.php';
+        $id=(int)$catalog['id'];
+        $key='carrier-register-template-'.$id;
+        return ['id'=>0,'catalogId'=>$id,'catalogKind'=>$catalog['kind'],'slug'=>$key,
+            'directoryKey'=>$key,'title'=>$catalog['title'],'carrierTemplate'=>true,
+            'columns'=>workspace_carrier_register_columns($id,workspace_carrier_register_state($id))];
+    }
     $labels = match ($catalog['kind']) {
         'clients'=>['A'=>'Клиент','B'=>'Менеджер']+WORKSPACE_CLIENT_REQUISITE_LABELS,
         'carriers'=>['A'=>'Перевозчик','B'=>'ИНН','C'=>'Идентификатор ЭДО','D'=>'Оператор ЭДО','E'=>'Логист','F'=>'Транспорт перевозчика']+
@@ -139,6 +147,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     $archive = ($_GET['archive'] ?? '') === '1';
     $search = !$ignoreToolbar && is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']),0,160) : '';
     $canEdit = workspace_catalog_matrix_can_edit($kind) && workspace_can('catalog',(string)$id,'edit');
+    if (!empty($model['carrierTemplate'])) return workspace_carrier_register_grid_data($model,$requestedRows);
     $choices = workspace_directory_palette_options();
     $clientManagers=$kind==='clients' ? workspace_client_manager_values($id) : [];
     $clientManagerCard=$kind==='clients' && workspace_client_account_managers_enabled() &&
@@ -375,6 +384,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if (!workspace_catalog_matrix_can_edit($model['catalogKind'])) {
         throw new ApiError('forbidden','Справочник доступен только для просмотра.',403);
     }
+    if (!empty($model['carrierTemplate'])) return workspace_carrier_register_cell($model,$body,$pasteCheck);
     $column = $body['column'] ?? '';
     if (!is_int($body['row'] ?? null) || !is_string($body['value'] ?? null)
         || !in_array($column,array_column($model['columns'],'letter'),true)) {

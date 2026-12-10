@@ -33,6 +33,7 @@
       params.set('tripObserverEdo','1');
     }
     if (['entries','terminal-discounts'].includes(catalog) && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
+    if (catalog === 'entries' && pageFilters.get('columns') === '1') params.set('columns','1');
     if (path === '/api/vitrine/rows' && catalog === 'entries' && pageFilters.get('quickCatalog') === 'E') {
       params.set('table','vyvoz');
       params.set('quickCatalog','E');

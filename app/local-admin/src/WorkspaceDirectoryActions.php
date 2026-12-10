@@ -57,6 +57,9 @@ function workspace_catalog_row_action(string $directory, array $body): array {
         $kind = 'status';
     } else {
         $model = workspace_directory_grid_model($directory);
+        if (!empty($model['carrierTemplate'])) {
+            throw new ApiError('invalid_action','Откройте «Порядок и состав» для изменения списка столбцов.');
+        }
         $catalogId = $model['catalogId'];
         workspace_require('catalog',(string)$catalogId,'edit');
         $kind = $model['catalogKind'] ?? 'clients';

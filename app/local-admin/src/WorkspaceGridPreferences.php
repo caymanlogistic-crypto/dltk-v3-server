@@ -218,6 +218,7 @@ function workspace_effective_preferences(array $grid, array $personal, array $de
     $overrides=$editsDefaults ? [] : workspace_layout_overrides($grid,$personal);
     $settings=$overrides+$defaults['settings']+workspace_layout_baseline($grid);
     $settings['widths']=$overrides['widths']??[];
+    if (!empty($grid['carrierTemplate'])) $settings['order']=array_column($grid['columns'],'letter');
     return ['settings'=>$settings,'layoutOverrides'=>$overrides,'layoutDefaults'=>$defaults,
         'version'=>$personal['version'],'columnOrderVersion'=>$grid['columnOrderVersion']??null,
         'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null,'editsLayoutDefaults'=>$editsDefaults];
@@ -491,6 +492,10 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             }
         }
         workspace_validate_preferences($settings,$columns);
+        if (!empty($grid['carrierTemplate']) && isset($submitted['order'])) {
+            $grid['columns']=workspace_carrier_register_order($grid,$submitted['order']);
+            unset($settings['order']);
+        }
         $layout=array_intersect_key($settings,workspace_layout_baseline($grid));
         if ($editsDefaults && $layout!==$defaults['settings']) {
             $defaults=['settings'=>$layout,'version'=>$defaults['version']+1,'columnOrderVersion'=>$orderVersion,
