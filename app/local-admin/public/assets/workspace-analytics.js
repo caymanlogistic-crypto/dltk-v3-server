@@ -76,7 +76,7 @@
       function mainQuery(state, report) {
         const query = new URLSearchParams({report});
         if (state.has('date')) query.set('date',state.get('date'));
-        for (const key of ['direction','page','filter','q']) {
+        for (const key of ['direction','page','filter']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
         return query;
@@ -103,7 +103,7 @@
         const request = ++sequence;
         next = new URLSearchParams(next);
         if (next.get('report')==='receivables') {
-          for (const key of ['direction',...drillKeys]) next.delete(key);
+          for (const key of ['direction','q',...drillKeys]) next.delete(key);
         }
         if (next.get('report')==='terminals' ||
             next.get('report')==='operations' && next.get('filter')==='storage') next.set('direction','terminal');
@@ -511,7 +511,7 @@
         } else {
           title.append(heading);
         }
-        if (typeof detail.receivablesSearch==='string') {
+        if (report==='receivables') {
           title.classList.add('analytics-receivables-heading');
           if (detail.receivablesUpdatedAt) {
             const updated = el('span','analytics-receivables-updated',' (последнее обновление ');
@@ -543,36 +543,6 @@
         if (detail.tripViews) part.append(renderTripViews(detail.tripViews,detail.activeTripView));
         if (note && !sharing) part.append(note);
         const tools = el('div','ws-toolbar');
-        if (typeof detail.receivablesSearch==='string') {
-          const form = el('form','analytics-receivables-search');
-          const input = el('input','ws-input analytics-receivables-input');
-          input.type = 'search';
-          input.value = detail.receivablesSearch;
-          input.maxLength = 100;
-          input.placeholder = 'Клиент или ИНН';
-          input.setAttribute('aria-label','Клиент или ИНН');
-          const search = button('Найти',() => form.requestSubmit());
-          search.classList.add('btn-toolbar');
-          form.addEventListener('submit',event => {
-            event.preventDefault();
-            go(next => {
-              next.delete('page');
-              const term = input.value.trim();
-              if (term) next.set('q',term);
-              else next.delete('q');
-            },'main').catch(error);
-          });
-          form.append(input,search);
-          if (detail.receivablesSearch) {
-            const reset = button('Сбросить',() => go(next => {
-              next.delete('q');
-              next.delete('page');
-            },'main'));
-            reset.classList.add('btn-toolbar');
-            form.append(reset);
-          }
-          tools.append(form);
-        }
         if (detail.options) {
           const choice = select('Выборка',Object.entries(detail.options).map(([value,label]) => ({value,label})),detail.selectedOption);
           tools.append(choice.wrap,button('Показать выборку',() => go(next => {
