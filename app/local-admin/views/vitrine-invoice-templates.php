@@ -50,7 +50,7 @@ $draftDate=static fn(string $utc): string=>(new DateTimeImmutable($utc))->setTim
               <td><?= $escape($draftDate($draft['date'])) ?></td><td><?= $escape($draft['name']) ?></td>
               <td><strong data-invoice-draft-status><?= $draft['missing'] ? 'Нужно заполнить' : 'Данные заполнены' ?></strong>
                 <small class="vitrine-trip-tariff-source" data-invoice-draft-missing><?= $escape(implode(' · ',$draft['missing'])) ?></small></td>
-              <td data-invoice-draft-total><?= $draft['totals'] ? $escape($draft['totals']['gross'].' '.$draft['details']['currencyLabel']) : '—' ?></td>
+              <td data-invoice-draft-total><?= $draft['totals'] ? $escape($draft['totals']['gross'].' '.$draft['currency']) : '—' ?></td>
               <td><button class="btn btn-secondary" type="button" data-invoice-template-open="<?= $draft['clientId'] ?>" data-invoice-draft-open="<?= $draft['id'] ?>"
                 aria-haspopup="dialog" aria-controls="client-invoice-dialog">Открыть черновик</button></td>
             </tr>
