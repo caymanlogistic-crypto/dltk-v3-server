@@ -18,11 +18,14 @@
   const save = find('save');
   const create = find('create');
   const history = find('history');
+  const previewButton = find('preview');
+  const draftList = find('list');
   const notice = (message,tone) => window.PlanexNotifications.show({message,tone});
   const errorNotice = error => notice(error.message || 'Не удалось сохранить счёт.','danger');
   const dateDisplay = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeZone:'Europe/Moscow'});
   let state, template, draft, current, productPicker, client, returnFocus;
   let busy = false, dirty = false, searchVersion = 0, searchTimer, requestKey = null;
+  let compose = false, preview = false, fromDraftList = false;
   const isBase=()=>client===0;
 
   async function request(query={},body=null) {
@@ -41,7 +44,7 @@
     let nextFocus;
     busy=true;
     dialog.setAttribute('aria-busy','true');
-    close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=true;
+    close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=previewButton.disabled=true;
     content.inert=true;
     try { nextFocus=await task(); }
     catch (error) { errorNotice(error); }
@@ -49,7 +52,7 @@
       busy=false;
       dialog.removeAttribute('aria-busy');
       content.inert=false;
-      close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=false;
+      close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=previewButton.disabled=false;
       const focus=nextFocus ?? previousFocus;
       if (dialog.open) (focus?.isConnected ? focus : close).focus({preventScroll:true});
     }
@@ -58,8 +61,12 @@
   function markDirty(value=true) {
     dirty=value;
     close.textContent=value ? 'Отмена' : 'Закрыть';
-    create.textContent=value ? 'Сохранить и создать черновик' : 'Создать черновик';
-    if (draft && value) showTotals(null);
+    create.textContent=value && !compose ? 'Сохранить и создать черновик' : 'Создать черновик';
+    if (draft && value) {
+      previewButton.textContent='Сохранить и проверить';
+      find('stage').textContent='Сохраните изменения, чтобы обновить готовность данных.';
+      showTotals(null);
+    }
   }
 
   function newLabel(text) {
@@ -184,7 +191,7 @@
     clearTimeout(searchTimer);
     searchVersion++;
     productBox.querySelector('.vitrine-select')?.remove();
-    productBox.hidden=!state.client.canEdit;
+    productBox.hidden=preview || !state.client.canEdit;
     let products=draft ? Object.fromEntries(template.lines.map(line=>[line.product,line])) : {};
     const options=()=>Object.entries(products).map(([value,p])=>({value,label:p.name+' · '+p.code}));
     productPicker=window.VitrineSelect.create(options(),'',{
@@ -218,6 +225,7 @@
     rowList.replaceChildren();
     find('empty').hidden=current.lines.length!==0;
     for (const column of dialog.querySelectorAll('[data-client-invoice-included]')) column.hidden=Boolean(draft);
+    for (const column of dialog.querySelectorAll('[data-client-invoice-edit-actions]')) column.hidden=preview;
     current.lines.forEach((line,index)=>{
       const row=document.createElement('tr');
       const number=index+1;
@@ -227,6 +235,13 @@
       code.className='vitrine-trip-tariff-source';
       code.textContent=line.code;
       row.insertCell().append(name,code);
+      if (preview) {
+        for (const value of [line.text,line.quantity,line.unit,line.price,state.vatOptions[line.vat]]) {
+          row.insertCell().textContent=value || '—';
+        }
+        rowList.append(row);
+        return;
+      }
       const include=document.createElement('input');
       include.type='checkbox';
       include.checked=line.included;
@@ -281,7 +296,7 @@
 
   function renderDraftPicker() {
     draftBox.querySelector('.vitrine-select')?.remove();
-    draftBox.hidden=Boolean(draft) || state.drafts.length===0;
+    draftBox.hidden=compose || Boolean(draft) || state.drafts.length===0;
     if (draftBox.hidden) return;
     const choices=Object.fromEntries(state.drafts.map(item=>[item.id,'№'+item.id+' от '+
       dateDisplay.format(new Date(item.created_at.replace(' ','T')+'Z'))]));
@@ -306,19 +321,29 @@
   function render() {
     current=draft?.details ?? template;
     title.textContent=isBase() ? state.client.name :
-      (draft ? 'Черновик №'+draft.id+' · ' : 'Шаблон счёта · ')+state.client.name;
+      (draft ? (preview ? 'Проверка черновика №' : 'Черновик №')+draft.id+' · ' :
+        (compose ? 'Новый черновик · ' : 'Шаблон счёта · '))+state.client.name;
+    const stage=find('stage');
+    stage.hidden=!compose && !draft;
+    stage.textContent=draft ? (draft.missing.length ? 'Нужно заполнить: '+draft.missing.join(' · ') : 'Данные заполнены') :
+      'Отметьте услуги для разового счёта.';
     renderRequisites();
     renderProductPicker();
     renderRows();
     renderDraftPicker();
     content.hidden=false;
     find('loading').hidden=true;
-    back.hidden=!draft;
-    save.hidden=!state.client.canEdit;
+    back.hidden=!draft || (fromDraftList && !preview);
+    back.textContent=preview ? 'К черновику' : (compose ? 'К выбору услуг' : 'К шаблону');
+    save.hidden=preview || (compose && !draft) || !state.client.canEdit;
     save.classList.toggle('btn-primary',Boolean(draft) || isBase());
     save.classList.toggle('btn-secondary',!draft && !isBase());
     save.textContent=draft ? 'Сохранить черновик' : 'Сохранить шаблон';
     create.hidden=Boolean(draft) || isBase() || !state.client.canEdit;
+    previewButton.hidden=!draft || preview;
+    previewButton.textContent='Проверить данные';
+    draftList.hidden=!draft || fromDraftList;
+    find('print').hidden=!preview;
     markDirty(false);
     showTotals(draft?.totals);
   }
@@ -332,21 +357,27 @@
     const trigger=event.target.closest('[data-invoice-template-open]');
     if (!trigger || dialog.open) return;
     client=Number(trigger.dataset.invoiceTemplateOpen);
+    compose=trigger.hasAttribute('data-invoice-compose');
+    const selectedDraft=Number(trigger.dataset.invoiceDraftOpen);
+    fromDraftList=Boolean(selectedDraft);
+    preview=false;
     returnFocus=trigger;
     state=template=draft=current=null;
     requestKey=null;
     title.textContent=isBase() ? 'Базовый шаблон счёта' : 'Шаблон счёта';
-    content.hidden=back.hidden=save.hidden=create.hidden=true;
+    content.hidden=back.hidden=save.hidden=create.hidden=previewButton.hidden=draftList.hidden=true;
     find('loading').hidden=false;
     find('loading').textContent='Загрузка…';
     markDirty(false);
     dialog.showModal();
     void perform(async()=>{
       try {
-        state=await request();
+        const [loaded,result]=await Promise.all([request(),selectedDraft ? request({draft:selectedDraft}) : null]);
+        state=loaded;
         template=readTemplate();
+        draft=result?.draft ?? null;
         render();
-        return close;
+        return draft ? draftFocus() : close;
       } catch (error) {
         find('loading').textContent='Не удалось открыть шаблон. Закройте окно и повторите.';
         throw error;
@@ -364,7 +395,18 @@
     if (!busy) notice('Сохраните изменения или закройте окно кнопкой «Отмена».','info');
   });
   close.addEventListener('click',()=>dialog.close());
+  draftList.addEventListener('click',event=>{
+    if (!dirty && !busy) return;
+    event.preventDefault();
+    if (!busy) notice('Сохраните черновик перед переходом к списку.','info');
+  });
   back.addEventListener('click',()=>{
+    if (preview) {
+      preview=false;
+      render();
+      draftFocus().focus();
+      return;
+    }
     if (dirty) { notice('Сохраните черновик перед возвратом к шаблону.','info');return; }
     draft=null;
     render();
@@ -380,16 +422,46 @@
     const row=returnFocus?.closest('[data-invoice-template-row]');
     if (!row) return;
     row.querySelector('[data-invoice-template-count]').textContent=String(template.lines.length);
-    returnFocus.textContent='Открыть шаблон';
+    if (!compose) returnFocus.textContent='Открыть шаблон';
   }
+  function updateDraftRow() {
+    const row=returnFocus?.closest('[data-invoice-draft-row]');
+    if (!row || Number(row.dataset.invoiceDraftRow)!==draft.id) return;
+    row.querySelector('[data-invoice-draft-status]').textContent=draft.missing.length ? 'Нужно заполнить' : 'Данные заполнены';
+    row.querySelector('[data-invoice-draft-missing]').textContent=draft.missing.join(' · ');
+    row.querySelector('[data-invoice-draft-total]').textContent=draft.totals ?
+      draft.totals.gross+' '+draft.details.currencyLabel : '—';
+  }
+  function draftFocus() {
+    if (!state.client.canEdit) return title;
+    const fields=[...rowList.querySelectorAll('input[aria-label^="Цена без НДС"],input[aria-label^="НДС"]')];
+    return fields.find(field=>field.value==='' || field.value==='—') ?? title;
+  }
+  async function saveDraft() {
+    const result=await request({},{action:'draft',draft:draft.id,revision:draft.revision,details:current});
+    draft=result.draft;
+    updateDraftRow();
+  }
+  previewButton.addEventListener('click',()=>{
+    void perform(async()=>{
+      if (dirty) await saveDraft();
+      preview=true;
+      render();
+      return title;
+    });
+  });
   dialog.querySelector('form').addEventListener('submit',event=>{
     event.preventDefault();
     if (!state?.client.canEdit || save.hidden) return;
     void perform(async()=>{
-      const result=await request({},draft ? {action:'draft',draft:draft.id,revision:draft.revision,details:current} :
-        {action:'template',revision:state.revision,details:current});
-      if (draft) draft=result.draft;
-      else {state=result.state;template=readTemplate();updateTemplateRow();}
+      if (draft) {
+        await saveDraft();
+      } else {
+        const result=await request({},{action:'template',revision:state.revision,details:current});
+        state=result.state;
+        template=readTemplate();
+        updateTemplateRow();
+      }
       render();
       notice(draft ? 'Черновик сохранён.' : 'Шаблон сохранён.','success');
       return save;
@@ -402,15 +474,15 @@
     }
     void perform(async()=>{
       requestKey??=crypto.randomUUID();
-      const result=await request({},{action:'create',revision:state.revision,details:current,request:requestKey});
+      const result=await request({},{action:compose ? 'copy' : 'create',revision:state.revision,details:current,request:requestKey});
       state=result.state;
       draft=result.draft;
       template=readTemplate();
-      updateTemplateRow();
+      if (!compose) updateTemplateRow();
       requestKey=null;
       render();
       notice('Черновик создан.','success');
-      return close;
+      return draftFocus();
     });
   });
 });

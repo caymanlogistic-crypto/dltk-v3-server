@@ -31,19 +31,59 @@ function client_invoice_context(int $clientId,bool $write=false): array {
 
 function client_invoice_page(array $query): array {
     $catalog=client_invoice_catalog();
-    $view=($query['tab']??null)==='individual' ? 'individual' : 'base';
+    $view=match ($query['tab']??null) {
+        'base'=>'base',
+        'drafts'=>'drafts',
+        default=>'individual',
+    };
     $search=is_string($query['q']??null) ? mb_substr(trim($query['q']),0,100) : '';
+    $compose=$view==='individual' && ($query['compose']??null)==='1' && client_invoice_can_edit($catalog);
     $clients=[];
+    $drafts=[];
+    $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: null;
+    $older=null;
     if ($view==='individual') {
-        $clients=wquery("SELECT e.id,e.name,t.revision,JSON_LENGTH(t.details,'$.lines') AS line_count
+        $clients=wquery("SELECT e.id,e.name,t.revision,JSON_LENGTH(t.details,'$.lines') AS line_count,
+            JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.D')) AS inn
             FROM catalog_entries e LEFT JOIN client_invoice_templates t ON t.client_id=e.id
+            LEFT JOIN workspace_meta r ON r.key=CONCAT('client_requisites_',e.id)
             WHERE e.catalog_id=? AND e.active=1
             AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
-            AND ".($search==='' ? 't.revision IS NOT NULL' : 'LOCATE(?,LOWER(e.name))>0')
+            AND ".($search==='' ? 't.revision IS NOT NULL' :
+                "(LOCATE(?,LOWER(e.name))>0 OR LOCATE(?,JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.D')))>0)")
             .' ORDER BY t.revision IS NULL,e.name,e.id',
-            $search==='' ? [$catalog] : [$catalog,mb_strtolower($search)])->fetchAll();
+            $search==='' ? [$catalog] : [$catalog,mb_strtolower($search),$search])->fetchAll();
+    } elseif ($view==='drafts') {
+        $args=[$catalog];
+        $where='';
+        if ($search!=='') {
+            $number=preg_replace('/^[№#]\s*/u','',$search)??'';
+            if (ctype_digit($number) && strlen($number)<=19) {
+                $where.=' AND d.id=?';
+                $args[]=$number;
+            } else {
+                $where.=' AND LOCATE(?,LOWER(e.name))>0';
+                $args[]=mb_strtolower($search);
+            }
+        }
+        if ($before!==null) {
+            $where.=' AND d.id<?';
+            $args[]=$before;
+        }
+        $rows=wquery("SELECT d.id,d.client_id,d.revision,d.details,d.created_at,e.name
+            FROM client_invoice_drafts d JOIN catalog_entries e ON e.id=d.client_id
+            WHERE e.catalog_id=? AND e.active=1
+            AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
+            $where ORDER BY d.id DESC LIMIT 51",$args)->fetchAll();
+        if (count($rows)>50) {
+            array_pop($rows);
+            $older=(int)$rows[array_key_last($rows)]['id'];
+        }
+        foreach ($rows as $row) {
+            $drafts[]=client_invoice_draft_projection($row)+['clientId'=>(int)$row['client_id'],'name'=>$row['name']];
+        }
     }
-    return ['view'=>$view,'search'=>$search,'clients'=>$clients,'canEdit'=>client_invoice_can_edit($catalog)];
+    return compact('view','search','clients','drafts','compose','before','older')+['canEdit'=>client_invoice_can_edit($catalog)];
 }
 
 function client_invoice_json(array $row): array {
@@ -277,9 +317,28 @@ function client_invoice_draft(int $clientId,int $draftId): array {
     $row=wquery('SELECT id,revision,details,created_at FROM client_invoice_drafts WHERE client_id=? AND id=?',
         [$clientId,$draftId])->fetch();
     if (!$row) throw new ApiError('not_found','Черновик этого клиента не найден.',404);
+    return client_invoice_draft_projection($row);
+}
+
+function client_invoice_draft_projection(array $row): array {
     $draft=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
+    $missing=[];
+    foreach (['buyer'=>'Покупатель','seller'=>'Поставщик','currency'=>'Валюта'] as $field=>$label) {
+        if (empty($draft[$field])) $missing[]=$label;
+    }
+    if (!$draft['lines']) $missing[]='Услуги';
+    foreach (['price'=>'Цена','vat'=>'НДС'] as $field=>$label) {
+        $indexes=[];
+        foreach ($draft['lines'] as $index=>$line) {
+            if (($line[$field]??'')==='') $indexes[]=$index+1;
+        }
+        if ($indexes) {
+            $missing[]=$label.' в '.(count($indexes)===1 ? 'строке ' : 'строках ').implode(', ',array_slice($indexes,0,8))
+                .(count($indexes)>8 ? ' и ещё '.(count($indexes)-8) : '');
+        }
+    }
     return ['id'=>(int)$row['id'],'revision'=>(int)$row['revision'],'date'=>utc_iso($row['created_at']),
-        'details'=>$draft,'totals'=>client_invoice_totals($draft['lines'])];
+        'details'=>$draft,'totals'=>client_invoice_totals($draft['lines']),'missing'=>$missing];
 }
 
 function client_invoice_store_template(array $client,int $revision,array $details): int {
@@ -320,7 +379,7 @@ function client_invoice_api(string $method): never {
         json_response(client_invoice_state($client,$input['buyer']??null));
     }
     $action=$input['action']??null;
-    if (!in_array($action,$id===0 ? ['template'] : ['template','create','draft'],true) || !is_int($input['revision']??null)
+    if (!in_array($action,$id===0 ? ['template'] : ['template','create','copy','draft'],true) || !is_int($input['revision']??null)
         || !is_array($input['details']??null)) throw new ApiError('invalid_invoice','Проверьте данные счёта.');
     $db=workspace_db();
     $db->beginTransaction();
@@ -354,8 +413,9 @@ function client_invoice_mutate(array $client,array $input,?int $draftId): array 
             'after'=>['revision'=>$revision+1,'lines'=>count($details['lines'])],'action'=>'save_invoice_draft']);
         return ['draft'=>client_invoice_draft($id,$draftId)];
     }
-    $request=$input['action']==='create' ? onec_data_guid($input['request']??null) : null;
-    if ($input['action']==='create') {
+    $createsDraft=in_array($input['action'],['create','copy'],true);
+    $request=$createsDraft ? onec_data_guid($input['request']??null) : null;
+    if ($createsDraft) {
         if ($request===null) throw new ApiError('invalid_invoice','Обновите страницу для создания черновика.');
         $existing=wquery('SELECT id FROM client_invoice_drafts WHERE client_id=? AND request_key=?',[$id,$request])->fetchColumn();
         if ($existing!==false) {
@@ -363,7 +423,14 @@ function client_invoice_mutate(array $client,array $input,?int $draftId): array 
         }
     }
     $details=client_invoice_details($client,$input['details']);
-    $savedRevision=client_invoice_store_template($client,$revision,$details);
+    if ($input['action']==='copy') {
+        $savedRevision=(int)client_invoice_template($id)['revision'];
+        if ($savedRevision!==$revision) {
+            throw new ApiError('stale_invoice','Шаблон уже изменён. Откройте актуальную версию перед созданием черновика.',409);
+        }
+    } else {
+        $savedRevision=client_invoice_store_template($client,$revision,$details);
+    }
     if ($request===null) return ['state'=>client_invoice_state($client)];
     $details['lines']=array_values(array_filter($details['lines'],static fn(array $line): bool=>$line['included']));
     if (!$details['lines']) throw new ApiError('invalid_invoice','Отметьте хотя бы одну услугу для черновика.');
