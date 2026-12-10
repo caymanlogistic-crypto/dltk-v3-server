@@ -5,7 +5,7 @@ $field=$integration['fields'][$letter]??null;
 $formId='integration-'.$integration['provider'];
 ?>
 <td data-edit-cell data-column="<?= $escape($letter) ?>" data-label="<?= $escape($column['label']) ?>"
-    data-row="<?= (int)$row['rowIndex'] ?>" data-kind="<?= in_array($letter,['B','C'],true) ? 'password' : 'text' ?>"
+    data-row="<?= (int)$row['rowIndex'] ?>" data-kind="<?= $field ? 'password' : 'text' ?>"
     data-readonly-cell="Изменения доступны через настройки интеграции." aria-readonly="true"
     <?= $field || in_array($letter,['E','F'],true) ? 'class="vitrine-control-cell"' : '' ?>
     <?= ($column['export']??true) ? '' : 'data-no-export' ?><?= ($column['copy']??true) ? '' : ' data-no-copy' ?><?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>

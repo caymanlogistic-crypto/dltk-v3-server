@@ -62,7 +62,7 @@ try {
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
     $legacy=integrations_read();
-    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics']);
+    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -70,6 +70,7 @@ try {
     file_put_contents($directory.'/integrations.enc',$legacyEnvelope);
     verify(integrations_status('mail',integrations_read()['mail'])['canCheck']===false,'Legacy store adds empty mail on read');
     verify(integrations_status('max',integrations_read()['max'])['saved']['token']===false,'Legacy store adds empty MAX on read');
+    verify(integrations_status('diadoc',integrations_read()['diadoc'])['canCheck']===false,'Legacy store adds empty Diadoc on read');
     verify(file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,'Legacy envelope is unmodified by read');
     $stored=file_get_contents($directory.'/integrations.enc');
     foreach ([$fakeToken,$fakeApiKey,$fakeSecret] as $credential) {
@@ -115,7 +116,7 @@ try {
 
     $previous=integrations_read();
     $legacy=$previous;
-    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics']);
+    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -247,7 +248,7 @@ try {
     verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
     $current=integrations_read();
     $legacy=$current;
-    unset($legacy['onec-demo'],$legacy['kontur-logistics']);
+    unset($legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
