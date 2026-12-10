@@ -146,6 +146,15 @@ if ($managerRows['headers']!==['Рейс','Загрузка','Контейнер
     in_array('Перевозчик',$managerClients['headers'],true) || in_array('Перевозчик',$clientDetail['headers'],true)) {
     throw new RuntimeException('Manager drill-down uses the projected carrier and preserves widths and totals');
 }
+$managerShape=workspace_analytics_column_shape($managerRows['headers'],$managerRows['columnKeys']);
+$mainShape=workspace_analytics_column_shape(['Поле','Значение'],['c0','c1']);
+$otherShape=workspace_analytics_column_shape(['Рейс','Время'],['c0','c1']);
+$firstOrder=workspace_analytics_order_directory_key('freight','managers','appendix-settlements',$mainShape);
+$secondOrder=workspace_analytics_order_directory_key('freight','managers','appendix-settlements',$otherShape);
+if (workspace_analytics_order_directory_key('freight','managers','secondary',$managerShape)!=='analytics_freight_managers_secondary_order' ||
+    $firstOrder===$secondOrder || strlen(workspace_catalog_preferences_key(['directoryKey'=>$firstOrder],PHP_INT_MAX))>100) {
+    throw new RuntimeException('Analytics order isolates table shapes and keeps legacy and bounded preference keys');
+}
 $record=['trip_date'=>wjson('10.12.26'),'placement'=>'2026-12-09','blank_values'=>null,'has_reference'=>false];
 if (workspace_analytics_loading_group($record)!=='2026-12-09' ||
     workspace_analytics_loading_group(array_replace($record,['trip_date'=>null]))!=='2026-12-09' ||

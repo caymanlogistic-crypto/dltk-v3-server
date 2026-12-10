@@ -80,6 +80,15 @@ function workspace_analytics_column_shape(array $headers,array $columns): string
     return substr(hash('sha256',wjson([$headers,$columns])),0,24);
 }
 
+function workspace_analytics_order_directory_key(string $direction,string $report,string $part,string $shape): string {
+    if ($direction==='freight' && $report==='managers' && $part==='secondary' &&
+        $shape===workspace_analytics_column_shape(WORKSPACE_ANALYTICS_MANAGER_TRIP_HEADERS,WORKSPACE_ANALYTICS_MANAGER_TRIP_COLUMNS)) {
+        return 'analytics_freight_managers_secondary_order';
+    }
+    // The preference writer adds its own prefix to the 100-character workspace key.
+    return 'analytics_order_'.substr(hash('sha256',wjson([$direction,$report,$part,$shape])),0,32);
+}
+
 function workspace_analytics_column_proof(string $direction,string $report,string $shape,array $columns): ?string {
     $secret=vitrine_tab_lock_secret();
     return $secret==='' ? null : hash_hmac('sha256',
@@ -125,9 +134,7 @@ function workspace_analytics_column_order_preferences(array $query,?array $body)
         }
         workspace_analytics_require_column_order($changes['order'],$columns);
     }
-    $legacy=$direction==='freight' && $report==='managers' && $part==='secondary' &&
-        $shape===workspace_analytics_column_shape(WORKSPACE_ANALYTICS_MANAGER_TRIP_HEADERS,WORKSPACE_ANALYTICS_MANAGER_TRIP_COLUMNS);
-    $key=implode('_',['analytics',$direction,$report,$part,...($legacy ? [] : [$shape]),'order']);
+    $key=workspace_analytics_order_directory_key($direction,$report,$part,$shape);
     return ['order'=>workspace_analytics_personal_column_order($key,$columns,$body)];
 }
 
