@@ -180,11 +180,25 @@ $week=workspace_analytics_loading_week($start,$end,$undelivered,workspace_analyt
 if (count($week['rows'])!==5 || $week['rows'][0][0]['query']!==['loadingDay'=>'2026-12-09'] ||
     !str_starts_with($week['rows'][0][0]['text'],'09.12.2026 · Ср') ||
     !str_starts_with($week['rows'][4][0]['text'],'13.12.2026 · Вс') ||
-    $week['rows'][0][1]!==0 || $week['rows'][1][1]!==1 ||
-    $week['rows'][1][3]!==workspace_analytics_money(900000) || $week['rows'][1][4]!==workspace_analytics_money(0) ||
-    $week['footer'][1]!==1 || $week['footer'][5]!==workspace_analytics_money(900000) ||
-    workspace_analytics_loading_week($start,$end,[],workspace_analytics_totals([]))['rows']!==[]) {
+    array_slice($week['rows'][0],1,3)!==[0,0,0] || array_slice($week['rows'][1],1,3)!==[1,0,1] ||
+    $week['rows'][1][4]!==workspace_analytics_money(900000) || $week['rows'][1][5]!==workspace_analytics_money(0) ||
+    $week['footer'][1]!==1 || $week['footer'][6]!==workspace_analytics_money(900000) ||
+    workspace_analytics_loading_week($start,$end,[],workspace_analytics_totals([]))['footer']!==
+        ['Итого за неделю',0,0,0,null,null,null]) {
     throw new RuntimeException('The first reporting week starts on 9 December and reconciles even with no delivered trips');
+}
+$tripsByClient=[];
+foreach (['ХАР','ХАИР'," горенье БТ ",'ХАР Логистика',null,'ХАР'] as $index=>$client) {
+    $tripsByClient[]=$trips[2]+['date'=>$index===5 ? '2026-12-10' : '2026-12-09','values'=>['B'=>$client]];
+}
+$splitWeek=workspace_analytics_loading_week($start,$end,$tripsByClient,workspace_analytics_totals($tripsByClient));
+if (array_slice($splitWeek['headers'],1,3)!==['Рейсов','ХАР+ХАИР+ГОРИНЬЕ','Остальные'] ||
+    $splitWeek['numericColumns']!==[1,2,3,4,5,6] ||
+    $splitWeek['columnKeys']!==['c0','c1','c6','c7','c3','c4','c5'] ||
+    array_slice($splitWeek['rows'][0],1,3)!==[5,3,2] ||
+    array_slice($splitWeek['rows'][1],1,3)!==[1,1,0] ||
+    array_slice($splitWeek['footer'],1,3)!==[6,4,2]) {
+    throw new RuntimeException('Freight summary must classify exact normalized names and count trips for each day and the week');
 }
 if (workspace_analytics_business_metrics(workspace_analytics_freight_trips($trips),'freight')!==
     [2,workspace_analytics_money(1150000),workspace_analytics_money(575000),workspace_analytics_rate(1150000,1900000)] ||
@@ -243,8 +257,9 @@ $terminalWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_a
 $freightWeek=workspace_analytics_loading_week($start,$end,$eligible,workspace_analytics_totals($eligible));
 $expectedTerminalMoney=array_map('workspace_analytics_money',[150000,130000,20000]);
 if (count($terminalWeek['rows'])!==1 || $terminalWeek['rows'][0][0]['query']!==['loadingDay'=>'2026-12-09'] ||
-    array_slice($terminalWeek['footer'],3)!==$expectedTerminalMoney ||
-    array_slice($freightWeek['footer'],3)!==array_map('workspace_analytics_money',[1000000,750000,250000])) {
+    $terminalWeek['headers'][2]!=='Клиентов' || $terminalWeek['footer'][2]!==1 ||
+    isset($terminalWeek['columnKeys']) || array_slice($terminalWeek['footer'],3)!==$expectedTerminalMoney ||
+    array_slice($freightWeek['footer'],4)!==array_map('workspace_analytics_money',[1000000,750000,250000])) {
     throw new RuntimeException('The same trip must contribute distinct money to the freight and terminal summaries');
 }
 foreach (['clients','terminals','managers'] as $report) {
