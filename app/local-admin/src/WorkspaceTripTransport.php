@@ -462,7 +462,13 @@ function workspace_trip_transport_write(array $table,array $row,array $values,ar
         $carrierOnly=$carrierChanged && $values['O']===workspace_trip_transport_retained_vehicle($table,$values['S'],$savedVehicle);
         if (!$carrierOnly) workspace_trip_transport_require_expense($savedValues,!$carrierChanged);
     }
-    $clearAssignment=$carrierChanged && $copied && array_keys($values)===['S'] && $row['rowIndex']>0;
+    $removeCarrier=$carrierChanged && $values['S']==='';
+    if ($removeCarrier) {
+        // The carrier write clears the entire assignment under the same operation.
+        unset($values['O'],$fieldStatuses['P']);
+    }
+    $clearAssignment=$carrierChanged && $row['rowIndex']>0 &&
+        ($removeCarrier || ($copied && array_keys($values)===['S']));
     if ($clearAssignment && !$rangeDeliveryChecked) {
         workspace_trip_require_delivered_confirmation($table,[$row['rowIndex']=>['S'=>true]],$deliveryRequest);
     }
