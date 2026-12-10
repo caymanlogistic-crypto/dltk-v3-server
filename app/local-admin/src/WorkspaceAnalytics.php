@@ -20,6 +20,10 @@ const WORKSPACE_ANALYTICS_FIRST_LOADING_DAY='2026-12-09';
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
 const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В отчёт входят рейсы с «(Д)» и ненулевой маржой ТО. Суммы без НДС.';
 const WORKSPACE_ANALYTICS_FREIGHT_NOTE='В денежные итоги входят рейсы с доходом и расходом без НДС.';
+const WORKSPACE_ANALYTICS_MANAGER_TRIP_COLUMNS=['c0','c1','c2','c3','c8','c4','c5','c6','c7'];
+const WORKSPACE_ANALYTICS_COLUMN_PARTS=['main','detail','primary','secondary','loadingDay','activityDate','activityHourDay',
+    'trip-main','trip-terminal','trip-settlements','appendix','appendix-terminal','appendix-settlements'];
+const WORKSPACE_ANALYTICS_MANAGER_TRIP_HEADERS=['Рейс','Загрузка','Контейнер','Клиент','Перевозчик','Статус','Доход','Расход','Маржа'];
 
 function workspace_analytics_logist_transfers_enabled(): bool {
     return (runtime_config()['OWNER_ANALYTICS_LOGIST_TRANSFERS_ENABLED']??'')==='1';
@@ -30,20 +34,123 @@ function workspace_analytics_width_preferences(array $query,?array $body): array
     $report=workspace_analytics_selection($query,'report');
     $part=workspace_analytics_selection($query,'part');
     if (!in_array($direction,['freight','terminal'],true) || !isset(WORKSPACE_ANALYTICS_REPORTS[$report]) ||
-        !in_array($part,['main','detail','primary','secondary','loadingDay','activityDate','activityHourDay',
-            'trip-main','trip-terminal','trip-settlements','appendix','appendix-terminal','appendix-settlements','divider'],true)) {
+        !in_array($part,[...WORKSPACE_ANALYTICS_COLUMN_PARTS,'divider'],true)) {
         throw new ApiError('analytics_widths','Таблица отчёта не найдена.',404);
     }
     workspace_analytics_require_tab(workspace_analytics_access_scope(),$direction,$report);
-    if ($body!==null && (array_keys($body)!==['changes'] || !is_array($body['changes']) ||
-        array_keys($body['changes'])!==['widths'])) {
-        throw new ApiError('analytics_widths','Допустимо менять только ширину столбцов отчёта.');
+    $hasPersonalOrder=$direction==='freight' && $report==='managers' && $part==='secondary' &&
+        ($query['layoutScope']??null)!=='system';
+    $writeOrder=false;
+    if ($body!==null) {
+        $changes=$body['changes']??null;
+        if (array_keys($body)!==['changes'] || !is_array($changes)) {
+            throw new ApiError('analytics_widths','Проверьте настройки столбцов отчёта.');
+        }
+        if ($hasPersonalOrder && array_keys($changes)===['order']) {
+            $writeOrder=true;
+            $order=$changes['order'];
+            $expected=WORKSPACE_ANALYTICS_MANAGER_TRIP_COLUMNS;
+            workspace_analytics_require_column_order($order,$expected);
+        } elseif (array_keys($changes)!==['widths']) {
+            throw new ApiError('analytics_widths','Допустимо менять только ширину столбцов отчёта.');
+        }
     }
     $grid=['slug'=>'analytics','directoryKey'=>implode('_',['analytics',$direction,$report,$part]),
         'columns'=>array_map(static fn(int $index): array=>['letter'=>'c'.$index],range(0,$part==='divider' ? 0 : 23))];
-    $preferences=workspace_preferences($grid,$body);
-    return ['widths'=>(object)$preferences['settings']['widths'],
+    $preferences=workspace_preferences($grid,$writeOrder ? null : $body);
+    $result=['widths'=>(object)$preferences['settings']['widths'],
         'defaults'=>(object)($preferences['layoutDefaults']['settings']['widths']??[])];
+    if ($hasPersonalOrder) {
+        $result['order']=workspace_analytics_personal_column_order($grid['directoryKey'].'_order',
+            WORKSPACE_ANALYTICS_MANAGER_TRIP_COLUMNS,$writeOrder ? $body : null);
+    }
+    return $result;
+}
+
+function workspace_analytics_require_column_order(mixed $order,array $columns): void {
+    if (!is_array($order) || !array_is_list($order) || count($order)!==count($columns) ||
+        array_filter($order,static fn(mixed $key): bool=>!in_array($key,$columns,true)) ||
+        count(array_unique($order))!==count($columns)) {
+        throw new ApiError('analytics_widths','Укажите все столбцы таблицы без повторов.');
+    }
+}
+
+function workspace_analytics_personal_column_order(string $directoryKey,array $columns,?array $body): array {
+    $grid=['slug'=>'analytics','directoryKey'=>$directoryKey,'personalLayoutForAdmin'=>true,
+        'columns'=>array_map(static fn(string $key): array=>['letter'=>$key],$columns)];
+    $personal=$body!==null ? workspace_preferences($grid,$body)['layoutOverrides']
+        : workspace_layout_overrides($grid,workspace_read_preferences($grid,(int)workspace_current_user()['id']));
+    return $personal['order']??$columns;
+}
+
+function workspace_analytics_column_shape(array $headers,array $columns): string {
+    return substr(hash('sha256',wjson([$headers,$columns])),0,24);
+}
+
+function workspace_analytics_order_directory_key(string $direction,string $report,string $part,string $shape): string {
+    if ($direction==='freight' && $report==='managers' && $part==='secondary' &&
+        $shape===workspace_analytics_column_shape(WORKSPACE_ANALYTICS_MANAGER_TRIP_HEADERS,WORKSPACE_ANALYTICS_MANAGER_TRIP_COLUMNS)) {
+        return 'analytics_freight_managers_secondary_order';
+    }
+    // The preference writer adds its own prefix to the 100-character workspace key.
+    return 'analytics_order_'.substr(hash('sha256',wjson([$direction,$report,$part,$shape])),0,32);
+}
+
+function workspace_analytics_column_proof(string $direction,string $report,string $shape,array $columns): ?string {
+    $secret=vitrine_tab_lock_secret();
+    return $secret==='' ? null : hash_hmac('sha256',
+        wjson(['analytics-column-order-v1',(int)workspace_current_user()['id'],$direction,$report,$shape,$columns]),$secret);
+}
+
+function workspace_analytics_add_column_layout(array $detail,string $direction,string $report): array {
+    if (count($detail['headers'])>1) {
+        $columns=$detail['columnKeys']??array_map(static fn(int $index): string=>'c'.$index,array_keys($detail['headers']));
+        $shape=workspace_analytics_column_shape($detail['headers'],$columns);
+        $proof=workspace_analytics_column_proof($direction,$report,$shape,$columns);
+        if ($proof!==null) $detail['columnOrder']=compact('direction','report','shape','columns','proof');
+    }
+    if (isset($detail['appendix'])) $detail['appendix']=workspace_analytics_add_column_layout($detail['appendix'],$direction,$report);
+    return $detail;
+}
+
+function workspace_analytics_column_order_preferences(array $query,?array $body): array {
+    $direction=workspace_analytics_selection($query,'direction');
+    $report=workspace_analytics_selection($query,'report');
+    $part=workspace_analytics_selection($query,'part');
+    $shape=workspace_analytics_selection($query,'shape');
+    $proof=workspace_analytics_selection($query,'proof');
+    $columnList=workspace_analytics_selection($query,'columns');
+    if (!in_array($direction,['freight','terminal'],true) || !isset(WORKSPACE_ANALYTICS_REPORTS[$report]) ||
+        !in_array($part,WORKSPACE_ANALYTICS_COLUMN_PARTS,true) || !is_string($shape) || !preg_match('/^[a-f0-9]{24}$/D',$shape) ||
+        !is_string($columnList) || !preg_match('/^c[0-9]{1,2}(?:,c[0-9]{1,2}){1,23}$/D',$columnList) ||
+        ($query['layoutScope']??null)==='system') {
+        throw new ApiError('analytics_order','Таблица отчёта не найдена.',404);
+    }
+    workspace_analytics_require_tab(workspace_analytics_access_scope(),$direction,$report);
+    if ($report==='activity') workspace_activity_require_report();
+    if ($report==='carriers') workspace_require('field','S','view',workspace_table('vyvoz')['id']);
+    if (in_array($report,['logist-transfers','expense-attempts'],true)) {
+        $table=workspace_table('vyvoz');
+        $visible=workspace_role_matrix_can('journal.history') && ($report==='logist-transfers'
+            ? workspace_analytics_logist_transfers_enabled()
+                && workspace_history_field_visible(['table_slug'=>$table['slug'],'table_id'=>$table['id']],'AM')
+            : workspace_can('field','Y','view',$table['id']));
+        if (!$visible) throw new ApiError('analytics_access','Нет доступа к этому отчёту.',403);
+    }
+    $columns=explode(',',$columnList);
+    $expected=workspace_analytics_column_proof($direction,$report,$shape,$columns);
+    if ($expected===null || !is_string($proof) || !hash_equals($expected,$proof)) {
+        throw new ApiError('analytics_order','Обновите отчёт и повторите изменение.',409);
+    }
+    if ($body!==null) {
+        $changes=$body['changes']??null;
+        if (array_keys($body)!==['changes'] || !is_array($changes) || array_keys($changes)!==['order']) {
+            throw new ApiError('analytics_order','Допустимо менять только порядок столбцов отчёта.');
+        }
+        workspace_analytics_require_column_order($changes['order'],$columns);
+    }
+    $key=workspace_analytics_order_directory_key($direction,$report,$part,$shape);
+    return ['order'=>workspace_analytics_personal_column_order($key,$columns,$body)];
 }
 
 function workspace_analytics_date(string $value): string {
@@ -332,14 +439,15 @@ function workspace_analytics_summary(DateTimeImmutable $start,DateTimeImmutable 
 }
 
 function workspace_analytics_trip_table(string $title,array $trips,string $mode='margin'): array {
-    $headers=['Рейс','Загрузка','Контейнер','Клиент','Статус'];
+    $managerTrips=$mode==='manager-trips';
+    $headers=['Рейс','Загрузка','Контейнер','Клиент',...($managerTrips ? ['Перевозчик'] : []),'Статус'];
     [$extra,$moneyHeaders]=match($mode) {
         'operations'=>[['Слот','Перевозчик','Логист'],[]],
         'incomplete'=>[['Не заполнено'],[]],
         'income'=>[[],['Доход']],
         'cost'=>[[],['Расход']],
         'freight'=>[['Перевозчик'],['Доход','Расход','Маржа']],
-        'carrier'=>[[],['Доход','Расход','Маржа']],
+        'carrier','manager-trips'=>[[],['Доход','Расход','Маржа']],
         'terminal'=>[[],['Клиенту','Терминалу','Маржа ТО','Хранение']],
         default=>[[],['Маржа']],
     };
@@ -351,12 +459,13 @@ function workspace_analytics_trip_table(string $title,array $trips,string $mode=
             'operations','incomplete'=>[],
             'income'=>[$freight===null ? null : $a['X']],
             'cost'=>[$freight===null ? null : $a['Y']],
-            'freight','carrier'=>$freight===null ? [null,null,null] : [$a['X'],$a['Y'],$freight],
+            'freight','carrier','manager-trips'=>$freight===null ? [null,null,null] : [$a['X'],$a['Y'],$freight],
             'terminal'=>[$a['DC'],$a['DD'],$trip['terminal'],$a['BF']],
             default=>[$freight],
         };
         $moneyRows[]=$amounts;
         $rows[]=[workspace_analytics_trip_link($trip,$mode==='terminal' ? 'terminal' : ''),workspace_analytics_date($trip['date']),$v['H']??null,$v['B']??null,
+            ...($managerTrips ? [$v['S']??null] : []),
             ($v['A']??'').($trip['archive'] ? ' · Архив' : ''),...match($mode) {
                 'operations'=>[$v['C']??null,$v['S']??null,$v['AM']??null],
                 'incomplete'=>[implode(', ',array_keys(array_filter(['Доход перевозки'=>$a['X'],
@@ -368,13 +477,14 @@ function workspace_analytics_trip_table(string $title,array $trips,string $mode=
     }
     $moneyStart=count($headers)+count($extra);
     $note=match($mode) {
-        'carrier','freight','income','cost','margin'=>WORKSPACE_ANALYTICS_FREIGHT_NOTE,
+        'carrier','manager-trips','freight','income','cost','margin'=>WORKSPACE_ANALYTICS_FREIGHT_NOTE,
         'terminal'=>WORKSPACE_ANALYTICS_TERMINAL_NOTE,
         default=>'',
     };
     return workspace_analytics_table($title,[...$headers,...$extra,...$moneyHeaders],$rows,$note,
         $moneyHeaders ? range($moneyStart,$moneyStart+count($moneyHeaders)-1) : [],
-        ['Итого · рейсов: '.count($trips),...array_fill(1,$moneyStart-1,''),...workspace_analytics_money_totals($moneyRows,count($moneyHeaders))]);
+        ['Итого · рейсов: '.count($trips),...array_fill(1,$moneyStart-1,''),...workspace_analytics_money_totals($moneyRows,count($moneyHeaders))])
+        +($managerTrips ? ['columnKeys'=>WORKSPACE_ANALYTICS_MANAGER_TRIP_COLUMNS] : []);
 }
 
 function workspace_analytics_business_metrics(array $trips,string $mode): array {
@@ -417,7 +527,11 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
         if ($secondary!==null && $child!==null) $trips=workspace_analytics_groups($trips,$child)[$secondary]??[];
         $label=$secondary===null ? $title : $title.' · '.($secondary==='' ? workspace_analytics_dimension_missing($child) : $secondary);
         return $terminal ? workspace_analytics_terminal_table($label,$trips)
-            : workspace_analytics_trip_table($label,$trips,$mode==='freight' ? 'freight' : 'carrier');
+            : workspace_analytics_trip_table($label,$trips,match($report) {
+                'managers'=>'manager-trips',
+                'logists'=>'freight',
+                default=>'carrier',
+            });
     }
     $groupColumn=$primary===null ? $dimension : $child;
     $columns=[$primary===null ? $heading : $childHeading,'Рейсы'];
@@ -1327,6 +1441,7 @@ function workspace_analytics_report(array $query): array {
     if (isset($detail['rowGroups'])) {
         $detail['rowGroups']=workspace_analytics_activity_page_groups($detail['rowGroups'],$offset,$pageSize);
     }
+    $detail=workspace_analytics_add_column_layout($detail,$direction,$accessReport!=='' ? $accessReport : $selected);
     return ['date'=>$date,'from'=>$from,'to'=>$to,
         'weeks'=>workspace_analytics_adjacent_weeks($start),
         'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'todayCounts'=>$todayCounts,'detail'=>$detail,
