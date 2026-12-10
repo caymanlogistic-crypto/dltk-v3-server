@@ -34,7 +34,11 @@
       body:JSON.stringify({client,...body})};
     const response = await fetch(url,{credentials:'same-origin',...options});
     const result = await response.json();
-    if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось выполнить действие.');
+    if (!response.ok || result.error) {
+      const error=new Error(result.error?.message || 'Не удалось выполнить действие.');
+      error.invoiceField=result.error?.details;
+      throw error;
+    }
     return result;
   }
 
@@ -47,14 +51,21 @@
     close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=previewButton.disabled=true;
     content.inert=true;
     try { nextFocus=await task(); }
-    catch (error) { errorNotice(error); }
+    catch (error) {
+      const {line,field}=error.invoiceField ?? {};
+      const row=rowList.rows[line];
+      nextFocus=row && [...row.querySelectorAll('[data-invoice-line-field]')]
+        .find(input=>input.dataset.invoiceLineField===field);
+      nextFocus?.setAttribute('aria-invalid','true');
+      errorNotice(error);
+    }
     finally {
       busy=false;
       dialog.removeAttribute('aria-busy');
       content.inert=false;
       close.disabled=back.disabled=save.disabled=create.disabled=history.disabled=previewButton.disabled=false;
       const focus=nextFocus ?? previousFocus;
-      if (dialog.open) (focus?.isConnected ? focus : close).focus({preventScroll:true});
+      if (dialog.open) (focus?.isConnected ? focus : close).focus({preventScroll:!focus?.hasAttribute('aria-invalid')});
     }
   }
 
@@ -86,7 +97,7 @@
     return picker;
   }
 
-  function input(label,value,onInput,{maxLength=1000,decimal=false}={}) {
+  function input(label,value,onInput,{maxLength=1000,decimal=false,lineField}={}) {
     const field=document.createElement('input');
     field.className='field-input';
     field.type='text';
@@ -95,7 +106,12 @@
     if (decimal) field.inputMode='decimal';
     field.readOnly=!state.client.canEdit;
     field.setAttribute('aria-label',label);
-    field.addEventListener('input',()=>{ onInput(field.value);markDirty(); });
+    if (lineField) field.dataset.invoiceLineField=lineField;
+    field.addEventListener('input',()=>{
+      field.removeAttribute('aria-invalid');
+      onInput(field.value);
+      markDirty();
+    });
     return field;
   }
 
@@ -255,11 +271,16 @@
       desc.dataset.invoiceLineText='';
       row.insertCell().append(desc);
       row.insertCell().append(input('Количество, строка '+number,line.quantity,value=>line.quantity=value,
-        {maxLength:10,decimal:true}));
+        {maxLength:10,decimal:true,lineField:'quantity'}));
       row.insertCell().append(input('Единица, строка '+number,line.unit,value=>line.unit=value,{maxLength:30}));
       row.insertCell().append(input('Цена без НДС, строка '+number,line.price,value=>line.price=value,
-        {maxLength:24,decimal:true}));
-      const vat=select('НДС, строка '+number,state.vatOptions,line.vat,value=>{line.vat=value;markDirty();},'—');
+        {maxLength:24,decimal:true,lineField:'price'}));
+      const vat=select('НДС, строка '+number,state.vatOptions,line.vat,value=>{
+        vat.field.removeAttribute('aria-invalid');
+        line.vat=value;
+        markDirty();
+      },'—');
+      vat.field.dataset.invoiceLineField='vat';
       vat.field.disabled=!state.client.canEdit;
       row.insertCell().append(vat.element);
       const remove=document.createElement('button');
@@ -333,8 +354,8 @@
     renderDraftPicker();
     content.hidden=false;
     find('loading').hidden=true;
-    back.hidden=!draft || (fromDraftList && !preview);
-    back.textContent=preview ? 'К черновику' : (compose ? 'К выбору услуг' : 'К шаблону');
+    back.hidden=!draft || (!preview && (compose || fromDraftList));
+    back.textContent=preview ? 'К черновику' : 'К шаблону';
     save.hidden=preview || (compose && !draft) || !state.client.canEdit;
     save.classList.toggle('btn-primary',Boolean(draft) || isBase());
     save.classList.toggle('btn-secondary',!draft && !isBase());
