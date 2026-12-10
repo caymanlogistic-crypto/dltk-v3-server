@@ -76,6 +76,9 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
     $unloadPhones=isset($visible['L']) ? workspace_unload_additional_phones($unloadPoints) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         $link['kind']!=='unload-points');
+    $observerCatalog=isset($links['AG'],$visible['AG']) && workspace_can('catalog',(string)$links['AG']['id'],'view',$table['id'])
+        ? $links['AG']['id'] : null;
+    $observerDirectory=$observerCatalog!==null ? workspace_trip_observer_directory($observerCatalog) : [];
     $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
     $logistPeople=isset($visible['AM']) ? workspace_carrier_logist_people() : [];
     $names=array_map(static fn(array $link): array=>vitrine_trip_people_catalog_names($link['id']),
@@ -155,12 +158,22 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             if ($phoneColumn!==null && $record['phone']!==null) {
                 $values[$phoneColumn]=workspace_fleet_driver_phone_display($record['phone'],$record['additional_phone']);
             }
+            $observerReference=$references['AG']??null;
+            $observerIds=workspace_trip_observer_ids($values,
+                $observerReference && $observerReference['catalogId']===$observerCatalog ? $observerReference['id'] : 0);
             foreach ($references as $field=>$reference) {
+                if ($field==='AG' && ($observerCatalog===null || $observerIds)) continue;
                 if (!in_array($field,['K','O','P','Q','R'],true)) {
                     $values[$field]=vitrine_catalog_reference_label($reference,$links[$field]??null);
                 }
             }
             vitrine_apply_catalog_dependents($values,$references,$dependentLinks,$names,$dependentValues);
+            if ($observerCatalog!==null && $observerIds) {
+                $values['AG']=implode(' · ',workspace_trip_observer_labels($observerIds,$observerDirectory));
+            }
+            if ($observerCatalog!==null && isset($visible[WORKSPACE_TRIP_OBSERVER_EDO_COLUMN])) {
+                $values[WORKSPACE_TRIP_OBSERVER_EDO_COLUMN]=workspace_trip_observer_operators($observerIds,$observerDirectory);
+            }
             if (isset($visible['AM']) && !empty($values['tripLogistAccountId'])) {
                 $values['AM']=$logistPeople[(int)$values['tripLogistAccountId']]['label']??'';
             }
