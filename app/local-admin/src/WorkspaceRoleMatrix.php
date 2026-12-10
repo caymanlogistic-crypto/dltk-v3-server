@@ -29,6 +29,7 @@ function workspace_role_matrix_rows(): array {
             'Автовывоз'=>[
                 'trip.main'=>['Основное',null],
                 'trip.expenses'=>['Терминальные расходы',null],
+                'trip.carrier-registers'=>['Реестры перевозчиков',['logist','directory_senior_logist',...$admin]],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню строки'=>[

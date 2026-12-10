@@ -45,7 +45,7 @@ function directory_xlsx_cell(DOMElement $cell,array $shared,int $row,bool $cache
     };
 }
 
-function directory_xlsx_read(array $file,array $cachedFormulaColumns=[],int $maxColumns=64): array {
+function directory_xlsx_read(array $file,array $cachedFormulaColumns=[],int $maxColumns=64,?string $sheetName=null): array {
     if (($file['error']??null)!==UPLOAD_ERR_OK || !is_string($file['name']??null) ||
         !preg_match('/\.xlsx$/iD',$file['name']) || ($file['size']??0)>DIRECTORY_XLSX_MAX_BYTES) {
         directory_xlsx_error('Выберите файл .xlsx размером до 1,9 МБ.');
@@ -67,8 +67,16 @@ function directory_xlsx_read(array $file,array $cachedFormulaColumns=[],int $max
         if (!$validType) directory_xlsx_error();
         $book = directory_xlsx_xml($zip,'xl/workbook.xml');
         $sheets = $book->getElementsByTagNameNS('*','sheet');
-        if ($sheets->length!==1) directory_xlsx_error('В книге должен быть один лист со справочником.');
-        $relationId = $sheets->item(0)->getAttributeNS(
+        $sheet=$sheets->length===1 ? $sheets->item(0) : null;
+        if ($sheetName!==null) {
+            foreach ($sheets as $candidate) if ($candidate->getAttribute('name')===$sheetName) {
+                $sheet=$candidate;
+                break;
+            }
+        }
+        if (!$sheet) directory_xlsx_error($sheetName===null ? 'В книге должен быть один лист со справочником.'
+            : 'Укажите книгу с листом «'.$sheetName.'».');
+        $relationId = $sheet->getAttributeNS(
             'http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
         $relations = directory_xlsx_xml($zip,'xl/_rels/workbook.xml.rels');
         $sheetPath = '';

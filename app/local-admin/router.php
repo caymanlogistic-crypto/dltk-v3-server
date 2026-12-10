@@ -142,6 +142,14 @@ try {
         header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
         return;
     }
+    if ($path==='/carrier-registers' || $path==='/api/carrier-registers') {
+        require_once __DIR__.'/src/Vitrine.php';
+        require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
+        if ($path==='/api/carrier-registers') workspace_carrier_registers_api();
+        workspace_carrier_registers_access();
+        render_vitrine(carrierRegisterView:true);
+        return;
+    }
     if ($path==='/api/vitrine/carrier-register-template') {
         require_once __DIR__.'/src/Vitrine.php';
         require_once __DIR__.'/src/WorkspaceCarrierRegisterTemplate.php';
@@ -164,7 +172,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/carrier-registers','/workspace','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

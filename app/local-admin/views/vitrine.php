@@ -15,6 +15,7 @@ if (!empty($diagnosticsReportView)) {
     return;
 }
 $currentUser=workspace_current_user();
+$carrierRegisterView=$carrierRegisterView??false;
 $directory = $directory ?? null;
 $isIntegrationDirectory = $directory==='integrations';
 $isCroneDirectory = $directory==='crone';
@@ -154,7 +155,7 @@ $isColorDirectory = $directory==='flight-statuses' || ($directory!==null && work
     ($directory==='entries' && workspace_is_document_status_catalog($catalogKind));
 $preferences=empty($error) ? ($data['preferences']??workspace_preferences($currentTable)) : [];
 $systemLayout=!empty($preferences['editsLayoutDefaults']);
-$isAvtovyvoz = !$directory && $currentTable['slug']==='vyvoz';
+$isAvtovyvoz = !$carrierRegisterView && !$directory && $currentTable['slug']==='vyvoz';
 $tripClientCopy = $isAvtovyvoz && vitrine_trip_client_copy_allowed();
 $selectableOrderRows = !$directory && !in_array($_GET['archive']??null,['1','all'],true)
     && workspace_vitrine_supports_row_selection($currentTable['slug']);
@@ -341,7 +342,10 @@ if ($tripViewFragment) ob_start();
   <?php if (($terminalTariffs['canEditDiscount']??false) || ($terminalDiscountDirectory['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js?v=grid-drafts&tab-ownership=1&row-actions=1')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=carrier-register-visible&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=carrier-register-filled-2&view-mount=1')) ?>"></script>
+  <?php if ($carrierRegisterView): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=3')) ?>"></script>
+  <?php endif; ?>
 
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
@@ -392,6 +396,8 @@ if ($tripViewFragment) ob_start();
     <?php require __DIR__.'/vitrine-role-access.php'; ?>
     <?php elseif (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
+    <?php elseif ($carrierRegisterView): ?>
+    <?php require __DIR__.'/vitrine-carrier-registers.php'; ?>
     <?php else: ?>
     <?php if ($terminalTariffs !== null): ?>
       <?php require __DIR__.'/vitrine-terminal-tariffs.php'; ?>
@@ -415,23 +421,7 @@ if ($tripViewFragment) ob_start();
               if ($value!=='') $tripViewQuery[$filter]=$value;
           }
       ?>
-      <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
-        <?php $firstView=true; foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
-          if (!workspace_role_matrix_can(workspace_role_matrix_trip_view($view))) continue;
-          $selected=$tripView===$view;
-          $query=$tripViewQuery+['tripView'=>$view==='' ? 'main' : $view];
-          $settingsViewLabel=$label;
-        ?>
-        <?php if (!$firstView): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; $firstView=false; ?>
-        <span class="vitrine-catalog-actions">
-          <a class="vitrine-tariff-back" data-trip-view-link="<?= $escape($view) ?>"
-             href="<?= $escape($viewUrl('/vitrine?'.http_build_query($query))) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
-            <?php if ($selected): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
-          </a>
-          <?php if ($selected) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
-        </span>
-        <?php endforeach; ?>
-      </nav>
+      <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
       <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>">
         <input type="hidden" name="table" value="vyvoz">
         <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
