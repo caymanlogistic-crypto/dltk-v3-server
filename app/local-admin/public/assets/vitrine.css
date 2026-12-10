@@ -4368,6 +4368,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   background:var(--vitrine-preset-gray,var(--p-border)) !important;
   color:var(--vitrine-preset-gray-ink,var(--text-main)) !important;
 }
+.vitrine .vitrine-table tbody tr[data-trip-row-cancelled] > td[data-column="A"] {
+  color:var(--danger-text) !important;
+  font-weight:700;
+  text-transform:uppercase;
+}
 .vitrine tr[data-trip-row-manual-grey] [data-trip-carrier-placeholder] > [data-trip-delivered-value] {
   display:none;
 }
