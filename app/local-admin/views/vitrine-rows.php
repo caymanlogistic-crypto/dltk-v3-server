@@ -50,7 +50,10 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             <?php else: ?>
             <tr data-vitrine-row
                 <?= !empty($row['archived']) ? 'data-directory-archived' : '' ?>
-                <?= !empty($row['tripManualGrey']) ? 'data-trip-row-grey' : '' ?>
+                <?= !empty($row['tripManualGrey']) ? 'data-trip-row-manual-grey' : '' ?>
+                <?= !empty($row['tripCancelled']) ? 'data-trip-row-cancelled' : '' ?>
+                <?php if (isset($row['tripCancelled'])): ?>data-trip-status-revision="<?= (int)($row['edits']['A']['revision']??0) ?>"<?php endif; ?>
+                <?= !empty($row['tripManualGrey']) || !empty($row['tripCancelled']) ? 'data-trip-row-grey' : '' ?>
                 <?= !empty($row['tripDelivered']) ? 'data-trip-delivered' : '' ?>
                 <?= !empty($row['tripTerminalFieldsBlocked']) ? 'data-trip-terminal-fields-blocked' : '' ?>
                 <?php if (isset($row['tripRowVersion'])): ?>data-trip-row-version="<?= $escape($row['tripRowVersion']) ?>"<?php endif; ?>

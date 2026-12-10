@@ -588,6 +588,9 @@
     if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
+    if (typeof result.tripCancelled==='boolean') {
+      window.VitrineRows?.setTripRowGreyFlag(cell.parentElement,'data-trip-row-cancelled',result.tripCancelled);
+    }
     if ('formula' in result) {
       if (result.formula===null) delete cell.dataset.formula;
       else cell.dataset.formula=result.formula;
@@ -1775,6 +1778,10 @@
       if (status) cell.style.setProperty('--status-fill',status.color); else cell.style.removeProperty('--status-fill');
       cell.dataset.choices = JSON.stringify(statuses.map(item => item.name));
       window.VitrineDisplay?.paintCell(cell);
+      if (isTripGrid) {
+        window.VitrineRows?.setTripRowGreyFlag(cell.parentElement,'data-trip-row-cancelled',
+          key(status?.name ?? cell.textContent)==='отменено');
+      }
     });
   });
   const table = document.querySelector('.vitrine-table');

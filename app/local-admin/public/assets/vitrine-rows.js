@@ -1061,7 +1061,13 @@
   function applyPatch(row,patch){
     const cell=row?.querySelector('td[data-column="'+patch.column+'"]');
     if(cell && Number(cell.dataset.revision||0)<Number(patch.revision))window.VitrineGrid?.applyRemote(cell,patch);
-    else if (!cell) applyRowToken(row,patch);
+    else if (!cell && row) {
+      if (typeof patch.tripCancelled==='boolean' && Number(patch.revision)>Number(row.dataset.tripStatusRevision??0)) {
+        setTripRowGreyFlag(row,'data-trip-row-cancelled',patch.tripCancelled);
+        row.dataset.tripStatusRevision=String(patch.revision);
+      }
+      applyRowToken(row,patch);
+    }
   }
   function applyRowToken(row,patch) {
     if (!patch.rowToken || !row?.hasAttribute('data-row-token')) return;
@@ -1104,11 +1110,16 @@
     button.dataset.invoiceComparison=comparison.state;
     button.setAttribute('aria-label',`${button.dataset.invoiceName} — ${comparison.label}`);
   }
+  function setTripRowGreyFlag(row,attribute,enabled) {
+    row.toggleAttribute(attribute,enabled);
+    row.toggleAttribute('data-trip-row-grey',
+      row.hasAttribute('data-trip-row-manual-grey') || row.hasAttribute('data-trip-row-cancelled'));
+  }
   function paintTripRowGrey(row,patch) {
     const version=row?.dataset.tripRowVersion;
     if (!version || version>=patch.rowVersion) return;
     applyRowToken(row,patch);
-    row.toggleAttribute('data-trip-row-grey',patch.grey);
+    setTripRowGreyFlag(row,'data-trip-row-manual-grey',patch.grey);
     row.dataset.tripRowVersion=patch.rowVersion;
   }
   function applyTripRowGrey(patch) {
@@ -1696,6 +1707,7 @@
     patchInvoiceComparison,
     applyRowToken,
     applyTripRowGrey,
+    setTripRowGreyFlag,
     refreshAfterRowChange,
     animateRowRemoval,
     moveRow,

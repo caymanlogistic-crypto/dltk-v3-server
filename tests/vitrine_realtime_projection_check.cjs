@@ -20,6 +20,26 @@ assert.equal(readRowIdRanges([[10,600.5]]),null);
 for (const row of [10,309,400,601,900]) assert.equal(rangeContainsRow(ranges,row),true);
 for (const row of [9,310,399,899,901]) assert.equal(rangeContainsRow(ranges,row),false);
 
+const applyStatusPatch=vm.runInNewContext(
+  extract('  function applyPatch(', '  function updateSettlementAmount(')+
+  extract('  function setTripRowGreyFlag(', '  function paintTripRowGrey(')+';applyPatch'
+);
+const rowFlags=new Set(['data-trip-row-grey','data-trip-row-manual-grey']);
+const rowWithoutStatusCell={
+  dataset:{tripStatusRevision:'3'},
+  querySelector:()=>null,
+  hasAttribute:name=>rowFlags.has(name),
+  toggleAttribute(name,enabled) { if (enabled) rowFlags.add(name); else rowFlags.delete(name); },
+};
+applyStatusPatch(rowWithoutStatusCell,{column:'A',revision:4,tripCancelled:true});
+assert.ok(rowFlags.has('data-trip-row-cancelled'));
+assert.equal(rowWithoutStatusCell.dataset.tripStatusRevision,'4');
+applyStatusPatch(rowWithoutStatusCell,{column:'A',revision:3,tripCancelled:false});
+assert.ok(rowFlags.has('data-trip-row-cancelled'));
+applyStatusPatch(rowWithoutStatusCell,{column:'A',revision:5,tripCancelled:false});
+assert.ok(rowFlags.has('data-trip-row-grey'));
+assert.ok(!rowFlags.has('data-trip-row-cancelled'));
+
 const from='2026-12-03',to='2026-12-04';
 const oldSlots={before:[[1,10000]],next:1},newSlots={before:[[0,10000]],next:1};
 const projectFor=({search='',slots=oldSlots,active=true,depot=false}={})=>vm.runInNewContext(
