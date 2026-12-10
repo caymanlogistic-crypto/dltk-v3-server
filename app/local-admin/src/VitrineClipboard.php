@@ -80,7 +80,7 @@ function vitrine_container_input(string $value): ?string {
     return $sum % 11 % 10 === (int)$value[10] ? $value : null;
 }
 
-function vitrine_decimal_weight_input(string $value,int $precision): ?string {
+function vitrine_grouped_decimal_input(string $value,int $precision,bool $padFraction=false): ?string {
     $value=trim($value);
     if ($value==='') return '';
     $pattern='/^([0-9]+|[0-9]{1,3}(?:[ \x{00A0}\x{202F}][0-9]{3})+)(?:[.,]([0-9]{1,'.$precision.'}))?$/uD';
@@ -88,15 +88,15 @@ function vitrine_decimal_weight_input(string $value,int $precision): ?string {
     $whole=vitrine_compact_input($match[1],'weight');
     if ($whole===null) return null;
     $fraction=rtrim($match[2]??'','0');
-    return $whole.($fraction==='' ? '' : ','.$fraction);
+    return $whole.($fraction==='' ? '' : ','.($padFraction ? str_pad($fraction,$precision,'0') : $fraction));
 }
 
 function vitrine_cargo_weights_input(string $value): ?string {
     $entries=explode('/',$value,2);
-    $net=vitrine_decimal_weight_input($entries[0],3);
+    $net=vitrine_grouped_decimal_input($entries[0],3);
     if (!isset($entries[1])) return $net;
     if (trim($entries[0])==='—') $net='';
-    $gross=vitrine_decimal_weight_input($entries[1],3);
+    $gross=vitrine_grouped_decimal_input($entries[1],3);
     if ($net===null || $gross===null || ($net==='' && $gross==='')) return null;
     if ($gross==='') return $net;
     return ($net==='' ? '—' : $net).' / '.$gross;
@@ -116,7 +116,11 @@ function vitrine_compact_input(string $value, string $kind): ?string {
         return preg_match('/^[0-9]{2}\.[0-9]{2}\.20[0-9]{2}$/D',$value) && vitrine_clipboard_date($value)
             ? $value : null;
     }
-    if ($kind==='decimal-weight') return vitrine_decimal_weight_input($value,2);
+    if ($kind==='decimal-weight') return vitrine_grouped_decimal_input($value,2);
+    if ($kind==='cargo-value') {
+        $value=preg_replace('/^\h+|\h+$/u','',$value)??$value;
+        return vitrine_grouped_decimal_input($value,2,padFraction:true);
+    }
     if ($kind==='cargo-weights') return vitrine_cargo_weights_input($value);
     if (vitrine_compact_integer_bounds($kind)!==null) {
         if (!preg_match('/^(?:[0-9]+|[0-9]{1,3}(?:[ \x{00A0}\x{202F}][0-9]{3})+)$/uD',$value)) return null;
@@ -187,7 +191,7 @@ function vitrine_date_in_window(string $normalized, int $daysBack, int $daysAhea
 }
 
 function vitrine_compact_display(string $value,?string $kind): string {
-    if ($kind===null || (!in_array($kind,['date','documentDate','time','time-range','decimal-weight','cargo-weights'],true) && vitrine_compact_integer_bounds($kind)===null)) {
+    if ($kind===null || (!in_array($kind,['date','documentDate','time','time-range','decimal-weight','cargo-weights','cargo-value'],true) && vitrine_compact_integer_bounds($kind)===null)) {
         return $value;
     }
     return vitrine_compact_input($value,$kind)??$value;
@@ -198,7 +202,6 @@ function vitrine_compact_integer_bounds(string $kind): ?array {
         'weight'=>[1000,50000],
         'distance'=>[1,10000],
         'money'=>[1000,9999999],
-        'cargo-value'=>[1000,99999999],
         'cargo-places'=>[1,10000],
         default=>null,
     };
@@ -211,6 +214,11 @@ function vitrine_compact_integer_in_range(string $formatted,array $bounds): bool
 
 function vitrine_weight_in_range(string $formatted): bool {
     return vitrine_compact_integer_in_range($formatted,vitrine_compact_integer_bounds('weight'));
+}
+
+function vitrine_cargo_value_in_range(string $formatted): bool {
+    $rubles=str_replace([' ', ','],['','.'],$formatted);
+    return $rubles==='' || ($rubles>=1000 && $rubles<=99999999);
 }
 
 function vitrine_trip_weight_paste(string $table,string $column): bool {

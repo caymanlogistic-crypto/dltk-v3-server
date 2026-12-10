@@ -207,13 +207,18 @@ function vitrine_require_compact_numeric_range(string $value,string $kind): void
         }
         return;
     }
+    if ($kind==='cargo-value') {
+        if (!vitrine_cargo_value_in_range($value)) {
+            throw new ApiError('cargo-value_out_of_range','Введите стоимость груза от 1 000 до 99 999 999 ₽.');
+        }
+        return;
+    }
     $bounds=vitrine_compact_integer_bounds($kind);
     if ($bounds===null || vitrine_compact_integer_in_range($value,$bounds)) return;
     $message=match ($kind) {
         'weight'=>'Введите вес от 1 000 до 50 000.',
         'distance'=>'Введите пробег от 1 до 10 000 км.',
         'money'=>'Введите сумму от 1 000 до 9 999 999.',
-        'cargo-value'=>'Введите стоимость груза от 1 000 до 99 999 999.',
         'cargo-places'=>'Введите количество мест от 1 до 10 000.',
     };
     throw new ApiError($kind.'_out_of_range',$message);
@@ -559,8 +564,8 @@ function vitrine_paste_check(): never {
         $result['editorValue']=$formula;
     } elseif (vitrine_trip_weight_paste($data['table']['slug'],$body['column'])) {
         $result['editorValue']=vitrine_trip_weight_paste_value($body['value']);
-    } elseif (($target['compactInputs'][$body['column']]??null)==='cargo-weights') {
-        $result['editorValue']=vitrine_cargo_weights_input($body['value']);
+    } elseif (in_array($target['compactInputs'][$body['column']]??null,['cargo-weights','cargo-value'],true)) {
+        $result['editorValue']=vitrine_compact_input($body['value'],$target['compactInputs'][$body['column']]);
     }
     json_response($result);
 }
@@ -752,7 +757,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
             ? vitrine_historical_transport_amount($data['table'],$body['column'],$numericInput,
                 $body['paste']['source']??null,$pasteSourceRows??$data['rows']) : null;
         if ($normalized === null && $historicalAmount===null && $pasteData===null &&
-            ((in_array($compactKind,['container','decimal-weight'],true) || $compactInteger)
+            ((in_array($compactKind,['container','decimal-weight','cargo-value'],true) || $compactInteger)
             || $body['value'] !== ($current['values'][$body['column']] ?? ''))) {
             $message = match ($compactKind) {
                 'documentDate'=>'Введите действительную дату в формате ДД.ММ.ГГГГ.',
@@ -762,7 +767,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
                 'cargo-weights'=>'Введите вес груза с точностью до трёх знаков после запятой.',
                 'distance'=>'Введите пробег целым числом, только цифрами.',
                 'money'=>'Введите сумму целым числом, только цифрами.',
-                'cargo-value'=>'Введите стоимость груза целым числом, только цифрами.',
+                'cargo-value'=>'Введите стоимость груза в рублях, до двух знаков после запятой.',
                 'cargo-places'=>'Введите количество мест целым числом, только цифрами.',
                 'date'=>'Введите действительную дату в формате ДДММГГ.',
                 'time'=>'Введите время в формате ЧЧММ. Часы 00–23, минуты 00–59.',
@@ -872,7 +877,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
         $comparison['unloadPoints']=workspace_trip_unload_input($body['unloadPoints']);
     }
-    if ($compactInteger || in_array($compactKind,['decimal-weight','cargo-weights'],true)) $comparison['comparisonOriginal']=$body['reset']
+    if ($compactInteger || in_array($compactKind,['decimal-weight','cargo-weights','cargo-value'],true)) $comparison['comparisonOriginal']=$body['reset']
         ? $original : (vitrine_compact_input($original,$compactKind)??$original);
     if (isset($pasteData['copiedTripTransport'])) {
         $result=workspace_trip_transport_copy_save($data['table'],$current,$body,$pasteData['copiedTripTransport'],
