@@ -162,8 +162,7 @@ function workspace_receivables_save_limit(array $body): array {
             throw new ApiError('analytics_receivable_client','Контрагент 1С не найден.',404);
         }
         $debt=($snapshot['updated_at']??null)!==null ? ($debts[$party]??0) : null;
-        if (!$afterBlock && !$beforeBlock &&
-            workspace_receivables_blocked($debt,$limit) && !workspace_receivables_blocked($debt,$before)) {
+        if (workspace_receivables_blocked($debt,$limit) && !workspace_receivables_blocked($debt,$before)) {
             $pending=hash('sha256',wjson([$party,$debt,$before,$limit,$beforeBlock,$afterBlock]));
             if ($confirmation!==$pending) {
                 if ($created) wquery('DELETE FROM workspace_meta WHERE `key`=?',[$metaKey]);

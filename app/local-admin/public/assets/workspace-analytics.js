@@ -454,7 +454,7 @@
               const result = await api('analytics-receivable-limit',payload);
               if (result.confirmation) {
                 confirmation = result.confirmation;
-                showWarning('Клиент «'+client+'» будет заблокирован по лимиту.');
+                showWarning('Клиент «'+client+'» '+(blocked ? 'останется' : 'будет')+' заблокирован по лимиту.');
                 save.textContent = 'Подтвердить и сохранить';
                 return;
               }
