@@ -399,6 +399,7 @@
       await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
         groups:result.groups,searchGroups:result.searchGroups})]);
       if (!current()) return;
+      if (result.dateCell?.column==='F') window.VitrineRows.refreshTripStorage?.(result.dateCell.row,'F');
       if ((!tripOrder || savedRowsOnly) && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
         findRow(moved)?.querySelector(dragButton)?.focus({preventScroll:true});
       }
@@ -461,6 +462,9 @@
           const covered=remoteOrders.splice(0,groups ? 1 : remoteOrders.length);
           for (const change of covered) rememberMove(change.row,change.direction);
           await rows.refreshManifest({keepViewport:true,keepVisible:true,reordered:true,groups,orderToday:move.order?.today});
+          if (current() && move.tableSlug==='vyvoz' && (!groups || Object.keys(groups.after).length>1)) {
+            for (const change of covered) rows.refreshTripStorage?.(change.row,'F');
+          }
         }
       })().catch(error=>{
         if (current()) window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось обновить порядок рейсов.'});
