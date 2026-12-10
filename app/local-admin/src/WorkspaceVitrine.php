@@ -534,7 +534,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $values['tripServiceCommissionOverrides'],$values['tripServiceClientPriceOverrides'],
             $values['tripServiceDateEdits'],$values['tripManualGrey']);
         $tripDate=$isAvtovyvoz && !$archive && isset($compactInputs['F']) ? workspace_trip_date_key($values['F']??null) : null;
-        $originalMarginDate=$showMarginColor ? workspace_margin_trip_date($values['F']??null) : null;
+        $marginDate=$showMarginColor ? workspace_margin_trip_group_date($values) : null;
         $tripAmounts=$showMargin ? array_intersect_key($values,['X'=>true,'Y'=>true]) : [];
         $tripOriginals=$showMargin ? array_intersect_key($baseline,['X'=>true,'Y'=>true]) : [];
         $dropoffDetails=$dropoffCatalog ? ($values['dropoffDetails']??[]) : null;
@@ -754,8 +754,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
                 static fn(?int $amount): ?string=>$amount===null ? null : workspace_trip_amount_label($amount),$netAmounts);
         }
         if ($showMarginColor && $r['id']!==0) {
-            $marginDate=workspace_margin_trip_date($values['F']??null)
-                ?? (empty($rowEdits['F']['active']) ? $originalMarginDate : null);
             $marginClientId=isset($links['B']) ? vitrine_trip_people_source_id($links['B'],$refs[(int)$r['id']]['B']??null,
                 $entriesByName['B']??[],workspace_string($values['B']??'')) : 0;
             $rows[array_key_last($rows)]['tripMarginColor']=workspace_trip_margin_color($marginRules,$marginDate,$values,$marginClientId,$tripExpenseVatRate);

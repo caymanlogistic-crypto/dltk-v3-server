@@ -123,6 +123,17 @@ foreach ([
         'Only an explicit trip move changes the placement group when writing F');
 }
 
+foreach ([
+    [['F'=>'','tripClipboardDay'=>'2026-12-12'],'2026-12-12'],
+    [['F'=>'11.12.26','tripClipboardDay'=>'2026-12-12'],'2026-12-12'],
+    [['F'=>'11–12/12/26'],'2026-12-11'],
+    [['F'=>'31.12-01.01.00','tripClipboardDay'=>'1999-12-31'],'1999-12-31'],
+    [['F'=>'11.12.26','tripClipboardDay'=>'undated'],null],
+    [['F'=>'11.12.26','tripClipboardDay'=>'ambiguous'],null],
+] as [$values,$date]) {
+    verify(workspace_margin_trip_group_date($values)===$date,'The margin rule follows the calendar group');
+}
+
 $slotOrder=workspace_trip_slot_claim([101,102],1,[3=>103],false);
 verify($slotOrder===['day-slots-v1:4',101,102,-1,-2,103],'Saving the third draft keeps two real gaps');
 verify(workspace_trip_slot_projection($slotOrder,[102,103])===['before'=>[[1,1],[1,2]],'next'=>4],

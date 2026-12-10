@@ -200,6 +200,13 @@ function workspace_analytics_loading_group(array $record): ?string {
     return workspace_trip_move_date_valid($day) && $day>=WORKSPACE_ANALYTICS_FIRST_LOADING_DAY ? $day : null;
 }
 
+function workspace_analytics_source_date(mixed $value): ?string {
+    if ((is_int($value) || is_float($value)) && $value>=1 && $value<=100000) {
+        return (new DateTimeImmutable('1899-12-30',new DateTimeZone('UTC')))->modify('+'.(int)$value.' days')->format('Y-m-d');
+    }
+    return workspace_margin_calendar_date($value);
+}
+
 function workspace_analytics_trip_source(array $table,string $from,string $to,?int $recordId=null): array {
     workspace_require('field','F','view',$table['id']);
     $activeVisible=workspace_active_row_visible();
@@ -249,7 +256,7 @@ function workspace_analytics_trip_source(array $table,string $from,string $to,?i
                 $trips[]=workspace_analytics_trip_economics($values,$row['expenseVatSavedRate']??null)+[
                     'id'=>(int)$candidate['id'],'row'=>$row['rowIndex'],'archive'=>(bool)$archive,'date'=>$candidate['day'],
                     'marginClientId'=>$row['marginClientId']??0,
-                    'sourceDate'=>workspace_margin_trip_date(json_decode($candidate['trip_date']??'null',true)),
+                    'sourceDate'=>workspace_analytics_source_date(json_decode($candidate['trip_date']??'null',true)),
                     'done'=>workspace_trip_delivered_name($status??'') || $status==='Сдан · исходный статус',
                     'override'=>$canViewExpense && (bool)$candidate['margin_override'],
                     'values'=>$values,
@@ -691,8 +698,8 @@ function workspace_analytics_exceptions(array $table,array $trips): array {
     $result=[];
     foreach ($flagged as $trip) {
         $income=$trip['amounts']['X']; $minimum=$ruleDate=null;
-        if ($income!==null && $trip['sourceDate']!==null) {
-            $edition=workspace_margin_rule_for_date($editions,$trip['sourceDate'],$trip['marginClientId']);
+        if ($income!==null) {
+            $edition=workspace_margin_rule_for_date($editions,$trip['date'],$trip['marginClientId']);
             if ($edition!==null) {
                 $minimum=workspace_margin_rule_minimum($income,$edition['profile']);
                 $ruleDate=$edition['starts'];
@@ -726,7 +733,7 @@ function workspace_analytics_exception_table(array $exceptions,string $today): a
     return workspace_analytics_table('Рейсы с исключением по минимальной марже',
         ['Рейс','Загрузка','Клиент','Перевозчик','Лимит','Расход','Мин. маржа','Маржа',
             'До порога','Редакция','Автор','Правка'],$rows,
-        'Суммы без НДС. В выборке рейсы с сохранённой отметкой исключения. Редакция правила определяется по дате рейса в F. Сверху последние правки расхода по МСК.',
+        'Суммы без НДС. В выборке рейсы с сохранённой отметкой исключения. Редакция правила определяется по дате дневной группы в колонке «Загрузка». Сверху последние правки расхода по МСК.',
         [4,5,6,7,8],['Итого · рейсов: '.count($exceptions),'','','',...workspace_analytics_money_totals($moneyRows,5)],sortByClient:false)
         +compact('columnKeys');
 }
