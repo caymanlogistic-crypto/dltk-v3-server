@@ -17,6 +17,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
 ];
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_FIRST_LOADING_DAY='2026-12-09';
+const WORKSPACE_ANALYTICS_PRIORITY_CLIENTS=['горенье бт'=>0,'хар'=>1,'хаир'=>2];
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
 const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В отчёт входят рейсы с «(Д)» и ненулевой маржой ТО. Суммы без НДС.';
 const WORKSPACE_ANALYTICS_FREIGHT_NOTE='В денежные итоги входят рейсы с доходом и расходом без НДС.';
@@ -335,19 +336,18 @@ function workspace_analytics_freight_trips(array $trips): array {
 }
 
 function workspace_analytics_client_order(array $rows,int $column,?int $countColumn=null): array {
-    $priority=['горенье бт'=>0,'хар'=>1,'хаир'=>2];
     $collator=class_exists(Collator::class) ? Collator::create('ru_RU') : null;
     $client=static function(array $row) use ($column): string {
         $cell=$row[$column]??'';
         $name=is_array($cell) ? ($cell['query']['secondary']??$cell['query']['primary']??$cell['text']) : (string)$cell;
         return vitrine_status_key($name);
     };
-    usort($rows,static function(array $a,array $b) use ($client,$countColumn,$priority,$collator): int {
+    usort($rows,static function(array $a,array $b) use ($client,$countColumn,$collator): int {
         if ($countColumn!==null && ($byCount=$b[$countColumn]<=>$a[$countColumn])!==0) return $byCount;
         $left=$client($a);
         $right=$client($b);
-        $leftRank=$priority[$left]??($left==='' ? 4 : 3);
-        $rightRank=$priority[$right]??($right==='' ? 4 : 3);
+        $leftRank=WORKSPACE_ANALYTICS_PRIORITY_CLIENTS[$left]??($left==='' ? 4 : 3);
+        $rightRank=WORKSPACE_ANALYTICS_PRIORITY_CLIENTS[$right]??($right==='' ? 4 : 3);
         $rank=$leftRank<=>$rightRank;
         if ($rank!==0) return $rank;
         $localeOrder=$collator?->compare($left,$right);
@@ -390,8 +390,15 @@ function workspace_analytics_terminal_trips(array $trips): array {
 }
 
 function workspace_analytics_loading_metrics(array $trips,array $totals,bool $terminal): array {
-    $values=[count($trips),count(array_diff_key(workspace_analytics_groups($trips,'B'),[''=>true]))];
-    return [...$values,...workspace_analytics_scope_money($totals,$terminal)];
+    $tripCount=count($trips);
+    $money=workspace_analytics_scope_money($totals,$terminal);
+    if ($terminal) {
+        $clientCount=count(array_diff_key(workspace_analytics_groups($trips,'B'),[''=>true]));
+        return [$tripCount,$clientCount,...$money];
+    }
+    $priorityCount=count(array_filter($trips,static fn(array $trip): bool=>
+        isset(WORKSPACE_ANALYTICS_PRIORITY_CLIENTS[vitrine_status_key((string)($trip['values']['B']??''))])));
+    return [$tripCount,$priorityCount,$tripCount-$priorityCount,...$money];
 }
 
 function workspace_analytics_day_cell(DateTimeImmutable $day,string $today,?array $query): array {
@@ -422,12 +429,13 @@ function workspace_analytics_loading_week(DateTimeImmutable $start,DateTimeImmut
             ];
         }
     }
-    $moneyHeaders=$terminal ? ['Клиенту','Терминалу','Маржа ТО']
-        : ['Доход','Расход','Маржа'];
-    return workspace_analytics_table($terminal ? 'Терминальная обработка по дням загрузки' : 'Автовывоз по дням загрузки',
-        ['Загрузка','Рейсов','Клиентов',...$moneyHeaders],$rows,
-        $terminal ? WORKSPACE_ANALYTICS_TERMINAL_NOTE : WORKSPACE_ANALYTICS_FREIGHT_NOTE,
-        [1,2,3,4,5],['Итого за неделю',...workspace_analytics_loading_metrics($trips,$totals,$terminal)]);
+    $headers=$terminal ? ['Загрузка','Рейсов','Клиентов','Клиенту','Терминалу','Маржа ТО']
+        : ['Загрузка','Рейсов','ХАР+ХАИР+ГОРИНЬЕ','Остальные','Доход','Расход','Маржа'];
+    $table=workspace_analytics_table($terminal ? 'Терминальная обработка по дням загрузки' : 'Автовывоз по дням загрузки',
+        $headers,$rows,$terminal ? WORKSPACE_ANALYTICS_TERMINAL_NOTE : WORKSPACE_ANALYTICS_FREIGHT_NOTE,
+        range(1,count($headers)-1),['Итого за неделю',...workspace_analytics_loading_metrics($trips,$totals,$terminal)]);
+    if (!$terminal) $table['columnKeys']=['c0','c1','c6','c7','c3','c4','c5'];
+    return $table;
 }
 
 function workspace_analytics_trip_link(array $trip,string $view=''): array {
