@@ -117,7 +117,7 @@
     q('filters').reset();
     q('trip-rows').replaceChildren(emptyRow(8,'Выберите перевозчика и период.'));
     mountSelect(q('carrier'),[{value:'',label:'Выберите перевозчика'},...carriers.map(item=>({value:item.id,label:item.name}))],
-      '','carrier-register-carrier-label',value=>{carrier=value;selection=null;renderSelection();});
+      '','carrier-register-carrier-label',value=>{carrier=value;renderSelection();});
     const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     q('filters').elements.from.value=today.slice(0,8)+'01';
     q('filters').elements.to.value=today;
@@ -136,27 +136,51 @@
     if (mode==='decimal') field.size=10;
     return field;
   }
+  function tripFilters() {
+    const fields=q('filters').elements;
+    return {carrier,from:fields.from.value,to:fields.to.value};
+  }
+  function filtersMatch(filters) {
+    const current=tripFilters();
+    return Boolean(filters && filters.carrier===current.carrier && filters.from===current.from && filters.to===current.to);
+  }
   function renderSelection() {
     const visible=[...q('trip-rows').querySelectorAll('input[type=checkbox]')];
     const count=visible.filter(control=>control.checked).length;
-    q('select-all').disabled=!visible.length || !selection;
+    const current=filtersMatch(selection);
+    q('select-all').disabled=!visible.length || !current;
     q('select-all').checked=visible.length>0 && count===visible.length;
     q('select-all').indeterminate=count>0 && count!==visible.length;
-    q('selection').textContent='Выбрано рейсов: '+count;
-    tripForm.querySelector('button').disabled=!count || !selection || count>500;
-    for (const control of visible) for (const field of control.closest('tr').querySelectorAll('input[inputmode=decimal]')) {
-      field.disabled=!control.checked;
+    q('selection').textContent=selection && !current
+      ? 'Фильтры изменились. Показан список за '+date(selection.from)+' – '+date(selection.to)+
+        '. Нажмите «Найти рейсы», чтобы обновить его.'
+      : 'Выбрано рейсов: '+count;
+    tripForm.querySelector('button').disabled=!count || !current || count>500;
+    for (const control of visible) {
+      control.disabled=!current;
+      for (const field of control.closest('tr').querySelectorAll('input[inputmode=decimal]')) {
+        field.disabled=!current || !control.checked;
+      }
     }
   }
-  function renderTrips(trips) {
+  function tripDraft() {
+    return [...q('trip-rows').querySelectorAll('tr[data-trip]')].map(tr=>({
+      id:Number(tr.dataset.trip),selected:tr.querySelector('input[type=checkbox]').checked,
+      idle:tr.querySelector('[name=idle]').value,overweight:tr.querySelector('[name=overweight]').value,
+    }));
+  }
+  function renderTrips(trips,previous) {
     const body=q('trip-rows');
     body.replaceChildren(...trips.map(trip=>{
+      const draft=previous.get(trip.id);
       const selected=input('selected','','Выбрать рейс '+trip.row);
       selected.type='checkbox';
       selected.classList.remove('field-input');
+      selected.checked=draft?.selected??false;
       selected.addEventListener('change',renderSelection);
       const tr=row([selected,trip.row,date(trip.date),trip.values.H,trip.values.K||'—',cash(trip.rate),
-        input('idle','','Простой по рейсу '+trip.row,'decimal'),input('overweight','','Перевес по рейсу '+trip.row,'decimal')]);
+        input('idle',draft?.idle??'','Простой по рейсу '+trip.row,'decimal'),
+        input('overweight',draft?.overweight??'','Перевес по рейсу '+trip.row,'decimal')]);
       tr.dataset.trip=trip.id;
       return tr;
     }));
@@ -164,17 +188,18 @@
     renderSelection();
   }
   q('filters').addEventListener('input',event=>{
-    if (event.target.type==='date') { selection=null;renderSelection(); }
+    if (event.target.type==='date') renderSelection();
   });
   q('filters').addEventListener('submit',event=>{
     event.preventDefault();
-    const current={carrier,from:event.currentTarget.elements.from.value,to:event.currentTarget.elements.to.value};
+    const current=tripFilters();
     run(async()=>{
       if (!current.carrier) throw new Error('Выберите перевозчика.');
       const result=await api('trips',null,current);
-      if (current.carrier!==carrier || current.from!==q('filters').elements.from.value || current.to!==q('filters').elements.to.value) return;
+      if (!filtersMatch(current)) return;
+      const previous=new Map(selection?.carrier===current.carrier ? tripDraft().map(trip=>[trip.id,trip]) : []);
       selection=current;
-      renderTrips(result.trips);
+      renderTrips(result.trips,previous);
     },event.submitter);
   });
   q('select-all').addEventListener('change',event=>{
@@ -183,10 +208,9 @@
   });
   tripForm.addEventListener('submit',event=>{
     event.preventDefault();
-    const trips=[...q('trip-rows').querySelectorAll('tr[data-trip]')].filter(tr=>tr.querySelector('input[type=checkbox]').checked)
-      .map(tr=>({id:Number(tr.dataset.trip),idle:tr.querySelector('[name=idle]').value,overweight:tr.querySelector('[name=overweight]').value}));
+    const trips=tripDraft().filter(trip=>trip.selected).map(({id,idle,overweight})=>({id,idle,overweight}));
     run(async()=>{
-      if (!selection || !trips.length) return;
+      if (!filtersMatch(selection) || !trips.length) return;
       const result=await api('create',{...selection,trips});
       await openRegister(result.id);
       notice('Реестр сформирован.');

@@ -344,7 +344,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=carrier-register-filled-2&view-mount=1')) ?>"></script>
   <?php if ($carrierRegisterView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=4')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=5')) ?>"></script>
   <?php endif; ?>
 
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
