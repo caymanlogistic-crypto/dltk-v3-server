@@ -87,7 +87,7 @@ function workspace_receivables_table(array $query): array {
             ],
         ];
         $balance=workspace_analytics_money($remaining);
-        $rows[]=[$label,workspace_analytics_money($debt),$limitCell,
+        $rows[]=[$label,$debt,$limitCell,
             $remaining!==null && $remaining<0 ? ['text'=>$balance,'emphasized'=>true] : $balance];
         $debtTotal+=$debt??0;
         if ($limit!==null) {
@@ -112,12 +112,17 @@ function workspace_receivables_table(array $query): array {
         !$ready=>'Отчёт ещё не загружен.',
         default=>'В срезе нет дебиторской задолженности.',
     };
-    return workspace_analytics_table('Дебиторка и лимиты',['Клиент','Долг','Лимит','Остаток'],$rows,$note,[1,2,3],[
+    $table=workspace_analytics_table('Дебиторка и лимиты',['Клиент','Долг','Лимит','Остаток'],$rows,$note,[1,2,3],[
         'Итого · клиентов: '.count($rows),
         $ready ? workspace_analytics_money($debtTotal) : null,
         $configured ? workspace_analytics_money($limitTotal) : null,
         $ready && $configured ? workspace_analytics_money($remainingTotal) : null,
-    ])+['receivablesSearch'=>$search,'emptyMessage'=>$emptyMessage];
+    ],clientCountColumn:1);
+    $table['rows']=array_map(static function(array $row): array {
+        $row[1]=workspace_analytics_money($row[1]);
+        return $row;
+    },$table['rows']);
+    return $table+['receivablesSearch'=>$search,'emptyMessage'=>$emptyMessage];
 }
 
 function workspace_receivables_save_limit(array $body): array {
