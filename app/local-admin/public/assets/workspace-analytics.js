@@ -57,6 +57,7 @@
       const openMarginRules = params.get('editMarginRules')==='1';
       params.delete('editMarginRules');
       let sequence = 0;
+      let savingReceivableLimit = false;
 
       function openMarginCatalog(trigger,focus) {
         window.VitrineQuickCatalog.open(marginCatalogUrl,() => {
@@ -448,7 +449,8 @@
           });
           form.addEventListener('submit',async event => {
             event.preventDefault();
-            if (save.disabled) return;
+            if (savingReceivableLimit) return;
+            savingReceivableLimit = true;
             save.disabled = cancel.disabled = true;
             const request = sequence;
             const payload = {party:key,amount:input.value};
@@ -474,6 +476,7 @@
               error(failure);
               input.focus();
             } finally {
+              savingReceivableLimit = false;
               save.disabled = cancel.disabled = false;
             }
           });
