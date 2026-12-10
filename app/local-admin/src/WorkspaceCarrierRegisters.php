@@ -220,14 +220,39 @@ function workspace_carrier_register_details(array $table,int $id): array {
         'snapshot'=>$snapshot,'review'=>$review,'files'=>$files,'canPost'=>$canPost];
 }
 
-function workspace_carrier_register_list(): array {
-    $all=workspace_carrier_register_manage_all();
+function workspace_carrier_register_search_query(): string {
+    $query=$_GET['q']??null;
+    return is_string($query) ? mb_substr(trim($query),0,160) : '';
+}
+
+function workspace_carrier_register_list(string $query): array {
+    $conditions=[];
+    $parameters=[];
+    if (!workspace_carrier_register_manage_all()) {
+        $conditions[]='created_by=?';
+        $parameters[]=(int)workspace_current_user()['id'];
+    }
+    if (preg_match('/^(?:рп|rp)\s*[-–—]?\s*([0-9]{6,})$/uiD',$query,$exact)) {
+        $conditions[]='CAST(id AS CHAR)=?';
+        $parameters[]=ltrim($exact[1],'0');
+    } elseif ($query!=='') {
+        $patterns=["LOWER(carrier_name) LIKE LOWER(?) ESCAPE '!'"];
+        $parameters[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        $number=preg_replace('/^(?:рп|rp)\s*[-–—]?\s*/ui','',$query);
+        if (is_string($number) && preg_match('/^[0-9]+$/D',$number)) {
+            $patterns[]="LPAD(CAST(id AS CHAR),GREATEST(6,CHAR_LENGTH(CAST(id AS CHAR))),'0') LIKE ?";
+            $parameters[]='%'.$number.'%';
+        }
+        $conditions[]='('.implode(' OR ',$patterns).')';
+    }
+    $where=$conditions ? ' WHERE '.implode(' AND ',$conditions) : '';
     $records=wquery('SELECT id,carrier_name,status,date_from,date_to,created_at FROM carrier_trip_registers'.
-        ($all ? '' : ' WHERE created_by=?').' ORDER BY id DESC LIMIT 200',
-        $all ? [] : [(int)workspace_current_user()['id']])->fetchAll();
+        $where.' ORDER BY id DESC LIMIT 201',$parameters)->fetchAll();
+    $hasMore=count($records)>200;
+    if ($hasMore) array_pop($records);
     foreach ($records as &$record) $record['number']=workspace_carrier_register_number((int)$record['id']);
     unset($record);
-    return $records;
+    return ['registers'=>$records,'hasMore'=>$hasMore];
 }
 
 function workspace_carrier_register_current(array $body): array {
@@ -275,7 +300,8 @@ function workspace_carrier_registers_api(): never {
             json_response(['trips'=>array_values($trips)]);
         }
         json_response(match ($action) {
-            'list'=>['registers'=>workspace_carrier_register_list(),'carriers'=>array_values(workspace_carrier_register_carriers($table))],
+            'list'=>workspace_carrier_register_list(workspace_carrier_register_search_query())+
+                ['carriers'=>array_values(workspace_carrier_register_carriers($table))],
             'details'=>workspace_carrier_register_details($table,$id),
             'diadoc'=>['documents'=>workspace_carrier_register_diadoc_options($id)],
             default=>throw new ApiError('not_found','Действие не найдено.',404),

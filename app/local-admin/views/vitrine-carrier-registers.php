@@ -37,12 +37,21 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
   <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Управление реестрами перевозчиков">
     <h1>Таблица: <strong>Автовывоз</strong></h1>
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
-    <div class="vitrine-grid-tools" data-register-list-actions>
-      <?php $settingsViewLabel=$currentTable['title']; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
-      <button class="btn btn-primary" type="button" data-register-new>Создать реестр</button>
-    </div>
+    <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/carrier-registers')) ?>" data-register-list-actions>
+      <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
+      <?php
+      $searchValue=workspace_carrier_register_search_query();
+      $searchLabel='Номер РП или перевозчик';
+      $searchProgress='Поиск реестров…';
+      require __DIR__.'/vitrine-search-field.php';
+      $settingsViewLabel=$currentTable['title'];
+      require __DIR__.'/vitrine-grid-settings-button.php';
+      ?>
+      <button class="btn btn-primary" type="button" data-register-new disabled>Создать реестр</button>
+    </form>
   </section>
   <section data-register-list class="vitrine-grid-region" aria-label="Список реестров">
+    <div class="vitrine-message vitrine-empty" role="status" data-register-search-limit hidden>Показано 200 последних реестров. Уточните номер или перевозчика, чтобы найти нужный.</div>
     <?php require __DIR__.'/vitrine-table.php'; ?>
   </section>
   <section data-register-create class="vitrine-grid-region" hidden aria-label="Новый реестр перевозчика">

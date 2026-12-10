@@ -4674,6 +4674,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   }
 }
 @media(max-width:1610px) {
+  .vitrine .vitrine-avtovyvoz-toolbar > form[data-register-list-actions],
   .vitrine .vitrine-avtovyvoz-toolbar > form:has(> [data-terminal-pickup-filter]):has(> [data-vitrine-column-filter-reset]:not([hidden])) {
     grid-column:1 / -1;
     flex-wrap:wrap;

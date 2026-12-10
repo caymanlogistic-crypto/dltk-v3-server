@@ -139,11 +139,14 @@
   }
   const listBody=q('list-rows');
   const listColumns=listBody.closest('table').dataset.originalColumns.split(',');
-  function registerRow(item,rowIndex) {
+  const searchField=q('list-actions').elements.q;
+  let latestListRequest=0;
+  function registerRow(item,rowIndex,query) {
     const link=node('a',item.number,'vitrine-cell-link');
     const url=new URL(root.dataset.registerPage,location.href);
     const layoutScope=new URL(location.href).searchParams.get('layoutScope');
     if (layoutScope) url.searchParams.set('layoutScope',layoutScope);
+    if (query) url.searchParams.set('q',query);
     url.searchParams.set('id',item.id);
     link.href=url.href;
 
@@ -155,14 +158,32 @@
     tr.prepend(number);
     return tr;
   }
-  async function loadList() {
-    const data=await api();
+  async function loadList(query=searchField.value.trim()) {
+    const sequence=++latestListRequest;
+    const isCurrent=()=>sequence===latestListRequest && query===searchField.value.trim();
+    let data;
+    try {
+      data=await api('list',null,{q:query});
+    } catch (error) {
+      if (isCurrent()) throw error;
+      return;
+    }
+    if (!isCurrent()) return;
     carriers=data.carriers;
-    const rows=data.registers.map(registerRow);
+    q('new').disabled=false;
+    const rows=data.registers.map((item,index)=>registerRow(item,index,query));
     window.VitrineDisplay.prepareRows(rows);
     listBody.replaceChildren(...rows);
-    q('list-rows-empty').hidden=rows.length!==0;
+    const empty=q('list-rows-empty');
+    empty.hidden=rows.length!==0;
+    empty.textContent=query ? 'По вашему запросу ничего не найдено.' : 'Реестров пока нет.';
+    q('search-limit').hidden=!data.hasMore;
+    const url=new URL(location.href);
+    if (query) url.searchParams.set('q',query);
+    else url.searchParams.delete('q');
+    if (url.href!==location.href) history.replaceState(history.state,'',url);
   }
+  window.VitrineCarrierRegisterSearch=loadList;
   function openNew() {
     carrier='';
     selection=null;
@@ -619,4 +640,4 @@
     const initial=new URLSearchParams(location.search).get('id');
     if (initial) await openRegister(initial);
   });
-});
+}, ['VitrineCarrierRegisterSearch']);
