@@ -4,6 +4,7 @@ require_once __DIR__.'/IntegrationClients.php';
 require_once __DIR__.'/IntegrationMail.php';
 require_once __DIR__.'/IntegrationOnec.php';
 require_once __DIR__.'/IntegrationKontur.php';
+require_once __DIR__.'/IntegrationDiadoc.php';
 
 const INTEGRATION_FIELDS=[
     'telegram'=>['token'],
@@ -12,6 +13,7 @@ const INTEGRATION_FIELDS=[
     'max'=>['token'],
     'onec-demo'=>['login','password'],
     'kontur-logistics'=>['apiKey'],
+    'diadoc'=>['clientId','clientSecret','refreshToken'],
 ];
 const INTEGRATION_REQUIRED_FIELDS=[
     'telegram'=>['token'],
@@ -20,6 +22,7 @@ const INTEGRATION_REQUIRED_FIELDS=[
     'max'=>['token'],
     'onec-demo'=>['login','password'],
     'kontur-logistics'=>['apiKey'],
+    'diadoc'=>['clientId','clientSecret','refreshToken'],
 ];
 
 function integrations_superadmin(): bool {
@@ -57,9 +60,9 @@ function integrations_read(): array {
     if (!file_exists($path)) {
         return array_fill_keys(array_keys(INTEGRATION_FIELDS),$empty);
     }
-    $raw=@file_get_contents($path,false,null,0,16385);
+    $raw=@file_get_contents($path,false,null,0,65537);
     $envelope=is_string($raw) ? base64_decode($raw,true) : false;
-    if ($envelope===false || strlen($envelope)<=28 || strlen($raw)>16384) integrations_storage_error();
+    if ($envelope===false || strlen($envelope)<=28 || strlen($raw)>65536) integrations_storage_error();
     $data=@openssl_decrypt(substr($envelope,28),'aes-256-gcm',integrations_encryption_key(false),OPENSSL_RAW_DATA,
         substr($envelope,0,12),substr($envelope,12,16),'dltk-integrations-v1');
     $state=is_string($data) ? json_decode($data,true,16) : null;
@@ -67,6 +70,7 @@ function integrations_read(): array {
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail']) $state['max']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max']) $state['onec-demo']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max','onec-demo']) $state['kontur-logistics']=$empty;
+    if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max','onec-demo','kontur-logistics']) $state['diadoc']=$empty;
     if (!is_array($state) || array_keys($state)!==array_keys(INTEGRATION_FIELDS)) integrations_storage_error();
     return $state;
 }
@@ -150,6 +154,7 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
                 'version'=>$version+1,'enabled'=>$enabled,'keys'=>$keys,
                 'lastCheck'=>$changed ? null : $old['lastCheck'],
             ];
+            if (!$changed && isset($old['oidc'])) $state[$provider]['oidc']=$old['oidc'];
         }
         return $state;
     })[$provider];
@@ -188,6 +193,9 @@ function integrations_check(string $provider, int $version, ?callable $transport
     if ($provider==='kontur-logistics') {
         $check=integration_kontur_check($keys['apiKey'],$transport);
         return integrations_store_check($provider,$version,$check+['checkedAt'=>gmdate('c')]);
+    }
+    if ($provider===INTEGRATION_DIADOC_PROVIDER) {
+        return integrations_store_check($provider,$version,integration_diadoc_check($version)+['checkedAt'=>gmdate('c')]);
     }
     $outcome='ok';
     $message=match($provider) {
@@ -268,7 +276,18 @@ function integrations_route(string $path, ?callable $transport=null, ?callable $
     } elseif ($action==='toggle' && is_bool($body['enabled']??null)) {
         $settings=integrations_save($provider,$version,$body['enabled'],[]);
     } elseif ($action==='check') {
+        $checkStarted=hrtime(true);
         $settings=integrations_check($provider,$version,$transport,$mailAuthenticate);
+        if ($provider===INTEGRATION_DIADOC_PROVIDER) {
+            require_once __DIR__.'/IntegrationConnectionJournal.php';
+            $actor=workspace_current_user();
+            $check=$settings['lastCheck'];
+            $duration=(int)((hrtime(true)-$checkStarted)/1000000);
+            integration_connection_journal_add((int)$actor['id'],$actor['name'],'Интеграции · '.INTEGRATION_DIADOC_TITLE,
+                $check['outcome'],$duration,['provider'=>$provider,'operation'=>'check','url'=>INTEGRATION_DIADOC_API],[
+                    ['resource'=>'Ящики организации','outcome'=>$check['outcome'],'tls'=>$check['outcome']==='ok','durationMs'=>$duration],
+                ]);
+        }
     } else {
         throw new ApiError('integration_input','Укажите действие интеграции.',422);
     }

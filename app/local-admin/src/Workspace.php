@@ -672,6 +672,11 @@ function workspace_api(string $path): never {
         header('Cache-Control: no-store');
         json_response(workspace_analytics_width_preferences($_GET,$method==='POST' ? wbody() : null));
     }
+    if ($path==='/api/workspace/analytics-order') {
+        require_once __DIR__.'/WorkspaceAnalytics.php';
+        header('Cache-Control: no-store');
+        json_response(workspace_analytics_column_order_preferences($_GET,$method==='POST' ? wbody() : null));
+    }
     if($path==='/api/workspace/undo')workspace_undo_endpoint($method);
     if($path==='/api/workspace/column-filters')workspace_column_filters_endpoint($method);
     if($path==='/api/workspace/bootstrap'&&$method==='GET')json_response(['user'=>workspace_current_user(),'tables'=>workspace_tables(),'catalogs'=>workspace_catalogs(),'roles'=>workspace_can('system','roles','view') ? wquery('SELECT id,name FROM roles ORDER BY id')->fetchAll() : [],'policyMode'=>'open','googleSyncEnabled'=>false]);

@@ -184,6 +184,55 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual({'writer_wait':30, 'writer_hold':50}, classified['stages'])
         self.assertNotIn('failure', clean(event(status=503, failure='private server message')))
 
+    def test_grid_opening_links_to_the_same_request_and_counts_only_complete_slow_phases(self):
+        phases = dict(open_response=250, open_tab=10, open_session=25, open_assets=1200,
+                      open_rows=90, open_paint=16, open_row_count=22, open_cell_count=484)
+        for i in range(3):
+            request_id = f"{i:024x}"
+            self.store.record(event(request_id=request_id, operation='open_grid', actor=11,
+                                    section='trips', elapsed=100), NOW, 'abc')
+            self.store.accept({'source':'client_batch','session':'a'*24,'actor':11,'events':[
+                event(source='browser', request_id=request_id, operation='grid_interactive',
+                      opening_kind='grid_interactive', grid_section='trips', script_group='startup',
+                      elapsed=1600, stages=phases if i < 2 else {'open_response': 200})
+            ]}, NOW+30, 'abc')
+        self.store.record(event(source='browser', request_id='e'*24, operation='grid_view_switch',
+                                opening_kind='grid_view_switch', elapsed=500,
+                                stages=dict(open_response=100, open_prepare=20, open_rows=250, open_paint=16)), NOW, 'abc')
+        self.store.flush(NOW+30, None)
+        report = self.store.report(NOW+30, 'abc', True, {})
+        self.assertEqual({'grid_interactive': {'stage':'open_assets','count':2,'compared':2}},
+                         report['openingStages']['day'])
+        linked = [trace for trace in report['dayDetails'] if 'server' in trace and 'browser' in trace]
+        self.assertEqual(3, len(linked))
+        self.assertTrue(all(trace['recorded'] == NOW for trace in linked))
+        self.assertTrue(all('actor' not in trace['browser'] for trace in linked))
+        self.assertTrue(any(trace['browser']['stages'].get('open_cell_count') == 484 for trace in linked))
+
+    def test_grid_and_rejection_context_is_allowlisted_and_hidden_is_not_an_error(self):
+        opening = clean(event(source='browser', operation='grid_open_incomplete',
+                              opening_kind='grid_reload', opening_result='hidden', script_group='arbitrary.js',
+                              grid_section='tampered', outcome='error', message='private text'))
+        self.assertEqual('cancelled', opening['outcome'])
+        self.assertEqual('grid_reload', opening['opening_kind'])
+        self.assertNotIn('script_group', opening)
+        self.assertNotIn('grid_section', opening)
+        self.assertNotIn('message', opening)
+        self.assertIsNone(clean(event(source='browser', operation='grid_open_incomplete', opening_result='arbitrary')))
+        rejection = clean(event(operation='save_cell', status=400, failure='validation', reason='invalid_cargo-value',
+                                field='AH', input_kind='paste', value='private text', row=123))
+        self.assertEqual(('invalid_cargo-value','AH','paste'),
+                         (rejection['reason'],rejection['field'],rejection['input_kind']))
+        self.assertFalse({'value','row'} & rejection.keys())
+        range_rejection = clean(event(operation='save_range', status=400, failure='validation',
+                                      reason='cargo-value_out_of_range', field='AH', input_kind='paste'))
+        self.assertEqual('cargo-value_out_of_range', range_rejection['reason'])
+        self.assertEqual('AH', range_rejection['field'])
+        analytics = clean(event(operation='analytics_trip', status=404, failure='client',
+                                reason='trip_cancelled', field='AH'))
+        self.assertEqual('trip_cancelled', analytics['reason'])
+        self.assertNotIn('field', analytics)
+
     def test_browser_event_without_phases_is_collected_from_older_packet_shape(self):
         sample=clean(event(source='browser',operation='grid_interactive',elapsed=650,stages=[]))
         self.assertEqual('grid_interactive', sample['op'])

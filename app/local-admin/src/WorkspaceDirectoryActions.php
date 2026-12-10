@@ -57,6 +57,9 @@ function workspace_catalog_row_action(string $directory, array $body): array {
         $kind = 'status';
     } else {
         $model = workspace_directory_grid_model($directory);
+        if (!empty($model['carrierTemplate'])) {
+            throw new ApiError('invalid_action','Откройте «Порядок и состав» для изменения списка столбцов.');
+        }
         $catalogId = $model['catalogId'];
         workspace_require('catalog',(string)$catalogId,'edit');
         $kind = $model['catalogKind'] ?? 'clients';
@@ -139,6 +142,9 @@ function workspace_assert_catalog_entry_unused(string $kind, int $catalogId, arr
         return;
     }
     $id = (int)$entry['id'];
+    if ($kind==='edo-counterparties' && ($observers=workspace_trip_observer_usage($id))) {
+        throw new ApiError('entry_in_use','Запись «'.$entry['name'].'» используется. Связанных строк — '.$observers.'. Удалить её нельзя.',409);
+    }
     if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) workspace_fleet_assert_unused($kind,$entry);
     if ($kind==='managers') {
         $clients=(int)wquery('SELECT COUNT(*) FROM client_manager_links WHERE manager_id=?',[$id])->fetchColumn();

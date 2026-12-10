@@ -82,6 +82,11 @@ try {
         onec_pages_route($path);
         return;
     }
+    if (in_array($path,['/diadoc-data','/diadoc-data/document','/diadoc-data/archive'],true)) {
+        require_once __DIR__.'/src/WorkspaceDiadocPages.php';
+        diadoc_data_route($path);
+        return;
+    }
     if (in_array($path,['/kontur-data','/kontur-data/transportation','/kontur-data/organization','/kontur-data/archive'],true)) {
         require_once __DIR__.'/src/WorkspaceKonturPages.php';
         kontur_data_route($path);
@@ -147,6 +152,11 @@ try {
         $defaultTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
         return;
+    }
+    if ($path==='/api/vitrine/carrier-register-template') {
+        require_once __DIR__.'/src/Vitrine.php';
+        require_once __DIR__.'/src/WorkspaceCarrierRegisterTemplate.php';
+        workspace_carrier_register_template();
     }
     if($path==='/api/vitrine/directory-excel') { require __DIR__.'/src/Vitrine.php'; workspace_directory_excel_endpoint(); }
     if($path==='/api/vitrine/terminal-tariff-excel') {

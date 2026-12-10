@@ -16,16 +16,67 @@
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r/g,'&#13;');
   }
 
-  function worksheet(rows, widths) {
+  const carrierPrintWidths = {
+    number:4, E:15, F:12, 'unloading-date':12, G:7, H:15, I:5, J:8, K:24, M:16, O:12, P:18, Y:12, 'idle-overweight':12,
+  };
+  const carrierPrintStyles = {F:4, 'unloading-date':4, G:5, Y:3, J:8, 'idle-overweight':3};
+
+  function templateCellStyle(print, row, column) {
+    if (row === 0) return 1;
+    if (row === 2) return print.totals.includes(column) ? 7 : 6;
+    return carrierPrintStyles[print.fields[column]] ?? 2;
+  }
+
+  function worksheet(rows, widths, print) {
     const content = rows.map((row,index) =>
-      '<row r="' + (index + 1) + '">' + row.map(value =>
-        typeof value === 'number' ? '<c><v>' + value + '</v></c>' :
-          '<c t="inlineStr"><is><t xml:space="preserve">' + xmlText(String(value)) + '</t></is></c>'
-      ).join('') + '</row>'
+      '<row r="' + (index + 1) + '"' + (print && index === 0 ? ' ht="26" customHeight="1"' : '') + '>'
+      + row.map((value, column) => {
+        const attrs = print ? ' r="' + excelColumn(column) + (index + 1) + '" s="'
+          + templateCellStyle(print, index, column) + '"' : '';
+        if (print && index === 2 && print.totals.includes(column)) {
+          const ref = excelColumn(column);
+          return '<c' + attrs + '><f>SUM(' + ref + '$2:INDEX(' + ref + ':' + ref + ',ROW()-1))</f><v>0</v></c>';
+        }
+        if (print && index === 1 && print.fields[column] === 'idle-overweight') {
+          return '<c' + attrs + '><f>IF(COUNT(INDEX(Доплаты!A:B,ROW(),1),INDEX(Доплаты!A:B,ROW(),2))=0,"",SUM(INDEX(Доплаты!A:B,ROW(),1),INDEX(Доплаты!A:B,ROW(),2)))</f><v>0</v></c>';
+        }
+        if (print && value === '') return '<c' + attrs + '/>';
+        return typeof value === 'number' ? '<c' + attrs + '><v>' + value + '</v></c>' :
+          '<c' + attrs + ' t="inlineStr"><is><t xml:space="preserve">' + xmlText(String(value)) + '</t></is></c>';
+      }).join('') + '</row>'
     );
-    const sizing = widths.length ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'
-      + widths.map((width,index) => '<col min="' + (index + 1) + '" max="' + (index + 1) + '" width="' + width + '" customWidth="1"/>').join('') + '</cols>' : '';
-    return '<worksheet xmlns="' + spreadsheet + '">' + sizing + '<sheetData>' + content.join('') + '</sheetData></worksheet>';
+    const controls = print ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : '';
+    const format = print ? '<sheetFormatPr defaultRowHeight="18"/>' : '';
+    const sizing = widths.length ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+      + format + '<cols>' + widths.map((width,index) => '<col min="' + (index + 1) + '" max="' + (index + 1) + '" width="' + width + '" customWidth="1"/>').join('') + '</cols>' : '';
+    const pageSetup = print ? '<pageMargins left="0.3" right="0.3" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>'
+      + '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0" blackAndWhite="1"/>' : '';
+    return '<worksheet xmlns="' + spreadsheet + '">' + controls + sizing + '<sheetData>' + content.join('') + '</sheetData>' + pageSetup + '</worksheet>';
+  }
+
+  function printStyles() {
+    const font = bold => '<font>' + (bold ? '<b/>' : '') + '<sz val="10"/><color rgb="FF000000"/><name val="IBM Plex Sans"/></font>';
+    const line = edge => '<' + edge + ' style="thin"><color rgb="FF595959"/></' + edge + '>';
+    const border = '<border>' + ['left','right','top','bottom'].map(line).join('') + '<diagonal/></border>';
+    const totalBorder = '<border><left/><right/><top style="medium"><color rgb="FF000000"/></top><bottom/><diagonal/></border>';
+    const cell = (fontId, fillId, borderId, numFmtId, horizontal) => '<xf fontId="' + fontId + '" fillId="' + fillId
+      + '" borderId="' + borderId + '" numFmtId="' + numFmtId + '" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1">'
+      + '<alignment vertical="center" horizontal="' + horizontal + '" wrapText="1"/></xf>';
+    const formats = [
+      cell(0,0,0,0,'left'), cell(1,2,1,0,'center'), cell(0,0,1,0,'left'),
+      cell(0,0,1,166,'right'), cell(0,0,1,164,'center'), cell(0,0,1,165,'center'),
+      cell(1,0,2,0,'right'), cell(1,0,2,166,'right'), cell(0,0,1,3,'right'),
+    ];
+    return '<styleSheet xmlns="' + spreadsheet + '"><numFmts count="3">'
+      + '<numFmt numFmtId="164" formatCode="dd.mm.yyyy"/><numFmt numFmtId="165" formatCode="hh:mm"/>'
+      + '<numFmt numFmtId="166" formatCode="#,##0.00"/></numFmts>'
+      + '<fonts count="2">' + font(false) + font(true) + '</fonts>'
+      + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+      + '<fill><patternFill patternType="solid"><fgColor rgb="FFE6E6E6"/><bgColor indexed="64"/></patternFill></fill></fills>'
+      + '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>' + border + totalBorder + '</borders>'
+      + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+      + '<cellXfs count="' + formats.length + '">' + formats.join('') + '</cellXfs>'
+      + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
   }
 
   const crcTable = Array.from({length:256}, (_,index) => {
@@ -39,13 +90,24 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function workbook(rows, widths) {
+  function workbook(rows, widths, print) {
+    const stylesType = print ? '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' : '';
+    const stylesLink = print ? '<Relationship Id="rId2" Type="' + relationships + '/styles" Target="styles.xml"/>' : '';
+    const sheetName = print ? 'Реестр' : 'Таблица';
+    const printTitles = print ? '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">Реестр!$1:$1</definedName></definedNames>' : '';
+    const extras = print?.fields.includes('idle-overweight');
+    const extrasType = extras ? '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' : '';
+    const extrasLink = extras ? '<Relationship Id="rId3" Type="' + relationships + '/worksheet" Target="worksheets/sheet2.xml"/>' : '';
+    const extrasSheet = extras ? '<sheet name="Доплаты" sheetId="2" r:id="rId3"/>' : '';
     const files = {
-      '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+      '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' + stylesType + extrasType + '</Types>',
       '_rels/.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-      'xl/workbook.xml': '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + relationships + '"><sheets><sheet name="Таблица" sheetId="1" r:id="rId1"/></sheets></workbook>',
-      'xl/_rels/workbook.xml.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-      'xl/worksheets/sheet1.xml': worksheet(rows, widths),
+      'xl/workbook.xml': '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + relationships + '"><sheets><sheet name="' + sheetName + '" sheetId="1" r:id="rId1"/>' + extrasSheet + '</sheets>' + printTitles + '</workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/worksheet" Target="worksheets/sheet1.xml"/>' + stylesLink + extrasLink + '</Relationships>',
+      'xl/worksheets/sheet1.xml': worksheet(rows, widths, print),
+      ...(print ? {'xl/styles.xml': printStyles()} : {}),
+      ...(extras ? {'xl/worksheets/sheet2.xml': worksheet([['Простой, ₽','Перевес, ₽'],['','']], [20,20],
+        {fields:['Y','Y'],totals:[]})} : {}),
     };
     // XLSX is an Open Packaging Convention ZIP. Store the XML parts without compression.
     const encoder = new TextEncoder(), parts = [], directory = [];
@@ -100,9 +162,56 @@
     }
     downloadBlob(await response.blob(),name);
   }
+  function excelColumn(index) {
+    let name = '';
+    for (let number = index + 1; number > 0; number = Math.floor((number - 1) / 26)) {
+      name = String.fromCharCode(65 + (number - 1) % 26) + name;
+    }
+    return name;
+  }
+
+  async function downloadCarrierRegisterTemplate(url, name) {
+    const response = await fetch(url);
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !Array.isArray(result?.columns)) {
+      throw new Error(result?.error?.message || 'Не удалось скачать шаблон реестра.');
+    }
+    const headings = result.columns.map(column => column.label);
+    const values = result.columns.map(column => column.field === 'number' ? 1 : '');
+    const rows = [headings, values];
+    const fields = result.columns.map(column => column.field);
+    const widths = headings.map((heading, index) => carrierPrintWidths[fields[index]]
+      ?? Math.min(22, Math.max(10, Math.ceil(heading.length / 2) + 3)));
+    const totals = fields.flatMap((field,index) => field === 'Y' || field === 'idle-overweight' ? [index] : []);
+    if (totals.length) {
+      const row = Array(values.length).fill('');
+      const label = fields.findLastIndex((field,index)=>index<totals[0] && !totals.includes(index));
+      const target = label>=0 ? label : fields.findIndex((field,index)=>!totals.includes(index));
+      if (target>=0) row[target] = 'Итого';
+      rows.push(row);
+    }
+    downloadBlob(workbook(rows, widths, {fields,totals}), name);
+  }
+
   window.VitrineTableExport = Object.freeze({download,downloadFile});
-  if (!button || !table) return;
+  if (!button || (!table && !button.dataset.carrierRegisterTemplate)) return;
   button.addEventListener('click', async () => {
+    if (button.dataset.carrierRegisterTemplate) {
+      button.disabled = true;
+      try {
+        const url = new URL(button.dataset.carrierRegisterTemplate, location.href);
+        if (button.hasAttribute('data-carrier-register-visible')) {
+          const visible = [...table.querySelectorAll('thead th[data-column]:not([hidden],[data-no-export])')];
+          url.searchParams.set('visible', visible.map(column => column.dataset.column).join(','));
+        }
+        await downloadCarrierRegisterTemplate(url, button.dataset.vitrineExport);
+      } catch (error) {
+        window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось скачать Excel.'});
+      } finally {
+        button.disabled = false;
+      }
+      return;
+    }
     const directory = document.body.hasAttribute('data-vitrine-catalog');
     const canExport = column => !column.hasAttribute('data-no-export');
     const columns = Array.from(table.querySelectorAll('thead th[data-column]:not([hidden])'))

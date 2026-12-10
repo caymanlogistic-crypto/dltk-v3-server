@@ -13,7 +13,7 @@ const input = [
 ];
 const columns = ['F','K','R'];
 const rowKeys = input.map(([key])=>key);
-const events = new Map(), writes=[], reads=[];
+const events = new Map(), writes=[], richWrites=[], reads=[], notifications=[], copyHistory=[];
 let active=null, hit=null;
 const rect={left:0,top:0,right:600,bottom:400};
 const scroll={getBoundingClientRect:()=>rect};
@@ -26,9 +26,9 @@ const table={
 const records=new Map(input.map(([rowKey,values])=>{
   const row={dataset:{rowNumber:rowKey}};
   const cells=new Map(columns.map((column,index)=>{
-    const cell={dataset:{row:rowKey,column,revision:'0'},textContent:values[index],
+    const cell={dataset:{row:rowKey,column,revision:'0'},textContent:values[index],protected:false,
       closest:selector=>selector==='tr' ? row : selector.startsWith('td[') ? cell : null,
-      querySelector:()=>null,hasAttribute:()=>false,setAttribute(){}};
+      querySelector:()=>null,hasAttribute(name){return this.protected && name==='data-no-copy';},setAttribute(){}};
     return [column,cell];
   }));
   row.querySelector=selector=>cells.get(selector.match(/"([A-Z]+)"/)?.[1]);
@@ -48,9 +48,22 @@ const window={
     active=cell;events.get('window:vitrine-cell-selected')();
   }},
   VitrineGridScope:{currentTripView:'',baseHash:()=>''},
-  PlanexNotifications:{show(){}},
+  PlanexNotifications:{show(notification){notifications.push(notification);}},
+  VitrineClipboardHistory:{trackCopy(restore){copyHistory.push(restore);}},
 };
-const context=vm.createContext({window,document,Promise,navigator:{clipboard:{writeText:async text=>writes.push(text)}}});
+class ClipboardItem {
+  constructor(formats){this.formats=formats;}
+}
+const navigator={clipboard:{
+  writeText:async text=>writes.push(text),
+  async write([item]) {
+    const plain=await item.formats['text/plain'];
+    const html=await item.formats['text/html'];
+    writes.push(await plain.text());
+    richWrites.push(html ? await html.text() : null);
+  },
+}};
+const context=vm.createContext({window,document,Promise,navigator,ClipboardItem,Blob,DOMException});
 const source=path.join(__dirname,'../app/local-admin/public/assets/vitrine-grid-range.js');
 vm.runInContext(readFileSync(source,'utf8'),context);
 
@@ -71,9 +84,12 @@ function drag(from,to,options) {
   send('window:pointermove',to,options);
   send('window:pointerup',to,{buttons:0});
 }
-async function copy() {
-  const data={};
-  const event={clipboardData:{setData(type,value){data[type]=value;}},preventDefault(){this.defaultPrevented=true;}};
+async function copy(existing={}) {
+  const data={...existing};
+  const event={clipboardData:{
+    setData(type,value){data[type]=value;},
+    clearData(){for (const type of Object.keys(data)) delete data[type];},
+  },preventDefault(){this.defaultPrevented=true;}};
   await window.VitrineRange.copy(active,event);
   return {data,prevented:event.defaultPrevented};
 }
@@ -100,5 +116,96 @@ async function copy() {
   click(cell('11','F'));
   click(cell('13','F'),{shiftKey:true});
   assert.equal((await copy()).data['text/plain'],'09.12.26\r\n10.12.26\r\n11.12.26');
-  console.log('PASS additive click, toggle, drag, overlap, offscreen text copy, protected columns and ordinary Shift copy');
+
+  cell('11','F').textContent='';
+  cell('12','F').textContent=' ';
+  cell('14','F').textContent='';
+  click(cell('11','K'));
+  await copy();
+  click(cell('11','F'));
+  click(cell('12','F'),{ctrlKey:true});
+  const stale={'text/plain':'Учебный склад','text/html':'<table>stale</table>','application/x-dltk-cell':'stale'};
+  assert.deepEqual((await copy(stale)).data,{'text/plain':''});
+  assert.equal(window.VitrineRange.clipboardText(),undefined);
+  assert.equal(window.VitrineRange.clipboardHtml(),'');
+  assert.equal(notifications.at(-1).message,'В выбранных ячейках нет данных.');
+  const restore=copyHistory.at(-1);
+  await restore('undo');
+  assert.equal(writes.at(-1),'Учебный склад');
+  assert.equal(window.VitrineRange.clipboardText(),'Учебный склад');
+  await restore('redo');
+  assert.equal(writes.at(-1),'');
+  assert.equal(window.VitrineRange.clipboardText(),undefined);
+
+  click(cell('11','K'));
+  await copy();
+  click(cell('11','F'));
+  click(cell('12','F'),{ctrlKey:true});
+  await window.VitrineRange.copy(active);
+  assert.equal(writes.at(-1),'');
+  assert.equal(window.VitrineRange.clipboardText(),undefined);
+  assert.equal(notifications.at(-1).tone,'info');
+
+  click(cell('11','K'));
+  await copy();
+  click(cell('11','F'));
+  assert.deepEqual((await copy(stale)).data,{'text/plain':''});
+  assert.equal(window.VitrineRange.clipboardText(),undefined);
+  click(cell('11','F'));
+  click(cell('12','F'),{shiftKey:true});
+  assert.deepEqual((await copy(stale)).data,{'text/plain':''});
+  cell('12','F').textContent='0';
+  click(cell('11','F'));
+  click(cell('12','F'),{shiftKey:true});
+  assert.equal((await copy()).data['text/plain'],'\r\n0','Mixed rectangles preserve an empty position and zero');
+  cell('12','F').textContent=' ';
+
+  click(cell('11','K'));
+  await copy();
+  const toastCount=notifications.length;
+  const undoCount=copyHistory.length;
+  click(cell('11','F'));
+  click(cell('11','F'),{ctrlKey:true});
+  assert.deepEqual((await copy(stale)).data,stale,'An empty selection is not a selection of empty cells');
+  assert.equal(window.VitrineRange.clipboardText(),'Учебный склад');
+  click(cell('11','R'));
+  click(cell('12','R'),{ctrlKey:true});
+  assert.deepEqual((await copy(stale)).data,stale,'Protected columns do not clear a prior copy');
+  cell('11','F').protected=true;
+  click(cell('11','F'));
+  click(cell('11','R'),{ctrlKey:true});
+  assert.deepEqual((await copy(stale)).data,stale,'Protected cells do not count as empty values');
+  cell('12','F').protected=true;
+  click(cell('11','F'));
+  click(cell('12','F'),{shiftKey:true});
+  assert.deepEqual((await copy(stale)).data,stale,'An entirely protected rectangle leaves the clipboard intact');
+  assert.equal(notifications.length,toastCount);
+  assert.equal(copyHistory.length,undoCount);
+  cell('11','F').protected=false;
+  cell('12','F').protected=false;
+
+  window.ClipboardItem=ClipboardItem;
+  click(cell('11','F'));
+  click(cell('14','F'),{ctrlKey:true});
+  assert.equal((await copy(stale)).prevented,true);
+  assert.equal(writes.at(-1),'');
+  assert.equal(richWrites.at(-1),null);
+  assert.equal(window.VitrineRange.clipboardText(),undefined);
+  cell('13','F').textContent='';
+  click(cell('11','F'));
+  click(cell('14','F'),{shiftKey:true});
+  await copy(stale);
+  assert.equal(writes.at(-1),'');
+  assert.equal(richWrites.at(-1),'','Offscreen clearing does not emit a table of empty cells');
+  assert.equal(notifications.at(-1).message,'В выбранных ячейках нет данных.');
+
+  click(cell('11','K'));
+  await copy();
+  click(cell('11','F'));
+  navigator.clipboard.writeText=async ()=>{throw new Error('Permission denied');};
+  const failedToastCount=notifications.length;
+  await assert.rejects(window.VitrineRange.copy(active),/Permission denied/);
+  assert.equal(window.VitrineRange.clipboardText(),'Учебный склад');
+  assert.equal(notifications.length,failedToastCount);
+  console.log('PASS additive and Shift copy, mounted and offscreen clearing, preserved positions, protected cells and clipboard history');
 })().catch(error=>{console.error(error);process.exitCode=1;});

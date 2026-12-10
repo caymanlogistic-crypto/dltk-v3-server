@@ -61,8 +61,9 @@ function checkClipboardIdentity() {
   const values=[[{value:'сдан',source:{row:7700}},{value:'QACU1411000'}]];
   const clipboard={text:'сдан\tQACU1411000',rowCopyId:mimeId,rowColumns:['A','H'],values};
   const helpers=range.slice(range.indexOf('  function matchesClipboard('),range.indexOf('  function isWholeRowText('));
-  const {copiedRowColumns,parse}=vm.runInNewContext(linkedCopyDeclaration[0]+'\n'+helpers+'\n({copiedRowColumns,parse})',{
-    clipboard,isRangeData:data=>data.values.length>1 || data.values[0].length>1,
+  const observerHelpers=range.slice(range.indexOf('  const observerClipboardAttribute='),range.indexOf('  function rangeHtml('));
+  const {copiedRowColumns,parse}=vm.runInNewContext(linkedCopyDeclaration[0]+'\n'+observerHelpers+helpers+'\n({copiedRowColumns,parse})',{
+    clipboard,isTripGrid:true,isRangeData:data=>data.values.length>1 || data.values[0].length>1,
     rowClipboardClass:id=>'dltk-clipboard-rows-'+id,
     DOMParser:class {
       parseFromString(html) {

@@ -310,6 +310,7 @@ function vitrine_save_range(?string $directory, array $body): array {
                     if ($activity !== null && $activity->auditCount > $beforeAudit) $activity->cell($cell['editAction'],true);
                 }
             } catch (ApiError $error) {
+                if (class_exists(DiagnosticsRequest::class, false)) DiagnosticsRequest::$active?->setField($column);
                 $day=workspace_trip_day_draft_date($row);
                 $draftNumber=$flatInsert ? array_search($row,$wholeRows,true)+1 : abs($row);
                 $label = $row<0

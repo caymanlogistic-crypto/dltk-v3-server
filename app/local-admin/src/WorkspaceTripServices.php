@@ -456,6 +456,18 @@ function workspace_trip_services_client_amount(
     return $amounts===null ? '—' : workspace_trip_amount_label(array_sum($amounts));
 }
 
+function workspace_trip_services_agreed_processing_amount(array $services,array $clientPriceOverrides): ?int {
+    $amount=null;
+    foreach ($clientPriceOverrides as $id=>$override) {
+        if (!is_string($id) || (WORKSPACE_TRIP_SERVICE_VARIANTS[workspace_trip_service_code($id)]??null)!=='BK'
+            || !isset($services[$id]) || !is_int($override) || $override<0) continue;
+        $factor=workspace_trip_service_factor($services[$id]['factor']);
+        if ($factor===null || $factor==='0') continue;
+        $amount=($amount??0)+$override;
+    }
+    return $amount;
+}
+
 function workspace_trip_services_client_items(
     array $values,?array $storage,array $overrides,array $services,int $commissionRate,array $commissionOverrides,
     array $clientPriceOverrides=[]
@@ -797,7 +809,9 @@ function workspace_trip_services_save(array $body): array {
             if (!$prior && $factor==='0' && $normalized===$baselineBase) continue;
             $rate=$rates[$code]??[];
             $canReprice=$definition[0]==='BK' && isset($dates['BB'],$prior['from']) && empty($prior['modified']['base']);
-            $useQuote=!$manualRate && (!$prior || $canReprice) && $baseMinor!==null && ($rate['minor']??null)===$baseMinor;
+            $canFillSaved=$definition[0]==='BK' && $priorBase==='' && $factor!=='0';
+            $useQuote=!$manualRate && (!$prior || $canReprice || $canFillSaved)
+                && $baseMinor!==null && ($rate['minor']??null)===$baseMinor;
             if ($canReprice && !$manualRate && $factor!=='0' && $rate===[]) {
                 throw new ApiError('invalid_tariff_context','На новую дату выпуска нет ставки «'.$definition[1].'». Введите ставку вручную или проверьте дату.',422);
             }
@@ -816,6 +830,7 @@ function workspace_trip_services_save(array $body): array {
             }
             $entry=['base'=>$normalized,'factor'=>$factor,'from'=>$from];
             if ($discount!==null) $entry['discount']=$discount;
+            if ($canFillSaved && $useQuote) unset($prior['modified']['base']);
             $services[$id]=workspace_trip_service_record($entry,$prior,
                 ['base'=>$useQuote ? $normalized : $baselineBase,'factor'=>$baselineFactor]);
             if ($manualRate) $services[$id]['modified']['base']=true;

@@ -117,6 +117,25 @@ storage_check(workspace_trip_service_client_price_changes(['train'=>''],$clientP
     'Clearing the fixed client price restores automatic calculation');
 storage_check(workspace_trip_service_client_price_changes([],$clientPrice,['train'=>['factor'=>'0']],true),[],
     'Removing processing clears its saved client price');
+$pendingServices=[
+    'train'=>['base'=>'21 106','factor'=>'1'],
+    'train:secondary'=>['base'=>'200','factor'=>'2'],
+    'wagon'=>['base'=>'100','factor'=>'0'],
+    'inspection-100'=>['base'=>'100','factor'=>'1'],
+];
+$agreed=['train'=>2450000,'train:secondary'=>90000,'wagon'=>10000,'inspection-100'=>20000,'train:removed'=>30000];
+storage_check(workspace_trip_services_agreed_processing_amount($pendingServices,$agreed),2540000,
+    'Pending BL sums active agreed processing prices without using other fees or multiplying agreed amounts');
+storage_check(workspace_trip_services_agreed_processing_amount($pendingServices,['train'=>0]),0,
+    'An agreed zero is a visible pending processing price');
+storage_check(workspace_trip_services_agreed_processing_amount($pendingServices,[]),null,
+    'Legacy processing without an agreed price has no pending amount');
+storage_check(workspace_trip_services_agreed_processing_amount($pendingServices,['wagon'=>10000]),null,
+    'An inactive processing price does not appear in pending BL');
+storage_check(workspace_trip_services_client_amount(['BK'=>'21 106'],null,[],
+    ['train'=>$pendingServices['train']],0,[],['train'=>2450000]),'—',
+    'An agreed price never enters the full client total without calculated storage');
+
 $inspection=['inspection-100'=>['factor'=>'1']];
 workspace_trip_service_validate_variants([], $processing+$inspection);
 workspace_trip_service_validate_variants([], $processing+['train:2'=>['factor'=>'1']]);

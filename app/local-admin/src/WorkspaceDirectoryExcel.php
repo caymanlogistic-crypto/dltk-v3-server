@@ -3,14 +3,18 @@ declare(strict_types=1);
 require_once __DIR__.'/DirectoryXlsx.php';
 require_once __DIR__.'/WorkspaceAccessExcel.php';
 
-function workspace_directory_excel_supported(?string $directory): bool {
-    return $directory!==null && !in_array($directory,['integrations','terminal-discounts'],true);
+function workspace_directory_excel_supported(?string $directory,?string $kind=null): bool {
+    return $directory!==null && $kind!=='carrier-register-template'
+        && !in_array($directory,['integrations','terminal-discounts'],true);
 }
 
 function workspace_directory_excel_schema(string $directory): array {
     $model=workspace_directory_grid_model($directory);
     $id=(int)($model['catalogId']??0);
     $kind=$model['catalogKind']??'clients';
+    if (!workspace_directory_excel_supported($directory,$kind)) {
+        throw new ApiError('not_found','Для этого справочника загрузка Excel недоступна.',404);
+    }
     if ($directory==='flight-statuses') {
         workspace_role_matrix_require('status.edit');
         [$table,$catalog]=workspace_flight_status_grid();

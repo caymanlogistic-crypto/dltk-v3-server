@@ -179,7 +179,12 @@
   const headersByColumn = new Map([...table.querySelectorAll('thead th[data-column]')].map(header=>[header.dataset.column,header]));
   const initialColumns = table.hasAttribute('data-original-columns');
   const originalOrder = initialColumns ? table.dataset.originalColumns.split(',').filter(letter=>headersByColumn.has(letter)) : [...headersByColumn.keys()];
-  const columns = originalOrder.map(letter=>({letter,label:headersByColumn.get(letter).querySelector('.vitrine-column-label').textContent}));
+  const fixedColumns = originalOrder.filter(letter=>headersByColumn.get(letter).hasAttribute('data-column-settings-fixed'));
+  const configurableOrder = originalOrder.filter(letter=>!fixedColumns.includes(letter));
+  const columns = configurableOrder.map(letter=>{
+    const header=headersByColumn.get(letter);
+    return {letter,label:header.dataset.columnSettingsLabel??header.querySelector('.vitrine-column-label').textContent};
+  });
   const freezeColumns = table.hasAttribute('data-freeze-columns');
   const layout = window.VitrineGridLayout;
   const initialWidths = initialColumns && layout.finishInitial(table);
@@ -241,12 +246,12 @@
     const result = Array.isArray(value) ? [...new Set(value.filter(letter => known.has(letter)))] : [];
     return result.concat(knownOrder.filter(letter => !result.includes(letter)));
   }
-  function validHidden(value,knownOrder=originalOrder) {
+  function validHidden(value,knownOrder=configurableOrder) {
     const hidden = Array.isArray(value) ? [...new Set(value.filter(letter=>knownOrder.includes(letter)))] : [];
     return hidden.length === knownOrder.length ? hidden.slice(1) : hidden;
   }
   function validPinned(value) {
-    return freezeColumns && Array.isArray(value) ? [...new Set(value.filter(letter=>headersByColumn.has(letter)))] : [];
+    return freezeColumns && Array.isArray(value) ? [...new Set(value.filter(letter=>configurableOrder.includes(letter)))] : [];
   }
   function validWidths(value,knownOrder=originalOrder) {
     const widths={};
@@ -352,7 +357,7 @@
     }
   }
   function displayOrder() {
-    return [...state.pinned,...state.order.filter(letter=>!state.pinned.includes(letter))];
+    return [...state.pinned,...state.order.filter(letter=>!state.pinned.includes(letter) && !fixedColumns.includes(letter)),...fixedColumns];
   }
   function applyColumns(alreadyRendered = false) {
     if (matrix) return;
@@ -365,7 +370,7 @@
       });
       if (freezeColumns) {
         for (const [letter,header] of headersByColumn) {
-          header.querySelector('[data-column-pin]').setAttribute('aria-pressed',String(state.pinned.includes(letter)));
+          header.querySelector('[data-column-pin]')?.setAttribute('aria-pressed',String(state.pinned.includes(letter)));
         }
       }
     }
@@ -454,7 +459,7 @@
   function moveColumn(button,target,side,preview) {
     const letter=button.closest('th').dataset.column;
     const pinned=state.pinned.includes(letter);
-    if (target===letter || state.pinned.includes(target)!==pinned) return;
+    if (target===letter || fixedColumns.includes(target) || state.pinned.includes(target)!==pinned) return;
     const key=pinned ? 'pinned' : 'order';
     const order=state[key].filter(item=>item!==letter);
     order.splice(order.indexOf(target)+(side==='after' ? 1 : 0),0,letter);
@@ -471,7 +476,7 @@
     table.addEventListener('click',event=>{
       const button=event.target.closest('[data-column-hide]');
       if (!button || !canMoveColumns()) return;
-      if (state.hidden.length>=originalOrder.length-1) {
+      if (state.hidden.length>=configurableOrder.length-1) {
         window.PlanexNotifications.show({tone:'warning',message:'Оставьте хотя бы один столбец видимым.'});
         return;
       }
@@ -490,7 +495,7 @@
         state.hidden=[...state.hidden,letter];
         applyColumns();
         persist(state);
-        headersByColumn.get(neighbor)?.querySelector('[data-column-hide]').focus({preventScroll:true});
+        headersByColumn.get(neighbor)?.querySelector('[data-column-hide]')?.focus({preventScroll:true});
       } else {
         hideButton?.focus({preventScroll:true});
       }
@@ -502,7 +507,7 @@
     const rowNumberHeader=table.tHead.querySelector('.vitrine-row-number');
     const px=(value)=>value+'px';
     const previewProperty=(node,name,value)=>node.style.setProperty('--vitrine-column-drag-'+name,value);
-    const columnGroup=pinned=>displayOrder().filter(letter=>state.pinned.includes(letter)===pinned && !state.hidden.includes(letter));
+    const columnGroup=pinned=>displayOrder().filter(letter=>!fixedColumns.includes(letter) && state.pinned.includes(letter)===pinned && !state.hidden.includes(letter));
     function queueColumnPreview() {
       if (drag?.preview && !frame) frame=requestAnimationFrame(paintColumnPreview);
     }
@@ -517,7 +522,8 @@
         const rect=node.getBoundingClientRect();
         return {letter,left:rect.left-edge,right:rect.right-edge,frozen:node.hasAttribute('data-frozen-column')};
       });
-      const group=headers.filter(item=>state.pinned.includes(item.letter)===pinned);
+      const movable=columnGroup(pinned);
+      const group=headers.filter(item=>movable.includes(item.letter));
       const origin=group.findIndex(item=>item.letter===header.dataset.column);
       const source=group[origin];
       if (!source || group.length<2) return null;
@@ -559,7 +565,7 @@
         const text=document.createElement('span');
         if (cell.dataset.kind!=='password' && !cell.hasAttribute('data-no-copy')) {
           const carrier = cell.querySelector('[data-trip-carrier-placeholder]');
-          text.textContent = carrier && cell.closest('[data-trip-row-grey]')
+          text.textContent = carrier && cell.closest('[data-trip-row-manual-grey]')
             ? carrier.dataset.tripCarrierPlaceholder : (tripVatText(cell) ?? cell.innerText.trim());
         }
         sample.append(text);
@@ -1001,7 +1007,8 @@
       saveDisplayPatch(event.currentTarget,Object.keys(changes).length ? {tripVatDisplay:changes} : {});
       return;
     }
-    if(!matrix && draft.hidden.length>=(columnContext?.originalOrder||originalOrder).length){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
+    const selectableColumns=(columnContext?.originalOrder||configurableOrder).length;
+    if(!matrix && selectableColumns && draft.hidden.length>=selectableColumns){window.PlanexNotifications.show({tone:'danger',message:'Оставьте видимым хотя бы один столбец.'});return;}
     const invalidWidth=Object.entries(draft.widths).find(([,width])=>!Number.isInteger(width) || width<44 || width>1200);
     if (invalidWidth) {
       window.PlanexNotifications.show({tone:'danger',message:'Укажите ширину от 44 до 1200 пикселей.'});
@@ -1043,7 +1050,8 @@
     title.textContent=trigger.dataset.displayTitle||options.title;
     const tripView=trigger.dataset.displayTripSettings;
     const endpoint=tripView!==undefined && tripView!==currentTripView ? url('/api/workspace/preferences',{tripView}) : null;
-    columnContext=mode==='columns' ? {columns,originalOrder,initial:copy(draft),endpoint} : null;
+    columnContext=mode==='columns' ? {columns,originalOrder:configurableOrder,initial:copy(draft),endpoint} : null;
+    if(columnContext && fixedColumns.length) draft.order=draft.order.filter(letter=>!fixedColumns.includes(letter));
     if(!endpoint){renderDisplay(options);dialog.showModal();return;}
     const context=columnContext;
     dialog.setAttribute('aria-busy','true');

@@ -103,8 +103,9 @@
     const originalRate=(!group && line.useQuote ? quote?.amount : initial?.base??quote?.amount)??'';
     const rate=readRate(base.value);
     const rateChanged=base.value.trim()!==originalRate.trim() && (rate===null || rate!==readRate(originalRate));
+    const savedManual=(group || !line.useQuote) && initial?.modified?.[group ? 'rate' : 'base'];
     base.toggleAttribute('data-trip-manual',line.item.manualAmount ? rate!==0n && rateChanged
-      : Boolean(initial?.modified?.[group ? 'rate' : 'base'] || rateChanged || line.baseEdited));
+      : Boolean(savedManual || rateChanged || line.baseEdited));
     factor.toggleAttribute('data-trip-manual',Boolean(initial?.modified?.[group ? 'days' : 'factor'] ||
       !sameQuantity(factor.value,initial?.factor??'0')));
   }
@@ -496,15 +497,24 @@
     return section;
   }
 
+  function isSavedBlankProcessing(line) {
+    return line.item.choiceGroup==='BK' && line.item.editable && line.entry?.base.trim()==='';
+  }
+
+  function showServiceRate(line,reprice=false) {
+    if (line.baseEdited) return;
+    const fillSaved=isSavedBlankProcessing(line) && line.quote && (readQuantity(line.factor.value)?.units??0n)>0n;
+    line.useQuote=Boolean(!line.entry || reprice || fillSaved);
+    line.base.value=line.useQuote ? line.quote?.amount??'' : line.entry.base;
+  }
+
   function applyServiceRates(context,rates,repriceSaved=false) {
     context.ratesPending=false;
     for (const [id,line] of context.lines) {
       line.quote=rates[id.split(':')[0]]??null;
       const reprice=Boolean(repriceSaved && line.item.choiceGroup==='BK' && line.entry?.from && !line.entry?.modified?.base);
       line.missingQuote=reprice && !line.quote;
-      if (line.baseEdited) continue;
-      line.useQuote=!line.entry || reprice;
-      line.base.value=line.useQuote ? line.quote?.amount??'' : line.entry.base;
+      showServiceRate(line,reprice);
     }
   }
 
@@ -700,6 +710,7 @@
     const tariffEdition=()=>group ? (base.value===entry.base ? entry.from : null) : appliedServiceRate(line)?.from;
     const line={item,base,factor,amount,decrease,increase,entry,initial:entry?.initial??entry,clientPrice,
       quote:item.rate,useQuote:!entry,baseEdited:false,tariffEdition,tariffMarker,discountNote,group,row};
+    if (isSavedBlankProcessing(line)) showServiceRate(line);
     if (clientPrice) {
       const saved=active.commission.clientPrices?.[id];
       const legacy=active.commission.overrides[id];
@@ -732,6 +743,7 @@
     });
     function updateQuantity() {
       factor.removeAttribute('aria-invalid');
+      if (isSavedBlankProcessing(line)) showServiceRate(line);
       lineState(line);
       updatePreview();
     }

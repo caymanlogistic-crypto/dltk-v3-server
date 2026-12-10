@@ -20,6 +20,26 @@ assert.equal(readRowIdRanges([[10,600.5]]),null);
 for (const row of [10,309,400,601,900]) assert.equal(rangeContainsRow(ranges,row),true);
 for (const row of [9,310,399,899,901]) assert.equal(rangeContainsRow(ranges,row),false);
 
+const applyStatusPatch=vm.runInNewContext(
+  extract('  function applyPatch(', '  function updateSettlementAmount(')+
+  extract('  function setTripRowGreyFlag(', '  function paintTripRowGrey(')+';applyPatch'
+);
+const rowFlags=new Set(['data-trip-row-grey','data-trip-row-manual-grey']);
+const rowWithoutStatusCell={
+  dataset:{tripStatusRevision:'3'},
+  querySelector:()=>null,
+  hasAttribute:name=>rowFlags.has(name),
+  toggleAttribute(name,enabled) { if (enabled) rowFlags.add(name); else rowFlags.delete(name); },
+};
+applyStatusPatch(rowWithoutStatusCell,{column:'A',revision:4,tripCancelled:true});
+assert.ok(rowFlags.has('data-trip-row-cancelled'));
+assert.equal(rowWithoutStatusCell.dataset.tripStatusRevision,'4');
+applyStatusPatch(rowWithoutStatusCell,{column:'A',revision:3,tripCancelled:false});
+assert.ok(rowFlags.has('data-trip-row-cancelled'));
+applyStatusPatch(rowWithoutStatusCell,{column:'A',revision:5,tripCancelled:false});
+assert.ok(rowFlags.has('data-trip-row-grey'));
+assert.ok(!rowFlags.has('data-trip-row-cancelled'));
+
 const from='2026-12-03',to='2026-12-04';
 const oldSlots={before:[[1,10000]],next:1},newSlots={before:[[0,10000]],next:1};
 const projectFor=({search='',slots=oldSlots,active=true,depot=false}={})=>vm.runInNewContext(
@@ -104,7 +124,7 @@ async function checkDeferredOrderDelivery() {
   const start=catalog.indexOf('  if (tripOrder) {\n    const remoteOrders');
   const end=catalog.indexOf("  on(window,'vitrine-rows-updated',animateMoves)",start);
   assert.ok(start>=0 && end>start);
-  const handlers=new Map(),reads=[];
+  const handlers=new Map(),reads=[],marginReads=[];
   let editing=true;
   const dispatch=(row,order)=>handlers.get('workspace:event')({detail:{event:'trip.row.reordered',data:{tableSlug:'vyvoz',row,order}}});
   vm.runInNewContext(catalog.slice(start,end),{
@@ -113,11 +133,12 @@ async function checkDeferredOrderDelivery() {
     window:{VitrineGrid:{editing:()=>editing,rangeBusy:()=>false},PlanexNotifications:{show:error=>assert.fail(error.message)},VitrineRows:{
       projectTripOrder:async move=>move.order??null,
       refreshManifest:async event=>reads.push(event.groups??null),
+      refreshTripStorage:(row,column)=>marginReads.push([row,column]),
     }},
     rememberMove:()=>{},on:(_target,type,listener)=>handlers.set(type,listener),
   });
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
-  const projection={today:to};
+  const projection={after:{[from]:[12],[to]:[13,11]}};
   dispatch(11,projection);
   await settle();
   assert.deepEqual(reads,[]);
@@ -125,6 +146,12 @@ async function checkDeferredOrderDelivery() {
   handlers.get('vitrine-editor-closed')();
   await settle();
   assert.deepEqual(reads,[projection]);
+  assert.deepEqual(marginReads,[[11,'F']]);
+
+  const sameDay={after:{[from]:[12,11]}};
+  dispatch(11,sameDay);
+  await settle();
+  assert.deepEqual(marginReads,[[11,'F']], 'Reordering within the same day leaves the margin rule intact');
 
   editing=true;
   dispatch(11);
@@ -132,7 +159,8 @@ async function checkDeferredOrderDelivery() {
   editing=false;
   handlers.get('vitrine-editor-closed')();
   await settle();
-  assert.deepEqual(reads,[projection,null]);
+  assert.deepEqual(reads,[projection,sameDay,null]);
+  assert.deepEqual(marginReads,[[11,'F'],[11,'F'],[12,'F']], 'A manifest fallback refreshes each affected margin');
 }
 
 Promise.all([checkOrder(),checkDeferredOrderDelivery()]).then(()=>console.log('Realtime projection checks passed')).catch(error=>{

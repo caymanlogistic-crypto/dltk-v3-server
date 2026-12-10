@@ -2,8 +2,9 @@
 declare(strict_types=1);
 $employeePage = $directory === 'employees';
 $archive = $catalogGrid['archive'];
-$canUploadExcel = !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory);
+$canUploadExcel = !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null);
 $staffDirectory = ($currentTable['catalogKind'] ?? '') === 'managers';
+$templateGrid=!empty($currentTable['carrierTemplate']);
 $visibilityLabel = $staffDirectory ? 'Все сотрудники' : ($directory === 'clients' ? 'Все клиенты' : null);
 $visibilityAria = $staffDirectory ? 'Фильтр сотрудников' : ($directory === 'clients' ? 'Фильтр клиентов' : 'Фильтр записей');
 $searchPlaceholder = match ($directory) {
@@ -30,7 +31,10 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <?php else: ?>
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
   <?php endif; ?>
-  <?php if (!$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+  <?php if (!$templateGrid && !$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+  <?php if (($currentTable['catalogKind']??null)==='carrier-register-template' && !$templateGrid): ?>
+  <a class="btn btn-secondary" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$catalogGrid['id'])) ?>">К шаблону</a>
+  <?php endif; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
   <?php if ($unloadClientName===null): ?><span>Клиент: <strong><?= $escape($catalogGrid['clientFilter']['name']) ?></strong></span><?php endif; ?>
   <?php if (!$embeddedCatalog):
@@ -43,19 +47,22 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($isIntegrationDirectory || $isCroneDirectory ? $directoryUrl : '/vitrine')) ?>">
     <?php if (!$isIntegrationDirectory && !$isCroneDirectory): ?><input type="hidden" name="catalog" value="<?= $escape($directory) ?>"><?php endif; ?>
     <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
+    <?php if (($currentTable['catalogKind']??null)==='carrier-register-template' && empty($currentTable['carrierTemplate'])): ?><input type="hidden" name="columns" value="1"><?php endif; ?>
     <?php if (in_array($directory,['entries','terminal-discounts'],true)): ?><input type="hidden" name="id" value="<?= (int)$catalogGrid['id'] ?>"><?php endif; ?>
     <?php if ($embeddedCatalog): ?><input type="hidden" name="quickCatalog" value="<?= $escape($_GET['quickCatalog']) ?>"><?php endif; ?>
     <?php if ($directory === 'flight-statuses'): ?><input type="hidden" name="table" value="<?= $escape($managementTable) ?>"><?php endif; ?>
     <?php if ($archive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
     <?php if (!empty($catalogGrid['showAll'])): ?><input type="hidden" name="archive" value="all"><?php endif; ?>
     <?php if (!empty($catalogGrid['clientFilter'])): ?><input type="hidden" name="client" value="<?= (int)$catalogGrid['clientFilter']['id'] ?>"><?php endif; ?>
-    <?php if (!$isIntegrationDirectory && !$isCroneDirectory) require __DIR__.'/vitrine-archive-filter.php'; ?>
+    <?php if (!$templateGrid && !$isIntegrationDirectory && !$isCroneDirectory) require __DIR__.'/vitrine-archive-filter.php'; ?>
     <?php if (!empty($catalogGrid['partyRoles'])): ?>
     <div class="vitrine-directory-visibility" data-party-role="<?= $escape($catalogGrid['partyRole']) ?>"
          data-party-roles="<?= $escape(wjson($catalogGrid['partyRoles'])) ?>"></div>
     <?php endif; ?>
+    <?php if (!$templateGrid): ?>
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
+    <?php endif; ?>
     <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
     <?php if (!$isCroneDirectory) require __DIR__.($embeddedCatalog ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
     <?php if ($canUploadExcel): ?>

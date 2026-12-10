@@ -15,8 +15,8 @@
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
-      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=5',
-      'workspace-analytics.js?v=analytics-directions&header-reports=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1&analytics-access=2&exception-carrier=1','workspace.js?v=analytics-route=1&analytics-width-save=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=7',
+      'workspace-analytics.js?v=analytics-directions&header-reports=2&summary-client-split=4&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1','workspace.js?v=analytics-route=1&analytics-width-save=1&analytics-order=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -27,6 +27,7 @@
   <main class="content ui-detail-card analytics-page" id="workspace" tabindex="-1"
         data-analytics-width-scope="<?= (($_GET['layoutScope']??null)==='system' && workspace_role_matrix_can('display.defaults'))
             ? 'system' : (workspace_role_matrix_can('display.personal') ? 'personal' : 'readonly') ?>"
+        data-analytics-personal-layout="<?= workspace_role_matrix_can('display.personal') ? '1' : '0' ?>"
         data-analytics-red="<?= $escape(workspace_palette()[0]['fill']) ?>"
         data-analytics-preset="<?= $escape($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??$preferences['settings']['preset']??'base') ?>">
     <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Управление отчётом">
@@ -37,6 +38,7 @@
     <?php if (workspace_analytics_can_share()): ?>
       <template data-analytics-eye-icon><?php require __DIR__.'/vitrine-eye-icon.php'; ?></template>
     <?php endif; ?>
+    <template data-analytics-column-grip><?php require __DIR__.'/vitrine-drag-grip.php'; ?></template>
     <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"></div>
