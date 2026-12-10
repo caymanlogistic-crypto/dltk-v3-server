@@ -174,7 +174,10 @@ function workspace_analytics_trip_cancelled(array $record): bool {
 }
 
 function workspace_analytics_money(?int $minor): ?string {
-    return $minor===null ? null : workspace_trip_amount_label($minor).' ₽';
+    if ($minor===null) return null;
+    $rubles=abs(intdiv($minor,100))+(abs($minor%100)>=50 ? 1 : 0);
+    $sign=$minor<0 && $rubles!==0 ? '-' : '';
+    return $sign.vitrine_compact_input((string)$rubles,'money').' ₽';
 }
 
 function workspace_analytics_rate(int $margin,int $income): ?string {
