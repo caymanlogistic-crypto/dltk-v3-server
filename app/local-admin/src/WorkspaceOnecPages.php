@@ -1,25 +1,29 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/WorkspaceOnecSync.php';
+require_once __DIR__.'/WorkspaceOnecReceivables.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const ONEC_DATA_INITIAL_ROWS=50;
 
 function onec_pages_route(string $path): void {
     if ($path==='/api/system/crone') crone_api($_SERVER['REQUEST_METHOD']??'');
+    if ($path==='/api/system/onec-receivables') onec_receivables_api($_SERVER['REQUEST_METHOD']??'');
     crone_require_admin();
+    if ($path==='/onec-data' && onec_data_tab($_GET)===ONEC_RECEIVABLES_TAB && array_key_exists('date',$_GET)) {
+        onec_receivables_date($_GET['date']);
+    }
     require_once __DIR__.'/Vitrine.php';
     render_vitrine(onecView:$path==='/system/crone' ? 'crone' : 'onec-data');
 }
 
 function onec_data_tab(array $query): string {
     $tab=$query['tab']??null;
-    return is_string($tab) && isset(ONEC_DATA_TABS[$tab]) ? $tab : 'clients';
+    return is_string($tab) && (isset(ONEC_DATA_TABS[$tab]) || $tab===ONEC_RECEIVABLES_TAB) ? $tab : 'clients';
 }
 
-function onec_data_path(string $tab): string {
-    $query=['tab'=>$tab];
+function onec_data_path(string $tab,array $extra=[]): string {
+    $query=['tab'=>$tab]+$extra;
     if (($_GET['layoutScope']??null)==='system') $query['layoutScope']='system';
     return '/onec-data?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
 }
@@ -62,6 +66,7 @@ function onec_data_line_resource(string $tab): ?string {
 
 function onec_data_grid_model(string $tab): array {
     crone_require_admin();
+    if ($tab===ONEC_RECEIVABLES_TAB) return onec_receivables_grid_model();
     [, $resources]=ONEC_DATA_TABS[$tab];
     $columns=[];
     $add=static function (string $field,string $label,string $source='record') use (&$columns): void {
@@ -202,8 +207,12 @@ function onec_data_cell_value(array $column,array $record,array $payload,array $
     };
 }
 
-function onec_data_grid_data(array $query,?array $requestedRows): array {
+function onec_data_grid_data(array $query,?array $requestedRows,bool $complete=false): array {
     $tab=onec_data_tab($query);
+    if ($tab===ONEC_RECEIVABLES_TAB) {
+        crone_require_admin();
+        return onec_receivables_grid_data($query,$requestedRows,$complete);
+    }
     [, $resources]=ONEC_DATA_TABS[$tab];
     $model=onec_data_grid_model($tab);
     $placeholders=implode(',',array_fill(0,count($resources),'?'));

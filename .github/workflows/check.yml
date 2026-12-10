@@ -55,6 +55,7 @@ jobs:
           php tests/workspace_directory_excel_header_check.php
           php tests/workspace_undo_scope_check.php
           php tests/onec_data_sync_check.php
+          php tests/onec_receivables_check.php
           .ci-venv/bin/python -m unittest discover -s tests -p 'test_server_*.py'
       - name: Load WebSocket policy from release archive
         run: |

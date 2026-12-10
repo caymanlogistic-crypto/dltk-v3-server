@@ -6,10 +6,12 @@ require_once __DIR__.'/IntegrationConnectionJournal.php';
 const CRONE_ONEC_JOB='onec-sync';
 const CRONE_KONTUR_JOB='kontur-logistics-sync';
 const CRONE_DIADOC_JOB='diadoc-sync';
+const CRONE_ONEC_RECEIVABLES_JOB='onec-receivables';
 const WORKSPACE_CRONE_JOBS=[
     1=>['key'=>CRONE_ONEC_JOB,'title'=>'Синхронизация с 1С'],
     2=>['key'=>CRONE_KONTUR_JOB,'title'=>'Синхронизация с Контур.Логистикой','journal'=>INTEGRATION_KONTUR_TITLE],
     3=>['key'=>CRONE_DIADOC_JOB,'title'=>'Синхронизация с Контур.Диадоком','journal'=>'Контур.Диадок'],
+    4=>['key'=>CRONE_ONEC_RECEIVABLES_JOB,'title'=>'Дебиторская задолженность 1С','journal'=>'Дебиторская задолженность 1С'],
 ];
 
 function crone_require_admin(): void {
@@ -80,7 +82,8 @@ function crone_status(string $jobKey): array {
         'next'=>$schedule['enabled'] ? crone_moscow_time($schedule['next_run_at']) : '—',
         'last'=>crone_moscow_time($entry ? $entry['created_at'] : null),
         'success'=>crone_moscow_time($schedule['last_success_at']),
-        'outcome'=>$entry ? integration_connection_outcome($entry['outcome'],$jobKey!==CRONE_ONEC_JOB) : '—',
+        'outcome'=>$entry ? integration_connection_outcome($entry['outcome'],
+            in_array($jobKey,[CRONE_KONTUR_JOB,CRONE_DIADOC_JOB],true)) : '—',
         'queued'=>$schedule['requested_by']!==null,'running'=>$entry && $entry['outcome']==='running',
     ];
 }

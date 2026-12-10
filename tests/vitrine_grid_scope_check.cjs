@@ -28,4 +28,10 @@ const all = new URL(grid('diadoc-data', '').url('/api/vitrine/rows'), 'http://lo
 assert.equal(all.searchParams.get('tab'), 'all');
 const logistics = new URL(grid('kontur-data', '').url('/api/vitrine/rows'), 'http://localhost');
 assert.equal(logistics.searchParams.get('tab'), 'etrn');
+const historical = grid('onec-data', '?tab=receivables&date=2026-12-09&layoutScope=system');
+const historicalRows = new URL(historical.url('/api/vitrine/rows', {ids: [18]}), 'http://localhost');
+assert.equal(historicalRows.searchParams.get('tab'), 'receivables');
+assert.equal(historicalRows.searchParams.get('date'), '2026-12-09');
+const products = new URL(grid('onec-data', '?tab=products&date=2026-12-09').url('/api/vitrine/rows'), 'http://localhost');
+assert.equal(products.searchParams.has('date'), false);
 console.log('Connection grids retain their tab and selected document.');
