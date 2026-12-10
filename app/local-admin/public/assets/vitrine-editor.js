@@ -588,6 +588,10 @@
     if (typeof result.selectedChoice==='string') cell.dataset.selectedChoice=result.selectedChoice;
     if (result.rowToken) window.VitrineRows?.applyRowToken(cell.parentElement,result);
     window.VitrineTripDelivered?.paint(cell.parentElement,result.tripDelivered);
+    if (typeof result.tripCancelled==='boolean') {
+      window.VitrineRows?.setTripRowGreyFlag(cell.parentElement,'data-trip-row-cancelled',result.tripCancelled);
+      cell.parentElement.dataset.tripStatusRevision=String(result.revision);
+    }
     if ('formula' in result) {
       if (result.formula===null) delete cell.dataset.formula;
       else cell.dataset.formula=result.formula;
@@ -1766,15 +1770,20 @@
     const statuses = event.detail.statuses;
     const key = text => text.trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
     document.querySelectorAll('td[data-column="A"]').forEach(cell => {
-      let status = cell.classList.contains('local-edited') ? statuses.find(item => String(item.id) === cell.dataset.statusId) : null;
-      if (status) (cell.querySelector('[data-trip-delivered-value]') ?? cell).textContent=status.name;
-      else status = statuses.find(item => key(item.name) === key(cell.textContent));
+      const selected = cell.classList.contains('local-edited') ? statuses.find(item => String(item.id) === cell.dataset.statusId) : null;
+      if (selected) (cell.querySelector('[data-trip-delivered-value]') ?? cell).textContent=selected.name;
+      const status = selected ?? statuses.find(item => key(item.name) === key(cell.textContent) &&
+        (!isTripGrid || key(item.name)!=='отмена'));
       cell.dataset.statusId = status?.id ?? '';
       cell.dataset.statusColor = status?.color ?? '';
       cell.classList.toggle('has-status-color', Boolean(status));
       if (status) cell.style.setProperty('--status-fill',status.color); else cell.style.removeProperty('--status-fill');
       cell.dataset.choices = JSON.stringify(statuses.map(item => item.name));
       window.VitrineDisplay?.paintCell(cell);
+      if (isTripGrid) {
+        window.VitrineRows?.setTripRowGreyFlag(cell.parentElement,'data-trip-row-cancelled',
+          key(selected?.name ?? '')==='отмена');
+      }
     });
   });
   const table = document.querySelector('.vitrine-table');

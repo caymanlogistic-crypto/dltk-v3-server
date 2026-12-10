@@ -556,7 +556,7 @@
         const text=document.createElement('span');
         if (cell.dataset.kind!=='password' && !cell.hasAttribute('data-no-copy')) {
           const carrier = cell.querySelector('[data-trip-carrier-placeholder]');
-          text.textContent = carrier && cell.closest('[data-trip-row-grey]')
+          text.textContent = carrier && cell.closest('[data-trip-row-manual-grey]')
             ? carrier.dataset.tripCarrierPlaceholder : (tripVatText(cell) ?? cell.innerText.trim());
         }
         sample.append(text);
