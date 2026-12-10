@@ -137,7 +137,7 @@
   function attachObservers(panel,firstControl,cell,options,reposition) {
     const saved=savedObservers(cell);
     const original=JSON.stringify(saved.length ? saved : ['']);
-    const list=element('div','vitrine-unload-list');
+    const list=element('div','vitrine-unload-list vitrine-observer-list');
     const add=element('button','btn btn-secondary vitrine-unload-add','Добавить наблюдателя');
     add.type='button';
     const rows=[];

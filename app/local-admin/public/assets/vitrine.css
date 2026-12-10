@@ -3663,6 +3663,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-unload-list .vitrine-editor-field-group {
   grid-template-columns:58px minmax(0,1fr) max-content; align-items:center; gap:8px; margin:0;
 }
+@media (min-width:541px) {
+  .vitrine .vitrine-observer-list .vitrine-editor-field-group {
+    grid-template-columns:minmax(108px,max-content) minmax(0,1fr) max-content;
+  }
+}
+.vitrine .vitrine-observer-list .field-label { white-space:nowrap; }
 .vitrine .vitrine-unload-options { display:flex; align-items:center; gap:8px; }
 .vitrine .vitrine-unload-options .btn,.vitrine .vitrine-unload-add { width:auto; margin:0; }
 .vitrine .vitrine-unload-add { justify-self:start; }
