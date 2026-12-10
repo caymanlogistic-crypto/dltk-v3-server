@@ -1644,9 +1644,16 @@
               updateSettlementAmount(output,result.value);
               const clientTotal=cell.querySelector('[data-trip-services-client-total]');
               if (clientTotal) {
-                clientTotal.hidden=result.clientTotal==null;
-                clientTotal.textContent=clientTotal.hidden ? '' : ' / '+result.clientTotal;
+                const processing=cell.querySelector('[data-trip-services-client-processing]');
+                const storagePending=cell.querySelector('[data-trip-services-storage-pending]');
+                const pending=result.pendingClientProcessing!=null;
+                clientTotal.hidden=result.clientTotal==null || pending;
+                clientTotal.textContent=result.clientTotal==null ? '' : ' / '+result.clientTotal;
                 updateSettlementAmount(clientTotal,result.clientTotal);
+                if (processing && storagePending) {
+                  processing.hidden=storagePending.hidden=!pending;
+                  processing.textContent=pending ? ' / '+result.pendingClientProcessing : '';
+                }
               }
               if (typeof result.label==='string') {
                 cell.dataset.emptyLabel=result.label;

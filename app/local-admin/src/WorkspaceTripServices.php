@@ -456,6 +456,18 @@ function workspace_trip_services_client_amount(
     return $amounts===null ? '—' : workspace_trip_amount_label(array_sum($amounts));
 }
 
+function workspace_trip_services_agreed_processing_amount(array $services,array $clientPriceOverrides): ?int {
+    $amount=null;
+    foreach ($clientPriceOverrides as $id=>$override) {
+        if (!is_string($id) || (WORKSPACE_TRIP_SERVICE_VARIANTS[workspace_trip_service_code($id)]??null)!=='BK'
+            || !isset($services[$id]) || !is_int($override) || $override<0) continue;
+        $factor=workspace_trip_service_factor($services[$id]['factor']);
+        if ($factor===null || $factor==='0') continue;
+        $amount=($amount??0)+$override;
+    }
+    return $amount;
+}
+
 function workspace_trip_services_client_items(
     array $values,?array $storage,array $overrides,array $services,int $commissionRate,array $commissionOverrides,
     array $clientPriceOverrides=[]

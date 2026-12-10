@@ -3761,6 +3761,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-cell-with-action > [data-trip-services-display] { white-space:normal; line-height:1.2; }
 [data-trip-services-display] > span { white-space:nowrap; }
+.vitrine-cell-with-action > [data-trip-services-display]:has(+ [data-trip-services-storage-pending]:not([hidden])) { white-space:nowrap; }
+.vitrine-cell-with-action > [data-trip-services-storage-pending] {
+  color:var(--text-muted); font-size:10px; line-height:1.15;
+}
 .vitrine [data-trip-vehicle-driver][data-trip-driver-suffix]::after { content:attr(data-trip-driver-suffix); }
 .vitrine-trip-driver-dialog h3 { margin:0; font:inherit; font-weight:700; }
 .vitrine-trip-driver-dialog dl {
