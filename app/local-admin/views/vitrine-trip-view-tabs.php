@@ -14,7 +14,7 @@ $views=array_slice(WORKSPACE_TRIP_VIEW_LABELS,0,2,true)+['carrier-registers'=>'Ğ
   ?>
   <?php if (!$firstView): ?><span class="cell-muted" aria-hidden="true">â”‚</span><?php endif; $firstView=false; ?>
   <span class="vitrine-catalog-actions">
-    <a class="vitrine-tariff-back" <?php if (!$registry && !$carrierRegisterView): ?>data-trip-view-link="<?= $escape($view) ?>"<?php endif; ?>
+    <a class="vitrine-tariff-back" data-trip-view-link="<?= $escape($view) ?>"
        href="<?= $escape($viewUrl($url)) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
       <?php if ($selected): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
     </a>

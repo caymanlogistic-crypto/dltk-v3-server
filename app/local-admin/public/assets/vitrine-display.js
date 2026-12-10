@@ -148,7 +148,7 @@
     }
   }
   const matrix = document.querySelector('.vitrine-tariff-matrix, [data-tariff-empty-grid]');
-  const table = document.querySelector('.vitrine-table') ?? matrix;
+  const table = document.querySelector('.vitrine-table[data-original-columns]') ?? matrix;
   if (!table) {
     window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},paintCell:()=>{}});
     return;

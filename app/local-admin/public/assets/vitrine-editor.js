@@ -1798,7 +1798,7 @@
       }
     });
   });
-  const table = document.querySelector('.vitrine-table');
+  const table = document.querySelector('.vitrine-table[data-original-columns]');
   table?.addEventListener('pointermove', event => {
     if (isTripGrid || event.pointerType === 'touch' || (!event.movementX && !event.movementY) || active ||
         window.VitrineClipboardMenu?.opened() || window.VitrineRange?.blocksHover() || window.VitrineRangePaste?.busy()) return;

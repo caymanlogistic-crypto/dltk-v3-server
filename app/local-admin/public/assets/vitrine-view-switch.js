@@ -272,7 +272,7 @@
 
   function fromLink(event) {
     const link = event.target.closest?.(viewLink);
-    if (!link || link.closest('#workspace') === null) return;
+    if (!link || link.closest('#workspace') === null || !belongsToVitrine(new URL(link.href))) return;
     if (!ownsTab()) {
       if (event.type === 'click') event.preventDefault();
       return;

@@ -46,10 +46,33 @@
     }
     return tr;
   }
-  function emptyRow(size,label) {
-    const tr=row([label]);
-    tr.firstElementChild.colSpan=size;
+  const gridWidths=new Map();
+  for (const table of root.querySelectorAll('[data-register-grid]')) {
+    const widths=JSON.parse(table.dataset.initialWidths);
+    gridWidths.set(table.tBodies[0],widths);
+    for (const cell of table.querySelectorAll('[data-column]')) {
+      window.VitrineGridLayout.setWidth(cell,widths[cell.dataset.column]);
+    }
+  }
+  function prepareRow(body,tr) {
+    const widths=gridWidths.get(body);
+    const headers=body.closest('table').tHead.rows[0].cells;
+    for (const [index,cell] of [...tr.cells].entries()) {
+      const {column}=headers[index].dataset;
+      cell.dataset.column=column;
+      if (headers[index].classList.contains('registry-ui-number')) cell.classList.add('registry-ui-number');
+      window.VitrineGridLayout.setWidth(cell,widths[column]);
+    }
     return tr;
+  }
+  function gridRows(name,rows,emptyText) {
+    const body=q(name);
+    body.replaceChildren(...rows.map(tr=>prepareRow(body,tr)));
+    const empty=q(name+'-empty');
+    if (empty) {
+      empty.hidden=rows.length!==0;
+      if (emptyText) empty.textContent=emptyText;
+    }
   }
   function mountSelect(where,options,value,label,onSelect) {
     const select=window.VitrineSelect.create(options,value,{searchable:true,showLabels:true,onSelect});
@@ -83,40 +106,28 @@
   }
   function show(view,id=null) {
     for (const name of lists) q(name).hidden=name!==view;
-    q('back').hidden=view==='list';
     q('new').hidden=view!=='list';
     const url=new URL(location.href);
     if (id) url.searchParams.set('id',id);
     else url.searchParams.delete('id');
     if (url.href!==location.href) history.replaceState(history.state,'',url);
   }
-  function registerLink(item) {
-    const url=new URL(location.href);
-    url.searchParams.set('id',item.id);
-    const link=node('a',item.number);
-    link.href=url.href;
-    link.addEventListener('click',event=>{
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button!==0) return;
-      event.preventDefault();
-      run(async()=>openRegister(item.id));
-    });
-    return link;
+  function registerButton(item) {
+    return button(item.number,()=>run(()=>openRegister(item.id)));
   }
   async function loadList() {
     const data=await api();
     carriers=data.carriers;
-    const body=q('list-rows');
-    body.replaceChildren(...data.registers.map(item=>row([
-      registerLink(item),item.carrier_name,date(item.date_from)+' – '+date(item.date_to),labels[item.status],
+    gridRows('list-rows',data.registers.map(item=>row([
+      registerButton(item),item.carrier_name,date(item.date_from)+' – '+date(item.date_to),labels[item.status],
     ])));
-    if (!data.registers.length) body.append(emptyRow(4,'Реестров пока нет.'));
   }
   function openNew() {
     carrier='';
     selection=null;
     q('filters').reset();
-    q('trip-rows').replaceChildren(emptyRow(8,'Выберите перевозчика и период.'));
-    mountSelect(q('carrier'),[{value:'',label:'Выберите перевозчика'},...carriers.map(item=>({value:item.id,label:item.name}))],
+    gridRows('trip-rows',[],'Выберите перевозчика и период, затем нажмите «Найти рейсы».');
+    mountSelect(q('carrier'),[{value:'',label:'Выбрать'},...carriers.map(item=>({value:item.id,label:item.name}))],
       '','carrier-register-carrier-label',value=>{carrier=value;renderSelection();});
     const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     q('filters').elements.from.value=today.slice(0,8)+'01';
@@ -151,11 +162,14 @@
     q('select-all').disabled=!visible.length || !current;
     q('select-all').checked=visible.length>0 && count===visible.length;
     q('select-all').indeterminate=count>0 && count!==visible.length;
-    q('selection').textContent=selection && !current
-      ? 'Фильтры изменились. Показан список за '+date(selection.from)+' – '+date(selection.to)+
-        '. Нажмите «Найти рейсы», чтобы обновить его.'
-      : 'Выбрано рейсов: '+count;
-    tripForm.querySelector('button').disabled=!count || !current || count>500;
+    const summary=q('selection');
+    summary.hidden=!selection || current;
+    if (!summary.hidden) summary.textContent='Фильтры изменились. Показан список за '+date(selection.from)+' – '+
+      date(selection.to)+'. Нажмите «Найти рейсы», чтобы обновить его.';
+    const counter=q('selection-count');
+    counter.hidden=!current;
+    counter.textContent='Выбрано рейсов: '+count;
+    q('create-submit').disabled=!count || !current || count>500;
     for (const control of visible) {
       control.disabled=!current;
       for (const field of control.closest('tr').querySelectorAll('input[inputmode=decimal]')) {
@@ -170,21 +184,21 @@
     }));
   }
   function renderTrips(trips,previous) {
-    const body=q('trip-rows');
-    body.replaceChildren(...trips.map(trip=>{
+    gridRows('trip-rows',trips.map(trip=>{
       const draft=previous.get(trip.id);
       const selected=input('selected','','Выбрать рейс '+trip.row);
       selected.type='checkbox';
-      selected.classList.remove('field-input');
+      selected.className='ui-checkbox';
       selected.checked=draft?.selected??false;
       selected.addEventListener('change',renderSelection);
-      const tr=row([selected,trip.row,date(trip.date),trip.values.H,trip.values.K||'—',cash(trip.rate),
+      const selector=node('label','','vitrine-catalog-actions');
+      selector.append(selected,node('span',trip.row));
+      const tr=row([selector,date(trip.date),trip.values.H,trip.values.K||'—',cash(trip.rate),
         input('idle',draft?.idle??'','Простой по рейсу '+trip.row,'decimal'),
         input('overweight',draft?.overweight??'','Перевес по рейсу '+trip.row,'decimal')]);
       tr.dataset.trip=trip.id;
       return tr;
-    }));
-    if (!trips.length) body.append(emptyRow(8,'Подходящих рейсов без реестра и счёта нет.'));
+    }),'Подходящих рейсов без реестра и счёта нет.');
     renderSelection();
   }
   q('filters').addEventListener('input',event=>{
@@ -238,7 +252,7 @@
     },{once:true}));
   }
   function renderSnapshot() {
-    q('snapshot').replaceChildren(...register.snapshot.trips.map(trip=>row([
+    gridRows('snapshot',register.snapshot.trips.map(trip=>row([
       trip.row,date(trip.date),trip.values.H,cash(trip.rate),cash(trip.idle),cash(trip.overweight),
     ])));
   }
@@ -249,9 +263,10 @@
   }
   function editorLine(data={}) {
     const labels={ordinal:'Номер строки',container:'Номер КТК',date:'Дата по документу',rate:'Ставка',idle:'Простой и перевес'};
+    const body=q('incoming');
     const remove=button('Убрать',()=>{
       tr.remove();
-      if (!q('incoming').rows.length) q('incoming').append(editorLine());
+      if (!body.rows.length) body.append(prepareRow(body,editorLine()));
       markDirty();
     });
     remove.setAttribute('aria-label','Убрать строку из сверки');
@@ -264,7 +279,7 @@
     return tr;
   }
   function setIncoming(lines) {
-    q('incoming').replaceChildren(...(lines.length ? lines : [{}]).map(editorLine));
+    gridRows('incoming',(lines.length ? lines : [{}]).map(editorLine));
   }
   function useRecognition(file) {
     const extracted=file.extracted;
@@ -273,24 +288,35 @@
       if (extracted[key]) compareForm.elements[key].value=extracted[key];
     }
     if (extracted.lines?.length) setIncoming(extracted.lines);
-    source=String(file.id);
+    selectSource(file.id);
     renderSources();
     markDirty();
   }
   function renderSources() {
     const files=register.files.filter(file=>file.mime!=='application/octet-stream');
     mountSelect(q('source'),[{value:'',label:'Выберите полученный документ'},...files.map(file=>({value:file.id,label:file.filename}))],
-      source,'carrier-register-file-label',value=>{source=value;markDirty();});
+      source,'carrier-register-file-label',value=>{selectSource(value);showScanField();markDirty();});
+    showScanField();
+  }
+  function selectSource(value) {
+    const selected=String(value??'');
+    if (source!==selected) compareForm.elements.scanReviewed.checked=false;
+    source=selected;
+  }
+  function showScanField() {
+    const file=register.files.find(item=>String(item.id)===source);
+    const scan=file && (file.mime.startsWith('image/') || file.extracted?.method==='ocr');
+    compareForm.elements.scanReviewed.closest('label').hidden=!scan;
   }
   function renderFiles() {
-    q('files').replaceChildren(...register.files.map(file=>{
-      const item=node('li');
-      const link=node('a',file.filename);
-      link.href=endpoint({action:'file',id:register.id,file:file.id}).href;
-      item.append(link);
-      if (file.source_key) item.append(' · Диадок');
-      if (file.signature==='edo-present') item.append(' · ЭП приложена в Диадоке');
-      if (file.extracted?.notice) item.append(' · '+file.extracted.notice);
+    const files=q('files');
+    files.hidden=!register.files.length;
+    files.replaceChildren(...register.files.map(file=>{
+      const item=node('div','','vitrine-catalog-actions');
+      item.append(button(file.filename,()=>{ location.href=endpoint({action:'file',id:register.id,file:file.id}).href; }));
+      if (file.source_key) item.append(node('span','Диадок','cell-muted'));
+      if (file.signature==='edo-present') item.append(node('span','ЭП приложена','cell-muted'));
+      if (file.extracted?.notice) item.append(node('span',file.extracted.notice,'cell-muted'));
       if (isOpen() && file.extracted && (file.extracted.lines?.length || file.extracted.invoice || file.extracted.total)) {
         item.append(' ',button('Подставить данные',()=>useRecognition(file)));
       }
@@ -321,7 +347,7 @@
     q('summary').textContent=hint+' По реестру '+cash(review.expectedTotal)+' ₽, по счёту '+cash(review.total)+
       ' ₽, по строкам '+cash(review.rowsTotal)+' ₽.'+(review.numberConflict ? ' Номер полученного реестра отличается.' : '')+
       (review.needsScanReview ? ' Проверьте данные и подпись на скане.' : '');
-    q('result-rows').replaceChildren(...review.lines.map(line=>row([
+    gridRows('result-rows',review.lines.map(line=>row([
       line.container,date(line.date),cash(line.expectedRate),cash(line.rate),cash(line.expectedIdle),cash(line.idle),
       [line.rate,line.idle,line.expectedRate,line.expectedIdle].some(value=>value===null) ? '—' :
         cash(line.rate+line.idle-line.expectedRate-line.expectedIdle),
@@ -362,7 +388,7 @@
     q('title').focus();
   }
   q('new').addEventListener('click',openNew);
-  q('back').addEventListener('click',event=>run(async()=>{
+  for (const back of root.querySelectorAll('[data-register-back]')) back.addEventListener('click',event=>run(async()=>{
     await loadList();
     show('list');
     q('new').focus();
@@ -420,9 +446,10 @@
   });
   compareForm.addEventListener('input',markDirty);
   q('add-line').addEventListener('click',()=>{
-    if (q('incoming').rows.length>=500) return;
+    const body=q('incoming');
+    if (body.rows.length>=500) return;
     const tr=editorLine();
-    q('incoming').append(tr);
+    body.append(prepareRow(body,tr));
     tr.querySelector('input').focus();
     markDirty();
   });
