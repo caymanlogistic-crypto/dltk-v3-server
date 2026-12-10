@@ -139,6 +139,7 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
         ]); ?>
         <div class="vitrine-catalog-toolbar">
           <button class="btn btn-secondary" type="button" data-register-add-line>Добавить строку</button>
+          <span class="cell-muted" role="status" data-register-incoming-limit hidden>Достигнут предел 500 строк. Уберите строку, чтобы добавить другую.</span>
           <div class="vitrine-grid-tools"><button class="btn btn-primary" type="submit">Сверить</button></div>
         </div>
       </form>

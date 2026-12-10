@@ -346,6 +346,7 @@
     const remove=button('Убрать',()=>{
       tr.remove();
       if (!body.rows.length) body.append(prepareRow(body,editorLine()));
+      syncIncomingLimit();
       markDirty();
     });
     remove.setAttribute('aria-label','Убрать строку из сверки');
@@ -357,8 +358,14 @@
     }),remove]);
     return tr;
   }
+  function syncIncomingLimit() {
+    const atLimit=q('incoming').rows.length>=500;
+    q('add-line').disabled=atLimit;
+    q('incoming-limit').hidden=!atLimit;
+  }
   function setIncoming(lines) {
     gridRows('incoming',(lines.length ? lines : [{}]).map(editorLine));
+    syncIncomingLimit();
   }
   function hasIncomingValues() {
     return [...q('incoming').querySelectorAll('input')].some(control=>control.value.trim()!=='');
@@ -456,12 +463,26 @@
       return item;
     }));
   }
+  function hasReconciliationDiscrepancy(review) {
+    return Boolean(review && (review.numberConflict || review.total!==review.expectedTotal ||
+      review.total!==review.rowsTotal || review.lines.some(line=>line.state!=='matched')));
+  }
+  function notifyReconciliation(result) {
+    if (result.status==='matched') {
+      notice('Реестр сверён.');
+    } else if (result.review?.needsScanReview) {
+      notice(hasReconciliationDiscrepancy(result.review)
+        ? 'Есть расхождения. Требуется проверка скана.'
+        : 'Требуется проверка скана.','warning');
+    } else {
+      notice('Сверка выявила расхождения.','warning');
+    }
+  }
   function renderResult() {
     const review=register.review;
     const needsRecheck=Boolean(review && isOpen() && draftDirty);
     const scanPending=register.status==='mismatch' && review?.needsScanReview;
-    const hasDiscrepancy=Boolean(review && (review.numberConflict || review.total!==review.expectedTotal ||
-      review.total!==review.rowsTotal || review.lines.some(line=>line.state!=='matched')));
+    const hasDiscrepancy=hasReconciliationDiscrepancy(review);
     const scanHint='Проверьте данные и подпись на скане, отметьте проверку и нажмите «Сверить».';
     const mismatchHint='Есть расхождения. Исправьте строки или загрузите исправленный комплект.';
     const cancelled=register.status==='cancelled';
@@ -609,6 +630,7 @@
     if (body.rows.length>=500) return;
     const tr=editorLine();
     body.append(prepareRow(body,tr));
+    syncIncomingLimit();
     tr.querySelector('input').focus();
     markDirty();
   });
@@ -623,7 +645,7 @@
         total:fields.total.value,registerNumber:fields.registerNumber.value,scanReviewed:fields.scanReviewed.checked,lines});
       draftDirty=draftVersion!==submittedDraft;
       renderDetail(result,true);
-      if (!draftDirty) notice(result.status==='matched' ? 'Реестр сверён.' : 'Сверка выявила расхождения.',result.status==='matched' ? 'success' : 'warning');
+      if (!draftDirty) notifyReconciliation(result);
     },event.submitter);
   });
   q('post').addEventListener('click',event=>{
