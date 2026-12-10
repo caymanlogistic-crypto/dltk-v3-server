@@ -308,7 +308,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1&carrier-only=1&ticket-25=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripServicesCard'),true)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=terminal-tariff-dates&view-mount=1&discount-ink=1&terminal-fields=1&manual-service-amount=2&terminal-client-price=1&diagnostics-coverage=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=terminal-tariff-dates&view-mount=1&discount-ink=1&terminal-fields=1&manual-service-amount=2&terminal-client-price=1&diagnostics-coverage=1&fill-empty-rate=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || $invoiceGroups): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2')) ?>"></script>
@@ -321,7 +321,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-day-jump.js?v=calendar-today&view-mount=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($canReorderCatalogRows || $showTripRowOrder || ($isAvtovyvoz && !$rowArchive)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2&discount-rows=1&live-window=2&order-proof=1&trip-opening=2&compact-order-geometry=2&ticket-42-trip-copy=1&row-ordinals=1&trip-vat-display=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-order.js?v=stable-trip-drop-edge&view-mount=1&numbered-rows=2&discount-rows=1&live-window=2&order-proof=1&trip-opening=2&compact-order-geometry=2&ticket-42-trip-copy=1&row-ordinals=1&trip-vat-display=1&margin-day=1')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-live.js?v=read-only-polling&scoped-http=1&international-live=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-range.js?v=protected-columns&view-mount=1&container-paste=1&numbered-rows=2&row-feedback=2&invoice-forms=1&selected-delete=1&delivered-trip-lock=1&unload-points=1&dropoff-copy=1&clear-range=3&transport-copy=1&shared-row-operations=1&copy-source-table=1&ticket-42-trip-copy=3&ticket-44-client-copy=1&trip-formula-copy=1&client-status-copy=1&trip-copy-profile=1&expense-editor-paste=1&dropoff-whole-row=1&dropoff-trip-copy=1&virtual-range-copy=1&ticket-80-copy=1&ticket-84-copy=1&round-trip-margin=1&clipboard-empty-selection=1&observers=2')) ?>"></script>

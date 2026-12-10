@@ -104,7 +104,7 @@ async function checkDeferredOrderDelivery() {
   const start=catalog.indexOf('  if (tripOrder) {\n    const remoteOrders');
   const end=catalog.indexOf("  on(window,'vitrine-rows-updated',animateMoves)",start);
   assert.ok(start>=0 && end>start);
-  const handlers=new Map(),reads=[];
+  const handlers=new Map(),reads=[],marginReads=[];
   let editing=true;
   const dispatch=(row,order)=>handlers.get('workspace:event')({detail:{event:'trip.row.reordered',data:{tableSlug:'vyvoz',row,order}}});
   vm.runInNewContext(catalog.slice(start,end),{
@@ -113,11 +113,12 @@ async function checkDeferredOrderDelivery() {
     window:{VitrineGrid:{editing:()=>editing,rangeBusy:()=>false},PlanexNotifications:{show:error=>assert.fail(error.message)},VitrineRows:{
       projectTripOrder:async move=>move.order??null,
       refreshManifest:async event=>reads.push(event.groups??null),
+      refreshTripStorage:(row,column)=>marginReads.push([row,column]),
     }},
     rememberMove:()=>{},on:(_target,type,listener)=>handlers.set(type,listener),
   });
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
-  const projection={today:to};
+  const projection={after:{[from]:[12],[to]:[13,11]}};
   dispatch(11,projection);
   await settle();
   assert.deepEqual(reads,[]);
@@ -125,6 +126,12 @@ async function checkDeferredOrderDelivery() {
   handlers.get('vitrine-editor-closed')();
   await settle();
   assert.deepEqual(reads,[projection]);
+  assert.deepEqual(marginReads,[[11,'F']]);
+
+  const sameDay={after:{[from]:[12,11]}};
+  dispatch(11,sameDay);
+  await settle();
+  assert.deepEqual(marginReads,[[11,'F']], 'Reordering within the same day leaves the margin rule intact');
 
   editing=true;
   dispatch(11);
@@ -132,7 +139,8 @@ async function checkDeferredOrderDelivery() {
   editing=false;
   handlers.get('vitrine-editor-closed')();
   await settle();
-  assert.deepEqual(reads,[projection,null]);
+  assert.deepEqual(reads,[projection,sameDay,null]);
+  assert.deepEqual(marginReads,[[11,'F'],[11,'F'],[12,'F']], 'A manifest fallback refreshes each affected margin');
 }
 
 Promise.all([checkOrder(),checkDeferredOrderDelivery()]).then(()=>console.log('Realtime projection checks passed')).catch(error=>{

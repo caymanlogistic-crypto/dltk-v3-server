@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/VitrineClipboard.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
+require_once __DIR__.'/WorkspaceTripDates.php';
 
 const WORKSPACE_MARGIN_GLOBAL_LABEL = 'ГЛОБАЛЬНОЕ ПРАВИЛО';
 
@@ -120,11 +121,9 @@ function workspace_margin_rule_profiles(int $catalogId): array {
     return array_map(static fn(string $value): array=>json_decode($value,true,flags:JSON_THROW_ON_ERROR),$details);
 }
 
-function workspace_margin_trip_date(mixed $value): ?string {
-    if ((is_int($value) || is_float($value)) && $value>=1 && $value<=100000) {
-        return (new DateTimeImmutable('1899-12-30',new DateTimeZone('UTC')))->modify('+'.(int)$value.' days')->format('Y-m-d');
-    }
-    return workspace_margin_calendar_date($value);
+function workspace_margin_trip_group_date(array $values): ?string {
+    $group=workspace_trip_display_group($values['F']??null,$values['tripClipboardDay']??null);
+    return workspace_margin_calendar_date($group);
 }
 
 function workspace_trip_can_override_minimum_margin(): bool {
@@ -196,8 +195,8 @@ function workspace_margin_rule_trip_client_id(int $catalogId,string $name,?int $
 function workspace_margin_rule_expense_limit(int $tableId,array $values,int $clientId=0): ?array {
     $rules=workspace_margin_rule_editions($tableId);
     if (!$rules) return null;
-    $date=workspace_margin_trip_date($values['F']??null);
-    if ($date===null) throw new ApiError('margin_rule_missing_date','Укажите одну дату рейса в F, чтобы проверить минимальную маржу.');
+    $date=workspace_margin_trip_group_date($values);
+    if ($date===null) throw new ApiError('margin_rule_missing_date','Для проверки минимальной маржи рейс должен быть в разделе с датой.');
     $rule=workspace_margin_rule_for_date($rules,$date,$clientId);
     $income=workspace_trip_income_net_minor($values['X']??null);
     if ($rule===null || $income===null) return null;
