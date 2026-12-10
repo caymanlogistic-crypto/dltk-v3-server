@@ -89,7 +89,7 @@ function workspace_receivables_table(array $query): array {
         $remaining=$debt!==null && $limit!==null ? $limit-$debt : null;
         $manuallyBlocked=isset($blocks[$key]);
         $overdue=workspace_receivables_blocked($debt,$limit);
-        $display=$limit===null ? 'Не задан' : workspace_analytics_money($limit);
+        $display=$manuallyBlocked ? '—' : ($limit===null ? 'Не задан' : workspace_analytics_money($limit));
         $limitCell=$key==='' ? null : [
             'text'=>$display,'receivableLimit'=>[
                 'key'=>$key,'client'=>$label,

@@ -487,7 +487,7 @@
         });
         edit.className = 'vitrine-tariff-back analytics-text-button';
         edit.dataset.receivableParty = key;
-        edit.setAttribute('aria-label','Лимит: '+client+' · '+value.text);
+        edit.setAttribute('aria-label','Лимит: '+client+' · '+(blocked ? 'работа заблокирована' : value.text));
         edit.setAttribute('aria-haspopup','dialog');
         edit.title = 'Изменить лимит или блокировку';
         return edit;
