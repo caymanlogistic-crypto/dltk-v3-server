@@ -41,6 +41,10 @@
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
+      const receivableEditor = document.querySelector('[data-receivable-editor]');
+      if (receivableEditor) {
+        window.VitrineCompactInput.decimalMoney.bind(receivableEditor.querySelector('input[name=amount]'),{rejectInvalid:true});
+      }
       const eyeIcon = document.querySelector('[data-analytics-eye-icon]');
       const columnGrip = document.querySelector('[data-analytics-column-grip]');
       const access = eyeIcon ? el('div','analytics-access') : null;
@@ -415,7 +419,7 @@
       function receivableLimitControl(value) {
         const {key,client,amount,blocked,overdue} = value.receivableLimit;
         const edit = button(value.text,() => {
-          const dialog = document.querySelector('[data-receivable-editor]');
+          const dialog = receivableEditor;
           if (!dialog || dialog.open) return;
           const form = dialog.querySelector('form');
           const input = form.elements.amount;
@@ -447,7 +451,8 @@
           dialog.onclose = () => edit.focus();
           async function saveLimit() {
             if (save.disabled) return;
-            const payload = {party:key,amount:input.value,blocked:block.checked,confirmation};
+            const amount = input.value.replace(/^,(?=\d)/,'0,').replace(/(?<=\d),$/,'');
+            const payload = {party:key,amount,blocked:block.checked,confirmation};
             save.disabled = cancel.disabled = input.disabled = block.disabled = true;
             const request = sequence;
             try {
@@ -468,7 +473,6 @@
             } catch (failure) {
               error(failure);
               resetConfirmation();
-              showWarning(failure.message);
             } finally {
               save.disabled = cancel.disabled = input.disabled = block.disabled = false;
               if (dialog.open) (confirmation ? cancel : input).focus();
