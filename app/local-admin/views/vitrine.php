@@ -360,7 +360,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&shared-row-operations=1&cancelled-status=3')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=draft-workflow')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=draft-edit-focus')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=1')) ?>"></script>
