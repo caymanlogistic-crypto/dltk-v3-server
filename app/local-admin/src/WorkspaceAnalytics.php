@@ -164,6 +164,14 @@ function workspace_analytics_status(?string $projected,?string $stored,bool $edi
     return $projected;
 }
 
+function workspace_analytics_trip_cancelled(array $record): bool {
+    $status=!empty($record['status_edited'])
+        ? ($record['selected_status']??$record['edited_status']??'')
+        : ($record['raw_status']??'');
+    return workspace_trip_cancelled_name($status) ||
+        in_array(vitrine_status_key($status),['отменен','отменён'],true);
+}
+
 function workspace_analytics_money(?int $minor): ?string {
     return $minor===null ? null : workspace_trip_amount_label($minor).' ₽';
 }
@@ -204,13 +212,16 @@ function workspace_analytics_trip_source(array $table,string $from,string $to): 
         IF($intentionalBlank,r.values_json,NULL) AS blank_values,
         IF($intentionalBlank,EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id),FALSE) AS has_reference,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.A')) AS raw_status, COALESCE(v.active,0) AS status_edited,
+        v.value AS edited_status, status_entry.name AS selected_status,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripExpenseMarginOverride'))='true' AS margin_override
         FROM records r LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
+        LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
         WHERE r.table_id=? AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip
         ORDER BY r.row_num",[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']]);
     $byArchive=[[],[]];
     $latestLoadingDay=null;
     foreach ($candidates as $candidate) {
+        if (workspace_analytics_trip_cancelled($candidate)) continue;
         $day=workspace_analytics_loading_group($candidate);
         if ($day===null) continue;
         if ($latestLoadingDay===null || $day>$latestLoadingDay) $latestLoadingDay=$day;
