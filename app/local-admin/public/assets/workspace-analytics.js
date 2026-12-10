@@ -220,9 +220,9 @@
         return Object.hasOwn(query,key) && params.get(key)===query[key];
       }
 
-      function layoutScope(report,part,system=widthScope==='system') {
+      function layoutScope(report,part) {
         const scope = new URLSearchParams({direction:params.get('direction')==='terminal' ? 'terminal' : 'freight',report,part});
-        if (system) scope.set('layoutScope','system');
+        if (widthScope==='system') scope.set('layoutScope','system');
         return String(scope);
       }
 
@@ -233,10 +233,16 @@
         wrap.setAttribute('aria-label',detail.title);
         const table = el('table','ws-table');
         const columns = el('colgroup');
-        const orderable = detail.columnOrder===true && location==='panel' && !appendix;
+        const orderable = Boolean(detail.columnOrder);
         const moveColumns = orderable && page.dataset.analyticsPersonalLayout==='1';
-        const columnKeys = detail.columnKeys;
-        if (moveColumns) table.dataset.analyticsColumnOrder = '';
+        const columnKeys = detail.columnOrder?.columns;
+        const part = appendix ?? (detail.activeTripView ? 'trip-'+detail.activeTripView
+          : location==='main' ? 'main'
+          : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
+        if (moveColumns) {
+          table.dataset.analyticsColumnOrder = '';
+          table.style.setProperty('--analytics-column-count',String(columnKeys.length));
+        }
         const weightsByLabel = detail.headers.includes('Рейс')
           ? {...columnWeights,'Клиент':13,'Перевозчик':15} : columnWeights;
         const weights = detail.headers.map((label,index) => index===0 && label==='Загрузка'
@@ -273,14 +279,12 @@
         head.append(header);
         if (detail.headers.length) {
           table.append(head);
-          const part = appendix ?? (detail.activeTripView ? 'trip-'+detail.activeTripView
-            : location==='main' ? 'main'
-            : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
           detachLayout.push(attachColumns({scope:layoutScope(report,part),wrap,columns:[...columns.children],
             headers:[...header.children],keys:detail.columnKeys,weights,editable:widthScope!=='readonly'}));
         }
         function renderRow(row, isFooter = false) {
           const tr = el('tr');
+          if (isFooter && orderable) tr.dataset.analyticsTotal = '';
           let labelSpan = 1;
           if (isFooter && !orderable) {
             while (labelSpan<row.length && row[labelSpan]==='') ++labelSpan;
@@ -293,7 +297,7 @@
             const numericColumn = detail.numericColumns.includes(index);
             if (orderable) {
               td.dataset.analyticsColumnKey = columnKeys[index];
-              if (isFooter && !numericColumn && value==='') td.dataset.analyticsFooterGap = '';
+              if (isFooter && index>0 && !numericColumn && value==='') td.dataset.analyticsFooterGap = '';
             }
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value?.today) tr.classList.add('analytics-today');
@@ -366,9 +370,10 @@
         footer.append(renderRow(detail.footer,true));
         table.append(footer);
         wrap.append(table);
-        if (orderable) detachLayout.push(attachOrder({
-          scope:layoutScope(report,'secondary',false),wrap,table,keys:columnKeys,editable:moveColumns,
-        }));
+        if (orderable) {
+          const scope = new URLSearchParams({...detail.columnOrder,part});
+          detachLayout.push(attachOrder({scope:String(scope),wrap,table,keys:columnKeys,editable:moveColumns}));
+        }
         return wrap;
       }
 
