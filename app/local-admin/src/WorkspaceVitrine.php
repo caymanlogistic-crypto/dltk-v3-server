@@ -662,14 +662,18 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $statusId=$edits[(int)$r['id']]['A']['status_id']??null;
         $status=($statusId===null ? null : ($byId[$statusId]??null))??($byName[vitrine_status_key($values['A']??'')]??null);
         if ($status) $values['A']=$status['name'];
-        $clientTotal=$clientItems=null;
+        $clientTotal=$clientItems=$pendingClientProcessing=null;
         if ($clientCatalog!==null && ($values['BL']??'')!=='' &&
             (!$projecting || isset($filterColumns['BL']) || $terminalTotalsRequested)) {
+            $services=$tripServices??workspace_trip_services_legacy($values,$tripChargeOptions);
+            $clientStorage=$storage['clientBreakdown']??null;
             $clientItems=workspace_trip_services_client_items(
-                $values,$storage['clientBreakdown']??null,$storageOverrides,
-                $tripServices??workspace_trip_services_legacy($values,$tripChargeOptions),
+                $values,$clientStorage,$storageOverrides,$services,
                 workspace_trip_service_commission_rate($clientProfile),$commissionOverrides,$clientPriceOverrides);
             $clientTotal=$clientItems===null ? '—' : workspace_trip_amount_label(array_sum($clientItems));
+            if (!$projecting && $clientStorage===null && array_key_exists('BK',$servicesAccess)) {
+                $pendingClientProcessing=workspace_trip_services_agreed_processing_amount($services,$clientPriceOverrides);
+            }
         }
         if ($terminalTotalsRequested) {
             $income=isset($terminalTotalColumns['DC']) ? $clientTotal : null;
@@ -773,6 +777,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($commissionOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripServiceCommissionOverrides']=$commissionOverrides;
         if ($clientPriceOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripServiceClientPriceOverrides']=$clientPriceOverrides;
         if (!$terminalFieldsBlocked && $clientTotal!==null) $rows[array_key_last($rows)]['tripServicesClientTotal']=$clientTotal;
+        if (!$terminalFieldsBlocked && $pendingClientProcessing!==null) {
+            $rows[array_key_last($rows)]['tripServicesPendingClientProcessing']=workspace_trip_amount_label($pendingClientProcessing);
+        }
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;
         $derivedLabels=[];

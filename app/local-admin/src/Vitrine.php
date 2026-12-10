@@ -135,6 +135,7 @@ function vitrine_rows_endpoint(): never {
             }
             if (isset($amounts[$rowId]['BL'])) {
                 $amounts[$rowId]['BL']['clientTotal']=$row['tripServicesClientTotal']??null;
+                $amounts[$rowId]['BL']['pendingClientProcessing']=$row['tripServicesPendingClientProcessing']??null;
             }
             foreach (array_intersect_key(WORKSPACE_TRIP_TERMINAL_FIELDS,$row['kinds']) as $field=>$_) {
                 $amounts[$rowId][$field]=($amounts[$rowId][$field]??[])+['value'=>$row['values'][$field]??'',
