@@ -5076,6 +5076,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .analytics-page .analytics-receivable-form p { margin:0; }
 .analytics-page .analytics-receivable-form input[name=amount] { text-align:right; }
 .analytics-page .analytics-receivable-check { display:flex; align-items:center; gap:6px; }
+.vitrine .analytics-page .analytics-receivable-check .ui-checkbox:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
 .analytics-page .analytics-receivable-warning { color:var(--p-error); }
 .analytics-page .analytics-blocked-client { display:flex; align-items:baseline; gap:.45em; }
 .analytics-page .analytics-blocked-client-name { overflow:hidden; text-overflow:ellipsis; }
