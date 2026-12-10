@@ -56,8 +56,9 @@ function onec_receivables_accounts(callable $fetch,array &$check): array {
         '$orderby'=>'Code,Ref_Key',
     ],$fetch,$check) as $row) {
         $ref=onec_data_guid($row['Ref_Key']??null);
-        $code=$row['Code']??null;
-        if ($ref===null || isset($codes[$ref]) || !is_string($code) || !preg_match('/^62(?:\.[0-9]+)*$/D',$code)) {
+        $code=is_string($row['Code']??null) ? trim($row['Code']) : '';
+        $belongsToGroup=$code==='62' || (str_starts_with($code,'62.') && strlen($code)>3);
+        if ($ref===null || isset($codes[$ref]) || !$belongsToGroup || mb_strlen($code)>24) {
             $check['outcome']='response';
             throw new IntegrationServiceError('response','В плане счетов 1С получен неизвестный счёт.');
         }

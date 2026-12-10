@@ -30,6 +30,23 @@ $account='00000000-0000-0000-0000-000000000001';
 $party='00000000-0000-0000-0000-000000000002';
 $contract='00000000-0000-0000-0000-000000000003';
 $organization='00000000-0000-0000-0000-000000000004';
+$parent='00000000-0000-0000-0000-000000000005';
+$letterAccount='00000000-0000-0000-0000-000000000006';
+$letterParent='00000000-0000-0000-0000-000000000007';
+$nestedAccount='00000000-0000-0000-0000-000000000008';
+$chart=static fn(): array=>[
+    'proxy'=>null,'tls'=>true,'http'=>200,'durationMs'=>1,'outcome'=>'ok','sourceCount'=>5,
+    'rows'=>[
+        ['Ref_Key'=>$parent,'Code'=>'62','Parent_Key'=>null],
+        ['Ref_Key'=>$account,'Code'=>'62.01','Parent_Key'=>$parent],
+        ['Ref_Key'=>$letterAccount,'Code'=>'62.Р ','Parent_Key'=>$parent],
+        ['Ref_Key'=>$letterParent,'Code'=>'62.ОТ','Parent_Key'=>$parent],
+        ['Ref_Key'=>$nestedAccount,'Code'=>'62.ОТ.1','Parent_Key'=>$letterParent],
+    ],
+];
+$chartCheck=onec_sync_check('План счетов');
+receivables_check(onec_receivables_accounts($chart,$chartCheck)===[$account=>'62.01',$letterAccount=>'62.Р',$nestedAccount=>'62.ОТ.1'],
+    'Include leaf accounts with letters in codes and exclude their parent account.');
 $posting=['Account_Key'=>$account,'Организация_Key'=>$organization,
     'ExtDimension1'=>$contract,'ExtDimension1_Type'=>'StandardODATA.Catalog_ДоговорыКонтрагентов',
     'ExtDimension2'=>$party,'ExtDimension2_Type'=>'StandardODATA.Catalog_Контрагенты'];
