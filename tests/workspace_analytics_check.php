@@ -128,6 +128,24 @@ if (array_slice($exceptions['headers'],2,3)!==['Клиент','Перевозч�
     array_slice($exceptions['columnKeys'],2,3)!==['c2','c11','c3']) {
     throw new RuntimeException('The exception carrier follows the client and preserves totals and existing width preferences');
 }
+$managerTrip=$carrierTrips[0];
+$managerTrip['values']['AL']='Тестовый менеджер';
+$managerTrip['values']['B']='Тестовый клиент';
+$managerMissingCarrier=$managerTrip;
+unset($managerMissingCarrier['values']['S']);
+$managerRows=workspace_analytics_business_table('managers',[$managerTrip,$managerMissingCarrier],
+    'Тестовый менеджер','Тестовый клиент');
+$managerClients=workspace_analytics_business_table('managers',[$managerTrip],'Тестовый менеджер',null);
+$clientDetail=workspace_analytics_business_table('clients',[$managerTrip],'Тестовый клиент',null);
+if ($managerRows['headers']!==['Рейс','Загрузка','Контейнер','Клиент','Перевозчик','Статус','Доход','Расход','Маржа'] ||
+    $managerRows['columnKeys']!==['c0','c1','c2','c3','c8','c4','c5','c6','c7'] || !$managerRows['columnOrder'] ||
+    $managerRows['rows'][0][4]!=='Тестовый перевозчик' || $managerRows['rows'][1][4]!==null ||
+    $managerRows['numericColumns']!==[6,7,8] || $managerRows['footer'][4]!=='' ||
+    $managerRows['footer'][6]!==workspace_analytics_money(2*$managerTrip['amounts']['X']) ||
+    isset($managerClients['columnOrder']) || isset($clientDetail['columnOrder']) ||
+    in_array('Перевозчик',$managerClients['headers'],true) || in_array('Перевозчик',$clientDetail['headers'],true)) {
+    throw new RuntimeException('Manager drill-down uses the projected carrier and preserves widths and totals');
+}
 $record=['trip_date'=>wjson('10.12.26'),'placement'=>'2026-12-09','blank_values'=>null,'has_reference'=>false];
 if (workspace_analytics_loading_group($record)!=='2026-12-09' ||
     workspace_analytics_loading_group(array_replace($record,['trip_date'=>null]))!=='2026-12-09' ||
