@@ -142,6 +142,11 @@ try {
         header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
         return;
     }
+    if ($path==='/api/vitrine/carrier-register-template') {
+        require_once __DIR__.'/src/Vitrine.php';
+        require_once __DIR__.'/src/WorkspaceCarrierRegisterTemplate.php';
+        workspace_carrier_register_template();
+    }
     if($path==='/api/vitrine/directory-excel') { require __DIR__.'/src/Vitrine.php'; workspace_directory_excel_endpoint(); }
     if($path==='/api/vitrine/terminal-tariff-excel') {
         require __DIR__.'/src/WorkspaceTerminalTariffExcel.php';

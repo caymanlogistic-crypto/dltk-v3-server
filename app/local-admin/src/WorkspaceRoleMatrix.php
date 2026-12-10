@@ -83,6 +83,7 @@ function workspace_role_matrix_rows(): array {
                 'catalog.unload'=>['Точки выгрузки',null],
                 'catalog.dropoff'=>['Точки сдачи',null],
                 'catalog.margin'=>['Минимальная маржа',null],
+                'catalog.carrier-register-template'=>['Шаблон реестра рейсов для перевозчика',null],
             ],
             'Контрагенты'=>[
                 'catalog.clients'=>['Клиенты',null],
@@ -245,6 +246,7 @@ function workspace_role_matrix_catalog(string $kind): ?string {
     return workspace_role_matrix_status($kind)??[
         'terminals-main'=>'terminal.main', 'unload-points'=>'catalog.unload',
         'dropoff-points'=>'catalog.dropoff', 'margin-rules'=>'catalog.margin',
+        'carrier-register-template'=>'catalog.carrier-register-template',
         'clients'=>'catalog.clients', 'carriers'=>'catalog.carriers',
         'edo-counterparties'=>'catalog.edo-parties',
         'edo-operators'=>'catalog.edo', 'container-types'=>'catalog.container',

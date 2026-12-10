@@ -52,6 +52,7 @@ function workspace_catalog_directory_model(): array {
         'edo-operators'=>['A'=>'Код','B'=>'Оператор ЭДО'],
         'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']+workspace_edo_party_roles(),
         'margin-rules'=>WORKSPACE_MARGIN_RULE_LABELS,
+        'carrier-register-template'=>['A'=>'Заголовок столбца'],
         'status'=>['A'=>'Статус','B'=>'Цвет'],
         'assignment-statuses','etrn-statuses','etrn-signing-statuses'=>['A'=>'Статус','B'=>'Цвет'],
         'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Тарифы','D'=>'Скидки']+

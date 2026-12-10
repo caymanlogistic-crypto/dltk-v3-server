@@ -89,7 +89,7 @@ function vitrine_bound_catalog_menu(array $tables): array {
         }
         $additional=wquery("SELECT c.id,c.title,c.kind FROM catalogs c JOIN catalog_bindings b ON c.id=b.catalog_id
             WHERE b.table_id=? AND b.field_key='' AND c.kind IN ('drivers-detailed','drivers-legacy',
-                'terminals-detailed','application-contacts','application-checks','etrn-carriers','edo-operators','margin-rules','edo-counterparties') ORDER BY c.title,c.id",
+                'terminals-detailed','application-contacts','application-checks','etrn-carriers','edo-operators','margin-rules','edo-counterparties','carrier-register-template') ORDER BY c.title,c.id",
             [$table['id']])->fetchAll();
         foreach($additional as $catalog){
             if (workspace_catalog_kind_hidden_in_vitrine($catalog['kind'])

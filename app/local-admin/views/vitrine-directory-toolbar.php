@@ -2,7 +2,7 @@
 declare(strict_types=1);
 $employeePage = $directory === 'employees';
 $archive = $catalogGrid['archive'];
-$canUploadExcel = !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory);
+$canUploadExcel = !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null);
 $staffDirectory = ($currentTable['catalogKind'] ?? '') === 'managers';
 $visibilityLabel = $staffDirectory ? 'Все сотрудники' : ($directory === 'clients' ? 'Все клиенты' : null);
 $visibilityAria = $staffDirectory ? 'Фильтр сотрудников' : ($directory === 'clients' ? 'Фильтр клиентов' : 'Фильтр записей');
