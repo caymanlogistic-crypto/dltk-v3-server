@@ -142,12 +142,17 @@ function workspace_carrier_register_create(array $table,array $body): array {
     $charges=[];
     foreach ($selected as $line) {
         $id=$line['id']??null;
-        $idle=workspace_carrier_register_minor($line['idle']??null,true);
-        $overweight=workspace_carrier_register_minor($line['overweight']??null,true);
-        if (!is_int($id) || $id<=0 || isset($charges[$id]) || $idle===null || $overweight===null) {
-            throw new ApiError('trips','Проверьте выбранные рейсы и суммы доплат.');
+        if (!is_int($id) || $id<=0 || isset($charges[$id])) {
+            throw new ApiError('trips','Проверьте выбранные рейсы.');
         }
-        $charges[$id]=['idle'=>$idle,'overweight'=>$overweight];
+        foreach (['idle','overweight'] as $field) {
+            $amount=workspace_carrier_register_minor($line[$field]??null,true);
+            if ($amount===null) {
+                throw new ApiError('trip_charge','Укажите неотрицательную сумму до 1 000 000 000 ₽ с точностью до копеек.',
+                    400,['tripId'=>$id,'field'=>$field]);
+            }
+            $charges[$id][$field]=$amount;
+        }
     }
     return workspace_transaction(static function() use ($table,$carrier,$from,$to,$charges): array {
         $trips=workspace_carrier_register_trip_query($table,$carrier,$from,$to,array_keys($charges));

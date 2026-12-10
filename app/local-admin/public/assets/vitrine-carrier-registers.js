@@ -26,6 +26,7 @@
   const dialog=q('dialog');
   let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[];
   let guardingUnload=false,confirmedNavigation=false;
+  let activeView='list',activeRegisterId=null,viewVersion=0,creating=false;
 
   function hasUnsavedChanges() {
     if (!q('create').hidden) {
@@ -114,7 +115,11 @@
     if (data!==null && !form) options.headers['Content-Type']='application/json';
     const response=await send(endpoint({action,...params}),options);
     const result=await response.json().catch(()=>null);
-    if (!response.ok || !result) throw new Error(result?.error?.message || 'Не удалось сохранить или загрузить реестр.');
+    if (!response.ok || !result) {
+      const error=new Error(result?.error?.message || 'Не удалось сохранить или загрузить реестр.');
+      error.details=result?.error?.details;
+      throw error;
+    }
     return result;
   }
   function notice(message,tone='success') {
@@ -129,6 +134,11 @@
     });
   }
   function show(view,id=null) {
+    if (view!==activeView || id!==activeRegisterId) {
+      activeView=view;
+      activeRegisterId=id;
+      viewVersion++;
+    }
     for (const name of lists) q(name).hidden=name!==view;
     q('list-actions').hidden=view!=='list';
     syncLeaveGuard();
@@ -184,6 +194,17 @@
     if (url.href!==location.href) history.replaceState(history.state,'',url);
   }
   window.VitrineCarrierRegisterSearch=loadList;
+  function refreshVisibleList() {
+    if (activeView==='list') run(()=>loadList());
+  }
+  function receiveRegisterChange(startedIn,apply) {
+    if (viewVersion!==startedIn) {
+      refreshVisibleList();
+      return false;
+    }
+    apply();
+    return true;
+  }
   function openNew() {
     carrier='';
     selection=null;
@@ -237,11 +258,12 @@
     const counter=q('selection-count');
     counter.hidden=!current;
     counter.textContent='Выбрано рейсов: '+count;
-    q('create-submit').disabled=!count || !current || tooMany;
+    q('create-submit').disabled=creating || !count || !current || tooMany;
     for (const control of visible) {
       control.disabled=!current;
       for (const field of control.closest('tr').querySelectorAll('input[inputmode=decimal]')) {
         field.disabled=!current || !control.checked;
+        if (!control.checked) field.removeAttribute('aria-invalid');
       }
     }
   }
@@ -265,6 +287,7 @@
         input('idle',draft?.idle??'','Простой по рейсу '+trip.row,'decimal'),
         input('overweight',draft?.overweight??'','Перевес по рейсу '+trip.row,'decimal')]);
       tr.dataset.trip=trip.id;
+      tr.dataset.tripNumber=trip.row;
       return tr;
     }),'Подходящих рейсов без реестра и счёта нет.');
     renderSelection();
@@ -275,10 +298,11 @@
   q('filters').addEventListener('submit',event=>{
     event.preventDefault();
     const current=tripFilters();
+    const startedIn=viewVersion;
     run(async()=>{
       if (!current.carrier) throw new Error('Выберите перевозчика.');
       const result=await api('trips',null,current);
-      if (!filtersMatch(current)) return;
+      if (viewVersion!==startedIn || !filtersMatch(current)) return;
       const previous=new Map(selection?.carrier===current.carrier ? tripDraft().map(trip=>[trip.id,trip]) : []);
       selection=current;
       renderTrips(result.trips,previous);
@@ -288,15 +312,44 @@
     for (const control of q('trip-rows').querySelectorAll('input[type=checkbox]')) control.checked=event.currentTarget.checked;
     renderSelection();
   });
-  tripForm.addEventListener('input',syncLeaveGuard);
+  function describeTripChargeError(error,trips,startedIn) {
+    const labels={idle:'Простой',overweight:'Перевес'};
+    const field=error.details?.field;
+    if (viewVersion!==startedIn || !Object.hasOwn(labels,field)) return error;
+    const id=Number(error.details.tripId);
+    const trip=trips.find(item=>item.id===id);
+    const line=Array.from(q('trip-rows').rows).find(row=>Number(row.dataset.trip)===id);
+    const control=line?.querySelector('[name="'+field+'"]');
+    if (!trip || !control || control.disabled || control.value!==trip[field]) return error;
+    control.setAttribute('aria-invalid','true');
+    control.focus();
+    return new Error('Рейс №'+line.dataset.tripNumber+', «'+labels[field]+'». '+error.message);
+  }
+  tripForm.addEventListener('input',event=>{
+    event.target.removeAttribute('aria-invalid');
+    syncLeaveGuard();
+  });
   tripForm.addEventListener('submit',event=>{
     event.preventDefault();
     const trips=tripDraft().filter(trip=>trip.selected).map(({id,idle,overweight})=>({id,idle,overweight}));
+    const startedIn=viewVersion;
     run(async()=>{
-      if (!filtersMatch(selection) || !trips.length) return;
-      const result=await api('create',{...selection,trips});
-      await openRegister(result.id);
-      notice('Реестр сформирован.');
+      if (creating || !filtersMatch(selection) || !trips.length) return;
+      creating=true;
+      tripForm.inert=q('filters').inert=true;
+      let failure;
+      try {
+        const result=await api('create',{...selection,trips});
+        notice('Реестр сформирован.');
+        if (viewVersion===startedIn) await openRegister(result.id,startedIn);
+        refreshVisibleList();
+      } catch (error) {
+        failure=error;
+      } finally {
+        tripForm.inert=q('filters').inert=false;
+        creating=false;
+      }
+      if (failure) throw describeTripChargeError(failure,trips,startedIn);
     },event.submitter);
   });
 
@@ -546,17 +599,19 @@
     renderResult();
     show('detail',register.id);
   }
-  async function openRegister(id) {
-    renderDetail(await api('details',null,{id}));
+  async function openRegister(id,startedIn) {
+    const result=await api('details',null,{id});
+    if (viewVersion!==startedIn) return;
+    renderDetail(result);
     q('title').tabIndex=-1;
     q('title').focus();
   }
   q('new').addEventListener('click',openNew);
   for (const back of root.querySelectorAll('[data-register-back]')) back.addEventListener('click',()=>run(async()=>{
     if (!await confirmExit(back)) return;
-    await loadList();
     show('list');
     q('new').focus();
+    await loadList();
   },back));
   for (const link of root.querySelectorAll('[data-trip-view-link]')) link.addEventListener('click',event=>{
     if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -570,14 +625,18 @@
   });
   q('export').addEventListener('click',()=>window.VitrineTableExport.downloadFilledCarrierRegister(register));
   q('sent').addEventListener('click',event=>run(async()=>{
-    renderDetail(await mutate('sent'),true);
+    const startedIn=viewVersion;
+    const result=await mutate('sent');
+    receiveRegisterChange(startedIn,()=>renderDetail(result,true));
     notice('Отправка отмечена.');
   },event.currentTarget));
   q('cancel').addEventListener('click',event=>{
     const opener=event.currentTarget;
     run(async()=>{
       if (!await getConfirm('Отменить реестр?',[node('p','Рейсы снова будут доступны для нового реестра.')],'Отменить реестр',opener)) return;
-      renderDetail(await mutate('cancel'));
+      const startedIn=viewVersion;
+      const result=await mutate('cancel');
+      receiveRegisterChange(startedIn,()=>renderDetail(result));
       notice('Реестр отменён.');
     },opener);
   });
@@ -586,19 +645,25 @@
     event.preventDefault();
     const form=event.currentTarget;
     run(async()=>{
+      const startedIn=viewVersion;
       const values=new FormData(form);
+      const file=form.elements.document.files[0];
       values.set('id',register.id);
       values.set('revision',register.revision);
-      renderDetail(await api('upload',values),true);
-      form.reset();
-      syncLeaveGuard();
+      const result=await api('upload',values);
+      receiveRegisterChange(startedIn,()=>{
+        if (form.elements.document.files[0]===file) form.reset();
+        renderDetail(result,true);
+      });
       notice('Документ доступен в карточке.');
     },event.submitter);
   });
   q('diadoc').addEventListener('click',event=>{
     const opener=event.currentTarget;
     run(async()=>{
+      const startedIn=viewVersion;
       const {documents}=await api('diadoc',null,{id:register.id});
+      if (viewVersion!==startedIn) return;
       const available=documents.filter(document=>Number(document.available)===1);
       if (!available.length) throw new Error(documents.length ? 'Архивы Диадока ещё загружаются.' : 'У этого перевозчика нет входящих документов за период.');
       const holder=node('div');
@@ -615,7 +680,8 @@
       confirm.disabled=true;
       try {
         if (await getConfirm('Документы из Диадока',[holder],'Привязать пакет',opener) && documentId) {
-          renderDetail(await mutate('diadoc',{document:documentId}),true);
+          const result=await mutate('diadoc',{document:documentId});
+          receiveRegisterChange(startedIn,()=>renderDetail(result,true));
           notice('Пакет Диадока привязан.');
         }
       } finally { confirm.disabled=false; }
@@ -639,13 +705,16 @@
     const fields=event.currentTarget.elements;
     const lines=[...q('incoming').rows].map(tr=>Object.fromEntries([...tr.querySelectorAll('input')].map(control=>[control.name,control.value])));
     const submittedDraft=draftVersion;
+    const startedIn=viewVersion;
     run(async()=>{
       if (!source) throw new Error('Выберите источник строк.');
       const result=await mutate('compare',{fileId:Number(source),invoice:fields.invoice.value,invoiceDate:fields.invoiceDate.value,
         total:fields.total.value,registerNumber:fields.registerNumber.value,scanReviewed:fields.scanReviewed.checked,lines});
-      draftDirty=draftVersion!==submittedDraft;
-      renderDetail(result,true);
-      if (!draftDirty) notifyReconciliation(result);
+      const applied=receiveRegisterChange(startedIn,()=>{
+        draftDirty=draftVersion!==submittedDraft;
+        renderDetail(result,true);
+      });
+      if (!applied || !draftDirty) notifyReconciliation(result);
     },event.submitter);
   });
   q('post').addEventListener('click',event=>{
@@ -653,13 +722,16 @@
     run(async()=>{
       const description=node('p','Счёт №'+register.review.invoice+' на сумму '+cash(register.review.total)+' ₽ будет записан по рейсам этого реестра.');
       if (!await getConfirm('Разнести счёт по рейсам?',[description],'Разнести счёт',opener)) return;
-      renderDetail(await mutate('post'));
+      const startedIn=viewVersion;
+      const result=await mutate('post');
+      receiveRegisterChange(startedIn,()=>renderDetail(result));
       notice('Счёт разнесён по рейсам.');
     },opener);
   });
   run(async()=>{
-    await loadList();
     const initial=new URLSearchParams(location.search).get('id');
-    if (initial) await openRegister(initial);
+    const startedIn=viewVersion;
+    await loadList();
+    if (initial && viewVersion===startedIn) await openRegister(initial,startedIn);
   });
 }, ['VitrineCarrierRegisterSearch']);
