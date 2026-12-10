@@ -141,9 +141,10 @@ function workspace_receivables_save_limit(array $body): array {
         throw new ApiError('analytics_receivable_limit','Укажите клиента и лимит.',422);
     }
     $input=trim($input);
-    $limit=$input==='' ? null : workspace_trip_amount_minor($input);
+    $digits=str_replace([' ',"\u{00A0}","\u{202F}"],'',$input);
+    $limit=$input==='' ? null : workspace_trip_amount_minor($digits);
     if ($input!=='' && ($limit===null || $limit<0)) {
-        throw new ApiError('analytics_receivable_limit','Введите сумму от 0 с точностью до копеек.',422);
+        throw new ApiError('analytics_receivable_limit','Введите до 12 цифр в рублях и до двух знаков после запятой.',422);
     }
 
     $metaKey=WORKSPACE_RECEIVABLES_LIMIT_PREFIX.$party;
