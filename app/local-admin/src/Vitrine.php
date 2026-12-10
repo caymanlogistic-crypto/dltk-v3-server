@@ -952,8 +952,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         } elseif ($analyticsView) {
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
         } elseif ($invoiceTemplatesView) {
-            $data['table']=['id'=>0,'slug'=>'invoice-templates','title'=>'Шаблоны счетов','directoryKey'=>'invoice-templates','columns'=>[]];
             $data['invoiceTemplates']=client_invoice_page($_GET);
+            $title=$data['invoiceTemplates']['view']==='drafts' ? 'Черновики счетов' :
+                ($data['invoiceTemplates']['compose'] ? 'Новый черновик' : 'Шаблоны счетов');
+            $data['table']=['id'=>0,'slug'=>'invoice-templates','title'=>$title,'directoryKey'=>'invoice-templates','columns'=>[]];
         } else {
             $data = $directory ? workspace_column_filtered_directory($directory)
                 : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));

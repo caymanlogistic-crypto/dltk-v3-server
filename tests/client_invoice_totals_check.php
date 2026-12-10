@@ -19,4 +19,13 @@ $cases=[
 foreach ($cases as [$lines,$expected]) {
     if (client_invoice_totals($lines)!==$expected) throw new RuntimeException('Unexpected client invoice totals.');
 }
+$row=['id'=>1,'revision'=>2,'created_at'=>'2026-12-01 10:00:00',
+    'details'=>json_encode(['buyer'=>'buyer','seller'=>'seller','currency'=>'currency','lines'=>[
+        ['price'=>'','quantity'=>'1','vat'=>'22'],
+        ['price'=>'10','quantity'=>'1','vat'=>''],
+    ]],JSON_THROW_ON_ERROR)];
+$draft=client_invoice_draft_projection($row);
+if ($draft['totals']!==null || $draft['missing']!==['Цена в строке 1','НДС в строке 2']) {
+    throw new RuntimeException('Draft readiness must match the missing amounts and taxes.');
+}
 echo "Client invoice totals checks passed.\n";

@@ -73,7 +73,10 @@ $catalogFolders = [
 if (in_array('superadmin',workspace_current_role_codes(),true) && workspace_role_matrix_can('catalog.clients')
     && workspace_client_grid_catalog()) {
     $catalogFolders['Бухгалтерия']=[
-        'invoice-templates'=>['title'=>'Шаблоны счетов','url'=>'/accounting/invoice-templates','current'=>$invoiceTemplatesView],
+        'invoice-drafts'=>['title'=>'Черновики счетов','url'=>'/accounting/invoice-templates?tab=drafts',
+            'current'=>$invoiceTemplatesView && ($data['invoiceTemplates']['view']??null)==='drafts'],
+        'invoice-templates'=>['title'=>'Шаблоны счетов','url'=>'/accounting/invoice-templates',
+            'current'=>$invoiceTemplatesView && ($data['invoiceTemplates']['view']??null)!=='drafts'],
     ];
 }
 $boundCatalogMenu = $documentColorMenu = [];
@@ -356,7 +359,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1&cancelled-status=3')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=accounting')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=draft-workflow')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=1')) ?>"></script>
