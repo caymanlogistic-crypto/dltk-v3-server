@@ -97,7 +97,7 @@ function workspace_directory_grid_data(string $directory,?array $requestedRows=n
     }
     if ($directory==='onec-data') {
         require_once __DIR__.'/WorkspaceOnecPages.php';
-        return onec_data_grid_data($_GET,$requestedRows);
+        return onec_data_grid_data($_GET,$requestedRows,$complete);
     }
     if ($directory==='kontur-data') {
         require_once __DIR__.'/WorkspaceKonturPages.php';

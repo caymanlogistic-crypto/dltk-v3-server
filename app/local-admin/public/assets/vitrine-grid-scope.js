@@ -11,7 +11,9 @@
     tripClientCopy = false, tripTransportRow, tripStorage = false, expenseVat = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     if (catalog==='onec-data') {
-      params.set('tab',pageFilters.get('tab')||'clients');
+      const tab=pageFilters.get('tab')||'clients';
+      params.set('tab',tab);
+      if (tab==='receivables' && pageFilters.has('date')) params.set('date',pageFilters.get('date'));
     }
     if (catalog==='kontur-data' || catalog==='diadoc-data') {
       params.set('tab',pageFilters.get('tab')||(catalog==='kontur-data' ? 'etrn' : 'all'));
