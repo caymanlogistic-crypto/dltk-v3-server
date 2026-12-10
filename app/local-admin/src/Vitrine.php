@@ -917,9 +917,9 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
         $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics',
-        default=>vitrine_directory_requested(),
+        $carrierRegisterView=>null, default=>vitrine_directory_requested(),
     };
-    $embeddedCatalog = $onecView===null && !$analyticsView && isset($_GET['quickCatalog']);
+    $embeddedCatalog = $onecView===null && !$analyticsView && !$carrierRegisterView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {
@@ -946,7 +946,8 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     }
     try {
         if ($carrierRegisterView) {
-            $data['table']=array_replace(workspace_table('vyvoz'),['columns'=>[]]);
+            $data['table']=workspace_carrier_register_grid(workspace_table('vyvoz'));
+            $data['columns']=$data['table']['columns'];
         } elseif ($roleMatrixView) {
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {

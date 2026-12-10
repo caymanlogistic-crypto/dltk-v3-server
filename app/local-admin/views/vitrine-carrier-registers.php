@@ -31,19 +31,19 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
     <?php
 };
 ?>
-<section class="vitrine-grid-region" data-carrier-registers
+<?php require __DIR__.'/vitrine-hide-column-dialog.php'; ?>
+<section class="vitrine-grid-region" data-carrier-registers data-register-page="<?= $escape($viewUrl('/carrier-registers')) ?>"
          data-endpoint="<?= $escape($viewUrl('/api/carrier-registers')) ?>" aria-label="Реестры перевозчиков">
   <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Управление реестрами перевозчиков">
     <h1>Таблица: <strong>Автовывоз</strong></h1>
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
-    <div class="vitrine-grid-tools">
+    <div class="vitrine-grid-tools" data-register-list-actions>
+      <?php $settingsViewLabel=$currentTable['title']; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
       <button class="btn btn-primary" type="button" data-register-new>Создать реестр</button>
     </div>
   </section>
   <section data-register-list class="vitrine-grid-region" aria-label="Список реестров">
-    <?php $registerGrid('list-rows','Список реестров перевозчиков',[
-        ['Реестр',125,''],['Перевозчик',270,''],['Период рейсов',205,''],['Статус',180,''],
-    ],empty:'Реестров пока нет.'); ?>
+    <?php require __DIR__.'/vitrine-table.php'; ?>
   </section>
   <section data-register-create class="vitrine-grid-region" hidden aria-label="Новый реестр перевозчика">
     <div class="vitrine-catalog-toolbar">

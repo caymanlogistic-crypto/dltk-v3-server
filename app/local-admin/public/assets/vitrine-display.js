@@ -767,7 +767,7 @@
     window.VitrineColumnResize.attach(header,{
       label:letter,
       read:()=>header.getBoundingClientRect().width,
-      tabIndex:document.body.dataset.vitrineCatalog ? 0 : -1,
+      tabIndex:document.body.dataset.vitrineCatalog || tableSlug==='carrier-registers' ? 0 : -1,
       canDrag:()=> {
         if (!hasOpenEditor()) return true;
         window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});

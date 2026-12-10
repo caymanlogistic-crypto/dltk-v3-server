@@ -13,6 +13,14 @@ function workspace_carrier_registers_access(): array {
     return $table;
 }
 
+function workspace_carrier_register_grid(array $table): array {
+    $labels=['A'=>'Реестр','B'=>'Перевозчик','C'=>'Период рейсов','D'=>'Статус'];
+    $columns=[];
+    foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
+    return ['id'=>$table['id'],'slug'=>'carrier-registers','sourceTable'=>'vyvoz',
+        'directoryKey'=>'carrier-registers','title'=>'Реестры перевозчиков','columns'=>$columns];
+}
+
 function workspace_carrier_register_manage_all(): bool {
     return in_array('superadmin',workspace_current_role_codes(),true);
 }

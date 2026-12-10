@@ -43,7 +43,7 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
           <?php if (workspace_catalog_shows_terminal_requisites($currentTable['catalogKind']??'')): ?>data-terminal-requisites<?php endif; ?>
           <?php if (!empty($catalogGrid['carrierFleet'])): ?>data-carrier-fleet-columns<?php endif; ?>
           <?= ($currentTable['catalogKind']??null)==='clients' ? ' data-client-requisites' : '' ?><?= $isAvtovyvoz ? ' data-row-page-size="'.WORKSPACE_AVTOVYVOZ_PAGE_SIZE.'"' : '' ?><?= $loginArrival ? ' data-vitrine-login-arrival' : '' ?>>
-          <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif ($tripView!==''): ?>Автовывоз. <?= $escape(WORKSPACE_TRIP_VIEW_LABELS[$tripView]) ?>.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
+          <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif ($carrierRegisterView): ?><?= $escape($currentTable['title']) ?><?php elseif ($tripView!==''): ?>Автовывоз. <?= $escape(WORKSPACE_TRIP_VIEW_LABELS[$tripView]) ?>.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
           <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): ?>
@@ -71,10 +71,14 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
               </th>
             <?php endforeach; ?>
           </tr></thead>
+          <?php if ($carrierRegisterView): ?>
+          <tbody data-register-list-rows></tbody>
+          <?php else: ?>
           <tbody id="vitrine-rows">
           <?php $tripRowOrdinals = $isAvtovyvoz ? array_flip($data['rowIds'] ?? []) : []; ?>
           <?php require __DIR__.($initialTripWindow!==null ? '/vitrine-initial-trip-rows.php' : '/vitrine-rows.php'); ?>
           </tbody>
+          <?php endif; ?>
           <?php if ($showDraftRows || $tripDraft) require __DIR__.'/vitrine-drafts.php'; ?>
         </table>
         <?php if ($canReorderCatalogRows || !empty($canReorderTripRows)): ?>
@@ -82,7 +86,7 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
           <button type="button" class="vitrine-cell-icon" draggable="<?= empty($canReorderTripRows) ? 'true' : 'false' ?>" data-quick-row-drag aria-keyshortcuts="ArrowUp ArrowDown"><?php require __DIR__.'/vitrine-drag-grip.php'; ?></button>
         </template>
         <?php endif; ?>
-        <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= $hideEmpty ? 'hidden' : '' ?> role="status"><?= $filtered ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
+        <div class="vitrine-message vitrine-empty" <?= $carrierRegisterView ? 'data-register-list-rows-empty hidden' : 'id="vitrine-empty"'.($hideEmpty ? ' hidden' : '') ?> role="status"><?= $carrierRegisterView ? 'Реестров пока нет.' : ($filtered ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.') ?></div>
       </div>
     </section>
     </div>

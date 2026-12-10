@@ -53,8 +53,9 @@
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
               if (!$systemLayout) $layoutQuery['layoutScope']='system';
               if ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) unset($layoutQuery['catalog']);
-              $layoutUrl=(($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) ? $directoryUrl : '/vitrine')
-                  .($layoutQuery ? '?'.http_build_query($layoutQuery) : '');
+              $layoutPath=!empty($carrierRegisterView) ? '/carrier-registers'
+                  : (($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) ? $directoryUrl : '/vitrine');
+              $layoutUrl=$layoutPath.($layoutQuery ? '?'.http_build_query($layoutQuery) : '');
               foreach (['personal'=>'Только для меня','system'=>'Общие настройки'] as $scope=>$label):
                   $current=$scope===($systemLayout ? 'system' : 'personal');
           ?>

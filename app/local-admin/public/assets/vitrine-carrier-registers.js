@@ -106,21 +106,37 @@
   }
   function show(view,id=null) {
     for (const name of lists) q(name).hidden=name!==view;
-    q('new').hidden=view!=='list';
+    q('list-actions').hidden=view!=='list';
     const url=new URL(location.href);
     if (id) url.searchParams.set('id',id);
     else url.searchParams.delete('id');
     if (url.href!==location.href) history.replaceState(history.state,'',url);
   }
-  function registerButton(item) {
-    return button(item.number,()=>run(()=>openRegister(item.id)));
+  const listBody=q('list-rows');
+  const listColumns=listBody.closest('table').dataset.originalColumns.split(',');
+  function registerRow(item,rowIndex) {
+    const link=node('a',item.number,'vitrine-cell-link');
+    const url=new URL(root.dataset.registerPage,location.href);
+    const layoutScope=new URL(location.href).searchParams.get('layoutScope');
+    if (layoutScope) url.searchParams.set('layoutScope',layoutScope);
+    url.searchParams.set('id',item.id);
+    link.href=url.href;
+
+    const tr=row([link,item.carrier_name,date(item.date_from)+' – '+date(item.date_to),labels[item.status]]);
+    tr.setAttribute('data-vitrine-row','');
+    for (const [index,cell] of [...tr.cells].entries()) cell.dataset.column=listColumns[index];
+    const number=node('th',String(rowIndex+1),'vitrine-row-number');
+    number.scope='row';
+    tr.prepend(number);
+    return tr;
   }
   async function loadList() {
     const data=await api();
     carriers=data.carriers;
-    gridRows('list-rows',data.registers.map(item=>row([
-      registerButton(item),item.carrier_name,date(item.date_from)+' – '+date(item.date_to),labels[item.status],
-    ])));
+    const rows=data.registers.map(registerRow);
+    window.VitrineDisplay.prepareRows(rows);
+    listBody.replaceChildren(...rows);
+    q('list-rows-empty').hidden=rows.length!==0;
   }
   function openNew() {
     carrier='';

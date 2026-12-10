@@ -694,6 +694,12 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
+        if (($_GET['table']??null)==='carrier-registers') {
+            require_once __DIR__.'/WorkspaceCarrierRegisters.php';
+            header('Cache-Control: no-store');
+            $model=workspace_carrier_register_grid(workspace_carrier_registers_access());
+            json_response(workspace_preferences($model,$method==='POST' ? wbody() : null));
+        }
         $directory=vitrine_directory_requested();
         $model=$directory ? workspace_directory_grid_model($directory) : workspace_trip_view_grid(workspace_table());
         $body=$method==='POST'?wbody():null;

@@ -4498,6 +4498,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine a[data-terminal-price-link][data-terminal-price-open] {
   display:inline-block; color:var(--accent); font-weight:600;
 }
+.vitrine .vitrine-table .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
+.vitrine .vitrine-table .vitrine-cell-link:hover { color:var(--accent-hover); }
 .vitrine a[data-terminal-price-link][data-terminal-price-open]:hover { color:var(--accent-hover); }
 .vitrine [data-terminal-price-link] > span {
   display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
