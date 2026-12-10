@@ -5,10 +5,10 @@
   const tabs = {
     summary: 'Сводка', activity: 'Работа в ЛК', exceptions: 'Исключения по марже',
     clients: 'Клиенты', carriers: 'Перевозчики', terminals: 'Терминалы', managers: 'Менеджеры', logists: 'Логисты',
-    'expense-attempts': 'Подбор ставки'
+    'expense-attempts': 'Подбор ставки', receivables: 'Дебиторка и лимиты'
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
-  const headerReports = ['exceptions','expense-attempts','activity'];
+  const headerReports = ['receivables','exceptions','expense-attempts','activity'];
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView'];
@@ -76,7 +76,7 @@
       function mainQuery(state, report) {
         const query = new URLSearchParams({report});
         if (state.has('date')) query.set('date',state.get('date'));
-        for (const key of ['direction','page','filter']) {
+        for (const key of ['direction','page','filter','q']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
         return query;
@@ -102,6 +102,9 @@
       async function load(next = params, {push = false, focus} = {}) {
         const request = ++sequence;
         next = new URLSearchParams(next);
+        if (next.get('report')==='receivables') {
+          for (const key of ['direction',...drillKeys]) next.delete(key);
+        }
         if (next.get('report')==='terminals' ||
             next.get('report')==='operations' && next.get('filter')==='storage') next.set('direction','terminal');
         const terminal = next.get('direction')==='terminal';
@@ -191,7 +194,9 @@
         },'restore');
       }
 
-      function renderPeriod(data) {
+      function renderPeriod(data,tab) {
+        toolbar.hidden = tab==='receivables';
+        if (toolbar.hidden) return;
         function arrow(direction,glyph,label) {
           const value = data.weeks[direction];
           const control = button(glyph,() => go(next => {
@@ -306,7 +311,9 @@
             }
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value?.today) tr.classList.add('analytics-today');
-            if (value?.query) {
+            if (value?.receivableLimit) {
+              td.append(receivableLimitControl(value));
+            } else if (value?.query) {
               const link = button(value.text,() => openRow(value.query,location));
               link.className = 'vitrine-tariff-back analytics-text-button';
               if (!Object.hasOwn(tabs,value.query.report)) link.setAttribute('aria-controls','analytics-panel');
@@ -398,6 +405,64 @@
         return group;
       }
 
+      function receivableLimitControl(value) {
+        const {key,client,amount} = value.receivableLimit;
+        const edit = button(value.text,() => {
+          const form = el('form','analytics-receivables-editor');
+          const input = el('input','ws-input analytics-receivables-input');
+          input.type = 'text';
+          input.inputMode = 'decimal';
+          input.maxLength = 24;
+          input.value = amount;
+          input.setAttribute('aria-label','Лимит: '+client);
+          const cancel = button('×',close);
+          const save = button('✓',() => form.requestSubmit());
+          save.setAttribute('aria-label','Сохранить лимит');
+          cancel.setAttribute('aria-label','Отменить редактирование');
+          save.title = 'Сохранить лимит';
+          cancel.title = 'Отменить редактирование';
+          function close() {
+            form.replaceWith(edit);
+            edit.focus();
+          }
+          form.addEventListener('keydown',event => {
+            if (event.key==='Escape' && !save.disabled) close();
+          });
+          form.addEventListener('submit',async event => {
+            event.preventDefault();
+            if (save.disabled) return;
+            save.disabled = cancel.disabled = true;
+            const request = sequence;
+            try {
+              await api('analytics-receivable-limit',{party:key,amount:input.value});
+              if (sequence===request) {
+                await load();
+                for (const control of root.querySelectorAll('[data-receivable-party]')) {
+                  if (control.dataset.receivableParty===key) {
+                    control.focus();
+                    break;
+                  }
+                }
+              }
+            } catch (failure) {
+              error(failure);
+              input.focus();
+            } finally {
+              save.disabled = cancel.disabled = false;
+            }
+          });
+          form.append(input,save,cancel);
+          edit.replaceWith(form);
+          input.focus();
+          input.select();
+        });
+        edit.className = 'vitrine-tariff-back analytics-text-button';
+        edit.dataset.receivableParty = key;
+        edit.setAttribute('aria-label','Лимит: '+client+' · '+value.text);
+        edit.title = 'Изменить лимит';
+        return edit;
+      }
+
       function renderReport(detail, location, report, layoutReport=report, sharing=null) {
         const part = el(location==='panel' ? 'aside' : 'section',location==='panel' ? 'analytics-panel' : 'analytics-list');
         const heading = el('h2','',detail.title);
@@ -437,6 +502,36 @@
         if (detail.tripViews) part.append(renderTripViews(detail.tripViews,detail.activeTripView));
         if (note && !sharing) part.append(note);
         const tools = el('div','ws-toolbar');
+        if (typeof detail.receivablesSearch==='string') {
+          const form = el('form','analytics-receivables-search');
+          const input = el('input','ws-input analytics-receivables-input');
+          input.type = 'search';
+          input.value = detail.receivablesSearch;
+          input.maxLength = 100;
+          input.placeholder = 'Клиент или ИНН';
+          input.setAttribute('aria-label','Клиент или ИНН');
+          const search = button('Найти',() => form.requestSubmit());
+          search.classList.add('btn-toolbar');
+          form.addEventListener('submit',event => {
+            event.preventDefault();
+            go(next => {
+              next.delete('page');
+              const term = input.value.trim();
+              if (term) next.set('q',term);
+              else next.delete('q');
+            },'main').catch(error);
+          });
+          form.append(input,search);
+          if (detail.receivablesSearch) {
+            const reset = button('Сбросить',() => go(next => {
+              next.delete('q');
+              next.delete('page');
+            },'main'));
+            reset.classList.add('btn-toolbar');
+            form.append(reset);
+          }
+          tools.append(form);
+        }
         if (detail.options) {
           const choice = select('Выборка',Object.entries(detail.options).map(([value,label]) => ({value,label})),detail.selectedOption);
           tools.append(choice.wrap,button('Показать выборку',() => go(next => {
@@ -506,9 +601,9 @@
         const terminal = params.get('direction')==='terminal';
         const directionActive = !headerReports.includes(tab);
         const date = params.get('date');
-        const reportLinks = headerReports.filter(key => key==='activity'
+        const reportLinks = headerReports.filter(key => ['activity','receivables'].includes(key)
           ? Object.hasOwn(data.labels,key) : Object.hasOwn(data.cards,key)).map(key => ({
-          text:tabs[key],total:key==='activity' ? undefined : data.cards[key][0],today:data.todayCounts?.[key]??0,
+          text:tabs[key],total:data.cards[key] && key!=='activity' ? data.cards[key][0] : undefined,today:data.todayCounts?.[key]??0,
           next:new URLSearchParams({date,report:key}),active:tab===key
         }));
         const directions = Object.entries({freight:'Автовывоз',terminal:'Терминальная обработка'}).flatMap(([direction,text]) => {
@@ -563,7 +658,7 @@
       }
 
       function render(data,tab,report,panel,focus) {
-        renderPeriod(data);
+        renderPeriod(data,tab);
         renderTabs(data,tab);
         detachLayout.forEach(detach=>detach());
         detachLayout = [];

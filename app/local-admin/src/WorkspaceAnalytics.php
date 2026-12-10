@@ -9,6 +9,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
     'summary'=>'Сводка',
     'completed'=>'Сдано', 'income'=>'Расчётный доход', 'cost'=>'Прямые расходы', 'margin'=>'Маржа рейсов',
     'exceptions'=>'Исключения по марже', 'activity'=>'Время работы в ЛК', 'clients'=>'Клиенты',
+    'receivables'=>'Дебиторка и лимиты',
     'carriers'=>'Перевозчики', 'managers'=>'Менеджеры', 'logists'=>'Логисты', 'terminals'=>'Терминалы',
     'invoices'=>'Сверка счетов', 'incomplete'=>'Неполный расчёт', 'operations'=>'Операции', 'trip'=>'Рейс',
 ];
@@ -1181,7 +1182,7 @@ function workspace_analytics_operations(array $trips,string $filter,bool $termin
 function workspace_analytics_report(array $query): array {
     $selected=workspace_analytics_selection($query,'report')??'summary';
     if (!isset(WORKSPACE_ANALYTICS_REPORTS[$selected])) throw new ApiError('analytics_report','Отчёт не найден.',404);
-    $terminal=($query['direction']??null)==='terminal' || $selected==='terminals';
+    $terminal=$selected!=='receivables' && (($query['direction']??null)==='terminal' || $selected==='terminals');
     if ($terminal && $selected==='logists') {
         $selected='managers';
         unset($query['primary'],$query['secondary'],$query['page']);
@@ -1255,8 +1256,9 @@ function workspace_analytics_report(array $query): array {
     }
     $choices=[...WORKSPACE_ANALYTICS_REPORTS];
     unset($choices['trip']);
-    if ($terminal) $choices=array_intersect_key($choices,array_flip([...$terminalReports,'activity']));
+    if ($terminal) $choices=array_intersect_key($choices,array_flip([...$terminalReports,'activity','receivables']));
     else unset($choices['terminals']);
+    if ($scoped) unset($choices['receivables']);
     if (!workspace_can('field','S','view',$table['id'])) {
         unset($choices['carriers']);
         if ($selected==='carriers') workspace_require('field','S','view',$table['id']);
@@ -1291,7 +1293,10 @@ function workspace_analytics_report(array $query): array {
         $cards=$todayCounts=[];
     }
     $filter=workspace_analytics_selection($query,'filter');
-    if ($selected==='invoices') {
+    if ($selected==='receivables') {
+        require_once __DIR__.'/WorkspaceAnalyticsReceivables.php';
+        $detail=workspace_receivables_table($query);
+    } elseif ($selected==='invoices') {
         $invoices=workspace_analytics_invoices($table,$freightTrips);
         if (!isset($invoices[$filter??''])) $filter='different';
         $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_INVOICE_FILTERS[$filter],

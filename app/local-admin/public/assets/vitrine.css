@@ -5060,6 +5060,23 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   min-block-size:61px;
   background:var(--p-canvas);
 }
+.vitrine .analytics-page .analytics-period[hidden] { display:none; }
+.analytics-page .analytics-receivables-search,
+.analytics-page .analytics-receivables-editor {
+  display:flex;
+  align-items:center;
+  gap:4px;
+}
+.analytics-page .analytics-receivables-search { margin-block:0 6px; flex-wrap:wrap; }
+.analytics-page .analytics-receivables-editor { justify-content:flex-end; }
+.analytics-page .analytics-receivables-input {
+  min-width:0;
+  min-height:26px;
+  padding:3px 6px;
+  font:inherit;
+}
+.analytics-page .analytics-receivables-editor input { inline-size:10em; text-align:right; }
+.analytics-page .analytics-receivables-editor button { min-height:26px; padding:2px 6px; }
 .vitrine .analytics-page .analytics-week-arrow {
   flex:none;
   inline-size:40px;
