@@ -433,6 +433,7 @@
           }
           function resetConfirmation() {
             confirmation = undefined;
+            save.type = 'submit';
             save.textContent = 'Сохранить';
             showWarning('');
           }
@@ -444,8 +445,7 @@
             if (save.disabled) event.preventDefault();
           };
           dialog.onclose = () => edit.focus();
-          form.onsubmit = async event => {
-            event.preventDefault();
+          async function saveLimit() {
             if (save.disabled) return;
             const payload = {party:key,amount:input.value,blocked:block.checked,confirmation};
             save.disabled = cancel.disabled = input.disabled = block.disabled = true;
@@ -455,6 +455,7 @@
               if (result.confirmation) {
                 confirmation = result.confirmation;
                 showWarning('Клиент «'+client+'» '+(blocked ? 'останется' : 'будет')+' заблокирован по лимиту.');
+                save.type = 'button';
                 save.textContent = 'Подтвердить и сохранить';
                 return;
               }
@@ -466,11 +467,19 @@
                 root.querySelector('#analytics-main-title'))?.focus();
             } catch (failure) {
               error(failure);
+              resetConfirmation();
               showWarning(failure.message);
             } finally {
               save.disabled = cancel.disabled = input.disabled = block.disabled = false;
-              if (dialog.open) input.focus();
+              if (dialog.open) (confirmation ? cancel : input).focus();
             }
+          }
+          form.onsubmit = event => {
+            event.preventDefault();
+            if (!confirmation) void saveLimit();
+          };
+          save.onclick = () => {
+            if (confirmation) void saveLimit();
           };
           dialog.showModal();
           input.focus();
