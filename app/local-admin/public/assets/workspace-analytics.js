@@ -427,9 +427,12 @@
           const warning = dialog.querySelector('[data-receivable-warning]');
           const save = dialog.querySelector('[data-receivable-save]');
           const cancel = dialog.querySelector('[data-receivable-cancel]');
+          let expected = {amount,blocked};
           let confirmation;
+          let conflictMessage = '';
           dialog.querySelector('[data-receivable-client-name]').textContent = client;
-          dialog.querySelector('[data-receivable-blocked]').hidden = !(blocked || overdue);
+          const blockedLabel = dialog.querySelector('[data-receivable-blocked]');
+          blockedLabel.hidden = !(blocked || overdue);
           input.value = amount;
           block.checked = blocked;
           function showWarning(message) {
@@ -438,9 +441,9 @@
           }
           function resetConfirmation() {
             confirmation = undefined;
-            save.type = 'submit';
-            save.textContent = 'Сохранить';
-            showWarning('');
+            save.type = conflictMessage ? 'button' : 'submit';
+            save.textContent = conflictMessage ? 'Сохранить мои изменения' : 'Сохранить';
+            showWarning(conflictMessage);
           }
           resetConfirmation();
           form.oninput = resetConfirmation;
@@ -452,25 +455,45 @@
           async function saveLimit() {
             if (save.disabled) return;
             const amount = input.value.replace(/^,(?=\d)/,'0,').replace(/(?<=\d),$/,'');
-            const payload = {party:key,amount,blocked:block.checked,confirmation};
+            const changeAmount = amount!==expected.amount;
+            const changeBlock = block.checked!==expected.blocked;
+            if (!changeAmount && !changeBlock) {
+              dialog.close();
+              return;
+            }
+            const payload = {party:key,expected,confirmation};
+            if (changeAmount) payload.amount = amount;
+            if (changeBlock) payload.blocked = block.checked;
             save.disabled = cancel.disabled = input.disabled = block.disabled = true;
             const request = sequence;
             try {
               const result = await api('analytics-receivable-limit',payload);
               if (result.confirmation) {
                 confirmation = result.confirmation;
-                showWarning('Клиент «'+client+'» '+(blocked ? 'останется' : 'будет')+' заблокирован по лимиту.');
+                conflictMessage = '';
+                showWarning('Клиент «'+client+'» '+(expected.blocked ? 'останется' : 'будет')+' заблокирован по лимиту.');
                 save.type = 'button';
                 save.textContent = 'Подтвердить и сохранить';
                 return;
               }
             } catch (failure) {
-              error(failure);
+              const current = failure.details?.current;
+              if (failure.code==='revision_conflict' && current) {
+                if (!changeAmount) input.value = current.amount;
+                if (!changeBlock) block.checked = current.blocked;
+                expected = {amount:current.amount,blocked:current.blocked};
+                blockedLabel.hidden = !(current.blocked || current.overdue);
+                const currentLimit = current.amount==='' ? 'лимит снят' : 'лимит '+current.amount+' ₽';
+                const currentBlock = current.blocked ? 'ручная блокировка включена' : 'ручная блокировка выключена';
+                conflictMessage = 'Клиента уже изменили. Сейчас '+currentLimit+', '+currentBlock+'. Ваш ввод сохранён.';
+              } else {
+                error(failure);
+              }
               resetConfirmation();
               return;
             } finally {
               save.disabled = cancel.disabled = input.disabled = block.disabled = false;
-              if (dialog.open) (confirmation ? cancel : input).focus();
+              if (dialog.open) (confirmation || conflictMessage ? cancel : input).focus();
             }
             dialog.close();
             if (sequence!==request) return;
@@ -484,10 +507,10 @@
           }
           form.onsubmit = event => {
             event.preventDefault();
-            if (!confirmation) void saveLimit();
+            if (!confirmation && !conflictMessage) void saveLimit();
           };
           save.onclick = () => {
-            if (confirmation) void saveLimit();
+            if (confirmation || conflictMessage) void saveLimit();
           };
           dialog.showModal();
           input.focus();

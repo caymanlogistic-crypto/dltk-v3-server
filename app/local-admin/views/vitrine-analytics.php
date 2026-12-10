@@ -16,7 +16,7 @@
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=7','vitrine-slot.js?v=receivables-decimal-limit',
-      'workspace-analytics.js?v=analytics-directions&header-reports=2&summary-client-split=4&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=12','workspace.js?v=analytics-route=1&analytics-width-save=1&analytics-order=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=analytics-directions&header-reports=2&summary-client-split=4&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=13','workspace.js?v=analytics-route=1&analytics-width-save=1&analytics-order=1&receivables-conflict=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
 </head>
@@ -53,8 +53,10 @@
           <div class="modal-body analytics-receivable-form">
             <p id="analytics-receivable-client"><strong data-receivable-client-name></strong> <strong data-receivable-blocked class="analytics-receivable-warning" hidden>ЗАБЛОКИРОВАН</strong></p>
             <label class="ws-field">Новый лимит, ₽
-              <input class="field-input" type="text" name="amount" inputmode="decimal" maxlength="24" autofocus>
+              <input class="field-input" type="text" name="amount" inputmode="decimal" maxlength="24"
+                     aria-describedby="analytics-receivable-amount-help" autofocus>
             </label>
+            <p id="analytics-receivable-amount-help">Пустое поле снимает лимит. Ноль сохраняется как лимит 0 ₽.</p>
             <label class="analytics-receivable-check">
               <input class="ui-checkbox" type="checkbox" name="blocked"> Заблокировать работу
             </label>

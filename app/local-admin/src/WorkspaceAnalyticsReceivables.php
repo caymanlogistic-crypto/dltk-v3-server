@@ -132,14 +132,7 @@ function workspace_receivables_table(array $query): array {
     ];
 }
 
-function workspace_receivables_save_limit(array $body): array {
-    workspace_role_matrix_require('analytics.view');
-    $party=onec_data_guid($body['party']??null);
-    $input=$body['amount']??null;
-    $block=$body['blocked']??null;
-    if ($party===null || !is_string($input) || (array_key_exists('blocked',$body) && !is_bool($block))) {
-        throw new ApiError('analytics_receivable_limit','Укажите клиента и лимит.',422);
-    }
+function workspace_receivables_limit_amount(string $input): ?int {
     $input=trim($input);
     $digits=str_replace([' ',"\u{00A0}","\u{202F}"],'',$input);
     $limit=$input==='' ? null : workspace_trip_amount_minor($digits);
@@ -147,14 +140,37 @@ function workspace_receivables_save_limit(array $body): array {
         throw new ApiError('analytics_receivable_limit','Введите до 12 цифр в рублях и до двух знаков после запятой.',422);
     }
 
+    return $limit;
+}
+
+function workspace_receivables_save_limit(array $body): array {
+    workspace_role_matrix_require('analytics.view');
+    $party=onec_data_guid($body['party']??null);
+    $changeAmount=array_key_exists('amount',$body);
+    $changeBlock=array_key_exists('blocked',$body);
+    $input=$body['amount']??null;
+    $block=$body['blocked']??null;
+    if ($party===null || (!$changeAmount && !$changeBlock) ||
+        ($changeAmount && !is_string($input)) || ($changeBlock && !is_bool($block))) {
+        throw new ApiError('analytics_receivable_limit','Укажите клиента и изменение лимита или блокировки.',422);
+    }
+    $expected=$body['expected']??null;
+    if (!is_array($expected) || !is_string($expected['amount']??null) || !is_bool($expected['blocked']??null)) {
+        throw new ApiError('revision_conflict','Обновите отчёт и откройте лимит заново.',409);
+    }
+    $expectedAmount=workspace_receivables_limit_amount($expected['amount']);
+    $expectedBlock=$expected['blocked'];
+    $requestedLimit=$changeAmount ? workspace_receivables_limit_amount($input) : null;
     $metaKey=WORKSPACE_RECEIVABLES_LIMIT_PREFIX.$party;
     $blockKey=WORKSPACE_RECEIVABLES_BLOCK_PREFIX.$party;
     $confirmation=$body['confirmation']??null;
-    return workspace_transaction(static function() use ($party,$limit,$metaKey,$blockKey,$block,$confirmation): array {
+    return workspace_transaction(static function() use ($party,$changeAmount,$requestedLimit,$expectedAmount,
+        $metaKey,$blockKey,$block,$expectedBlock,$confirmation): array {
         $created=wquery('INSERT IGNORE INTO workspace_meta (`key`,value) VALUES (?,?)',[$metaKey,'null'])->rowCount()===1;
         $saved=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$metaKey])->fetchColumn();
         $before=json_decode($saved,true,flags:JSON_THROW_ON_ERROR);
         $beforeBlock=wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$blockKey])->fetchColumn()==='true';
+        $limit=$changeAmount ? $requestedLimit : $before;
         $afterBlock=$block??$beforeBlock;
         $name=wquery("SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Description')) FROM onec_data_records
             WHERE resource='counterparties' AND ref_key=?",[$party])->fetchColumn();
@@ -163,6 +179,15 @@ function workspace_receivables_save_limit(array $body): array {
             throw new ApiError('analytics_receivable_client','Контрагент 1С не найден.',404);
         }
         $debt=($snapshot['updated_at']??null)!==null ? ($debts[$party]??0) : null;
+        if (($changeAmount && $before!==$expectedAmount && $before!==$limit) ||
+            ($block!==null && $beforeBlock!==$expectedBlock && $beforeBlock!==$afterBlock)) {
+            $current=[
+                'amount'=>$before===null ? '' : workspace_trip_amount_label($before),
+                'blocked'=>$beforeBlock,'overdue'=>workspace_receivables_blocked($debt,$before),
+            ];
+            throw new ApiError('revision_conflict','Настройки клиента уже изменились. Сверьте сохранённые значения.',409,
+                ['current'=>$current]);
+        }
         if (workspace_receivables_blocked($debt,$limit) && !workspace_receivables_blocked($debt,$before)) {
             $pending=hash('sha256',wjson([$party,$debt,$before,$limit,$beforeBlock,$afterBlock]));
             if ($confirmation!==$pending) {
