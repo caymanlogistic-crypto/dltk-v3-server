@@ -187,7 +187,7 @@
       const row = Array(values.length).fill('');
       const label = fields.findLastIndex((field,index)=>index<totals[0] && !totals.includes(index));
       const target = label>=0 ? label : fields.findIndex((field,index)=>!totals.includes(index));
-      row[target<0 ? values.length : target] = 'Итого';
+      if (target>=0) row[target] = 'Итого';
       rows.push(row);
     }
     downloadBlob(workbook(rows, widths, {fields,totals}), name);
@@ -199,7 +199,12 @@
     if (button.dataset.carrierRegisterTemplate) {
       button.disabled = true;
       try {
-        await downloadCarrierRegisterTemplate(button.dataset.carrierRegisterTemplate, button.dataset.vitrineExport);
+        const url = new URL(button.dataset.carrierRegisterTemplate, location.href);
+        if (button.hasAttribute('data-carrier-register-visible')) {
+          const visible = [...table.querySelectorAll('thead th[data-column]:not([hidden],[data-no-export])')];
+          url.searchParams.set('visible', visible.map(column => column.dataset.column).join(','));
+        }
+        await downloadCarrierRegisterTemplate(url, button.dataset.vitrineExport);
       } catch (error) {
         window.PlanexNotifications.show({tone:'danger',message:error.message || 'Не удалось скачать Excel.'});
       } finally {

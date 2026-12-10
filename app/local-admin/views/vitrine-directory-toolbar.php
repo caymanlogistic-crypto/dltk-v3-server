@@ -31,9 +31,9 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <?php else: ?>
   <h1>Справочник: <strong><?= $escape($currentTable['title']) ?></strong><?php if ($visibilityLabel): ?> (<span data-directory-row-count><?= count($data['rowIds'] ?? []) ?></span>)<?php endif; ?></h1>
   <?php endif; ?>
-  <?php if (!$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
-  <?php if (($currentTable['catalogKind']??null)==='carrier-register-template'): ?>
-  <a class="btn btn-secondary" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$catalogGrid['id'].($templateGrid ? '&columns=1' : ''))) ?>"><?= $templateGrid ? 'Порядок и состав' : 'К шаблону' ?></a>
+  <?php if (!$templateGrid && !$showTerminalViews) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+  <?php if (($currentTable['catalogKind']??null)==='carrier-register-template' && !$templateGrid): ?>
+  <a class="btn btn-secondary" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$catalogGrid['id'])) ?>">К шаблону</a>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientFilter'])): ?>
   <?php if ($unloadClientName===null): ?><span>Клиент: <strong><?= $escape($catalogGrid['clientFilter']['name']) ?></strong></span><?php endif; ?>

@@ -64,6 +64,7 @@
           <a class="nav-sub-item" href="<?= $escape($viewUrl($layoutUrl)) ?>" data-grid-layout-switch="<?= $scope ?>"><?= $escape($label) ?></a>
           <?php endif; ?>
           <?php endforeach; endif; ?>
+          <?php if (!empty($currentTable['carrierTemplate'])): ?><a class="nav-sub-item" href="#columns" data-display-open="columns" data-display-title="Порядок столбцов" aria-haspopup="dialog">Порядок столбцов</a><?php endif; ?>
           <?php if (workspace_role_matrix_can('display.colors')): ?><a class="nav-sub-item" href="#color-presets" data-display-open="colors">Цветовые пресеты</a><?php endif; ?>
           <?php if (workspace_role_matrix_can('display.lines')): ?><a class="nav-sub-item" href="#table-lines" data-display-open="lines">Линии таблицы</a><?php endif; ?>
           <?php if (workspace_role_matrix_can('display.width')): ?><a class="nav-sub-item" href="#grid-width" data-display-open="width">Ширина блока</a><?php endif; ?>

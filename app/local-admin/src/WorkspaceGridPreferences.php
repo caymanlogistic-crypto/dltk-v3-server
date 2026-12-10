@@ -218,7 +218,12 @@ function workspace_effective_preferences(array $grid, array $personal, array $de
     $overrides=$editsDefaults ? [] : workspace_layout_overrides($grid,$personal);
     $settings=$overrides+$defaults['settings']+workspace_layout_baseline($grid);
     $settings['widths']=$overrides['widths']??[];
-    if (!empty($grid['carrierTemplate'])) $settings['order']=array_column($grid['columns'],'letter');
+    if (!empty($grid['carrierTemplate'])) {
+        $settings['order']=array_column($grid['columns'],'letter');
+        $draft=array_column(array_filter($grid['columns'],static fn(array $column): bool=>!empty($column['carrierTemplateDraft'])),'letter');
+        $settings['pinned']=array_values(array_unique([...$draft,...($settings['pinned']??[])]));
+        $settings['hidden']=array_values(array_diff($settings['hidden']??[],$draft));
+    }
     return ['settings'=>$settings,'layoutOverrides'=>$overrides,'layoutDefaults'=>$defaults,
         'version'=>$personal['version'],'columnOrderVersion'=>$grid['columnOrderVersion']??null,
         'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null,'editsLayoutDefaults'=>$editsDefaults];

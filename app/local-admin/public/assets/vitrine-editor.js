@@ -567,6 +567,10 @@
     window.VitrineRows?.updateSettlementAmount?.(output,value);
   }
   function applyResult(cell, result) {
+    if (result.templateStructureChanged) {
+      window.location.reload();
+      return;
+    }
     if (Number(cell.dataset.revision || 0) > result.revision) return;
     if (result.fieldColorOnly) {
       cell.dataset.revision=String(result.revision);
