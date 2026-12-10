@@ -35,9 +35,15 @@ $utc=new DateTimeZone('UTC');
         $checkCount=count(array_filter($checks,static fn(array $check): bool=>$check['outcome']==='ok'));
         $detailId='connection-details-'.(int)$entry['id'];
         $transport=$settings['transport']??'vpn';
-        $kontur=($settings['provider']??null)===INTEGRATION_KONTUR_PROVIDER;
+        $provider=$settings['provider']??null;
+        $kontur=in_array($provider,[INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER],true);
+        $providerTitle=match ($provider) {
+            INTEGRATION_KONTUR_PROVIDER=>INTEGRATION_KONTUR_TITLE,
+            INTEGRATION_DIADOC_PROVIDER=>INTEGRATION_DIADOC_TITLE,
+            default=>'1С ДЛТК (Демо)',
+        };
         $sync=($settings['operation']??null)==='sync';
-        $parameters=$kontur ? ['API'=>$settings['method'].' '.$settings['url'], 'Подключение'=>'Прямое HTTPS'] : [
+        $parameters=$kontur ? ['API'=>trim(($settings['method']??'').' '.($settings['url']??INTEGRATION_DIADOC_API)), 'Подключение'=>'Прямое HTTPS'] : [
             'OData'=>$settings['method'].' '.$settings['url'],
             'Логин 1С'=>$settings['odataLogin']?:'—',
             'Подключение'=>match ($transport) {
@@ -46,7 +52,7 @@ $utc=new DateTimeZone('UTC');
                 default=>'Режим не настроен',
             },
         ];
-        if ($transport==='vpn') $parameters+=[
+        if (!$kontur && $transport==='vpn') $parameters+=[
             'Профиль OpenVPN'=>($settings['profile']??'')?:'—',
             'Сервер VPN'=>($settings['remote']??'')?:'—',
             'Логин VPN'=>($settings['vpnLogin']??'')?:'—',
@@ -58,7 +64,7 @@ $utc=new DateTimeZone('UTC');
     ?>
     <tr>
       <td><time datetime="<?= $escape($timestamp->format(DATE_ATOM)) ?>"><?= $escape($timestamp->format('d.m.Y H:i:s')) ?></time></td>
-      <td><?= $escape($kontur ? INTEGRATION_KONTUR_TITLE : '1С ДЛТК (Демо)') ?></td>
+      <td><?= $escape($providerTitle) ?></td>
       <td><?= $escape(integration_connection_outcome($entry['outcome'],$kontur)) ?></td>
       <td><?= $checks ? $checkCount.' из '.count($checks) : '—' ?></td>
       <td><?= (int)$entry['duration_ms'] ?>&nbsp;мс</td>
@@ -89,7 +95,7 @@ $utc=new DateTimeZone('UTC');
             <td><?= $escape($check['resource']==='metadata' ? 'Описание наборов 1С' : (INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource'])) ?></td>
             <td><?= $escape(integration_connection_outcome($check['outcome'],$kontur)) ?></td>
             <td><?= $escape($check['proxy']??'—') ?></td>
-            <td><?= $check['tls'] ? 'Да' : '—' ?></td>
+            <td><?= ($check['tls']??false) ? 'Да' : '—' ?></td>
             <td><?= $escape($check['http']??'—') ?></td>
             <td><?= $escape($check['resource']==='metadata' ? '—' : ($check['rowCount']??'—')) ?></td>
             <?php if ($sync && $kontur): ?>
@@ -99,7 +105,7 @@ $utc=new DateTimeZone('UTC');
             <td><?= $escape($check['resource']==='metadata' ? '—' : ($check[$metric]??'—')) ?></td>
             <?php endforeach; ?>
             <?php endif; ?>
-            <td><?= (int)$check['durationMs'] ?>&nbsp;мс</td>
+            <td><?= (int)($check['durationMs']??0) ?>&nbsp;мс</td>
           </tr>
           <?php endforeach; ?>
           <?php if (!$checks): ?><tr><td colspan="<?= $sync ? ($kontur ? 8 : 12) : 7 ?>">Нет сведений по этапам.</td></tr><?php endif; ?>

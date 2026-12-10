@@ -68,3 +68,10 @@ function workspace_trip_amount_label(int $minor): string {
     $fraction=$absolute%100;
     return ($minor<0 ? '-' : '').$whole.($fraction ? ','.str_pad((string)$fraction,2,'0',STR_PAD_LEFT) : '');
 }
+
+function workspace_trip_margin_display(string $value): string {
+    $minor=workspace_trip_amount_minor($value);
+    if ($minor===null) return $value;
+    $rounded=intdiv(abs($minor)+50,100)*100;
+    return workspace_trip_amount_label($minor<0 ? -$rounded : $rounded);
+}

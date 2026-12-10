@@ -97,6 +97,12 @@ function integration_onec_result(int $proxy, bool $tls, int $http, int $error, s
         } else {
             $data=json_decode($body,true,64);
             $rows=is_array($data) ? ($data['value']??$data['d']['results']??null) : null;
+            if ($format==='page') {
+                $count=$data['odata.count']??$data['@odata.count']??$data['d']['__count']??null;
+                $count=filter_var($count,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+                if ($count===false) $outcome='response';
+                else $sourceCount=$count;
+            }
         }
         if ($format!=='count' && (!is_array($rows) || !array_is_list($rows))) {
             $rows=null;
@@ -199,6 +205,7 @@ function integration_onec_http(array $urls, array $keys, ?int $port, string $tra
             $format=match (true) {
                 $resource==='metadata'=>'metadata',
                 str_ends_with($resource,':count')=>'count',
+                str_ends_with($resource,':page')=>'page',
                 default=>'rows',
             };
             $results[$resource]=integration_onec_result(

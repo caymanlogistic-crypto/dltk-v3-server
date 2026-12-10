@@ -11,10 +11,12 @@
     tripClientCopy = false, tripTransportRow, tripStorage = false, expenseVat = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
     if (catalog==='onec-data') {
-      params.set('tab',pageFilters.get('tab')||'clients');
+      const tab=pageFilters.get('tab')||'clients';
+      params.set('tab',tab);
+      if (tab==='receivables' && pageFilters.has('date')) params.set('date',pageFilters.get('date'));
     }
-    if (catalog==='kontur-data') {
-      params.set('tab',pageFilters.get('tab')||'etrn');
+    if (catalog==='kontur-data' || catalog==='diadoc-data') {
+      params.set('tab',pageFilters.get('tab')||(catalog==='kontur-data' ? 'etrn' : 'all'));
       if (pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     }
     const tripLayoutEndpoint = !catalog && tableSlug==='vyvoz'
@@ -30,6 +32,7 @@
       params.set('tripOperationColumns','1');
       params.set('tripServiceSubtotals','1');
       params.set('tripManualServiceColumns','1');
+      params.set('tripObserverEdo','1');
     }
     if (['entries','terminal-discounts'].includes(catalog) && pageFilters.has('id')) params.set('id',pageFilters.get('id'));
     if (path === '/api/vitrine/rows' && catalog === 'entries' && pageFilters.get('quickCatalog') === 'E') {

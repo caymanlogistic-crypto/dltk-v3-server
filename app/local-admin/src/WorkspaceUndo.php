@@ -387,13 +387,22 @@ function workspace_undo_view_change(array $impact,?string $scope): array {
 
 function workspace_undo_link_targets(string $table,?array $before,?array $after,array &$targets): void {
     if ($table==='workspace_meta' && str_starts_with($key=($before??$after)['key']??'','edo_party_')) {
-        $previous=json_decode($before['value']??'null',true,512,JSON_THROW_ON_ERROR)['operatorCode']??'';
-        $current=json_decode($after['value']??'null',true,512,JSON_THROW_ON_ERROR)['operatorCode']??'';
+        $previousParty=json_decode($before['value']??'null',true,512,JSON_THROW_ON_ERROR)??[];
+        $currentParty=json_decode($after['value']??'null',true,512,JSON_THROW_ON_ERROR)??[];
+        $previous=$previousParty['operatorCode']??'';
+        $current=$currentParty['operatorCode']??'';
+        if (($previousParty['J']??null)!==($currentParty['J']??null)) {
+            $targets['observerRoles'][(int)substr($key,strlen('edo_party_'))]=$previousParty['J']??'Нет';
+        }
         if ($previous!==$current) $targets['edoOperators'][$key]=$previous;
     }
     if ($table==='records' && isset($before['values_json'],$after['values_json']) && $before['values_json']!==$after['values_json']) {
         $previousValues = json_decode($before['values_json'],true,512,JSON_THROW_ON_ERROR);
         $currentValues = json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
+        $previousObservers=workspace_trip_observer_ids($previousValues);
+        $currentObservers=workspace_trip_observer_ids($currentValues);
+        foreach (array_diff($currentObservers,$previousObservers) as $id) unset($targets['observers'][$before['id'].':'.$id]);
+        foreach (array_diff($previousObservers,$currentObservers) as $id) $targets['observers'][$before['id'].':'.$id]=$id;
         $previousPoints=array_column($previousValues['tripUnloadPoints']??[],'pointId');
         $currentPoints=array_column($currentValues['tripUnloadPoints']??[],'pointId');
         foreach (array_diff($currentPoints,$previousPoints) as $id) unset($targets['entries']['unload:'.$before['id'].':'.$id]);
@@ -423,9 +432,24 @@ function workspace_undo_link_targets(string $table,?array $before,?array $after,
     $target = wjson([$table,$keys]);
     if ($previous===null) unset($targets[$type][$target]);
     else $targets[$type][$target] = (int)$previous;
+    if ($table==='record_references' && ($before??$after)['field_key']==='AG') {
+        if ($previous===null) unset($targets['observers'][$target]);
+        else $targets['observers'][$target]=(int)$previous;
+    }
 }
 
 function workspace_undo_validate_links(array $targets): void {
+    foreach ($targets['observerRoles']??[] as $id=>$role) {
+        if ($role!=='Да' && workspace_trip_observer_usage($id)) workspace_undo_conflict();
+    }
+    foreach (array_chunk(array_unique(array_values($targets['observers']??[])),100) as $ids) {
+        $placeholders=implode(',',array_fill(0,count($ids),'?'));
+        $available=(int)wquery("SELECT COUNT(*) FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
+            LEFT JOIN workspace_meta m ON m.`key`=CONCAT('edo_party_',e.id)
+            WHERE e.active AND (c.kind<>'edo-counterparties' OR JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.J'))='Да')
+                AND e.id IN ($placeholders)",$ids)->fetchColumn();
+        if ($available!==count($ids)) workspace_undo_conflict();
+    }
     if (!empty($targets['edoOperators'])) {
         $available=workspace_edo_operator_names();
         foreach ($targets['edoOperators'] as $code) {
@@ -616,7 +640,7 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
                 $referenceRecordId=$clientName===workspace_string($previousValues['B']??'') ? (int)$before['id'] : null;
                 $clientLink=vitrine_catalog_links(['id'=>(int)$before['table_id'],'slug'=>'vyvoz'])['B']??null;
                 $clientId=$clientLink ? workspace_margin_rule_trip_client_id((int)$clientLink['id'],$clientName,$referenceRecordId) : 0;
-                $rule=workspace_margin_trip_date($nextValues['F']??null)===null ? null
+                $rule=workspace_margin_trip_group_date($nextValues)===null ? null
                     : workspace_margin_rule_expense_limit((int)$before['table_id'],$nextValues,$clientId);
                 workspace_trip_expense_max_enqueue($before,$actor['name'],$nextValues,$previousValues['Y']??null,$rule);
             }

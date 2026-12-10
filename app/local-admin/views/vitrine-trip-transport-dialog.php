@@ -20,6 +20,7 @@
           <div class="vitrine-editor-field-group" data-transport-driver></div>
           <div data-transport-party-status="P" hidden></div>
         </div>
+        <button class="btn btn-secondary" type="button" data-transport-clear-assignment aria-haspopup="dialog" hidden>Снять машину и водителя</button>
       </div>
       <p class="vitrine-editor-error" data-transport-error role="alert" hidden></p>
     </div>

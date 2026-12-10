@@ -132,5 +132,98 @@
       refresh:()=>rows.forEach(({control})=>control.replaceOptions(options(),control.resolveValue())),
     };
   }
-  window.VitrineTripUnload=Object.freeze({attach,update,initialAddress,addressLabel,openContacts});
+  const savedObservers=cell=>JSON.parse(cell.dataset.tripObservers || '[]');
+
+  function attachObservers(panel,firstControl,cell,options,reposition) {
+    const saved=savedObservers(cell);
+    const original=JSON.stringify(saved.length ? saved : ['']);
+    const list=element('div','vitrine-unload-list vitrine-observer-list');
+    const add=element('button','btn btn-secondary vitrine-unload-add','Добавить наблюдателя');
+    add.type='button';
+    const rows=[];
+    function renumber(disabled=false) {
+      rows.forEach((row,index)=>{
+        const title='Наблюдатель '+(index+1);
+        row.heading.textContent=title;
+        row.control.field.setAttribute('aria-label',title);
+        row.up.setAttribute('aria-label',title+' вверх');
+        row.down.setAttribute('aria-label',title+' вниз');
+        row.remove.setAttribute('aria-label','Удалить наблюдателя '+(index+1));
+        row.control.field.disabled=row.remove.disabled=disabled;
+        row.up.disabled=disabled || index===0;
+        row.down.disabled=disabled || index===rows.length-1;
+      });
+      add.disabled=disabled || rows.length>=50;
+    }
+    function swap(row,offset) {
+      const next=rows[rows.indexOf(row)+offset];
+      if (!next) return;
+      const field=row.control.field;
+      const nextField=next.control.field;
+      [field.value,nextField.value]=[nextField.value,field.value];
+      nextField.focus();
+    }
+    function remove(row) {
+      const index=rows.indexOf(row);
+      const removed=index===0 ? rows[1] : row;
+      if (index===0) row.control.field.value=removed?.control.field.value ?? '';
+      if (removed) {
+        removed.group.remove();
+        rows.splice(Math.max(1,index),1);
+      }
+      renumber();
+      rows[Math.max(0,index-1)].control.field.focus();
+      reposition();
+    }
+    function append(value,control) {
+      const group=element('div','vitrine-editor-field-group');
+      if (!control) {
+        control=window.VitrineSelect.create(options(),value,{searchable:true,floating:true,showLabels:true});
+        control.field.classList.add('vitrine-editor-field');
+      }
+      const heading=element('span','field-label');
+      const actions=element('div','vitrine-unload-options');
+      const up=element('button','btn btn-secondary','↑');
+      const down=element('button','btn btn-secondary','↓');
+      const removeButton=element('button','btn btn-secondary','Удалить');
+      const row={group,heading,control,up,down,remove:removeButton};
+      for (const button of [up,down,removeButton]) button.type='button';
+      up.addEventListener('click',()=>swap(row,-1));
+      down.addEventListener('click',()=>swap(row,1));
+      removeButton.addEventListener('click',()=>remove(row));
+      actions.append(up,down,removeButton);
+      group.append(heading,control.element,actions);
+      list.append(group);
+      rows.push(row);
+      return row;
+    }
+    if (!saved.length && cell.textContent) {
+      panel.append(element('p','vitrine-editor-note vitrine-dropoff-profile',cell.textContent));
+    }
+    append('',firstControl);
+    for (const value of saved.slice(1)) append(value);
+    renumber();
+    add.addEventListener('click',()=>{
+      const next=append('');
+      renumber();
+      next.control.field.focus();
+      reposition();
+    });
+    panel.append(list,add);
+    return {
+      dirty:()=>JSON.stringify(rows.map(row=>row.control.field.value))!==original,
+      values:()=>{
+        const selection=rows.map(({control})=>control.resolveValue());
+        if (selection.length===1 && selection[0]==='') return [];
+        const invalid=selection.findIndex((value,index)=>!value || selection.indexOf(value)!==index);
+        if (invalid===-1) return selection;
+        rows[invalid].control.field.focus();
+        return null;
+      },
+      hasField:node=>rows.some(row=>row.control.field===node),
+      disable:renumber,
+      refresh:()=>rows.forEach(({control})=>control.replaceOptions(options(),control.resolveValue())),
+    };
+  }
+  window.VitrineTripUnload=Object.freeze({attach,update,initialAddress,addressLabel,openContacts,savedObservers,attachObservers});
 }, ['VitrineTripUnload']);

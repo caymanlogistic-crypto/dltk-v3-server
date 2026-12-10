@@ -86,9 +86,14 @@ try {
         integrations_route($path);
         return;
     }
-    if (in_array($path,['/onec-data','/system/crone','/api/system/crone'],true)) {
+    if (in_array($path,['/onec-data','/system/crone','/api/system/crone','/api/system/onec-receivables'],true)) {
         require_once __DIR__.'/src/WorkspaceOnecPages.php';
         onec_pages_route($path);
+        return;
+    }
+    if (in_array($path,['/diadoc-data','/diadoc-data/document','/diadoc-data/archive'],true)) {
+        require_once __DIR__.'/src/WorkspaceDiadocPages.php';
+        diadoc_data_route($path);
         return;
     }
     if (in_array($path,['/kontur-data','/kontur-data/transportation','/kontur-data/organization','/kontur-data/archive'],true)) {

@@ -48,15 +48,29 @@ $clientCopy=vitrine_trip_client_copy_text([
     'values'=>['F'=>'07.12.26','G'=>'0900','C'=>'с 08 до 12 - 05.12.26','J'=>'15000.25',
         'L'=>'Restricted contact','S'=>'Carrier name'],
 ], [
-    'Автотранспорт'=>['Перевозчик'=>'Carrier name','Машина'=>'TEST TRACTOR / TEST TRAILER','Марка тягача'=>'TEST BRAND'],
-    'Водитель'=>['ФИО'=>'Test Driver'],
+    'Автотранспорт'=>['Перевозчик'=>'Carrier name','Машина'=>'TEST TRACTOR / TEST TRAILER','Марка тягача'=>' TEST BRAND ',
+        'Марка полуприцепа'=>'TEST TRAILER BRAND'],
+    'Водитель'=>['ФИО'=>'Test Driver','Телефоны'=>'+7 000 000 00 04','Дата рождения'=>' 03.04.1988 '],
     'Водительское удостоверение'=>['Серия и номер ВУ'=>'12  34 567890'],
 ]);
 verify($clientCopy===implode("\n",[
     'Постановка:','с 08 до 12 - 05.12.26','','15 000,25','Дата и время доставки: 07.12.26 09:00',
-    '','','Машина: TEST TRACTOR / TEST TRAILER','','Водитель','ФИО: Test Driver',
+    '','','Машина: TEST TRACTOR / TEST TRAILER','Марка тягача: TEST BRAND','',
+    'Водитель','ФИО: Test Driver','Телефоны: +7 000 000 00 04','Дата рождения: 03.04.1988',
     '','Водительское удостоверение','Серия и номер ВУ: 12  34 567890',
 ]), 'Client trip copy formats authorized values and excludes carrier and inaccessible contact');
+
+$visibleVehicle=['kinds'=>['O'=>'text']];
+$emptyOptionalFields=[
+    'Автотранспорт'=>['Машина'=>'TEST TRACTOR','Марка тягача'=>' '],
+    'Водитель'=>['ФИО'=>'Test Driver','Телефоны'=>'','Дата рождения'=>' '],
+];
+verify(vitrine_trip_client_copy_text($visibleVehicle,$emptyOptionalFields)==="Машина: TEST TRACTOR\n\nВодитель\nФИО: Test Driver\nТелефоны: —",
+    'Client trip copy omits blank tractor brand and birth date while preserving existing placeholders');
+verify(vitrine_trip_client_copy_text(['kinds'=>[]],[
+    'Автотранспорт'=>['Машина'=>'TEST TRACTOR','Марка тягача'=>'TEST BRAND'],
+    'Водитель'=>['ФИО'=>'Test Driver'],
+])==="Водитель\nФИО: Test Driver", 'Client trip copy omits unavailable transport and document data');
 
 $unloadContact=['id'=>1,'contact_name'=>'Диспетчер','phone'=>'+79990006001','phone_extension'=>null,'email'=>'',
     'original'=>'Диспетчер: +7 (999) 000 60 01, доб. 041; пропуск у КПП'];
@@ -107,6 +121,17 @@ foreach ([
     verify($values['F']===$date && ($values['tripClipboardDay']??null)===$storedPlacement
         && workspace_trip_display_group($values['F'],$values['tripClipboardDay']??null)===$day,
         'Only an explicit trip move changes the placement group when writing F');
+}
+
+foreach ([
+    [['F'=>'','tripClipboardDay'=>'2026-12-12'],'2026-12-12'],
+    [['F'=>'11.12.26','tripClipboardDay'=>'2026-12-12'],'2026-12-12'],
+    [['F'=>'11–12/12/26'],'2026-12-11'],
+    [['F'=>'31.12-01.01.00','tripClipboardDay'=>'1999-12-31'],'1999-12-31'],
+    [['F'=>'11.12.26','tripClipboardDay'=>'undated'],null],
+    [['F'=>'11.12.26','tripClipboardDay'=>'ambiguous'],null],
+] as [$values,$date]) {
+    verify(workspace_margin_trip_group_date($values)===$date,'The margin rule follows the calendar group');
 }
 
 $slotOrder=workspace_trip_slot_claim([101,102],1,[3=>103],false);
@@ -259,6 +284,10 @@ verify(workspace_trip_expense_net_minor('60 000','20')===5000000 &&
     workspace_trip_expense_net_minor('60 000',null)===null,'Freight expense uses only its saved VAT rate');
 verify(workspace_trip_margin(['X'=>'122 000','Y'=>'60 000','tripExpenseVatRate'=>'20'])==='50 000' &&
     workspace_trip_margin(['X'=>'122 000','Y'=>'60 000'])==='', 'Trip margin uses both net amounts and omits unresolved legacy expenses');
+foreach ([''=>'','0'=>'0','0,49'=>'0','0,50'=>'1','0,51'=>'1','-0,49'=>'0','-0,50'=>'-1',
+    '-0,51'=>'-1','1 234,49'=>'1 234','1 234,50'=>'1 235','-1 234,50'=>'-1 235'] as $exact=>$shown) {
+    verify(workspace_trip_margin_display((string)$exact)===$shown, "Trip margin display rounds $exact to whole rubles");
+}
 foreach (['24:00','12:60','08','08:00:15'] as $input) {
     verify(vitrine_compact_input($input,'time')===null,'Compact time rejects '.$input);
 }
@@ -302,6 +331,23 @@ foreach ([
 }
 verify(vitrine_trip_weight_paste('vyvoz','J') && !vitrine_trip_weight_paste('vyvoz','AI')
     && !vitrine_trip_weight_paste('vyvoz','AJ'),'Cargo weights preserve decimals and the slash when pasted');
+foreach ([
+    ['10 125 460,66','10 125 460,66'],
+    ["10\u{00A0}125\u{202F}460.6",'10 125 460,60'],
+    ["\u{00A0}2150,08\u{202F}",'2 150,08'],
+    ['1234567','1 234 567'],
+    ['1234567,00','1 234 567'],
+    ['',''],
+    ['10 125 460,666',null],
+    ['10125 460,66',null],
+    ['1,234.50',null],
+    ['-1 250,50',null],
+] as [$raw,$expected]) {
+    verify(vitrine_compact_input($raw,'cargo-value')===$expected,'Cargo value keeps exact kopecks '.$raw);
+}
+foreach ([['1 000',true],['999,99',false],['99 999 998,99',true],['99 999 999',true],['99 999 999,01',false]] as [$raw,$accepted]) {
+    verify(vitrine_cargo_value_in_range($raw)===$accepted,'Cargo value respects inclusive ruble limits '.$raw);
+}
 verify(vitrine_trip_weight_paste_value('Вес: 12 500,5 кг')==='125005','Weight paste preserves every digit');
 verify(vitrine_trip_weight_paste_value('- 003,05 кг')==='00305','Weight paste retains leading zeroes in storage');
 verify(vitrine_trip_weight_paste_value('')==='','An empty pasted weight can clear the cell');
@@ -417,6 +463,16 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     'Every filtered column must have a matching condition');
 (static function (): void {
     require_once dirname(__DIR__).'/app/local-admin/src/Workspace.php';
+    $observerEdo=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
+    $settings=['order'=>['AH','AG','H'],'hidden'=>['AH'],'pinned'=>['H'],'widths'=>['AG'=>230]];
+    verify(workspace_prune_preference_columns($settings,['H','AG',$observerEdo,'AH'],'vyvoz')===
+        array_replace($settings,['order'=>['AH','AG',$observerEdo,'H']]),
+        'The observer operator follows AG in a saved order without changing other preferences');
+    $columns=[['letter'=>'AG'],['letter'=>$observerEdo,'tripObserverCatalog'=>1],['letter'=>'AH']];
+    verify(array_column(workspace_trip_view_columns($columns,''),'letter')===['AG',$observerEdo,'AH'] &&
+        array_column(workspace_trip_view_columns($columns,'terminal-expenses'),'letter')===['AG','AH'] &&
+        array_column(workspace_trip_view_columns($columns,'counterparty-settlements'),'letter')===['AG','AH'],
+        'The observer operator only expands the main trip view');
     $currentTable=['id'=>1,'slug'=>'vyvoz','title'=>'Автовывоз'];
     $data=['table'=>$currentTable,'tripDateToday'=>'2026-12-03','tripGeneralDrafts'=>[]];
     $columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],

@@ -306,13 +306,21 @@
     return groups.join(' ');
   }
 
-  function readDecimalWeight(value) {
+  function tripMarginDisplay(value) {
+    const parts=value.trim().replace(/[ \u00a0\u202f]/g,'').match(/^([+-]?)([0-9]+)(?:[.,]([0-9]{1,2}))?$/);
+    if (!parts) return value;
+    const [,sign,whole,cents]=parts;
+    const rounded=Number(whole)+(Number((cents??'').padEnd(2,'0'))>=50 ? 1 : 0);
+    return (sign==='-' && rounded!==0 ? '-' : '')+formatInteger(String(rounded));
+  }
+
+  function readGroupedDecimal(value) {
     const input=value.trim();
     if (!/^(?:[0-9]+|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+)(?:[.,][0-9]{1,2})?$/.test(input)) return '';
     return input.replace(/[ \u00a0\u202f]/g,'').replace('.',',');
   }
 
-  function formatDecimalWeight(value) {
+  function formatGroupedDecimal(value) {
     const [whole,fraction]=value.split(',');
     return formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
   }
@@ -355,10 +363,11 @@
       value=>/^(?:[0-9]{1,6}|[0-9]{3}[ -][0-9]{1,3})$/.test(value.trim()) ? digitsOnly(value) : ''),
     driverInn:mask(12,'000000000000',digits=>digits,value=>/^[0-9]{1,12}$/.test(value.trim()) ? value.trim() : ''),
     phone:{format:formatPhone,read:readPhone,bind:bindPhone},
+    tripMarginDisplay,
     time:mask(4,'08:00',formatTime,readTime),
     'time-range':mask(8,'08:00–20:00',formatTimeRange,readTimeRange),
     weight:mask(15000,'25 990',formatInteger,readInteger),
-    'decimal-weight':{read:readDecimalWeight,format:formatDecimalWeight,bind:(field,{formula=false}={})=>{
+    'decimal-weight':{read:readGroupedDecimal,format:formatGroupedDecimal,bind:(field,{formula=false}={})=>{
       bindDecimalMoney(field);
       field.placeholder=formula ? '=' : '25 990,5';
       if (!formula) return;
@@ -372,7 +381,10 @@
     }},
     'cargo-weights':{read:value=>value,format:value=>value,bind:field=>bindDecimalMoney(field,{precision:3})},
     distance:mask(15000,'1 250',formatInteger,readInteger),
-    'cargo-value':mask(15000,'1 000 000',formatInteger,readInteger),
+    'cargo-value':{read:readGroupedDecimal,format:formatGroupedDecimal,bind:field=>{
+      bindDecimalMoney(field);
+      field.placeholder='1 000 000,50';
+    }},
     'cargo-places':mask(15000,'1 250',formatInteger,readInteger),
     money:{...mask(15000,'25 000',formatInteger,readInteger),
       valid:value=>Number(value)>=1000 && Number(value)<=9999999,

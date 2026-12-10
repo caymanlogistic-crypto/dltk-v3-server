@@ -14,12 +14,15 @@
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView','transfer'];
   const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityDate','activityHourDay','detailPage'];
+  const freightLoadingSummaryWeights = {
+    'Загрузка':165,'Рейсов':72,'ХАР+ХАИР+ГОРИНЬЕ':151,'Остальные':94,'Доход':77,'Расход':77,'Маржа':77
+  };
   const columnWeights = {
     'Рейс':9,'Рейсов':10,'Клиентов':11,'Рейсы':10,'Сдано':10,'Операций':8,'Доля, %':14,
     'С расч.':11,'Без расч.':13,'Расчёт ТО':13,'Готово':10,'Без пары':13,'Маржа, %':14,
     'Доход':17,'Расход':17,'Маржа':17,'Маржа / рейс':16,'Клиенту':17,'Терминалу':17,'Маржа ТО':16,
     'Лимит':18,'Мин. маржа':18,'До порога':15,'Редакция':17,'Правка':25,'Автор':10,
-    'Загрузка':17,'День, МСК':24,'Контейнер':20,'Клиент':17,'Постановка':15,'Статус':11,
+    'Загрузка':17,'День, МСК':32,'Контейнер':20,'Клиент':17,'Постановка':15,'Статус':11,
     'Всего в ЛК':16,'Просмотр':16,'Активно':16,'Попытка, МСК':30,'Время попытки, МСК':23,'Попыток':10,'Посл. ввод':17,
     'Менеджер':18,'Логист':18,'Сотрудник':18,'Отдел':16,'Перевозчик':18,'Терминал':18,'Услуга / сторона':22,'Номер счёта':14
   };
@@ -34,12 +37,13 @@
       page.style.setProperty('--analytics-today-fill',red);
       page.style.setProperty('--analytics-today-text',theme.paletteInk(preset.id,red));
       const widthScope = page.dataset.analyticsWidthScope;
-      const {attachColumns,attachDivider} = window.WorkspaceAnalyticsColumns.create(api,error);
+      const {attachColumns,attachDivider,attachOrder} = window.WorkspaceAnalyticsColumns.create(api,error);
       let detachLayout = [];
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
       const eyeIcon = document.querySelector('[data-analytics-eye-icon]');
+      const columnGrip = document.querySelector('[data-analytics-column-grip]');
       const access = eyeIcon ? el('div','analytics-access') : null;
       if (access) {
         access.dataset.analyticsAccess = '';
@@ -237,16 +241,29 @@
         wrap.setAttribute('aria-label',detail.title);
         const table = el('table','ws-table');
         const columns = el('colgroup');
+        const orderable = Boolean(detail.columnOrder);
+        const moveColumns = orderable && page.dataset.analyticsPersonalLayout==='1';
+        const columnKeys = detail.columnOrder?.columns;
+        const part = appendix ?? (detail.activeTripView ? 'trip-'+detail.activeTripView
+          : location==='main' ? 'main'
+          : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
+        if (moveColumns) {
+          table.dataset.analyticsColumnOrder = '';
+          table.style.setProperty('--analytics-column-count',String(columnKeys.length));
+        }
+        const freightLoadingSummary = detail.headers.includes('ХАР+ХАИР+ГОРИНЬЕ');
         const weightsByLabel = detail.headers.includes('Рейс')
           ? {...columnWeights,'Клиент':13,'Перевозчик':15} : columnWeights;
-        const weights = detail.headers.map((label,index) => index===0 && label==='Загрузка'
-          ? 24 : weightsByLabel[label]??12);
+        const weights = detail.headers.map((label,index) => freightLoadingSummary
+          ? freightLoadingSummaryWeights[label]??12
+          : index===0 && label==='Загрузка' ? 32 : weightsByLabel[label]??12);
         const totalWeight = weights.reduce((sum,weight) => sum+weight,0);
-        for (const weight of weights) {
+        weights.forEach((weight,index) => {
           const column = el('col');
+          if (orderable) column.dataset.analyticsColumnKey = columnKeys[index];
           column.style.setProperty('--analytics-column-width',100*weight/totalWeight+'%');
           columns.append(column);
-        }
+        });
         table.append(columns);
         const head = el('thead');
         const header = el('tr');
@@ -254,22 +271,32 @@
           const th = el('th',detail.numericColumns.includes(index) ? 'analytics-amount' : '');
           th.scope = 'col';
           th.title = label;
+          if (orderable) th.dataset.analyticsColumnKey = columnKeys[index];
+          if (moveColumns) {
+            const controls = el('div','display-column-controls');
+            const grip = el('button','display-column-drag');
+            grip.type = 'button';
+            grip.dataset.columnDrag = '';
+            grip.setAttribute('aria-label','Переместить столбец '+label);
+            grip.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight');
+            grip.append(columnGrip.content.cloneNode(true));
+            controls.append(grip);
+            th.append(controls);
+          }
           th.append(el('span','vitrine-column-label',label));
           header.append(th);
         });
         head.append(header);
         if (detail.headers.length) {
           table.append(head);
-          const part = appendix ?? (detail.activeTripView ? 'trip-'+detail.activeTripView
-            : location==='main' ? 'main'
-            : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
           detachLayout.push(attachColumns({scope:layoutScope(report,part),wrap,columns:[...columns.children],
-            headers:[...header.children],weights,editable:widthScope!=='readonly'}));
+            headers:[...header.children],keys:detail.columnKeys,weights,editable:widthScope!=='readonly'}));
         }
         function renderRow(row, isFooter = false) {
           const tr = el('tr');
+          if (isFooter && orderable) tr.dataset.analyticsTotal = '';
           let labelSpan = 1;
-          if (isFooter) {
+          if (isFooter && !orderable) {
             while (labelSpan<row.length && row[labelSpan]==='') ++labelSpan;
           }
           row.forEach((value,index) => {
@@ -278,6 +305,10 @@
             if (td.tagName==='TH') td.scope = 'row';
             if (index===0 && labelSpan>1) td.colSpan = labelSpan;
             const numericColumn = detail.numericColumns.includes(index);
+            if (orderable) {
+              td.dataset.analyticsColumnKey = columnKeys[index];
+              if (isFooter && index>0 && !numericColumn && value==='') td.dataset.analyticsFooterGap = '';
+            }
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value?.today) tr.classList.add('analytics-today');
             if (value?.query) {
@@ -293,12 +324,14 @@
               };
               td.title = value.text;
               link.title = value.text;
+              if (value.emphasized) link.replaceChildren(el('strong','',value.text));
               td.append(link);
             } else {
               const duration = detail.durationColumns?.includes(index);
               const content = value?.text??value;
               td.textContent = duration && value!=null ? activityDuration(value)
                 : content==null || !isFooter && content==='' ? '—' : content;
+              if (value?.emphasized) td.replaceChildren(el('strong','',value.text));
               if (value?.wrap) td.classList.add('analytics-wrap-text');
               else if (td.textContent && td.textContent!=='—') td.title = td.textContent;
             }
@@ -347,6 +380,10 @@
         footer.append(renderRow(detail.footer,true));
         table.append(footer);
         wrap.append(table);
+        if (orderable) {
+          const scope = new URLSearchParams({...detail.columnOrder,part});
+          detachLayout.push(attachOrder({scope:String(scope),wrap,table,keys:columnKeys,editable:moveColumns}));
+        }
         return wrap;
       }
 
@@ -536,6 +573,9 @@
         detachLayout.forEach(detach=>detach());
         detachLayout = [];
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
+        if (panel && data.detail.headers.includes('ХАР+ХАИР+ГОРИНЬЕ')) {
+          layout.style.setProperty('--analytics-default-list-width','max(738px,calc(var(--analytics-panel-space) * .4))');
+        }
         const list = renderReport(data.detail,'main',report,tab,renderSharing(data.sharing));
         layout.append(list);
         if (panel) {
