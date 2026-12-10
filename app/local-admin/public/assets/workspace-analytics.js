@@ -485,7 +485,7 @@
                 blockedLabel.hidden = !(current.blocked || current.overdue);
                 const currentLimit = current.amount==='' ? 'лимит снят' : 'лимит '+current.amount+' ₽';
                 const currentBlock = current.blocked ? 'ручная блокировка включена' : 'ручная блокировка выключена';
-                conflictMessage = 'Клиента уже изменили. Сейчас '+currentLimit+', '+currentBlock+'. Ваш ввод сохранён.';
+                conflictMessage = 'Коллега изменил настройки клиента. Сейчас '+currentLimit+', '+currentBlock+'. Ваши изменения ещё не записаны. Введённые значения остались в форме.';
               } else {
                 error(failure);
               }
