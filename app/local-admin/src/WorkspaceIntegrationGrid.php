@@ -10,6 +10,7 @@ const WORKSPACE_INTEGRATION_ROWS=[
     4=>['provider'=>'max','title'=>'MAX','fields'=>['B'=>['token','Токен бота']]],
     5=>['provider'=>'onec-demo','title'=>'1С ДЛТК (Демо)','fields'=>['B'=>['login','Логин 1С'],'C'=>['password','Пароль 1С']]],
     6=>['provider'=>'kontur-logistics','title'=>'Контур.Логистика','fields'=>['B'=>['apiKey','API-ключ']]],
+    7=>['provider'=>'diadoc','title'=>'Контур.Диадок','fields'=>['B'=>['clientId','Client ID'],'C'=>['clientSecret','Client Secret'],'G'=>['refreshToken','Refresh-токен']]],
 ];
 
 function workspace_integration_require(): void {
@@ -25,6 +26,7 @@ function workspace_integration_grid_model(): array {
             ['letter'=>'A','label'=>'Интеграция'],
             ['letter'=>'B','label'=>'Токен / API-ключ / Логин','export'=>false,'filter'=>false,'copy'=>false],
             ['letter'=>'C','label'=>'Секрет / Пароль','export'=>false,'filter'=>false,'copy'=>false],
+            ['letter'=>'G','label'=>'Refresh-токен','export'=>false,'filter'=>false,'copy'=>false],
             ['letter'=>'D','label'=>'Результат проверки'],
             ['letter'=>'E','label'=>'Подключение','export'=>false,'filter'=>false,'copy'=>false],
             ['letter'=>'F','label'=>'Изменения','export'=>false,'filter'=>false,'copy'=>false],

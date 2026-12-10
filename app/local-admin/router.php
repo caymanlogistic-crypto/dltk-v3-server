@@ -91,6 +91,11 @@ try {
         onec_pages_route($path);
         return;
     }
+    if (in_array($path,['/diadoc-data','/diadoc-data/document','/diadoc-data/archive'],true)) {
+        require_once __DIR__.'/src/WorkspaceDiadocPages.php';
+        diadoc_data_route($path);
+        return;
+    }
     if (in_array($path,['/kontur-data','/kontur-data/transportation','/kontur-data/organization','/kontur-data/archive'],true)) {
         require_once __DIR__.'/src/WorkspaceKonturPages.php';
         kontur_data_route($path);

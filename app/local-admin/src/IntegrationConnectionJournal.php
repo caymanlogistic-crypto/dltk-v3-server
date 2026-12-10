@@ -3,9 +3,11 @@ declare(strict_types=1);
 
 require_once __DIR__.'/IntegrationOnec.php';
 require_once __DIR__.'/IntegrationKontur.php';
+require_once __DIR__.'/IntegrationDiadoc.php';
 
 function integration_connection_outcome(string $outcome,bool $kontur): string {
     $labels=$kontur ? INTEGRATION_KONTUR_OUTCOMES : INTEGRATION_ONEC_OUTCOMES;
+    if ($kontur) $labels+=['subscription'=>'Подписка на API недоступна'];
     return $labels[$outcome]??$outcome;
 }
 
@@ -29,11 +31,12 @@ function integration_connection_journal_page(array $query): array {
     }
     if ($search!=='') {
         $where[]="(INSTR(actor_name,?) > 0 OR INSTR(source,?) > 0 OR INSTR(CONVERT(outcome USING utf8mb4),?) > 0
-            OR (CONVERT(outcome USING utf8mb4)=? AND COALESCE(parameters_json->>'$.provider','')<>?)
-            OR (CONVERT(outcome USING utf8mb4)=? AND parameters_json->>'$.provider'=?))";
+            OR (CONVERT(outcome USING utf8mb4)=? AND COALESCE(parameters_json->>'$.provider','') NOT IN (?,?))
+            OR (CONVERT(outcome USING utf8mb4)=? AND parameters_json->>'$.provider' IN (?,?)))";
         $onec=array_search($search,INTEGRATION_ONEC_OUTCOMES,true) ?: '';
         $kontur=array_search($search,INTEGRATION_KONTUR_OUTCOMES,true) ?: '';
-        array_push($values,$search,$search,$search,$onec,INTEGRATION_KONTUR_PROVIDER,$kontur,INTEGRATION_KONTUR_PROVIDER);
+        array_push($values,$search,$search,$search,$onec,INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER,
+            $kontur,INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER);
     }
     $filter=$where ? ' WHERE '.implode(' AND ',$where) : '';
     $rows=wquery('SELECT * FROM integration_connection_journal'.$filter.' ORDER BY id DESC LIMIT 51',$values)->fetchAll();

@@ -1,0 +1,16 @@
+<?php
+declare(strict_types=1);
+
+if (PHP_SAPI!=='cli') exit(1);
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocSync.php';
+
+try {
+    $result=diadoc_sync_run(in_array('--drain',$argv,true));
+    fwrite(STDOUT,$result.PHP_EOL);
+    exit(in_array($result,['idle','busy','ok','partial'],true) ? 0 : 1);
+} catch (Throwable) {
+    fwrite(STDERR,"Не удалось выполнить загрузку Диадока. Проверьте конфигурацию и журнал подключений.\n");
+    exit(1);
+}
