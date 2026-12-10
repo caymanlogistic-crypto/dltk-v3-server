@@ -26,7 +26,14 @@
   const dialog=q('dialog');
   let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[];
   let guardingUnload=false,confirmedNavigation=false;
-  let activeView='list',activeRegisterId=null,viewVersion=0,creating=false;
+  let activeView='list',activeRegisterId=null,viewVersion=0,pendingCreate=null;
+
+  function isCreating() {
+    return pendingCreate?.viewVersion===viewVersion;
+  }
+  function syncCreateLock() {
+    tripForm.inert=q('filters').inert=isCreating();
+  }
 
   function hasUnsavedChanges() {
     if (!q('create').hidden) {
@@ -127,8 +134,13 @@
   }
   function run(action,control=null) {
     if (control?.disabled) return;
+    const startedIn=viewVersion;
+    const registerNumber=activeView==='detail' ? register?.number : null;
     if (control) control.disabled=true;
-    Promise.resolve().then(action).catch(error=>notice(error.message,'danger')).finally(()=>{
+    Promise.resolve().then(action).catch(error=>{
+      const context=registerNumber && viewVersion!==startedIn ? 'Реестр '+registerNumber+'. ' : '';
+      notice(context+error.message,'danger');
+    }).finally(()=>{
       if (control) control.disabled=false;
       if (!q('create').hidden) renderSelection();
     });
@@ -141,6 +153,7 @@
     }
     for (const name of lists) q(name).hidden=name!==view;
     q('list-actions').hidden=view!=='list';
+    syncCreateLock();
     syncLeaveGuard();
     const url=new URL(location.href);
     if (id) url.searchParams.set('id',id);
@@ -258,7 +271,7 @@
     const counter=q('selection-count');
     counter.hidden=!current;
     counter.textContent='Выбрано рейсов: '+count;
-    q('create-submit').disabled=creating || !count || !current || tooMany;
+    q('create-submit').disabled=isCreating() || !count || !current || tooMany;
     for (const control of visible) {
       control.disabled=!current;
       for (const field of control.closest('tr').querySelectorAll('input[inputmode=decimal]')) {
@@ -334,20 +347,21 @@
     const trips=tripDraft().filter(trip=>trip.selected).map(({id,idle,overweight})=>({id,idle,overweight}));
     const startedIn=viewVersion;
     run(async()=>{
-      if (creating || !filtersMatch(selection) || !trips.length) return;
-      creating=true;
-      tripForm.inert=q('filters').inert=true;
+      if (isCreating() || viewVersion!==startedIn || !filtersMatch(selection) || !trips.length) return;
+      const request={viewVersion:startedIn};
+      pendingCreate=request;
+      syncCreateLock();
       let failure;
       try {
         const result=await api('create',{...selection,trips});
-        notice('Реестр сформирован.');
-        if (viewVersion===startedIn) await openRegister(result.id,startedIn);
-        refreshVisibleList();
+        await showCreatedRegister(result,startedIn);
       } catch (error) {
         failure=error;
       } finally {
-        tripForm.inert=q('filters').inert=false;
-        creating=false;
+        if (pendingCreate===request) {
+          pendingCreate=null;
+          syncCreateLock();
+        }
       }
       if (failure) throw describeTripChargeError(failure,trips,startedIn);
     },event.submitter);
@@ -397,9 +411,14 @@
     const labels={ordinal:'Номер строки',container:'Номер КТК',date:'Дата по документу',rate:'Ставка',idle:'Простой и перевес'};
     const body=q('incoming');
     const remove=button('Убрать',()=>{
+      const wasAtLimit=body.rows.length>=500;
+      const neighbor=tr.nextElementSibling ?? tr.previousElementSibling;
       tr.remove();
       if (!body.rows.length) body.append(prepareRow(body,editorLine()));
       syncIncomingLimit();
+      const add=q('add-line');
+      if (wasAtLimit && !add.disabled) add.focus();
+      else (neighbor ?? body.rows[0]).querySelector('input').focus();
       markDirty();
     });
     remove.setAttribute('aria-label','Убрать строку из сверки');
@@ -520,15 +539,17 @@
     return Boolean(review && (review.numberConflict || review.total!==review.expectedTotal ||
       review.total!==review.rowsTotal || review.lines.some(line=>line.state!=='matched')));
   }
-  function notifyReconciliation(result) {
+  function notifyReconciliation(result,includeNumber=false) {
+    const prefix=includeNumber ? 'Реестр '+result.number+'. ' : '';
     if (result.status==='matched') {
-      notice('Реестр сверён.');
+      notice(includeNumber ? 'Реестр '+result.number+' сверён.' : 'Реестр сверён.');
     } else if (result.review?.needsScanReview) {
-      notice(hasReconciliationDiscrepancy(result.review)
+      const hint=hasReconciliationDiscrepancy(result.review)
         ? 'Есть расхождения. Требуется проверка скана.'
-        : 'Требуется проверка скана.','warning');
+        : 'Требуется проверка скана.';
+      notice(prefix+hint,'warning');
     } else {
-      notice('Сверка выявила расхождения.','warning');
+      notice(prefix+'Сверка выявила расхождения.','warning');
     }
   }
   function renderResult() {
@@ -606,6 +627,29 @@
     q('title').tabIndex=-1;
     q('title').focus();
   }
+  async function showCreatedRegister(result,startedIn) {
+    if (viewVersion===startedIn) {
+      try {
+        await openRegister(result.id,startedIn);
+      } catch {
+        if (viewVersion===startedIn) {
+          show('list');
+          searchField.value=result.number;
+          searchField.focus();
+          let hint='Откройте его по номеру в списке.';
+          try {
+            await loadList();
+          } catch {
+            hint='Нажмите Enter в поле поиска, чтобы обновить список.';
+          }
+          notice('Реестр '+result.number+' сформирован. Карточку открыть не удалось. '+hint,'warning');
+          return;
+        }
+      }
+    }
+    refreshVisibleList();
+    notice('Реестр '+result.number+' сформирован.');
+  }
   q('new').addEventListener('click',openNew);
   for (const back of root.querySelectorAll('[data-register-back]')) back.addEventListener('click',()=>run(async()=>{
     if (!await confirmExit(back)) return;
@@ -628,7 +672,7 @@
     const startedIn=viewVersion;
     const result=await mutate('sent');
     receiveRegisterChange(startedIn,()=>renderDetail(result,true));
-    notice('Отправка отмечена.');
+    notice('Отправка реестра '+result.number+' отмечена.');
   },event.currentTarget));
   q('cancel').addEventListener('click',event=>{
     const opener=event.currentTarget;
@@ -637,7 +681,7 @@
       const startedIn=viewVersion;
       const result=await mutate('cancel');
       receiveRegisterChange(startedIn,()=>renderDetail(result));
-      notice('Реестр отменён.');
+      notice('Реестр '+result.number+' отменён.');
     },opener);
   });
   q('upload').addEventListener('change',syncLeaveGuard);
@@ -655,7 +699,7 @@
         if (form.elements.document.files[0]===file) form.reset();
         renderDetail(result,true);
       });
-      notice('Документ доступен в карточке.');
+      notice('Документ доступен в карточке '+result.number+'.');
     },event.submitter);
   });
   q('diadoc').addEventListener('click',event=>{
@@ -682,7 +726,7 @@
         if (await getConfirm('Документы из Диадока',[holder],'Привязать пакет',opener) && documentId) {
           const result=await mutate('diadoc',{document:documentId});
           receiveRegisterChange(startedIn,()=>renderDetail(result,true));
-          notice('Пакет Диадока привязан.');
+          notice('Пакет Диадока привязан к реестру '+result.number+'.');
         }
       } finally { confirm.disabled=false; }
     },opener);
@@ -714,7 +758,7 @@
         draftDirty=draftVersion!==submittedDraft;
         renderDetail(result,true);
       });
-      if (!applied || !draftDirty) notifyReconciliation(result);
+      if (!applied || !draftDirty) notifyReconciliation(result,!applied);
     },event.submitter);
   });
   q('post').addEventListener('click',event=>{
@@ -725,7 +769,7 @@
       const startedIn=viewVersion;
       const result=await mutate('post');
       receiveRegisterChange(startedIn,()=>renderDetail(result));
-      notice('Счёт разнесён по рейсам.');
+      notice('Счёт разнесён по рейсам реестра '+result.number+'.');
     },opener);
   });
   run(async()=>{

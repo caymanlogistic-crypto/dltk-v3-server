@@ -174,7 +174,7 @@ function workspace_carrier_register_create(array $table,array $body): array {
             wquery('INSERT INTO carrier_trip_register_trips(record_id,register_id) VALUES(?,?)',[$trip['id'],$id]);
         }
         workspace_carrier_register_audit($table,$id,'Сформирован',['trips'=>count($trips)]);
-        return ['id'=>$id];
+        return ['id'=>$id,'number'=>workspace_carrier_register_number((int)$id)];
     },true);
 }
 
