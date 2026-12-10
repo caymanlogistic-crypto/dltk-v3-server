@@ -23,6 +23,28 @@
   const tripForm=q('create-form');
   const dialog=q('dialog');
   let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[];
+  let guardingUnload=false,confirmedNavigation=false;
+
+  function hasUnsavedChanges() {
+    if (!q('create').hidden) {
+      return tripDraft().some(trip=>trip.selected || trip.idle!=='' || trip.overweight!=='');
+    }
+    return !q('detail').hidden && (draftDirty || q('upload').elements.document.files.length>0);
+  }
+  function warnBeforeUnload(event) {
+    if (confirmedNavigation || !hasUnsavedChanges()) return;
+    event.preventDefault();
+    event.returnValue='';
+  }
+  function syncLeaveGuard() {
+    const dirty=hasUnsavedChanges();
+    if (dirty===guardingUnload) return;
+    guardingUnload=dirty;
+    if (dirty) window.addEventListener('beforeunload',warnBeforeUnload);
+    else window.removeEventListener('beforeunload',warnBeforeUnload);
+  }
+  scope?.cleanup(()=>window.removeEventListener('beforeunload',warnBeforeUnload));
+  window.addEventListener('pageshow',()=>{confirmedNavigation=false;});
 
   function node(tag,text='',className='') {
     const element=document.createElement(tag);
@@ -107,6 +129,7 @@
   function show(view,id=null) {
     for (const name of lists) q(name).hidden=name!==view;
     q('list-actions').hidden=view!=='list';
+    syncLeaveGuard();
     const url=new URL(location.href);
     if (id) url.searchParams.set('id',id);
     else url.searchParams.delete('id');
@@ -179,13 +202,19 @@
     q('select-all').checked=visible.length>0 && count===visible.length;
     q('select-all').indeterminate=count>0 && count!==visible.length;
     const summary=q('selection');
-    summary.hidden=!selection || current;
-    if (!summary.hidden) summary.textContent='Фильтры изменились. Показан список за '+date(selection.from)+' – '+
-      date(selection.to)+'. Нажмите «Найти рейсы», чтобы обновить его.';
+    const tooMany=current && count>500;
+    summary.hidden=!(selection && !current) && !tooMany;
+    if (selection && !current) {
+      summary.textContent='Фильтры изменились. Показан список за '+date(selection.from)+' – '+
+        date(selection.to)+'. Нажмите «Найти рейсы», чтобы обновить его.';
+    } else if (tooMany) {
+      summary.textContent='В реестр можно включить до 500 рейсов. Снимите часть отметок или сузьте период и повторите поиск.';
+    }
+    syncLeaveGuard();
     const counter=q('selection-count');
     counter.hidden=!current;
     counter.textContent='Выбрано рейсов: '+count;
-    q('create-submit').disabled=!count || !current || count>500;
+    q('create-submit').disabled=!count || !current || tooMany;
     for (const control of visible) {
       control.disabled=!current;
       for (const field of control.closest('tr').querySelectorAll('input[inputmode=decimal]')) {
@@ -236,6 +265,7 @@
     for (const control of q('trip-rows').querySelectorAll('input[type=checkbox]')) control.checked=event.currentTarget.checked;
     renderSelection();
   });
+  tripForm.addEventListener('input',syncLeaveGuard);
   tripForm.addEventListener('submit',event=>{
     event.preventDefault();
     const trips=tripDraft().filter(trip=>trip.selected).map(({id,idle,overweight})=>({id,idle,overweight}));
@@ -253,19 +283,28 @@
   function isOpen() {
     return !['posted','cancelled'].includes(register.status);
   }
-  function getConfirm(title,items,confirmLabel,opener) {
+  function getConfirm(title,items,confirmLabel,opener,cancelLabel='Отмена') {
     dialog.querySelector('h2').textContent=title;
     q('dialog-body',dialog).replaceChildren(...items);
     dialog.querySelector('[value=confirm]').textContent=confirmLabel;
+    const cancel=q('dialog-cancel',dialog);
+    cancel.textContent=cancelLabel;
     dialog.returnValue='';
-    opener.disabled=false;
+    if (opener instanceof HTMLButtonElement) opener.disabled=false;
     dialog.showModal();
+    if (cancelLabel==='Остаться') cancel.focus();
     return new Promise(resolve=>dialog.addEventListener('close',()=>{
       const confirmed=dialog.returnValue==='confirm';
-      if (confirmed) opener.disabled=true;
-      else opener.focus();
+      if (confirmed && opener instanceof HTMLButtonElement) opener.disabled=true;
+      if (!confirmed) opener.focus();
       resolve(confirmed);
     },{once:true}));
+  }
+  function confirmExit(opener) {
+    if (!hasUnsavedChanges()) return true;
+    if (dialog.open) return false;
+    return getConfirm('Выйти без сохранения?',
+      [node('p','Введённые изменения будут потеряны.')],'Выйти без сохранения',opener,'Остаться');
   }
   function renderSnapshot() {
     gridRows('snapshot',register.snapshot.trips.map(trip=>row([
@@ -275,6 +314,7 @@
   function markDirty() {
     draftDirty=true;
     draftVersion++;
+    syncLeaveGuard();
     renderResult();
   }
   function editorLine(data={}) {
@@ -297,21 +337,54 @@
   function setIncoming(lines) {
     gridRows('incoming',(lines.length ? lines : [{}]).map(editorLine));
   }
-  function useRecognition(file) {
+  function hasIncomingValues() {
+    return [...q('incoming').querySelectorAll('input')].some(control=>control.value.trim()!=='');
+  }
+  async function useRecognition(file,opener) {
     const extracted=file.extracted;
     if (!extracted) return;
+    const containsRows=Boolean(extracted.lines?.length);
+    if (containsRows && hasIncomingValues() && !await getConfirm('Заменить строки сверки?',
+      [node('p','Текущие строки будут заменены данными из файла «'+file.filename+'».')],'Заменить строки',opener,'Остаться')) return;
+
     for (const key of ['invoice','invoiceDate','total','registerNumber']) {
       if (extracted[key]) compareForm.elements[key].value=extracted[key];
     }
-    if (extracted.lines?.length) setIncoming(extracted.lines);
-    selectSource(file.id);
-    renderSources();
+    if (containsRows) {
+      setIncoming(extracted.lines);
+      selectSource(file.id);
+      renderSources();
+    }
+    markDirty();
+    notice(containsRows ? 'Строки подставлены. Сверьте их с оригиналом.' :
+      'Реквизиты счёта подставлены.'+(source ? ' Источник строк сохранён.' : ''));
+  }
+  async function changeSource(value) {
+    const selected=String(value??'');
+    if (source===selected) return;
+    if (source && hasIncomingValues()) {
+      const field=q('source').querySelector('[role=combobox]');
+      const confirmed=await getConfirm('Сменить источник строк?',
+        [node('p','Текущие строки будут очищены. Реквизиты счёта сохранятся.')],'Сменить источник',field,'Остаться');
+      if (!confirmed) {
+        renderSources();
+        q('source').querySelector('[role=combobox]').focus();
+        return;
+      }
+      setIncoming([]);
+      selectSource(selected);
+      renderSources();
+      q('source').querySelector('[role=combobox]').focus();
+    } else {
+      selectSource(selected);
+      showScanField();
+    }
     markDirty();
   }
   function renderSources() {
     const files=register.files.filter(file=>file.mime!=='application/octet-stream');
     mountSelect(q('source'),[{value:'',label:'Выберите полученный документ'},...files.map(file=>({value:file.id,label:file.filename}))],
-      source,'carrier-register-file-label',value=>{selectSource(value);showScanField();markDirty();});
+      source,'carrier-register-file-label',value=>run(()=>changeSource(value)));
     showScanField();
   }
   function selectSource(value) {
@@ -334,7 +407,10 @@
       if (file.signature==='edo-present') item.append(node('span','ЭП приложена','cell-muted'));
       if (file.extracted?.notice) item.append(node('span',file.extracted.notice,'cell-muted'));
       if (isOpen() && file.extracted && (file.extracted.lines?.length || file.extracted.invoice || file.extracted.total)) {
-        item.append(' ',button('Подставить данные',()=>useRecognition(file)));
+        item.append(' ',button('Подставить данные',event=>{
+          const opener=event.currentTarget;
+          run(()=>useRecognition(file,opener),opener);
+        }));
       }
       if (file.extracted?.text) {
         const preview=node('details');
@@ -347,22 +423,31 @@
   function renderResult() {
     const review=register.review;
     const needsRecheck=Boolean(review && isOpen() && draftDirty);
-    q('state').textContent=needsRecheck ? 'Требуется повторная сверка' : labels[register.status];
-    q('result').hidden=!review;
+    const scanPending=register.status==='mismatch' && review?.needsScanReview;
+    const cancelled=register.status==='cancelled';
+    const cancelledHint='Реестр отменён. Рейсы доступны для нового реестра.';
+    q('state').textContent=needsRecheck ? 'Требуется повторная сверка' :
+      scanPending ? 'Требуется проверка скана' : labels[register.status];
+    q('result').hidden=!review && !cancelled;
     q('post').hidden=register.status!=='matched' || !register.canPost || needsRecheck;
     q('post').disabled=needsRecheck;
-    q('result-rows').closest('.table-card').hidden=needsRecheck;
-    if (!review) return;
+    q('result-rows').closest('.table-card').hidden=!review || needsRecheck;
+    if (!review) {
+      if (cancelled) q('summary').textContent=cancelledHint;
+      return;
+    }
     if (needsRecheck) {
       q('summary').textContent='Данные изменились. Нажмите «Сверить», чтобы проверить их заново.';
       return;
     }
     const hint=register.status==='posted' ? 'Счёт разнесён по рейсам.' :
+      cancelled ? cancelledHint :
       register.status==='received' ? 'Загружены новые документы. Выполните сверку заново.' :
-      review.matched ? 'Суммы сходятся. Подтвердите разноску.' : 'Есть расхождения. Исправьте строки или загрузите исправленный комплект.';
+      scanPending ? 'Проверьте данные и подпись на скане, отметьте проверку и нажмите «Сверить».' :
+      review.matched ? (register.canPost ? 'Суммы сходятся. Подтвердите разноску.' : 'Суммы сходятся. Для разноски нужны права на запись счёта.') :
+      'Есть расхождения. Исправьте строки или загрузите исправленный комплект.';
     q('summary').textContent=hint+' По реестру '+cash(review.expectedTotal)+' ₽, по счёту '+cash(review.total)+
-      ' ₽, по строкам '+cash(review.rowsTotal)+' ₽.'+(review.numberConflict ? ' Номер полученного реестра отличается.' : '')+
-      (review.needsScanReview ? ' Проверьте данные и подпись на скане.' : '');
+      ' ₽, по строкам '+cash(review.rowsTotal)+' ₽.'+(review.numberConflict ? ' Номер полученного реестра отличается.' : '');
     gridRows('result-rows',review.lines.map(line=>row([
       line.container,date(line.date),cash(line.expectedRate),cash(line.rate),cash(line.expectedIdle),cash(line.idle),
       [line.rate,line.idle,line.expectedRate,line.expectedIdle].some(value=>value===null) ? '—' :
@@ -376,6 +461,7 @@
     const review=register.review;
     if (!preserve) {
       compareForm.reset();
+      q('upload').reset();
       draftDirty=false;
       source=String(review?.fileId??'');
       if (review) {
@@ -404,11 +490,22 @@
     q('title').focus();
   }
   q('new').addEventListener('click',openNew);
-  for (const back of root.querySelectorAll('[data-register-back]')) back.addEventListener('click',event=>run(async()=>{
+  for (const back of root.querySelectorAll('[data-register-back]')) back.addEventListener('click',()=>run(async()=>{
+    if (!await confirmExit(back)) return;
     await loadList();
     show('list');
     q('new').focus();
-  },event.currentTarget));
+  },back));
+  for (const link of root.querySelectorAll('[data-trip-view-link]')) link.addEventListener('click',event=>{
+    if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.altKey || link.target || !hasUnsavedChanges()) return;
+    event.preventDefault();
+    run(async()=>{
+      if (!await confirmExit(link)) return;
+      confirmedNavigation=true;
+      location.assign(link.href);
+    });
+  });
   q('export').addEventListener('click',()=>window.VitrineTableExport.downloadFilledCarrierRegister(register));
   q('sent').addEventListener('click',event=>run(async()=>{
     renderDetail(await mutate('sent'),true);
@@ -422,6 +519,7 @@
       notice('Реестр отменён.');
     },opener);
   });
+  q('upload').addEventListener('change',syncLeaveGuard);
   q('upload').addEventListener('submit',event=>{
     event.preventDefault();
     const form=event.currentTarget;
@@ -431,6 +529,7 @@
       values.set('revision',register.revision);
       renderDetail(await api('upload',values),true);
       form.reset();
+      syncLeaveGuard();
       notice('Документ доступен в карточке.');
     },event.submitter);
   });

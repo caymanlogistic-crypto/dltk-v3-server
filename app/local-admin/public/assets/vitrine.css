@@ -4487,7 +4487,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-terminal-heading p { margin:3px 0 0; color:var(--text-muted); overflow-wrap:anywhere; }
 .vitrine .vitrine-excel-button.btn-icon { display:inline-grid; place-items:center; flex:none; box-sizing:border-box; inline-size:var(--control-h); block-size:var(--control-h); }
-.vitrine :is([data-vitrine-undo],[data-vitrine-redo]):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
+.vitrine :is([data-vitrine-undo],[data-vitrine-redo]):focus-visible,
+.vitrine [data-carrier-registers] :is(.ui-checkbox,.vitrine-cell-link):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-directory-import-form { margin:0; }
 .vitrine [data-terminal-price-link] {
   max-inline-size:100%; vertical-align:middle; text-decoration:none;

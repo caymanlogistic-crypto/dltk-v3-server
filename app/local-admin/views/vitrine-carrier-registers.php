@@ -143,7 +143,7 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
       <div class="modal-body" data-register-dialog-body></div>
       <footer class="modal-foot"><div class="modal-foot-actions">
         <button class="btn btn-primary" type="submit" value="confirm">Подтвердить</button>
-        <button class="btn btn-secondary" type="submit" value="cancel">Отмена</button>
+        <button class="btn btn-secondary" type="submit" value="cancel" data-register-dialog-cancel>Отмена</button>
       </div></footer>
     </form>
   </dialog>

@@ -200,10 +200,24 @@ function workspace_carrier_register_details(array $table,int $id): array {
         WHERE register_id=? ORDER BY id DESC',[$id])->fetchAll();
     foreach ($files as &$file) $file['extracted']=$file['extracted'] ? json_decode($file['extracted'],true,512,JSON_THROW_ON_ERROR) : null;
     unset($file);
+    $canPost=workspace_role_matrix_can('trip.invoices') && workspace_can('table',(string)$table['id'],'edit',$table['id']);
+    $groups=['transport'];
+    foreach ($review['lines']??[] as $line) {
+        if (($line['idle']??0)>0) {
+            $groups[]='idle';
+            break;
+        }
+    }
+    foreach ($groups as $group) {
+        $invoice=WORKSPACE_TRIP_INVOICE_GROUPS[$group]['provider'];
+        foreach ([$invoice['number'],$invoice['amount']] as $field) {
+            $canPost=$canPost && isset($visible[$field]) && workspace_trip_invoice_field_allowed($field,'edit',$table['id']);
+        }
+    }
     return ['id'=>$id,'number'=>workspace_carrier_register_number($id),'carrier'=>$register['carrier_name'],
         'status'=>$register['status'],'revision'=>(int)$register['revision'],'from'=>$register['date_from'],'to'=>$register['date_to'],
         'sentAt'=>$register['sent_at'],'receivedAt'=>$register['received_at'],'postedAt'=>$register['posted_at'],
-        'snapshot'=>$snapshot,'review'=>$review,'files'=>$files,'canPost'=>workspace_role_matrix_can('trip.invoices')];
+        'snapshot'=>$snapshot,'review'=>$review,'files'=>$files,'canPost'=>$canPost];
 }
 
 function workspace_carrier_register_list(): array {
