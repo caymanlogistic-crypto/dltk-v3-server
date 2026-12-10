@@ -56,6 +56,22 @@ if (workspace_analytics_status('УНВ','Сдан',false)!=='Сдан · исх�
     workspace_analytics_status('УНВ','УНВ',false)!=='УНВ') {
     throw new RuntimeException('Analytics must preserve active status edits and recognize the original delivered status');
 }
+foreach ([
+    [['raw_status'=>' Отменен  '],true],
+    [['raw_status'=>'Отменён'],true],
+    [['raw_status'=>'Отмена'],true],
+    [['raw_status'=>'отмена загрузки'],false],
+    [['raw_status'=>'Сдан','status_edited'=>1,'edited_status'=>'Сдан','selected_status'=>'Отмена'],true],
+    [['raw_status'=>'Сдан','status_edited'=>1,'edited_status'=>'Отменён'],true],
+    [['raw_status'=>'Отмена','status_edited'=>1,'edited_status'=>'В пути','selected_status'=>'В пути'],false],
+    [['raw_status'=>'Отмена','status_edited'=>1,'edited_status'=>''],false],
+    [['raw_status'=>'В пути','status_edited'=>0,'edited_status'=>'Отмена','selected_status'=>'Отмена'],false],
+    [['raw_status'=>null],false],
+] as [$candidate,$cancelled]) {
+    if (workspace_analytics_trip_cancelled($candidate)!==$cancelled) {
+        throw new RuntimeException('Analytics must exclude cancelled trips using their effective status');
+    }
+}
 $trips=[
     ['done'=>true,'freight'=>250000,'freightRatesPresent'=>true,'terminal'=>null,'amounts'=>['X'=>1000000,'Y'=>750000,'DC'=>null,'DD'=>120000,'BF'=>20000]],
     ['done'=>true,'freight'=>null,'freightRatesPresent'=>false,'terminal'=>-25000,'amounts'=>['X'=>500000,'Y'=>null,'DC'=>200000,'DD'=>225000,'BF'=>0]],

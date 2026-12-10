@@ -179,6 +179,14 @@ function workspace_analytics_status(?string $projected,?string $stored,bool $edi
     return $projected;
 }
 
+function workspace_analytics_trip_cancelled(array $record): bool {
+    $status=!empty($record['status_edited'])
+        ? ($record['selected_status']??$record['edited_status']??'')
+        : ($record['raw_status']??'');
+    return workspace_trip_cancelled_name($status) ||
+        in_array(vitrine_status_key($status),['отменен','отменён'],true);
+}
+
 function workspace_analytics_money(?int $minor): ?string {
     return $minor===null ? null : workspace_trip_amount_label($minor).' ₽';
 }
@@ -225,13 +233,16 @@ function workspace_analytics_trip_source(array $table,string $from,string $to,?i
         IF($intentionalBlank,r.values_json,NULL) AS blank_values,
         IF($intentionalBlank,EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id),FALSE) AS has_reference,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.A')) AS raw_status, COALESCE(v.active,0) AS status_edited,
+        v.value AS edited_status, status_entry.name AS selected_status,
         JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripExpenseMarginOverride'))='true' AS margin_override
         FROM records r LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
+        LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
         WHERE r.table_id=? AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip$recordFilter
         ORDER BY r.row_num",$args);
     $byArchive=[[],[]];
     $latestLoadingDay=null;
     foreach ($candidates as $candidate) {
+        if (workspace_analytics_trip_cancelled($candidate)) continue;
         $day=workspace_analytics_loading_group($candidate);
         if ($day===null) continue;
         if ($latestLoadingDay===null || $day>$latestLoadingDay) $latestLoadingDay=$day;
@@ -632,14 +643,19 @@ function workspace_analytics_logist_transfers(array $table,DateTimeImmutable $st
           JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement,
           IF($intentionalBlank,r.values_json,NULL) AS blank_values,
           IF($intentionalBlank,EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id),FALSE) AS has_reference,
+          JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.A')) AS raw_status, COALESCE(v.active,0) AS status_edited,
+          v.value AS edited_status, status_entry.name AS selected_status,
           $before AS previous_logist,$after AS new_logist
         FROM change_history h JOIN records r ON r.id=h.record_id AND r.table_id=h.table_id
+        LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
+        LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
         WHERE h.table_id=? AND h.created_at>=? AND h.created_at<? AND h.field_key='AM' AND h.category='cell'
           AND h.row_num>1 AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip
           AND JSON_TYPE(h.before_value)='STRING' AND JSON_TYPE(h.after_value)='STRING'
           AND $before<>'' AND $after<>'' AND LOWER($before)<>LOWER($after)$eventFilter
         ORDER BY h.created_at DESC,h.id DESC",$args)->fetchAll();
-    return array_values(array_filter($events,static fn(array $event): bool=>workspace_analytics_loading_group($event)!==null));
+    return array_values(array_filter($events,static fn(array $event): bool=>
+        !workspace_analytics_trip_cancelled($event) && workspace_analytics_loading_group($event)!==null));
 }
 
 function workspace_analytics_transfer_time(array $event): string {
