@@ -201,7 +201,7 @@ function workspace_analytics_source_date(mixed $value): ?string {
     return workspace_margin_calendar_date($value);
 }
 
-function workspace_analytics_trip_source(array $table,string $from,string $to): array {
+function workspace_analytics_trip_source(array $table,string $from,string $to,?string $diagnosticTripId=null): array {
     workspace_require('field','F','view',$table['id']);
     $activeVisible=workspace_active_row_visible();
     $archiveVisible=workspace_archive_row_visible();
@@ -220,9 +220,15 @@ function workspace_analytics_trip_source(array $table,string $from,string $to): 
         ORDER BY r.row_num",[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']]);
     $byArchive=[[],[]];
     $latestLoadingDay=null;
+    $missingTripReason = 'trip_unavailable';
     foreach ($candidates as $candidate) {
-        if (workspace_analytics_trip_cancelled($candidate)) continue;
+        $tracksTrip = $diagnosticTripId !== null && (string)$candidate['id'] === $diagnosticTripId;
+        if (workspace_analytics_trip_cancelled($candidate)) {
+            if ($tracksTrip) $missingTripReason = 'trip_cancelled';
+            continue;
+        }
         $day=workspace_analytics_loading_group($candidate);
+        if ($tracksTrip && ($day === null || $day < $from || $day > $to)) $missingTripReason = 'trip_outside_period';
         if ($day===null) continue;
         if ($latestLoadingDay===null || $day>$latestLoadingDay) $latestLoadingDay=$day;
         if ($day<$from || $day>$to) continue;
@@ -261,7 +267,7 @@ function workspace_analytics_trip_source(array $table,string $from,string $to): 
     usort($trips,static fn(array $a,array $b): int=>
         [$a['date'],$a['archive'],$order[$a['date']][$a['row']]??$a['row']]
         <=>[$b['date'],$b['archive'],$order[$b['date']][$b['row']]??$b['row']]);
-    return compact('trips','latestLoadingDay');
+    return compact('trips','latestLoadingDay','missingTripReason');
 }
 
 function workspace_analytics_trip_economics(array $values,mixed $expenseVatRate): array {
@@ -1208,7 +1214,10 @@ function workspace_analytics_report(array $query): array {
         throw new ApiError('analytics_loading_day','Выберите день загрузки в пределах недели.',422);
     }
     $table=workspace_table('vyvoz');
-    ['trips'=>$weekTrips,'latestLoadingDay'=>$latestLoadingDay]=workspace_analytics_trip_source($table,$from,$to);
+    $tripId = $selected === 'trip' ? workspace_analytics_selection($query,'trip') : null;
+    $diagnosticRequest = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
+    ['trips'=>$weekTrips,'latestLoadingDay'=>$latestLoadingDay,'missingTripReason'=>$missingTripReason]
+        = workspace_analytics_trip_source($table,$from,$to,$diagnosticRequest === null ? null : $tripId);
     $freightTrips=workspace_analytics_freight_trips($weekTrips);
     $trips=$terminal ? workspace_analytics_terminal_trips($weekTrips) : $freightTrips;
     $done=array_values(array_filter($trips,static fn(array $trip): bool=>$trip['done']));
@@ -1293,12 +1302,12 @@ function workspace_analytics_report(array $query): array {
         foreach (WORKSPACE_ANALYTICS_INVOICE_FILTERS as $key=>$label) $options[$key]=$label.' ('.count($invoices[$key]['rows']).')';
         $detail+=['options'=>$options,'selectedOption'=>$filter];
     } elseif ($selected==='trip') {
-        $id=workspace_analytics_selection($query,'trip');
-        $trip=array_column($terminal || $scoped ? $trips : $weekTrips,null,'id')[$id]??null;
+        $trip=array_column($terminal || $scoped ? $trips : $weekTrips,null,'id')[$tripId]??null;
         if (!$trip || ($loadingDay!==null && $trip['date']!==$loadingDay)) {
+            $diagnosticRequest?->setFailureReason($trip ? 'trip_outside_period' : $missingTripReason);
             throw new ApiError('analytics_trip','Рейс не найден в выбранном периоде.',404);
         }
-        $exception=array_column($exceptions,null,'id')[$id]??null;
+        $exception=array_column($exceptions,null,'id')[$tripId]??null;
         $detail=workspace_analytics_trip_detail($table,$trip,workspace_analytics_selection($query,'view')??'',
             workspace_analytics_selection($query,'side'),$exception,workspace_analytics_selection($query,'cardView'),$terminal,$scoped);
     } else {

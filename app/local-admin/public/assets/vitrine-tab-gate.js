@@ -130,6 +130,7 @@
   }
 
   function startupFailed() {
+    window.dispatchEvent(new Event('vitrine-tab-startup-failed'));
     retireDocument('startup-failed', 'Не удалось загрузить Витрину', 'Нажмите «Повторить», чтобы загрузить страницу снова.');
   }
 
@@ -163,6 +164,7 @@
         return;
       }
     }
+    performance.mark('vitrine-session-checked');
     workspace.hidden = false;
     chrome?.removeAttribute('data-vitrine-tab-checking');
     await Promise.all([...assets.content.querySelectorAll('script[data-src]')].map(loadAsset));

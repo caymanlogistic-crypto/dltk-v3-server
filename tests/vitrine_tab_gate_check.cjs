@@ -462,7 +462,7 @@ async function check() {
   const otherAccount = page(locks, {key:'b'.repeat(64)});
   await flush();
   assert.deepEqual(primary.state.loaded, ['/assets/editor.js', '/assets/workspace-live.js']);
-  assert.deepEqual(primary.state.marks, ['vitrine-tab-acquired', 'vitrine-tab-ready']);
+  assert.deepEqual(primary.state.marks, ['vitrine-tab-acquired', 'vitrine-session-checked', 'vitrine-tab-ready']);
   assert.equal(primary.state.readySignals,1);
   assert.equal(primary.shell.inert, false);
   assert.match(duplicate.heading.textContent, /другой вкладке/);

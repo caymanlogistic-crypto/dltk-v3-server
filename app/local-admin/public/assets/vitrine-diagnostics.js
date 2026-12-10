@@ -13,6 +13,10 @@
   let disconnected = false;
   let sending = false;
   let navigationMeasured = false;
+  const gridOpenings = new Set();
+  const viewCodes = {'main':'trips', 'terminal-expenses':'terminal_expenses',
+    'counterparty-settlements':'settlements'};
+  const gridSelector = '#workspace .vitrine-table';
 
   function id() {
     const bytes = crypto.getRandomValues(new Uint8Array(12));
@@ -31,7 +35,8 @@
   function flush(final = false) {
     if (!pending.length || (!final && (sending || performance.now() - lastFlush < 2000))) return;
     lastFlush = performance.now();
-    const records = pending.splice(0, 24);
+    const limit = pending.slice(0,24).some(record => record.opening_kind) ? 12 : 24;
+    const records = pending.splice(0, limit);
     sending = true;
     fetch(endpoint, {
       method: 'POST', credentials: 'same-origin', keepalive: true,
@@ -73,6 +78,8 @@
       download: rounded(entry.responseEnd - entry.responseStart),
       wait: rounded(entry.requestStart - entry.startTime)
     };
+    if (entry.transferSize > 0) record.wire_kib = rounded(entry.transferSize / 1024);
+    if (entry.decodedBodySize > 0) record.decoded_kib = rounded(entry.decodedBodySize / 1024);
     if (visibleAfter !== null) {
       record.paint = rounded(visibleAfter - entry.startTime);
       record.paint_after = rounded(visibleAfter - entry.responseEnd);
@@ -90,6 +97,75 @@
   function recordBrowser(operation, elapsed, stages = {}) {
     queue({source: 'browser', id: id(), op: operation, ms: rounded(elapsed), ...stages});
   }
+
+  function startGridOpening(kind, started, view) {
+    if (!Object.hasOwn(viewCodes, view)) return null;
+    if (kind === 'grid_view_switch') {
+      for (const opening of gridOpenings) {
+        if (opening.kind === kind) opening.stop('aborted');
+      }
+    }
+    let pending = true;
+    let trace = null;
+    let longestFrame = null;
+    let timer;
+    function finish(time, result, phases = {}) {
+      if (!pending) return;
+      pending = false;
+      clearTimeout(timer);
+      gridOpenings.delete(opening);
+      const grid = result ? null : document.querySelector(gridSelector);
+      queue({
+        source:'browser', id:trace || id(), op:result ? 'grid_open_incomplete' : kind,
+        ms:rounded(time-started), opening_kind:kind, grid_section:viewCodes[view],
+        ...(result ? {opening_result:result} : {}),
+        ...phases,
+        ...(grid ? {open_row_count:grid.querySelectorAll('tr[data-vitrine-row]').length,
+          open_cell_count:grid.querySelectorAll('tr[data-vitrine-row] > td[data-column]').length} : {}),
+        ...(longestFrame?.operation ? {script_group:longestFrame.operation,
+          browser_script:rounded(longestFrame.duration)} : {})
+      });
+    }
+    const opening = {
+      kind, started,
+      link(tag) {
+        if (pending && /^[a-f0-9]{24}\.[a-z_]+$/.test(tag ?? '')) trace = tag.split('.')[0];
+      },
+      frame(entry, group, scriptTime) {
+        if (pending && entry.startTime >= started && scriptTime > (longestFrame?.duration ?? 0)) {
+          longestFrame = {operation:group,duration:scriptTime};
+        }
+      },
+      stop(result) { finish(performance.now(),result); },
+      ready(phases, readyAt) {
+        if (document.hidden) this.stop('hidden');
+        else afterPaint(time => finish(time, null, {...phases, open_paint:rounded(time-readyAt),
+          ...(phases.open_response === undefined ? {} : {open_after_response:rounded(time-started-phases.open_response)})}));
+      }
+    };
+    timer = setTimeout(() => opening.stop('timeout'), Math.max(0, 30000-(performance.now()-started)));
+    gridOpenings.add(opening);
+    if (document.hidden) opening.stop('hidden');
+    return opening;
+  }
+
+  function timingMark(name) {
+    return performance.getEntriesByName(name,'mark').at(-1)?.startTime;
+  }
+
+  function elapsedStage(start, end) {
+    return Number.isFinite(start) && Number.isFinite(end) && end >= start ? rounded(end-start) : undefined;
+  }
+
+  function tagFor(entry) {
+    return entry.serverTiming?.find(item => item.name === 'dltk')?.description;
+  }
+
+  const navigationEntry = performance.getEntriesByType('navigation')[0];
+  const navigationView = document.querySelector('meta#vitrine-trip-startup')?.dataset.view;
+  const navigationOpening = navigationEntry && document.body.dataset.workspaceTable === 'vyvoz'
+    ? startGridOpening(navigationEntry.type === 'reload' ? 'grid_reload' : 'grid_interactive',
+      navigationEntry.startTime, navigationView === '' ? 'main' : navigationView) : null;
 
   observe('resource', entry => {
     if (entry.initiatorType === 'fetch' || entry.initiatorType === 'xmlhttprequest') resource(entry);
@@ -116,15 +192,25 @@
     if (entry.duration < 80 || document.hidden) return;
     const top = entry.scripts?.reduce((longest, script) => script.duration > (longest?.duration || 0) ? script : longest, null);
     let operation = 'long_frame';
+    let group;
     if (top?.sourceURL) {
       try {
         const source = new URL(top.sourceURL, location.href);
         if (source.origin === location.origin && source.pathname.startsWith(base + '/assets/')) {
-          operation = scriptOperations[source.pathname.split('/').pop()] || operation;
+          const script = source.pathname.split('/').pop();
+          operation = scriptOperations[script] || operation;
+          group = {'long_frame_rows':'rows','long_frame_editor':'editor',
+            'long_frame_filters':'filters','long_frame_live':'live'}[operation];
+          if (['vitrine-tab-gate.js', 'vitrine-page-navigation.js', 'vitrine-view-switch.js'].includes(script)) {
+            group = 'startup';
+          }
         }
       } catch (error) {
         // Script attribution is optional and its source is never exported.
       }
+    }
+    if (group && top.duration > 0) {
+      for (const opening of gridOpenings) opening.frame(entry,group,top.duration);
     }
     const stages = {};
     if (top) stages.browser_script = rounded(top.duration);
@@ -151,10 +237,29 @@
     afterPaint(visible => recordBrowser('open_editor',visible-time));
   });
 
+  window.addEventListener('vitrine-tab-startup-failed', () => navigationOpening?.stop('failed'), {once:true});
   window.addEventListener('vitrine-document-revealed', async () => {
     try { await window.VitrineRows?.ready(); }
-    catch { return; }
-    afterPaint(visible=>recordBrowser('grid_interactive',visible));
+    catch { navigationOpening?.stop('failed'); return; }
+    if (!navigationOpening) {
+      if (document.body.dataset.workspaceTable !== 'vyvoz' || navigationView === undefined) {
+        afterPaint(visible=>recordBrowser('grid_interactive',visible));
+      }
+      return;
+    }
+    const ready = performance.now();
+    const response = navigationEntry.responseEnd || undefined;
+    const acquired = timingMark('vitrine-tab-acquired');
+    const session = timingMark('vitrine-session-checked');
+    const assets = timingMark('vitrine-tab-ready');
+    navigationOpening.link(tagFor(navigationEntry));
+    navigationOpening.ready({
+      open_response:elapsedStage(navigationEntry.startTime,response),
+      open_tab:elapsedStage(response,acquired),
+      open_session:elapsedStage(acquired,session),
+      open_assets:elapsedStage(session,assets),
+      open_rows:elapsedStage(assets,ready)
+    },ready);
   },{once:true});
 
   window.addEventListener('vitrine-tab-ready', () => {
@@ -194,6 +299,17 @@
   });
 
   window.DltkPerformance = Object.freeze({
+    startGridOpening,
+    readyGridSwitch(opening, started, viewStarted, ready, response, parsedAt) {
+      if (!opening) return;
+      const tag = response.headers.get('Server-Timing')?.match(/(?:^|,)\s*dltk;desc="([a-f0-9]{24}\.[a-z_]+)"/)?.[1];
+      opening.link(tag);
+      const timing = tag && performance.getEntriesByName(response.url, 'resource')
+        .find(entry => tagFor(entry) === tag);
+      const received = timing?.responseEnd || parsedAt;
+      opening.ready({open_response:elapsedStage(started,received),
+        open_prepare:elapsedStage(received,viewStarted), open_rows:elapsedStage(viewStarted,ready)},ready);
+    },
     visible(operation, started, trace) {
       if (operation !== 'live_apply') return;
       const correlation = typeof trace === 'string' && /^[a-f0-9]{24}$/.test(trace) ? trace : id();
@@ -201,9 +317,14 @@
     }
   });
   setInterval(flush, 30000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    for (const opening of gridOpenings) opening.stop('hidden');
+    flush();
+  });
   window.addEventListener('pagehide', () => {
     if (editorAttempt) abandonEditor(editorAttempt.opening);
+    for (const opening of gridOpenings) opening.stop('aborted');
     flush(true);
   });
 })();
