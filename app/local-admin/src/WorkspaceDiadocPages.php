@@ -24,17 +24,21 @@ const DIADOC_DOCUMENT_LABELS=[
 ];
 
 function diadoc_data_tabs(): array {
+    static $tabsForRequest=null;
+    if ($tabsForRequest!==null) return $tabsForRequest;
+
     $tabs=['all'=>'Все документы'];
     foreach (wquery('SELECT document_type,MAX(type_label) AS title FROM diadoc_documents WHERE document_date>=?
         GROUP BY document_type ORDER BY title',[diadoc_sync_start()->format('Y-m-d')]) as $entry) {
         $key=$entry['document_type'];
         $tabs[$key]=DIADOC_DOCUMENT_LABELS[$key]??$entry['title'];
     }
-    return $tabs+['LogisticsForwardingOrder'=>'Поручения экспедитору'];
+    return $tabsForRequest=$tabs+['LogisticsForwardingOrder'=>'Поручения экспедитору'];
 }
 
 function diadoc_data_tab(): string {
     $requested=$_GET['tab']??'all';
+    if ($requested==='all') return 'all';
     return is_string($requested) && isset(diadoc_data_tabs()[$requested]) ? $requested : 'all';
 }
 
