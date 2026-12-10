@@ -428,7 +428,8 @@
           const save = dialog.querySelector('[data-receivable-save]');
           const cancel = dialog.querySelector('[data-receivable-cancel]');
           let confirmation;
-          dialog.querySelector('#analytics-receivable-client').textContent = client;
+          dialog.querySelector('[data-receivable-client-name]').textContent = client;
+          dialog.querySelector('[data-receivable-blocked]').hidden = !(blocked || overdue);
           input.value = amount;
           block.checked = blocked;
           function showWarning(message) {
@@ -442,7 +443,6 @@
             showWarning('');
           }
           resetConfirmation();
-          if (overdue) showWarning('По текущему лимиту есть превышение.');
           form.oninput = resetConfirmation;
           cancel.onclick = () => dialog.close();
           dialog.oncancel = event => {
