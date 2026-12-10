@@ -483,7 +483,7 @@
           };
           dialog.showModal();
           input.focus();
-          input.select();
+          input.setSelectionRange(input.value.length,input.value.length);
         });
         edit.className = 'vitrine-tariff-back analytics-text-button';
         edit.dataset.receivableParty = key;

@@ -5074,6 +5074,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .analytics-page .analytics-receivable-form { display:grid; gap:12px; }
 .analytics-page .analytics-receivable-form p { margin:0; }
+.analytics-page .analytics-receivable-form input[name=amount] { text-align:right; }
 .analytics-page .analytics-receivable-check { display:flex; align-items:center; gap:6px; }
 .analytics-page .analytics-receivable-warning { color:var(--p-error); }
 .analytics-page .analytics-blocked-client { display:flex; align-items:baseline; gap:.45em; }
