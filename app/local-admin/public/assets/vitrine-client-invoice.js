@@ -158,6 +158,7 @@
     const picker=window.VitrineSelect.create(options,selected,{showLabels:true,floating:true,onSelect});
     picker.field.setAttribute('aria-label',label);
     picker.field.disabled=!state.client.canEdit || Boolean(draft);
+    openSelectOnEnter(picker);
     return picker;
   }
 
@@ -186,7 +187,7 @@
     return field;
   }
 
-  function openSearchOnEnter(picker) {
+  function openSelectOnEnter(picker) {
     picker.field.addEventListener('keydown',event=>{
       if (event.key!=='Enter' || event.defaultPrevented || event.isComposing) return;
       event.preventDefault();
@@ -289,7 +290,7 @@
     });
     productPicker.field.placeholder='Название или код услуги';
     productPicker.field.setAttribute('aria-label','Добавить услугу из 1С');
-    openSearchOnEnter(productPicker);
+    openSelectOnEnter(productPicker);
     productPicker.field.addEventListener('input',()=>{
       const query=productPicker.field.value.trim();
       const version=++searchVersion;
@@ -444,7 +445,7 @@
     });
     picker.field.setAttribute('aria-label','Сохранённые черновики');
     picker.field.placeholder='Номер или дата черновика';
-    openSearchOnEnter(picker);
+    openSelectOnEnter(picker);
     draftBox.append(picker.element);
   }
 
