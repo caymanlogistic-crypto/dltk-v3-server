@@ -20,6 +20,8 @@
   const amountValue=value=>value===null || value===undefined ? '' : (value/100).toFixed(2);
   const lists=['list','create','detail'];
   const compareForm=q('compare');
+  const invoiceFields={invoice:'Номер счёта',invoiceDate:'Дата счёта',total:'Итого по счёту',registerNumber:'Номер нашего реестра'};
+  const editedInvoiceFields=new Set();
   const tripForm=q('create-form');
   const dialog=q('dialog');
   let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[];
@@ -344,11 +346,24 @@
     const extracted=file.extracted;
     if (!extracted) return;
     const containsRows=Boolean(extracted.lines?.length);
-    if (containsRows && hasIncomingValues() && !await getConfirm('Заменить строки сверки?',
-      [node('p','Текущие строки будут заменены данными из файла «'+file.filename+'».')],'Заменить строки',opener,'Остаться')) return;
+    const replacesRows=containsRows && hasIncomingValues();
+    const changedFields=Object.keys(invoiceFields).filter(key=>extracted[key] &&
+      String(extracted[key])!==compareForm.elements[key].value);
+    const replacesProtectedFields=changedFields.some(key=>{
+      const saved=register.review?.[key];
+      return editedInvoiceFields.has(key) || (saved!==null && saved!==undefined && saved!=='');
+    });
+    if (replacesRows || replacesProtectedFields) {
+      const details=[];
+      if (replacesRows) details.push(node('p','Текущие строки будут заменены данными из файла «'+file.filename+'».'));
+      if (changedFields.length) details.push(node('p','Будут обновлены реквизиты счёта: '+changedFields.map(key=>invoiceFields[key]).join(', ')+'.'));
+      const target=replacesRows && changedFields.length ? 'данные сверки' : replacesRows ? 'строки сверки' : 'реквизиты счёта';
+      if (!await getConfirm('Заменить '+target+'?',details,'Заменить',opener,'Остаться')) return;
+    }
 
-    for (const key of ['invoice','invoiceDate','total','registerNumber']) {
-      if (extracted[key]) compareForm.elements[key].value=extracted[key];
+    for (const key of changedFields) {
+      compareForm.elements[key].value=extracted[key];
+      editedInvoiceFields.delete(key);
     }
     if (containsRows) {
       setIncoming(extracted.lines);
@@ -424,10 +439,14 @@
     const review=register.review;
     const needsRecheck=Boolean(review && isOpen() && draftDirty);
     const scanPending=register.status==='mismatch' && review?.needsScanReview;
+    const hasDiscrepancy=Boolean(review && (review.numberConflict || review.total!==review.expectedTotal ||
+      review.total!==review.rowsTotal || review.lines.some(line=>line.state!=='matched')));
+    const scanHint='Проверьте данные и подпись на скане, отметьте проверку и нажмите «Сверить».';
+    const mismatchHint='Есть расхождения. Исправьте строки или загрузите исправленный комплект.';
     const cancelled=register.status==='cancelled';
     const cancelledHint='Реестр отменён. Рейсы доступны для нового реестра.';
     q('state').textContent=needsRecheck ? 'Требуется повторная сверка' :
-      scanPending ? 'Требуется проверка скана' : labels[register.status];
+      scanPending && !hasDiscrepancy ? 'Требуется проверка скана' : labels[register.status];
     q('result').hidden=!review && !cancelled;
     q('post').hidden=register.status!=='matched' || !register.canPost || needsRecheck;
     q('post').disabled=needsRecheck;
@@ -443,9 +462,9 @@
     const hint=register.status==='posted' ? 'Счёт разнесён по рейсам.' :
       cancelled ? cancelledHint :
       register.status==='received' ? 'Загружены новые документы. Выполните сверку заново.' :
-      scanPending ? 'Проверьте данные и подпись на скане, отметьте проверку и нажмите «Сверить».' :
+      scanPending ? (hasDiscrepancy ? mismatchHint+' '+scanHint : scanHint) :
       review.matched ? (register.canPost ? 'Суммы сходятся. Подтвердите разноску.' : 'Суммы сходятся. Для разноски нужны права на запись счёта.') :
-      'Есть расхождения. Исправьте строки или загрузите исправленный комплект.';
+      mismatchHint;
     q('summary').textContent=hint+' По реестру '+cash(review.expectedTotal)+' ₽, по счёту '+cash(review.total)+
       ' ₽, по строкам '+cash(review.rowsTotal)+' ₽.'+(review.numberConflict ? ' Номер полученного реестра отличается.' : '');
     gridRows('result-rows',review.lines.map(line=>row([
@@ -461,6 +480,7 @@
     const review=register.review;
     if (!preserve) {
       compareForm.reset();
+      editedInvoiceFields.clear();
       q('upload').reset();
       draftDirty=false;
       source=String(review?.fileId??'');
@@ -559,7 +579,10 @@
       } finally { confirm.disabled=false; }
     },opener);
   });
-  compareForm.addEventListener('input',markDirty);
+  compareForm.addEventListener('input',event=>{
+    if (Object.hasOwn(invoiceFields,event.target.name)) editedInvoiceFields.add(event.target.name);
+    markDirty();
+  });
   q('add-line').addEventListener('click',()=>{
     const body=q('incoming');
     if (body.rows.length>=500) return;
