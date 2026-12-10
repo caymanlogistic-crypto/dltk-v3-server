@@ -464,18 +464,22 @@
                 save.textContent = 'Подтвердить и сохранить';
                 return;
               }
-              if (sequence===request) {
-                await load();
-              }
-              dialog.close();
-              (root.querySelector('[data-receivable-party="'+key+'"]')??
-                root.querySelector('#analytics-main-title'))?.focus();
             } catch (failure) {
               error(failure);
               resetConfirmation();
+              return;
             } finally {
               save.disabled = cancel.disabled = input.disabled = block.disabled = false;
               if (dialog.open) (confirmation ? cancel : input).focus();
+            }
+            dialog.close();
+            if (sequence!==request) return;
+            try {
+              await load();
+              (root.querySelector('[data-receivable-party="'+key+'"]')??
+                root.querySelector('#analytics-main-title'))?.focus();
+            } catch {
+              error(new Error('Лимит сохранён. Не удалось обновить отчёт. Обновите страницу, чтобы увидеть изменения.'));
             }
           }
           form.onsubmit = event => {
