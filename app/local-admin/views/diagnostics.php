@@ -53,7 +53,17 @@ $stageNames = ['session'=>'Начало PHP и сессия', 'auth'=>'Авто�
     'encoded_kib'=>'Размер тела по сети', 'decoded_kib'=>'Размер тела после распаковки',
     'body_read'=>'Чтение и разбор ответа в браузере',
     'input'=>'Ожидание обработки ввода', 'render'=>'Обработка и отрисовка',
-    'delivery'=>'Возраст события на сервере', 'dispatch'=>'Отправка пакета'];
+    'delivery'=>'Возраст события на сервере', 'dispatch'=>'Отправка пакета',
+    'wire_kib'=>'Ответ по сети', 'decoded_kib'=>'Ответ после распаковки',
+    'open_response'=>'Получение ответа', 'open_tab'=>'Ожидание рабочей вкладки',
+    'open_session'=>'Проверка сеанса', 'open_assets'=>'Загрузка и запуск скриптов',
+    'open_prepare'=>'Подготовка смены вида', 'open_rows'=>'Подготовка строк после запуска',
+    'open_paint'=>'Ожидание видимого кадра', 'open_after_response'=>'От ответа до готовности ввода',
+    'open_row_count'=>'Строк в сетке при открытии', 'open_cell_count'=>'Ячеек в сетке при открытии'];
+$contextNames = diagnostics_context();
+$openingStages = $report['openingStages'][$period] ?? [];
+$stageUnits = array_fill_keys(['wire_kib','decoded_kib','edge_response_kib','asset_kib'], 'КиБ')
+    + array_fill_keys(['open_row_count','open_cell_count'], 'шт.');
 $failureNames = ['revision_conflict'=>'Конфликт версий', 'conflict'=>'Конфликт операции', 'access'=>'Отказ в доступе',
     'validation'=>'Ошибка валидации', 'timeout'=>'Истёк срок ожидания', 'server'=>'Сбой сервера',
     'client'=>'Запрос отклонён', 'network'=>'Браузер не получил ответ', 'body'=>'Не удалось прочитать тело ответа',
@@ -160,7 +170,7 @@ $systemMetrics = [
     'Новые ожидания InnoDB за интервал, весь экземпляр'=>$database['delta']['innodb_row_lock_waits'] ?? null,
     'Запросы вне таблицы дайджестов за интервал, весь экземпляр'=>$database['delta']['performance_schema_digest_lost'] ?? null,
 ];
-$classify = static function(array $trace): string {
+$classify = static function(array $trace) use ($contextNames): string {
     $server = $trace['server'] ?? null;
     $browser = $trace['browser'] ?? null;
     $http = $trace['resource'] ?? null;
@@ -172,6 +182,10 @@ $classify = static function(array $trace): string {
     if (in_array($client['failure'] ?? null, ['body','invalid_response'], true)) return 'Ошибка чтения ответа в браузере';
     if ($ws !== null && $ws['ms'] >= ($browser['ms'] ?? 0)) return 'Задержка до доставки WebSocket';
     if ($browser !== null) {
+        if ($browser['op'] === 'grid_open_incomplete') {
+            return $contextNames['openingResults'][$browser['opening_result']??''] ?? 'Открытие не завершилось';
+        }
+        if (isset($contextNames['openingKinds'][$browser['opening_kind']??''])) return 'Готовность к вводу';
         if ($browser['op'] === 'request_incomplete') return 'Ответ или его замер недоступен';
         if ($browser['op'] === 'live_disconnect') return 'Потеря соединения';
         if ($browser['op'] === 'live_apply') return 'Обновление в браузере';
@@ -402,7 +416,11 @@ $classify = static function(array $trace): string {
           <th scope="col">Ошибки</th><th scope="col">Сверх порога, мс</th></tr></thead>
         <tbody>
         <?php foreach ($summary as $row): ?>
-          <tr><th scope="row"><a class="vitrine-tariff-back text-prewrap" href="<?= $link($period,$row['op'],'operations') ?>"><?= $esc($operations[$row['op']][0] ?? $row['op']) ?></a></th>
+          <tr><th scope="row"><a class="vitrine-tariff-back text-prewrap" href="<?= $link($period,$row['op'],'operations') ?>"><?= $esc($operations[$row['op']][0] ?? $row['op']) ?></a>
+            <?php if ($row['source'] === 'browser' && ($dominant = $openingStages[$row['op']] ?? null)): ?>
+              <div class="cell-muted"><?= $esc($stageNames[$dominant['stage']] ?? $dominant['stage']) ?>
+                · <?= $esc($dominant['count']) ?> из <?= $esc($dominant['compared']) ?> медленных открытий с полным замером</div>
+            <?php endif; ?></th>
             <td><?= $esc($sources[$row['source']] ?? $row['source']) ?></td><td><?= $esc($row['count']) ?></td>
             <td><?= $esc($row['p50']) ?></td><td><?= $row['count'] < 20 ? '—' : $esc($row['p95']) ?></td>
             <td><?= $row['count'] < 100 ? '—' : $esc($row['p99'] ?? '—') ?></td>
@@ -439,9 +457,10 @@ $classify = static function(array $trace): string {
       <header class="analytics-report-heading"><h2 id="details-heading"><?= $section === 'incidents' ? 'Ошибки и долгие операции' : 'Детали замеров' ?></h2></header>
       <?php if ($section === 'incidents'): ?><p class="analytics-note ws-muted">Ошибки, тайм-ауты и замеры от 3 секунд.</p><?php endif; ?>
       <?php foreach (array_slice($details,0,20) as $trace):
-          $sample = $trace['server'] ?? $trace['browser'] ?? $trace['ws'] ?? $trace['resource'] ?? $trace['edge'] ?? $trace['client_http'] ?? null;
+          $gridOpening = isset($trace['browser']['opening_kind']) ? $trace['browser'] : null;
+          $sample = $gridOpening ?? $trace['server'] ?? $trace['browser'] ?? $trace['ws'] ?? $trace['resource'] ?? $trace['edge'] ?? $trace['client_http'] ?? null;
           if (!$sample) continue;
-          $time = max($sample['ms'], $trace['visible']['ms'] ?? 0, $trace['resource']['ms'] ?? 0, $trace['ws']['ms'] ?? 0,
+          $time = $gridOpening['ms'] ?? max($sample['ms'], $trace['visible']['ms'] ?? 0, $trace['resource']['ms'] ?? 0, $trace['ws']['ms'] ?? 0,
               $trace['edge']['ms'] ?? 0, $trace['client_http']['ms'] ?? 0);
           $nearby = null;
           foreach (isset($trace['recorded_source']) ? ($report['history'] ?? []) : [] as $point) {
@@ -459,6 +478,12 @@ $classify = static function(array $trace): string {
             <?php if (isset($triggerNames[$entry['trigger']??''])): ?> · <?= $esc($triggerNames[$entry['trigger']]) ?><?php endif; ?>
             <?php if (isset($entry['encoding'])): ?> · <?= $esc($entry['encoding']) ?><?php endif; ?>
             <?php if (!empty($entry['duration_capped'])): ?> · длительность достигла лимита замера<?php endif; ?>
+            <?php if (isset($contextNames['reasons'][$entry['reason']??''])): ?> · <?= $esc($contextNames['reasons'][$entry['reason']]) ?><?php endif; ?>
+            <?php if (isset($entry['field'])): ?> · столбец <?= $esc($entry['field']) ?><?php endif; ?>
+            <?php if (isset($contextNames['inputKinds'][$entry['input_kind']??''])): ?> · <?= $esc($contextNames['inputKinds'][$entry['input_kind']]) ?><?php endif; ?>
+            <?php if (isset($contextNames['openingKinds'][$entry['opening_kind']??''])): ?> · <?= $esc($contextNames['openingKinds'][$entry['opening_kind']]) ?><?php endif; ?>
+            <?php if (isset($sectionNames[$entry['grid_section']??''])): ?> · <?= $esc($sectionNames[$entry['grid_section']]) ?><?php endif; ?>
+            <?php if (isset($contextNames['scriptGroups'][$entry['script_group']??''])): ?> · <?= $esc($contextNames['scriptGroups'][$entry['script_group']]) ?><?php endif; ?>
             <?php if (isset($entry['sql_count'])): ?> · <?= $esc($entry['sql_count']) ?> вызовов SQL<?php endif; ?>
             <?php if ($source === 'server' && isset($operations[$entry['op']][2])): ?> · <code><?= $esc($operations[$entry['op']][2]) ?></code><?php endif; ?></p>
             <?php if (!empty($entry['device'])): $device = $entry['device']; ?>
@@ -470,7 +495,7 @@ $classify = static function(array $trace): string {
             <?php endif; ?>
             <dl>
               <?php foreach ($entry['stages'] as $name=>$duration): ?>
-                <dt><?= $esc($stageNames[$name] ?? $name) ?></dt><dd><?= $number($duration) ?> <?= str_ends_with($name,'_kib') ? 'КиБ' : 'мс' ?></dd>
+                <dt><?= $esc($stageNames[$name] ?? $name) ?></dt><dd><?= $number($duration) ?> <?= $esc($stageUnits[$name] ?? (str_ends_with($name,'_kib') ? 'КиБ' : 'мс')) ?></dd>
               <?php endforeach; ?>
             </dl>
           <?php endforeach; ?>

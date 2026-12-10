@@ -142,6 +142,7 @@
       const previous = capturePage();
       const moveFocus = !job.fromHistory || previous.focus !== null;
       let stage;
+      if (job.opening) job.viewStarted = performance.now();
       try {
         stage = lifecycle.stage(job.target, () => replacePage(page), () => restorePage(previous), targetIndex);
         const rows = window.VitrineRows;
@@ -170,6 +171,7 @@
       window.VitrineRows?.finishViewMount();
       window.dispatchEvent(new CustomEvent('vitrine:view-mounted'));
       if (moveFocus) page.main.querySelector(viewLink+'[aria-current="page"]')?.focus({preventScroll:true});
+      if (job.opening) job.ready = performance.now();
     };
 
     // Preserve the last painted grid while the new virtual window restores its position.
@@ -229,6 +231,9 @@
 
     const nav = document.querySelector(viewLink)?.closest('nav');
     nav?.setAttribute('aria-busy', 'true');
+    const opening = window.DltkPerformance?.startGridOpening?.('grid_view_switch',performance.now(),expected || 'main');
+    job.opening = opening;
+    let outcome = 'aborted';
     try {
       const requestUrl = new URL(target);
       requestUrl.searchParams.set('table','vyvoz');
@@ -253,15 +258,22 @@
         loadDocument(job);
         return;
       }
+      const parsed = opening ? performance.now() : undefined;
       const page = parsePage(data, expected);
       if (!page) throw Error('Не удалось открыть выбранный вид. Повторите попытку.');
       await queueCommit(job,page);
+      if (opening && job.ready !== undefined) {
+        outcome = null;
+        window.DltkPerformance?.readyGridSwitch?.(opening,opening.started,job.viewStarted,job.ready,response,parsed);
+      }
     } catch (failure) {
       if (ownsTab() && navigation === job && !job.abort.signal.aborted) {
+        outcome = 'failed';
         restoreHistory(job);
         error(failure.message || 'Не удалось открыть выбранный вид. Повторите попытку.');
       }
     } finally {
+      if (outcome) opening?.stop(outcome);
       if (navigation === job) {
         navigation = null;
         nav?.removeAttribute('aria-busy');
