@@ -3,6 +3,7 @@
   const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
   const fetch = scope?.request ?? window.fetch.bind(window);
   const actions = document.querySelector('[data-directory-row-actions]');
+  const staticRows = actions?.hasAttribute('data-static-row-menu');
   const draftBody = document.getElementById('vitrine-draft-rows');
   const isEmployeeDirectory = document.body.dataset.vitrineCatalog === 'employees';
   const isTripGrid = document.body.dataset.workspaceTable==='vyvoz' && !document.body.dataset.vitrineCatalog;
@@ -52,10 +53,10 @@
     if (!actions || pending || window.VitrineGrid.editing()) return;
     if (trigger === button) { closeMenu(true); return; }
     closeMenu();
-    if (!selectableOrderRows) window.VitrineGrid.select(cell);
+    if (cell && !selectableOrderRows) window.VitrineGrid.select(cell);
     trigger = button;
-    returnFocus = selectableOrderRows && document.activeElement!==cell ? button : cell;
-    const row=cell.parentElement;
+    returnFocus = !cell || (selectableOrderRows && document.activeElement!==cell) ? button : cell;
+    const row=button.closest('tr');
     const rowHeader=row.querySelector('[data-trip-row-selector]');
     if (remove) {
       tripDeleteKeys=canDeleteTripRows && rowHeader ? window.VitrineRange?.deletionRows(rowHeader)??null : null;
@@ -82,7 +83,11 @@
       else related.removeAttribute('href');
     }
     for (const command of commands) {
-      const control=commandControl(cell.parentElement,command.dataset.directoryCommand);
+      const control=commandControl(row,command.dataset.directoryCommand);
+      if (staticRows) {
+        command.hidden=!control;
+        if (control?.getAttribute('aria-label')) command.textContent=control.getAttribute('aria-label');
+      }
       command.disabled=!control;
       if (command.dataset.directoryCommand==='toggle' && control) command.textContent=control.getAttribute('aria-label');
     }
@@ -104,16 +109,20 @@
     }
     const header = event.target.closest('th[scope="row"]');
     const cell = header?.parentElement.querySelector('td[data-edit-cell]:not([hidden])');
-    if (!cell || window.VitrineGrid.editing()) return;
     const button = event.target.closest(triggerSelector);
+    if (staticRows) {
+      if (button) openMenu(button,null);
+      return;
+    }
+    if (!cell || window.VitrineGrid.editing()) return;
     if (button) openMenu(button,cell);
     else if (!selectableOrderRows) window.VitrineGrid.select(cell);
   });
   table.addEventListener('keydown', event => {
     if (!(event.altKey && event.shiftKey && event.key === 'F10')) return;
-    const row=event.target.closest('tr[data-row-number]');
+    const row=event.target.closest(staticRows ? 'tr' : 'tr[data-row-number]');
     const cell=event.target.closest('td[data-edit-cell]') ?? row?.querySelector('td[data-edit-cell]:not([hidden])');
-    const button=cell?.parentElement.querySelector(triggerSelector);
+    const button=(staticRows ? row : cell?.parentElement)?.querySelector(triggerSelector);
     if (!button || window.VitrineGrid.editing()) return;
     event.preventDefault();
     openMenu(button,cell);

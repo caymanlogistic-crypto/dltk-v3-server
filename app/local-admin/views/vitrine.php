@@ -355,11 +355,11 @@ if ($tripViewFragment) ob_start();
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
-  <?php if ($showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1&cancelled-status=3')) ?>"></script>
+  <?php if ($invoiceTemplatesView || $showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1&cancelled-status=3&static-rows=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=draft-edit-focus')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=directory-workflow')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=1')) ?>"></script>

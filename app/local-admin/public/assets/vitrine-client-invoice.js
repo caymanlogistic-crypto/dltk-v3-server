@@ -20,6 +20,7 @@
   const history = find('history');
   const previewButton = find('preview');
   const draftList = find('list');
+  const searchForm = document.querySelector('[data-invoice-search]');
   const notice = (message,tone) => window.PlanexNotifications.show({message,tone});
   const errorNotice = error => notice(error.message || 'Не удалось сохранить счёт.','danger');
   const dateDisplay = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeZone:'Europe/Moscow'});
@@ -27,6 +28,67 @@
   let busy = false, dirty = false, searchVersion = 0, searchTimer, requestKey = null;
   let compose = false, preview = false, fromDraftList = false;
   const isBase=()=>client===0;
+
+  if (searchForm) {
+    const field=searchForm.elements.q;
+    const progress=searchForm.querySelector('[data-vitrine-search-progress]');
+    const list=document.querySelector('[data-invoice-register]');
+    let timer, pendingSearch, appliedQuery=location.search;
+
+    async function updateRegister() {
+      clearTimeout(timer);
+      if (dialog.open) return;
+      const url=new URL(searchForm.action);
+      url.search=new URLSearchParams(new FormData(searchForm));
+      const query=field.value.trim();
+      if (query) url.searchParams.set('q',query); else url.searchParams.delete('q');
+      if (url.search===appliedQuery) return;
+      const controller=new AbortController();
+      pendingSearch=controller;
+      field.setAttribute('aria-busy','true');
+      progress.hidden=false;
+      try {
+        const response=await fetch(url,{credentials:'same-origin',signal:controller.signal});
+        if (!response.ok) throw new Error('Не удалось обновить список.');
+        const page=new DOMParser().parseFromString(await response.text(),'text/html');
+        const rows=page.querySelector('[data-invoice-register]');
+        if (!rows) throw new Error('Не удалось обновить список.');
+        if (controller.signal.aborted || dialog.open || query!==field.value.trim()) return;
+        list.replaceChildren(...rows.children);
+        for (const selector of ['[data-invoice-empty]','[data-invoice-pagination]']) {
+          document.querySelector(selector).replaceWith(page.querySelector(selector));
+        }
+        list.closest('.vitrine-table-scroll').scrollTop=0;
+        window.dispatchEvent(new Event('vitrine-rows-updated'));
+        appliedQuery=url.search;
+        window.history.replaceState(window.history.state,'',url);
+      } catch (error) {
+        if (!controller.signal.aborted && !scope?.inactive) errorNotice(error);
+      } finally {
+        if (pendingSearch===controller) {
+          field.removeAttribute('aria-busy');
+          progress.hidden=true;
+        }
+      }
+    }
+
+    function scheduleRegister() {
+      pendingSearch?.abort();
+      clearTimeout(timer);
+      timer=setTimeout(updateRegister,220);
+    }
+    on(searchForm,'submit',event=>{
+      event.preventDefault();
+      pendingSearch?.abort();
+      void updateRegister();
+    });
+    on(field,'input',event=>{ if (!event.isComposing) scheduleRegister(); });
+    on(field,'compositionend',scheduleRegister);
+    on(dialog,'close',()=>{
+      if (field.value.trim()!==(new URLSearchParams(appliedQuery).get('q')??'')) scheduleRegister();
+    });
+    scope?.cleanup?.(()=>{ clearTimeout(timer);pendingSearch?.abort(); });
+  }
 
   async function request(query={},body=null) {
     const url = endpoint+'?'+new URLSearchParams({client,...query});
@@ -97,10 +159,11 @@
     return picker;
   }
 
-  function input(label,value,onInput,{maxLength=1000,decimal=false,lineField}={}) {
-    const field=document.createElement('input');
-    field.className='field-input';
-    field.type='text';
+  function input(label,value,onInput,{maxLength=1000,decimal=false,lineField,multiline=false}={}) {
+    const field=document.createElement(multiline ? 'textarea' : 'input');
+    field.className=multiline ? 'field-textarea' : 'field-input';
+    if (multiline) field.rows=3;
+    else field.type='text';
     field.value=value;
     field.maxLength=maxLength;
     if (decimal) field.inputMode='decimal';
@@ -133,7 +196,6 @@
         ['Договор',current.contractLabel],
         ['Поставщик',current.sellerLabel],
         ['Валюта',current.currencyLabel],
-        ['Создан',dateDisplay.format(new Date(draft.date))],
       ]) {
         const field=document.createElement('div');
         const caption=document.createElement('span');
@@ -200,7 +262,8 @@
     markDirty();
     renderRows();
     productPicker.field.value='';
-    rowList.lastElementChild?.querySelector('[data-invoice-line-text]')?.focus();
+    const added=rowList.lastElementChild;
+    (added?.querySelector('[data-invoice-line-text]') ?? added?.querySelector('input[type="checkbox"]'))?.focus();
   }
 
   function renderProductPicker() {
@@ -239,9 +302,12 @@
 
   function renderRows() {
     rowList.replaceChildren();
+    const picking=compose && !draft;
     find('empty').hidden=current.lines.length!==0;
     for (const column of dialog.querySelectorAll('[data-client-invoice-included]')) column.hidden=Boolean(draft);
-    for (const column of dialog.querySelectorAll('[data-client-invoice-edit-actions]')) column.hidden=preview;
+    for (const column of dialog.querySelectorAll('[data-client-invoice-detail]')) {
+      column.hidden=picking || (preview && column.hasAttribute('data-client-invoice-edit-actions'));
+    }
     current.lines.forEach((line,index)=>{
       const row=document.createElement('tr');
       const number=index+1;
@@ -267,7 +333,11 @@
       const included=row.insertCell();
       included.hidden=Boolean(draft);
       included.append(include);
-      const desc=input('Текст в счёте, строка '+number,line.text,value=>line.text=value);
+      if (picking) {
+        rowList.append(row);
+        return;
+      }
+      const desc=input('Текст в счёте, строка '+number,line.text,value=>line.text=value,{multiline:true});
       desc.dataset.invoiceLineText='';
       row.insertCell().append(desc);
       row.insertCell().append(input('Количество, строка '+number,line.quantity,value=>line.quantity=value,
@@ -310,9 +380,20 @@
   function showTotals(totals) {
     const summary=find('totals');
     summary.hidden=!draft;
-    summary.textContent=dirty ? 'Сохраните изменения для пересчёта итога.' : totals ?
-      'Без НДС '+totals.net+' · НДС '+totals.vat+' · К оплате '+totals.gross+' '+current.currencyLabel :
-      'Для итога заполните цены и ставки НДС во всех строках.';
+    summary.replaceChildren();
+    if (!draft) return;
+    if (!totals || dirty) {
+      summary.textContent=dirty ? 'Сохраните изменения для пересчёта итога.' :
+        'Для итога заполните цены и ставки НДС во всех строках.';
+      return;
+    }
+    for (const [label,amount] of [['Без НДС',totals.net],['НДС',totals.vat],['К оплате',totals.gross+' '+current.currencyLabel]]) {
+      const value=document.createElement('span');
+      const figure=document.createElement('strong');
+      figure.textContent=amount;
+      value.append(label+' ',figure);
+      summary.append(value);
+    }
   }
 
   function renderDraftPicker() {
@@ -344,6 +425,12 @@
     title.textContent=isBase() ? state.client.name :
       (draft ? (preview ? 'Проверка черновика №' : 'Черновик №')+draft.id+' · ' :
         (compose ? 'Новый черновик · ' : 'Шаблон счёта · '))+state.client.name;
+    const created=find('created');
+    created.hidden=!draft;
+    if (draft) {
+      created.dateTime=draft.date;
+      created.textContent='Создан '+dateDisplay.format(new Date(draft.date));
+    }
     const stage=find('stage');
     stage.hidden=!compose && !draft;
     stage.textContent=draft ? (draft.missing.length ? 'Нужно заполнить: '+draft.missing.join(' · ') : 'Данные заполнены') :
@@ -382,11 +469,14 @@
     const selectedDraft=Number(trigger.dataset.invoiceDraftOpen);
     fromDraftList=Boolean(selectedDraft);
     preview=false;
-    returnFocus=trigger;
+    const activeElement=document.activeElement;
+    returnFocus=activeElement?.matches('[data-directory-row-menu]') && activeElement.closest('tr')===trigger.closest('tr')
+      ? activeElement : trigger;
     state=template=draft=current=null;
     requestKey=null;
     title.textContent=isBase() ? 'Базовый шаблон счёта' : 'Шаблон счёта';
     content.hidden=back.hidden=save.hidden=create.hidden=previewButton.hidden=draftList.hidden=true;
+    find('created').hidden=find('totals').hidden=true;
     find('loading').hidden=false;
     find('loading').textContent='Загрузка…';
     markDirty(false);
@@ -398,7 +488,8 @@
         template=readTemplate();
         draft=result?.draft ?? null;
         render();
-        return draft ? draftFocus() : close;
+        if (draft) return draftFocus();
+        return compose ? rowList.querySelector('input[type="checkbox"]:not(:disabled)') ?? productPicker.field : close;
       } catch (error) {
         find('loading').textContent='Не удалось открыть шаблон. Закройте окно и повторите.';
         throw error;
@@ -441,9 +532,16 @@
   });
   function updateTemplateRow() {
     const row=returnFocus?.closest('[data-invoice-template-row]');
-    if (!row) return;
-    row.querySelector('[data-invoice-template-count]').textContent=String(template.lines.length);
-    if (!compose) returnFocus.textContent='Открыть шаблон';
+    const count=row?.querySelector('[data-invoice-template-count]');
+    if (!count) return;
+    count.textContent=String(template.lines.length);
+    const open=row.querySelector('[data-directory-command-target="open"]');
+    if (compose || !open) return;
+    const label='Открыть шаблон · '+open.textContent.trim();
+    open.setAttribute('aria-label',label);
+    open.title=label;
+    const newDraft=row.querySelector('[data-directory-command-target="compose"]');
+    if (newDraft) newDraft.disabled=false;
   }
   function updateDraftRow() {
     const row=returnFocus?.closest('[data-invoice-draft-row]');
