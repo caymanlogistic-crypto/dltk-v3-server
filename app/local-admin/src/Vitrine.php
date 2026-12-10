@@ -882,7 +882,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         $result['fleetDocumentValue']=workspace_fleet_trip_documents_for_row($result['createdRow']??$body['row'],false)??'';
     }
     $statusColor = null; $resultStatusId = null;
-    if ($body['column']==='A') foreach ($data['statuses'] as $status) if (vitrine_status_key($status['name'])===vitrine_status_key($result['value'])) { $statusColor=$status['color']; $resultStatusId=$status['id']; }
+    if ($body['column']==='A') foreach ($data['statuses'] as $status) {
+        if (vitrine_status_key($status['name'])!==vitrine_status_key($result['value']) ||
+            ($data['table']['slug']==='vyvoz' && workspace_trip_cancelled_name($status['name']) && empty($result['tripCancelled']))) continue;
+        $statusColor=$status['color'];
+        $resultStatusId=$status['id'];
+    }
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 

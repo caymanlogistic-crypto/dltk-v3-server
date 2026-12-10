@@ -69,7 +69,7 @@
     }
     if (greyToggle) {
       greyToggle.hidden=!row.dataset.rowToken || row.hasAttribute('data-directory-archived');
-      greyToggle.textContent=row.hasAttribute('data-trip-row-grey') ? 'Снять серую заливку' : 'Закрасить строку серым';
+      greyToggle.textContent=row.hasAttribute('data-trip-row-manual-grey') ? 'Снять серую заливку' : 'Закрасить строку серым';
     }
     if (archiveToggle) {
       archiveToggle.hidden = isTripGrid && cell.parentElement.hasAttribute('data-trip-draft');
@@ -471,7 +471,7 @@
     if (!tr || pending || window.VitrineGrid.editing() || window.VitrineGrid.rangeBusy()) return;
     const row=Number(tr.dataset.rowNumber);
     const draftAnchor=Number(tr.dataset.tripDraftAnchor)||undefined;
-    const grey=!tr.hasAttribute('data-trip-row-grey');
+    const grey=!tr.hasAttribute('data-trip-row-manual-grey');
     const rows=window.VitrineRows;
     closeMenu(true);
     pending=true;
