@@ -227,6 +227,7 @@
   });
   document.addEventListener('keydown',event=>{
     if (event.key!=='ContextMenu' && !(event.key==='F10' && event.shiftKey && !event.altKey)) return;
+    if (event.key==='F10' && event.target.closest('[data-directory-row-menu-shortcut]')) return;
     const relatedRow=event.target.closest('[data-client-unload-rows] tr,[data-carrier-fleet-rows] tr');
     if (relatedRow?.querySelector('.vitrine-row-menu-trigger')) return;
     const target=targetFor(event.target);

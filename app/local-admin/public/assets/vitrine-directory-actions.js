@@ -49,13 +49,13 @@
     returnFocus = null;
   }
 
-  function openMenu(button,cell) {
+  function openMenu(button,cell,origin) {
     if (!actions || pending || window.VitrineGrid.editing()) return;
     if (trigger === button) { closeMenu(true); return; }
     closeMenu();
     if (cell && !selectableOrderRows) window.VitrineGrid.select(cell);
     trigger = button;
-    returnFocus = !cell || (selectableOrderRows && document.activeElement!==cell) ? button : cell;
+    returnFocus = origin ?? (!cell || (selectableOrderRows && document.activeElement!==cell) ? button : cell);
     const row=button.closest('tr');
     const rowHeader=row.querySelector('[data-trip-row-selector]');
     if (remove) {
@@ -119,13 +119,15 @@
     else if (!selectableOrderRows) window.VitrineGrid.select(cell);
   });
   table.addEventListener('keydown', event => {
-    if (!(event.altKey && event.shiftKey && event.key === 'F10')) return;
+    if (!event.shiftKey || event.key!=='F10') return;
+    const origin=staticRows ? event.target.closest('[data-directory-row-menu-shortcut]') : null;
+    if (!event.altKey && !origin) return;
     const row=event.target.closest(staticRows ? 'tr' : 'tr[data-row-number]');
     const cell=event.target.closest('td[data-edit-cell]') ?? row?.querySelector('td[data-edit-cell]:not([hidden])');
     const button=(staticRows ? row : cell?.parentElement)?.querySelector(triggerSelector);
     if (!button || window.VitrineGrid.editing()) return;
     event.preventDefault();
-    openMenu(button,cell);
+    openMenu(button,cell,origin);
   });
   for (const command of commands) command.addEventListener('click',()=>{
     const row=trigger?.closest('tr');

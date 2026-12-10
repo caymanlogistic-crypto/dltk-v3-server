@@ -499,7 +499,7 @@
     fromDraftList=Boolean(selectedDraft);
     preview=false;
     const activeElement=document.activeElement;
-    returnFocus=activeElement?.matches('[data-directory-row-menu]') && activeElement.closest('tr')===trigger.closest('tr')
+    returnFocus=activeElement?.matches('[data-directory-row-menu-shortcut]') && activeElement.closest('tr')===trigger.closest('tr')
       ? activeElement : trigger;
     state=template=draft=current=null;
     requestKey=null;

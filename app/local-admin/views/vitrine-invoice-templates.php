@@ -74,12 +74,14 @@ $registerLabel=$tab==='base' ? 'Базовый шаблон' : $currentTable['ti
         ?>
           <tr <?= $tab==='drafts' ? 'data-invoice-draft-row' : 'data-invoice-template-row' ?>="<?= $id ?>">
             <th scope="row" class="vitrine-row-number"><?= $number ?>
-              <button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu
+              <button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu data-directory-row-menu-shortcut
+                aria-keyshortcuts="Shift+F10"
                 aria-label="<?= $escape('Действия со строкой '.$number.' · '.$rowLabel) ?>" aria-haspopup="menu"
                 aria-expanded="false" aria-controls="invoice-row-menu">⋯</button>
             </th>
             <td>
-              <button type="button" class="vitrine-client-relations-cell" data-directory-command-target="open"
+              <button type="button" class="vitrine-client-relations-cell" data-directory-command-target="open" data-directory-row-menu-shortcut
+                aria-keyshortcuts="Shift+F10"
                 data-invoice-template-open="<?= $tab==='drafts' ? (int)$entry['clientId'] : $id ?>"
                 <?php if ($tab==='drafts'): ?>data-invoice-draft-open="<?= $id ?>"<?php endif; ?>
                 <?= $compose ? 'data-invoice-compose' : '' ?>
