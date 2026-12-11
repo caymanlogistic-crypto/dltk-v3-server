@@ -337,8 +337,9 @@
                 el('strong','analytics-receivable-warning',reason));
               td.append(label);
             } else if (value?.receivableLimit) {
-              td.append(receivableLimitControl(value, current => {
-                if (!tr.isConnected || !Object.hasOwn(current,'limitText')) return;
+              td.append(receivableLimitControl(value, (current,trigger) => {
+                const currentRow = trigger?.closest('tr');
+                if (!currentRow || !Object.hasOwn(current,'limitText')) return false;
                 const {key,client} = value.receivableLimit;
                 const {amount,blocked,overdue,limitText,debtText,balance} = current;
                 const name = blocked || overdue
@@ -346,9 +347,10 @@
                 const updated = renderRow([name,debtText,{text:limitText,receivableLimit:{key,client,amount,blocked,overdue}},balance]);
                 if (orderable) {
                   const cells = new Map(Array.from(updated.children, cell => [cell.dataset.analyticsColumnKey,cell]));
-                  updated.append(...Array.from(tr.children, cell => cells.get(cell.dataset.analyticsColumnKey)));
+                  updated.append(...Array.from(currentRow.children, cell => cells.get(cell.dataset.analyticsColumnKey)));
                 }
-                tr.replaceWith(updated);
+                currentRow.replaceWith(updated);
+                return true;
               }));
             } else if (value?.query) {
               const link = button(value.text,() => openRow(value.query,location));
@@ -479,9 +481,7 @@
             confirmation = undefined;
             save.type = conflictMessage ? 'button' : 'submit';
             save.textContent = conflictMessage ? 'Сохранить мои изменения' : 'Сохранить';
-            const draftMessage = block.checked===expected.blocked ? '' : block.checked
-              ? 'Ручная отметка появится после сохранения.'
-              : 'Ручная отметка снимется после сохранения.';
+            const draftMessage = block.checked && !expected.blocked ? 'Ручная отметка появится после сохранения.' : '';
             showFeedback(conflictMessage || draftMessage,Boolean(conflictMessage));
           }
           showSavedReasons(blocked,overdue);
@@ -497,9 +497,9 @@
             if (!save.disabled) closeEditor();
           };
           dialog.onclose = async () => {
-            if (latestSaved) applySavedRow(latestSaved);
-            receivableDialogClosing = false;
             const findTrigger = () => root.querySelector('[data-receivable-party="'+key+'"]');
+            const rowUpdated = latestSaved && applySavedRow(latestSaved,findTrigger());
+            receivableDialogClosing = false;
             const trigger = findTrigger();
             if (!dialog.open) (trigger??edit).focus();
             if ((!saved && !latestSaved) || !trigger) return;
@@ -512,7 +512,9 @@
             } catch {
               error(new Error(saved
                 ? 'Лимит сохранён. Не удалось обновить отчёт. Обновите страницу, чтобы сверить итоги.'
-                : 'Строка клиента обновлена. Не удалось обновить отчёт. Обновите страницу, чтобы сверить итоги.'));
+                : rowUpdated
+                  ? 'Строка клиента обновлена. Не удалось обновить отчёт. Обновите страницу, чтобы сверить итоги.'
+                  : 'Не удалось обновить отчёт. Обновите страницу, чтобы увидеть актуальные данные.'));
             }
           };
           async function saveLimit() {
