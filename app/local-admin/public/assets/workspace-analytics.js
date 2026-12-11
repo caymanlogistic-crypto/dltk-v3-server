@@ -335,6 +335,12 @@
               label.append(el('span','analytics-blocked-client-name',value.text),
                 el('strong','analytics-receivable-warning','Долг выше лимита'));
               td.append(label);
+            } else if (value?.receivableWorkBlocked) {
+              const status = el('strong');
+              const breakAt = value.text.indexOf('РОВАНА');
+              status.append(value.text.slice(0,breakAt),el('wbr'),value.text.slice(breakAt));
+              td.classList.add('analytics-wrap-text');
+              td.append(status);
             } else if (value?.receivableLimit) {
               td.append(receivableLimitControl(value, (current,trigger) => {
                 const currentRow = trigger?.closest('tr');

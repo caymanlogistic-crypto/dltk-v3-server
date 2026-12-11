@@ -44,7 +44,7 @@ function workspace_receivables_limit_state(?int $debt,?int $limit,bool $manual):
         'limitText'=>$manual ? '—' : ($limit===null ? 'Не задан' : workspace_analytics_money($limit)),
         'debtText'=>workspace_analytics_money($debt),
         'balance'=>$manual
-            ? ['text'=>'РАБОТА ЗАБЛОКИРОВАНА','emphasized'=>true,'receivableBalanceWarning'=>true,'wrap'=>true]
+            ? ['text'=>'РАБОТА ЗАБЛОКИРОВАНА','receivableWorkBlocked'=>true,'receivableBalanceWarning'=>true]
             : ($overdue ? ['text'=>$balance,'emphasized'=>true,'receivableBalanceWarning'=>true] : $balance),
     ];
 }
