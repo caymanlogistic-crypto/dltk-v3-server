@@ -147,7 +147,11 @@
           else await navigator.clipboard.writeText(copyValue(target));
         }
         catch { report('Не удалось скопировать значение в буфер обмена.'); }
-      }),item('Вставить',actions.paste,async ()=>{
+      }));
+      if (actions.copy && target.matches(gridCell) && window.VitrineRange?.canCopyAsTable()) {
+        appendChoices([{label:'Копировать таблицей',enabled:true,run:()=>window.VitrineRange.copyAsTable(target)}]);
+      }
+      options.append(item('Вставить',actions.paste,async ()=>{
         close(true);
         if (selectableOrderRows && target.matches(gridCell) && window.VitrineRowClipboard) {
           try { await window.VitrineRowClipboard.paste(target); }

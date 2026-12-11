@@ -190,7 +190,7 @@
   function clipboardCellOptions(cell,html='',explicitRange=false) {
     const containerCell=isActiveTripGrid && cell?.dataset.column==='H';
     const literalCell=isActiveTripGrid && cell?.dataset.column==='AJ';
-    const tables=(containerCell || literalCell) && !explicitRange && html
+    const tables=(containerCell || literalCell) && !explicitRange && html && !window.VitrineRange?.hasAlignedClipboard?.(html)
       ? new DOMParser().parseFromString(html,'text/html').querySelectorAll('table') : [];
     const copiedRange=(containerCell || literalCell) && (explicitRange || Array.from(tables).some(table=>
       table.classList.contains('dltk-clipboard-range') ||
@@ -2349,6 +2349,12 @@
         if (!value && !selectedRange) {
           report('В буфере обмена нет текста.','info'); return;
         }
+        const alignedHtml=range.hasAlignedClipboard?.(html);
+        const alignedValues=alignedHtml ? range.alignedClipboardValues(value,html) : null;
+        if (alignedHtml) {
+          html='';
+          copiedRange ||= Boolean(alignedValues) || value.includes('\t');
+        }
         if (containerCell && !selectedRange && !copiedRange && !value.includes('\t') && !range.isCopiedRange(value)) {
           const containers=containersInText(value);
           if (!containers.length) {
@@ -2361,8 +2367,8 @@
           }
           value=containers[0];
         } else {
-          const data=literalCell && !selectedRange && !copiedRange && !range.isCopiedRange(value)
-            ? [[{value}]] : range.parse(value,false,{html,copiedCell,fromGrid});
+          const data=alignedValues ?? (literalCell && !selectedRange && !copiedRange && !range.isCopiedRange(value)
+            ? [[{value}]] : range.parse(value,false,{html,copiedCell,fromGrid}));
           if (data.length>1 || data[0].length>1 || selectedRange) {
             if (value === '' && !data[0][0].source) {
               report('В буфере обмена нет текста.','info'); return;

@@ -154,6 +154,31 @@
     return {rowKeys:[rowKey(cell)],columns:[cell.dataset.column]};
   }
 
+  function protectedCopyColumns(wholeRows) {
+    const selector=wholeRows ? 'thead th:is([data-no-copy],[data-no-row-copy])' : 'thead th[data-no-copy]';
+    return new Set(Array.from(table.querySelectorAll(selector),header=>header.dataset.column));
+  }
+
+  function separateCopyArea(protectedColumns) {
+    const {areas,omitted}=separateBounds();
+    const permitted=areas.map(part=>({...part,columns:part.columns.filter(column=>!protectedColumns.has(column))}))
+      .filter(part=>part.columns.length);
+    return {areas:permitted,omitted:new Map(omitted),rowKeys:[...new Set(permitted.flatMap(part=>part.rowKeys))],
+      columns:[...new Set(permitted.flatMap(part=>part.columns))]};
+  }
+
+  function canCopyAsTable() {
+    if (!isTripGrid || !separateSelection) return false;
+    const area=separateCopyArea(protectedCopyColumns(false));
+    if (area.columns.length<2) return false;
+    const selectedColumns=new Set();
+    for (const {column} of separateCopyCells(area,rows.cachedRangeRows(area.rowKeys))) {
+      selectedColumns.add(column);
+      if (selectedColumns.size>1) return true;
+    }
+    return false;
+  }
+
   function draw() {
     const visible = new Map(Array.from(table.querySelectorAll('tbody tr[data-row-number]'),row=>[row.dataset.rowNumber,row]));
     const marks = new Map();
@@ -532,9 +557,32 @@
       }
       return {text:value,values};
     }
+    return tableCopyData(values);
+  }
+
+  function tableCopyData(values) {
     const escape=value=>/["\t\n\r]/.test(value) ? '"'+value.replaceAll('"','""')+'"' : value;
-    const text=values.map(row=>row.map(cell=>escape(cell.value)).join('\t')).join('\r\n');
-    return {text,values};
+    return {text:values.map(row=>row.map(cell=>escape(cell.value)).join('\t')).join('\r\n'),values};
+  }
+
+  const alignedColumnGap=5;
+
+  function alignedTableParts(values) {
+    const widths=Array(values[0].length).fill(0);
+    const lines=values.map(row=>row.map(({value},column)=>{
+      // Plain text uses one line per record. The HTML table retains the original cell values.
+      const text=value.replace(/[\t\r\n\f\u0085\u2028\u2029]+/g,' ').replace(/[\u00a0\u202f]/g,' ').trim();
+      const width=Array.from(text.replace(/\p{M}/gu,'')).length;
+      widths[column]=Math.max(widths[column],width);
+      return {text,width};
+    }));
+    return {widths,lines};
+  }
+
+  function alignedTableText(values) {
+    const {widths,lines}=alignedTableParts(values);
+    return lines.map(row=>row.map(({text,width},column)=>column===widths.length-1
+      ? text : text+' '.repeat(widths[column]-width+alignedColumnGap)).join('').trimEnd()).join('\r\n');
   }
 
   function* separateCopyCells({areas,omitted,rowKeys},mountedRows) {
@@ -568,6 +616,22 @@
     return {text:values.map(([{value}])=>value).join('\r\n'),values,plainList:true};
   }
 
+  function separateTableCopyData(area,mountedRows,columns,orderedRows) {
+    const selected=new Map(), copiedColumns=new Set();
+    for (const {row,column,cell} of separateCopyCells(area,mountedRows)) {
+      if (!cell) continue;
+      if (!selected.has(row)) selected.set(row,new Map());
+      selected.get(row).set(column,cellText(cell));
+      copiedColumns.add(column);
+    }
+    if (!selected.size) return null;
+    const visibleColumns=columns.filter(column=>copiedColumns.has(column));
+    const values=orderedRows.filter(row=>selected.has(row)).map(row=>
+      visibleColumns.map(column=>({value:selected.get(row).get(column)??''})));
+    if (values.every(row=>row.every(({value})=>!value.trim()))) return {text:'',emptySelection:true};
+    return {text:alignedTableText(values),values,alignedTable:true};
+  }
+
   function isRangeData(data) {
     return data.values.length>1 || data.values[0].length>1;
   }
@@ -591,7 +655,7 @@
     }
   }
 
-  function rangeHtml({values,rowCopyId,linkedCopyId,text,formattedDropoff}) {
+  function rangeHtml({values,rowCopyId,linkedCopyId,text,formattedDropoff,alignedTable}) {
     if (linkedCopyId && values.length===1 && values[0].length===1) {
       const element=document.createElement('span');
       element.className='dltk-clipboard-linked-'+linkedCopyId;
@@ -607,6 +671,7 @@
     }
     const table=document.createElement('table');
     table.className='dltk-clipboard-range';
+    if (alignedTable) table.classList.add(alignedClipboardClass);
     if (rowCopyId) table.classList.add(rowClipboardClass(rowCopyId));
     if (linkedCopyId) table.classList.add('dltk-clipboard-linked-'+linkedCopyId);
     for (const cells of values) {
@@ -724,37 +789,44 @@
     return operation;
   }
 
-  function copy(cell,event=null,wholeRows=false,keys) {
-    const work=()=>copySelection(cell,event,wholeRows,keys);
+  function copy(cell,event=null,wholeRows=false,keys,asTable=false) {
+    const work=()=>copySelection(cell,event,wholeRows,keys,asTable);
     if (scope) return scope.perform(work);
     return work();
   }
 
-  async function copySelection(cell,event,wholeRows,keys) {
+  async function copyAsTable(cell) {
+    if (!isTripGrid || !separateSelection) return;
+    try {
+      await copy(cell,null,false,undefined,true);
+    } catch (error) {
+      const accessDenied=['NotAllowedError','SecurityError'].includes(error?.name);
+      window.PlanexNotifications.show({tone:'danger',message:accessDenied
+        ? 'Таблица не скопирована. Разрешите доступ к буферу обмена и повторите.'
+        : 'Не удалось скопировать таблицу. Повторите копирование.'});
+    }
+  }
+
+  async function copySelection(cell,event,wholeRows,keys,asTable) {
     const copyWholeRows=wholeRows || selectedRows.size>0;
-    const protectedHeaders=copyWholeRows ? 'thead th:is([data-no-copy],[data-no-row-copy])' : 'thead th[data-no-copy]';
-    const protectedColumns=new Set(Array.from(table.querySelectorAll(protectedHeaders),header=>header.dataset.column));
-    const allowed=columns=>columns.filter(column=>!protectedColumns.has(column));
+    const protectedColumns=protectedCopyColumns(copyWholeRows);
     const separated=!copyWholeRows && separateSelection;
     let area;
     if (separated) {
-      const {areas,omitted}=separateBounds();
-      const permitted=areas.map(part=>({...part,columns:allowed(part.columns)})).filter(({columns})=>columns.length);
-      area={areas:permitted,omitted:new Map(omitted),rowKeys:[...new Set(permitted.flatMap(part=>part.rowKeys))],
-        columns:[...new Set(permitted.flatMap(part=>part.columns))]};
+      area=separateCopyArea(protectedColumns);
       event?.preventDefault();
     } else {
       area=copyWholeRows
         ? {rowKeys:keys??rowSelection(),columns:rows.visibleColumns(),wholeRows:true} : cell ? addresses(cell) : bounds();
       if (!area?.rowKeys.length) return;
       event?.preventDefault();
-      area.columns=allowed(area.columns);
+      area.columns=area.columns.filter(column=>!protectedColumns.has(column));
     }
     if (!area.columns.length) return;
     const selection=separated || range;
     let mountedRows=rows.cachedRangeRows(area.rowKeys);
-    let plainList=Boolean(separated);
-    if (separated) {
+    let plainList=Boolean(separated && !asTable);
+    if (plainList) {
       const points=separateCopyCells(area,mountedRows);
       const first=points.next().value;
       if (!first) return;
@@ -767,9 +839,13 @@
     const structured=!plainList && selectableOrderRows && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
     const version=++copyVersion;
     const rowCopyId=area.wholeRows ? crypto.randomUUID() : null;
-    const linkedCopyId=!plainList && isTripGrid && !area.wholeRows && area.columns.some(column=>linkedCopyColumns.includes(column)) ? crypto.randomUUID() : null;
+    const linkedCopyId=!asTable && !plainList && isTripGrid && !area.wholeRows && area.columns.some(column=>linkedCopyColumns.includes(column)) ? crypto.randomUUID() : null;
+    const tableOrder=asTable ? {columns:rows.visibleColumns(),rows:rows.rangeRows()} : null;
     const values=mounted=>{
-      const result=plainList ? separateCopyData(area,mounted) : copyData(area,mounted,isTripGrid && !copyWholeRows);
+      let result;
+      if (tableOrder) result=separateTableCopyData(area,mounted,tableOrder.columns,tableOrder.rows);
+      else if (plainList) result=separateCopyData(area,mounted);
+      else result=copyData(area,mounted,isTripGrid && !copyWholeRows);
       return result && {...result,rowCopyId,linkedCopyId};
     };
     const current=()=>version===copyVersion;
@@ -801,6 +877,7 @@
       if (!current()) return;
       copied(area,completed.emptySelection ? null : completed,selection,version!==hiddenCopyVersion);
       if (completed.emptySelection) window.PlanexNotifications.show({tone:'info',message:'В выбранных ячейках нет данных.'});
+      else if (asTable) window.PlanexNotifications.show({tone:'success',message:'Скопировано в буфер обмена.'});
     } catch (error) {
       if (current() && !unavailable) throw error;
     }
@@ -808,6 +885,62 @@
 
   function matchesClipboard(text) {
     return clipboard?.text.replace(/\r\n/g,'\n')===text.replace(/\r\n/g,'\n');
+  }
+
+  const alignedClipboardClass='dltk-clipboard-aligned';
+  const hasAlignedClipboard=html=>html?.includes('class="dltk-clipboard-range '+alignedClipboardClass+'"')===true;
+  // The range request in vitrine-range-paste.js applies the actual UTF-8 byte limit.
+  const alignedPasteBudget=99000;
+  const alignedPasteCellLimit=20000;
+
+  function alignedTextMatches(text,values) {
+    const {widths,lines}=alignedTableParts(values);
+    let offset=0;
+    for (const [index,row] of lines.entries()) {
+      const lastColumn=row.findLastIndex(cell=>cell.text!=='');
+      for (let column=0;column<=lastColumn;column++) {
+        const cell=row[column];
+        if (!text.startsWith(cell.text,offset)) return false;
+        offset+=cell.text.length;
+        if (column===lastColumn) break;
+        const paddingEnd=offset+widths[column]-cell.width+alignedColumnGap;
+        if (paddingEnd>text.length) return false;
+        while (offset<paddingEnd && text.charCodeAt(offset)===32) offset++;
+        if (offset!==paddingEnd) return false;
+      }
+      if (index===lines.length-1) break;
+      if (text.charCodeAt(offset)===13) offset++;
+      if (text.charCodeAt(offset)!==10) return false;
+      offset++;
+    }
+    return offset===text.length;
+  }
+
+  function alignedClipboardValues(text,html) {
+    // The generated HTML contains escaped values and fixed table tags.
+    if (!text || html.length>alignedPasteBudget*6) return null;
+    if (clipboard?.alignedTable && clipboard.values[0].length>1) {
+      const lengthDifference=clipboard.text.length-text.length;
+      if (lengthDifference>=0 && lengthDifference<clipboard.values.length && matchesClipboard(text)) return clipboard.values;
+    }
+    const table=new DOMParser().parseFromString(html,'text/html').querySelector('table.'+alignedClipboardClass);
+    const rowCount=table?.rows.length, columnCount=table?.rows[0]?.cells.length ?? 0;
+    if (!rowCount || columnCount<2 || rowCount>text.length+1) return null;
+    let minimumSize=rowCount*columnCount*2; // The two quotes per value give a lower bound for the JSON body.
+    if (minimumSize>alignedPasteBudget) return null;
+    const values=[];
+    for (const row of table.rows) {
+      if (row.cells.length!==columnCount) return null;
+      const cells=[];
+      for (const cell of row.cells) {
+        const value=cell.textContent;
+        minimumSize+=value.length;
+        if (value.length>alignedPasteCellLimit || minimumSize>alignedPasteBudget) return null;
+        cells.push({value});
+      }
+      values.push(cells);
+    }
+    return alignedTextMatches(text,values) ? values : null;
   }
 
   function copiedRowColumns(text,{html='',rowCopy='',fromGrid=false}={}) {
@@ -821,6 +954,11 @@
   }
 
   function parse(text,wholeRows=false,provenance=null) {
+    if (!wholeRows && hasAlignedClipboard(provenance?.html)) {
+      const values=alignedClipboardValues(text,provenance.html);
+      if (values) return values;
+      provenance={...provenance,html:''};
+    }
     let clipboardWithoutLinks;
     if (matchesClipboard(text) && (!clipboard.rowColumns || wholeRows)) {
       if (!provenance || !clipboard.linkedCopyId) return clipboard.values;
@@ -909,10 +1047,11 @@
   });
   window.VitrineRange=Object.freeze({
     blocksHover:()=>Boolean(drag || range || separateSelection || selectedRows.size), clearSelection, selectContext, headerRows, rowSelection, deletionRows, rowTarget, clearRows,
-    copy, copyHeader, parse, cellText, destination, addresses, transportRevisions,
+    copy, copyAsTable, canCopyAsTable, copyHeader, parse, hasAlignedClipboard, alignedClipboardValues,
+    cellText, destination, addresses, transportRevisions,
     pendingRowCopy:()=>rowCopyInFlight,
     clipboardText:()=>clipboard?.text,
-    clipboardHtml:()=>clipboard && (clipboard.rowCopyId || clipboard.linkedCopyId) ? rangeHtml(clipboard) : '',
+    clipboardHtml:()=>clipboard && (clipboard.rowCopyId || clipboard.linkedCopyId || clipboard.alignedTable) ? rangeHtml(clipboard) : '',
     restoreClipboard(state,area) {
       showClipboard(state);
       if (state.clipboard && state.view===view) flashCopiedCells(state.copiedRange??area);
