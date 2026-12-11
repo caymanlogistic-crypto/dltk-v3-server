@@ -269,13 +269,13 @@
   }
   function close(restoreFocus=true) {
     if (!active || active.saving) return;
-    const cell = active.cell;
-    active.panel.remove();
+    const {cell,panel,dropoff} = active;
+    panel.remove();
     cell.classList.remove('is-editing');
     active = null;
     table?.classList.remove('has-editor');
     table?.classList.add('keyboard-navigation');
-    if (restoreFocus && (!isTripGrid || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput))) {
+    if (restoreFocus && (dropoff || !isTripGrid || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput))) {
       const target=window.VitrineRows?.resolveCell(cell) ?? cell;
       target.focus({preventScroll:true});
     }
@@ -1412,6 +1412,7 @@
     const pickupEditor = cell.dataset.column === 'E' && Number(cell.dataset.catalogId) > 0 &&
       document.body.dataset.workspaceTable === 'vyvoz';
     const dropoffEditor = isDropoffCell(cell);
+    if (dropoffEditor) panel.classList.add('vitrine-dropoff-editor');
     const unloadEditor = isUnloadingCell(cell);
     const observerEditor=isTripGrid && cell.hasAttribute('data-trip-observers');
     if (unloadEditor || observerEditor) panel.classList.add('vitrine-unload-editor');

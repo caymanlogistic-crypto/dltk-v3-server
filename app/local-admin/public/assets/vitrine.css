@@ -3756,6 +3756,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-unload-contact-preview > span { min-inline-size:0; overflow:hidden; text-overflow:ellipsis; }
 .vitrine-unload-contact-preview > [data-unload-contact-count] { margin-inline-start:auto; flex:none; max-inline-size:100%; text-align:end; }
 .vitrine .vitrine-dropoff-profile { white-space:pre-wrap; overflow-wrap:anywhere; max-height:min(20vh,130px); overflow:auto; }
+.vitrine .vitrine-dropoff-editor > .vitrine-editor-actions > button:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
 .vitrine [data-dropoff-release]::after { content:" · " attr(data-dropoff-release); }
 .vitrine [data-dropoff-release]:empty::after { content:attr(data-dropoff-release); }
 .vitrine td:is([data-trip-driver-cell],[data-trip-services-cell],[data-trip-transport-cell],[data-trip-invoice-group],[data-trip-dropoff-cell]):not([data-frozen-column]) { position:relative; }
