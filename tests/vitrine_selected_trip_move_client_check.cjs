@@ -9,7 +9,8 @@ const script = readFileSync(join(__dirname,'../app/local-admin/public/assets/vit
 const firstDay='2026-12-10', otherDay='2026-12-11';
 const box={top:0,left:0,right:400,bottom:400};
 
-async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=firstDay,canChangeDay=true}) {
+async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=firstDay,
+  canChangeDay=true,releaseX=40}) {
   const handlers=new Map(), posts=[], notifications=[], attributes=new Set();
   const scroll={
     hasAttribute:name=>name==='data-trip-row-order' || (canChangeDay && name==='data-trip-row-change-day'),
@@ -51,7 +52,7 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
   const pointer={pointerId:1,button:0,isPrimary:true,clientX:40,clientY:100,
     target:{closest:()=>handle},preventDefault(){}};
   handlers.get('pointerdown')(pointer);
-  const moved={...pointer,clientY:140};
+  const moved={...pointer,clientX:releaseX,clientY:140};
   handlers.get('pointermove')(moved);
   handlers.get('pointerup')(moved);
   await window.VitrineRowOrder.settled();
@@ -64,9 +65,7 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
   const group=['10','11'];
   for (const [options,message] of [
     [{selected:group},/только на другую дату/],
-    [{selected:group,canChangeDay:false},/только на другую дату/],
     [{selected:group,selectedDay:otherDay},/рейсы одного дня/],
-    [{selected:group,selectedDay:otherDay,canChangeDay:false},/рейсы одного дня/],
     [{selected:group,selectedDay:otherDay,targetDay:otherDay},/рейсы одного дня/],
     [{selected:group,sourceDay:'undated',selectedDay:'undated',targetDay:'undated'},/рейсы одного дня/],
   ]) {
@@ -75,6 +74,14 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
     assert.equal(result.notifications.length,1);
     assert.equal(result.notifications[0].tone,'info');
     assert.match(result.notifications[0].message,message);
+  }
+  for (const options of [{},{targetDay:otherDay},{selectedDay:otherDay}]) {
+    const result=await drop({selected:group,canChangeDay:false,...options});
+    assert.equal(result.posts.length,0);
+    assert.equal(result.notifications.length,1);
+    assert.equal(result.notifications[0].tone,'info');
+    assert.equal(result.notifications[0].message,
+      'У вас нет права менять дату рейсов. Для одиночной перестановки снимите групповое выделение.');
   }
   const moved=await drop({selected:group,targetDay:otherDay});
   assert.deepEqual(moved.posts[0].selection,[{row:10,rowToken:'first'},{row:11,rowToken:'second'}]);
@@ -88,8 +95,8 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
     assert.equal(single.posts[0].selection,undefined);
     assert.equal(single.notifications.length,0);
   }
-  for (const selected of [['10'],group]) {
-    const forbidden=await drop({selected,targetDay:otherDay,canChangeDay:false});
+  for (const options of [{selected:['10'],targetDay:otherDay},{selected:group,releaseX:450},{selected:group,targetDay:null}]) {
+    const forbidden=await drop({canChangeDay:false,...options});
     assert.equal(forbidden.posts.length,0);
     assert.equal(forbidden.notifications.length,0);
   }

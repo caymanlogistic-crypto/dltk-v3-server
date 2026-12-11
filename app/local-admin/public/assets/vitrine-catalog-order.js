@@ -206,7 +206,7 @@
     return (sourceDay==='transit' || targetDay==='transit') &&
       (sourceDay!==targetDay || targetRow===null);
   }
-  function pointerTarget(gesture,plane,y) {
+  function pointerTarget(gesture,plane,y,explainDateRestriction=false) {
     if (!plane.inside) return null;
     const preview=tripPreview;
     if (preview?.target && (!preview.dirty || plane.sameTarget) && plane.height===preview.height) {
@@ -215,7 +215,7 @@
     }
     const target=plane.target;
     if (!target?.day || target.row===Number(gesture.source) || target.slotKey===gesture.source ||
-        (target.day!==gesture.date && !canChangeDay)) return null;
+        (target.day!==gesture.date && !canChangeDay && !explainDateRestriction)) return null;
     if (blocksTransitMove(gesture.date,target.day,target.row)) return null;
     if (target.day==='general' && (savedRowsOnly || gesture.date!=='general')) return null;
     if (target.day!==gesture.date && Number(gesture.source)>0 &&
@@ -257,9 +257,7 @@
     if (gesture && scroll.hasPointerCapture(gesture.id)) scroll.releasePointerCapture(gesture.id);
     if (!keepPreview) clearTripPreview();
   }
-  async function selectedTrips(source,day) {
-    const keys=window.VitrineRange?.rowSelection();
-    if (!keys?.includes(source) || keys.length<2) return {};
+  async function selectedTrips(keys,day) {
     if (keys.length>100 || keys.some(key=>Number(key)<2)) {
       return {selectionNotice:'Выберите до 100 сохранённых рейсов одного дня.'};
     }
@@ -293,8 +291,10 @@
         bottom:Math.min(viewport.bottom,bounds.top+scroll.clientTop+scroll.clientHeight),
         id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
-      if (!savedRowsOnly) {
-        pointer.selected=selectedTrips(pointer.source,pointer.date);
+      const keys=savedRowsOnly ? null : window.VitrineRange?.rowSelection();
+      if (keys?.length>1 && keys.includes(pointer.source)) {
+        pointer.grouped=true;
+        if (canChangeDay) pointer.selected=selectedTrips(keys,pointer.date);
       }
       scroll.setPointerCapture(event.pointerId);
     });
@@ -307,13 +307,20 @@
     });
     scroll.addEventListener('pointerup',event=>{
       if (pointer?.id!==event.pointerId) return;
-      const {source,date,started,left,right,selected}=pointer;
+      const {source,date,started,left,right,selected,grouped}=pointer;
       pointer.x=event.clientX;
       pointer.y=event.clientY;
       const hitY=tripPointerY(pointer);
       const inside=started && pointer.x>=left && pointer.x<right && pointer.y===hitY;
       const plane=inside ? tripDragPlane(pointer.x,hitY) : null;
-      const target=plane ? pointerTarget(pointer,plane,hitY) : null;
+      const explainDateRestriction=grouped && !canChangeDay;
+      const target=plane ? pointerTarget(pointer,plane,hitY,explainDateRestriction) : null;
+      if (target && explainDateRestriction) {
+        stopPointer();
+        window.PlanexNotifications.show({tone:'info',message:
+          'У вас нет права менять дату рейсов. Для одиночной перестановки снимите групповое выделение.'});
+        return;
+      }
       if (target && tripPreview) {
         setTripPreview(pointer,target,plane);
         previewGeometry(tripPreview.copy,'y',tripPreview.displayedGap);
