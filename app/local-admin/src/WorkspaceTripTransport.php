@@ -100,13 +100,15 @@ function workspace_trip_transport_has_assignment(int $record,array $values,array
 
 function workspace_trip_transport_cancelled(array $table,array $record,array $values,bool $lockStatus=false): bool {
     if (($values['tripManualGrey']??null)===true) return true;
-    $statusName=wquery("SELECT e.name FROM cell_versions v
+    if (!workspace_can('field','A','view',$table['id'])) return false;
+    $status=wquery("SELECT e.name,e.catalog_id FROM cell_versions v
         JOIN catalog_entries e ON e.id=v.status_id AND e.active=TRUE
         JOIN catalog_bindings b ON b.catalog_id=e.catalog_id AND b.table_id=? AND b.field_key='A'
         JOIN catalogs c ON c.id=b.catalog_id AND c.kind='status'
         WHERE v.record_id=? AND v.field_key='A' AND v.active=TRUE".($lockStatus ? ' FOR UPDATE' : ''),
-        [$table['id'],$record['id']])->fetchColumn();
-    return is_string($statusName) && workspace_trip_cancelled_name($statusName);
+        [$table['id'],$record['id']])->fetch();
+    return $status && workspace_can('catalog',(string)$status['catalog_id'],'view',$table['id'])
+        && workspace_trip_cancelled_name($status['name']);
 }
 
 function workspace_trip_transport_can_edit(array $table,array $links): bool {
