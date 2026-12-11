@@ -47,8 +47,9 @@
     return new Promise(resolve=>{settle=resolve;});
   }
 
-  function showOrder(title,message,{steps=false,effects=[],confirmation=''}={}) {
+  function showOrder(title,message,{steps=false,effects=[],confirmation='',transportExpenseClear=false}={}) {
     if (!orderDialog || orderDialog.open || scope?.inactive) return false;
+    orderDialog.toggleAttribute('data-trip-transport-expense-clear',transportExpenseClear);
     orderTitle.textContent=title;
     orderMessage.textContent=message;
     orderMessage.hidden=!message;
@@ -97,7 +98,7 @@
     const action=withExpense ? 'Снять перевозчика и очистить расход' : 'Снять машину и водителя';
     const message=withExpense ? 'Перевозчик, тягач, полуприцеп и водитель будут сняты с рейса, расход будет очищен. Доход сохранится.' :
       'Тягач, полуприцеп и водитель будут сняты с рейса. Перевозчик, доход и расход сохранятся.';
-    if (!showOrder(action+'?',message,{confirmation:action})) return Promise.resolve(false);
+    if (!showOrder(action+'?',message,{confirmation:action,transportExpenseClear:Boolean(withExpense)})) return Promise.resolve(false);
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
