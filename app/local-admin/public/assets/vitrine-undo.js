@@ -258,8 +258,10 @@
       statusGeneration++;
       setActions(result);
       statusCurrent=true;
+      const focus = table==='vyvoz' && origin?.dataset.column==='BL' &&
+        result.restoredCells?.some(cell=>String(cell.row)===origin.dataset.row && cell.columns.includes('BL')) ? origin : null;
       const restoration = values ? {values,targets:table ? result.restoredCells : undefined,
-        slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined} : null;
+        slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined,focus} : null;
       const change = {...result,actorId:document.body.dataset.workspaceUser,restoration};
       if (editorBusy()) {
         notice(messages[direction].success,'success');

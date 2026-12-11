@@ -117,7 +117,7 @@ async function checkAlignedPasteDispatch() {
   const containerRows=[[{value:'QACU1411000'}],[{value:'QACU1411015'}]];
   const saved=[],fallbacks=[];
   const pasteText=vm.runInNewContext(handler+'\npasteText',{
-    active:null,selectableOrderRows:true,
+    active:null,selectableOrderRows:true,isActiveTripGrid:true,
     window:{
       VitrineRange:{
         containsMany:()=>false,isCopiedRange:()=>false,
@@ -150,6 +150,148 @@ async function checkAlignedPasteDispatch() {
     ['H',[['В пути','QACU1411000']]],
     ['H',containerRows.map(row=>row.map(cell=>cell.value))],
   ]);
+}
+
+async function checkTerminalServicesPasteDispatch() {
+  const editor=read('vitrine-editor.js');
+  const handler=editor.slice(editor.indexOf('  async function pasteText('),
+    editor.indexOf("  document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll'"));
+  const eligible=editor.slice(editor.indexOf('  function canPasteTerminalServices('),
+    editor.indexOf('  async function pasteTerminalServices('));
+  const value='22 116,50';
+  const markup='<span data-dltk-clipboard-terminal-services>22 116,50</span>';
+  const source={row:1,version:'a'.repeat(64)};
+  const calls=[];
+  let selected=false;
+  const {pasteText,canPasteTerminalServices}=vm.runInNewContext(eligible+handler+'\n({pasteText,canPasteTerminalServices})',{
+    active:null,selectableOrderRows:true,isActiveTripGrid:true,
+    window:{
+      VitrineRange:{
+        containsMany:()=>selected,
+        rowSelection:()=>[],
+        isCopiedRange:()=>false,
+        parse:text=>[[{value:text}]],
+        terminalServicesClipboardSource:(text,html)=>text===value && html===markup ? source : null,
+      },
+      VitrineRangePaste:{paste:async ()=>calls.push('range')},
+    },
+    pasteTerminalServices:async (target,ref)=>calls.push([target.dataset.column,ref]),
+    notifyDerivedCell:()=>calls.push('readonly'),
+    report:message=>calls.push(message),
+    reportTripChangeError(_target,error){throw error;},
+  });
+  const menu=read('vitrine-clipboard-menu.js');
+  const menuActions=vm.runInNewContext(menu.slice(menu.indexOf('  function actionsFor('),
+    menu.indexOf('  function item('))+'\nactionsFor',{
+    textField:'input',gridCell:'td',tripGrid:true,window:{VitrineGrid:{canPasteTerminalServices}},
+  });
+  const calculated=(column,allowed=column==='BL')=>({
+    isConnected:true,dataset:{column,derivedSource:'Расчёт рейса'},
+    matches:selector=>selector==='td' || selector.includes('[data-derived-source]'),
+    closest:()=>null,
+    querySelector:selector=>allowed && selector==='[data-trip-services-paste][data-trip-services-copy-version]' ? {} : null,
+  });
+  const terminal=calculated('BL');
+  assert.equal(menuActions(terminal).paste,true);
+  assert.equal(menuActions(calculated('BL',false)).paste,false);
+  assert.equal(menuActions(calculated('BF')).paste,false);
+  await pasteText(terminal,value,{html:markup});
+  await pasteText(terminal,value);
+  await pasteText(terminal,value,{html:markup,copiedRange:true});
+  await pasteText(calculated('BF'),value,{html:markup});
+  await pasteText(calculated('BL',false),value,{html:markup});
+  await pasteText(terminal,value,{html:markup,fromGrid:true});
+  selected=true;
+  assert.equal(menuActions(terminal).paste,false);
+  await pasteText(terminal,value,{html:markup});
+  assert.deepEqual(calls,[['BL',source],'readonly','readonly','readonly','readonly',
+    'Не удалось прочитать буфер обмена. Для вставки расчёта нажмите Ctrl+V.','range']);
+}
+
+async function checkTerminalServicesRetry() {
+  const editor=read('vitrine-editor.js');
+  const handler=editor.slice(editor.indexOf('  const terminalServicesAttempts='),editor.indexOf('  async function pasteText('));
+  const requests=[],notices=[],updates=[],responses=[];
+  let nextRequest=0;
+  const pasteTerminalServices=vm.runInNewContext(handler+'\npasteTerminalServices',{
+    pendingCells:new WeakSet(),csrf:'testing',crypto:{randomUUID:()=>`request-${++nextRequest}`},
+    window:{
+      VitrineGridScope:{url:path=>path},
+      VitrineRows:{patch:patch=>updates.push(patch),refreshTripStorage:(row,column)=>updates.push([row,column])},
+      VitrineRange:{pasted:()=>updates.push('pasted')},
+      VitrineClipboardHistory:{settled:async()=>{},refreshAfterWrite:async()=>updates.push('undo')},
+    },
+    fetch:async (_path,{body})=>{
+      requests.push(JSON.parse(body));
+      return responses.shift()();
+    },
+    report:(message,tone)=>notices.push([message,tone]),
+    reportTripChangeError:(_target,error)=>notices.push([error.message,error.code]),
+  });
+  const source={row:1,version:'a'.repeat(64)};
+  const target=(row,version)=>({dataset:{row:String(row)},querySelector:()=>({dataset:{tripServicesCopyVersion:version}}),
+    setAttribute:()=>{},removeAttribute:()=>{}});
+  const initial='b'.repeat(64), refreshed='c'.repeat(64);
+  const patch={row:2,column:'BK',value:'21 106',revision:1};
+  responses.push(
+    ()=>{throw new TypeError('response lost');},
+    ()=>({ok:true,status:200,json:async()=>({cells:[patch]})}),
+    ()=>({ok:false,status:409,json:async()=>({error:{code:'revision_conflict',message:'Рейс изменился.'}})}),
+    ()=>({ok:false,status:502,json:async()=>({})}),
+    ()=>({ok:true,status:200,json:async()=>({cells:[]})}),
+    ()=>({ok:false,status:403,json:async()=>({error:{code:'forbidden',message:'Нет доступа.'}})}),
+  );
+  await pasteTerminalServices(target(2,initial),source);
+  await pasteTerminalServices(target(2,refreshed),source);
+  assert.deepEqual(requests[0],requests[1]);
+  assert.equal(requests[1].version,initial);
+  assert.deepEqual(updates,[patch,[2,'BL'],'pasted','undo']);
+  await pasteTerminalServices(target(2,refreshed),source);
+  await pasteTerminalServices(target(2,refreshed),source);
+  assert.notEqual(requests[2].requestId,requests[1].requestId);
+  assert.notEqual(requests[3].requestId,requests[2].requestId);
+  assert.equal(requests[2].version,refreshed);
+  const changedSource={...source,version:'d'.repeat(64)};
+  await pasteTerminalServices(target(2,refreshed),changedSource);
+  await pasteTerminalServices(target(3,initial),source);
+  assert.notEqual(requests[4].requestId,requests[3].requestId);
+  assert.notEqual(requests[5].requestId,requests[0].requestId);
+  assert.ok(notices[0][0].includes('Повторите вставку в ту же ячейку'));
+  assert.deepEqual(notices[2],['Рейс изменился.','revision_conflict']);
+  assert.deepEqual(notices.at(-1),['Нет доступа.','forbidden']);
+}
+
+function checkTerminalServicesViewUpdates() {
+  const rows=read('vitrine-rows.js');
+  const filterCode=rows.slice(rows.indexOf('  const terminalCalculationColumns='),rows.indexOf('  let rowsReloadGeneration='));
+  const focusCode=rows.slice(rows.indexOf('        const restoredFocus='),rows.indexOf('        await render();',rows.indexOf('        const restoredFocus=')));
+  const terminalColumns='BA BB BC BD BE BF BG BH BI BJ BK BL BV CJ CK CL CM CN CO CP CQ CR CS CT DC DD DE DN DO'.split(' ');
+  const condition={mode:'equals',value:'3 782'};
+  for (const column of terminalColumns) {
+    let refreshed=0;
+    vm.runInNewContext(filterCode+'\nrefreshTerminalCalculationFilters()',{
+      appliedColumnFilters:JSON.stringify({B:condition,[column]:condition}),
+      refreshActiveColumnFilters(){refreshed++;},
+    });
+    assert.equal(refreshed,1,column);
+  }
+  for (const filters of [{},{B:condition,H:condition}]) {
+    vm.runInNewContext(filterCode+'\nrefreshTerminalCalculationFilters()',{
+      appliedColumnFilters:JSON.stringify(filters),refreshActiveColumnFilters:()=>assert.fail('Unrelated filters refreshed'),
+    });
+  }
+  const focus={dataset:{row:'32751'}};
+  for (const [present,focused,top] of [[true,true,0],[false,true,640],[true,false,640]]) {
+    const plan=vm.runInNewContext(focusCode.replace('continue;','throw new Error("Unexpected reuse");')+'\nviewportPlan',{
+      pendingRestoration:{focus},document:{activeElement:focused ? focus : {}},
+      positions:new Map(present ? [['32751',0]] : []),hadRows:true,ids:present ? [32751] : [],
+      preserveViewport:false,preserveLiveWindow:false,searchChanged:false,filterChanged:false,
+      physicalViewport:{top:0},viewportTop:()=>640,viewport:{top:640},viewportPlan:null,
+      dateMoves:null,scopedRefresh:false,selectionChanged:false,
+    });
+    assert.equal(plan.top,top);
+    assert.equal(plan.keepFocus,present && focused);
+  }
 }
 
 async function checkSeries() {
@@ -312,7 +454,8 @@ function checkWeightEditorClipboard() {
 checkWeightEditorClipboard();
 checkClipboardIntent();
 checkClipboardIdentity();
-Promise.all([checkSeries(),checkAlignedPasteDispatch()]).then(()=>console.log('Container clipboard and series checks passed')).catch(error=>{
+checkTerminalServicesViewUpdates();
+Promise.all([checkSeries(),checkAlignedPasteDispatch(),checkTerminalServicesPasteDispatch(),checkTerminalServicesRetry()]).then(()=>console.log('Container clipboard and series checks passed')).catch(error=>{
   console.error(error);
   process.exitCode=1;
 });

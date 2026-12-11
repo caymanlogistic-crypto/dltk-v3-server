@@ -569,6 +569,10 @@
         const dropoff=window.VitrineDropoff;
         if (dropoff?.supports(cell)) return {text:dropoff.copyText(cell),values,formattedDropoff:true};
       }
+      if (isTripGrid && !area.wholeRows && area.columns[0]==='BL' && values[0][0].source) {
+        const version=mountedRows[0].querySelector('[data-trip-services-copy-version]')?.dataset.tripServicesCopyVersion;
+        if (version) return {text:value,values,terminalServicesSource:{row:values[0][0].source.row,version}};
+      }
       return {text:value,values};
     }
     return tableCopyData(values);
@@ -669,11 +673,23 @@
     }
   }
 
-  function rangeHtml({values,rowCopyId,linkedCopyId,text,formattedDropoff,alignedTable}) {
+  const terminalServicesClipboardAttribute='data-dltk-clipboard-terminal-services';
+
+  function terminalServicesClipboardSource(text,html) {
+    if (!isTripGrid || !html?.includes(terminalServicesClipboardAttribute)) return null;
+    const element=new DOMParser().parseFromString(html,'text/html').querySelector('span['+terminalServicesClipboardAttribute+']');
+    if (!element || element.textContent!==text) return null;
+    let source;
+    try { source=JSON.parse(element.getAttribute(terminalServicesClipboardAttribute)); } catch { return null; }
+    return Number.isSafeInteger(source?.row) && source.row>0 && /^[a-f0-9]{64}$/.test(source.version) ? source : null;
+  }
+
+  function rangeHtml({values,rowCopyId,linkedCopyId,text,formattedDropoff,alignedTable,terminalServicesSource}) {
     if (linkedCopyId && values.length===1 && values[0].length===1) {
       const element=document.createElement('span');
       element.className='dltk-clipboard-linked-'+linkedCopyId;
       markObserverClipboard(element,values[0][0].source);
+      if (terminalServicesSource) element.setAttribute(terminalServicesClipboardAttribute,JSON.stringify(terminalServicesSource));
       if (formattedDropoff) {
         element.setAttribute('data-dltk-clipboard-dropoff',values[0][0].value);
         for (const [index,line] of text.split(/\r\n?|\n/).entries()) {
@@ -853,7 +869,9 @@
     const structured=!plainList && selectableOrderRows && (area.wholeRows || area.rowKeys.length>1 || area.columns.length>1);
     const version=++copyVersion;
     const rowCopyId=area.wholeRows ? crypto.randomUUID() : null;
-    const linkedCopyId=!asTable && !plainList && isTripGrid && !area.wholeRows && area.columns.some(column=>linkedCopyColumns.includes(column)) ? crypto.randomUUID() : null;
+    const terminalServicesOnly=isTripGrid && area.rowKeys.length===1 && area.columns.length===1 && area.columns[0]==='BL';
+    const linkedCopyId=!asTable && !plainList && isTripGrid && !area.wholeRows &&
+      (terminalServicesOnly || area.columns.some(column=>linkedCopyColumns.includes(column))) ? crypto.randomUUID() : null;
     const tableOrder=asTable ? {columns:rows.visibleColumns(),rows:rows.rangeRows()} : null;
     const values=mounted=>{
       let result;
@@ -878,7 +896,8 @@
       if (event && !(data instanceof Promise)) {
         if (data.emptySelection) event.clipboardData.clearData();
         event.clipboardData.setData('text/plain',data.text);
-        if (!data.emptySelection && !plainList && data.values.length===1 && data.values[0].length===1 && data.values[0][0].source) {
+        if (!data.emptySelection && !plainList && !data.terminalServicesSource &&
+          data.values.length===1 && data.values[0].length===1 && data.values[0][0].source) {
           event.clipboardData.setData('application/x-dltk-cell',JSON.stringify(data.values[0][0].source));
         }
         if (structured && !data.emptySelection) {
@@ -1061,7 +1080,7 @@
   });
   window.VitrineRange=Object.freeze({
     blocksHover:()=>Boolean(drag || range || separateSelection || selectedRows.size), clearSelection, selectContext, focusKeepingSelection, headerRows, rowSelection, deletionRows, rowTarget, clearRows,
-    copy, copyAsTable, canCopyAsTable, copyHeader, parse, hasAlignedClipboard, alignedClipboardValues,
+    copy, copyAsTable, canCopyAsTable, copyHeader, parse, hasAlignedClipboard, alignedClipboardValues, terminalServicesClipboardSource,
     cellText, destination, addresses, transportRevisions,
     pendingRowCopy:()=>rowCopyInFlight,
     clipboardText:()=>clipboard?.text,

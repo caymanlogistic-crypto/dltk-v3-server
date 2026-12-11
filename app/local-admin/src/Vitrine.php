@@ -119,6 +119,8 @@ function vitrine_rows_endpoint(): never {
             throw new ApiError('not_found','Расчёт хранения доступен в Автовывозе.',404);
         }
         $amounts=$storage=$invoiceComparisons=$terminalFieldsBlocked=$marginColors=[];
+        $copyVisible=($_GET['archive']??null)!=='1' && $data['table']['slug']==='vyvoz' &&
+            workspace_trip_services_copy_can_view($data['table']['id']);
         foreach ($data['rows'] as $row) {
             $rowId=$row['rowIndex'];
             $terminalFieldsBlocked[$rowId]=$row['tripTerminalFieldsBlocked'];
@@ -134,6 +136,8 @@ function vitrine_rows_endpoint(): never {
                 }
             }
             if (isset($amounts[$rowId]['BL'])) {
+                $amounts[$rowId]['BL']['copyVersion']=$copyVisible && !$row['tripTerminalFieldsBlocked'] && $rowId>0
+                    ? workspace_trip_services_copy_version($row) : null;
                 $amounts[$rowId]['BL']['clientTotal']=$row['tripServicesClientTotal']??null;
                 $amounts[$rowId]['BL']['pendingClientProcessing']=$row['tripServicesPendingClientProcessing']??null;
             }
@@ -617,6 +621,7 @@ function vitrine_save_cell(): never {
         json_response($body['action']==='readTripInvoices' ? workspace_trip_invoices_read($body) : workspace_trip_invoices_save($body));
     }
     if (($body['action']??null)==='previewTripStorage') json_response(workspace_trip_services_preview($body));
+    if (($body['action']??null)==='copyTripServices') json_response(workspace_trip_services_copy($body));
     if (($body['action']??null)==='saveTripServices') json_response(workspace_trip_services_save($body));
     if (($body['action']??null)==='saveTripServiceClientSettings') json_response(workspace_trip_services_save_client_settings($body));
     if (($body['action']??null)==='readTripServiceTariff') json_response(workspace_trip_quick_tariff_read($body));

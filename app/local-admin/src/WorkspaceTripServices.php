@@ -724,6 +724,71 @@ function workspace_trip_service_client_price_changes(
     return $after;
 }
 
+function workspace_trip_services_persist(
+    array $table,array $record,array $row,array $access,array $services,array $dates,array $storage,
+    array $commission,array $clientPrices,array $user,string $request
+): array {
+    $number=$row['rowIndex'];
+    $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+    $operation=bin2hex(random_bytes(12));
+    $before=workspace_trip_services_state($row);
+    ksort($before);
+    $beforeStorage=$row['tripStorageOverrides']??[];
+    $beforeCommission=$row['tripServiceCommissionOverrides']??[];
+    $beforeClientPrices=$row['tripServiceClientPriceOverrides']??[];
+    $amounts=workspace_trip_services_amounts($services);
+    $result=['cells'=>[]];
+    $writes=$dates;
+    if ($commission!==$beforeCommission) {
+        if ($commission) $values['tripServiceCommissionOverrides']=$commission;
+        else unset($values['tripServiceCommissionOverrides']);
+        workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
+            'column'=>'BK','label'=>'Комиссия ТО','category'=>'terminal-service-commission',
+            'before'=>$beforeCommission,'after'=>$commission,'requestId'=>$request,'operationId'=>$operation]);
+    }
+    if ($clientPrices!==$beforeClientPrices) {
+        if ($clientPrices) $values['tripServiceClientPriceOverrides']=$clientPrices;
+        else unset($values['tripServiceClientPriceOverrides']);
+        workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
+            'column'=>'BK','label'=>'Сумма обработки для клиента','category'=>'terminal-service-client-price',
+            'before'=>array_map('workspace_trip_amount_label',$beforeClientPrices),
+            'after'=>array_map('workspace_trip_amount_label',$clientPrices),'requestId'=>$request,'operationId'=>$operation]);
+    }
+    if ($storage!==$beforeStorage) {
+        if ($storage) $values['tripStorageOverrides']=$storage;
+        else unset($values['tripStorageOverrides']);
+        foreach (['terminal','client'] as $scope) {
+            $keys=array_fill_keys([$scope.':BC',$scope.':BE'],true);
+            $prior=array_intersect_key($beforeStorage,$keys);
+            $updated=array_intersect_key($storage,$keys);
+            if ($prior===$updated) continue;
+            workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
+                'column'=>'BF','label'=>$scope==='terminal' ? 'Хранение — терминалу' : 'Хранение — клиенту',
+                'category'=>'terminal-storage-'.$scope,'before'=>$prior,'after'=>$updated,
+                'requestId'=>$request,'operationId'=>$operation]);
+        }
+    }
+    if ($services!==$before) {
+        $values['tripServices']=$services;
+        foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
+            if (!empty($access[$column])) $writes[$column]=$amounts[$column]??'';
+        }
+        workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
+            'column'=>'BL','label'=>'Услуги терминала','category'=>'terminal-services',
+            'before'=>$before,'after'=>$services,'requestId'=>$request,'operationId'=>$operation]);
+    }
+    foreach ($writes as $column=>$value) {
+        $patch=vitrine_update_catalog_value($table,$record,$values,$column,$value,
+            $row['values'][$column]??'',$user,'edit',$request,$operation,false,null,false);
+        if ($patch===null) continue;
+        if (isset($dates[$column])) $values['tripServiceDateEdits'][$column]=$patch['revision'];
+        $result['cells'][]=$patch;
+    }
+    wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
+    workspace_event('trip.services.changed',['tableSlug'=>$table['slug'],'row'=>$number]);
+    return $result;
+}
+
 function workspace_trip_services_save(array $body): array {
     $number=$body['row']??null;
     $request=$body['requestId']??null;
@@ -849,60 +914,9 @@ function workspace_trip_services_save(array $body): array {
         $editedLegacyPrices=array_fill_keys(array_keys(array_intersect_key($clientPriceEdits,$beforeCommission)),'');
         $commission=workspace_trip_service_commission_changes(
             $commissionEdits+$editedLegacyPrices,$beforeCommission,$services,$profile,$access['BK']??false);
-        $result=['cells'=>[]];
-        $amounts=workspace_trip_services_amounts($services);
-        if ($services!==$before || $dates || $storage!==$beforeStorage || $commission!==$beforeCommission || $clientPrices!==$beforeClientPrices) {
-            $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
-            $operation=bin2hex(random_bytes(12));
-            $writes=$dates;
-            if ($commission!==$beforeCommission) {
-                if ($commission) $values['tripServiceCommissionOverrides']=$commission;
-                else unset($values['tripServiceCommissionOverrides']);
-                workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
-                    'column'=>'BK','label'=>'Комиссия ТО','category'=>'terminal-service-commission',
-                    'before'=>$beforeCommission,'after'=>$commission,'requestId'=>$request,'operationId'=>$operation]);
-            }
-            if ($clientPrices!==$beforeClientPrices) {
-                if ($clientPrices) $values['tripServiceClientPriceOverrides']=$clientPrices;
-                else unset($values['tripServiceClientPriceOverrides']);
-                workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
-                    'column'=>'BK','label'=>'Сумма обработки для клиента','category'=>'terminal-service-client-price',
-                    'before'=>array_map('workspace_trip_amount_label',$beforeClientPrices),
-                    'after'=>array_map('workspace_trip_amount_label',$clientPrices),'requestId'=>$request,'operationId'=>$operation]);
-            }
-            if ($storage!==$beforeStorage) {
-                if ($storage) $values['tripStorageOverrides']=$storage;
-                else unset($values['tripStorageOverrides']);
-                foreach (['terminal','client'] as $scope) {
-                    $keys=array_fill_keys([$scope.':BC',$scope.':BE'],true);
-                    $prior=array_intersect_key($beforeStorage,$keys);
-                    $updated=array_intersect_key($storage,$keys);
-                    if ($prior===$updated) continue;
-                    workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
-                        'column'=>'BF','label'=>$scope==='terminal' ? 'Хранение — терминалу' : 'Хранение — клиенту',
-                        'category'=>'terminal-storage-'.$scope,'before'=>$prior,'after'=>$updated,
-                        'requestId'=>$request,'operationId'=>$operation]);
-                }
-            }
-            if ($services!==$before) {
-                $values['tripServices']=$services;
-                foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $column) {
-                    if (!empty($access[$column])) $writes[$column]=$amounts[$column]??'';
-                }
-                workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$record['id'],'row'=>$number,
-                    'column'=>'BL','label'=>'Услуги терминала','category'=>'terminal-services',
-                    'before'=>$before,'after'=>$services,'requestId'=>$request,'operationId'=>$operation]);
-            }
-            foreach ($writes as $column=>$value) {
-                $patch=vitrine_update_catalog_value($table,$record,$values,$column,$value,
-                    $row['values'][$column]??'',$user,'edit',$request,$operation,false,null,false);
-                if ($patch===null) continue;
-                if (isset($dates[$column])) $values['tripServiceDateEdits'][$column]=$patch['revision'];
-                $result['cells'][]=$patch;
-            }
-            wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
-            workspace_event('trip.services.changed',['tableSlug'=>$table['slug'],'row'=>$number]);
-        }
+        $result=$services!==$before || $dates || $storage!==$beforeStorage || $commission!==$beforeCommission || $clientPrices!==$beforeClientPrices
+            ? workspace_trip_services_persist($table,$record,$row,$access,$services,$dates,$storage,$commission,$clientPrices,$user,$request)
+            : ['cells'=>[]];
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$request,wjson($result)]);
         return $result;
     });
