@@ -43,7 +43,9 @@ function workspace_receivables_limit_state(?int $debt,?int $limit,bool $manual):
         'blocked'=>$manual,'overdue'=>$overdue,
         'limitText'=>$manual ? '—' : ($limit===null ? 'Не задан' : workspace_analytics_money($limit)),
         'debtText'=>workspace_analytics_money($debt),
-        'balance'=>$manual ? null : ($overdue ? ['text'=>$balance,'emphasized'=>true,'receivableOverdue'=>true] : $balance),
+        'balance'=>$manual
+            ? ['text'=>'РАБОТА ЗАБЛОКИРОВАНА','emphasized'=>true,'receivableBalanceWarning'=>true,'wrap'=>true]
+            : ($overdue ? ['text'=>$balance,'emphasized'=>true,'receivableBalanceWarning'=>true] : $balance),
     ];
 }
 
@@ -110,8 +112,7 @@ function workspace_receivables_table(array $query): array {
                 'blocked'=>$manuallyBlocked,'overdue'=>$overdue,
             ],
         ];
-        $blocked=$manuallyBlocked || $overdue;
-        $rows[]=[$blocked ? ['text'=>$label,'receivableBlocked'=>true,'receivableOverdue'=>$overdue] : $label,$debt,$limitCell,
+        $rows[]=[$overdue ? ['text'=>$label,'receivableOverdue'=>true] : $label,$debt,$limitCell,
             $state['balance']];
         $debtTotal+=$debt??0;
         if ($limit!==null) {
