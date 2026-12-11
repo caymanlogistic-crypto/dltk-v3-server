@@ -16,6 +16,7 @@
   const cancel=dialog.querySelector('[data-transport-cancel]');
   const copyData=dialog.querySelector('[data-transport-copy-data]');
   const clearAssignment=dialog.querySelector('[data-transport-clear-assignment]');
+  const clearExpense=dialog.querySelector('[data-transport-clear-expense]');
   const status=dialog.querySelector('[data-transport-status]');
   const fleetStatus=dialog.querySelector('[data-transport-fleet-status]');
   const saveError=dialog.querySelector('[data-transport-error]');
@@ -47,7 +48,7 @@
   }
   function assignmentWarning(state,carrierKey) {
     if (carrierKey!==state.originalCarrier) return {message:'Изменение перевозчика ещё не сохранено.',showModal:true};
-    if (!carrierKey) return state.data.clearAssignmentToken ?
+    if (!carrierKey) return (state.data.clearAssignmentToken || state.data.clearAssignmentExpenseToken) ?
       {message:'Для нового назначения сначала выберите перевозчика и сохраните расход в столбце Y.',showModal:false} :
       {message:'Перевозчик пока не назначен.',showModal:true};
     return state.data.expenseSaved ? null :
@@ -130,6 +131,8 @@
     save.disabled=state.saving || !state.ready;
     clearAssignment.hidden=!state.data.clearAssignmentToken || Boolean(carrierLocked);
     clearAssignment.disabled=state.saving || state.transportChanged || state.driverChanged || Object.keys(state.fieldStatuses).length>0;
+    clearExpense.hidden=!state.data.clearAssignmentExpenseToken || Boolean(carrierLocked);
+    clearExpense.disabled=clearAssignment.disabled;
     const useSavedTransport=!state.transportChanged && (carrierKey==='legacy' || state.legacyVehicle);
     state.preview=validTransport && validDriver && (carrierKey || driverKey || useSavedTransport) ? {
       ...(!useSavedTransport ? {transport:{carrierId:Number(carrierKey),tractor:tractorKey,trailer:trailerKey}} : {}),
@@ -270,6 +273,7 @@
     save.disabled=true;
     copyData.disabled=true;
     clearAssignment.hidden=true;
+    clearExpense.hidden=true;
     dialog.showModal();
     try {
       const url=window.VitrineGridScope.url('/api/vitrine/rows',{tripTransportRow:number});
@@ -321,7 +325,9 @@
         first.field.value=firstCharacter;
         first.field.dispatchEvent(new Event('input',{bubbles:true}));
       }
-      if (!data.clearAssignmentToken && state.assignmentWarning && ['O','P'].includes(origin.dataset.column)) explainOrder(state.assignmentWarning);
+      if (!data.clearAssignmentToken && !data.clearAssignmentExpenseToken && state.assignmentWarning && ['O','P'].includes(origin.dataset.column)) {
+        explainOrder(state.assignmentWarning);
+      }
     } catch (error) {
       if (signal.aborted) return;
       status.hidden=true;
@@ -362,9 +368,16 @@
     submit(state,{action:'clearCancelledTripTransport',row:Number(state.origin.dataset.row),rowToken:state.data.clearAssignmentToken});
   });
 
+  clearExpense.addEventListener('click',()=>{
+    const state=active;
+    if (!state?.data?.clearAssignmentExpenseToken || clearExpense.disabled) return;
+    submit(state,{action:'clearTripTransportAndExpense',row:Number(state.origin.dataset.row),rowToken:state.data.clearAssignmentExpenseToken});
+  });
+
   async function submit(state,payload) {
     const origin=state.origin;
-    const clearing=payload.action==='clearCancelledTripTransport';
+    const clearingExpense=payload.action==='clearTripTransportAndExpense';
+    const clearing=clearingExpense || payload.action==='clearCancelledTripTransport';
     const signature=JSON.stringify(payload);
     if (state.signature!==signature) {
       state.signature=signature;
@@ -386,7 +399,7 @@
         body:JSON.stringify({...payload,requestId:state.requestId})};
       const write=(window.VitrineTripDelivered?.write(fetch,url,options,{inlineExpenseHint}) ?? fetch(url,options)).then(readResult);
       const rowChange=write.then(value=>clearing || Boolean(value.createdRow || value.carrierChanged),()=>false);
-      if (clearing) window.VitrineRows.trackRowWrite(state.requestId,rowChange);
+      if (clearing) window.VitrineRows.trackRowWrite(state.requestId+(clearingExpense ? '.s' : ''),rowChange);
       else for (const field of ['o','s','p']) window.VitrineRows.trackRowWrite(state.requestId+'.'+field,rowChange);
       result=await write;
       if (!result.createdRow) {
@@ -401,7 +414,8 @@
         await window.VitrineRows.refreshManifest({keepViewport:true,filledDrafts:[origin.dataset.row]});
       } else if (clearing) {
         await window.VitrineRows.refreshManifest({keepViewport:true,rowIds:[payload.row]});
-        window.PlanexNotifications.show({tone:'success',message:'Машина и водитель сняты с рейса.'});
+        window.PlanexNotifications.show({tone:'success',message:clearingExpense ?
+          'Перевозчик, машина и водитель сняты. Расход очищен.' : 'Машина и водитель сняты с рейса.'});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));

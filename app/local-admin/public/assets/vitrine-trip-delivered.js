@@ -93,10 +93,11 @@
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
-  function confirmTransportClear() {
-    if (!showOrder('Снять машину и водителя?',
-      'Тягач, полуприцеп и водитель будут сняты с рейса. Перевозчик, доход и расход сохранятся.',
-      {confirmation:'Снять машину и водителя'})) return Promise.resolve(false);
+  function confirmTransportClear(withExpense) {
+    const action=withExpense ? 'Снять перевозчика и очистить расход' : 'Снять машину и водителя';
+    const message=withExpense ? 'Перевозчик, тягач, полуприцеп и водитель будут сняты с рейса, расход будет очищен. Доход сохранится.' :
+      'Тягач, полуприцеп и водитель будут сняты с рейса. Перевозчик, доход и расход сохранятся.';
+    if (!showOrder(action+'?',message,{confirmation:action})) return Promise.resolve(false);
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
@@ -116,7 +117,7 @@
       const key=delivered ? 'deliveredConfirmation' : clearTransport ? 'transportClearConfirmation' : 'carrierExpenseConfirmation';
       const body=JSON.parse(options.body);
       if (body[key]===error.details.token) return response;
-      if (!await (delivered ? confirm() : clearTransport ? confirmTransportClear() : confirmCarrier(error.details))) {
+      if (!await (delivered ? confirm() : clearTransport ? confirmTransportClear(error.details.withExpense) : confirmCarrier(error.details))) {
         throw Object.assign(new Error('Изменение отменено.'),{code:'trip_delivered_cancelled'});
       }
       options={...options,body:JSON.stringify({...body,[key]:error.details.token})};
