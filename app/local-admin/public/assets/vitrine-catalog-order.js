@@ -261,12 +261,15 @@
     const keys=window.VitrineRange?.rowSelection();
     if (!keys?.includes(source) || keys.length<2) return {};
     if (keys.length>100 || keys.some(key=>Number(key)<2)) {
-      return {selectionError:'Выберите до 100 сохранённых рейсов одного дня.'};
+      return {selectionNotice:'Выберите до 100 сохранённых рейсов одного дня.'};
+    }
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(day)) {
+      return {selectionNotice:'Выберите рейсы одного дня и перенесите их на другую дату.'};
     }
     try {
       const rows=await window.VitrineRows.readRangeRows(keys);
       if (rows.some(row=>row.dataset.tripDate!==day)) {
-        return {selectionError:'Выберите рейсы одного дня и перенесите их на другую дату.'};
+        return {selectionNotice:'Выберите рейсы одного дня и перенесите их на другую дату.'};
       }
       if (rows.some(row=>!row.dataset.rowToken)) {
         return {selectionError:'Один из выбранных рейсов недоступен. Выберите рейсы снова.'};
@@ -290,7 +293,7 @@
         bottom:Math.min(viewport.bottom,bounds.top+scroll.clientTop+scroll.clientHeight),
         id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
-      if (canChangeDay && !savedRowsOnly && /^20\d{2}-\d{2}-\d{2}$/.test(pointer.date)) {
+      if (canChangeDay && !savedRowsOnly) {
         pointer.selected=selectedTrips(pointer.source,pointer.date);
       }
       scroll.setPointerCapture(event.pointerId);
@@ -318,7 +321,7 @@
       stopPointer(Boolean(target));
       if (target) saveMove(source,{target:target.row,
         ...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {}),
-        date:target.day,after:target.after,sourceDate:date},null,tripPreview,target.day!==date ? selected : undefined);
+        date:target.day,after:target.after,sourceDate:date},null,tripPreview,selected);
     });
     const cancelPointer=event=>{if (pointer?.id===event.pointerId) stopPointer();};
     scroll.addEventListener('pointercancel',cancelPointer);
@@ -415,9 +418,15 @@
     body.setAttribute('data-quick-order-saving','');
     try {
       if (selected) {
-        const {selection,selectionError}=await selected;
+        const {selection,selectionError,selectionNotice}=await selected;
         if (!current()) return;
         if (selectionError) throw new Error(selectionError);
+        const notice=selectionNotice || (selection && move.date===move.sourceDate
+          ? 'Выбранные рейсы можно перенести только на другую дату.' : '');
+        if (notice) {
+          window.PlanexNotifications.show({tone:'info',message:notice});
+          return;
+        }
         if (selection) {
           move.selection=selection;
           window.VitrineRows.trackRowWrite(move.requestId,tripMove);
