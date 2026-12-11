@@ -2304,6 +2304,57 @@
     event.preventDefault();
     pasteText(cell,value,{inEditor,copiedCell,html,rowCopy,...options}).catch(error=>report(error.message || 'Не удалось вставить данные.','danger'));
   });
+  function canPasteTerminalServices(target) {
+    const range=window.VitrineRange;
+    return isActiveTripGrid && target?.dataset.column==='BL' && Boolean(range &&
+      target.querySelector('[data-trip-services-paste][data-trip-services-copy-version]') &&
+      !range.containsMany(target) && !range.rowSelection().length);
+  }
+
+  const terminalServicesAttempts=new Map();
+  async function pasteTerminalServices(target,source) {
+    if (window.VitrineTripDelivered?.blocked(target)) return;
+    const row=Number(target.dataset.row);
+    const previous=terminalServicesAttempts.get(row);
+    if (previous?.pending || pendingCells.has(target)) { report('Дождитесь сохранения ячейки.'); return; }
+    const version=target.querySelector('[data-trip-services-copy-version]')?.dataset.tripServicesCopyVersion;
+    if (!version) { report('Выберите BL действующего рейса с терминальными услугами.','info'); return; }
+    if (row===source.row) { report('Выберите BL другого рейса.','info'); return; }
+    // A live refresh may already show the write whose response was lost. Replay the original revision and ID.
+    const attempt=previous?.payload.source.row===source.row && previous.payload.source.version===source.version ? previous
+      : {payload:{action:'copyTripServices',requestId:crypto.randomUUID(),source,row,version}};
+    attempt.pending=true;
+    terminalServicesAttempts.set(row,attempt);
+    pendingCells.add(target);
+    target.setAttribute('aria-busy','true');
+    try {
+      await window.VitrineClipboardHistory?.settled();
+      const response=await fetch(window.VitrineGridScope.url('/api/vitrine/cell'),{method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(attempt.payload)});
+      const result=await response.json();
+      if (!response.ok && response.status>=400 && response.status<500 && response.status!==408 && result.error?.code) {
+        terminalServicesAttempts.delete(row);
+        throw Object.assign(new Error(result.error.message),{code:result.error.code});
+      }
+      if (!response.ok || !Array.isArray(result.cells)) throw new Error('Неполный ответ сервера.');
+      terminalServicesAttempts.delete(row);
+      for (const patch of result.cells) window.VitrineRows?.patch(patch);
+      window.VitrineRows?.refreshTripStorage(row,'BL');
+      window.VitrineRange?.pasted();
+      await window.VitrineClipboardHistory?.refreshAfterWrite();
+      report('Расчёт ТО перенесён.','success');
+    } catch (error) {
+      if (terminalServicesAttempts.get(row)===attempt) {
+        error=new Error('Не удалось получить подтверждение переноса расчёта ТО. Повторите вставку в ту же ячейку.');
+      }
+      reportTripChangeError(target,error,'Не удалось перенести расчёт ТО.');
+    } finally {
+      attempt.pending=false;
+      pendingCells.delete(target);
+      target.removeAttribute('aria-busy');
+    }
+  }
+
   async function pasteText(cell,value,{inEditor=false,copiedCell='',containerCell=false,copiedRange=false,literalCell=false,html='',rowCopy='',fromGrid=false}={}) {
     if (cell && !cell.isConnected && window.VitrineRows) {
       cell=await (isTripGrid ? window.VitrineRows.resolvePasteCell(cell) : window.VitrineRows.activate(cell));
@@ -2314,6 +2365,17 @@
     const range=window.VitrineRange;
     if (!inEditor && !active && range) {
       const selectedRange=range.containsMany(target);
+      if (target.dataset.column==='BL' && !copiedRange && canPasteTerminalServices(target)) {
+        const terminalSource=range.terminalServicesClipboardSource?.(value,html);
+        if (terminalSource) {
+          if (fromGrid) {
+            report('Не удалось прочитать буфер обмена. Для вставки расчёта нажмите Ctrl+V.','info');
+            return;
+          }
+          await pasteTerminalServices(target,terminalSource);
+          return;
+        }
+      }
       try {
         const rowOptions=selectableOrderRows ? window.VitrineRowClipboard?.pasteOptions(value,{html,rowCopy,fromGrid}) : null;
         if (rowOptions) {
@@ -2448,7 +2510,7 @@
     });
   },{passive:true});
   on(window,'resize', fitEditor);
-  window.VitrineGrid=Object.freeze({select,focusInitialTripCell,reveal,positionPanel,pasteText,clipboardCellOptions,clearUnavailableSelection,rememberCreatedTripRows,
+  window.VitrineGrid=Object.freeze({select,focusInitialTripCell,reveal,positionPanel,pasteText,clipboardCellOptions,canPasteTerminalServices,clearUnavailableSelection,rememberCreatedTripRows,
     tripSelection:()=>tripGridUsed ? remembered : null,
     openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),

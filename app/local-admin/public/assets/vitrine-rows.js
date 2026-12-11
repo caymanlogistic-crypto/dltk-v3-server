@@ -1211,9 +1211,13 @@
       refreshManifest({keepViewport:true,keepVisible,filtersChanged:true}).catch(report);
     },120);
   }
+  const terminalCalculationColumns=new Set([
+    'BA','BB','BC','BD','BE','BF','BG','BH','BI','BJ','BK','BL','BV',
+    'CJ','CK','CL','CM','CN','CO','CP','CQ','CR','CS','CT','DC','DD','DE','DN','DO',
+  ]);
   function refreshTerminalCalculationFilters() {
     const filters=JSON.parse(appliedColumnFilters);
-    if (['BL','DC','DD','DE'].some(column=>Object.hasOwn(filters,column))) refreshActiveColumnFilters();
+    if (Object.keys(filters).some(column=>terminalCalculationColumns.has(column))) refreshActiveColumnFilters();
   }
   let rowsReloadGeneration=0,loadedReloadGeneration=0,mountedReloadGeneration=0,fullReloadGeneration=0;
   const rowsToReload=new Map();
@@ -1304,7 +1308,7 @@
     for (const id of rowIds) rowsToReload.set(id,rowsReloadGeneration);
     if (rowRangeSets.length) rowRangesToReload.set(rowsReloadGeneration,rowRangeSets);
     if (restoration!==undefined) pendingRestoration=restoration ? {
-      values:restoration.values,generation:rowsReloadGeneration,slots:restoration.slots??[],
+      values:restoration.values,generation:rowsReloadGeneration,slots:restoration.slots??[],focus:restoration.focus,
       targets:restoration.targets && new Map(restoration.targets.map(target=>[String(target.row),{
         columns:new Set(target.columns),restored:target.restored,fullRow:target.fullRow
       }]))
@@ -1444,11 +1448,13 @@
           terminalPickupFilter.dispatchEvent(new Event('vitrine:terminal-pickup-filter-changed'));
         }
         setCounts();
-        const top=hadRows && preserveViewport && !preserveLiveWindow && !searchChanged && !filterChanged
+        const restoredFocus=pendingRestoration?.focus;
+        const keepRestoredFocus=restoredFocus && document.activeElement===restoredFocus && positions.has(restoredFocus.dataset.row);
+        const top=hadRows && (preserveViewport || keepRestoredFocus) && !preserveLiveWindow && !searchChanged && !filterChanged
           ? physicalViewport.top : viewportTop(preserveLiveWindow ? physicalViewport : viewport);
         if (preserveLiveWindow && keepMountedTripWindow(previousWindow,top,reloadGeneration)) continue;
         viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,
-          keepFocus:preserveLiveWindow||scopedRefresh,scopedRefresh,selectionChanged};
+          keepFocus:preserveLiveWindow||scopedRefresh||keepRestoredFocus,scopedRefresh,selectionChanged};
         await render();
       }while(refreshAgain);
     })().finally(()=>{
@@ -1654,6 +1660,10 @@
               const output=cell.querySelector('[data-trip-services-value],[data-settlement-amount],[data-trip-delivered-value]')||cell;
               output.textContent=result.value;
               updateSettlementAmount(output,result.value);
+              if (cell.dataset.column==='BL' && terminalButton) {
+                if (result.copyVersion) terminalButton.dataset.tripServicesCopyVersion=result.copyVersion;
+                else delete terminalButton.dataset.tripServicesCopyVersion;
+              }
               const clientTotal=cell.querySelector('[data-trip-services-client-total]');
               if (clientTotal) {
                 const processing=cell.querySelector('[data-trip-services-client-processing]');
