@@ -80,11 +80,16 @@ function workspace_analytics_require_column_order(mixed $order,array $columns): 
     }
 }
 
-function workspace_analytics_personal_column_order(string $directoryKey,array $columns,?array $body): array {
+function workspace_analytics_personal_column_order(string $directoryKey,array $columns,?array $body,?string $legacyAttemptKey=null): array {
     $grid=['slug'=>'analytics','directoryKey'=>$directoryKey,'personalLayoutForAdmin'=>true,
         'columns'=>array_map(static fn(string $key): array=>['letter'=>$key],$columns)];
     $personal=$body!==null ? workspace_preferences($grid,$body)['layoutOverrides']
         : workspace_layout_overrides($grid,workspace_read_preferences($grid,(int)workspace_current_user()['id']));
+    if (!isset($personal['order']) && $legacyAttemptKey!==null) {
+        $legacy=array_replace($grid,['directoryKey'=>$legacyAttemptKey,'columnOrderVersion'=>1,'columnOrderAfter'=>['c2'=>['c8']]]);
+        $saved=workspace_read_preferences($legacy,(int)workspace_current_user()['id']);
+        $personal=workspace_layout_overrides($legacy,$saved);
+    }
     return $personal['order']??$columns;
 }
 
@@ -159,7 +164,14 @@ function workspace_analytics_column_order_preferences(array $query,?array $body)
         workspace_analytics_require_column_order($changes['order'],$columns);
     }
     $key=workspace_analytics_order_directory_key($direction,$report,$part,$shape);
-    return ['order'=>workspace_analytics_personal_column_order($key,$columns,$body)];
+    $legacyAttemptKey=null;
+    if ($body===null && $report==='expense-attempts' && $part==='main' && $columns===WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_COLUMNS) {
+        $legacyHeaders=array_values(array_diff(WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_HEADERS,['Перевозчик']));
+        $legacyColumns=array_values(array_diff($columns,['c8']));
+        $legacyShape=workspace_analytics_column_shape($legacyHeaders,$legacyColumns);
+        $legacyAttemptKey=workspace_analytics_order_directory_key($direction,$report,$part,$legacyShape);
+    }
+    return ['order'=>workspace_analytics_personal_column_order($key,$columns,$body,$legacyAttemptKey)];
 }
 
 function workspace_analytics_date(string $value): string {

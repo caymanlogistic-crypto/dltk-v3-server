@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_HEADERS=['Рейс','Загрузка','Клиент','Перевозчик','Сотрудник',
+    'Попыток','Попытка, МСК','Посл. ввод','Расход'];
+const WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_COLUMNS=['c0','c1','c2','c8','c3','c4','c5','c6','c7'];
+
 function workspace_analytics_expense_attempt_counts(array $tripIds,string $today): array {
     if (!$tripIds) return [0,0];
     $start=(new DateTimeImmutable($today,workspace_activity_moscow()))->setTimezone(new DateTimeZone('UTC'));
@@ -70,12 +74,14 @@ function workspace_analytics_expense_attempts(array $table,array $trips,?string 
         $trip=$group['trip'];
         $link=workspace_analytics_drill('№'.$trip['row'],['primary'=>$key]);
         if ($group['lastAttempt']->format('Y-m-d')===$today) $link['today']=true;
-        $rows[]=[$link,workspace_analytics_date($trip['date']),$trip['values']['B']??null,$group['actor'],$group['count'],
+        $rows[]=[$link,workspace_analytics_date($trip['date']),$trip['values']['B']??null,$trip['values']['S']??null,
+            $group['actor'],$group['count'],
             $group['lastAttempt']->format('d.m.Y H:i:s'),
             workspace_analytics_money($group['lastExpense']),workspace_analytics_money(workspace_trip_amount_minor($trip['values']['Y']??null))];
     }
     return workspace_analytics_table('Подбор ставки',
-        ['Рейс','Загрузка','Клиент','Сотрудник','Попыток','Попытка, МСК','Посл. ввод','Расход'],$rows,
+        WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_HEADERS,$rows,
         'Отклонённые ставки по рейсам выбранной недели. Суммы ввода и сохранённый расход показаны с НДС. Сверху последние попытки сохранить расход.',
-        [4,6,7],['Итого · рейсов: '.count($affected),'','','',$count],sortByClient:false)+['expenseAttemptCounts'=>[$count,$todayCount]];
+        [5,7,8],['Итого · рейсов: '.count($affected),'','','','',$count],sortByClient:false)
+        +['columnKeys'=>WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_COLUMNS,'expenseAttemptCounts'=>[$count,$todayCount]];
 }
