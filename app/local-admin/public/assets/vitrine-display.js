@@ -304,7 +304,8 @@
       cell.toggleAttribute('data-global-margin-rule',cell.textContent===globalRuleLabel);
     }
     const style = cell.style;
-    const namedFill = style.getPropertyValue('--catalog-fill').trim() || style.getPropertyValue('--order-status-fill').trim();
+    const namedFill = style.getPropertyValue('--catalog-fill').trim() || style.getPropertyValue('--order-status-fill').trim() ||
+      style.getPropertyValue('--multiple-consignees-fill').trim();
     const shown = color(namedFill);
     if (cell.dataset.kind==='slot') cell.toggleAttribute('data-slot-request',!shown && cell.textContent==='Слот?');
     if (shown) {
@@ -338,7 +339,7 @@
       table.style.setProperty('--vitrine-preset-green-ink',ink(shown));
     }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
-    table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"]').forEach(paintCell);
+    table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"],td[style*="--multiple-consignees-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));
   }
   function applyOrder(order) {

@@ -2,6 +2,20 @@
 declare(strict_types=1);
 
 const WORKSPACE_TRIP_OBSERVER_EDO_COLUMN = 'DP';
+const WORKSPACE_TRIP_ORDERED_EDO_PARTIES = [
+    'AE'=>['ids'=>'tripConsigneeIds','labels'=>'tripConsignees','input'=>'consigneeLabels'],
+    'AG'=>['ids'=>'tripObserverIds','labels'=>'tripObservers','input'=>'observerLabels'],
+];
+
+function workspace_trip_consignee_fill(array $ids): ?string {
+    return count($ids)>1 ? workspace_directory_color('Синий') : null;
+}
+
+function workspace_trip_edo_party_names(string $field): array {
+    return $field==='AE'
+        ? ['field'=>'Грузополучатель','plural'=>'грузополучателей','single'=>'грузополучатель']
+        : ['field'=>'Наблюдатель','plural'=>'наблюдателей','single'=>'наблюдатель'];
+}
 
 function workspace_edo_party_roles(): array {
     return ['G'=>'Грузоотправитель','H'=>'Заказчик','I'=>'Грузополучатель','J'=>'Наблюдатель'];
@@ -87,26 +101,31 @@ function workspace_edo_party_profiles(int $catalogId): array {
 function workspace_edo_party_assert_roles(array $before,array $after,int $id): void {
     foreach (workspace_edo_party_links() as $field=>[$role]) {
         if (($before[$role]??'Нет')!=='Да' || ($after[$role]??'Нет')==='Да') continue;
-        $count=$field==='AG' ? workspace_trip_observer_usage($id)
+        $count=isset(WORKSPACE_TRIP_ORDERED_EDO_PARTIES[$field]) ? workspace_trip_ordered_party_usage($id,$field)
             : (int)wquery('SELECT COUNT(*) FROM record_references WHERE entry_id=? AND field_key=?',[$id,$field])->fetchColumn();
         if ($count) throw new ApiError('entry_in_use','Роль «'.workspace_edo_party_roles()[$role].'» используется в рейсах: '.$count.'.',409);
     }
 }
 
-function workspace_trip_observer_usage(int $entryId): int {
+function workspace_trip_ordered_party_usage(int $entryId,?string $field=null): int {
+    $fields=$field===null ? WORKSPACE_TRIP_ORDERED_EDO_PARTIES : [$field=>WORKSPACE_TRIP_ORDERED_EDO_PARTIES[$field]];
+    $condition=[];
+    $parameters=[];
+    foreach ($fields as $column=>$definition) {
+        $condition[]="(EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id AND ref.field_key=? AND ref.entry_id=?)
+            OR JSON_CONTAINS(r.values_json,CAST(? AS JSON),?))";
+        array_push($parameters,$column,$entryId,$entryId,'$.'.$definition['ids']);
+    }
     return (int)wquery("SELECT COUNT(*) FROM records r JOIN table_definitions t ON t.id=r.table_id
-        WHERE t.slug='vyvoz' AND (
-            EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id AND ref.field_key='AG' AND ref.entry_id=?)
-            OR JSON_CONTAINS(r.values_json,CAST(? AS JSON),'$.tripObserverIds')
-        )",[$entryId,$entryId])->fetchColumn();
+        WHERE t.slug='vyvoz' AND (".implode(' OR ',$condition).')',$parameters)->fetchColumn();
 }
 
-function workspace_trip_observer_ids(array $values,int $primary=0): array {
-    $ids=$values['tripObserverIds']??[];
+function workspace_trip_ordered_party_ids(string $field,array $values,int $primary=0): array {
+    $ids=$values[WORKSPACE_TRIP_ORDERED_EDO_PARTIES[$field]['ids']]??[];
     return $ids ?: ($primary ? [$primary] : []);
 }
 
-function workspace_trip_observer_directory(int $catalogId,bool $fresh=false): array {
+function workspace_trip_ordered_party_directory(int $catalogId,bool $fresh=false): array {
     static $cache=[];
     if (!$fresh && isset($cache[$catalogId])) return $cache[$catalogId];
     $parties=[];
@@ -118,17 +137,23 @@ function workspace_trip_observer_directory(int $catalogId,bool $fresh=false): ar
         $parties[(int)$row['id']]=[
             'label'=>workspace_edo_party_label($row['name'],$profile),
             'operator'=>workspace_edo_party_operator($profile),
-            'available'=>(bool)$row['active'] && ($profile['J']??null)==='Да',
+            'active'=>(bool)$row['active'],
+            'roles'=>array_intersect_key($profile,workspace_edo_party_roles()),
         ];
     }
     return $cache[$catalogId]=$parties;
 }
 
-function workspace_trip_observer_labels(array $ids,array $directory): array {
+function workspace_trip_ordered_party_available(string $field,array $party): bool {
+    $role=workspace_edo_party_links()[$field][0];
+    return !empty($party['active']) && ($party['roles'][$role]??null)==='Да';
+}
+
+function workspace_trip_ordered_party_labels(array $ids,array $directory): array {
     return array_map(static fn(int $id): string=>$directory[$id]['label']??'—',$ids);
 }
 
-function workspace_trip_observer_operators(array $ids,array $directory): string {
+function workspace_trip_ordered_party_operators(array $ids,array $directory): string {
     $keepPosition=count($ids)>1;
     return implode(' · ',array_map(static function (int $id) use ($directory,$keepPosition): string {
         $operator=$directory[$id]['operator']??'';
@@ -136,24 +161,28 @@ function workspace_trip_observer_operators(array $ids,array $directory): string 
     },$ids));
 }
 
-function workspace_trip_observer_input(mixed $labels): array {
+function workspace_trip_ordered_party_input(string $field,mixed $labels): array {
+    $names=workspace_trip_edo_party_names($field);
+    $error=$field==='AG' ? 'invalid_observers' : 'invalid_consignees';
     if (!is_array($labels) || !array_is_list($labels) || count($labels)>50) {
-        throw new ApiError('invalid_observers','Выберите до 50 наблюдателей из справочника.');
+        throw new ApiError($error,'Выберите до 50 '.$names['plural'].' из справочника.');
     }
     foreach ($labels as $label) {
         if (!is_string($label) || trim($label)==='' || mb_strlen($label)>512) {
-            throw new ApiError('invalid_observers','Выберите наблюдателей из справочника.');
+            throw new ApiError($error,'Выберите '.$names['plural'].' из справочника.');
         }
     }
     return $labels;
 }
 
-function workspace_trip_observer_selection(array $ids,array $retained,array $directory,array $link): array {
+function workspace_trip_ordered_party_selection(string $field,array $ids,array $retained,array $directory,array $link): array {
     if (count($ids)!==count(array_unique($ids))) {
-        throw new ApiError('invalid_observers','Один наблюдатель может быть выбран только один раз.');
+        $names=workspace_trip_edo_party_names($field);
+        throw new ApiError($field==='AG' ? 'invalid_observers' : 'invalid_consignees',
+            'Один '.$names['single'].' может быть выбран только один раз.');
     }
     foreach ($ids as $id) {
-        if (empty($directory[$id]['available']) && !in_array($id,$retained,true)) {
+        if (!workspace_trip_ordered_party_available($field,$directory[$id]??[]) && !in_array($id,$retained,true)) {
             throw new ApiError('invalid_reference',$link['invalid']);
         }
     }

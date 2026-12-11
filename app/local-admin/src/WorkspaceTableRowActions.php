@@ -105,13 +105,14 @@ function workspace_set_trip_row_grey(array $body): array {
     $token=$body['rowToken']??null;
     $request=$body['requestId']??null;
     $draftAnchor=$body['draftAnchor']??null;
+    $draftTransit=($body['draftTransit']??false)===true;
     if (!is_int($row) || ($row<2 && !($table['slug']==='vyvoz' && workspace_trip_draft_key($row))) ||
         !is_bool($grey) || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D',$token) ||
         !is_string($request) || !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/Di',$request)) {
         throw new ApiError('invalid_row','Проверьте выбранную строку.');
     }
     $actor=workspace_current_user()['id'];
-    return workspace_transaction(static function () use ($table,$row,$grey,$token,$draftAnchor,$request,$actor): array {
+    return workspace_transaction(static function () use ($table,$row,$grey,$token,$draftAnchor,$draftTransit,$request,$actor): array {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$request])->fetchColumn();
         if ($cached!==false) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
         $draft=$row<0 ? $row : null;
@@ -120,7 +121,8 @@ function workspace_set_trip_row_grey(array $body): array {
             if (!$template || !hash_equals($template['baseHash'],$token)) workspace_directory_conflict();
             $day=workspace_trip_whole_row_day($table,$draft,$draftAnchor);
             if (!$grey) return ['row'=>$row,'rowToken'=>$token,'grey'=>false,'changed'=>false];
-            $row=workspace_create_record($table,null,$day==='flat' ? null : $day,true);
+            $tripStatus=$draftTransit ? workspace_trip_transit_draft_status($table,$draft) : null;
+            $row=workspace_create_record($table,null,$day==='flat' ? null : $day,true,tripStatus:$tripStatus);
             if (workspace_trip_is_general_draft($draft)) {
                 workspace_trip_retire_general_drafts($table['id'],[$draft]);
             } else {

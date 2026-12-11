@@ -473,6 +473,21 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
         array_column(workspace_trip_view_columns($columns,'terminal-expenses'),'letter')===['AG','AH'] &&
         array_column(workspace_trip_view_columns($columns,'counterparty-settlements'),'letter')===['AG','AH'],
         'The observer operator only expands the main trip view');
+    $parties=[
+        1=>['label'=>'A','operator'=>'Контур','active'=>true,'roles'=>['I'=>'Да','J'=>'Нет']],
+        2=>['label'=>'B','operator'=>'','active'=>true,'roles'=>['I'=>'Да','J'=>'Да']],
+        3=>['label'=>'C','operator'=>'Контур','active'=>true,'roles'=>['I'=>'Да','J'=>'Да']],
+    ];
+    verify(workspace_trip_ordered_party_ids('AE',['tripObserverIds'=>[3]],1)===[1] &&
+        workspace_trip_ordered_party_ids('AE',['tripConsigneeIds'=>[3,2,1]],1)===[3,2,1],
+        'AE keeps its own ordered list and the old primary reference as a fallback');
+    verify(workspace_trip_ordered_party_operators([3,2,1],$parties)==='Контур · — · Контур' &&
+        workspace_trip_ordered_party_operators([2],$parties)==='',
+        'AF keeps missing and repeated operators in a list and a blank for a single missing operator');
+    verify(workspace_trip_ordered_party_available('AE',$parties[1]) &&
+        !workspace_trip_ordered_party_available('AG',$parties[1]),
+        'The consignee and observer role constraints are independent');
+
     $currentTable=['id'=>1,'slug'=>'vyvoz','title'=>'Автовывоз'];
     $data=['table'=>$currentTable,'tripDateToday'=>'2026-12-03','tripGeneralDrafts'=>[]];
     $columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],

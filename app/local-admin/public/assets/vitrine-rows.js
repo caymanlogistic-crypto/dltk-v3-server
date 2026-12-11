@@ -245,6 +245,7 @@
   function createGeneralDraft(key) {
     const row=inlineDraftTemplate.cloneNode(true);
     setTripDraftKey(row,String(key),Math.abs(key));
+    if (activeTrips && manifestToday) row.dataset.tripTransitDraft='';
     return row;
   }
   function syncGeneralDrafts(keys) {

@@ -15,13 +15,14 @@
     finally { busy=false; }
   }
 
-  function payload(cell,value) {
+  function payload(cell,value,allowTransitDraft=true) {
     const draft=cell.closest('[data-trip-draft]');
     const anchor=draft?.dataset.tripDraftAnchor;
     return {row:Number(cell.dataset.row),column:cell.dataset.column,value,
       revision:Number(cell.dataset.revision),baseHash:cell.dataset.base,
       ...(anchor ? {draftAnchor:Number(anchor)} : {}),
-      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
+      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {}),
+      ...(allowTransitDraft && draft?.hasAttribute('data-trip-transit-draft') ? {draftTransit:true} : {})};
   }
 
   function cellAt(row,column) {
@@ -143,6 +144,7 @@
     return transaction(async ()=>{
       const anchorRow=Number(anchor.dataset.row);
       const wholeRows=options?.wholeRows===true;
+      const transitAnchor=Boolean(anchor.closest('tr')?.matches('[data-trip-transit-draft],[data-trip-date="transit"]'));
       const insertBefore=wholeRows ? anchorRow : undefined;
       const draftAnchor=wholeRows && anchorRow<0 ? anchor.closest('[data-trip-draft]')?.dataset.tripDraftAnchor : null;
       const insertBeforeDraftAnchor=draftAnchor ? Number(draftAnchor) : undefined;
@@ -208,7 +210,7 @@
             const address=cellAt(row,'K');
             if (address && range.cellText(address)!=='') addressSnapshots.set(key,rememberBefore(address));
           }
-          changes.push({...change,payload:{...payload(cell,value),...(ref ? {source:ref} : {}),
+          changes.push({...change,payload:{...payload(cell,value,!wholeRows || transitAnchor),...(ref ? {source:ref} : {}),
             ...(transportCopy ? {transportRevisions:range.transportRevisions(row)} : {})}});
         }
       }
@@ -227,7 +229,7 @@
         const {initial,before,reset,fieldColorStatus}=change;
         const key=initial.row+':'+initial.column;
         const {cell,result}=saved.get(key);
-        if (result.transportCopied || Array.isArray(result.tripObservers) || (tripGrid && initial.column==='Y' && change.payload.source?.column==='Y')) blocked=true;
+        if (result.transportCopied || (Array.isArray(result.tripObservers) || Array.isArray(result.tripConsignees)) || (tripGrid && initial.column==='Y' && change.payload.source?.column==='Y')) blocked=true;
         const createdRow=createdRows[initial.row];
         if (createdRow) {
           history.push({row:createdRow,column:initial.column,value:'',reset:false,

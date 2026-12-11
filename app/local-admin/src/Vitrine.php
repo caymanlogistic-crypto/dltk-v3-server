@@ -427,15 +427,17 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
             'copiedTripBrands'=>$column==='O' ? workspace_trip_transport_saved_brands($sourceRow) : []];
     }
     $link=$specialLinks[$column]??null;
-    if ($column==='AG' && ($link['kind']??null)==='edo-counterparties' &&
-        ($source['column']??null)==='AG' && ($source['table']??'vyvoz')==='vyvoz') {
+    $orderedParty=WORKSPACE_TRIP_ORDERED_EDO_PARTIES[$column]??null;
+    if ($data['table']['slug']==='vyvoz' && $orderedParty && ($link['kind']??null)==='edo-counterparties' &&
+        ($source['column']??null)===$column && ($source['table']??'vyvoz')==='vyvoz') {
         workspace_require('catalog',(string)$link['id'],'view',$data['table']['id']);
-        if ($sourceRow===null || vitrine_verified_trip_copy($data['table'],'AG',$value,$source,[$sourceRow])===null ||
+        if ($sourceRow===null || vitrine_verified_trip_copy($data['table'],$column,$value,$source,[$sourceRow])===null ||
             !vitrine_trip_copy_row_visible($data['table'],$sourceRow)) {
             throw new ApiError('revision_conflict','Данные исходного рейса изменились. Скопируйте ячейку заново.',409);
         }
-        $ids=$sourceRow['tripObserverIds']??[];
-        return $ids ? ['copiedTripObservers'=>$ids] : ['legacyTripObserver'=>true];
+        $ids=$sourceRow[$orderedParty['ids']]??[];
+        if ($ids) return ['copiedTripOrderedPartyIds'=>$ids];
+        if ($column==='AG') return ['legacyTripOrderedParty'=>true];
     }
     $historicalLink=$genericBinding!==null ? ['id'=>$genericBinding,'kind'=>'generic']
         : ($link!==null && $link['kind']===(VITRINE_HISTORICAL_COPY_CATALOGS[$column]??null) ? $link : null);
@@ -665,7 +667,8 @@ function vitrine_save_cell_request(): never {
 }
 
 function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceRows=null,
-    bool $batchTripDateEvents=false,?Closure $collectCarrierEffect=null,bool $replaceTripExpense=false): array {
+    bool $batchTripDateEvents=false,?Closure $collectCarrierEffect=null,bool $replaceTripExpense=false,
+    bool $createdInTransit=false): array {
     if (!is_array($body) || !is_int($body['row'] ?? null) || !is_string($body['column'] ?? null) || !is_string($body['value'] ?? null) || mb_strlen($body['value'])>20000 || !is_int($body['revision'] ?? null) || $body['revision']<0 || !is_string($body['baseHash'] ?? null) || !is_bool($body['reset'] ?? null)) throw new ApiError('invalid_edit','Некорректные данные ячейки или текст длиннее 20 000 символов.');
     $rangeEdit = $data !== null;
     $transportCopy=!$body['reset'] && $body['value']!=='' && workspace_trip_transport_copy_source($body['paste']['source']??null,$body['column']);
@@ -836,6 +839,8 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         $comparison['draftAnchor']=$body['draftAnchor']??null;
         $comparison['draftDaySlot']=($body['draftDaySlot']??null)===true;
     }
+    if ($body['row']<0 && ($body['draftTransit']??false)===true) $comparison['draftTransit']=true;
+    if ($createdInTransit) $comparison['createdInTransit']=true;
     if ($formulaField) $comparison['tripFormula']=$formula;
     if ($copiedExpense!==null) $comparison['copiedExpense']=$copiedExpense;
     if ($expenseVatInput!==null) {
@@ -864,13 +869,17 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         }
         $comparison['dropoffDetails']=workspace_dropoff_flight_details($body['dropoffDetails']);
     }
-    if (array_key_exists('observerLabels',$body)) {
-        $observerBinding=$data['table']['slug']==='vyvoz' ? (vitrine_catalog_links($data['table'])['AG']['id']??null) : null;
-        if ($observerBinding===null || $body['column']!=='AG' || $body['reset'] || $clear || isset($body['paste'])) {
-            throw new ApiError('invalid_observers','Откройте поле «Наблюдатель» и выберите записи.');
+    foreach (WORKSPACE_TRIP_ORDERED_EDO_PARTIES as $column=>$definition) {
+        $input=$definition['input'];
+        if (!array_key_exists($input,$body)) continue;
+        $binding=$data['table']['slug']==='vyvoz' ? (vitrine_catalog_links($data['table'])[$column]??null) : null;
+        if (($binding['kind']??null)!=='edo-counterparties' || $body['column']!==$column || $body['reset'] || $clear || isset($body['paste'])) {
+            $name=workspace_trip_edo_party_names($column)['field'];
+            throw new ApiError($column==='AG' ? 'invalid_observers' : 'invalid_consignees',
+                'Откройте поле «'.$name.'» и выберите записи.');
         }
-        workspace_require('catalog',(string)$observerBinding,'view',$data['table']['id']);
-        $comparison['observerLabels']=workspace_trip_observer_input($body['observerLabels']);
+        workspace_require('catalog',(string)$binding['id'],'view',$data['table']['id']);
+        $comparison[$input]=workspace_trip_ordered_party_input($column,$body[$input]);
     }
     if (array_key_exists('unloadPoints',$body)) {
         if ($data['table']['slug']!=='vyvoz' || $body['column']!=='K' || $body['reset'] ||

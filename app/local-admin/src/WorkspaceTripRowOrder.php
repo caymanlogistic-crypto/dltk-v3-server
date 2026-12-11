@@ -324,6 +324,15 @@ function workspace_trip_row_reorder(): never {
         throw new ApiError('invalid_order','Выберите строку и день для переноса.');
     }
     $crossesDay=$sourceDate!==$date;
+    if (array_key_exists('selection',$move)) {
+        if ($international || !$crossesDay || !workspace_trip_move_date_valid($sourceDate) || !workspace_trip_move_date_valid($date) ||
+            !workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate']) {
+            throw new ApiError('invalid_order','Выберите рейсы одного дня и перенесите их на другую дату.');
+        }
+        workspace_require('field',$dateField,'edit',$table['id']);
+        json_response(workspace_trip_reorder_selection($table,$move['selection'],$source,$sourceDate,$date,
+            $target,$draftTarget,$after,$requestId));
+    }
     if ($international && ($source<=1 || $draftTarget!==null ||
         in_array('flat',[$sourceDate,$date],true) || in_array('general',[$sourceDate,$date],true) ||
         ($crossesDay && (!workspace_trip_move_date_valid($sourceDate) || !workspace_trip_move_date_valid($date))))) {
@@ -398,25 +407,11 @@ function workspace_trip_row_reorder(): never {
         if ($crossesDay) {
             $data=vitrine_data([$source],table:$table);
             $row=$data['rows'][0];
-            $blank=!$international && !workspace_trip_values_have_content(json_decode(
-                wquery('SELECT values_json FROM records WHERE id=?',[$recordId])->fetchColumn(),true,512,JSON_THROW_ON_ERROR));
-            if ($blank) workspace_trip_set_display_day($table['id'],$source,$date);
-            else {
-                $original=$row['originalValues'][$dateField]??'';
-                $value=$international ? (new DateTimeImmutable($date))->format('d.m.Y') : workspace_trip_date_display($date);
-                $compactKind=$international ? 'documentDate' : 'date';
-                $saved=vitrine_store(['action'=>'save','row'=>$source,'column'=>$dateField,
-                    'value'=>$value,'revision'=>$row['edits'][$dateField]['revision']??0,'reset'=>false,
-                    'original'=>$original,'currentValue'=>$row['values'][$dateField]??'','compactKind'=>$compactKind,
-                    'requestId'=>$requestId.'-date','tripMove'=>true],table:$table);
-                if ($sourcePlacement!==null) {
-                    wquery("UPDATE records SET values_json=JSON_REMOVE(values_json,'$.tripClipboardDay'),updated_at=UTC_TIMESTAMP(6)
-                        WHERE id=? AND JSON_CONTAINS_PATH(values_json,'one','$.tripClipboardDay')",[$recordId]);
-                }
-                $result['dateCell']=['row'=>$source,'column'=>$dateField,'value'=>vitrine_compact_display($saved['value'],$compactKind),
-                    'revision'=>$saved['revision'],'edited'=>$saved['edited'],'original'=>$original,'baseHash'=>$row['baseHash']]
-                    +array_intersect_key($saved,['rowToken'=>true,'rowVersion'=>true]);
-            }
+            $values=$international ? [] : json_decode(
+                wquery('SELECT values_json FROM records WHERE id=?',[$recordId])->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+            $dateCell=workspace_trip_reorder_date_cell($table,$row,$recordId,$values,$sourcePlacement,$date,$dateField,
+                $requestId.'-date',$international);
+            if ($dateCell!==null) $result['dateCell']=$dateCell;
             $oldOrder=array_values(array_diff($ordered[$sourceDate],[$source]));
             $nextGroups[$sourceDate]=$oldOrder;
             $nextRanks[$sourceDate]=workspace_trip_remove_positions($ranks[$sourceDate]??[],$ordered[$sourceDate],[$source]);
@@ -454,6 +449,111 @@ function workspace_trip_row_reorder(): never {
         return $result;
     },true);
     json_response($result);
+}
+
+function workspace_trip_reorder_date_cell(array $table,array $row,int $recordId,array $values,?string $placement,
+    string $date,string $dateField,string $request,bool $international=false): ?array {
+    $number=$row['rowIndex'];
+    if (!$international && !workspace_trip_values_have_content($values)) {
+        workspace_trip_set_display_day($table['id'],$number,$date);
+        return null;
+    }
+    $original=$row['originalValues'][$dateField]??'';
+    $value=$international ? (new DateTimeImmutable($date))->format('d.m.Y') : workspace_trip_date_display($date);
+    $kind=$international ? 'documentDate' : 'date';
+    $saved=vitrine_store(['action'=>'save','row'=>$number,'column'=>$dateField,
+        'value'=>$value,'revision'=>$row['edits'][$dateField]['revision']??0,'reset'=>false,
+        'original'=>$original,'currentValue'=>$row['values'][$dateField]??'','compactKind'=>$kind,
+        'requestId'=>$request,'tripMove'=>true],table:$table);
+    if ($placement!==null) {
+        wquery("UPDATE records SET values_json=JSON_REMOVE(values_json,'$.tripClipboardDay'),updated_at=UTC_TIMESTAMP(6)
+            WHERE id=? AND JSON_CONTAINS_PATH(values_json,'one','$.tripClipboardDay')",[$recordId]);
+    }
+    return ['row'=>$number,'column'=>$dateField,'value'=>vitrine_compact_display($saved['value'],$kind),
+        'revision'=>$saved['revision'],'edited'=>$saved['edited'],'original'=>$original,'baseHash'=>$row['baseHash']]
+        +array_intersect_key($saved,['rowToken'=>true,'rowVersion'=>true]);
+}
+
+function workspace_trip_reorder_selection(array $table,mixed $selection,int $source,string $sourceDate,string $date,
+    ?int $target,?int $draft,bool $after,string $request): array {
+    if (!is_array($selection) || !array_is_list($selection) || count($selection)<2 || count($selection)>100) {
+        throw new ApiError('invalid_order','Выберите от 2 до 100 сохранённых рейсов одного дня.');
+    }
+    $tokens=[];
+    foreach ($selection as $item) {
+        $number=$item['row']??null;
+        $token=$item['rowToken']??null;
+        if (!is_int($number) || $number<2 || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D',$token) ||
+            isset($tokens[$number])) {
+            throw new ApiError('invalid_order','Проверьте выбранные рейсы и выделите их снова.');
+        }
+        $tokens[$number]=$token;
+    }
+    if (!isset($tokens[$source]) || ($target!==null && isset($tokens[$target]))) {
+        throw new ApiError('invalid_order','Перетащите выбранные рейсы за ручку одной из выделенных строк.');
+    }
+    $actor=workspace_current_user()['id'];
+    return workspace_transaction(static function() use ($table,$tokens,$sourceDate,$date,$target,$draft,$after,$request,$actor): array {
+        $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$request])->fetchColumn();
+        if ($cached!==false) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
+        $numbers=array_keys($tokens);
+        $days=[$sourceDate,$date];
+        $members=workspace_trip_order_members($table,$days);
+        $ranks=workspace_trip_row_order_ranks($days,$table['id']);
+        $groups=workspace_trip_row_order_apply($members,$table['id'],$ranks);
+        if (array_values(array_intersect($groups[$sourceDate],$numbers))!==$numbers ||
+            ($target!==null && !in_array($target,$groups[$date],true))) {
+            throw new ApiError('revision_conflict','День или порядок выбранных рейсов изменился. Выберите рейсы снова.',409);
+        }
+        $slots=implode(',',array_fill(0,count($numbers),'?'));
+        $records=array_column(wquery("SELECT id,row_num,updated_at,archived,values_json FROM records
+            WHERE table_id=? AND archived=FALSE AND row_num IN ($slots) FOR UPDATE",[$table['id'],...$numbers])->fetchAll(),null,'row_num');
+        foreach ($tokens as $number=>$token) {
+            if (!isset($records[$number]) || !hash_equals(workspace_table_row_token($records[$number]),$token)) {
+                throw new ApiError('revision_conflict','Один из выбранных рейсов изменился. Выберите рейсы снова.',409);
+            }
+        }
+        $targetRanks=$ranks[$date]??[];
+        $slot=$draft===null ? null : (int)substr((string)$draft,9);
+        if ($target===null && !$members[$date] && $date>workspace_trip_today()->modify('+'.WORKSPACE_TRIP_DAYS_AHEAD.' days')->format('Y-m-d')
+            && ($slot===null || !in_array(-$slot,$targetRanks,true))) workspace_trip_slot_conflict();
+        $destination=$slot===null
+            ? workspace_trip_slot_insert($targetRanks,$groups[$date],$numbers,$target,$after)
+            : workspace_trip_drop_in_slot($targetRanks,$groups[$date],$numbers[0],$slot);
+        if ($destination===null) workspace_trip_slot_conflict();
+        if ($slot!==null) {
+            $destination=workspace_trip_slot_insert($destination,[...$groups[$date],$numbers[0]],array_slice($numbers,1),$numbers[0],true);
+        }
+        $data=vitrine_data($numbers,table:$table);
+        $rows=array_column($data['rows'],null,'rowIndex');
+        if (count($rows)!==count($numbers)) {
+            throw new ApiError('revision_conflict','Один из выбранных рейсов недоступен. Выберите рейсы снова.',409);
+        }
+        $dateCells=[];
+        foreach ($numbers as $number) {
+            $record=$records[$number];
+            $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+            $cell=workspace_trip_reorder_date_cell($table,$rows[$number],(int)$record['id'],$values,$values['tripClipboardDay']??null,
+                $date,'F',$request.'-date-'.$number);
+            if ($cell!==null) $dateCells[]=$cell;
+        }
+        $origin=workspace_trip_remove_positions($ranks[$sourceDate]??[],$groups[$sourceDate],$numbers);
+        workspace_trip_write_row_order($table['id'],$sourceDate,$origin);
+        workspace_trip_write_row_order($table['id'],$date,$destination);
+        $before=array_flip($groups[$sourceDate]);
+        $afterPositions=array_flip(array_values(array_filter($destination,static fn(mixed $row): bool=>is_int($row) && $row>1)));
+        foreach ($numbers as $number) {
+            workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)$records[$number]['id'],'row'=>$number,'label'=>'Порядок рейсов',
+                'before'=>['date'=>$sourceDate,'position'=>$before[$number]+1],
+                'after'=>['date'=>$date,'position'=>$afterPositions[$number]+1],
+                'action'=>'reorder','category'=>'row','requestId'=>$request]);
+        }
+        workspace_event('row.changed',['tableSlug'=>'vyvoz','action'=>'moveTripRange','actorId'=>$actor,'requestId'=>$request]
+            +workspace_undo_broadcast_rows($numbers));
+        $result=['saved'=>true,'changed'=>true,'rowIds'=>$numbers,'dateCells'=>$dateCells];
+        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$actor,$request,wjson($result)]);
+        return $result;
+    },true);
 }
 
 /** Prove an order transition without putting group members or dated keys on the event stream. */

@@ -202,6 +202,10 @@
     preview.copy.hidden=gesture.x<preview.left || gesture.x>=preview.right;
     preview.target=target;
   }
+  function blocksTransitMove(sourceDay,targetDay,targetRow) {
+    return (sourceDay==='transit' || targetDay==='transit') &&
+      (sourceDay!==targetDay || targetRow===null);
+  }
   function pointerTarget(gesture,plane,y) {
     if (!plane.inside) return null;
     const preview=tripPreview;
@@ -212,6 +216,7 @@
     const target=plane.target;
     if (!target?.day || target.row===Number(gesture.source) || target.slotKey===gesture.source ||
         (target.day!==gesture.date && !canChangeDay)) return null;
+    if (blocksTransitMove(gesture.date,target.day,target.row)) return null;
     if (target.day==='general' && (savedRowsOnly || gesture.date!=='general')) return null;
     if (target.day!==gesture.date && Number(gesture.source)>0 &&
         ![gesture.date,target.day].every(day=>/^20\d{2}-\d{2}-\d{2}$/.test(day))) return null;
@@ -252,6 +257,28 @@
     if (gesture && scroll.hasPointerCapture(gesture.id)) scroll.releasePointerCapture(gesture.id);
     if (!keepPreview) clearTripPreview();
   }
+  async function selectedTrips(source,day) {
+    const keys=window.VitrineRange?.rowSelection();
+    if (!keys?.includes(source) || keys.length<2) return {};
+    if (keys.length>100 || keys.some(key=>Number(key)<2)) {
+      return {selectionNotice:'Выберите до 100 сохранённых рейсов одного дня.'};
+    }
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(day)) {
+      return {selectionNotice:'Выберите рейсы одного дня и перенесите их на другую дату.'};
+    }
+    try {
+      const rows=await window.VitrineRows.readRangeRows(keys);
+      if (rows.some(row=>row.dataset.tripDate!==day)) {
+        return {selectionNotice:'Выберите рейсы одного дня и перенесите их на другую дату.'};
+      }
+      if (rows.some(row=>!row.dataset.rowToken)) {
+        return {selectionError:'Один из выбранных рейсов недоступен. Выберите рейсы снова.'};
+      }
+      return {selection:rows.map(row=>({row:Number(row.dataset.rowNumber),rowToken:row.dataset.rowToken}))};
+    } catch (error) {
+      return {selectionError:error.message || 'Не удалось прочитать выбранные рейсы.'};
+    }
+  }
   if (tripOrder) {
     scroll.addEventListener('pointerdown',event=>{
       const handle=event.target.closest(dragButton);
@@ -266,6 +293,9 @@
         bottom:Math.min(viewport.bottom,bounds.top+scroll.clientTop+scroll.clientHeight),
         id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
+      if (!savedRowsOnly) {
+        pointer.selected=selectedTrips(pointer.source,pointer.date);
+      }
       scroll.setPointerCapture(event.pointerId);
     });
     scroll.addEventListener('pointermove',event=>{
@@ -277,7 +307,7 @@
     });
     scroll.addEventListener('pointerup',event=>{
       if (pointer?.id!==event.pointerId) return;
-      const {source,date,started,left,right}=pointer;
+      const {source,date,started,left,right,selected}=pointer;
       pointer.x=event.clientX;
       pointer.y=event.clientY;
       const hitY=tripPointerY(pointer);
@@ -291,7 +321,7 @@
       stopPointer(Boolean(target));
       if (target) saveMove(source,{target:target.row,
         ...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {}),
-        date:target.day,after:target.after,sourceDate:date},null,tripPreview);
+        date:target.day,after:target.after,sourceDate:date},null,tripPreview,selected);
     });
     const cancelPointer=event=>{if (pointer?.id===event.pointerId) stopPointer();};
     scroll.addEventListener('pointercancel',cancelPointer);
@@ -371,9 +401,11 @@
     if (target?.matches(activeRows)) saveMove(row.dataset.rowNumber,{target:Number(target.dataset.rowNumber),after},button);
   });
 
-  async function saveMove(moved,destination,button,preview) {
-    if (!active()) return;
+  async function saveMove(moved,destination,button,preview,selected) {
+    if (!active() || blocksTransitMove(destination.sourceDate,destination.date,destination.target)) return;
     const move={source:Number(moved),...destination};
+    // The undated rank in the database also supplies the order inside «В пути».
+    if (move.sourceDate==='transit' && move.date==='transit') move.sourceDate=move.date='undated';
     const epoch=departure;
     const current=()=>epoch===departure && active();
     let confirm,applied=false;
@@ -385,6 +417,21 @@
     busy=true;
     body.setAttribute('data-quick-order-saving','');
     try {
+      if (selected) {
+        const {selection,selectionError,selectionNotice}=await selected;
+        if (!current()) return;
+        if (selectionError) throw new Error(selectionError);
+        const notice=selectionNotice || (selection && move.date===move.sourceDate
+          ? 'Выбранные рейсы можно перенести только на другую дату.' : '');
+        if (notice) {
+          window.PlanexNotifications.show({tone:'info',message:notice});
+          return;
+        }
+        if (selection) {
+          move.selection=selection;
+          window.VitrineRows.trackRowWrite(move.requestId,tripMove);
+        }
+      }
       const response=await fetch(orderPath(),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
         body:JSON.stringify(move)});
       if (!current()) return;
@@ -394,10 +441,11 @@
       if (!result.changed) {applied=true;return;}
       const history=tripOrder || discountOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
+      for (const cell of result.dateCells??[]) window.VitrineRows.patch(cell);
       if (preview && tripPreview===preview) preview.confirmed=true;
       else rememberMove(result.row??moved);
       await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
-        groups:result.groups,searchGroups:result.searchGroups})]);
+        groups:result.groups,searchGroups:result.searchGroups,rowIds:result.rowIds})]);
       if (!current()) return;
       if (result.dateCell?.column==='F') window.VitrineRows.refreshTripStorage?.(result.dateCell.row,'F');
       if ((!tripOrder || savedRowsOnly) && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {

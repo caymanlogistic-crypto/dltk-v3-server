@@ -102,7 +102,7 @@ function vitrine_save_range(?string $directory, array $body): array {
         $activity = WorkspaceActivityOperation::$current;
         if ($activity !== null) $activity->range = $clearing ? 'clear' : ($paste ? 'paste' : 'undo');
         $newRows = $removedRows = $restoredRows = $emptyCandidates = [];
-        $draftDays=$draftAssignments=[];
+        $draftDays=$draftAssignments=$transitDrafts=[];
         $wholeRowDay=$wholeRows!==null && !$flatInsert ? workspace_trip_whole_row_day($orderTable,$insertAnchor,$draftAnchor) : null;
         if ($flatInsert && $insertAnchor>0) {
             $anchor=vitrine_data([$insertAnchor],table:$orderTable)['rows'];
@@ -154,12 +154,19 @@ function vitrine_save_range(?string $directory, array $body): array {
                 if ($pasteDay!==null && $displayDay!==$pasteDay && !($insertAnchor!==null && $displayDay===null)) {
                     throw new ApiError('trip_day_changed','Для вставки выберите строки одного дня.',409);
                 }
+                $transitStatus=null;
+                if (($firstCell['draftTransit']??false)===true) {
+                    $transitStatus=workspace_trip_transit_draft_status($draftData['table'],$slot);
+                    $transitDrafts[$slot]=true;
+                }
+                $tripStatus=trim($targets[$slot]['A']['value']??'')==='' ? $transitStatus : null;
                 foreach ($targets[$slot] as $cell) {
                     if ($cell['revision']!==0 || !hash_equals($draft['baseHash'],$cell['baseHash'])) {
                         throw new ApiError('revision_conflict','Шаблон новой строки изменился. Обновите таблицу.',409);
                     }
                     if (trim($cell['value'])!=='') {
-                        $newRows[$slot] ??= workspace_create_record($draftData['table'],null,$displayDay==='flat' ? null : $displayDay);
+                        $newRows[$slot] ??= workspace_create_record($draftData['table'],null,$displayDay==='flat' ? null : $displayDay,
+                            tripStatus:$tripStatus);
                     }
                 }
                 if ($wholeRows!==null && !$flatInsert && !isset($newRows[$slot])) {
@@ -266,7 +273,8 @@ function vitrine_save_range(?string $directory, array $body): array {
                         ? vitrine_data([$cell['row']],table:$data['table']) : $data;
                     $batchTripDate=$batchTripDates && $row>0 && $column==='F';
                     $result = vitrine_table_cell($cell,$state,$data['rows'],batchTripDateEvents:$batchTripDate,
-                        collectCarrierEffect:$collectCarrierEffect,replaceTripExpense:isset($targets[$row]['Y']));
+                        collectCarrierEffect:$collectCarrierEffect,replaceTripExpense:isset($targets[$row]['Y']),
+                        createdInTransit:isset($newRows[$row],$transitDrafts[$row]));
                     if ($batchTripDate && $result['revision']>$cell['revision']) $changedTripDates[]=$row;
                     if ($paste && $row>0 && !empty($result['emptyTripCandidate'])) $emptyCandidates[$row]=true;
                     unset($result['emptyTripCandidate']);

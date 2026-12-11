@@ -57,4 +57,20 @@ if (!workspace_role_matrix_effective('trip.edit',$international,[])
     throw new RuntimeException('The International role inherits record edits without global employee or layout access');
 }
 
+foreach (array_keys(workspace_role_matrix_roles()) as $role) {
+    if (!workspace_role_matrix_effective('trip.cell-history',[$role],[])) {
+        throw new RuntimeException('Each working Vitrine role can view scoped cell history');
+    }
+}
+foreach (['manager','logist','dispatcher',WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,'external'] as $role) {
+    if (workspace_role_matrix_effective('journal.history',[$role],[])) {
+        throw new RuntimeException('Trip cell history does not confer journal access');
+    }
+}
+if (workspace_role_matrix_effective('trip.cell-history',$international,[])
+    || workspace_role_matrix_effective('trip.cell-history',['external'],[])
+    || workspace_role_matrix_effective('trip.cell-history',['manager'],['trip.cell-history'=>['manager'=>false]])) {
+    throw new RuntimeException('Cell history remains scoped and can be disabled for a role');
+}
+
 echo "Role matrix compatibility passed\n";
