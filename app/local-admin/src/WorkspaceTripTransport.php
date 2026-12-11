@@ -120,6 +120,19 @@ function workspace_trip_transport_can_choose_driver(array $table,array $links): 
         && workspace_can('catalog',(string)$links['P']['id'],'view',$table['id']);
 }
 
+function workspace_trip_transport_can_reset_expense(array $table): bool {
+    return workspace_can('field','Y','view',$table['id']) && workspace_can('field','Y','edit',$table['id']);
+}
+
+function workspace_trip_transport_has_assignment_or_expense(array $record,array $values,array $driverLink): bool {
+    $id=(int)$record['id'];
+    return trim(workspace_string($values['S']??''))!=='' || trim(workspace_string($values['Y']??''))!=='' ||
+        isset($values['fieldColorStatuses']['S']) || isset($values['fieldColorStatuses']['Y']) ||
+        isset($values['tripFormulas']['Y']) || isset($values['tripExpenseVatRate']) || isset($values['tripExpenseMarginOverride']) ||
+        workspace_trip_transport_has_assignment($id,$values,$driverLink) ||
+        (bool)wquery("SELECT 1 FROM record_references WHERE record_id=? AND field_key='S'",[$id])->fetchColumn();
+}
+
 function workspace_trip_transport_row(int $number): array {
     $row=vitrine_data([$number])['rows'][0]??null;
     if (!$row || $row['rowIndex']!==$number) throw new ApiError('not_found','Рейс не найден.',404);
@@ -223,6 +236,11 @@ function workspace_trip_transport_read(int $number): array {
             workspace_trip_transport_has_assignment((int)$record['id'],$saved,$links['P'])) {
             $driver['clearAssignmentToken']=workspace_table_row_token($record);
         }
+        if ($record && $table['slug']==='vyvoz' && !in_array($_GET['archive']??null,['1','all'],true) &&
+            workspace_trip_transport_can_reset_expense($table) &&
+            workspace_trip_transport_has_assignment_or_expense($record,$saved,$links['P'])) {
+            $driver['clearAssignmentExpenseToken']=workspace_table_row_token($record);
+        }
     }
     return ['carriers'=>$carriers,'fleets'=>(object)$fleets,'carrierId'=>isset($fleets[$carrierId]) ? (string)$carrierId : '',
         'carrierLabel'=>$carrierLabel,'tractor'=>workspace_fleet_plate_key($tractor),'trailer'=>workspace_fleet_plate_key($trailer),
@@ -312,7 +330,7 @@ function workspace_trip_transport_driver(mixed $id,int $catalog): ?array {
     return $driver;
 }
 
-function workspace_trip_transport_clear_cancelled(array $body): array {
+function workspace_trip_transport_clear(array $body,bool $withExpense=false): array {
     $number=$body['row']??null;
     $request=$body['requestId']??null;
     $rowToken=$body['rowToken']??null;
@@ -322,7 +340,7 @@ function workspace_trip_transport_clear_cancelled(array $body): array {
         throw new ApiError('invalid_edit','Обновите данные рейса.',400);
     }
 
-    return workspace_transaction(static function() use ($body,$number,$request,$rowToken): array {
+    return workspace_transaction(static function() use ($body,$number,$request,$rowToken,$withExpense): array {
         $table=workspace_table();
         if ($table['slug']!=='vyvoz' || in_array($_GET['archive']??null,['1','all'],true)) {
             throw new ApiError('forbidden','Снятие транспорта доступно в активной таблице «Автовывоз».',403);
@@ -330,6 +348,9 @@ function workspace_trip_transport_clear_cancelled(array $body): array {
         $links=workspace_trip_transport_links($table);
         if (!workspace_trip_transport_can_choose_driver($table,$links)) {
             throw new ApiError('forbidden','Нет доступа к редактированию водителя рейса.',403);
+        }
+        if ($withExpense && !workspace_trip_transport_can_reset_expense($table)) {
+            throw new ApiError('forbidden','Нет доступа к редактированию расхода рейса.',403);
         }
         $user=workspace_current_user();
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user['id'],$request])->fetchColumn();
@@ -339,24 +360,51 @@ function workspace_trip_transport_clear_cancelled(array $body): array {
             [$table['id'],$number])->fetch();
         if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
         $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
-        if (($values['tripManualGrey']??null)!==true) {
+        if (!$withExpense && ($values['tripManualGrey']??null)!==true) {
             throw new ApiError('trip_not_cancelled','Снять машину и водителя этим способом можно только с отменённого рейса.',409);
         }
         if (!hash_equals(workspace_table_row_token($record),$rowToken)) {
             throw new ApiError('revision_conflict','Данные рейса изменились. Закройте окно и откройте его снова.',409);
         }
-        if (!workspace_trip_transport_has_assignment((int)$record['id'],$values,$links['P'])) {
-            throw new ApiError('trip_transport_no_assignment','На рейсе уже нет машины и водителя.',409);
+        $hasAssignment=$withExpense ? workspace_trip_transport_has_assignment_or_expense($record,$values,$links['P']) :
+            workspace_trip_transport_has_assignment((int)$record['id'],$values,$links['P']);
+        if (!$hasAssignment) {
+            $message=$withExpense ? 'Перевозчик, машина, водитель и расход уже сняты.' : 'На рейсе уже нет машины и водителя.';
+            throw new ApiError('trip_transport_no_assignment',$message,409);
         }
         $deliveryBody=$body;
         unset($deliveryBody['transportClearConfirmation']);
-        workspace_trip_require_delivered_confirmation($table,[$number=>['S'=>true]],
-            workspace_trip_delivered_request('clearCancelledTripTransport',$deliveryBody),records:[$record]);
+        $action=$withExpense ? 'clearTripTransportAndExpense' : 'clearCancelledTripTransport';
+        $protectedFields=$withExpense ? ['S'=>true,'Y'=>true] : ['S'=>true];
+        workspace_trip_require_delivered_confirmation($table,[$number=>$protectedFields],
+            workspace_trip_delivered_request($action,$deliveryBody),records:[$record]);
 
-        $claim=['dltk-trip-clear-cancelled-transport-v1',$user['id'],csrf_token(),$table['id'],$number,$rowToken,$request];
+        $operationType=$withExpense ? 'dltk-trip-clear-transport-and-expense-v1' : 'dltk-trip-clear-cancelled-transport-v1';
+        $claim=[$operationType,$user['id'],csrf_token(),$table['id'],$number,$rowToken,$request];
         $challenge=workspace_trip_confirmation_token($claim,$body['transportClearConfirmation']??null);
         if ($challenge!==null) {
-            throw new ApiError('trip_transport_clear_confirmation','Подтвердите снятие машины и водителя.',409,['token'=>$challenge]);
+            $message=$withExpense ? 'Подтвердите снятие перевозчика и очистку расхода.' : 'Подтвердите снятие машины и водителя.';
+            throw new ApiError('trip_transport_clear_confirmation',$message,409,['token'=>$challenge,'withExpense'=>$withExpense]);
+        }
+
+        if ($withExpense) {
+            $original=vitrine_catalog_original_value($record,'S');
+            $revision=(int)wquery("SELECT revision FROM cell_versions WHERE record_id=? AND field_key='S'",[$record['id']])->fetchColumn();
+            $saved=vitrine_store([
+                'action'=>'save','row'=>$number,'column'=>'S','value'=>'','reset'=>false,'original'=>$original,
+                'currentValue'=>workspace_string($values['S']??''),'revision'=>$revision,'editAction'=>'clear','requestId'=>$request.'.s',
+            ],fromTripTransport:true,table:$table,rangeDeliveryChecked:true,clearCarrierAssignment:true,resetTripAssignment:true);
+            $result=['patches'=>[
+                array_diff_key($saved,['dependentCell'=>true,'dependentCells'=>true,'fleetDocumentsChanged'=>true])+
+                    ['column'=>'S','row'=>$number,'tableSlug'=>$table['slug'],'original'=>$original,
+                        'baseHash'=>hash('sha256',$record['baseline_json'])],
+                ...array_filter([$saved['dependentCell']??null]),...($saved['dependentCells']??[]),
+            ]];
+            if (!empty($saved['fleetDocumentsChanged']) && workspace_fleet_trip_documents_can_view($table['id'])) {
+                $result['fleetDocumentValue']='';
+            }
+            wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$request,wjson($result)]);
+            return $result;
         }
 
         $before=$values;
@@ -364,7 +412,7 @@ function workspace_trip_transport_clear_cancelled(array $body): array {
         $assignment=workspace_trip_transport_clear_assignment($table,$record,$values,$links['P'],$user,$request,$operation);
         if ($values!==$before || $assignment['patches'] || $assignment['documentsChanged']) {
             wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
-            workspace_event('row.changed',['tableSlug'=>$table['slug'],'action'=>'clearCancelledTripTransport',
+            workspace_event('row.changed',['tableSlug'=>$table['slug'],'action'=>$action,
                 'row'=>$number,'actorId'=>$user['id'],'requestId'=>$request]);
         }
         $result=['patches'=>$assignment['patches']];

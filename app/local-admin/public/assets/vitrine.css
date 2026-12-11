@@ -3779,6 +3779,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-trip-driver-dialog dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap; }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-transport-dialog { width:min(620px,calc(100vw - 24px)); }
+.vitrine :is([data-transport-clear-expense],[data-trip-transport-expense-clear] :is([data-trip-order-cancel],[data-trip-order-confirm])):focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
 .vitrine .vitrine-trip-transport-dialog .modal-head { flex-wrap:wrap; justify-content:flex-start; }
 .vitrine .vitrine-trip-transport-dialog .modal-body { overflow:visible; }
 .vitrine-trip-transport-dialog [hidden] { display:none; }
