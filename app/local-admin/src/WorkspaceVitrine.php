@@ -8,7 +8,7 @@ require_once __DIR__.'/WorkspaceTripDates.php';
 require_once __DIR__.'/WorkspaceTripInitialWindow.php';
 require_once __DIR__.'/WorkspaceTripStorage.php';
 require_once __DIR__.'/WorkspaceTripChargeRates.php';
-require_once __DIR__.'/WorkspaceTripServices.php';
+require_once __DIR__.'/WorkspaceTripServicesCopy.php';
 require_once __DIR__.'/WorkspaceTripInvoices.php';
 require_once __DIR__.'/WorkspaceTripTransport.php';
 require_once __DIR__.'/WorkspaceTripExpenseMax.php';
