@@ -11,12 +11,14 @@ function checkClipboardIntent() {
   const editor=read('vitrine-editor.js');
   const helpers=editor.slice(editor.indexOf('  const normalizeContainer'),editor.indexOf('  function isUnloadingCell'));
   const html='<table><tr><td>QACU1411000</td></tr><tr><td>QACU1411015</td></tr></table>';
+  const alignedHtml='<table class="dltk-clipboard-range dltk-clipboard-aligned"></table>';
   const table={
     rows:[{cells:[{}]},{cells:[{}]}],
     classList:{contains:()=>false},
   };
   const {containersInText,clipboardCellOptions}=vm.runInNewContext(helpers+'\n({containersInText,clipboardCellOptions})',{
     isActiveTripGrid:true,
+    window:{VitrineRange:{hasAlignedClipboard:source=>source===alignedHtml}},
     DOMParser:class {
       parseFromString(value,type) {
         assert.equal(value,html);
@@ -31,12 +33,14 @@ function checkClipboardIntent() {
   assert.equal(clipboardCellOptions(target).containerCell,true);
   assert.equal(clipboardCellOptions(target).copiedRange,false);
   assert.equal(clipboardCellOptions(target,html).copiedRange,true);
+  assert.equal(clipboardCellOptions(target,alignedHtml).copiedRange,false,'Defer the aligned table to bounded validation');
   assert.equal(clipboardCellOptions(target,'',true).copiedRange,true);
   assert.equal(clipboardCellOptions({dataset:{column:'J'}},html).containerCell,false);
   assert.equal(clipboardCellOptions({dataset:{column:'J'}}).literalCell,false);
   assert.equal(clipboardCellOptions({dataset:{column:'AI'}}).literalCell,false);
   assert.equal(clipboardCellOptions({dataset:{column:'AJ'}}).literalCell,true);
   assert.equal(clipboardCellOptions({dataset:{column:'AJ'}},html).copiedRange,true);
+  assert.equal(clipboardCellOptions({dataset:{column:'AJ'}},alignedHtml).copiedRange,false);
   const menu=read('vitrine-clipboard-menu.js');
   const pasteValue=vm.runInNewContext(menu.slice(menu.indexOf('  function pasteValue('),menu.indexOf('    const data = new DataTransfer();',menu.indexOf('  function pasteValue(')))+'\n}\npasteValue',{
     selectableOrderRows:true,gridCell:'td',textField:'input',
@@ -100,6 +104,52 @@ function checkClipboardIdentity() {
     assert.equal(parse(ref.value,false,{copiedCell:JSON.stringify(ref)})[0][0].source,ref);
     assert.equal(parse(ref.value,false,{fromGrid:true})[0][0].source,ref);
   }
+}
+
+async function checkAlignedPasteDispatch() {
+  const editor=read('vitrine-editor.js');
+  const handler=editor.slice(editor.indexOf('  async function pasteText('),
+    editor.indexOf("  document.querySelector('.vitrine-table-scroll')?.addEventListener('scroll'"));
+  const html='<table class="dltk-clipboard-range dltk-clipboard-aligned"></table>';
+  const plain='В пути     QACU1411000';
+  const tsv='В пути\tQACU1411000';
+  const paired=[[{value:'В пути'},{value:'QACU1411000'}]];
+  const containerRows=[[{value:'QACU1411000'}],[{value:'QACU1411015'}]];
+  const saved=[],fallbacks=[];
+  const pasteText=vm.runInNewContext(handler+'\npasteText',{
+    active:null,selectableOrderRows:true,
+    window:{
+      VitrineRange:{
+        containsMany:()=>false,isCopiedRange:()=>false,
+        hasAlignedClipboard:source=>source===html,
+        alignedClipboardValues:(value,source)=>value===plain && source===html ? paired : null,
+        parse(value,wholeRows,provenance){
+          fallbacks.push(value);
+          assert.equal(provenance.html,'');
+          return paired;
+        },
+      },
+      VitrineRangePaste:{paste:async (target,data)=>saved.push({target,data})},
+    },
+    containersInText:value=>value.split('\n'),
+    reportTripChangeError(_target,error){throw error;},
+  });
+  const container={isConnected:true,dataset:{column:'H'}};
+  const literal={isConnected:true,dataset:{column:'AJ'}};
+  await pasteText(container,plain,{html,containerCell:true});
+  await pasteText(literal,plain,{html,literalCell:true});
+  await pasteText(literal,tsv,{html,literalCell:true});
+  await pasteText(container,tsv,{html,containerCell:true});
+  await pasteText(container,'QACU1411000\nQACU1411015',{html,containerCell:true});
+  assert.deepEqual(fallbacks,[tsv,tsv]);
+  assert.deepEqual(saved.map(({target,data})=>[target.dataset.column,
+    Array.from(data,row=>Array.from(row,cell=>cell.value))]),[
+    ['H',[['В пути','QACU1411000']]],
+    ['AJ',[['В пути','QACU1411000']]],
+    ['AJ',[['В пути','QACU1411000']]],
+    ['H',[['В пути','QACU1411000']]],
+    ['H',containerRows.map(row=>row.map(cell=>cell.value))],
+  ]);
 }
 
 async function checkSeries() {
@@ -262,7 +312,7 @@ function checkWeightEditorClipboard() {
 checkWeightEditorClipboard();
 checkClipboardIntent();
 checkClipboardIdentity();
-checkSeries().then(()=>console.log('Container clipboard and series checks passed')).catch(error=>{
+Promise.all([checkSeries(),checkAlignedPasteDispatch()]).then(()=>console.log('Container clipboard and series checks passed')).catch(error=>{
   console.error(error);
   process.exitCode=1;
 });

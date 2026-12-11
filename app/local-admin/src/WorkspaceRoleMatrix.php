@@ -31,6 +31,9 @@ function workspace_role_matrix_rows(): array {
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
+            'Автовывоз · меню ячейки'=>[
+                'trip.cell-history'=>['История ячейки',array_keys(workspace_role_matrix_roles())],
+            ],
             'Автовывоз · меню строки'=>[
                 'trip.row-menu.history'=>['История строки',null],
                 'trip.row-menu.archive'=>['Переместить в архив',null],

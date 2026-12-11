@@ -4,8 +4,8 @@
   if(!slug)return;
   const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
   const delayed=new Map();
-  const observerRows=new Set();
-  let observersCatalogChanged=false;
+  const orderedPartyRows=new Set();
+  let orderedPartyCatalogChanged=false;
   const error=message=>window.PlanexNotifications.show({tone:'danger',message});
   const selected=()=>document.querySelector('.vitrine-table td.is-current-cell')||document.querySelector('.vitrine-table td[tabindex="0"]');
   const historyUrl=row=>window.DltkPaths.path('/workspace?section=history&table='+encodeURIComponent(slug)+(row?'&row='+encodeURIComponent(row):''));
@@ -35,12 +35,12 @@
     } catch (e) { error(e.message); }
   });
   if (document.body.dataset.vitrineCatalog) return;
-  function refreshObserverRows() {
-    if (window.VitrineGrid?.editing() || (!observerRows.size && !observersCatalogChanged)) return;
-    const rowIds=[...observerRows];
-    const reloadRows=observersCatalogChanged;
-    observerRows.clear();
-    observersCatalogChanged=false;
+  function refreshOrderedPartyRows() {
+    if (window.VitrineGrid?.editing() || (!orderedPartyRows.size && !orderedPartyCatalogChanged)) return;
+    const rowIds=[...orderedPartyRows];
+    const reloadRows=orderedPartyCatalogChanged;
+    orderedPartyRows.clear();
+    orderedPartyCatalogChanged=false;
     window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true,rowIds,reloadRows}).catch(e=>error(e.message));
   }
   window.addEventListener('workspace:event',event=>{
@@ -53,9 +53,9 @@
         if(!old||Number(old.revision)<Number(patch.revision))delayed.set(key,patch);
       }else window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(patch.row,patch.column);
-      if (patch.tripObserversChanged) {
-        observerRows.add(patch.row);
-        refreshObserverRows();
+      if (patch.tripObserversChanged || patch.tripConsigneesChanged) {
+        orderedPartyRows.add(patch.row);
+        refreshOrderedPartyRows();
       }
       // The following trip.row.reordered event refreshes the filtered manifest.
       const moveRefreshesManifest=patch.tripMove===true && document.querySelector('[data-trip-row-order]');
@@ -98,11 +98,11 @@
     }
     if(envelope.event==='catalog.changed'){
       window.VitrineRows?.catalogPatch(patch);
-      const observerCell=slug==='vyvoz' && document.querySelector('td[data-trip-observers]');
-      if (observerCell && (['edo-counterparties','edo-operators'].includes(patch.kind)
-          || (patch.bulk && Number(observerCell.dataset.catalogId)===Number(patch.catalogId)))) {
-        observersCatalogChanged=true;
-        refreshObserverRows();
+      const orderedPartyCell=slug==='vyvoz' && document.querySelector('td[data-trip-observers],td[data-trip-consignees]');
+      if (orderedPartyCell && (['edo-counterparties','edo-operators'].includes(patch.kind)
+          || (patch.bulk && Number(orderedPartyCell.dataset.catalogId)===Number(patch.catalogId)))) {
+        orderedPartyCatalogChanged=true;
+        refreshOrderedPartyRows();
         return;
       }
       if (slug==='vyvoz' && patch.kind==='margin-rules' && document.querySelector('td[data-trip-margin-color]')) {
@@ -111,6 +111,10 @@
       }
       const refreshed=patch.bindings?.some(binding=>binding.tableSlug===slug &&
         window.VitrineRows?.refreshMonthSummary(binding.fieldKey));
+      if (slug==='vyvoz' && patch.bindings?.some(binding=>binding.tableSlug===slug && binding.fieldKey==='A')
+          && document.getElementById('vitrine-trip-date-groups')) {
+        window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true}).catch(e=>error(e.message));
+      }
       if (!refreshed) window.VitrineRows?.refreshActiveColumnFilters({
         pickupChanged:patch.kind==='terminals-main' || patch.bindings?.some(binding=>binding.tableSlug===slug && binding.fieldKey==='E')
       });
@@ -121,6 +125,6 @@
   });
   window.addEventListener('vitrine-editor-closed',()=>{
     for(const patch of delayed.values())window.VitrineRows?.patch(patch);delayed.clear();
-    refreshObserverRows();
+    refreshOrderedPartyRows();
   });
 })();

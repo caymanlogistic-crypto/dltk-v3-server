@@ -132,23 +132,27 @@
       refresh:()=>rows.forEach(({control})=>control.replaceOptions(options(),control.resolveValue())),
     };
   }
-  const savedObservers=cell=>JSON.parse(cell.dataset.tripObservers || '[]');
+  const orderedPartySelector='[data-trip-observers],[data-trip-consignees]';
+  const savedParties=cell=>JSON.parse(cell.dataset.tripConsignees ?? cell.dataset.tripObservers ?? '[]');
 
-  function attachObservers(panel,firstControl,cell,options,reposition) {
-    const saved=savedObservers(cell);
+  function attachParties(panel,firstControl,cell,options,reposition) {
+    const saved=savedParties(cell);
+    const consignee=cell.dataset.column==='AE';
+    const name=consignee ? 'Грузополучатель' : 'Наблюдатель';
+    const objectName=consignee ? 'грузополучателя' : 'наблюдателя';
     const original=JSON.stringify(saved.length ? saved : ['']);
     const list=element('div','vitrine-unload-list vitrine-observer-list');
-    const add=element('button','btn btn-secondary vitrine-unload-add','Добавить наблюдателя');
+    const add=element('button','btn btn-secondary vitrine-unload-add','Добавить '+objectName);
     add.type='button';
     const rows=[];
     function renumber(disabled=false) {
       rows.forEach((row,index)=>{
-        const title='Наблюдатель '+(index+1);
+        const title=name+' '+(index+1);
         row.heading.textContent=title;
         row.control.field.setAttribute('aria-label',title);
         row.up.setAttribute('aria-label',title+' вверх');
         row.down.setAttribute('aria-label',title+' вниз');
-        row.remove.setAttribute('aria-label','Удалить наблюдателя '+(index+1));
+        row.remove.setAttribute('aria-label','Удалить '+objectName+' '+(index+1));
         row.control.field.disabled=row.remove.disabled=disabled;
         row.up.disabled=disabled || index===0;
         row.down.disabled=disabled || index===rows.length-1;
@@ -225,5 +229,5 @@
       refresh:()=>rows.forEach(({control})=>control.replaceOptions(options(),control.resolveValue())),
     };
   }
-  window.VitrineTripUnload=Object.freeze({attach,update,initialAddress,addressLabel,openContacts,savedObservers,attachObservers});
+  window.VitrineTripUnload=Object.freeze({attach,update,initialAddress,addressLabel,openContacts,orderedPartySelector,savedParties,attachParties});
 }, ['VitrineTripUnload']);

@@ -121,7 +121,7 @@
     for (const id of viewportViews) if (saved[id]) entries[id] = saved[id];
     const next = {top:position.top,left:position.left,offset:position.offset,dayOffset:position.dayOffset,units};
     if (Number.isSafeInteger(Number(position.row)) && Number(position.row)>0) next.row=String(position.row);
-    if (typeof position.day==='string' && /^(?:20\d\d-\d\d-\d\d|undated|ambiguous)$/.test(position.day)) next.day=position.day;
+    if (typeof position.day==='string' && /^(?:20\d\d-\d\d-\d\d|undated|ambiguous|transit)$/.test(position.day)) next.day=position.day;
     if (JSON.stringify(entries[view])===JSON.stringify(next)) return true;
     const value = encodeURIComponent(JSON.stringify({account,views:{...entries,[view]:next}}));
     document.cookie = cookie+'='+value+'; Path='+base+'/; SameSite=Strict; Max-Age=15552000'+

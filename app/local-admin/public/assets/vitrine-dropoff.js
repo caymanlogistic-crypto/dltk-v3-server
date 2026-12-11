@@ -93,7 +93,9 @@
     const updated={...previous,...result.dropoffDetails};
     cell.parentElement.dataset.dropoffDetails=JSON.stringify(updated);
     const display=cell.querySelector('[data-trip-dropoff-value]') ?? cell;
-    if (updated.release) display.dataset.dropoffRelease=updated.release;
+    const summary=[updated.stock,updated.release].filter(Boolean).join(' · ');
+    // Keep using the existing M cell suffix without changing the raw terminal text.
+    if (summary) display.dataset.dropoffRelease=summary;
     else delete display.dataset.dropoffRelease;
   }
 

@@ -527,7 +527,7 @@ function workspace_trip_transport_write(array $table,array $row,array $values,ar
         else workspace_trip_transport_confirm_carrier($table,[$row['rowIndex']=>$effect],$body);
     }
     $write=['action'=>'save','reset'=>false,'baseHash'=>$row['baseHash'],'draftAnchor'=>$body['draftAnchor']??null,
-        'draftDaySlot'=>($body['draftDaySlot']??null)===true];
+        'draftDaySlot'=>($body['draftDaySlot']??null)===true,'draftTransit'=>($body['draftTransit']??null)===true];
     $result=['patches'=>[],'carrierChanged'=>$carrierChanged];
     foreach ($values+array_intersect_key($row['values'],$fieldStatuses)+array_fill_keys(array_keys($fieldStatuses),'') as $field=>$value) {
         $target=$result['createdRow']??$row['rowIndex'];

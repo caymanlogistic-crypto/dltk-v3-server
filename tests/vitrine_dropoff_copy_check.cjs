@@ -18,11 +18,12 @@ function mount(view='',offscreen=false) {
   const handlers=new Map();
   const writes=[];
   const row={dataset:{rowNumber:'1',dropoffDetails:JSON.stringify(details)},hasAttribute:name=>name==='data-dropoff-details'};
+  const display={dataset:{},get textContent(){return source.textContent;}};
   const source={
     dataset:{row:'1',column:'M',revision:'2',catalogId:'5',referenceId:'6'},
     parentElement:row,textContent:terminal,protected:false,setAttribute(){},
     closest(selector){return selector==='tr' ? row : selector.startsWith('td[') ? this : null;},
-    querySelector:selector=>selector==='[data-trip-dropoff-value]' ? {textContent:source.textContent} : null,
+    querySelector:selector=>selector==='[data-trip-dropoff-value]' ? display : null,
     hasAttribute(name){return name==='data-no-copy' && this.protected;},
   };
   const adjacent={...source,dataset:{row:'1',column:'N',revision:'0'},textContent:'Учебная заявка',querySelector:()=>null};
@@ -84,11 +85,19 @@ function mount(view='',offscreen=false) {
     handlers.get('table:pointerdown')({target,button:0,pointerId:1,ctrlKey,preventDefault(){},stopPropagation(){}});
     handlers.get('window:pointerup')({pointerId:1});
   }
-  return {source,adjacent,window,handlers,copy,click,writes};
+  return {source,adjacent,display,window,handlers,copy,click,writes};
 }
 
 (async()=>{
-  const {source,adjacent,window,handlers,copy,click}=mount();
+  const {source,adjacent,display,window,handlers,copy,click}=mount();
+  window.VitrineDropoff.update(source,{dropoffDetails:{stock:'0',release:''}});
+  assert.equal(display.dataset.dropoffRelease,'0','Stock alone stays visible when its value is zero');
+  window.VitrineDropoff.update(source,{dropoffDetails:{stock:'',release:'REL84'}});
+  assert.equal(display.dataset.dropoffRelease,'REL84');
+  window.VitrineDropoff.update(source,{dropoffDetails:{}});
+  assert.equal(display.dataset.dropoffRelease,undefined);
+  window.VitrineDropoff.update(source,{dropoffDetails:details});
+  assert.equal(display.dataset.dropoffRelease,'Учебный сток · REL84');
   const copied=await copy();
   const provenance={html:copied['text/html'],copiedCell:copied['application/x-dltk-cell']};
   const reference=JSON.parse(provenance.copiedCell);

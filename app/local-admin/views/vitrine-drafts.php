@@ -3,8 +3,9 @@ declare(strict_types=1);
 $tripGeneralDrafts = $data['tripGeneralDrafts'] ?? [];
 $dayDraftTemplate = $isAvtovyvoz && $tripDraft && !empty($data['tripDateToday']);
 // Open tabs can request view fragments with the previous grid script.
-$compactTripDrafts = $tripDraft && empty($tripViewFragment) && count($tripGeneralDrafts)>1
-    && $initialTripWindow !== null && $initialTripWindow['end'] < $initialTripWindow['length'];
+$compactTripDrafts = $tripDraft && ($dayDraftTemplate ? $tripGeneralDrafts!==[]
+    : (empty($tripViewFragment) && count($tripGeneralDrafts)>1
+        && $initialTripWindow !== null && $initialTripWindow['end'] < $initialTripWindow['length']));
 ?>
 <?php if ($tripDraft): ?>
 <tbody data-trip-drafts<?= $isAvtovyvoz && isset($tripDraft['compactInputs']['F']) && !isset($tripDraft['readOnly']['F']) ? ' data-trip-day-drafts' : '' ?> aria-label="<?= $isAvtovyvoz ? 'Новые рейсы' : 'Новые заявки' ?>"
