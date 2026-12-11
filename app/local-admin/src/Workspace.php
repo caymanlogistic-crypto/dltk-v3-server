@@ -668,6 +668,11 @@ function workspace_api(string $path): never {
     $method=$_SERVER['REQUEST_METHOD'];if(!in_array($method,['GET','POST'],true))throw new ApiError('method','Метод не поддерживается.',405);
     if ($path==='/api/workspace/tickets') workspace_ticket_endpoint($method);
     if ($path==='/api/workspace/ticket-file') workspace_ticket_file_response($method);
+    if ($path==='/api/workspace/trip-cell-history' && $method==='GET') {
+        require_once __DIR__.'/WorkspaceTripCellHistory.php';
+        header('Cache-Control: no-store');
+        json_response(workspace_trip_cell_history($_GET));
+    }
     if ($path==='/api/workspace/activity-sample' && $method==='POST') workspace_activity_ingest();
     if ($path==='/api/workspace/employee-activity' && $method==='GET') workspace_activity_report();
     if ($path==='/api/workspace/analytics' && $method==='GET') {
@@ -799,60 +804,10 @@ function workspace_api(string $path): never {
         foreach(['from'=>'>=','to'=>'<='] as $key=>$op)if(!empty($_GET[$key])){ $date=(string)$_GET[$key];if(!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date))throw new ApiError('invalid_date','Некорректная дата фильтра.');$where[]="h.created_at $op ?";$args[]=$date.($key==='to'?' 23:59:59.999999':' 00:00:00'); }
         $limit=max(1,min(100,(int)($_GET['limit']??50)));$rows=wquery('SELECT h.*,t.title AS table_title,t.slug AS table_slug FROM change_history h LEFT JOIN table_definitions t ON t.id=h.table_id WHERE '.implode(' AND ',$where).' ORDER BY h.id DESC LIMIT '.($limit+1),$args)->fetchAll();$more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$events=[];
         $fleetDocuments=workspace_fleet_catalog('fleet-drivers')>0;
-        foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
-            if ($r['field_key'] !== null && $r['table_id'] && !workspace_history_field_visible($r,$r['field_key'])) continue;
-            if ($r['table_slug']==='vyvoz') {
-                if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) continue;
-                if (in_array($r['field_key'],[...WORKSPACE_TRIP_INVOICE_COLUMNS,'X','Y'],true) &&
-                    !workspace_trip_invoice_field_allowed($r['field_key'],'view',(int)$r['table_id'])) continue;
-                $serviceFields=match ($r['category']) {
-                    'terminal-services'=>['BL',...WORKSPACE_TRIP_SERVICE_FIELDS],
-                    'terminal-service-commission','terminal-service-client-price'=>['BL','BK'],
-                    'terminal-storage-terminal','terminal-storage-client'=>['BL',...WORKSPACE_TRIP_STORAGE_FIELDS,...WORKSPACE_TRIP_STORAGE_INPUTS],
-                    default=>array_intersect([$r['field_key']],[...WORKSPACE_TRIP_SERVICE_FIELDS,...array_keys(WORKSPACE_TRIP_STORAGE_DATES)]),
-                };
-                foreach ($serviceFields as $field) {
-                    if (!workspace_can('field',$field,'view',(int)$r['table_id'])) {
-                        $r['before_value']=$r['after_value']=null;
-                        break;
-                    }
-                }
-                if (in_array($r['category'],['terminal-service-commission','terminal-service-client-price'],true) && $r['before_value']!==null) {
-                    require_once __DIR__.'/WorkspaceTripServices.php';
-                    if (workspace_trip_storage_client_catalog((int)$r['table_id'])===null) {
-                        $r['before_value']=$r['after_value']=null;
-                    }
-                }
-                if (in_array($r['category'],['terminal-storage-terminal','terminal-storage-client'],true) && $r['before_value']!==null) {
-                    require_once __DIR__.'/WorkspaceTripServices.php';
-                    $tableId=(int)$r['table_id'];
-                    $terminalCatalog=vitrine_catalog_links(['id'=>$tableId,'slug'=>'vyvoz'])['E']['id']??null;
-                    if ($terminalCatalog===null || !workspace_can('catalog',(string)$terminalCatalog,'view',$tableId)
-                        || ($r['category']==='terminal-storage-client' && workspace_trip_storage_client_catalog($tableId)===null)) {
-                        $r['before_value']=$r['after_value']=null;
-                    }
-                }
-            }
-            if ($fleetDocuments && $r['table_slug']==='vyvoz' && $r['field_key']==='R'
-                && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
-                $r['before_value']=$r['after_value']=null;
-            }
-            $before=json_decode($r['before_value']??'null',true);
-            $after=json_decode($r['after_value']??'null',true);
-            if (!workspace_history_catalog_visible($r,$before,$after)) continue;
-            if ($r['category']==='catalog-order' && is_array($after['_historySource']??null)
-                && $r['column_label']==='Порядок строк справочника') {
-                $after=$after['position'];
-            }
-            if (is_array($before)) unset($before['_historyCatalogId'],$before['_historySource']);
-            if (is_array($after)) unset($after['_historyCatalogId'],$after['_historySource']);
-            if ($r['table_id'] && $r['field_key']===null && $r['category']==='row') {
-                $hideTripDate=workspace_history_trip_date_hidden($r);
-                $before=workspace_history_row_values($r,$before,$hideTripDate);
-                $after=workspace_history_row_values($r,$after,$hideTripDate);
-                if ($hideTripDate && workspace_history_dated_draft($r['row_num'])) $r['row_num']=null;
-            }
-            $events[]=['id'=>(int)$r['id'],'createdAt'=>utc_iso($r['created_at']),'actorName'=>$r['actor_name'],'actorId'=>$r['actor_id'],'tableTitle'=>$r['table_title']??'Система / справочники','rowNumber'=>$r['row_num'],'recordId'=>$r['record_id'],'columnLabel'=>$r['column_label'],'column'=>$r['field_key'],'beforeValue'=>$before,'afterValue'=>$after,'action'=>$r['action'],'category'=>$r['category'],'operationId'=>$r['operation_id']];}
+        foreach ($rows as $r) {
+            $event=workspace_history_event($r,$fleetDocuments);
+            if ($event!==null) $events[]=$event;
+        }
         json_response(['events'=>$events,'nextCursor'=>$more&&$rows?(int)end($rows)['id']:null]);
     }
     if($path==='/api/workspace/users')workspace_employees_endpoint($method);

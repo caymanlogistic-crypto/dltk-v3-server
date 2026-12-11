@@ -38,6 +38,7 @@
   let drag = null;
   let scrollFrame = 0;
   let swallowClick = false;
+  let inspectionFocus = null;
   let painted = new Set();
 
   function span(values,first,last) {
@@ -373,17 +374,30 @@
     event.preventDefault();
     event.stopImmediatePropagation();
   },true);
+  function focusKeepingSelection(cell) {
+    inspectionFocus=cell;
+    try {
+      cell.focus({preventScroll:true});
+    } finally {
+      inspectionFocus=null;
+    }
+  }
+
   on(window,'vitrine-cell-selected',()=>{
     const active=table.querySelector('.is-current-cell');
     if (!active) return;
     const location=point(active);
-    if (separateSelection && !same(location,separateSelection.active)) clearSelection();
+    const keepSelection=active===inspectionFocus;
+    if (separateSelection && !same(location,separateSelection.active)) {
+      if (keepSelection) separateSelection.active=location;
+      else clearSelection();
+    }
     if (table.classList.contains('keyboard-navigation')) lastCell=location;
     const previousSingle=singleSelection;
     if (copiedRange && table.classList.contains('keyboard-navigation')) singleSelection=point(active);
     else if (singleSelection && !same(point(active),singleSelection)) singleSelection=null;
-    if (range && !same(point(active),range.anchor)) clearSelection();
-    else if (!same(previousSingle,singleSelection)) draw();
+    if (range && !keepSelection && !same(location,range.anchor)) clearSelection();
+    else if (keepSelection || !same(previousSingle,singleSelection)) draw();
   });
   for (const name of ['vitrine-rows-updated','vitrine-columns-updated']) {
     on(window,name,()=>{if (painted.size || range || separateSelection || copiedRange || selectedRows.size) draw();});
@@ -1046,7 +1060,7 @@
     if (event.inputType==='insertFromPaste') window.VitrineRange.pasted();
   });
   window.VitrineRange=Object.freeze({
-    blocksHover:()=>Boolean(drag || range || separateSelection || selectedRows.size), clearSelection, selectContext, headerRows, rowSelection, deletionRows, rowTarget, clearRows,
+    blocksHover:()=>Boolean(drag || range || separateSelection || selectedRows.size), clearSelection, selectContext, focusKeepingSelection, headerRows, rowSelection, deletionRows, rowTarget, clearRows,
     copy, copyAsTable, canCopyAsTable, copyHeader, parse, hasAlignedClipboard, alignedClipboardValues,
     cellText, destination, addresses, transportRevisions,
     pendingRowCopy:()=>rowCopyInFlight,

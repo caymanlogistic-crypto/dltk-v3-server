@@ -170,3 +170,60 @@ function workspace_history_catalog_visible(array $event,mixed $before,mixed $aft
     if ($kind!==null && !workspace_catalog_directory_available($kind)) return false;
     return workspace_history_unscoped_catalog_visible();
 }
+
+function workspace_history_event(array $r,bool $fleetDocuments,bool $perService=false): ?array {
+    if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))return null;
+    if ($r['field_key'] !== null && $r['table_id'] && !workspace_history_field_visible($r,$r['field_key'])) return null;
+    if ($r['table_slug']==='vyvoz') {
+        if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) return null;
+        if (in_array($r['field_key'],[...WORKSPACE_TRIP_INVOICE_COLUMNS,'X','Y'],true) &&
+            !workspace_trip_invoice_field_allowed($r['field_key'],'view',(int)$r['table_id'])) return null;
+        $serviceFields=match ($r['category']) {
+            'terminal-services'=>$perService ? ['BL'] : ['BL',...WORKSPACE_TRIP_SERVICE_FIELDS],
+            'terminal-service-commission','terminal-service-client-price'=>['BL','BK'],
+            'terminal-storage-terminal','terminal-storage-client'=>['BL',...WORKSPACE_TRIP_STORAGE_FIELDS,...WORKSPACE_TRIP_STORAGE_INPUTS],
+            default=>array_intersect([$r['field_key']],[...WORKSPACE_TRIP_SERVICE_FIELDS,...array_keys(WORKSPACE_TRIP_STORAGE_DATES)]),
+        };
+        foreach ($serviceFields as $field) {
+            if (!workspace_can('field',$field,'view',(int)$r['table_id'])) {
+                $r['before_value']=$r['after_value']=null;
+                break;
+            }
+        }
+        if (in_array($r['category'],['terminal-service-commission','terminal-service-client-price'],true) && $r['before_value']!==null) {
+            require_once __DIR__.'/WorkspaceTripServices.php';
+            if (workspace_trip_storage_client_catalog((int)$r['table_id'])===null) {
+                $r['before_value']=$r['after_value']=null;
+            }
+        }
+        if (in_array($r['category'],['terminal-storage-terminal','terminal-storage-client'],true) && $r['before_value']!==null) {
+            require_once __DIR__.'/WorkspaceTripServices.php';
+            $tableId=(int)$r['table_id'];
+            $terminalCatalog=vitrine_catalog_links(['id'=>$tableId,'slug'=>'vyvoz'])['E']['id']??null;
+            if ($terminalCatalog===null || !workspace_can('catalog',(string)$terminalCatalog,'view',$tableId)
+                || ($r['category']==='terminal-storage-client' && workspace_trip_storage_client_catalog($tableId)===null)) {
+                $r['before_value']=$r['after_value']=null;
+            }
+        }
+    }
+    if ($fleetDocuments && $r['table_slug']==='vyvoz' && $r['field_key']==='R'
+        && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
+        $r['before_value']=$r['after_value']=null;
+    }
+    $before=json_decode($r['before_value']??'null',true);
+    $after=json_decode($r['after_value']??'null',true);
+    if (!workspace_history_catalog_visible($r,$before,$after)) return null;
+    if ($r['category']==='catalog-order' && is_array($after['_historySource']??null)
+        && $r['column_label']==='Порядок строк справочника') {
+        $after=$after['position'];
+    }
+    if (is_array($before)) unset($before['_historyCatalogId'],$before['_historySource']);
+    if (is_array($after)) unset($after['_historyCatalogId'],$after['_historySource']);
+    if ($r['table_id'] && $r['field_key']===null && $r['category']==='row') {
+        $hideTripDate=workspace_history_trip_date_hidden($r);
+        $before=workspace_history_row_values($r,$before,$hideTripDate);
+        $after=workspace_history_row_values($r,$after,$hideTripDate);
+        if ($hideTripDate && workspace_history_dated_draft($r['row_num'])) $r['row_num']=null;
+    }
+    return ['id'=>(int)$r['id'],'createdAt'=>utc_iso($r['created_at']),'actorName'=>$r['actor_name'],'actorId'=>$r['actor_id'],'tableTitle'=>$r['table_title']??'Система / справочники','rowNumber'=>$r['row_num'],'recordId'=>$r['record_id'],'columnLabel'=>$r['column_label'],'column'=>$r['field_key'],'beforeValue'=>$before,'afterValue'=>$after,'action'=>$r['action'],'category'=>$r['category'],'operationId'=>$r['operation_id']];
+}

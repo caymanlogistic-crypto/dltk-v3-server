@@ -130,7 +130,9 @@
     const options = document.createElement('div');
     options.className = 'cs-options';
     options.setAttribute('role','menu');
-    options.setAttribute('aria-label','Буфер обмена');
+    const history=window.VitrineTripCellHistory;
+    const canOpenHistory=history?.canOpen(clickedCell);
+    options.setAttribute('aria-label',canOpenHistory ? 'Действия с ячейкой' : 'Буфер обмена');
     const appendChoices=items=>{
       for (const choice of items) options.append(item(choice.label,choice.enabled,()=>{
         close(true);
@@ -178,6 +180,7 @@
         catch (error) { report(error.message); }
       }));
     }
+    if (canOpenHistory) appendChoices([{label:'История ячейки',enabled:true,run:()=>history.open(clickedCell)}]);
     dropdown.append(options);
     menu.append(dropdown);
     const mount = target.closest('dialog[open], .vitrine-editor') || document.body;

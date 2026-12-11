@@ -347,6 +347,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $tripRowMenu=!$projecting && workspace_vitrine_supports_row_selection($t['slug'])
         ? workspace_trip_row_menu($canManageRows,$archive) : null;
     if ($tripRowMenu!==null) {
+        if ($isAvtovyvoz) $tripRowMenu['history']=false;
         if (($_GET['archive']??null)==='all') $tripRowMenu['grey']=$tripRowMenu['delete']=false;
     }
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;
@@ -861,7 +862,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $rows[array_key_last($rows)]+=['rowActions'=>$tripRowMenu===null || in_array(true,$tripRowMenu,true),
             'rowToken'=>$canManageRows ? workspace_table_row_token($r) : null,
             'archived'=>$archive,'readOnly'=>$archive ? [] : $readOnly];
-        if ($tripRowMenu===null || $tripRowMenu['history']) {
+        if (!$isAvtovyvoz && ($tripRowMenu===null || $tripRowMenu['history'])) {
             $rows[array_key_last($rows)]['relatedUrl']='/workspace?section=history&table='.rawurlencode($t['slug']).'&row='.(int)$r['row_num'];
         }
         if (!$archive && workspace_vitrine_supports_row_selection($t['slug'])) {

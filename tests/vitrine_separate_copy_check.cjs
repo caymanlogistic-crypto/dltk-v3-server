@@ -37,6 +37,7 @@ const records=new Map(input.map(([rowKey,values])=>{
   const cells=new Map(columns.map((column,index)=>{
     const cell={dataset:{row:rowKey,column,revision:'0'},textContent:values[index]??'',protected:false,
       closest:selector=>selector==='tr' ? row : selector.startsWith('td[') ? cell : null,
+      focus(){window.VitrineGrid.select(this);},
       querySelector:()=>null,hasAttribute(name){return this.protected && name==='data-no-copy';},setAttribute(){}};
     return [column,cell];
   }));
@@ -148,6 +149,27 @@ async function copy(existing={}) {
   click(cell('11','F'));
   click(cell('13','F'),{shiftKey:true});
   assert.equal((await copy()).data['text/plain'],'09.12.26\r\n10.12.26\r\n11.12.26');
+
+  click(cell('11','F'));
+  click(cell('11','K'),{shiftKey:true});
+  assert.equal((await copy()).data['application/x-dltk-range'],'1');
+  window.VitrineRange.focusKeepingSelection(cell('11','K'));
+  assert.equal(active,cell('11','K'));
+  const inspectedRectangle=(await copy()).data;
+  assert.equal(inspectedRectangle['application/x-dltk-range'],'1');
+  assert.equal(inspectedRectangle['text/plain'],'09.12.26	Учебный склад');
+  cell('12','K').focus();
+  assert.equal((await copy()).data['application/x-dltk-range'],undefined,'Normal focus still clears the former range');
+
+  click(cell('11','F'));
+  click(cell('12','K'),{ctrlKey:true});
+  click(cell('13','F'),{ctrlKey:true});
+  const inspectedCells=(await copy()).data;
+  window.VitrineRange.focusKeepingSelection(cell('11','F'));
+  assert.equal(active,cell('11','F'));
+  assert.deepEqual((await copy()).data,inspectedCells,'Inspection preserves separate selection and copy order');
+  cell('13','K').focus();
+  assert.equal((await copy()).data['text/plain'],'Другой склад','Normal focus still clears separate selection');
 
   cell('11','F').textContent='';
   cell('12','F').textContent=' ';
