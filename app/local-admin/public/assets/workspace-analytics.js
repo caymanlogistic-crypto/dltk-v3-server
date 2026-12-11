@@ -9,6 +9,7 @@
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const headerReports = ['receivables','exceptions','expense-attempts','activity'];
+  const manualReceivableStatus = 'ЗАБЛОКИРОВАН ВРУЧНУЮ';
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView'];
@@ -330,7 +331,7 @@
             if (value?.receivableOverdue && numericColumn) td.classList.add('analytics-receivable-warning');
             if (value?.receivableBlocked) {
               const label = el('span','analytics-blocked-client');
-              const reason = value.receivableOverdue ? 'Долг выше лимита' : 'Отмечено вручную';
+              const reason = value.receivableOverdue ? 'Долг выше лимита' : manualReceivableStatus;
               label.append(el('span','analytics-blocked-client-name',value.text),
                 el('strong','analytics-receivable-warning',reason));
               td.append(label);
@@ -450,7 +451,7 @@
           function showSavedReasons(manual, limitExceeded) {
             const reasons = [];
             if (limitExceeded) reasons.push('Долг выше лимита');
-            if (manual) reasons.push('Отмечено вручную');
+            if (manual) reasons.push(manualReceivableStatus);
             reason.hidden = reasons.length===0;
             reason.textContent = reasons.join(' · ');
           }
@@ -542,7 +543,7 @@
         });
         edit.className = 'vitrine-tariff-back analytics-text-button';
         edit.dataset.receivableParty = key;
-        edit.setAttribute('aria-label','Изменить лимит клиента «'+client+'» · '+(blocked ? 'отмечен вручную' : value.text));
+        edit.setAttribute('aria-label','Изменить лимит клиента «'+client+'» · '+(blocked ? 'заблокирован вручную' : value.text));
         edit.setAttribute('aria-haspopup','dialog');
         if (blocked) {
           edit.classList.add('analytics-receivable-dash');
