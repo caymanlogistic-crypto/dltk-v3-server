@@ -33,7 +33,7 @@
   let hiddenCopyVersion = 0;
   let rowCopyInFlight = null;
   const rowClipboardType = 'application/x-dltk-rows';
-  const linkedCopyColumns = ['B','M','O','S','W','Y','AG','DP'];
+  const linkedCopyColumns = ['B','M','O','S','W','Y','AE','AF','AG','DP'];
   const view=window.VitrineGridScope.currentTripView;
   let drag = null;
   let scrollFrame = 0;
@@ -581,12 +581,12 @@
     if (!raw) return null;
     let source;
     try { source=JSON.parse(raw); } catch { return null; }
-    if (source?.table!=='vyvoz' || !['AG','DP'].includes(source.column) || (column && source.column!==column) ||
+    if (source?.table!=='vyvoz' || !['AE','AF','AG','DP'].includes(source.column) || (column && source.column!==column) ||
         typeof source.value!=='string' || source.value.replace(/\r\n?/g,'\n')!==value.replace(/\r\n?/g,'\n')) return null;
     return source;
   }
   function markObserverClipboard(cell,source) {
-    if (source?.table==='vyvoz' && ['AG','DP'].includes(source.column)) {
+    if (source?.table==='vyvoz' && ['AE','AF','AG','DP'].includes(source.column)) {
       cell.setAttribute(observerClipboardAttribute,JSON.stringify(source));
     }
   }
@@ -845,9 +845,9 @@
       ? new DOMParser().parseFromString(provenance.html,'text/html') : null;
     if (isTripGrid && !wholeRows) {
       const marker=observerMarkup?.querySelector('span['+observerClipboardAttribute+']');
-      const source=observerClipboardSource(provenance?.copiedCell,text,'AG')
-        ?? observerClipboardSource(marker?.getAttribute(observerClipboardAttribute),text,'AG');
-      if (source) return [[{value:source.value,source}]];
+      const source=observerClipboardSource(provenance?.copiedCell,text)
+        ?? observerClipboardSource(marker?.getAttribute(observerClipboardAttribute),text);
+      if (source && ['AE','AG'].includes(source.column)) return [[{value:source.value,source}]];
     }
     if (clipboardWithoutLinks && !observerMarkup) return clipboardWithoutLinks;
     if (!/[\t\r\n]/.test(text)) return [[{value:text}]];

@@ -142,8 +142,8 @@ function workspace_assert_catalog_entry_unused(string $kind, int $catalogId, arr
         return;
     }
     $id = (int)$entry['id'];
-    if ($kind==='edo-counterparties' && ($observers=workspace_trip_observer_usage($id))) {
-        throw new ApiError('entry_in_use','Запись «'.$entry['name'].'» используется. Связанных строк — '.$observers.'. Удалить её нельзя.',409);
+    if ($kind==='edo-counterparties' && ($trips=workspace_trip_ordered_party_usage($id))) {
+        throw new ApiError('entry_in_use','Запись «'.$entry['name'].'» используется. Связанных строк — '.$trips.'. Удалить её нельзя.',409);
     }
     if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) workspace_fleet_assert_unused($kind,$entry);
     if ($kind==='managers') {

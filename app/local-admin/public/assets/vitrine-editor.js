@@ -222,7 +222,7 @@
       || (editor.tariff?.checkbox.checked && editor.tariff.multiplier.value!=='1')
       || editor.dropoff?.dirty()
       || editor.unload?.dirty()
-      || editor.observers?.dirty()
+      || editor.orderedParties?.dirty()
       || editor.fleetDriver?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
       || (editor.requestField && editor.requestField.checked !== editor.initialRequest);
@@ -275,7 +275,8 @@
     active = null;
     table?.classList.remove('has-editor');
     table?.classList.add('keyboard-navigation');
-    if (restoreFocus && (dropoff || !isTripGrid || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput))) {
+    if (restoreFocus && (dropoff || panel.classList.contains('vitrine-consignee-editor') ||
+        !isTripGrid || ['decimal-weight','cargo-weights'].includes(cell.dataset.compactInput))) {
       const target=window.VitrineRows?.resolveCell(cell) ?? cell;
       target.focus({preventScroll:true});
     }
@@ -503,7 +504,8 @@
   }
   function rememberPaste(before, result, source) {
     pasteUndo.push({...before, revision:result.revision, baseHash:result.baseHash,
-      tripChargeOption:result.previousTripChargeOption,blocked:result.transportCopied || isTripExpenseCopy(before.cell,source) || before.cell.hasAttribute('data-trip-observers')});
+      tripChargeOption:result.previousTripChargeOption,blocked:result.transportCopied || isTripExpenseCopy(before.cell,source) ||
+        Array.isArray(result.tripConsignees) || Array.isArray(result.tripObservers)});
   }
   function updatePreviousUndo(state) {
     for (let index=pasteUndo.length-1;index>=0;index--) {
@@ -605,7 +607,10 @@
     if (cell.hasAttribute('data-trip-observers') && Array.isArray(result.tripObservers)) {
       cell.dataset.tripObservers=JSON.stringify(result.tripObservers);
     }
-    if (cell.hasAttribute('data-trip-observers') || (isTripGrid && cell.dataset.column==='DP')) cell.title=result.value;
+    if (cell.hasAttribute('data-trip-consignees') && Array.isArray(result.tripConsignees)) {
+      cell.dataset.tripConsignees=JSON.stringify(result.tripConsignees);
+    }
+    if (isTripGrid && (cell.hasAttribute('data-trip-observers') || cell.dataset.column==='DP')) cell.title=result.value;
     const unloadLabel = result.tripUnload?.label;
     const slotRequested = cell.dataset.kind === 'slot' && window.VitrineSlot.isRequest(result.value);
     const integerMask = ['weight','distance','money','cargo-value','cargo-places'].includes(cell.dataset.kind)
@@ -698,6 +703,10 @@
       cell.style.setProperty('--order-status-fill',orderStatuses[result.orderStatus]?.color || '');
     }
     applyFieldColor(cell,result);
+    if (Object.hasOwn(result,'multipleConsigneesFill')) {
+      if (result.multipleConsigneesFill) cell.style.setProperty('--multiple-consignees-fill',result.multipleConsigneesFill);
+      else cell.style.removeProperty('--multiple-consignees-fill');
+    }
     if (Object.hasOwn(result,'catalogFill')) {
       if (result.catalogFill) cell.style.setProperty('--catalog-fill',result.catalogFill);
       else cell.style.removeProperty('--catalog-fill');
@@ -888,11 +897,11 @@
     const colorChanged = colorList && selectedStatus!==undefined && selectedStatus!==editor.initialOrder;
     const colorOnly = colorChanged && Number(editor.cell.dataset.row)>0 &&
       editor.field.value===editor.initialValue && !editor.expenseVat?.dirty() &&
-      !editor.dropoff?.dirty() && !editor.unload?.dirty() && !editor.observers?.dirty() && !editor.paste &&
+      !editor.dropoff?.dirty() && !editor.unload?.dirty() && !editor.orderedParties?.dirty() && !editor.paste &&
       (!editor.requestField || editor.requestField.checked===editor.initialRequest);
     const fieldColorEdit = colorChanged ? {fieldColorStatus:selectedStatus,...(colorOnly ? {fieldColorOnly:true} : {})} : undefined;
     if (!reset && !clear && !colorChanged && !editor.paste &&
-        ((editor.unload && !editor.unload.dirty()) || (editor.observers && !editor.observers.dirty()))) {
+        ((editor.unload && !editor.unload.dirty()) || (editor.orderedParties && !editor.orderedParties.dirty()))) {
       close();
       return;
     }
@@ -901,9 +910,10 @@
       report('Выберите адрес для каждой точки выгрузки.','danger');
       return;
     }
-    const observerLabels=!reset && !clear && !editor.paste ? editor.observers?.values() : undefined;
-    if (observerLabels===null) {
-      report('Выберите наблюдателей из списка. Каждого можно выбрать один раз.','danger');
+    const partyLabels=!reset && !clear && !colorOnly && !editor.paste ? editor.orderedParties?.values() : undefined;
+    if (partyLabels===null) {
+      const label=editor.cell.dataset.column==='AE' ? 'грузополучателей' : 'наблюдателей';
+      report('Выберите '+label+' из списка. Каждого можно выбрать один раз.','danger');
       return;
     }
     const expenseVat=!reset && !clear && !colorOnly ? editor.expenseVat?.input() : null;
@@ -928,7 +938,7 @@
       return;
     }
     const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
-      : observerLabels ? (observerLabels[0] ?? '')
+      : partyLabels ? (partyLabels[0] ?? '')
       : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.cargoWeights ? editor.cargoWeights.value()
       : copiedExpense || (!reset && isTripFormulaCopy(editor.cell,editor.paste?.source)) ? editor.paste.source.value
@@ -977,7 +987,10 @@
     if (editor.slotDayField) editor.slotDayField.disabled = true;
     editor.dropoff?.fields.forEach(field=>field.disabled=true);
     editor.unload?.disable(true);
-    editor.observers?.disable(true);
+    const partySelection=partyLabels===undefined ? {} : {
+      [editor.cell.dataset.column==='AE' ? 'consigneeLabels' : 'observerLabels']:partyLabels,
+    };
+    editor.orderedParties?.disable(true);
     editor.fleetDriver?.fields.forEach(field=>field.disabled=true);
     if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохраняю…';
     editor.panel.setAttribute('aria-busy', 'true');
@@ -987,12 +1000,16 @@
       const result = await writeCell(cell, value, reset, reset || clear ? null : editor.paste,clear ? 'clear' : null,
         colorList ? undefined : selectedStatus,
         colorOnly ? undefined : editor.dropoff?.values(),editor.fleetDriver?.values(),editor.fleetDriver?.birthRevision,
-        {...fieldColorEdit,unloadPoints,observerLabels,...(expenseVat && (!copiedExpense || !editor.paste.expenseRate) ? {expenseVat:{rate:expenseVat.rate,side:expenseVat.side}} : {}),tripChargeOption:clear || reset ? undefined : editor.tripChargeOption,
+        {...fieldColorEdit,unloadPoints,...partySelection,...(expenseVat && (!copiedExpense || !editor.paste.expenseRate) ? {expenseVat:{rate:expenseVat.rate,side:expenseVat.side}} : {}),tripChargeOption:clear || reset ? undefined : editor.tripChargeOption,
           tripLogistRevision:editor.tripLogistRevision});
       if(result.createdRow){
         editor.saving=false;
         close(false);
         await showCreatedTrip(cell,result.createdRow);
+        if (editor.panel.classList.contains('vitrine-consignee-editor') && selected?.isConnected &&
+            selected.dataset.row===String(result.createdRow) && selected.dataset.column==='AE') {
+          selected.focus({preventScroll:true});
+        }
         return;
       }
       applyResult(cell,result);
@@ -1018,7 +1035,7 @@
       if (editor.slotDayField) editor.slotDayField.disabled = false;
       editor.dropoff?.fields.forEach(field=>field.disabled=false);
       editor.unload?.disable(false);
-      editor.observers?.disable(false);
+      editor.orderedParties?.disable(false);
       editor.fleetDriver?.fields.forEach(field=>field.disabled=false);
       if (!editor.inlinePassword) editor.saveButton.textContent = 'Сохранить';
       editor.panel.removeAttribute('aria-busy');
@@ -1414,8 +1431,9 @@
     const dropoffEditor = isDropoffCell(cell);
     if (dropoffEditor) panel.classList.add('vitrine-dropoff-editor');
     const unloadEditor = isUnloadingCell(cell);
-    const observerEditor=isTripGrid && cell.hasAttribute('data-trip-observers');
-    if (unloadEditor || observerEditor) panel.classList.add('vitrine-unload-editor');
+    const orderedPartyEditor=isTripGrid && cell.matches(window.VitrineTripUnload.orderedPartySelector);
+    if (unloadEditor || orderedPartyEditor) panel.classList.add('vitrine-unload-editor');
+    if (orderedPartyEditor && cell.dataset.column==='AE') panel.classList.add('vitrine-consignee-editor');
     const fleetEditor = !catalog && cell.dataset.column==='O' && Number(cell.dataset.catalogId)>0;
     const documentStatusEditor = !catalog && ['T','U','U2'].includes(cell.dataset.column) &&
       Number(cell.dataset.catalogId)>0 && document.body.dataset.workspaceTable==='vyvoz';
@@ -1429,19 +1447,19 @@
     const label = incomeEditor ? 'Доход с НДС' : cell.dataset.label;
     const dialogName = cell.dataset.column + cell.dataset.row + (label ? ' · ' + label : '');
     const compactEditor = mask || isSingleLine || isStatus || catalogEditor || incomeEditor || tripModeEditor || commentEditor || slotApplicationEditor || catalog;
-    if (compactEditor && !unloadEditor && !observerEditor) {
+    if (compactEditor && !unloadEditor && !orderedPartyEditor) {
       panel.setAttribute('aria-label', dialogName);
     } else {
       const clientName = unloadEditor ? cell.parentElement.querySelector('td[data-column="B"]')?.textContent.trim() : '';
-      const title = element('h2', 'vitrine-editor-title', unloadEditor ? 'Выгрузки' : observerEditor ? 'Наблюдатели' : dialogName);
-      if (unloadEditor || observerEditor) {
+      const title = element('h2', 'vitrine-editor-title', unloadEditor ? 'Выгрузки' : orderedPartyEditor ? (cell.dataset.column==='AE' ? 'Грузополучатели' : 'Наблюдатели') : dialogName);
+      if (unloadEditor || orderedPartyEditor) {
         title.classList.add('vitrine-unload-title');
         if (clientName) title.append(' ',element('strong','',clientName));
       }
       title.id = 'vitrine-editor-title';
       panel.setAttribute('aria-labelledby', title.id);
       panel.append(title);
-      if (!compactEditor && !observerEditor) panel.append(element('p', 'vitrine-editor-note', 'Изменения сохраняются в БД'));
+      if (!compactEditor && !orderedPartyEditor) panel.append(element('p', 'vitrine-editor-note', 'Изменения сохраняются в БД'));
     }
 
     let choices = [];
@@ -1458,7 +1476,7 @@
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
     const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
     const searchableCatalog = marginClient || tripLogistEditor || isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
-    const savedObservers=observerEditor ? window.VitrineTripUnload.savedObservers(cell) : [];
+    const savedParties=orderedPartyEditor ? window.VitrineTripUnload.savedParties(cell) : [];
     const catalogOptions = () => {
       if (tripLogistEditor) {
         const selected=cell.dataset.selectedChoice;
@@ -1476,20 +1494,20 @@
         return option;
       });
       const current=cell.dataset.selectedChoice??cell.textContent;
-      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !observerEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && current!==globalRuleLabel && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
+      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !orderedPartyEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && current!==globalRuleLabel && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value!=='' && item.value!==globalRuleLabel));
-      if (observerEditor) for (const value of savedObservers) {
+      if (orderedPartyEditor) for (const value of savedParties) {
         if (!items.some(item=>item.value===value)) options.push({value,label:value+' · вне справочника',display:value});
       }
       return options;
     };
     const initialGlobal = marginClient && cell.textContent === globalRuleLabel;
     const initialChoice = initialGlobal ? '' : unloadEditor ? window.VitrineTripUnload.initialAddress(cell,choices)
-      : observerEditor ? savedObservers[0]??''
+      : orderedPartyEditor ? savedParties[0]??''
       : tripModeEditor && !choices.includes(cell.textContent) ? '' : (cell.dataset.selectedChoice??cell.textContent);
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
-        floating:unloadEditor || observerEditor,showLabels:unloadEditor || observerEditor || fleetEditor || tripLogistEditor,
+        floating:unloadEditor || orderedPartyEditor,showLabels:unloadEditor || orderedPartyEditor || fleetEditor || tripLogistEditor,
         showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
         ...(fleetEditor ? {searchKey:fleetSearchKey} : {})})
       : null;
@@ -1510,7 +1528,7 @@
     if (expenseVatEditor) initialValue=initialValue.trim();
     if (marginClient || tripModeEditor || cell.hasAttribute('data-selected-choice')) initialValue=initialChoice;
     if (unloadEditor) initialValue=window.VitrineTripUnload.addressLabel(initialChoice);
-    if ((fleetEditor && control) || observerEditor) initialValue=control.field.value;
+    if ((fleetEditor && control) || orderedPartyEditor) initialValue=control.field.value;
     if (tripLogistEditor) initialValue=control.field.value;
     if (dropoffEditor && !Number(cell.dataset.referenceId)) initialValue='';
     const initialDaySlot = isSlot && Boolean(window.VitrineSlot.readDayRange(initialValue));
@@ -1581,7 +1599,7 @@
     const initialRequest = isSlot && window.VitrineSlot.isRequest(cell.textContent);
     let dropoff=null;
     let unload=null;
-    let observers=null;
+    let orderedParties=null;
     let fleetDriver=null;
     let cargoWeights=null;
     const fleetGroup = fleetGroups.find(([,columns]) => columns.includes(cell.dataset.column));
@@ -1591,8 +1609,8 @@
       dropoff=window.VitrineDropoff.attach(panel,control,cell);
     } else if (unloadEditor) {
       unload=window.VitrineTripUnload.attach(panel,control,cell,catalogOptions,initialChoice,fitEditor);
-    } else if (observerEditor) {
-      observers=window.VitrineTripUnload.attachObservers(panel,control,cell,catalogOptions,fitEditor);
+    } else if (orderedPartyEditor) {
+      orderedParties=window.VitrineTripUnload.attachParties(panel,control,cell,catalogOptions,fitEditor);
     } else if (cell.hasAttribute('data-order-status')) {
       field.setAttribute('aria-label','Клиент');
       const clientGroup = element('div','vitrine-editor-field-group');
@@ -1691,7 +1709,7 @@
       if (data.unloadOptions) window.VitrineRows?.replaceUnloadChoices(data.unloadOptions,data.unloadClients);
       if (data.containerTypeRules) window.VitrineContainerRules?.replace(data.containerTypeRules);
       if (field.isConnected) {
-        if (unload || observers) (unload || observers).refresh();
+        if (unload || orderedParties) (unload || orderedParties).refresh();
         else control.replaceOptions(catalogOptions());
         if (dropoff) field.dispatchEvent(new Event('change'));
       }
@@ -1744,7 +1762,7 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, orderOptions:cellStatus?.options, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, observers, fleetDriver, cargoWeights, clientFreeDays, globalRule, initialGlobal, expenseVat,
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, orderOptions:cellStatus?.options, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, orderedParties, fleetDriver, cargoWeights, clientFreeDays, globalRule, initialGlobal, expenseVat,
       resolveValue:globalRule ? ()=>globalRule.checked ? globalRuleLabel : control.resolveValue() : control?.resolveValue, buttons, saveButton, error, saving:false };
     if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField,opening}}));
@@ -1753,13 +1771,13 @@
       const directions = {ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]};
       if (!directions[event.key] || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || active?.saving) return;
       if (field.dataset.customSelect && (field.getAttribute('aria-expanded') === 'true' || event.key === 'ArrowDown' || event.key === 'ArrowUp')) return;
-      if (event.target!==field || dropoff || unload || observers || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
+      if (event.target!==field || dropoff || unload || orderedParties || fleetDriver || mask || orderField || isSingleLine || hasDraft(active)) return;
       event.preventDefault(); event.stopImmediatePropagation();
       close(); move(cell,...directions[event.key],false);
     }, true);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || observers?.hasField(event.target) || event.target === orderField || event.target === requestField
+      if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || orderedParties?.hasField(event.target) || event.target === orderField || event.target === requestField
           || event.target === globalRule || event.target === expenseVat?.net || event.target === expenseVat?.picker.field
           || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross
           || (dropoff?.fields.includes(event.target) && event.target.tagName === 'INPUT'))
@@ -1779,7 +1797,7 @@
     if (tariff) fillTripCharge(active,tariff,firstCharacter===null);
     const caret=firstCharacter===null && searchableCatalog ? 0 : field.value.length;
     field.setSelectionRange(caret,caret);
-    if ((fleetEditor || dropoffEditor || typeEditor || unloadEditor || observerEditor) && firstCharacter !== null) {
+    if ((fleetEditor || dropoffEditor || typeEditor || unloadEditor || orderedPartyEditor) && firstCharacter !== null) {
       field.dispatchEvent(new InputEvent('input',{inputType:'insertText',bubbles:true}));
     }
   }

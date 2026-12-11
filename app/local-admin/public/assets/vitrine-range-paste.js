@@ -229,7 +229,7 @@
         const {initial,before,reset,fieldColorStatus}=change;
         const key=initial.row+':'+initial.column;
         const {cell,result}=saved.get(key);
-        if (result.transportCopied || Array.isArray(result.tripObservers) || (tripGrid && initial.column==='Y' && change.payload.source?.column==='Y')) blocked=true;
+        if (result.transportCopied || (Array.isArray(result.tripObservers) || Array.isArray(result.tripConsignees)) || (tripGrid && initial.column==='Y' && change.payload.source?.column==='Y')) blocked=true;
         const createdRow=createdRows[initial.row];
         if (createdRow) {
           history.push({row:createdRow,column:initial.column,value:'',reset:false,

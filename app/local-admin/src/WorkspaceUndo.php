@@ -391,18 +391,22 @@ function workspace_undo_link_targets(string $table,?array $before,?array $after,
         $currentParty=json_decode($after['value']??'null',true,512,JSON_THROW_ON_ERROR)??[];
         $previous=$previousParty['operatorCode']??'';
         $current=$currentParty['operatorCode']??'';
-        if (($previousParty['J']??null)!==($currentParty['J']??null)) {
-            $targets['observerRoles'][(int)substr($key,strlen('edo_party_'))]=$previousParty['J']??'Нет';
+        foreach (array_intersect_key(workspace_edo_party_links(),WORKSPACE_TRIP_ORDERED_EDO_PARTIES) as $field=>[$role]) {
+            if (($previousParty[$role]??null)!==($currentParty[$role]??null)) {
+                $targets['orderedPartyRoles'][$field][(int)substr($key,strlen('edo_party_'))]=$previousParty[$role]??'Нет';
+            }
         }
         if ($previous!==$current) $targets['edoOperators'][$key]=$previous;
     }
     if ($table==='records' && isset($before['values_json'],$after['values_json']) && $before['values_json']!==$after['values_json']) {
         $previousValues = json_decode($before['values_json'],true,512,JSON_THROW_ON_ERROR);
         $currentValues = json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
-        $previousObservers=workspace_trip_observer_ids($previousValues);
-        $currentObservers=workspace_trip_observer_ids($currentValues);
-        foreach (array_diff($currentObservers,$previousObservers) as $id) unset($targets['observers'][$before['id'].':'.$id]);
-        foreach (array_diff($previousObservers,$currentObservers) as $id) $targets['observers'][$before['id'].':'.$id]=$id;
+        foreach (array_keys(WORKSPACE_TRIP_ORDERED_EDO_PARTIES) as $field) {
+            $previousParties=workspace_trip_ordered_party_ids($field,$previousValues);
+            $currentParties=workspace_trip_ordered_party_ids($field,$currentValues);
+            foreach (array_diff($currentParties,$previousParties) as $id) unset($targets['orderedParties'][$field][$before['id'].':'.$id]);
+            foreach (array_diff($previousParties,$currentParties) as $id) $targets['orderedParties'][$field][$before['id'].':'.$id]=$id;
+        }
         $previousPoints=array_column($previousValues['tripUnloadPoints']??[],'pointId');
         $currentPoints=array_column($currentValues['tripUnloadPoints']??[],'pointId');
         foreach (array_diff($currentPoints,$previousPoints) as $id) unset($targets['entries']['unload:'.$before['id'].':'.$id]);
@@ -432,23 +436,28 @@ function workspace_undo_link_targets(string $table,?array $before,?array $after,
     $target = wjson([$table,$keys]);
     if ($previous===null) unset($targets[$type][$target]);
     else $targets[$type][$target] = (int)$previous;
-    if ($table==='record_references' && ($before??$after)['field_key']==='AG') {
-        if ($previous===null) unset($targets['observers'][$target]);
-        else $targets['observers'][$target]=(int)$previous;
+    if ($table==='record_references' && isset(WORKSPACE_TRIP_ORDERED_EDO_PARTIES[$field=($before??$after)['field_key']])) {
+        if ($previous===null) unset($targets['orderedParties'][$field][$target]);
+        else $targets['orderedParties'][$field][$target]=(int)$previous;
     }
 }
 
 function workspace_undo_validate_links(array $targets): void {
-    foreach ($targets['observerRoles']??[] as $id=>$role) {
-        if ($role!=='Да' && workspace_trip_observer_usage($id)) workspace_undo_conflict();
+    foreach ($targets['orderedPartyRoles']??[] as $field=>$entries) {
+        foreach ($entries as $id=>$role) {
+            if ($role!=='Да' && workspace_trip_ordered_party_usage($id,$field)) workspace_undo_conflict();
+        }
     }
-    foreach (array_chunk(array_unique(array_values($targets['observers']??[])),100) as $ids) {
-        $placeholders=implode(',',array_fill(0,count($ids),'?'));
-        $available=(int)wquery("SELECT COUNT(*) FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
-            LEFT JOIN workspace_meta m ON m.`key`=CONCAT('edo_party_',e.id)
-            WHERE e.active AND (c.kind<>'edo-counterparties' OR JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.J'))='Да')
-                AND e.id IN ($placeholders)",$ids)->fetchColumn();
-        if ($available!==count($ids)) workspace_undo_conflict();
+    foreach ($targets['orderedParties']??[] as $field=>$entries) {
+        $role=workspace_edo_party_links()[$field][0];
+        foreach (array_chunk(array_unique(array_values($entries)),100) as $ids) {
+            $placeholders=implode(',',array_fill(0,count($ids),'?'));
+            $available=(int)wquery("SELECT COUNT(*) FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
+                LEFT JOIN workspace_meta m ON m.`key`=CONCAT('edo_party_',e.id)
+                WHERE e.active AND (c.kind<>'edo-counterparties' OR JSON_UNQUOTE(JSON_EXTRACT(m.value,?))='Да')
+                    AND e.id IN ($placeholders)",['$.'.$role,...$ids])->fetchColumn();
+            if ($available!==count($ids)) workspace_undo_conflict();
+        }
     }
     if (!empty($targets['edoOperators'])) {
         $available=workspace_edo_operator_names();
