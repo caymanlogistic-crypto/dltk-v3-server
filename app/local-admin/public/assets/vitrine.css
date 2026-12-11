@@ -5084,6 +5084,15 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .analytics-page .analytics-blocked-client { display:flex; align-items:baseline; gap:.45em; }
 .analytics-page .analytics-blocked-client-name { overflow:hidden; text-overflow:ellipsis; }
 .analytics-page .analytics-blocked-client strong { flex:none; }
+.vitrine .analytics-page [data-receivable-party]:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
+.analytics-page .analytics-receivable-dash { display:inline-flex; align-items:center; gap:4px; }
+.analytics-page .analytics-receivable-dash svg {
+  inline-size:14px; block-size:14px; fill:none; stroke:currentColor;
+  stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round;
+}
 .vitrine .analytics-page .analytics-week-arrow {
   flex:none;
   inline-size:40px;

@@ -42,6 +42,7 @@
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
       const receivableEditor = document.querySelector('[data-receivable-editor]');
+      const receivableEditIcon = document.querySelector('[data-receivable-edit-icon]');
       if (receivableEditor) {
         window.VitrineCompactInput.decimalMoney.bind(receivableEditor.querySelector('input[name=amount]'),{rejectInvalid:true});
       }
@@ -319,8 +320,7 @@
             if (value?.receivableBlocked) {
               const label = el('span','analytics-blocked-client');
               label.append(el('span','analytics-blocked-client-name',value.text),
-                el('strong','analytics-receivable-warning','ЗАБЛОКИРОВАН'));
-              td.title = value.text+' · ЗАБЛОКИРОВАН';
+                el('strong','analytics-receivable-warning','ТРЕБУЕТ ВНИМАНИЯ'));
               td.append(label);
             } else if (value?.receivableLimit) {
               td.append(receivableLimitControl(value));
@@ -431,20 +431,33 @@
           let confirmation;
           let conflictMessage = '';
           dialog.querySelector('[data-receivable-client-name]').textContent = client;
-          const blockedLabel = dialog.querySelector('[data-receivable-blocked]');
-          blockedLabel.hidden = !(blocked || overdue);
+          const attention = dialog.querySelector('[data-receivable-attention]');
+          const reason = dialog.querySelector('[data-receivable-reason]');
           input.value = amount;
           block.checked = blocked;
-          function showWarning(message) {
+
+          function showSavedAttention(manual, limitExceeded) {
+            const reasons = [];
+            if (limitExceeded) reasons.push('Долг выше лимита');
+            if (manual) reasons.push('Отмечено вручную');
+            attention.hidden = reasons.length===0;
+            reason.textContent = attention.hidden ? '' : ' · '+reasons.join(' · ');
+          }
+          function showFeedback(message, warningTone = false) {
             warning.textContent = message;
             warning.hidden = !message;
+            warning.classList.toggle('analytics-receivable-warning',warningTone);
           }
           function resetConfirmation() {
             confirmation = undefined;
             save.type = conflictMessage ? 'button' : 'submit';
             save.textContent = conflictMessage ? 'Сохранить мои изменения' : 'Сохранить';
-            showWarning(conflictMessage);
+            const draftMessage = block.checked===expected.blocked ? '' : block.checked
+              ? 'Ручная отметка появится после сохранения.'
+              : 'Ручная отметка снимется после сохранения.';
+            showFeedback(conflictMessage || draftMessage,Boolean(conflictMessage));
           }
+          showSavedAttention(blocked,overdue);
           resetConfirmation();
           form.oninput = resetConfirmation;
           cancel.onclick = () => dialog.close();
@@ -471,7 +484,7 @@
               if (result.confirmation) {
                 confirmation = result.confirmation;
                 conflictMessage = '';
-                showWarning('Клиент «'+client+'» '+(expected.blocked ? 'останется' : 'будет')+' заблокирован по лимиту.');
+                showFeedback('Новый лимит ниже текущего долга клиента «'+client+'». После сохранения в отчёте будет отмечено превышение.',true);
                 save.type = 'button';
                 save.textContent = 'Подтвердить и сохранить';
                 return;
@@ -482,9 +495,9 @@
                 if (!changeAmount) input.value = current.amount;
                 if (!changeBlock) block.checked = current.blocked;
                 expected = {amount:current.amount,blocked:current.blocked};
-                blockedLabel.hidden = !(current.blocked || current.overdue);
+                showSavedAttention(current.blocked,current.overdue);
                 const currentLimit = current.amount==='' ? 'лимит снят' : 'лимит '+current.amount+' ₽';
-                const currentBlock = current.blocked ? 'ручная блокировка включена' : 'ручная блокировка выключена';
+                const currentBlock = current.blocked ? 'есть ручная отметка' : 'ручной отметки нет';
                 conflictMessage = 'Коллега изменил настройки клиента. Сейчас '+currentLimit+', '+currentBlock+'. Ваши изменения ещё не записаны. Введённые значения остались в форме.';
               } else {
                 error(failure);
@@ -518,9 +531,12 @@
         });
         edit.className = 'vitrine-tariff-back analytics-text-button';
         edit.dataset.receivableParty = key;
-        edit.setAttribute('aria-label','Лимит: '+client+' · '+(blocked ? 'работа заблокирована' : value.text));
+        edit.setAttribute('aria-label','Изменить лимит клиента «'+client+'» · '+(blocked ? 'отмечен вручную' : value.text));
         edit.setAttribute('aria-haspopup','dialog');
-        edit.title = 'Изменить лимит или блокировку';
+        if (blocked) {
+          edit.classList.add('analytics-receivable-dash');
+          edit.append(receivableEditIcon.content.cloneNode(true));
+        }
         return edit;
       }
 
