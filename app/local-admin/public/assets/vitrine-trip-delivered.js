@@ -96,7 +96,7 @@
 
   function confirmTransportClear(withExpense) {
     const action=withExpense ? 'Снять перевозчика и очистить расход' : 'Снять машину и водителя';
-    const message=withExpense ? 'Перевозчик, тягач, полуприцеп и водитель будут сняты с рейса, расход будет очищен. Доход сохранится.' :
+    const message=withExpense ? 'С рейса снимутся перевозчик, машина и водитель. Телефон и данные документов водителя в рейсе очистятся вместе с расходом. Доход останется.' :
       'Тягач, полуприцеп и водитель будут сняты с рейса. Перевозчик, доход и расход сохранятся.';
     if (!showOrder(action+'?',message,{confirmation:action,transportExpenseClear:Boolean(withExpense)})) return Promise.resolve(false);
     return new Promise(resolve=>{settleOrder=resolve;});
