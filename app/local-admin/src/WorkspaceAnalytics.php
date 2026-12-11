@@ -4,12 +4,13 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTableRowActions.php';
+require_once __DIR__.'/WorkspaceAnalyticsExpenseAttempts.php';
 
 const WORKSPACE_ANALYTICS_REPORTS = [
     'summary'=>'Сводка',
     'completed'=>'Сдано', 'income'=>'Расчётный доход', 'cost'=>'Прямые расходы', 'margin'=>'Маржа рейсов',
     'exceptions'=>'Исключения по марже', 'activity'=>'Время работы в ЛК', 'clients'=>'Клиенты',
-    'receivables'=>'Дебиторка и лимиты',
+    'receivables'=>'Дебиторка и лимиты', 'expense-attempts'=>'Подбор ставки',
     'carriers'=>'Перевозчики', 'managers'=>'Менеджеры', 'logists'=>'Логисты', 'terminals'=>'Терминалы',
     'invoices'=>'Сверка счетов', 'incomplete'=>'Неполный расчёт', 'operations'=>'Операции', 'trip'=>'Рейс',
 ];
@@ -73,11 +74,16 @@ function workspace_analytics_require_column_order(mixed $order,array $columns): 
     }
 }
 
-function workspace_analytics_personal_column_order(string $directoryKey,array $columns,?array $body): array {
+function workspace_analytics_personal_column_order(string $directoryKey,array $columns,?array $body,?string $legacyAttemptKey=null): array {
     $grid=['slug'=>'analytics','directoryKey'=>$directoryKey,'personalLayoutForAdmin'=>true,
         'columns'=>array_map(static fn(string $key): array=>['letter'=>$key],$columns)];
     $personal=$body!==null ? workspace_preferences($grid,$body)['layoutOverrides']
         : workspace_layout_overrides($grid,workspace_read_preferences($grid,(int)workspace_current_user()['id']));
+    if (!isset($personal['order']) && $legacyAttemptKey!==null) {
+        $legacy=array_replace($grid,['directoryKey'=>$legacyAttemptKey,'columnOrderVersion'=>1,'columnOrderAfter'=>['c2'=>['c8']]]);
+        $saved=workspace_read_preferences($legacy,(int)workspace_current_user()['id']);
+        $personal=workspace_layout_overrides($legacy,$saved);
+    }
     return $personal['order']??$columns;
 }
 
@@ -131,6 +137,10 @@ function workspace_analytics_column_order_preferences(array $query,?array $body)
     workspace_analytics_require_tab(workspace_analytics_access_scope(),$direction,$report);
     if ($report==='activity') workspace_activity_require_report();
     if ($report==='carriers') workspace_require('field','S','view',workspace_table('vyvoz')['id']);
+    if ($report==='expense-attempts' && (!workspace_role_matrix_can('journal.history') ||
+        !workspace_can('field','Y','view',workspace_table('vyvoz')['id']))) {
+        throw new ApiError('analytics_access','Нет доступа к этому отчёту.',403);
+    }
     $columns=explode(',',$columnList);
     $expected=workspace_analytics_column_proof($direction,$report,$shape,$columns);
     if ($expected===null || !is_string($proof) || !hash_equals($expected,$proof)) {
@@ -144,7 +154,14 @@ function workspace_analytics_column_order_preferences(array $query,?array $body)
         workspace_analytics_require_column_order($changes['order'],$columns);
     }
     $key=workspace_analytics_order_directory_key($direction,$report,$part,$shape);
-    return ['order'=>workspace_analytics_personal_column_order($key,$columns,$body)];
+    $legacyAttemptKey=null;
+    if ($body===null && $report==='expense-attempts' && $part==='main' && $columns===WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_COLUMNS) {
+        $legacyHeaders=array_values(array_diff(WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_HEADERS,['Перевозчик']));
+        $legacyColumns=array_values(array_diff($columns,['c8']));
+        $legacyShape=workspace_analytics_column_shape($legacyHeaders,$legacyColumns);
+        $legacyAttemptKey=workspace_analytics_order_directory_key($direction,$report,$part,$legacyShape);
+    }
+    return ['order'=>workspace_analytics_personal_column_order($key,$columns,$body,$legacyAttemptKey)];
 }
 
 function workspace_analytics_date(string $value): string {
@@ -1225,6 +1242,11 @@ function workspace_analytics_report(array $query): array {
         throw new ApiError('analytics_loading_day','Выберите день загрузки в пределах недели.',422);
     }
     $table=workspace_table('vyvoz');
+    $canSeeExpenseAttempts=!$scoped && workspace_role_matrix_can('journal.history')
+        && workspace_can('field','Y','view',$table['id']);
+    if ($selected==='expense-attempts' && !$canSeeExpenseAttempts) {
+        throw new ApiError('forbidden','История подбора ставки недоступна для вашей роли.',403);
+    }
     $tripId = $selected === 'trip' ? workspace_analytics_selection($query,'trip') : null;
     $diagnosticRequest = class_exists(DiagnosticsRequest::class, false) ? DiagnosticsRequest::$active : null;
     ['trips'=>$weekTrips,'latestLoadingDay'=>$latestLoadingDay,'missingTripReason'=>$missingTripReason]
@@ -1266,6 +1288,7 @@ function workspace_analytics_report(array $query): array {
     }
     $choices=[...WORKSPACE_ANALYTICS_REPORTS];
     unset($choices['trip']);
+    if (!$canSeeExpenseAttempts) unset($choices['expense-attempts']);
     if ($terminal) $choices=array_intersect_key($choices,array_flip([...$terminalReports,'activity','receivables']));
     else unset($choices['terminals']);
     if ($scoped) unset($choices['receivables']);
@@ -1333,10 +1356,17 @@ function workspace_analytics_report(array $query): array {
             'incomplete'=>workspace_analytics_trip_table('Рейсы с неполным расчётом',$incomplete,'incomplete'),
             'operations'=>workspace_analytics_operations($terminal ? $trips : $weekTrips,$filter??'upcoming',$terminal),
             'exceptions'=>workspace_analytics_exception_table($exceptions,$today),
+            'expense-attempts'=>workspace_analytics_expense_attempts($table,$weekTrips,$primary,$today),
             'activity'=>$activity['detail'],
             'carriers'=>workspace_analytics_carriers($trips,$primary),
             default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary,$terminal),
         };
+    }
+    if ($canSeeExpenseAttempts) {
+        [$count,$todayAttempts]=$detail['expenseAttemptCounts']
+            ?? workspace_analytics_expense_attempt_counts(array_column($weekTrips,'id'),$today);
+        $cards['expense-attempts']=[$count,null];
+        $todayCounts['expense-attempts']=$todayAttempts;
     }
     if (!$terminal && in_array($selected,['summary','incomplete'],true)) {
         $pendingTrips=$loadingDay===null ? $weekTrips

@@ -12,6 +12,7 @@ require_once __DIR__.'/WorkspaceTripServicesCopy.php';
 require_once __DIR__.'/WorkspaceTripInvoices.php';
 require_once __DIR__.'/WorkspaceTripTransport.php';
 require_once __DIR__.'/WorkspaceTripExpenseMax.php';
+require_once __DIR__.'/WorkspaceTripExpenseAttempts.php';
 require_once __DIR__.'/WorkspaceTripLogist.php';
 require_once __DIR__.'/WorkspaceVitrineImportDisplay.php';
 
@@ -1094,7 +1095,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 $marginClientId=($clientReference && (int)$clientReference['catalogId']===$clientCatalogId) ? (int)$clientReference['id']
                     : (int)(vitrine_find_catalog_entry($clientCatalogId,workspace_string($values['B']??''),true)['id']??0);
             }
-            $expenseMarginOverride=workspace_margin_rule_check_expense($t['id'],$values,$expenseToCheck,$marginClientId);
+            $expenseMarginOverride=WorkspaceTripExpenseAttempts::check(
+                $t['id'],(int)$r['id'],$u,$request,$values,$expenseToCheck,$marginClientId);
         }
         $driverField=($link['kind']??null)==='fleet-drivers';
         $previousDriver=$driverField ? (int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$r['id']])->fetchColumn() : 0;

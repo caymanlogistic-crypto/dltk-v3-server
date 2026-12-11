@@ -54,6 +54,12 @@ $chronologicalRows=[[1,'ХАР'],[2,'Горенье БТ']];
 if (workspace_analytics_table('Попытки',['Рейс','Клиент'],$chronologicalRows,'',[],[],sortByClient:false)['rows']!==$chronologicalRows) {
     throw new RuntimeException('Attempt timestamps must take priority over the shared client order');
 }
+$emptyAttempts=workspace_analytics_expense_attempts([],[],null,'2026-12-11');
+if (array_slice($emptyAttempts['headers'],2,3)!==['Клиент','Перевозчик','Сотрудник'] ||
+    $emptyAttempts['columnKeys']!==['c0','c1','c2','c8','c3','c4','c5','c6','c7'] ||
+    $emptyAttempts['numericColumns']!==[5,7,8] || $emptyAttempts['footer']!==['Итого · рейсов: 0','','','','',0,'','','']) {
+    throw new RuntimeException('Expense attempts must align the carrier, stable width keys and total');
+}
 
 if (workspace_analytics_status('УНВ','Сдан',false)!=='Сдан · исходный статус' ||
     workspace_analytics_status('УНВ','Сдан',true)!=='УНВ' ||
