@@ -316,11 +316,12 @@
             }
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value?.today) tr.classList.add('analytics-today');
-            if (value?.receivableOverdue) td.classList.add('analytics-receivable-warning');
+            if (value?.receivableOverdue && numericColumn) td.classList.add('analytics-receivable-warning');
             if (value?.receivableBlocked) {
               const label = el('span','analytics-blocked-client');
+              const reason = value.receivableOverdue ? 'Долг выше лимита' : 'Отмечено вручную';
               label.append(el('span','analytics-blocked-client-name',value.text),
-                el('strong','analytics-receivable-warning','ТРЕБУЕТ ВНИМАНИЯ'));
+                el('strong','analytics-receivable-warning',reason));
               td.append(label);
             } else if (value?.receivableLimit) {
               td.append(receivableLimitControl(value));
@@ -431,17 +432,16 @@
           let confirmation;
           let conflictMessage = '';
           dialog.querySelector('[data-receivable-client-name]').textContent = client;
-          const attention = dialog.querySelector('[data-receivable-attention]');
           const reason = dialog.querySelector('[data-receivable-reason]');
           input.value = amount;
           block.checked = blocked;
 
-          function showSavedAttention(manual, limitExceeded) {
+          function showSavedReasons(manual, limitExceeded) {
             const reasons = [];
             if (limitExceeded) reasons.push('Долг выше лимита');
             if (manual) reasons.push('Отмечено вручную');
-            attention.hidden = reasons.length===0;
-            reason.textContent = attention.hidden ? '' : ' · '+reasons.join(' · ');
+            reason.hidden = reasons.length===0;
+            reason.textContent = reasons.join(' · ');
           }
           function showFeedback(message, warningTone = false) {
             warning.textContent = message;
@@ -457,7 +457,7 @@
               : 'Ручная отметка снимется после сохранения.';
             showFeedback(conflictMessage || draftMessage,Boolean(conflictMessage));
           }
-          showSavedAttention(blocked,overdue);
+          showSavedReasons(blocked,overdue);
           resetConfirmation();
           form.oninput = resetConfirmation;
           cancel.onclick = () => dialog.close();
@@ -495,7 +495,7 @@
                 if (!changeAmount) input.value = current.amount;
                 if (!changeBlock) block.checked = current.blocked;
                 expected = {amount:current.amount,blocked:current.blocked};
-                showSavedAttention(current.blocked,current.overdue);
+                showSavedReasons(current.blocked,current.overdue);
                 const currentLimit = current.amount==='' ? 'лимит снят' : 'лимит '+current.amount+' ₽';
                 const currentBlock = current.blocked ? 'есть ручная отметка' : 'ручной отметки нет';
                 conflictMessage = 'Коллега изменил настройки клиента. Сейчас '+currentLimit+', '+currentBlock+'. Ваши изменения ещё не записаны. Введённые значения остались в форме.';

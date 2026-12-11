@@ -100,7 +100,7 @@ function workspace_receivables_table(array $query): array {
         $balance=workspace_analytics_money($remaining);
         if ($overdue && $remaining>-50) $balance='< 0 ₽';
         $blocked=$manuallyBlocked || $overdue;
-        $rows[]=[$blocked ? ['text'=>$label,'receivableBlocked'=>true] : $label,$debt,$limitCell,
+        $rows[]=[$blocked ? ['text'=>$label,'receivableBlocked'=>true,'receivableOverdue'=>$overdue] : $label,$debt,$limitCell,
             $overdue ? ['text'=>$balance,'emphasized'=>true,'receivableOverdue'=>true] : $balance];
         $debtTotal+=$debt??0;
         if ($limit!==null) {
