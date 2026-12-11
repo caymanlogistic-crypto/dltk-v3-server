@@ -21,6 +21,7 @@
           <div data-transport-party-status="P" hidden></div>
         </div>
         <button class="btn btn-secondary" type="button" data-transport-clear-assignment aria-haspopup="dialog" hidden>Снять машину и водителя</button>
+        <button class="btn btn-secondary" type="button" data-transport-clear-expense aria-haspopup="dialog" hidden>Снять перевозчика и очистить расход</button>
       </div>
       <p class="vitrine-editor-error" data-transport-error role="alert" hidden></p>
     </div>
