@@ -5088,7 +5088,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
 }
-.analytics-page .analytics-receivable-dash { display:inline-flex; align-items:center; gap:4px; }
+.analytics-page .ws-table button.analytics-receivable-dash { display:inline-flex; align-items:center; gap:4px; }
 .analytics-page .analytics-receivable-dash svg {
   inline-size:14px; block-size:14px; fill:none; stroke:currentColor;
   stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round;
