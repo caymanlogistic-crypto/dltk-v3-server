@@ -44,6 +44,7 @@
       const directionNav = document.querySelector('[data-analytics-directions]');
       const receivableEditor = document.querySelector('[data-receivable-editor]');
       const receivableEditIcon = document.querySelector('[data-receivable-edit-icon]');
+      let receivableDialogClosing = false;
       if (receivableEditor) {
         window.VitrineCompactInput.decimalMoney.bind(receivableEditor.querySelector('input[name=amount]'),{rejectInvalid:true});
         receivableEditor.addEventListener('keydown', event => {
@@ -445,7 +446,7 @@
         const {key,client,amount,blocked,overdue} = value.receivableLimit;
         const edit = button(value.text,() => {
           const dialog = receivableEditor;
-          if (!dialog || dialog.open) return;
+          if (!dialog || dialog.open || receivableDialogClosing) return;
           const form = dialog.querySelector('form');
           const input = form.elements.amount;
           const block = form.elements.blocked;
@@ -486,12 +487,18 @@
           showSavedReasons(blocked,overdue);
           resetConfirmation();
           form.oninput = resetConfirmation;
-          cancel.onclick = () => dialog.close();
+          function closeEditor() {
+            receivableDialogClosing = true;
+            dialog.close();
+          }
+          cancel.onclick = closeEditor;
           dialog.oncancel = event => {
-            if (save.disabled) event.preventDefault();
+            event.preventDefault();
+            if (!save.disabled) closeEditor();
           };
           dialog.onclose = async () => {
             if (latestSaved) applySavedRow(latestSaved);
+            receivableDialogClosing = false;
             const findTrigger = () => root.querySelector('[data-receivable-party="'+key+'"]');
             const trigger = findTrigger();
             if (!dialog.open) (trigger??edit).focus();
@@ -514,7 +521,7 @@
             const changeAmount = amount!==expected.amount;
             const changeBlock = block.checked!==expected.blocked;
             if (!changeAmount && !changeBlock) {
-              dialog.close();
+              closeEditor();
               return;
             }
             const payload = {party:key,expected,confirmation};
@@ -553,7 +560,7 @@
               save.disabled = cancel.disabled = input.disabled = block.disabled = false;
               if (dialog.open) (confirmation || conflictMessage ? cancel : input).focus();
             }
-            dialog.close();
+            closeEditor();
           }
           form.onsubmit = event => {
             event.preventDefault();
