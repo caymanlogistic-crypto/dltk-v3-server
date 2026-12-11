@@ -336,7 +336,19 @@
                 el('strong','analytics-receivable-warning',reason));
               td.append(label);
             } else if (value?.receivableLimit) {
-              td.append(receivableLimitControl(value));
+              td.append(receivableLimitControl(value, current => {
+                if (!tr.isConnected || !Object.hasOwn(current,'limitText')) return;
+                const {key,client} = value.receivableLimit;
+                const {amount,blocked,overdue,limitText,debtText,balance} = current;
+                const name = blocked || overdue
+                  ? {text:client,receivableBlocked:true,receivableOverdue:overdue} : client;
+                const updated = renderRow([name,debtText,{text:limitText,receivableLimit:{key,client,amount,blocked,overdue}},balance]);
+                if (orderable) {
+                  const cells = new Map(Array.from(updated.children, cell => [cell.dataset.analyticsColumnKey,cell]));
+                  updated.append(...Array.from(tr.children, cell => cells.get(cell.dataset.analyticsColumnKey)));
+                }
+                tr.replaceWith(updated);
+              }));
             } else if (value?.query) {
               const link = button(value.text,() => openRow(value.query,location));
               link.className = 'vitrine-tariff-back analytics-text-button';
@@ -429,7 +441,7 @@
         return group;
       }
 
-      function receivableLimitControl(value) {
+      function receivableLimitControl(value, applySavedRow) {
         const {key,client,amount,blocked,overdue} = value.receivableLimit;
         const edit = button(value.text,() => {
           const dialog = receivableEditor;
@@ -443,6 +455,8 @@
           let expected = {amount,blocked};
           let confirmation;
           let conflictMessage = '';
+          let latestSaved;
+          let saved = false;
           dialog.querySelector('[data-receivable-client-name]').textContent = client;
           const reason = dialog.querySelector('[data-receivable-reason]');
           input.value = amount;
@@ -476,7 +490,24 @@
           dialog.oncancel = event => {
             if (save.disabled) event.preventDefault();
           };
-          dialog.onclose = () => edit.focus();
+          dialog.onclose = async () => {
+            if (latestSaved) applySavedRow(latestSaved);
+            const findTrigger = () => root.querySelector('[data-receivable-party="'+key+'"]');
+            const trigger = findTrigger();
+            if (!dialog.open) (trigger??edit).focus();
+            if ((!saved && !latestSaved) || !trigger) return;
+            const request = sequence+1;
+            try {
+              await load();
+              if (sequence===request && !dialog.open && (document.activeElement===document.body || document.activeElement===trigger)) {
+                (findTrigger()??root.querySelector('#analytics-main-title'))?.focus();
+              }
+            } catch {
+              error(new Error(saved
+                ? 'Лимит сохранён. Не удалось обновить отчёт. Обновите страницу, чтобы сверить итоги.'
+                : 'Строка клиента обновлена. Не удалось обновить отчёт. Обновите страницу, чтобы сверить итоги.'));
+            }
+          };
           async function saveLimit() {
             if (save.disabled) return;
             const amount = input.value.replace(/^,(?=\d)/,'0,').replace(/(?<=\d),$/,'');
@@ -490,7 +521,6 @@
             if (changeAmount) payload.amount = amount;
             if (changeBlock) payload.blocked = block.checked;
             save.disabled = cancel.disabled = input.disabled = block.disabled = true;
-            const request = sequence;
             try {
               const result = await api('analytics-receivable-limit',payload);
               if (result.confirmation) {
@@ -501,9 +531,12 @@
                 save.textContent = 'Подтвердить и сохранить';
                 return;
               }
+              latestSaved = result.current ?? latestSaved;
+              saved = true;
             } catch (failure) {
               const current = failure.details?.current;
               if (failure.code==='revision_conflict' && current) {
+                latestSaved = current;
                 if (!changeAmount) input.value = current.amount;
                 if (!changeBlock) block.checked = current.blocked;
                 expected = {amount:current.amount,blocked:current.blocked};
@@ -521,14 +554,6 @@
               if (dialog.open) (confirmation || conflictMessage ? cancel : input).focus();
             }
             dialog.close();
-            if (sequence!==request) return;
-            try {
-              await load();
-              (root.querySelector('[data-receivable-party="'+key+'"]')??
-                root.querySelector('#analytics-main-title'))?.focus();
-            } catch {
-              error(new Error('Лимит сохранён. Не удалось обновить отчёт. Обновите страницу, чтобы увидеть изменения.'));
-            }
           }
           form.onsubmit = event => {
             event.preventDefault();

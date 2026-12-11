@@ -34,6 +34,19 @@ function workspace_receivables_blocked(?int $debt,?int $limit): bool {
     return $debt!==null && $limit!==null && $limit<$debt;
 }
 
+function workspace_receivables_limit_state(?int $debt,?int $limit,bool $manual): array {
+    $overdue=workspace_receivables_blocked($debt,$limit);
+    $remaining=$debt!==null && $limit!==null ? $limit-$debt : null;
+    $balance=$overdue && $remaining>-50 ? '< 0 ₽' : workspace_analytics_money($remaining);
+    return [
+        'amount'=>$limit===null ? '' : workspace_trip_amount_label($limit),
+        'blocked'=>$manual,'overdue'=>$overdue,
+        'limitText'=>$manual ? '—' : ($limit===null ? 'Не задан' : workspace_analytics_money($limit)),
+        'debtText'=>workspace_analytics_money($debt),
+        'balance'=>$overdue ? ['text'=>$balance,'emphasized'=>true,'receivableOverdue'=>true] : $balance,
+    ];
+}
+
 function workspace_receivables_parties(array $keys,string $search): array {
     $select="SELECT ref_key,
         JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Description')) AS name,
@@ -88,20 +101,18 @@ function workspace_receivables_table(array $query): array {
         $limit=isset($limits[$key]) ? (int)$limits[$key] : null;
         $remaining=$debt!==null && $limit!==null ? $limit-$debt : null;
         $manuallyBlocked=isset($blocks[$key]);
-        $overdue=workspace_receivables_blocked($debt,$limit);
-        $display=$manuallyBlocked ? '—' : ($limit===null ? 'Не задан' : workspace_analytics_money($limit));
+        $state=workspace_receivables_limit_state($debt,$limit,$manuallyBlocked);
+        $overdue=$state['overdue'];
         $limitCell=$key==='' ? null : [
-            'text'=>$display,'receivableLimit'=>[
+            'text'=>$state['limitText'],'receivableLimit'=>[
                 'key'=>$key,'client'=>$label,
-                'amount'=>$limit===null ? '' : workspace_trip_amount_label($limit),
+                'amount'=>$state['amount'],
                 'blocked'=>$manuallyBlocked,'overdue'=>$overdue,
             ],
         ];
-        $balance=workspace_analytics_money($remaining);
-        if ($overdue && $remaining>-50) $balance='< 0 ₽';
         $blocked=$manuallyBlocked || $overdue;
         $rows[]=[$blocked ? ['text'=>$label,'receivableBlocked'=>true,'receivableOverdue'=>$overdue] : $label,$debt,$limitCell,
-            $overdue ? ['text'=>$balance,'emphasized'=>true,'receivableOverdue'=>true] : $balance];
+            $state['balance']];
         $debtTotal+=$debt??0;
         if ($limit!==null) {
             ++$configured;
@@ -183,12 +194,8 @@ function workspace_receivables_save_limit(array $body): array {
         $debt=($snapshot['updated_at']??null)!==null ? ($debts[$party]??0) : null;
         if (($changeAmount && $before!==$expectedAmount && $before!==$limit) ||
             ($block!==null && $beforeBlock!==$expectedBlock && $beforeBlock!==$afterBlock)) {
-            $current=[
-                'amount'=>$before===null ? '' : workspace_trip_amount_label($before),
-                'blocked'=>$beforeBlock,'overdue'=>workspace_receivables_blocked($debt,$before),
-            ];
             throw new ApiError('revision_conflict','Настройки клиента уже изменились. Сверьте сохранённые значения.',409,
-                ['current'=>$current]);
+                ['current'=>workspace_receivables_limit_state($debt,$before,$beforeBlock)]);
         }
         if (workspace_receivables_blocked($debt,$limit) && !workspace_receivables_blocked($debt,$before)) {
             $pending=hash('sha256',wjson([$party,$debt,$before,$limit,$beforeBlock,$afterBlock]));
@@ -215,6 +222,7 @@ function workspace_receivables_save_limit(array $body): array {
         } elseif ($created) {
             wquery('DELETE FROM workspace_meta WHERE `key`=?',[$metaKey]);
         }
-        return ['limit'=>workspace_analytics_money($limit),'blocked'=>$afterBlock];
+        return ['limit'=>workspace_analytics_money($limit),'blocked'=>$afterBlock,
+            'current'=>workspace_receivables_limit_state($debt,$limit,$afterBlock)];
     });
 }
