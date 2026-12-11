@@ -325,24 +325,41 @@
     return formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
   }
 
-  function bindDecimalMoney(field,{allowSign=false,precision=2}={}) {
+  function bindDecimalMoney(field,{allowSign=false,precision=2,rejectInvalid=false}={}) {
     field.inputMode='decimal';
     const decimal=new RegExp('^[0-9]{0,12}(?:,[0-9]{0,'+precision+'})?$');
+    let previous;
+    function rememberInput() {
+      previous={value:field.value,start:field.selectionStart,end:field.selectionEnd};
+    }
+    if (rejectInvalid) {
+      rememberInput();
+      field.addEventListener('focus',rememberInput);
+      field.addEventListener('beforeinput',rememberInput);
+    }
     field.addEventListener('input',()=>{
       const {value,selectionStart}=field;
       const spaces=/[ \u00a0\u202f]/g;
       const compact=value.replace(spaces,'').replace('.',',');
       const sign=allowSign && /^[+-]/.test(compact) ? compact[0] : '';
       const unsigned=compact.slice(sign.length);
-      if (!decimal.test(unsigned)) return;
+      if (!decimal.test(unsigned)) {
+        if (previous) {
+          field.value=previous.value;
+          field.setSelectionRange(previous.start,previous.end);
+        }
+        return;
+      }
       const [whole,fraction]=unsigned.split(',');
       const formatted=sign+formatInteger(whole)+(fraction===undefined ? '' : ','+fraction);
-      if (formatted===value) return;
-      const cursor=value.slice(0,selectionStart).replace(spaces,'').length;
-      let end=0;
-      for (let count=0; count<cursor; end++) if (formatted[end]!==' ') count++;
-      field.value=formatted;
-      field.setSelectionRange(end,end);
+      if (formatted!==value) {
+        const cursor=value.slice(0,selectionStart).replace(spaces,'').length;
+        let end=0;
+        for (let count=0; count<cursor; end++) if (formatted[end]!==' ') count++;
+        field.value=formatted;
+        field.setSelectionRange(end,end);
+      }
+      if (rejectInvalid) rememberInput();
     });
   }
 

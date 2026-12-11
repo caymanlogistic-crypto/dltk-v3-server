@@ -5064,6 +5064,40 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   min-block-size:61px;
   background:var(--p-canvas);
 }
+.vitrine .analytics-page .analytics-period[hidden] { display:none; }
+.analytics-page .analytics-receivables-heading { flex-wrap:wrap; }
+.analytics-page .analytics-receivables-updated { font-weight:400; }
+.analytics-page .analytics-receivables-total {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:.35em;
+  margin:0 0 0 auto;
+  text-align:right;
+  font:700 18px/1.2 var(--font);
+}
+.analytics-page .analytics-receivable-form { display:grid; gap:12px; }
+.analytics-page .analytics-receivable-form p { margin:0; }
+.analytics-page .analytics-receivable-form input[name=amount] { text-align:right; }
+.analytics-page .analytics-receivable-check { display:flex; align-items:center; gap:6px; }
+.vitrine .analytics-page .analytics-receivable-check .ui-checkbox:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
+.analytics-page .analytics-receivable-warning { color:var(--p-error); }
+.analytics-page .analytics-blocked-client { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:.45em; }
+.analytics-page .analytics-blocked-client-name { overflow:hidden; text-overflow:ellipsis; }
+.analytics-page .analytics-blocked-client strong { flex:none; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.vitrine .analytics-page [data-receivable-party]:focus-visible,
+.vitrine .analytics-page [data-receivable-editor] .modal-foot button:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
+.analytics-page .ws-table button.analytics-receivable-dash { display:inline-flex; align-items:center; gap:4px; }
+.analytics-page .analytics-receivable-dash svg {
+  inline-size:14px; block-size:14px; fill:none; stroke:currentColor;
+  stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round;
+}
 .vitrine .analytics-page .analytics-week-arrow {
   flex:none;
   inline-size:40px;
