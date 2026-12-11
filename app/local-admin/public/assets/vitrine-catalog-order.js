@@ -202,6 +202,10 @@
     preview.copy.hidden=gesture.x<preview.left || gesture.x>=preview.right;
     preview.target=target;
   }
+  function blocksTransitMove(sourceDay,targetDay,targetRow) {
+    return (sourceDay==='transit' || targetDay==='transit') &&
+      (sourceDay!==targetDay || targetRow===null);
+  }
   function pointerTarget(gesture,plane,y) {
     if (!plane.inside) return null;
     const preview=tripPreview;
@@ -212,6 +216,7 @@
     const target=plane.target;
     if (!target?.day || target.row===Number(gesture.source) || target.slotKey===gesture.source ||
         (target.day!==gesture.date && !canChangeDay)) return null;
+    if (blocksTransitMove(gesture.date,target.day,target.row)) return null;
     if (target.day==='general' && (savedRowsOnly || gesture.date!=='general')) return null;
     if (target.day!==gesture.date && Number(gesture.source)>0 &&
         ![gesture.date,target.day].every(day=>/^20\d{2}-\d{2}-\d{2}$/.test(day))) return null;
@@ -394,8 +399,10 @@
   });
 
   async function saveMove(moved,destination,button,preview,selected) {
-    if (!active()) return;
+    if (!active() || blocksTransitMove(destination.sourceDate,destination.date,destination.target)) return;
     const move={source:Number(moved),...destination};
+    // The undated rank in the database also supplies the order inside «В пути».
+    if (move.sourceDate==='transit' && move.date==='transit') move.sourceDate=move.date='undated';
     const epoch=departure;
     const current=()=>epoch===departure && active();
     let confirm,applied=false;

@@ -111,6 +111,10 @@
       }
       const refreshed=patch.bindings?.some(binding=>binding.tableSlug===slug &&
         window.VitrineRows?.refreshMonthSummary(binding.fieldKey));
+      if (slug==='vyvoz' && patch.bindings?.some(binding=>binding.tableSlug===slug && binding.fieldKey==='A')
+          && document.getElementById('vitrine-trip-date-groups')) {
+        window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true}).catch(e=>error(e.message));
+      }
       if (!refreshed) window.VitrineRows?.refreshActiveColumnFilters({
         pickupChanged:patch.kind==='terminals-main' || patch.bindings?.some(binding=>binding.tableSlug===slug && binding.fieldKey==='E')
       });

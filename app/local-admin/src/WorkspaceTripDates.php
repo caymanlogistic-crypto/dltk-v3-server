@@ -6,6 +6,50 @@ require_once __DIR__.'/VitrineClipboard.php';
 require_once __DIR__.'/WorkspaceTripRowOrder.php';
 
 const WORKSPACE_TRIP_DAYS_AHEAD = 10;
+const WORKSPACE_TRIP_TRANSIT_DRAFTS = 3;
+
+function workspace_trip_transit_status(string $name): bool {
+    return vitrine_status_key($name)==='в пути';
+}
+
+function workspace_trip_transit_catalog_status(array $table): ?array {
+    foreach (workspace_status_catalog($table)['statuses'] as $status) {
+        if (workspace_trip_transit_status($status['name'])) return $status;
+    }
+    return null;
+}
+
+function workspace_trip_transit_draft_keys(int $tableId): array {
+    return array_slice(workspace_trip_general_draft_keys($tableId),0,WORKSPACE_TRIP_TRANSIT_DRAFTS);
+}
+
+/** Resolve the current catalog entry inside the same writer transaction as the first edit. */
+function workspace_trip_transit_draft_status(array $table,int $draft): array {
+    workspace_require('field','A','view',$table['id']);
+    workspace_require('field','A','edit',$table['id']);
+    workspace_require('field','F','view',$table['id']);
+    $grid=workspace_trip_view_grid($table);
+    if ($table['slug']!=='vyvoz' || isset($grid['tripView']) ||
+        !workspace_preferences($grid)['settings']['groupTripsByDate'] ||
+        !in_array($draft,workspace_trip_transit_draft_keys($table['id']),true)) {
+        workspace_trip_slot_conflict();
+    }
+    return workspace_trip_transit_catalog_status($table)
+        ?? throw new ApiError('trip_transit_status_changed','Статус «В пути» больше недоступен. Обновите таблицу.',409);
+}
+
+/** F can be empty in a trip whose calendar placement was already assigned. */
+function workspace_trip_has_no_pickup_day(mixed $raw,mixed $placement): bool {
+    return workspace_trip_date_group_key($raw)==='undated'
+        && workspace_trip_display_group($raw,$placement)==='undated';
+}
+
+function workspace_trip_undated_transit_record(int $recordId,array $values): bool {
+    if (!workspace_trip_has_no_pickup_day($values['F']??null,$values['tripClipboardDay']??null)) return false;
+    $name=wquery("SELECT e.name FROM cell_versions v JOIN catalog_entries e ON e.id=v.status_id AND e.active=TRUE
+        WHERE v.record_id=? AND v.field_key='A'",[$recordId])->fetchColumn();
+    return workspace_trip_transit_status($name===false ? workspace_string($values['A']??'') : $name);
+}
 
 function workspace_trip_date_key(mixed $raw): ?string {
     if (is_int($raw) || is_float($raw)) {
@@ -118,19 +162,23 @@ function workspace_trip_date_display(string $date): string {
 function workspace_trip_date_group_label(string $key): string {
     if ($key==='ambiguous') return 'Дата загрузки не определена';
     if ($key==='undated') return '';
+    if ($key==='transit') return 'В пути';
     $date=new DateTimeImmutable($key,new DateTimeZone('Europe/Moscow'));
     $months=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
     $weekdays=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
     return $date->format('j').' '.$months[(int)$date->format('n')-1].' '.$date->format('Y').' года ('.$weekdays[(int)$date->format('N')-1].')';
 }
 
-function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters): array {
+function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters,
+    bool $allowTransitDrafts=false): array {
     if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) {
         return ['rowIds'=>workspace_trip_row_order_apply(['flat'=>$ids],$table['id'])['flat'],'tripDateGroups'=>[]];
     }
     $today=workspace_trip_today();
     $dates=[];
     $keys=[];
+    $undatedCandidates=[];
+    $readTransit=workspace_can('field','A','view',$table['id']);
     foreach (array_chunk($ids,10000) as $batch) {
         $placeholders=implode(',',array_fill(0,count($batch),'?'));
         $rows=wquery("SELECT row_num,JSON_EXTRACT(values_json,'$.F') AS trip_date,
@@ -139,15 +187,37 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
         foreach ($rows as $row) {
             $raw=($row['placement']??'').'|'.($row['trip_date']??'null');
             $key=$keys[$raw]??=workspace_trip_record_group($row);
-            $dates[$key][]=(int)$row['row_num'];
+            $id=(int)$row['row_num'];
+            $dates[$key][]=$id;
+            if ($readTransit && $key==='undated'
+                && workspace_trip_date_group_key(json_decode($row['trip_date']??'null',true))==='undated') {
+                $undatedCandidates[]=$id;
+            }
         }
     }
     $continuous=!$hasColumnFilters && !array_filter(
         array_map('workspace_vyvoz_filter',['q','tripStatus','tripClient']),static fn(string $value): bool=>$value!=='');
-    return workspace_trip_day_groups($table['id'],$dates,$today,$continuous);
+    $transit=[];
+    foreach (array_chunk($undatedCandidates,10000) as $batch) {
+        $placeholders=implode(',',array_fill(0,count($batch),'?'));
+        $rows=wquery("SELECT r.row_num,COALESCE(e.name,JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.A')),'') AS status_name
+            FROM records r LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
+            LEFT JOIN catalog_entries e ON e.id=v.status_id AND e.active=TRUE
+            WHERE r.table_id=? AND r.archived=0 AND r.row_num IN ($placeholders)",[$table['id'],...$batch]);
+        foreach ($rows as $row) {
+            if (workspace_trip_transit_status($row['status_name'])) $transit[(int)$row['row_num']]=true;
+        }
+    }
+    $transitDrafts=[];
+    if ($continuous && $readTransit && $allowTransitDrafts && workspace_can('field','A','edit',$table['id'])
+        && workspace_trip_transit_catalog_status($table)!==null) {
+        $transitDrafts=workspace_trip_transit_draft_keys($table['id']);
+    }
+    return workspace_trip_day_groups($table['id'],$dates,$today,$continuous,$transit,$transitDrafts);
 }
 
-function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous): array {
+function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $today,bool $continuous,
+    array $transit=[],array $transitDrafts=[]): array {
     $ambiguous=$dates['ambiguous']??[];
     $undated=$dates['undated']??[];
     unset($dates['ambiguous'],$dates['undated']);
@@ -169,6 +239,11 @@ function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $
     }
     $groups=['undated'=>$undated,'ambiguous'=>$ambiguous]+$dates;
     $groups=workspace_trip_row_order_apply($groups,$tableId,$ranks);
+    // Keep the existing undated ranks, using a distinct group only in the published manifest.
+    if ($transit || $transitDrafts) {
+        $groups['transit']=array_values(array_filter($groups['undated'],static fn(int $id): bool=>isset($transit[$id])));
+        $groups['undated']=array_values(array_filter($groups['undated'],static fn(int $id): bool=>!isset($transit[$id])));
+    }
     $ordered=[];
     $markers=[];
     foreach ($groups as $key=>$group) {
@@ -176,8 +251,10 @@ function workspace_trip_day_groups(int $tableId,array $dates,DateTimeImmutable $
         $marker=['rowId'=>$group[0]??null,'count'=>count($group),'key'=>$key,'label'=>workspace_trip_date_group_label($key)];
         $slots=workspace_trip_slot_projection($ranks[$key]??[],$group);
         if ($slots!==null) $marker['slots']=$slots;
+        if ($key==='transit' && $transitDrafts) $marker['keepWhenEmpty']=true;
         $markers[]=$marker;
         array_push($ordered,...$group);
     }
-    return ['rowIds'=>$ordered,'tripDateGroups'=>$markers,'tripDateToday'=>$today->format('Y-m-d')];
+    return ['rowIds'=>$ordered,'tripDateGroups'=>$markers,'tripDateToday'=>$today->format('Y-m-d'),
+        'tripGeneralDrafts'=>$transitDrafts];
 }

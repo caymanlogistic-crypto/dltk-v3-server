@@ -656,7 +656,8 @@ function vitrine_save_cell(): never {
 }
 
 function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceRows=null,
-    bool $batchTripDateEvents=false,?Closure $collectCarrierEffect=null,bool $replaceTripExpense=false): array {
+    bool $batchTripDateEvents=false,?Closure $collectCarrierEffect=null,bool $replaceTripExpense=false,
+    bool $createdInTransit=false): array {
     if (!is_array($body) || !is_int($body['row'] ?? null) || !is_string($body['column'] ?? null) || !is_string($body['value'] ?? null) || mb_strlen($body['value'])>20000 || !is_int($body['revision'] ?? null) || $body['revision']<0 || !is_string($body['baseHash'] ?? null) || !is_bool($body['reset'] ?? null)) throw new ApiError('invalid_edit','Некорректные данные ячейки или текст длиннее 20 000 символов.');
     $rangeEdit = $data !== null;
     $transportCopy=!$body['reset'] && $body['value']!=='' && workspace_trip_transport_copy_source($body['paste']['source']??null,$body['column']);
@@ -827,6 +828,8 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         $comparison['draftAnchor']=$body['draftAnchor']??null;
         $comparison['draftDaySlot']=($body['draftDaySlot']??null)===true;
     }
+    if ($body['row']<0 && ($body['draftTransit']??false)===true) $comparison['draftTransit']=true;
+    if ($createdInTransit) $comparison['createdInTransit']=true;
     if ($formulaField) $comparison['tripFormula']=$formula;
     if ($copiedExpense!==null) $comparison['copiedExpense']=$copiedExpense;
     if ($expenseVatInput!==null) {

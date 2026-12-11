@@ -481,7 +481,8 @@
       const rowToken=current?.dataset.rowToken;
       if (!rowToken) throw new Error('Строка изменилась. Выберите её снова.');
       const requestId=crypto.randomUUID();
-      const write=request('setRowGrey',{row,rowToken,grey,requestId,draftAnchor});
+      const write=request('setRowGrey',{row,rowToken,grey,requestId,draftAnchor,
+        ...(tr.hasAttribute('data-trip-transit-draft') ? {draftTransit:true} : {})});
       rows.trackRowWrite(requestId,write.then(result=>result.changed,()=>false));
       const saved=await write;
       if (scope?.inactive) return;

@@ -358,7 +358,8 @@
       ...(state.driverChanged ? {driverRevision,driverId:Number(state.driver.resolveValue())} : {}),
       ...(Object.keys(state.fieldStatuses).length ? {fieldStatuses:state.fieldStatuses,carrierRevision,driverRevision} : {}),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
-      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {})};
+      ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {}),
+      ...(draft?.hasAttribute('data-trip-transit-draft') ? {draftTransit:true} : {})};
     submit(state,payload);
   });
 

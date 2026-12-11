@@ -533,11 +533,14 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
         return $order+$state;
     }
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids]+$state;
-    $groupTripsByDate ??= workspace_preferences(workspace_trip_view_grid($table))['settings']['groupTripsByDate'];
+    $grid=workspace_trip_view_grid($table);
+    $groupTripsByDate ??= workspace_preferences($grid)['settings']['groupTripsByDate'];
     require_once __DIR__.'/WorkspaceTripDates.php';
-    $order=workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters);
-    if (workspace_can('table',(string)$table['id'],'edit',$table['id'])) {
-        $order['tripGeneralDrafts']=isset($order['tripDateToday']) ? [] : workspace_vitrine_flat_draft_slots($table);
+    $canEditRows=workspace_can('table',(string)$table['id'],'edit',$table['id']);
+    $allowTransitDrafts=$canEditRows && !isset($grid['tripView']);
+    $order=workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters,$allowTransitDrafts);
+    if ($canEditRows && !isset($order['tripDateToday'])) {
+        $order['tripGeneralDrafts']=workspace_vitrine_flat_draft_slots($table);
     }
     return $order+$state;
 }
@@ -559,14 +562,23 @@ function workspace_vitrine_draft_key(array $table,int $key): bool {
         : in_array($key,workspace_vitrine_flat_draft_slots($table),true);
 }
 
-function workspace_create_record(array $table,?string $tripDate=null,?string $displayDay=null,bool $intentionalBlank=false): int {
+function workspace_create_record(array $table,?string $tripDate=null,?string $displayDay=null,bool $intentionalBlank=false,
+    ?array $tripStatus=null): int {
     $row=(int)wquery('SELECT COALESCE(MAX(row_num),1)+1 FROM records WHERE table_id=?',[$table['id']])->fetchColumn();
     $values=array_fill_keys(array_column($table['columns'],'letter'),'');
     if ($tripDate!==null) $values['F']=$tripDate;
     $current=$displayDay===null ? $values : $values+['tripClipboardDay'=>$displayDay];
     if ($intentionalBlank) $current['tripIntentionalBlank']=true;
+    if ($tripStatus!==null) $current['A']=$tripStatus['name'];
     wquery('INSERT INTO records(table_id,row_num,values_json,baseline_json) VALUES(?,?,?,?)',[$table['id'],$row,wjson($current),wjson($values)]);
-    workspace_audit(['tableId'=>$table['id'],'recordId'=>(int)workspace_db()->lastInsertId(),'row'=>$row,'action'=>'create','category'=>'row','after'=>$values]);
+    $recordId=(int)workspace_db()->lastInsertId();
+    workspace_audit(['tableId'=>$table['id'],'recordId'=>$recordId,'row'=>$row,'action'=>'create','category'=>'row','after'=>$values]);
+    if ($tripStatus!==null) {
+        wquery("INSERT INTO cell_versions(record_id,field_key,value,revision,active,status_id) VALUES(?,'A',?,1,TRUE,?)",
+            [$recordId,$tripStatus['name'],$tripStatus['id']]);
+        workspace_audit(['tableId'=>$table['id'],'recordId'=>$recordId,'row'=>$row,'column'=>'A',
+            'label'=>next_label($table['columns'],'A'),'before'=>'','after'=>$tripStatus['name'],'action'=>'edit']);
+    }
     return $row;
 }
 function workspace_begin(): void {

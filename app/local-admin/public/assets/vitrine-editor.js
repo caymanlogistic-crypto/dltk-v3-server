@@ -738,6 +738,7 @@
       revision:Number(cell.dataset.revision || 0),baseHash:window.VitrineGridScope.baseHash(cell),reset,editAction:editAction||(reset?'reset':paste?'paste':'edit'),
       ...(draft?.dataset.tripDraftAnchor ? {draftAnchor:Number(draft.dataset.tripDraftAnchor)} : {}),
       ...(draft?.hasAttribute('data-trip-day-slot') ? {draftDaySlot:true} : {}),
+      ...(draft?.hasAttribute('data-trip-transit-draft') ? {draftTransit:true} : {}),
       ...(paste ? {paste} : {}),orderStatus,dropoffDetails,fleetGroup,birthRevision,...editFields};
     if (isTripGrid && ['O','S'].includes(cell.dataset.column) && paste?.source?.column===cell.dataset.column) {
       payload.transportRevisions=window.VitrineRange?.transportRevisions(cell.parentElement);
@@ -763,7 +764,8 @@
     });
     if (isTripGrid) {
       window.VitrineRows?.trackRowWrite(requestId,save.then(
-        result=>Boolean(result.createdRow || result.removedRow || (cell.dataset.column==='F' && !result.fieldColorOnly)),()=>false
+        result=>Boolean(result.createdRow || result.removedRow || result.tripTransitChanged
+          || (cell.dataset.column==='F' && !result.fieldColorOnly)),()=>false
       ));
     }
     const result = await save;
@@ -780,7 +782,9 @@
     }
     const dateColumn=document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn ?? 'F';
     if (!result.createdRow) window.VitrineRows?.refreshTripStorage(cell.dataset.row,cell.dataset.column);
-    if (cell.dataset.column===dateColumn && !result.createdRow) window.VitrineRows?.refreshTripDates(cell);
+    if (!result.createdRow && (cell.dataset.column===dateColumn || result.tripTransitChanged)) {
+      window.VitrineRows?.refreshTripDates(cell);
+    }
     if (result.dependentCell) window.VitrineRows?.patch(result.dependentCell);
     for (const patch of result.dependentCells ?? []) window.VitrineRows?.patch(patch);
     for (const patch of result.unloadCells ?? []) window.VitrineRows?.patch(patch);

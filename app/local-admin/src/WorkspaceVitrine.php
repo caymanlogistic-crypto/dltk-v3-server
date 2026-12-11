@@ -883,6 +883,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $activity = !$fromTripTransport && empty($body['tripMove']) ? WorkspaceActivityOperation::$current : null;
         if ($activity !== null) $activity->directTable = true;
         $created=[];
+        $createdInTransit=($body['createdInTransit']??false)===true;
         if ($body['row']<0) {
             if (!workspace_vitrine_draft_key($t,$body['row']) || $body['revision']!==0 ||
                 $body['reset'] || trim($body['value'])==='') {
@@ -891,8 +892,11 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $draft=$body['row'];
             $date=workspace_trip_day_draft_value($t,$draft,$body['draftAnchor']??null);
             $pasted=($body['editAction']??null)==='paste';
+            $createdInTransit=($body['draftTransit']??false)===true;
+            $transitStatus=$createdInTransit ? workspace_trip_transit_draft_status($t,$draft) : null;
+            $tripStatus=$body['column']==='A' ? null : $transitStatus;
             $body['row']=workspace_create_record($t,$pasted ? null : $date,
-                $pasted && $date!==null ? workspace_trip_date_key($date) : null);
+                $pasted && $date!==null ? workspace_trip_date_key($date) : null,tripStatus:$tripStatus);
             $created=['createdRow'=>$body['row']];
             if ($date!==null) {
                 workspace_trip_claim_draft_slots($t,[$draft=>['row'=>$body['row'],'slot'=>!empty($body['draftDaySlot'])]],$request);
@@ -1398,9 +1402,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         $activity?->cell($action,$writeValue);
         $revision++;
+        $transitStatusChanged=$vyvozStatus && $writeValue
+            && workspace_trip_has_no_pickup_day($values['F']??null,$values['tripClipboardDay']??null)
+            && workspace_trip_transit_status($before)!==workspace_trip_transit_status($value);
         if ($writeValue) {
             if ($t['slug']==='vyvoz' && $key==='F') {
-                workspace_trip_update_loading_date($values,$value,!empty($body['tripMove']));
+                $scheduleTransit=workspace_trip_date_key($value)!==null
+                    && ($createdInTransit || workspace_trip_undated_transit_record((int)$r['id'],$values));
+                workspace_trip_update_loading_date($values,$value,!empty($body['tripMove']) || $scheduleTransit);
             } else {
                 $values[$key]=$value;
                 if ($key==='O') unset($values['tripVehicleBrands']);
@@ -1458,6 +1467,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $rowActionPatch=['rowToken'=>workspace_table_row_token($savedRow),'rowVersion'=>$savedRow['updated_at']];
         }
         $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$observerResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$statusPatch+$expenseMarginResult+$expenseVatResult;
+        if ($transitStatusChanged) $result['tripTransitChanged']=true;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
         $tripMoveEvent=!empty($body['tripMove']) ? ['tripMove'=>true] : [];
         $publishCell=!$batchTripDateEvents || $key!=='F' || $t['slug']!=='vyvoz';
@@ -1476,7 +1486,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         }
         if ($created) workspace_publish_inserted_rows($t,[$body['row']],$u['id'],$request);
         elseif ($publishCell && !isset($result['removedRow']) &&
-            ($key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F' && empty($body['tripMove'])))) {
+            ($transitStatusChanged || $key===$t['carrier_column'] || ($t['slug']==='vyvoz' && $key==='F' && empty($body['tripMove'])))) {
             workspace_event('row.changed',['tableSlug'=>$t['slug'],'row'=>$body['row'],'requestId'=>$request]);
         }
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$u['id'],$request,wjson($result)]);return $result;

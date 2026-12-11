@@ -95,7 +95,7 @@
         const old=previous.slice(index,index+marker.count);
         const group=old.filter(id=>kept.has(id));
         index+=marker.count;
-        if (!group.length && (groupByMonth || !/^\d{4}-\d{2}-\d{2}$/.test(marker.key))) return [];
+        if (!group.length && !marker.keepWhenEmpty && (groupByMonth || !/^\d{4}-\d{2}-\d{2}$/.test(marker.key))) return [];
         const projected={...marker,rowId:group[0]??null,count:group.length};
         if (marker.slots) {
           const positions=[0];
