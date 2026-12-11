@@ -45,6 +45,17 @@
       const receivableEditIcon = document.querySelector('[data-receivable-edit-icon]');
       if (receivableEditor) {
         window.VitrineCompactInput.decimalMoney.bind(receivableEditor.querySelector('input[name=amount]'),{rejectInvalid:true});
+        receivableEditor.addEventListener('keydown', event => {
+          if (event.key!=='Tab') return;
+          const controls = [...receivableEditor.querySelectorAll('input,button')].filter(control=>
+            control.tabIndex>=0 && !control.disabled && !control.closest('[hidden]') && control.getClientRects().length);
+          const first = controls[0], last = controls.at(-1);
+          const active = document.activeElement;
+          if (event.shiftKey ? active===first : active===last) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          }
+        });
       }
       const eyeIcon = document.querySelector('[data-analytics-eye-icon]');
       const columnGrip = document.querySelector('[data-analytics-column-grip]');
