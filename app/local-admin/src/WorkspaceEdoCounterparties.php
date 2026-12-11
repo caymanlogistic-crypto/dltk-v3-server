@@ -8,7 +8,7 @@ const WORKSPACE_TRIP_ORDERED_EDO_PARTIES = [
 ];
 
 function workspace_trip_consignee_fill(array $ids): ?string {
-    return count($ids)>1 ? workspace_directory_color('Синий') : null;
+    return count($ids)>1 ? workspace_directory_color('Фиолетовый') : null;
 }
 
 function workspace_trip_edo_party_names(string $field): array {
