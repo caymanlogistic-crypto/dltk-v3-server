@@ -5,6 +5,11 @@ require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalyticsAccess.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceAnalytics.php';
 
+if (array_map('workspace_analytics_money',[null,0,49,50,-49,-50,1234567,-1234567])!==
+    [null,'0 ₽','0 ₽','1 ₽','0 ₽','-1 ₽','12 346 ₽','-12 346 ₽']) {
+    throw new RuntimeException('Analytics money is displayed in whole rubles with symmetric rounding and no negative zero');
+}
+
 $logist='directory_senior_logist';
 $manager='directory_senior_manager';
 $grants=array_fill_keys([

@@ -695,6 +695,12 @@ function workspace_api(string $path): never {
         if ($method!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
         json_response(workspace_analytics_save_grant(wbody()));
     }
+    if ($path==='/api/workspace/analytics-receivable-limit') {
+        if ($method!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
+        require_once __DIR__.'/WorkspaceAnalytics.php';
+        require_once __DIR__.'/WorkspaceAnalyticsReceivables.php';
+        json_response(workspace_receivables_save_limit(wbody()));
+    }
     if ($path==='/api/workspace/analytics-widths') {
         require_once __DIR__.'/WorkspaceAnalytics.php';
         header('Cache-Control: no-store');

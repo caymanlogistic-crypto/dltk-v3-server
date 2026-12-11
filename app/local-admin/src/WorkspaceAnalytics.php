@@ -12,6 +12,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
     'activity'=>'Время работы в ЛК', 'clients'=>'Клиенты',
     'carriers'=>'Перевозчики', 'managers'=>'Менеджеры', 'logists'=>'Логисты',
     'logist-transfers'=>'Кто за кого работает', 'terminals'=>'Терминалы',
+    'receivables'=>'Дебиторка и лимиты',
     'invoices'=>'Сверка счетов', 'incomplete'=>'Неполный расчёт', 'operations'=>'Операции', 'trip'=>'Рейс',
     'exceptions'=>'Исключения по марже', 'expense-attempts'=>'Подбор ставки',
 ];
@@ -188,7 +189,10 @@ function workspace_analytics_trip_cancelled(array $record): bool {
 }
 
 function workspace_analytics_money(?int $minor): ?string {
-    return $minor===null ? null : workspace_trip_amount_label($minor).' ₽';
+    if ($minor===null) return null;
+    $rubles=abs(intdiv($minor,100))+(abs($minor%100)>=50 ? 1 : 0);
+    $sign=$minor<0 && $rubles!==0 ? '-' : '';
+    return $sign.vitrine_compact_input((string)$rubles,'money').' ₽';
 }
 
 function workspace_analytics_rate(int $margin,int $income): ?string {
@@ -1272,7 +1276,7 @@ function workspace_analytics_report(array $query): array {
     if ($requestsTransfers && !$transfersEnabled) {
         throw new ApiError('analytics_report','Раздел скрыт.',404);
     }
-    $terminal=($query['direction']??null)==='terminal' || $selected==='terminals';
+    $terminal=$selected!=='receivables' && (($query['direction']??null)==='terminal' || $selected==='terminals');
     if ($terminal && $selected==='logists') {
         $selected='managers';
         unset($query['primary'],$query['secondary'],$query['page']);
@@ -1355,8 +1359,9 @@ function workspace_analytics_report(array $query): array {
     unset($choices['trip']);
     if (!$canSeeTransfers) unset($choices['logist-transfers']);
     if (!$canSeeExpenseAttempts) unset($choices['expense-attempts']);
-    if ($terminal) $choices=array_intersect_key($choices,array_flip([...$terminalReports,'activity']));
+    if ($terminal) $choices=array_intersect_key($choices,array_flip([...$terminalReports,'activity','receivables']));
     else unset($choices['terminals']);
+    if ($scoped) unset($choices['receivables']);
     if (!workspace_can('field','S','view',$table['id'])) {
         unset($choices['carriers']);
         if ($selected==='carriers') workspace_require('field','S','view',$table['id']);
@@ -1391,7 +1396,10 @@ function workspace_analytics_report(array $query): array {
         $cards=$todayCounts=[];
     }
     $filter=workspace_analytics_selection($query,'filter');
-    if ($selected==='invoices') {
+    if ($selected==='receivables') {
+        require_once __DIR__.'/WorkspaceAnalyticsReceivables.php';
+        $detail=workspace_receivables_table($query);
+    } elseif ($selected==='invoices') {
         $invoices=workspace_analytics_invoices($table,$freightTrips);
         if (!isset($invoices[$filter??''])) $filter='different';
         $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_INVOICE_FILTERS[$filter],

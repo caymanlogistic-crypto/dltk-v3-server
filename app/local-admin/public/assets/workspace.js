@@ -29,7 +29,10 @@
    const response=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',keepalive:/^analytics-(?:widths|order)\?/.test(path),headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
    const data=await response.json();
    if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
-   if (!response.ok||data.error) throw Error(data.error?.message||'Ошибка запроса.');
+   if (!response.ok||data.error) {
+     const {message,code,details}=data.error??{};
+     throw Object.assign(Error(message||'Ошибка запроса.'),{code,details});
+   }
    observeResponse?.(response);
    return data;
  }

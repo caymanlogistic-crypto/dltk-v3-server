@@ -6,10 +6,11 @@
     summary: 'Сводка', activity: 'Работа в ЛК',
     clients: 'Клиенты', carriers: 'Перевозчики', terminals: 'Терминалы', managers: 'Менеджеры', logists: 'Логисты',
     'logist-transfers': 'Кто за кого работает',
-    exceptions: 'Исключения по марже', 'expense-attempts': 'Подбор ставки'
+    exceptions: 'Исключения по марже', 'expense-attempts': 'Подбор ставки', receivables: 'Дебиторка и лимиты'
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
-  const headerReports = ['exceptions','expense-attempts','activity'];
+  const headerReports = ['receivables','exceptions','expense-attempts','activity'];
+  const manualReceivableStatus = 'ЗАБЛОКИРОВАН ВРУЧНУЮ';
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView','transfer'];
@@ -42,6 +43,23 @@
       const toolbar = document.querySelector('[data-analytics-toolbar]');
       const nav = document.querySelector('[data-analytics-tabs]');
       const directionNav = document.querySelector('[data-analytics-directions]');
+      const receivableEditor = document.querySelector('[data-receivable-editor]');
+      const receivableEditIcon = document.querySelector('[data-receivable-edit-icon]');
+      let receivableDialogClosing = false;
+      if (receivableEditor) {
+        window.VitrineCompactInput.decimalMoney.bind(receivableEditor.querySelector('input[name=amount]'),{rejectInvalid:true});
+        receivableEditor.addEventListener('keydown', event => {
+          if (event.key!=='Tab') return;
+          const controls = [...receivableEditor.querySelectorAll('input,button')].filter(control=>
+            control.tabIndex>=0 && !control.disabled && !control.closest('[hidden]') && control.getClientRects().length);
+          const first = controls[0], last = controls.at(-1);
+          const active = document.activeElement;
+          if (event.shiftKey ? active===first : active===last) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          }
+        });
+      }
       const eyeIcon = document.querySelector('[data-analytics-eye-icon]');
       const columnGrip = document.querySelector('[data-analytics-column-grip]');
       const access = eyeIcon ? el('div','analytics-access') : null;
@@ -105,6 +123,9 @@
         const started = performance.now();
         let response, panelResponse;
         next = new URLSearchParams(next);
+        if (next.get('report')==='receivables') {
+          for (const key of ['direction','q',...drillKeys]) next.delete(key);
+        }
         if (next.get('report')==='terminals' ||
             next.get('report')==='operations' && next.get('filter')==='storage') next.set('direction','terminal');
         const terminal = next.get('direction')==='terminal';
@@ -196,7 +217,9 @@
         },'restore');
       }
 
-      function renderPeriod(data) {
+      function renderPeriod(data,tab) {
+        toolbar.hidden = tab==='receivables';
+        if (toolbar.hidden) return;
         function arrow(direction,glyph,label) {
           const value = data.weeks[direction];
           const control = button(glyph,() => go(next => {
@@ -311,7 +334,30 @@
             }
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value?.today) tr.classList.add('analytics-today');
-            if (value?.query) {
+            if (value?.receivableOverdue && numericColumn) td.classList.add('analytics-receivable-warning');
+            if (value?.receivableBlocked) {
+              const label = el('span','analytics-blocked-client');
+              const reason = value.receivableOverdue ? 'Долг выше лимита' : manualReceivableStatus;
+              label.append(el('span','analytics-blocked-client-name',value.text),
+                el('strong','analytics-receivable-warning',reason));
+              td.append(label);
+            } else if (value?.receivableLimit) {
+              td.append(receivableLimitControl(value, (current,trigger) => {
+                const currentRow = trigger?.closest('tr');
+                if (!currentRow || !Object.hasOwn(current,'limitText')) return false;
+                const {key,client} = value.receivableLimit;
+                const {amount,blocked,overdue,limitText,debtText,balance} = current;
+                const name = blocked || overdue
+                  ? {text:client,receivableBlocked:true,receivableOverdue:overdue} : client;
+                const updated = renderRow([name,debtText,{text:limitText,receivableLimit:{key,client,amount,blocked,overdue}},balance]);
+                if (orderable) {
+                  const cells = new Map(Array.from(updated.children, cell => [cell.dataset.analyticsColumnKey,cell]));
+                  updated.append(...Array.from(currentRow.children, cell => cells.get(cell.dataset.analyticsColumnKey)));
+                }
+                currentRow.replaceWith(updated);
+                return true;
+              }));
+            } else if (value?.query) {
               const link = button(value.text,() => openRow(value.query,location));
               link.className = 'vitrine-tariff-back analytics-text-button';
               if (!Object.hasOwn(tabs,value.query.report)) link.setAttribute('aria-controls','analytics-panel');
@@ -403,6 +449,148 @@
         return group;
       }
 
+      function receivableLimitControl(value, applySavedRow) {
+        const {key,client,amount,blocked,overdue} = value.receivableLimit;
+        const edit = button(value.text,() => {
+          const dialog = receivableEditor;
+          if (!dialog || dialog.open || receivableDialogClosing) return;
+          const form = dialog.querySelector('form');
+          const input = form.elements.amount;
+          const block = form.elements.blocked;
+          const warning = dialog.querySelector('[data-receivable-warning]');
+          const save = dialog.querySelector('[data-receivable-save]');
+          const cancel = dialog.querySelector('[data-receivable-cancel]');
+          let expected = {amount,blocked};
+          let confirmation;
+          let conflictMessage = '';
+          let latestSaved;
+          let saved = false;
+          dialog.querySelector('[data-receivable-client-name]').textContent = client;
+          const reason = dialog.querySelector('[data-receivable-reason]');
+          input.value = amount;
+          block.checked = blocked;
+
+          function showSavedReasons(manual, limitExceeded) {
+            const reasons = [];
+            if (limitExceeded) reasons.push('Долг выше лимита');
+            if (manual) reasons.push(manualReceivableStatus);
+            reason.hidden = reasons.length===0;
+            reason.textContent = reasons.join(' · ');
+          }
+          function showFeedback(message, warningTone = false) {
+            warning.textContent = message;
+            warning.hidden = !message;
+            warning.classList.toggle('analytics-receivable-warning',warningTone);
+          }
+          function resetConfirmation() {
+            confirmation = undefined;
+            save.type = conflictMessage ? 'button' : 'submit';
+            save.textContent = conflictMessage ? 'Сохранить мои изменения' : 'Сохранить';
+            const draftMessage = block.checked && !expected.blocked ? 'Ручная отметка появится после сохранения.' : '';
+            showFeedback(conflictMessage || draftMessage,Boolean(conflictMessage));
+          }
+          showSavedReasons(blocked,overdue);
+          resetConfirmation();
+          form.oninput = resetConfirmation;
+          function closeEditor() {
+            receivableDialogClosing = true;
+            dialog.close();
+          }
+          cancel.onclick = closeEditor;
+          dialog.oncancel = event => {
+            event.preventDefault();
+            if (!save.disabled) closeEditor();
+          };
+          dialog.onclose = async () => {
+            const findTrigger = () => root.querySelector('[data-receivable-party="'+key+'"]');
+            const rowUpdated = latestSaved && applySavedRow(latestSaved,findTrigger());
+            receivableDialogClosing = false;
+            const trigger = findTrigger();
+            if (!dialog.open) (trigger??edit).focus();
+            if ((!saved && !latestSaved) || !trigger) return;
+            const request = sequence+1;
+            try {
+              await load();
+              if (sequence===request && !dialog.open && (document.activeElement===document.body || document.activeElement===trigger)) {
+                (findTrigger()??root.querySelector('#analytics-main-title'))?.focus();
+              }
+            } catch {
+              error(new Error(saved
+                ? 'Лимит сохранён. Не удалось обновить отчёт. Обновите страницу, чтобы сверить итоги.'
+                : rowUpdated
+                  ? 'Строка клиента обновлена. Не удалось обновить отчёт. Обновите страницу, чтобы сверить итоги.'
+                  : 'Не удалось обновить отчёт. Обновите страницу, чтобы увидеть актуальные данные.'));
+            }
+          };
+          async function saveLimit() {
+            if (save.disabled) return;
+            const amount = input.value.replace(/^,(?=\d)/,'0,').replace(/(?<=\d),$/,'');
+            const changeAmount = amount!==expected.amount;
+            const changeBlock = block.checked!==expected.blocked;
+            if (!changeAmount && !changeBlock) {
+              closeEditor();
+              return;
+            }
+            const payload = {party:key,expected,confirmation};
+            if (changeAmount) payload.amount = amount;
+            if (changeBlock) payload.blocked = block.checked;
+            save.disabled = cancel.disabled = input.disabled = block.disabled = true;
+            try {
+              const result = await api('analytics-receivable-limit',payload);
+              if (result.confirmation) {
+                confirmation = result.confirmation;
+                conflictMessage = '';
+                showFeedback('Новый лимит ниже текущего долга клиента «'+client+'». После сохранения в отчёте будет отмечено превышение.',true);
+                save.type = 'button';
+                save.textContent = 'Подтвердить и сохранить';
+                return;
+              }
+              latestSaved = result.current ?? latestSaved;
+              saved = true;
+            } catch (failure) {
+              const current = failure.details?.current;
+              if (failure.code==='revision_conflict' && current) {
+                latestSaved = current;
+                if (!changeAmount) input.value = current.amount;
+                if (!changeBlock) block.checked = current.blocked;
+                expected = {amount:current.amount,blocked:current.blocked};
+                showSavedReasons(current.blocked,current.overdue);
+                const currentLimit = current.amount==='' ? 'лимит снят' : 'лимит '+current.amount+' ₽';
+                const currentBlock = current.blocked ? 'есть ручная отметка' : 'ручной отметки нет';
+                conflictMessage = 'Коллега изменил настройки клиента. Сейчас '+currentLimit+', '+currentBlock+'. Ваши изменения ещё не записаны. Введённые значения остались в форме.';
+              } else {
+                error(failure);
+              }
+              resetConfirmation();
+              return;
+            } finally {
+              save.disabled = cancel.disabled = input.disabled = block.disabled = false;
+              if (dialog.open) (confirmation || conflictMessage ? cancel : input).focus();
+            }
+            closeEditor();
+          }
+          form.onsubmit = event => {
+            event.preventDefault();
+            if (!confirmation && !conflictMessage) void saveLimit();
+          };
+          save.onclick = () => {
+            if (confirmation || conflictMessage) void saveLimit();
+          };
+          dialog.showModal();
+          input.focus();
+          input.setSelectionRange(input.value.length,input.value.length);
+        });
+        edit.className = 'vitrine-tariff-back analytics-text-button';
+        edit.dataset.receivableParty = key;
+        edit.setAttribute('aria-label','Изменить лимит клиента «'+client+'» · '+(blocked ? 'заблокирован вручную' : value.text));
+        edit.setAttribute('aria-haspopup','dialog');
+        if (blocked) {
+          edit.classList.add('analytics-receivable-dash');
+          edit.append(receivableEditIcon.content.cloneNode(true));
+        }
+        return edit;
+      }
+
       function renderReport(detail, location, report, layoutReport=report, sharing=null) {
         const part = el(location==='panel' ? 'aside' : 'section',location==='panel' ? 'analytics-panel' : 'analytics-list');
         const heading = el('h2','',detail.title);
@@ -420,6 +608,17 @@
           title.append(intro,sharing);
         } else {
           title.append(heading);
+        }
+        if (report==='receivables') {
+          title.classList.add('analytics-receivables-heading');
+          if (detail.receivablesUpdatedAt) {
+            const updated = el('span','analytics-receivables-updated',' (последнее обновление ');
+            updated.append(el('strong','',detail.receivablesUpdatedAt),')');
+            heading.append(updated);
+          }
+          const total = el('p','analytics-receivables-total','Общая задолженность');
+          total.append(el('strong','',detail.receivablesTotal??'—'));
+          title.append(total);
         }
         if (location==='main' && report==='exceptions' && marginCatalogUrl) {
           const editRules = button('Редактировать правила минимальной маржи',() => openMarginCatalog(editRules,'margin-rules'));
@@ -511,9 +710,9 @@
         const terminal = params.get('direction')==='terminal';
         const directionActive = !headerReports.includes(tab);
         const date = params.get('date');
-        const reportLinks = headerReports.filter(key => key==='activity'
+        const reportLinks = headerReports.filter(key => ['activity','receivables'].includes(key)
           ? Object.hasOwn(data.labels,key) : Object.hasOwn(data.cards,key)).map(key => ({
-          text:tabs[key],total:key==='activity' ? undefined : data.cards[key][0],today:data.todayCounts?.[key]??0,
+          text:tabs[key],total:data.cards[key] && key!=='activity' ? data.cards[key][0] : undefined,today:data.todayCounts?.[key]??0,
           next:new URLSearchParams({date,report:key}),active:tab===key
         }));
         const directions = Object.entries({freight:'Автовывоз',terminal:'Терминальная обработка'}).flatMap(([direction,text]) => {
@@ -568,7 +767,7 @@
       }
 
       function render(data,tab,report,panel,focus) {
-        renderPeriod(data);
+        renderPeriod(data,tab);
         renderTabs(data,tab);
         detachLayout.forEach(detach=>detach());
         detachLayout = [];
