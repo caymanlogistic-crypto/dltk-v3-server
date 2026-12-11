@@ -10,7 +10,7 @@
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const headerReports = ['receivables','exceptions','expense-attempts','activity'];
-  const manualReceivableStatus = 'ЗАБЛОКИРОВАН ВРУЧНУЮ';
+  const manualReceivableStatus = 'РАБОТА ЗАБЛОКИРОВАНА';
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView','transfer'];
@@ -334,21 +334,25 @@
             }
             if (numericColumn || typeof value==='string' && /(?: ₽| %)$/.test(value)) td.className = 'analytics-amount';
             if (value?.today) tr.classList.add('analytics-today');
-            if (value?.receivableOverdue && numericColumn) td.classList.add('analytics-receivable-warning');
-            if (value?.receivableBlocked) {
+            if (value?.receivableBalanceWarning) td.classList.add('analytics-receivable-warning');
+            if (value?.receivableOverdue) {
               const label = el('span','analytics-blocked-client');
-              const reason = value.receivableOverdue ? 'Долг выше лимита' : manualReceivableStatus;
               label.append(el('span','analytics-blocked-client-name',value.text),
-                el('strong','analytics-receivable-warning',reason));
+                el('strong','analytics-receivable-warning','Долг выше лимита'));
               td.append(label);
+            } else if (value?.receivableWorkBlocked) {
+              const status = el('strong');
+              const breakAt = value.text.indexOf('РОВАНА');
+              status.append(value.text.slice(0,breakAt),el('wbr'),value.text.slice(breakAt));
+              td.classList.add('analytics-wrap-text');
+              td.append(status);
             } else if (value?.receivableLimit) {
               td.append(receivableLimitControl(value, (current,trigger) => {
                 const currentRow = trigger?.closest('tr');
                 if (!currentRow || !Object.hasOwn(current,'limitText')) return false;
                 const {key,client} = value.receivableLimit;
                 const {amount,blocked,overdue,limitText,debtText,balance} = current;
-                const name = blocked || overdue
-                  ? {text:client,receivableBlocked:true,receivableOverdue:overdue} : client;
+                const name = overdue ? {text:client,receivableOverdue:true} : client;
                 const updated = renderRow([name,debtText,{text:limitText,receivableLimit:{key,client,amount,blocked,overdue}},balance]);
                 if (orderable) {
                   const cells = new Map(Array.from(updated.children, cell => [cell.dataset.analyticsColumnKey,cell]));
@@ -582,7 +586,7 @@
         });
         edit.className = 'vitrine-tariff-back analytics-text-button';
         edit.dataset.receivableParty = key;
-        edit.setAttribute('aria-label','Изменить лимит клиента «'+client+'» · '+(blocked ? 'заблокирован вручную' : value.text));
+        edit.setAttribute('aria-label','Изменить лимит клиента «'+client+'» · '+(blocked ? 'работа заблокирована' : value.text));
         edit.setAttribute('aria-haspopup','dialog');
         if (blocked) {
           edit.classList.add('analytics-receivable-dash');
