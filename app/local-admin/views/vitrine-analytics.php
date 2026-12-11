@@ -59,10 +59,8 @@
               <strong class="analytics-receivable-warning" data-receivable-reason hidden></strong>
             </p>
             <label class="ws-field">Новый лимит, ₽
-              <input class="field-input" type="text" name="amount" inputmode="decimal" maxlength="24"
-                     aria-describedby="analytics-receivable-amount-help" autofocus>
+              <input class="field-input" type="text" name="amount" inputmode="decimal" maxlength="24" autofocus>
             </label>
-            <p id="analytics-receivable-amount-help">Пустое поле снимает лимит. Ноль сохраняется как лимит 0 ₽.</p>
             <label class="analytics-receivable-check">
               <input class="ui-checkbox" type="checkbox" name="blocked"> Заблокировать клиента
             </label>
