@@ -98,6 +98,19 @@ function workspace_trip_transport_has_assignment(int $record,array $values,array
         OR EXISTS(SELECT 1 FROM fleet_trip_origins WHERE record_id=? AND field_key='P')",[$record,$record])->fetchColumn();
 }
 
+function workspace_trip_transport_cancelled(array $table,array $record,array $values,bool $lockStatus=false): bool {
+    if (($values['tripManualGrey']??null)===true) return true;
+    if (!workspace_can('field','A','view',$table['id'])) return false;
+    $status=wquery("SELECT e.name,e.catalog_id FROM cell_versions v
+        JOIN catalog_entries e ON e.id=v.status_id AND e.active=TRUE
+        JOIN catalog_bindings b ON b.catalog_id=e.catalog_id AND b.table_id=? AND b.field_key='A'
+        JOIN catalogs c ON c.id=b.catalog_id AND c.kind='status'
+        WHERE v.record_id=? AND v.field_key='A' AND v.active=TRUE".($lockStatus ? ' FOR UPDATE' : ''),
+        [$table['id'],$record['id']])->fetch();
+    return $status && workspace_can('catalog',(string)$status['catalog_id'],'view',$table['id'])
+        && workspace_trip_cancelled_name($status['name']);
+}
+
 function workspace_trip_transport_can_edit(array $table,array $links): bool {
     if (!isset($links['S']) || !workspace_can('table',(string)$table['id'],'edit',$table['id'])) return false;
     foreach (['O','S'] as $field) {
@@ -232,11 +245,12 @@ function workspace_trip_transport_read(int $number): array {
             'value'=>(string)$option['id'],'label'=>$option['label'],
         ],$options)), 'driverId'=>(string)($selected['id']??''),'driverLabel'=>$driverLabel,
             'driverRevision'=>(int)($row['edits']['P']['revision']??0)];
-        if ($table['slug']==='vyvoz' && ($saved['tripManualGrey']??null)===true &&
+        $activeTrip=$record && $table['slug']==='vyvoz' && !in_array($_GET['archive']??null,['1','all'],true);
+        if ($activeTrip && workspace_trip_transport_cancelled($table,$record,$saved) &&
             workspace_trip_transport_has_assignment((int)$record['id'],$saved,$links['P'])) {
             $driver['clearAssignmentToken']=workspace_table_row_token($record);
         }
-        if ($record && $table['slug']==='vyvoz' && !in_array($_GET['archive']??null,['1','all'],true) &&
+        if ($activeTrip &&
             workspace_trip_transport_can_reset_expense($table) &&
             workspace_trip_transport_has_assignment_or_expense($record,$saved,$links['P'])) {
             $driver['clearAssignmentExpenseToken']=workspace_table_row_token($record);
@@ -360,7 +374,7 @@ function workspace_trip_transport_clear(array $body,bool $withExpense=false): ar
             [$table['id'],$number])->fetch();
         if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
         $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
-        if (!$withExpense && ($values['tripManualGrey']??null)!==true) {
+        if (!$withExpense && !workspace_trip_transport_cancelled($table,$record,$values,true)) {
             throw new ApiError('trip_not_cancelled','Снять машину и водителя этим способом можно только с отменённого рейса.',409);
         }
         if (!hash_equals(workspace_table_row_token($record),$rowToken)) {

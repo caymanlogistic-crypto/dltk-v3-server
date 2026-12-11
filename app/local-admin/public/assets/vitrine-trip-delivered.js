@@ -47,9 +47,10 @@
     return new Promise(resolve=>{settle=resolve;});
   }
 
-  function showOrder(title,message,{steps=false,effects=[],confirmation='',transportExpenseClear=false}={}) {
+  function showOrder(title,message,{steps=false,effects=[],confirmation='',transportExpenseClear=false,transportAssignmentClear=false}={}) {
     if (!orderDialog || orderDialog.open || scope?.inactive) return false;
     orderDialog.toggleAttribute('data-trip-transport-expense-clear',transportExpenseClear);
+    orderDialog.toggleAttribute('data-trip-transport-assignment-clear',transportAssignmentClear);
     orderTitle.textContent=title;
     orderMessage.textContent=message;
     orderMessage.hidden=!message;
@@ -97,8 +98,10 @@
   function confirmTransportClear(withExpense) {
     const action=withExpense ? 'Снять перевозчика и очистить расход' : 'Снять машину и водителя';
     const message=withExpense ? 'С рейса снимутся перевозчик, тягач, полуприцеп и водитель. Телефон и данные документов водителя в рейсе очистятся вместе с расходом. Доход останется.' :
-      'Тягач, полуприцеп и водитель будут сняты с рейса. Перевозчик, доход и расход сохранятся.';
-    if (!showOrder(action+'?',message,{confirmation:action,transportExpenseClear:Boolean(withExpense)})) return Promise.resolve(false);
+      'Из рейса уберём тягач, полуприцеп, водителя, его телефон и документы. Перевозчик, доход и расход сохранятся. Карточка водителя сохранится в справочнике со всеми данными.';
+    if (!showOrder(action+'?',message,{
+      confirmation:action,transportExpenseClear:Boolean(withExpense),transportAssignmentClear:!withExpense,
+    })) return Promise.resolve(false);
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
@@ -134,11 +137,24 @@
     settle=null;
     resolve?.(dialog.returnValue==='confirm');
   });
-  if (orderDialog) on(orderDialog,'close',()=>{
-    const resolve=settleOrder;
-    settleOrder=null;
-    resolve?.(orderDialog.returnValue==='confirm');
-  });
+  if (orderDialog) {
+    on(orderDialog,'keydown',event=>{
+      if (event.key!=='Tab' || event.altKey || event.ctrlKey || event.metaKey ||
+          !orderDialog.hasAttribute('data-trip-transport-assignment-clear')) return;
+      if (event.shiftKey && document.activeElement===orderCancel) {
+        event.preventDefault();
+        orderConfirm.focus();
+      } else if (!event.shiftKey && document.activeElement===orderConfirm) {
+        event.preventDefault();
+        orderCancel.focus();
+      }
+    });
+    on(orderDialog,'close',()=>{
+      const resolve=settleOrder;
+      settleOrder=null;
+      resolve?.(orderDialog.returnValue==='confirm');
+    });
+  }
   scope?.cleanup(()=>{settle?.(false);settleOrder?.(false);settle=settleOrder=null;});
   on(document,'click',event=>{
     const button=event.target.closest('[data-trip-delivered-lock]');
