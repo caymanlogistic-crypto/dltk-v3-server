@@ -293,7 +293,7 @@
         bottom:Math.min(viewport.bottom,bounds.top+scroll.clientTop+scroll.clientHeight),
         id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
-      if (canChangeDay && !savedRowsOnly) {
+      if (!savedRowsOnly) {
         pointer.selected=selectedTrips(pointer.source,pointer.date);
       }
       scroll.setPointerCapture(event.pointerId);

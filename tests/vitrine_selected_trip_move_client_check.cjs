@@ -9,10 +9,10 @@ const script = readFileSync(join(__dirname,'../app/local-admin/public/assets/vit
 const firstDay='2026-12-10', otherDay='2026-12-11';
 const box={top:0,left:0,right:400,bottom:400};
 
-async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=firstDay}) {
+async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=firstDay,canChangeDay=true}) {
   const handlers=new Map(), posts=[], notifications=[], attributes=new Set();
   const scroll={
-    hasAttribute:name=>['data-trip-row-order','data-trip-row-change-day'].includes(name),
+    hasAttribute:name=>name==='data-trip-row-order' || (canChangeDay && name==='data-trip-row-change-day'),
     addEventListener:(type,handler)=>handlers.set(type,handler),
     getBoundingClientRect:()=>box,
     clientWidth:400,clientHeight:400,clientLeft:0,clientTop:0,
@@ -54,7 +54,6 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
   const moved={...pointer,clientY:140};
   handlers.get('pointermove')(moved);
   handlers.get('pointerup')(moved);
-  assert.ok(window.VitrineRowOrder.settled());
   await window.VitrineRowOrder.settled();
   assert.equal(document.activeElement,originalFocus);
   assert.equal(attributes.has('data-quick-order-saving'),false);
@@ -65,7 +64,9 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
   const group=['10','11'];
   for (const [options,message] of [
     [{selected:group},/только на другую дату/],
+    [{selected:group,canChangeDay:false},/только на другую дату/],
     [{selected:group,selectedDay:otherDay},/рейсы одного дня/],
+    [{selected:group,selectedDay:otherDay,canChangeDay:false},/рейсы одного дня/],
     [{selected:group,selectedDay:otherDay,targetDay:otherDay},/рейсы одного дня/],
     [{selected:group,sourceDay:'undated',selectedDay:'undated',targetDay:'undated'},/рейсы одного дня/],
   ]) {
@@ -80,12 +81,17 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
   assert.equal(moved.posts[0].sourceDate,firstDay);
   assert.equal(moved.posts[0].date,otherDay);
   assert.equal(moved.notifications.length,0);
-  for (const selected of [['10'],['11','12']]) {
-    const single=await drop({selected});
+  for (const options of [{selected:['10']},{selected:['11','12']},{selected:['10'],canChangeDay:false}]) {
+    const single=await drop(options);
     assert.equal(single.posts.length,1);
     assert.equal(single.posts[0].source,10);
     assert.equal(single.posts[0].selection,undefined);
     assert.equal(single.notifications.length,0);
+  }
+  for (const selected of [['10'],group]) {
+    const forbidden=await drop({selected,targetDay:otherDay,canChangeDay:false});
+    assert.equal(forbidden.posts.length,0);
+    assert.equal(forbidden.notifications.length,0);
   }
   console.log('Selected and single trip drag requests and notices passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
