@@ -224,13 +224,18 @@ foreach (['ХАР','ХАИР'," горенье БТ ",'ХАР Логистик�
     $tripsByClient[]=$trips[2]+['date'=>$index===5 ? '2026-12-10' : '2026-12-09','values'=>['B'=>$client]];
 }
 $splitWeek=workspace_analytics_loading_week($start,$end,$tripsByClient,workspace_analytics_totals($tripsByClient));
-if (array_slice($splitWeek['headers'],1,3)!==['Рейсов','ХАР+ХАИР+ГОРИНЬЕ','Остальные'] ||
+if (array_slice($splitWeek['headers'],1,3)!==['Рейсов','ХАР + Горенье','Остальные'] ||
     $splitWeek['numericColumns']!==[1,2,3,4,5,6] ||
     $splitWeek['columnKeys']!==['c0','c1','c6','c7','c3','c4','c5'] ||
-    array_slice($splitWeek['rows'][0],1,3)!==[5,3,2] ||
+    array_slice($splitWeek['rows'][0],1,3)!==[5,2,3] ||
     array_slice($splitWeek['rows'][1],1,3)!==[1,1,0] ||
-    array_slice($splitWeek['footer'],1,3)!==[6,4,2]) {
+    array_slice($splitWeek['footer'],1,3)!==[6,3,3]) {
     throw new RuntimeException('Freight summary must classify exact normalized names and count trips for each day and the week');
+}
+$splitWeekShape=workspace_analytics_column_shape($splitWeek['headers'],$splitWeek['columnKeys']);
+$legacySplitHeaders=['Загрузка','Рейсов','ХАР+ХАИР+ГОРИНЬЕ','Остальные','Доход','Расход','Маржа'];
+if ($splitWeekShape!==workspace_analytics_column_shape($legacySplitHeaders,$splitWeek['columnKeys'])) {
+    throw new RuntimeException('Renaming the freight summary group must preserve saved column order');
 }
 $logistTrips=array_map(static fn(array $trip): array=>array_replace($trip,['values'=>['AM'=>'Учебный логист']]),$eligibleFreight);
 $logists=workspace_analytics_business_table('logists',$logistTrips,null,null);
