@@ -832,8 +832,16 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
     if ($tableId<1 || !workspace_can('table',(string)$tableId,'view',$tableId)) return $targets;
     $origin = $scope==='vyvoz' ? (wquery('SELECT id,actor_id,record_id,request_id,category,action FROM change_history
         WHERE id=? AND actor_id=? AND table_id=?',[$batch['audit_cursor'],$batch['actor_id'],$tableId])->fetch() ?: []) : [];
-    // The final audit of an explicit move names the moved trip, including same-day reordering.
-    $moved = ($origin['category']??null)==='row' && $origin['action']==='reorder' ? (int)$origin['record_id'] : 0;
+    $moved=[];
+    if (($origin['category']??null)==='row' && $origin['action']==='reorder' && $origin['record_id']!==null) {
+        $moved[(int)$origin['record_id']]=true;
+        if ($origin['request_id']!==null) {
+            $ids=wquery("SELECT record_id FROM change_history WHERE id<? AND table_id=? AND actor_id=? AND request_id=?
+                AND category='row' AND action='reorder' AND record_id IS NOT NULL",
+                [$origin['id'],$tableId,$origin['actor_id'],$origin['request_id']])->fetchAll(PDO::FETCH_COLUMN);
+            $moved+=array_fill_keys($ids,true);
+        }
+    }
     $markupAfter = workspace_undo_markup_totals(array_keys($markupBefore));
     $changed = $restoredRows = $removedRows = $manualGrey = [];
     foreach ($previous['records']??[] as $key=>$before) {
@@ -892,7 +900,7 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
         }
     }
     $visible = [];
-    $ids = array_keys($changed+$restoredRows+$manualGrey+($moved ? [$moved=>true] : []));
+    $ids = array_keys($changed+$restoredRows+$manualGrey+$moved);
     if (!$ids) return $targets;
     $definition = array_column(workspace_table($scope)['columns'],null,'letter');
     $listed = workspace_archive_row_visible();
@@ -909,7 +917,7 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
             }
             $id = (int)$record['id'];
             $restored = isset($restoredRows[$id]);
-            $fullRow = $scope==='vyvoz' && ($restored || isset($manualGrey[$id]) || $id===$moved);
+            $fullRow = $scope==='vyvoz' && ($restored || isset($manualGrey[$id]) || isset($moved[$id]));
             if ($columns || $restored || $fullRow) {
                 $targets['restoredCells'][] = ['row'=>(int)$record['row_num'],'columns'=>$columns,
                     'restored'=>$restored,'fullRow'=>$fullRow];

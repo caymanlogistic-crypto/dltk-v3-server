@@ -252,6 +252,25 @@
     if (gesture && scroll.hasPointerCapture(gesture.id)) scroll.releasePointerCapture(gesture.id);
     if (!keepPreview) clearTripPreview();
   }
+  async function selectedTrips(source,day) {
+    const keys=window.VitrineRange?.rowSelection();
+    if (!keys?.includes(source) || keys.length<2) return {};
+    if (keys.length>100 || keys.some(key=>Number(key)<2)) {
+      return {selectionError:'Выберите до 100 сохранённых рейсов одного дня.'};
+    }
+    try {
+      const rows=await window.VitrineRows.readRangeRows(keys);
+      if (rows.some(row=>row.dataset.tripDate!==day)) {
+        return {selectionError:'Выберите рейсы одного дня и перенесите их на другую дату.'};
+      }
+      if (rows.some(row=>!row.dataset.rowToken)) {
+        return {selectionError:'Один из выбранных рейсов недоступен. Выберите рейсы снова.'};
+      }
+      return {selection:rows.map(row=>({row:Number(row.dataset.rowNumber),rowToken:row.dataset.rowToken}))};
+    } catch (error) {
+      return {selectionError:error.message || 'Не удалось прочитать выбранные рейсы.'};
+    }
+  }
   if (tripOrder) {
     scroll.addEventListener('pointerdown',event=>{
       const handle=event.target.closest(dragButton);
@@ -266,6 +285,9 @@
         bottom:Math.min(viewport.bottom,bounds.top+scroll.clientTop+scroll.clientHeight),
         id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
+      if (canChangeDay && !savedRowsOnly && /^20\d{2}-\d{2}-\d{2}$/.test(pointer.date)) {
+        pointer.selected=selectedTrips(pointer.source,pointer.date);
+      }
       scroll.setPointerCapture(event.pointerId);
     });
     scroll.addEventListener('pointermove',event=>{
@@ -277,7 +299,7 @@
     });
     scroll.addEventListener('pointerup',event=>{
       if (pointer?.id!==event.pointerId) return;
-      const {source,date,started,left,right}=pointer;
+      const {source,date,started,left,right,selected}=pointer;
       pointer.x=event.clientX;
       pointer.y=event.clientY;
       const hitY=tripPointerY(pointer);
@@ -291,7 +313,7 @@
       stopPointer(Boolean(target));
       if (target) saveMove(source,{target:target.row,
         ...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {}),
-        date:target.day,after:target.after,sourceDate:date},null,tripPreview);
+        date:target.day,after:target.after,sourceDate:date},null,tripPreview,target.day!==date ? selected : undefined);
     });
     const cancelPointer=event=>{if (pointer?.id===event.pointerId) stopPointer();};
     scroll.addEventListener('pointercancel',cancelPointer);
@@ -371,7 +393,7 @@
     if (target?.matches(activeRows)) saveMove(row.dataset.rowNumber,{target:Number(target.dataset.rowNumber),after},button);
   });
 
-  async function saveMove(moved,destination,button,preview) {
+  async function saveMove(moved,destination,button,preview,selected) {
     if (!active()) return;
     const move={source:Number(moved),...destination};
     const epoch=departure;
@@ -385,6 +407,15 @@
     busy=true;
     body.setAttribute('data-quick-order-saving','');
     try {
+      if (selected) {
+        const {selection,selectionError}=await selected;
+        if (!current()) return;
+        if (selectionError) throw new Error(selectionError);
+        if (selection) {
+          move.selection=selection;
+          window.VitrineRows.trackRowWrite(move.requestId,tripMove);
+        }
+      }
       const response=await fetch(orderPath(),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
         body:JSON.stringify(move)});
       if (!current()) return;
@@ -394,10 +425,11 @@
       if (!result.changed) {applied=true;return;}
       const history=tripOrder || discountOrder ? window.VitrineClipboardHistory?.refreshAfterWrite?.() : undefined;
       if (result.dateCell) window.VitrineRows.patch(result.dateCell);
+      for (const cell of result.dateCells??[]) window.VitrineRows.patch(cell);
       if (preview && tripPreview===preview) preview.confirmed=true;
       else rememberMove(result.row??moved);
       await Promise.all([history,window.VitrineRows.refreshManifest({keepViewport:true,reordered:tripOrder,
-        groups:result.groups,searchGroups:result.searchGroups})]);
+        groups:result.groups,searchGroups:result.searchGroups,rowIds:result.rowIds})]);
       if (!current()) return;
       if (result.dateCell?.column==='F') window.VitrineRows.refreshTripStorage?.(result.dateCell.row,'F');
       if ((!tripOrder || savedRowsOnly) && button && (document.activeElement===button || document.activeElement===document.body || document.activeElement===scroll)) {
