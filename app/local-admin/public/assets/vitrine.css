@@ -5084,7 +5084,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .analytics-page .analytics-blocked-client { display:flex; align-items:baseline; gap:.45em; }
 .analytics-page .analytics-blocked-client-name { overflow:hidden; text-overflow:ellipsis; }
 .analytics-page .analytics-blocked-client strong { flex:none; }
-.vitrine .analytics-page [data-receivable-party]:focus-visible {
+.vitrine .analytics-page [data-receivable-party]:focus-visible,
+.vitrine .analytics-page [data-receivable-editor] .modal-foot button:focus-visible {
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
 }
