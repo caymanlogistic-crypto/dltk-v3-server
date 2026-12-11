@@ -16,6 +16,9 @@ const WORKSPACE_ANALYTICS_REPORTS = [
 const WORKSPACE_ANALYTICS_FIRST_DATE='2000-01-01';
 const WORKSPACE_ANALYTICS_FIRST_LOADING_DAY='2026-12-09';
 const WORKSPACE_ANALYTICS_PRIORITY_CLIENTS=['горенье бт'=>0,'хар'=>1,'хаир'=>2];
+const WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_CLIENTS=['хар'=>true,'горенье бт'=>true];
+const WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_HEADERS=['Загрузка','Рейсов','ХАР + Горенье','Остальные','Доход','Расход','Маржа'];
+const WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_COLUMNS=['c0','c1','c6','c7','c3','c4','c5'];
 const WORKSPACE_ANALYTICS_LAST_DATE='2099-12-31';
 const WORKSPACE_ANALYTICS_TERMINAL_NOTE='В отчёт входят рейсы с «(Д)» и ненулевой маржой ТО. Суммы без НДС.';
 const WORKSPACE_ANALYTICS_FREIGHT_NOTE='В денежные итоги входят рейсы с доходом и расходом без НДС.';
@@ -79,6 +82,10 @@ function workspace_analytics_personal_column_order(string $directoryKey,array $c
 }
 
 function workspace_analytics_column_shape(array $headers,array $columns): string {
+    if ($headers===WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_HEADERS && $columns===WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_COLUMNS) {
+        // Keep the existing personal column order after renaming this summary column.
+        $headers[2]='ХАР+ХАИР+ГОРИНЬЕ';
+    }
     return substr(hash('sha256',wjson([$headers,$columns])),0,24);
 }
 
@@ -396,9 +403,9 @@ function workspace_analytics_loading_metrics(array $trips,array $totals,bool $te
         $clientCount=count(array_diff_key(workspace_analytics_groups($trips,'B'),[''=>true]));
         return [$tripCount,$clientCount,...$money];
     }
-    $priorityCount=count(array_filter($trips,static fn(array $trip): bool=>
-        isset(WORKSPACE_ANALYTICS_PRIORITY_CLIENTS[vitrine_status_key((string)($trip['values']['B']??''))])));
-    return [$tripCount,$priorityCount,$tripCount-$priorityCount,...$money];
+    $groupCount=count(array_filter($trips,static fn(array $trip): bool=>
+        isset(WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_CLIENTS[vitrine_status_key((string)($trip['values']['B']??''))])));
+    return [$tripCount,$groupCount,$tripCount-$groupCount,...$money];
 }
 
 function workspace_analytics_day_cell(DateTimeImmutable $day,string $today,?array $query): array {
@@ -430,11 +437,11 @@ function workspace_analytics_loading_week(DateTimeImmutable $start,DateTimeImmut
         }
     }
     $headers=$terminal ? ['Загрузка','Рейсов','Клиентов','Клиенту','Терминалу','Маржа ТО']
-        : ['Загрузка','Рейсов','ХАР+ХАИР+ГОРИНЬЕ','Остальные','Доход','Расход','Маржа'];
+        : WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_HEADERS;
     $table=workspace_analytics_table($terminal ? 'Терминальная обработка по дням загрузки' : 'Автовывоз по дням загрузки',
         $headers,$rows,$terminal ? WORKSPACE_ANALYTICS_TERMINAL_NOTE : WORKSPACE_ANALYTICS_FREIGHT_NOTE,
         range(1,count($headers)-1),['Итого за неделю',...workspace_analytics_loading_metrics($trips,$totals,$terminal)]);
-    if (!$terminal) $table['columnKeys']=['c0','c1','c6','c7','c3','c4','c5'];
+    if (!$terminal) $table['columnKeys']=WORKSPACE_ANALYTICS_FREIGHT_SUMMARY_COLUMNS;
     return $table;
 }
 

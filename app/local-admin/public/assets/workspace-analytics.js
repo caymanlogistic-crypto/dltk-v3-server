@@ -14,8 +14,9 @@
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView'];
   const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityDate','activityHourDay','detailPage'];
+  const freightLoadingSummaryGroup = 'ХАР + Горенье';
   const freightLoadingSummaryWeights = {
-    'Загрузка':165,'Рейсов':72,'ХАР+ХАИР+ГОРИНЬЕ':151,'Остальные':94,'Доход':77,'Расход':77,'Маржа':77
+    'Загрузка':165,'Рейсов':72,[freightLoadingSummaryGroup]:151,'Остальные':94,'Доход':77,'Расход':77,'Маржа':77
   };
   const columnWeights = {
     'Рейс':9,'Рейсов':10,'Клиентов':11,'Рейсы':10,'Сдано':10,'Операций':8,'Доля, %':14,
@@ -269,7 +270,7 @@
           table.dataset.analyticsColumnOrder = '';
           table.style.setProperty('--analytics-column-count',String(columnKeys.length));
         }
-        const freightLoadingSummary = detail.headers.includes('ХАР+ХАИР+ГОРИНЬЕ');
+        const freightLoadingSummary = detail.headers.includes(freightLoadingSummaryGroup);
         const weightsByLabel = detail.headers.includes('Рейс')
           ? {...columnWeights,'Клиент':13,'Перевозчик':15} : columnWeights;
         const weights = detail.headers.map((label,index) => freightLoadingSummary
@@ -771,7 +772,7 @@
         detachLayout.forEach(detach=>detach());
         detachLayout = [];
         const layout = el('div',panel ? 'analytics-layout has-panel' : 'analytics-layout');
-        if (panel && data.detail.headers.includes('ХАР+ХАИР+ГОРИНЬЕ')) {
+        if (panel && data.detail.headers.includes(freightLoadingSummaryGroup)) {
           layout.style.setProperty('--analytics-default-list-width','max(738px,calc(var(--analytics-panel-space) * .4))');
         }
         const list = renderReport(data.detail,'main',report,tab,renderSharing(data.sharing));
