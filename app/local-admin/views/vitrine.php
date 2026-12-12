@@ -282,7 +282,7 @@ if ($tripViewFragment) ob_start();
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=legacy-tables')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=14')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=16')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=analytics-margin-popup&history=1')) ?>"></script>
   <?php endif; ?>

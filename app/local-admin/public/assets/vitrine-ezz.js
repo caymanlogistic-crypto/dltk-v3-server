@@ -29,6 +29,15 @@
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant']
   };
   const carrierContract = ['contractNumber','contractDate'];
+  const reviewHint = 'Сверьте обновлённое поле.';
+
+  function carrierFieldChanged(previous, current, key) {
+    if (previous?.revision.carrier === current.revision.carrier) return false;
+    if (!previous || previous.carrier !== current.carrier) return true;
+    if (previous.carrierFields) return previous.carrierFields[key] !== current.carrierFields?.[key];
+    if (previous.revision.carrier === current.nativeCarrierRevision) return current.archiveCarrierFields?.includes(key) ?? true;
+    return true;
+  }
 
   function showHistory(dialog, history) {
     const control = controls.get(dialog);
@@ -49,11 +58,13 @@
     dialog.querySelector('[data-ezz-history]').hidden = rows.length===0;
   }
 
-  function showState(dialog, model) {
+  function showState(dialog, model, opening = false) {
     const status = dialog.querySelector('[data-ezz-status]');
     const label = model.reason ? model.label + ' · ' + model.reason : model.label;
     const caption = [label, model.sourceMessage].filter(Boolean).join(' · ');
-    if ((!controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== caption) status.textContent = caption;
+    if ((opening || !controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== caption) {
+      status.textContent = caption;
+    }
     const link = dialog.querySelector('[data-ezz-provider]');
     link.hidden = !model.providerUrl || Boolean(controls.get(dialog).sourceChanges);
     if (model.providerUrl) {
@@ -75,22 +86,29 @@
 
   function showChecklist(dialog) {
     const {fields, sections, model} = controls.get(dialog);
-    const counts = new Map();
-    for (const {field, group} of fields.values()) {
-      if (model.editable && field.getAttribute('aria-invalid') === 'true') {
-        counts.set(group, (counts.get(group) ?? 0) + 1);
+    const counts = new Map([...sections.keys()].map(group => [group, {inputs:0, reviews:0}]));
+    if (model.editable) {
+      for (const [key, {field, hint, group, note}] of fields) {
+        const count = counts.get(group);
+        const invalid = field.getAttribute('aria-invalid') === 'true';
+        if (invalid && hint.textContent !== reviewHint) count.inputs += 1;
+        else if (invalid || (key === 'carrierBox' && note && !note.hidden)) count.reviews += 1;
       }
     }
-    let total = 0;
+    const labels = ({inputs,reviews}) => [inputs && 'Заполнить или исправить — ' + inputs,
+      reviews && 'Сверить — ' + reviews].filter(Boolean).join(' · ');
+    const total = {inputs:0,reviews:0};
     for (const [group, {indicator, summary}] of sections) {
-      const count = counts.get(group) ?? 0;
-      total += count;
-      indicator.textContent = count ? ' · К проверке — ' + count : '';
-      summary.toggleAttribute('data-ezz-incomplete', count > 0);
+      const count = counts.get(group);
+      total.inputs += count.inputs;
+      total.reviews += count.reviews;
+      const label = labels(count);
+      indicator.textContent = label ? ' · ' + label : '';
+      summary.toggleAttribute('data-ezz-incomplete', Boolean(label));
     }
     const checklist = dialog.querySelector('[data-ezz-checklist]');
     checklist.hidden = !model.editable;
-    const message = total ? 'Полей к заполнению или проверке — ' + total : 'Проверьте данные перед сохранением';
+    const message = labels(total) || 'Проверьте данные перед сохранением';
     if (checklist.textContent !== message) checklist.textContent = message;
   }
 
@@ -152,7 +170,9 @@
       caption.textContent = label + (required && model.editable ? ' *' : '');
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
-      const note = model.editable && sourceValue && model.sourceNotes?.[key]
+      const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
+        || !carrierFieldChanged(model.draftSourceStamp, model.sourceStamp, key));
+      const note = model.editable && sourceValue && model.sourceNotes?.[key] && !boxConfirmed
         ? document.createElement('small') : null;
       if (note) {
         note.id = id + '-source';
@@ -223,7 +243,7 @@
     const error = dialog.querySelector('[data-ezz-error]');
     error.hidden = true;
     error.textContent = '';
-    showState(dialog, model);
+    showState(dialog, model, true);
     renderFields(dialog, model);
     if (control.sourceChanges) {
       showSourceReview(dialog, control.sourceChanges, model.draftSourceStamp
@@ -284,10 +304,7 @@
     const fieldChanged = (group, key) => {
       if (!changed(group)) return false;
       if (group === 'cargo') return previous.cargo?.[key] !== current.cargo?.[key];
-      if (group !== 'carrier' || changeCarrier) return true;
-      if (previous.carrierFields) return previous.carrierFields[key] !== current.carrierFields?.[key];
-      if (previous.revision.carrier === current.nativeCarrierRevision) return current.archiveCarrierFields?.includes(key) ?? true;
-      return true;
+      return group !== 'carrier' || carrierFieldChanged(previous, current, key);
     };
     for (const [group, keys] of Object.entries(sourceFields)) {
       for (const key of keys) {
@@ -318,7 +335,7 @@
         || (changeCarrier && carrierContract.includes(key))
         || Object.entries(sourceFields).some(([group, keys]) => keys.includes(key) && fieldChanged(group,key)
           && !(key === 'shipperBox' && latest.state));
-    }).map(field => [field.key, 'Сверьте обновлённое поле.']));
+    }).map(field => [field.key, reviewHint]));
     render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}}, true);
     dialog.querySelector('[data-ezz-status]').textContent = 'Данные рейса обновлены. Сверьте поля перед сохранением.';
     renderErrors(dialog, {...reviewFields,...errors}, true);
@@ -477,7 +494,7 @@
       item.field.setAttribute('aria-describedby', item.note.hidden ? item.hint.id : item.hint.id + ' ' + item.note.id);
     }
     if (item.required && !input) setFieldError(item, 'Заполните поле.');
-    else if (item.hint.textContent === 'Заполните поле.') setFieldError(item, '');
+    else if (item.hint.textContent === 'Заполните поле.' || item.hint.textContent === reviewHint) setFieldError(item, '');
     showChecklist(dialog);
   }
   document.addEventListener('input', updateFieldFeedback);
