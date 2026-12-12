@@ -209,7 +209,7 @@
     const numbers={invoices:[4,6,7],registers:[3,4],adjustments:[2,3,4]}[tab];
     for (const [index,cell] of [...tr.cells].entries()) {
       cell.dataset.column=listColumns[index];
-      if (numbers.includes(index)) cell.style.textAlign='right';
+      if (numbers.includes(index)) cell.classList.add('registry-ui-number');
     }
     const number=node('th',String(rowIndex+1),'vitrine-row-number');
     number.scope='row';
