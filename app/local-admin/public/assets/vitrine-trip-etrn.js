@@ -7,6 +7,11 @@
   const status = dialog.querySelector('[data-etrn-stage]');
   const fields = dialog.querySelector('[data-etrn-fields]');
   const history = dialog.querySelector('[data-etrn-history]');
+  const detail = dialog.querySelector('[data-etrn-title-detail]');
+  const detailTitle = detail.querySelector('h3');
+  const detailFacts = detail.querySelector('dl');
+  const detailLink = detail.querySelector('a');
+  const back = dialog.querySelector('[data-etrn-back]');
   const error = dialog.querySelector('[data-etrn-error]');
   const save = dialog.querySelector('[data-etrn-save]');
   const close = dialog.querySelector('[data-etrn-close]');
@@ -52,6 +57,37 @@
     window.PlanexNotifications?.show({tone:'danger',message});
   }
 
+  function eventDate(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.valueOf())) return '';
+    return new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(date);
+  }
+
+  function renderTitle(state) {
+    const event = state.result.stage.history.find(event=>eventKey(event)===state.titleKey);
+    detail.hidden = !event;
+    back.hidden = !event;
+    history.hidden = Boolean(event) || !state.result.stage.history.length;
+    if (!event) return;
+    detailTitle.textContent = 'Титул '+event.title;
+    detailFacts.replaceChildren();
+    const facts = [['Участник',event.actor],['Статус',event.label],['Дата и время',eventDate(event.at)],['Причина',event.reason]];
+    for (const [label,value] of facts) if (value) detailFacts.append(node('dt',label),node('dd',value));
+    const href = event.href ? new URL(event.href,location.href) : null;
+    const allowed = href && (href.origin===location.origin && href.pathname.endsWith('/kontur-data')
+      || href.protocol==='https:' && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname));
+    detailLink.hidden = !allowed;
+    if (allowed) {
+      detailLink.href = href.href;
+      detailLink.textContent = href.origin===location.origin ? 'Открыть в данных подключений' : 'Открыть в Контуре';
+    } else detailLink.removeAttribute('href');
+  }
+
+  function eventKey(event) {
+    return event.id ?? [event.title,event.actor,event.at].join('|');
+  }
+
   function render(state, result) {
     state.result = result;
     state.inputs = new Map();
@@ -69,34 +105,24 @@
     save.textContent = result.phase==='pending' ? 'Проверить создание' : 'Сохранить черновик';
     fields.replaceChildren();
     history.replaceChildren();
-    history.hidden = !result.stage.history.length;
     for (const event of result.stage.history) {
-      const line = [event.title, event.actor, event.label, event.reason].filter(Boolean).join(' · ');
-      const item = node('li', line);
-      if (event.at) {
-        const date = new Date(event.at);
-        if (!Number.isNaN(date.valueOf())) {
-          const time = node('time', ' · '+new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(date));
-          time.dateTime = event.at;
-          item.append(time);
-        }
+      const line = [event.title,event.actor,event.label,event.reason].filter(Boolean).join(' · ');
+      const item = node('li',line);
+      const date = eventDate(event.at);
+      if (date) {
+        const time = node('time',' · '+date);
+        time.dateTime = event.at;
+        item.append(time);
       }
       if (event.title) {
-        const href = new URL(event.href || dialog.dataset.etrnUrl, location.href);
-        if (!event.href) {
-          href.searchParams.set('row',state.row);
-          href.searchParams.set('title',event.title);
-        }
-        if (href.origin===location.origin || href.protocol==='https:' && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname)) {
-          const link = node('a', event.href ? 'Открыть в Контуре' : 'Данные титула', 'vitrine-tariff-back');
-          link.href=href.toString();
-          link.target='_blank';
-          link.rel='noopener';
-          item.append(' · ',link);
-        }
+        const button = node('button','Просмотреть '+event.title,'btn btn-secondary');
+        button.type = 'button';
+        button.dataset.etrnTitleKey = eventKey(event);
+        item.append(' ',button);
       }
       history.append(item);
     }
+    renderTitle(state);
     if (!result.editable) {
       if (result.phase==='local' && !result.trial) status.textContent += ' · внешний черновик недоступен';
       return;
@@ -143,7 +169,7 @@
     active = state;
     status.textContent = 'Загрузка…';
     error.hidden = true;
-    save.hidden = history.hidden = true;
+    save.hidden = history.hidden = detail.hidden = back.hidden = true;
     fields.replaceChildren();
     dialog.querySelector('h2').textContent = 'ЭТрН · рейс '+state.row;
     dialog.showModal();
@@ -175,18 +201,46 @@
     }
   },{...events,capture:true});
 
+  history.addEventListener('click',event=>{
+    const button = event.target.closest('[data-etrn-title-key]');
+    if (!button || !active) return;
+    active.titleKey = button.dataset.etrnTitleKey;
+    renderTitle(active);
+    detailTitle.focus();
+  });
+  back.addEventListener('click',()=>{
+    const key = active.titleKey;
+    active.titleKey = null;
+    renderTitle(active);
+    const button = Array.from(history.querySelectorAll('button')).find(button=>button.dataset.etrnTitleKey===key);
+    (button ?? status).focus();
+  });
+  dialog.addEventListener('keydown',event=>{
+    if (event.key!=='Tab' || event.defaultPrevented) return;
+    const controls = Array.from(dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]'))
+      .filter(control=>control.tabIndex>=0 && !control.matches(':disabled') && control.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (!first || event.shiftKey && (document.activeElement===first || !controls.includes(document.activeElement))
+        || !event.shiftKey && document.activeElement===last) {
+      event.preventDefault();
+      ((event.shiftKey ? last : first) ?? status).focus();
+    }
+  });
+
   scope?.repeat(async () => {
     const state = active;
     if (!state?.result || state.busy || state.result.editable || state.result.canRetry) return;
     try {
       const current = await getResult(state);
       if (active!==state || JSON.stringify(current.stage)===JSON.stringify(state.result.stage)) return;
-      const focusedLink = document.activeElement?.closest('[data-etrn-history] a')?.href;
+      const focusedTitle = document.activeElement?.dataset.etrnTitleKey;
+      const focusedDetail = detail.contains(document.activeElement) || document.activeElement===back;
       render(state,current);
-      if (focusedLink) {
-        const next = Array.from(history.querySelectorAll('a')).find(link=>link.href===focusedLink);
+      if (focusedTitle) {
+        const next = Array.from(history.querySelectorAll('button')).find(button=>button.dataset.etrnTitleKey===focusedTitle);
         (next ?? status).focus();
-      }
+      } else if (focusedDetail && detail.hidden) status.focus();
+      else if (focusedDetail && document.activeElement===document.body) detailTitle.focus();
     } catch { /* Leave the last confirmed state visible until the next successful read. */ }
   },15000);
 
@@ -203,7 +257,8 @@
     state.busy = save.disabled = close.disabled = true;
     try {
       const {record,revision,sourceRevision} = state.result;
-      const result = await getResult(state,{record,revision,sourceRevision,fields:updates});
+      const intent = state.result.canRetry ? 'recover' : 'save';
+      const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates});
       if (active!==state) return;
       render(state,result);
       const button = document.querySelector('[data-trip-etrn-row="'+state.row+'"]');

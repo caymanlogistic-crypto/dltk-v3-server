@@ -126,12 +126,15 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
     return $sameDay===1 ? $matches[0] : null;
 }
 
-function workspace_trip_etrn_stage(?array $doc): array {
+function workspace_trip_etrn_stage(?array $doc,string $owner): array {
     if (!$doc) return ['label'=>'','history'=>[],'draft'=>false,'updatedAt'=>null];
     $snapshot=workspace_trip_etrn_snapshot($doc);
     if ($snapshot) {
         $stage=workspace_trip_etrn_status($snapshot);
-        if ($doc['phase']==='external' && $stage['draft']) $stage['label']='Черновик клиента · Т1';
+        if ($owner==='client' && $stage['draft']) {
+            $stage['label']='Черновик клиента · Т1';
+            $stage['actor']='Клиент';
+        }
         return $stage;
     }
     $label=match($doc['phase']) {
@@ -188,7 +191,7 @@ function workspace_trip_etrn_rows(array $data): array {
         if ($foreign) $doc=null;
         $owner=workspace_trip_etrn_owner($table,$record);
         if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
-        $stage=workspace_trip_etrn_stage($doc);
+        $stage=workspace_trip_etrn_stage($doc,$owner);
         $cancelled=!empty($row['tripCancelled']);
         $action=!$foreign && ($doc || $owner==='dltk' && $canDraft && !$cancelled);
         $row['values']['DW']=(string)$id;
@@ -239,7 +242,7 @@ function workspace_trip_etrn_view(array $table,array $record): array {
     }
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sources)),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
-        'stage'=>workspace_trip_etrn_stage($doc),'fields'=>(object)$fields,
+        'stage'=>workspace_trip_etrn_stage($doc,$owner),'fields'=>(object)$fields,
         'editable'=>$canDraft && (!$doc || $doc['phase']==='local'),'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'trial'=>workspace_trip_etrn_identity()['demo']];
 }
@@ -252,11 +255,13 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
     }
     $revision=$body['revision']??null;
     $edits=$body['fields']??null;
-    if (!is_int($revision) || !is_array($edits) || count($edits)>count(WORKSPACE_TRIP_ETRN_FIELDS)) {
+    $intent=$body['intent']??'save';
+    if (!is_int($revision) || !is_array($edits) || count($edits)>count(WORKSPACE_TRIP_ETRN_FIELDS)
+        || !in_array($intent,['save','recover'],true) || $intent==='recover' && $edits) {
         throw new ApiError('etrn_data','Проверьте данные черновика.',422);
     }
     $id=(int)$record['id'];
-    [$doc,$record]=workspace_transaction(static function() use($id,$table,$identity,$revision,$edits,$body): array {
+    [$doc,$record]=workspace_transaction(static function() use($id,$table,$identity,$revision,$edits,$body,$intent): array {
         $fresh=wquery('SELECT * FROM records WHERE id=? AND table_id=? AND archived=0 FOR UPDATE',[$id,$table['id']])->fetch();
         if (!$fresh) {
             throw new ApiError('not_found','Рейс больше не доступен.',404);
@@ -267,11 +272,16 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         if (($body['record']??null)!==$id) throw new ApiError('etrn_revision','Рейс изменился. Откройте актуальную строку.',409);
         $current=workspace_trip_etrn_document($id);
-        if ($current && in_array($current['phase'],['pending','linked'],true)) return [$current,$fresh];
         if (($body['sourceRevision']??null)!==$form['sourceRevision']) {
             throw new ApiError('etrn_revision','Данные рейса изменились. Сверьте их и откройте черновик снова.',409);
         }
-        if ((int)($current['revision']??0)!==$revision) {
+        $currentRevision=(int)($current['revision']??0);
+        $phase=$current['phase']??null;
+        if ($intent==='recover' && ($phase==='pending' && $currentRevision===$revision
+            || $phase==='linked' && $currentRevision===$revision+1)) {
+            return [$current,$fresh];
+        }
+        if ($intent==='recover' || in_array($phase,['pending','linked'],true) || $currentRevision!==$revision) {
             throw new ApiError('etrn_revision','Черновик уже изменён. Откройте актуальную версию.',409);
         }
         $visible=(array)$form['fields'];
