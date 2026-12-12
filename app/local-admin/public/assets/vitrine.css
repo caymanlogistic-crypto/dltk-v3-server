@@ -3630,23 +3630,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-editor-error:first-child { margin:0 0 9px; }
 .vitrine .vitrine-editor-error { margin:9px 0 0; font-size:12px; color:var(--p-error); white-space:normal; overflow-wrap:anywhere; }
 .vitrine .vitrine-editor .checkbox-item input:focus-visible + .checkbox-mark { outline:2px solid var(--accent) !important; outline-offset:2px; }
-.vitrine [data-trip-billing] .checkbox-item input:focus-visible + .checkbox-mark { outline:2px solid var(--accent) !important; outline-offset:2px; }
-.vitrine [data-trip-billing] .vitrine-table { inline-size:100%; min-inline-size:1000px; }
-.vitrine [data-trip-billing] .vitrine-table :is(th,td) { width:auto; min-width:0; max-width:none; white-space:normal; }
-.vitrine [data-trip-billing] .vitrine-table .vitrine-row-number { width:80px; }
-.vitrine [data-trip-billing] .vitrine-table td:nth-child(5) { inline-size:23%; }
-.vitrine [data-trip-billing-toolbar] > form { justify-content:flex-end; flex-wrap:wrap; }
-.vitrine [data-trip-billing-toolbar] [data-trip-billing-client] { flex:0 0 174px; }
-.vitrine [data-trip-billing-toolbar] .vitrine-search-field { min-inline-size:150px; }
-#trip-client-billing-dialog [data-billing-field="text"] { min-block-size:48px; }
-@media (max-width:1450px) {
-  .vitrine [data-trip-billing-toolbar] { grid-template-columns:max-content minmax(0,1fr); }
-  .vitrine [data-trip-billing-toolbar] > form { grid-column:1 / -1; }
-}
-@media (max-width:850px) {
-  .vitrine [data-trip-billing-toolbar] { grid-template-columns:minmax(0,1fr); }
-  .vitrine [data-trip-billing-toolbar] > nav { justify-content:flex-start; }
-}
 .vitrine .vitrine-table tbody tr > td[data-slot-request] {
   background:var(--vitrine-preset-red) !important; color:var(--vitrine-slot-request-text,#000);
 }

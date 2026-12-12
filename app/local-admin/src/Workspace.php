@@ -723,6 +723,11 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
+        if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing' && !isset($_GET['catalog'])) {
+            require_once __DIR__.'/WorkspaceTripBilling.php';
+            $grid=trip_billing_grid(trip_billing_table());
+            json_response(trip_billing_preferences($grid,$method==='POST'?wbody():null)+['columns'=>$grid['columns']]);
+        }
         $directory=vitrine_directory_requested();
         $model=$directory ? workspace_directory_grid_model($directory) : workspace_trip_view_grid(workspace_table());
         $body=$method==='POST'?wbody():null;

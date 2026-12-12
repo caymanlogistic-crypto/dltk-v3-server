@@ -22,7 +22,6 @@
   const prepare = filter.querySelector('[data-trip-billing-prepare]');
   const checks = [...grid.querySelectorAll('[data-billing-select]')];
   const vatOptions = JSON.parse(document.querySelector('#trip-billing-vat-options').textContent);
-  const money = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const storageKey = 'vitrine-billing:' + actor + ':' + client;
   let state = null;
   let source = null;
@@ -83,6 +82,7 @@
 
   function setBusy(value) {
     busy = value;
+    lines.inert = value;
     primary.disabled = value;
     close.disabled = value;
     back.disabled = value;
@@ -90,9 +90,12 @@
   }
 
   function showError(error) {
+    setBusy(false);
     notices(error.message);
     if (error.field && Number.isInteger(error.line)) {
-      lines.rows[error.line]?.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]')?.focus();
+      const field = lines.rows[error.line]?.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
+      field?.setAttribute('aria-invalid','true');
+      field?.focus();
     } else if (error.row) {
       grid.querySelector('[data-trip-billing-row="' + Number(error.row) + '"] input')?.focus();
     }
@@ -102,12 +105,16 @@
     const normalized = value.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
     if (!new RegExp('^\\d{1,9}(?:\\.\\d{1,' + places + '})?$').test(normalized)) return null;
     const [int, fraction = ''] = normalized.split('.');
-    return Number(int) * 10 ** places + Number(fraction.padEnd(places, '0'));
+    return BigInt(int) * 10n ** BigInt(places) + BigInt(fraction.padEnd(places, '0'));
+  }
+
+  function formatMinor(minor) {
+    return (minor / 100n).toLocaleString('ru-RU') + ',' + (minor % 100n).toString().padStart(2,'0');
   }
 
   function updateAmounts() {
-    let gross = 0;
-    let vat = 0;
+    let gross = 0n;
+    let vat = 0n;
     let valid = true;
     state.details.lines.forEach((base, index) => {
       const row = lines.rows[index];
@@ -120,13 +127,16 @@
         valid = false;
         return;
       }
-      const net = Math.floor((price * count + 500) / 1000);
-      const tax = Math.floor((net * (Number(current.vat) || 0) + 50) / 100);
-      row.lastElementChild.textContent = money.format((net + tax) / 100);
+      const net = (price * count + 500n) / 1000n;
+      const tax = (net * BigInt(Number(current.vat) || 0) + 50n) / 100n;
+      row.lastElementChild.textContent = formatMinor(net + tax);
       vat += tax;
       gross += net + tax;
     });
-    total.textContent = valid ? 'Итого ' + money.format(gross / 100) + ' ₽ · НДС ' + money.format(vat / 100) + ' ₽' : '';
+    const saved = state.totals;
+    total.textContent = (!editing || confirming) && saved
+      ? 'Итого ' + saved.gross + ' ₽ · НДС ' + saved.vat + ' ₽'
+      : (valid ? 'Итого ' + formatMinor(gross) + ' ₽ · НДС ' + formatMinor(vat) + ' ₽' : '');
   }
 
   function edit(key, field, value) {
@@ -143,7 +153,10 @@
     control.setAttribute('aria-label', ({text:'Услуга',quantity:'Количество',price:'Цена без НДС'})[name] + ', строка ' + index);
     control.dataset.billingField = name;
     control.autocomplete = 'off';
-    control.addEventListener('input', () => edit(key, name, control.value));
+    control.addEventListener('input', () => {
+      control.removeAttribute('aria-invalid');
+      edit(key, name, control.value);
+    });
     return control;
   }
 
@@ -171,7 +184,10 @@
         price.append(entry('price', line.price, sourceLine.key, number, 'decimal'));
         const options = Object.entries(vatOptions).map(([value, label]) => ({value, label}));
         const select = window.VitrineSelect.create(options,line.vat,{
-          showLabels:true, floating:true, onSelect:value=>edit(sourceLine.key,'vat',value)
+          showLabels:true, floating:true, onSelect:value=>{
+            select.field.removeAttribute('aria-invalid');
+            edit(sourceLine.key,'vat',value);
+          }
         });
         select.field.dataset.billingField = 'vat';
         select.field.setAttribute('aria-label','НДС, строка ' + number);
@@ -218,7 +234,7 @@
     stage.hidden = false;
     stage.textContent = status.filter(Boolean).join(' ');
     renderLines();
-    back.hidden = !editing;
+    back.hidden = !editing && !confirming;
     close.hidden = editing || confirming;
     primary.hidden = !state.canIssue || !state.transport || state.diadoc === 'saved';
     primary.textContent = state.onec === 'saved' ? 'Сохранить черновик Диадока'
@@ -236,7 +252,7 @@
     source = opener;
     edits.clear();
     confirming = false;
-    editing = state.canPrepare && state.onec === 'ready';
+    editing = state.canPrepare && ['ready','rejected'].includes(state.onec);
     if (fromSelection || editing) {
       resume.id = state.id;
       resume.revision = state.revision;
@@ -265,7 +281,7 @@
       button.className = 'vitrine-client-relations-cell';
       button.dataset.billingOpen = state.id;
       button.textContent = state.onecNumber || 'Черновик №' + state.id;
-      const billCell = row.cells[6];
+      const billCell = row.querySelector('[data-column="G"]');
       const previous = billCell.querySelector('[data-billing-open="' + state.id + '"]');
       if (previous) previous.replaceWith(button);
       else {
@@ -273,10 +289,10 @@
         billCell.append(button);
       }
       const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён'};
-      row.cells[7].textContent = diadocStates[state.diadoc];
+      row.querySelector('[data-column="H"]').textContent = diadocStates[state.diadoc];
       const check = row.querySelector('[data-billing-select]');
       if (check) check.closest('label').replaceWith(document.createTextNode(check.getAttribute('aria-label').split(' ').at(-1)));
-      row.cells[4].textContent = state.onec === 'saved' ? 'Счёт выставлен' : 'Услуги зарезервированы';
+      row.querySelector('[data-column="E"]').textContent = state.onec === 'saved' ? 'Счёт выставлен' : 'Услуги зарезервированы';
       chosen.delete(id);
     }
     remember();
@@ -359,7 +375,7 @@
     if (!state || busy || primary.hidden || event.submitter !== primary) return;
     setBusy(true);
     try {
-      if (state.onec === 'ready' && !confirming) {
+      if (['ready','rejected'].includes(state.onec) && !confirming) {
         if (edits.size) {
           const ids = [...new Set(state.details.tripSources.map(line => line.record))];
           state = await saveDraft(state.id,state.revision,null,ids);
@@ -371,8 +387,9 @@
         return;
       }
       state = await request({action:state.onec === 'saved' ? 'diadoc' : 'issue',id:state.id,
-        revision:state.revision,confirmed:confirming || state.onec === 'rejected'});
-      editing = confirming = false;
+        revision:state.revision,confirmed:confirming});
+      confirming = false;
+      editing = state.canPrepare && state.onec === 'rejected';
       markIssued();
       render();
       title.focus();
