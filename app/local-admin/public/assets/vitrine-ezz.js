@@ -21,16 +21,43 @@
     .filter(button => button.dataset.ezzOpen === String(id));
   const detailUrl = (dialog, id) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id);
   const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
+  const eventTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Moscow'});
+  const sourceFields = {
+    carrier:['carrierName','carrierInn','carrierBox','recipientParticipant'],
+    loading:['supplyAddress','points.0.address'],
+    cargo:['cargoName','cargoPlaces','cargoGross'],
+    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant']
+  };
+
+  function showHistory(dialog, history) {
+    const control = controls.get(dialog);
+    const revision = history.at(-1)?.revision ?? 0;
+    if (control.historyRevision === revision) return;
+    control.historyRevision = revision;
+    const rows = history.map(event => {
+      const row = document.createElement('tr');
+      row.insertCell().textContent = event.title;
+      row.insertCell().textContent = event.reason ? event.label + ' · ' + event.reason : event.label;
+      const when = document.createElement('time');
+      when.dateTime = event.observedAt;
+      when.textContent = eventTime.format(new Date(event.observedAt));
+      row.insertCell().append(when);
+      return row;
+    });
+    dialog.querySelector('[data-ezz-events]').replaceChildren(...rows);
+    dialog.querySelector('[data-ezz-history]').hidden = rows.length===0;
+  }
 
   function showState(dialog, model) {
     const status = dialog.querySelector('[data-ezz-status]');
     const label = model.reason ? model.label + ' · ' + model.reason : model.label;
-    if (status.textContent !== label) status.textContent = label;
+    if ((!controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== label) status.textContent = label;
     const link = dialog.querySelector('[data-ezz-provider]');
     link.hidden = !model.providerUrl;
     if (model.providerUrl) link.href = model.providerUrl;
     else link.removeAttribute('href');
     if (model.state) for (const button of tripButtons(model.recordId)) button.textContent = model.label;
+    showHistory(dialog, model.history);
   }
 
   function renderErrors(dialog, errors, focus = false) {
@@ -47,6 +74,11 @@
       }
     }
     if (focus) first?.focus();
+  }
+
+  function fieldValue(data, key) {
+    const [name, index, fieldName] = key.split('.');
+    return index === undefined ? data[name] : data[name]?.[index]?.[fieldName];
   }
 
   function renderFields(dialog, model) {
@@ -71,8 +103,7 @@
         section.append(heading, block);
         host.append(section);
       }
-      const [name, index, fieldName] = key.split('.');
-      const value = index === undefined ? model.data[name] : model.data[name]?.[index]?.[fieldName];
+      const value = fieldValue(model.data, key);
       const container = document.createElement('div');
       container.className = 'vitrine-invoice-field';
       const caption = document.createElement('label');
@@ -114,7 +145,9 @@
       fields.set(key, {field, hint, read});
     }
     renderErrors(dialog, model.editable ? model.errors : {});
-    dialog.querySelector('[data-ezz-save]').hidden = !model.editable;
+    const saveButton=dialog.querySelector('[data-ezz-save]');
+    saveButton.hidden = !model.editable;
+    saveButton.textContent = 'Сохранить черновик';
   }
 
   function render(dialog, model) {
@@ -134,6 +167,7 @@
     dialog.querySelector('[data-ezz-summary]').textContent = '';
     dialog.querySelector('[data-ezz-status]').textContent = 'Загрузка…';
     dialog.querySelector('[data-ezz-provider]').hidden = true;
+    dialog.querySelector('[data-ezz-history]').hidden = true;
     dialog.querySelector('[data-ezz-save]').hidden = true;
     dialog.showModal();
     try {
@@ -144,20 +178,71 @@
     }
   }
 
-  async function save(dialog) {
-    const control = controls.get(dialog);
-    if (!control?.model?.editable || control.saving) return;
+  function readFields(control) {
     const data = {points: control.model.data.points.map(() => ({}))};
     for (const [key, {read}] of control.fields) {
       const [name, index, fieldName] = key.split('.');
       if (index === undefined) data[name] = read();
       else data.points[index][fieldName] = read();
     }
+    return data;
+  }
+
+  async function refreshSources(dialog, control, data) {
+    const latest = await request(detailUrl(dialog, control.id));
+    if (!latest.editable || latest.revision !== control.model.revision) {
+      throw new Error('Черновик уже изменился. Откройте актуальный документ.');
+    }
+    const changed = key => latest.sourceRevision[key] !== control.model.sourceRevision[key];
+    for (const [group, keys] of Object.entries(sourceFields)) {
+      if (!changed(group)) continue;
+      for (const key of keys) {
+        if (key.startsWith('points.') || (key === 'shipperBox' && latest.state)) continue;
+        data[key] = latest.sourceData[key] || '';
+      }
+    }
+    if (changed('loading')) data.points[0] = latest.sourceData.points[0];
+    if (changed('unloading')) {
+      const previous = control.model.sourceData.points.slice(1).map((point, index) => ({
+        address:point.address, value:data.points[index+1]
+      }));
+      const stops = latest.sourceData.points.slice(1).map(point => {
+        const index = previous.findIndex(item => item.address && item.address === point.address);
+        return index < 0 ? point : previous.splice(index,1)[0].value ?? point;
+      });
+      data.points = [data.points[0], ...stops];
+    }
+    const fields = changed('unloading') ? latest.sourceFields : control.model.fields;
+    const errors = Object.fromEntries(fields.filter(field => field.required && !fieldValue(data, field.key))
+      .map(field => [field.key, 'Заполните поле.']));
+    const reviewFields = Object.fromEntries(fields.filter(field => {
+      const key = field.key;
+      return (changed('unloading') && /^points\.[1-9]\d*\.address$/.test(key))
+        || Object.entries(sourceFields).some(([group, keys]) => changed(group) && keys.includes(key)
+          && !(key === 'shipperBox' && latest.state));
+    }).map(field => [field.key, 'Сверьте обновлённое поле.']));
+    control.sourceChanges = null;
+    render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}});
+    dialog.querySelector('[data-ezz-status]').textContent = 'Данные рейса обновлены. Сверьте поля перед сохранением.';
+    renderErrors(dialog, {...reviewFields,...errors}, true);
+    if (!Object.keys(reviewFields).length && !Object.keys(errors).length) dialog.querySelector('[data-ezz-close]').focus();
+  }
+
+  async function save(dialog) {
+    const control = controls.get(dialog);
+    if (!control?.model?.editable || control.saving) return;
+    const data = readFields(control);
     const button = dialog.querySelector('[data-ezz-save]');
     control.saving = true;
+    if (document.activeElement === button) dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
     button.disabled = true;
     try {
-      const model = await request(dialog.dataset.endpoint, {recordId:Number(control.id), revision:control.model.revision, data});
+      if (control.sourceChanges) {
+        await refreshSources(dialog, control, data);
+        return;
+      }
+      const model = await request(dialog.dataset.endpoint, {recordId:Number(control.id), revision:control.model.revision,
+        sourceRevision:control.model.sourceRevision, data});
       if (dialog.open) {
         render(dialog, model);
         const link = dialog.querySelector('[data-ezz-provider]');
@@ -165,8 +250,16 @@
       }
     } catch (error) {
       if (dialog.open) {
-        dialog.querySelector('[data-ezz-status]').textContent = error.message;
+        const status = dialog.querySelector('[data-ezz-status]');
+        if (error.sourceChanges) {
+          control.sourceChanges = error.sourceChanges;
+          status.textContent = error.message + ' Изменились «' + Object.values(error.sourceChanges).join('», «') + '».';
+          button.textContent = 'Обновить данные рейса';
+        } else {
+          status.textContent = error.message;
+        }
         if (error.fields) renderErrors(dialog, error.fields, true);
+        else if (error.sourceChanges) notify(status.textContent);
         else notify(error.message);
       }
     } finally {
@@ -230,7 +323,23 @@
   window.setInterval(refreshView, 12000);
   window.addEventListener('focus', refreshView);
 
+  function wrapTab(dialog, event) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const stops = [...dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')]
+      .filter(field => field.tabIndex >= 0 && !field.matches(':disabled') &&
+        !field.closest('[hidden],[inert]') && field.getClientRects().length > 0);
+    const current = stops.indexOf(document.activeElement);
+    if (!stops.length || (current >= 0 && (event.shiftKey ? current > 0 : current < stops.length-1))) return;
+    event.preventDefault();
+    (event.shiftKey ? stops.at(-1) : stops[0]).focus();
+  }
+
   window.addEventListener('keydown', event => {
+    if (event.key === 'Tab') {
+      const dialog = document.querySelector('[data-ezz-dialog][open]');
+      if (dialog) wrapTab(dialog, event);
+      return;
+    }
     const button = event.target.closest?.('[data-ezz-open]');
     if (!button || !['Enter', ' '].includes(event.key)) return;
     const dialog = document.querySelector('[data-ezz-dialog]');

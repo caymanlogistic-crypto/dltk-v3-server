@@ -1,6 +1,51 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_EZZ_SOURCE_GROUPS=[
+    'carrier'=>'Перевозчик и его реквизиты',
+    'loading'=>'Точка погрузки',
+    'unloading'=>'Точки выгрузки',
+    'planDate'=>'Дата загрузки',
+    'container'=>'Контейнер',
+    'cargo'=>'Наименование, места и вес груза',
+    'shipper'=>'Реквизиты грузоотправителя',
+];
+
+function workspace_ezz_source_snapshot(array $table,array $trip): array {
+    $rows=vitrine_data([(int)$trip['row_num']],false,table:$table,includeViewOptions:false)['rows'];
+    $row=$rows[0]??[];
+    $data=workspace_ezz_initial_fields($table,$trip,$row);
+    $values=$row['values']??[];
+    $references=$row['references']??[];
+    $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
+    $groups=[
+        'carrier'=>[$trip['carrier_id'],$values['S']??null,
+            $fromFields(['carrierName','carrierInn','carrierBox','recipientParticipant'])],
+        'loading'=>[$references['E']['id']??null,$values['E']??null,$data['supplyAddress']],
+        'unloading'=>[$references['K']['id']??null,$values['K']??null,
+            $trip['values']['tripUnloadPoints']??[],$row['tripUnload']['details']??[]],
+        'planDate'=>[$values['F']??null,$trip['values']['F']??null],
+        'container'=>[$values['H']??null,$trip['values']['H']??null],
+        'cargo'=>$fromFields(['cargoName','cargoPlaces','cargoGross']),
+        'shipper'=>$fromFields(['creator','shipperName','shipperInn','shipperBox','senderParticipant']),
+    ];
+    $revision=array_map(static fn(array $group): string=>hash('sha256',wjson([(int)$trip['id'],$group])),$groups);
+    return ['data'=>$data,'revision'=>$revision];
+}
+
+function workspace_ezz_check_source_revision(mixed $submitted,array $current): void {
+    $changes=[];
+    foreach ($current as $key=>$revision) {
+        if (!is_array($submitted) || ($submitted[$key]??null)!==$revision) {
+            $changes[$key]=WORKSPACE_EZZ_SOURCE_GROUPS[$key];
+        }
+    }
+    if ($changes) {
+        throw new ApiError('ezz_sources_changed','Данные рейса изменились. Сверьте изменения перед сохранением.',
+            409,['sourceChanges'=>$changes]);
+    }
+}
+
 function workspace_ezz_initial_fields(array $table,array $trip,array $row): array {
     $settings=workspace_client_catalog_metadata('ezz_sender');
     $links=vitrine_catalog_links($table);
