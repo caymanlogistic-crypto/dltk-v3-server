@@ -52,7 +52,7 @@ function workspace_db(): PDO {
 }
 function wquery(string $sql,array $args=[]): PDOStatement { $q=workspace_db()->prepare($sql);$q->execute($args);return $q; }
 function wjson(mixed $v): string {return json_encode($v,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);}
-function wbody(): array { $raw=file_get_contents('php://input',false,null,0,120000);$body=json_decode((string)$raw,true);if(!is_array($body))throw new ApiError('invalid_body','Некорректный запрос.');return $body; }
+function wbody(int $limit=120000): array { $raw=file_get_contents('php://input',false,null,0,$limit);$body=json_decode((string)$raw,true);if(!is_array($body))throw new ApiError('invalid_body','Некорректный запрос.');return $body; }
 function workspace_user(int $id): ?array {
     $u=wquery('SELECT u.id,u.login,u.name,u.active,u.auth_version,'.WORKSPACE_EMPLOYEE_ACCESS_PAUSED_SQL.
         ' AS access_paused FROM users u WHERE u.id=?',[$id])->fetch();if(!$u)return null;
@@ -231,6 +231,7 @@ const WORKSPACE_TRIP_VIEW_LABELS=[
     ''=>'Основное',
     'terminal-expenses'=>'Терминальные расходы',
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
+    'client-billing'=>'Выставление клиентам',
 ];
 
 function workspace_trip_settlement_columns_unavailable_to_tab(): array {
@@ -726,6 +727,11 @@ function workspace_api(string $path): never {
             header('Cache-Control: no-store');
             $model=workspace_carrier_register_grid(workspace_carrier_registers_access());
             json_response(workspace_preferences($model,$method==='POST' ? wbody() : null));
+        }
+        if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing' && !isset($_GET['catalog'])) {
+            require_once __DIR__.'/WorkspaceTripBilling.php';
+            $grid=trip_billing_grid(trip_billing_table());
+            json_response(trip_billing_preferences($grid,$method==='POST'?wbody():null)+['columns'=>$grid['columns']]);
         }
         $directory=vitrine_directory_requested();
         $model=$directory ? workspace_directory_grid_model($directory) : workspace_trip_view_grid(workspace_table());

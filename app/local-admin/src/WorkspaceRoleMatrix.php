@@ -33,6 +33,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.carrier-invoices'=>['Счета перевозчиков',$super],
                 'trip.carrier-invoice-adjustments'=>['Согласованные превышения',$super],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
+                'trip.billing.view'=>['Выставление клиентам',$super],
             ],
             'Автовывоз · меню ячейки'=>[
                 'trip.cell-history'=>['История ячейки',array_keys(workspace_role_matrix_roles())],
@@ -89,17 +90,15 @@ function workspace_role_matrix_rows(): array {
                 'catalog.unload'=>['Точки выгрузки',null],
                 'catalog.dropoff'=>['Точки сдачи',null],
                 'catalog.margin'=>['Минимальная маржа',null],
+                'catalog.edo'=>['Операторы ЭДО',$technical],
+                'catalog.container'=>['Типы контейнеров',$technical],
+                'catalog.customs'=>['Режим',$technical],
                 'catalog.carrier-register-template'=>['Шаблон реестра рейсов для перевозчика',null],
             ],
             'Контрагенты'=>[
                 'catalog.clients'=>['Клиенты',null],
                 'catalog.carriers'=>['Перевозчики',null],
                 'catalog.edo-parties'=>['Контрагенты ЭДО',null],
-            ],
-            'Тех. справочники'=>[
-                'catalog.edo'=>['Операторы ЭДО',$technical],
-                'catalog.container'=>['Типы контейнеров',$technical],
-                'catalog.customs'=>['Режим',$technical],
             ],
             'Учётная запись'=>['account.logout'=>['Выйти',null]],
             'Страница журнала'=>[
@@ -125,6 +124,8 @@ function workspace_role_matrix_rows(): array {
                 'trip.carrier-invoice-accept'=>['Принимать счета перевозчиков с корректировкой',$super],
                 'trip.carrier-invoice-payments'=>['Просматривать оплаты счетов перевозчиков',$super],
                 'trip.carrier-invoice-allocate'=>['Распределять оплаты счетов перевозчиков',$super],
+                'trip.billing.prepare'=>['Готовить счета клиентам',$super],
+                'trip.billing.issue'=>['Выставлять счета клиентам',$super],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],
@@ -267,7 +268,8 @@ function workspace_role_matrix_catalog(string $kind): ?string {
 
 function workspace_role_matrix_trip_view(string $view): string {
     return match ($view) {
-        'terminal-expenses'=>'trip.expenses', 'counterparty-settlements'=>'trip.settlements', default=>'trip.main',
+        'terminal-expenses'=>'trip.expenses', 'counterparty-settlements'=>'trip.settlements',
+        'client-billing'=>'trip.billing.view', default=>'trip.main',
     };
 }
 
