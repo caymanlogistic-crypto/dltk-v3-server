@@ -101,7 +101,7 @@ function workspace_carrier_register_trip_groups(array $table,array $carriers,str
         LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
         LEFT JOIN carrier_trip_register_trips registered ON registered.record_id=r.id
         JOIN catalog_entries carrier ON carrier.id IN ($profiles) AND (ref.entry_id=carrier.id OR
-            (ref.entry_id IS NULL AND LOWER(TRIM(r.values_json->>'$.S'))=LOWER(carrier.name)))
+            (ref.entry_id IS NULL AND LOWER(TRIM(r.values_json->>'$.S'))=LOWER(carrier.name) COLLATE utf8mb4_bin))
         WHERE r.table_id=? AND r.row_num>1 AND r.archived=FALSE AND ".workspace_archive_row_visible()."
             AND registered.record_id IS NULL".$condition.
             ' ORDER BY r.id'.($selected===null ? '' : ' FOR UPDATE OF r, ref, registered'),

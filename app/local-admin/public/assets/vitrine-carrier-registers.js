@@ -1045,9 +1045,13 @@
     if (fromCreate && isCreating()) clearTripSelection();
     else if (fromCreate && selection) renderTrips(selection.trips,new Map());
     show('list');
+    const listVersion=viewVersion;
+    const returnFocus=fromCreate ? (q('new').disabled ? q('filters').querySelector('[type=submit]') : q('new')) : searchField;
+    returnFocus.focus();
     await loadList();
-    (fromCreate ? (q('new').disabled ? q('filters').querySelector('[type=submit]') : q('new'))
-      : listBody.querySelector('[data-register-open="'+lastOpened+'"]') ?? searchField).focus();
+    if (!fromCreate && viewVersion===listVersion && document.activeElement===returnFocus) {
+      listBody.querySelector('[data-register-open="'+lastOpened+'"]')?.focus();
+    }
   },back));
   for (const link of root.querySelectorAll('[data-trip-view-link],[data-register-tab-link]')) link.addEventListener('click',event=>{
     if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||
