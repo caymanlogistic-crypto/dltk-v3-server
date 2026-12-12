@@ -79,6 +79,7 @@
       error.field = data.error?.details?.field;
       error.line = data.error?.details?.line;
       error.row = data.error?.details?.row;
+      if (data.error?.code === 'billing_requisites_changed') error.updatedDraft = data.error.details?.draft;
       throw error;
     }
     return data;
@@ -95,6 +96,18 @@
 
   function showError(error) {
     setBusy(false);
+    if (error.updatedDraft) {
+      state = error.updatedDraft;
+      confirming = true;
+      if (resume.id === state.id) {
+        resume.revision = state.revision;
+        remember();
+      }
+      render();
+      title.focus();
+      notices(error.message, 'warning');
+      return;
+    }
     notices(error.message);
     if (error.field && Number.isInteger(error.line)) {
       const field = lines.rows[error.line]?.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
