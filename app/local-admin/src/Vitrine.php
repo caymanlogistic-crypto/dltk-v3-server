@@ -37,6 +37,8 @@ function vitrine_apply_trip_view(array $data): array {
     if ($data['table']['slug']==='vyvoz') {
         $data['columns']=workspace_trip_view_columns($data['columns'],$data['table']['tripView']??'');
         if (($data['table']['tripView']??null)==='etrn') {
+            $data['columns']=array_values(array_filter($data['columns'],static fn(array $column): bool=>
+                workspace_vitrine_field_visible($column,$data['table']['id'])));
             $data=workspace_trip_etrn_rows($data);
         }
     }
