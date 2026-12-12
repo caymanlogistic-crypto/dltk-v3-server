@@ -28,6 +28,7 @@ function workspace_role_matrix_rows(): array {
         'menu'=>[
             'Автовывоз'=>[
                 'trip.main'=>['Основное',null],
+                'trip.etrn'=>['ЭТрН',$super],
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
@@ -116,6 +117,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.restore'=>['Восстанавливать рейс из архива',null],
                 'trip.delete'=>['Удалять рейс или выделенные рейсы',null],
                 'trip.invoices'=>['Вводить счета за перевозку и ТО',null],
+                'trip.etrn.prepare'=>['Подготовить черновик Т1 ЭТрН',$super],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],
@@ -257,6 +259,7 @@ function workspace_role_matrix_catalog(string $kind): ?string {
 
 function workspace_role_matrix_trip_view(string $view): string {
     return match ($view) {
+        'etrn'=>'trip.etrn',
         'terminal-expenses'=>'trip.expenses', 'counterparty-settlements'=>'trip.settlements', default=>'trip.main',
     };
 }

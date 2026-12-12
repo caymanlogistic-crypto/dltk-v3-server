@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS trip_etrn_drafts (
+    record_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    operation_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    box_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    document_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    title_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    transportation_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    etrn_uid CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    phase ENUM('local','pending','linked','external') NOT NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 1,
+    fields JSON NOT NULL,
+    document_input JSON NULL,
+    provider_snapshot JSON NULL,
+    actor_id BIGINT UNSIGNED NOT NULL,
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    UNIQUE KEY trip_etrn_operation (operation_id),
+    UNIQUE KEY trip_etrn_document (box_id,document_id,title_id),
+    UNIQUE KEY trip_etrn_transportation (box_id,transportation_id),
+    UNIQUE KEY trip_etrn_uid (box_id,etrn_uid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
