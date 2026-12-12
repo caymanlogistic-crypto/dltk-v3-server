@@ -30,6 +30,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.main'=>['Основное',null],
                 'trip.ezz'=>['ЭЗЗ',$super],
                 'trip.ezz.prepare'=>['Подготовка черновика ЭЗЗ',$super],
+                'trip.etrn'=>['ЭТрН',$super],
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.carrier-registers'=>['Реестры перевозчиков',['logist','directory_senior_logist',...$admin]],
                 'trip.carrier-invoices'=>['Счета перевозчиков',$super],
@@ -128,6 +129,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.carrier-invoice-allocate'=>['Распределять оплаты счетов перевозчиков',$super],
                 'trip.billing.prepare'=>['Готовить счета клиентам',$super],
                 'trip.billing.issue'=>['Выставлять счета клиентам',$super],
+                'trip.etrn.prepare'=>['Подготовить черновик Т1 ЭТрН',$super],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],
@@ -271,6 +273,7 @@ function workspace_role_matrix_catalog(string $kind): ?string {
 function workspace_role_matrix_trip_view(string $view): string {
     return match ($view) {
         'ezz'=>'trip.ezz',
+        'etrn'=>'trip.etrn',
         'terminal-expenses'=>'trip.expenses', 'counterparty-settlements'=>'trip.settlements',
         'client-billing'=>'trip.billing.view', default=>'trip.main',
     };

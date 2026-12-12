@@ -9,19 +9,8 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
 ?>
 <section class="vitrine-catalog-toolbar" aria-label="Управление таблицей">
   <h1>Таблица: <strong><?= $escape($currentTable['title']) ?></strong></h1>
-  <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
-    <?php $first=true; foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
-      if (!workspace_role_matrix_can(workspace_role_matrix_trip_view($view))) continue;
-      $selected=$view==='client-billing';
-    ?>
-      <?php if (!$first): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; $first=false; ?>
-      <span class="vitrine-catalog-actions">
-        <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($billingUrl(['table'=>'vyvoz','tripView'=>$view?:'main'])) ?>"
-          <?= $selected ? 'aria-current="page"' : '' ?>><?= $selected ? '<strong>'.$escape($label).'</strong>' : $escape($label) ?></a>
-        <?php if ($selected): $settingsViewLabel=$label; require __DIR__.'/vitrine-grid-settings-button.php'; endif; ?>
-      </span>
-    <?php endforeach; ?>
-  </nav>
+  <?php $tripViewQuery=['table'=>'vyvoz']+array_filter(['q'=>$billing['search']]); ?>
+  <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
   <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>" data-trip-billing-filter>
     <input type="hidden" name="table" value="vyvoz">
     <input type="hidden" name="tripView" value="client-billing">

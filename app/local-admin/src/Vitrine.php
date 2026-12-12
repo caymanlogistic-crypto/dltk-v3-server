@@ -37,6 +37,11 @@ function vitrine_apply_trip_view(array $data): array {
     if ($data['table']['slug']==='vyvoz') {
         $data['columns']=workspace_trip_view_columns($data['columns'],$data['table']['tripView']??'');
         if (($data['table']['tripView']??null)==='ezz') $data=workspace_ezz_project_grid($data);
+        if (($data['table']['tripView']??null)==='etrn') {
+            $data['columns']=array_values(array_filter($data['columns'],static fn(array $column): bool=>
+                workspace_vitrine_field_visible($column,$data['table']['id'])));
+            $data=workspace_trip_etrn_rows($data);
+        }
     }
     return $data;
 }
@@ -604,6 +609,9 @@ function vitrine_save_cell(): never {
 }
 
 function vitrine_save_cell_request(): never {
+    if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
+        throw new ApiError('readonly','Заполняйте Титул 1 в черновике.',403);
+    }
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
@@ -940,6 +948,10 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
 }
 
 function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $carrierRegisterView=false,bool $invoiceTemplatesView=false): void {
+    if (!$roleMatrixView && !$carrierRegisterView && !$invoiceTemplatesView && !$analyticsView && $onecView===null && !isset($_GET['catalog']) && !isset($_GET['quickCatalog'])
+        && ($_GET['table']??'vyvoz')==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
+        workspace_role_matrix_require('trip.etrn');
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
