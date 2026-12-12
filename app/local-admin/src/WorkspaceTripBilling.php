@@ -106,6 +106,12 @@ function trip_billing_mapping(): array {
 function trip_billing_template(array $client): array {
     $state=client_invoice_state($client);
     $details=$state['revision'] ? $state['template'] : $state['initial'];
+    if ($state['revision']) {
+        $details['templateKind']='individual';
+    } else {
+        $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
+        $details['templateKind']=isset($base['lines']) ? 'base' : 'history';
+    }
     $buyers=(array)$state['buyers'];
     $buyer=$details['buyer']??'';
     if (!isset($buyers[$buyer])) {
@@ -289,6 +295,7 @@ function trip_billing_details(array $record): array {
 function trip_billing_present(array $record): array {
     $details=trip_billing_details($record);
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
+        'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
         'totals'=>client_invoice_totals($details['lines']),'onec'=>$record['onec_status'],
         'onecNumber'=>$record['onec_number'],'diadoc'=>$record['diadoc_status'],'diadocId'=>$record['diadoc_id'],
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),

@@ -234,6 +234,8 @@
       label('Договор', contractLabel),
       label('Валюта', currencyLabel)
     );
+    const templateNames = {base:'Базовый', individual:'Индивидуальный', history:'По истории 1С'};
+    requisites.append(label('Шаблон счёта', templateNames[state.templateKind]));
     const onec = {
       ready:'', pending:'Результат выставления в 1С уточняется.',
       rejected:'1С отклонила сохранение счёта.', saved:'Счёт в 1С создан.'
