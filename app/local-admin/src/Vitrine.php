@@ -973,6 +973,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         if ($carrierRegisterView) {
             $data['table']=workspace_carrier_register_grid(workspace_table('vyvoz'));
             $data['columns']=$data['table']['columns'];
+            $data['palette']=workspace_palette();
         } elseif ($roleMatrixView) {
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {

@@ -156,9 +156,20 @@ function workspace_undo_finish(): void {
     workspace_event('undo.available',['userId'=>$actor['id'],'scopeTableId'=>$scopeTableId]);
 }
 
+function workspace_undo_carrier_invoice_enabled(): bool {
+    static $enabled;
+    return $enabled ??= (bool)wquery("SELECT 1 FROM workspace_meta WHERE `key`='carrier_invoice_undo_v1'")->fetchColumn();
+}
+
+function workspace_undo_active_batches_filter(): string {
+    return workspace_undo_carrier_invoice_enabled()
+        ? ' AND NOT EXISTS (SELECT 1 FROM carrier_invoice_undo_retired r WHERE r.batch_id=b.id)' : '';
+}
+
 function workspace_undo_batch(int $actorId,int $scopeTableId,bool $redo): ?array {
     $order = $redo ? 'ASC' : 'DESC';
-    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND undone=? ORDER BY id $order LIMIT 1",
+    $batch = wquery('SELECT b.* FROM workspace_undo_batches b WHERE actor_id=? AND scope_table_id=? AND undone=?'.
+        workspace_undo_active_batches_filter()." ORDER BY b.id $order LIMIT 1",
         [$actorId,$scopeTableId,(int)$redo])->fetch();
     return $batch ?: null;
 }
@@ -171,7 +182,8 @@ function workspace_undo_status(array $actor,int $scopeTableId): array {
     $authority = workspace_undo_authority($actor);
     $undo = $redo = null;
     $history = [];
-    $batches = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? ORDER BY id DESC',[$actor['id'],$scopeTableId]);
+    $batches = wquery('SELECT b.* FROM workspace_undo_batches b WHERE actor_id=? AND scope_table_id=?'.
+        workspace_undo_active_batches_filter().' ORDER BY b.id DESC',[$actor['id'],$scopeTableId]);
     foreach ($batches as $batch) {
         $history[] = ['id'=>(string)$batch['id'],'undone'=>(bool)$batch['undone']];
         if ((int)$batch['undone']) $redo = $batch;
@@ -182,6 +194,73 @@ function workspace_undo_status(array $actor,int $scopeTableId): array {
             ? workspace_undo_token($batch) : null;
     };
     return ['action'=>$available($undo),'redo'=>$available($redo),'history'=>$history,'limit'=>WORKSPACE_UNDO_LIMIT];
+}
+
+function workspace_undo_carrier_invoice_value(string $column,mixed $value): int|string {
+    if (in_array($column,['CX','DM','Y'],true)) {
+        return workspace_trip_amount_minor($value)??workspace_string($value);
+    }
+    return workspace_string($value);
+}
+
+function workspace_undo_retire_carrier_invoice(int $tableId,int $registerId,array $lines,bool $adjusted): void {
+    if (!workspace_undo_enabled() || !workspace_undo_carrier_invoice_enabled()) return;
+    $fields=[];
+    foreach ($lines as $id=>$line) {
+        $fields[$id]=['CW'=>true,'CX'=>true];
+        if ($adjusted) $fields[$id]['Y']=true;
+        if ($line['idle']>0) $fields[$id]+=['DL'=>true,'DM'=>true];
+    }
+    if (!$fields) return;
+    $slots=implode(',',array_fill(0,count($fields),'?'));
+    $changes=wquery("SELECT c.batch_id,c.table_name,c.before_row,c.after_row,b.actor_id,b.scope_table_id,
+        CAST(CASE WHEN c.table_name='records' THEN COALESCE(c.after_row->>'$.id',c.before_row->>'$.id')
+            ELSE COALESCE(c.after_row->>'$.record_id',c.before_row->>'$.record_id') END AS UNSIGNED) AS record_id
+        FROM workspace_undo_changes c JOIN workspace_undo_batches b ON b.id=c.batch_id
+        WHERE (b.scope_table_id IS NULL OR b.scope_table_id IN (0,?))
+        AND c.table_name IN ('records','cell_versions')".
+        workspace_undo_active_batches_filter()." HAVING record_id IN ($slots)",[$tableId,...array_keys($fields)]);
+    $retired=[];
+    $actors=[];
+    foreach ($changes as $change) {
+        $batch=(int)$change['batch_id'];
+        if (isset($retired[$batch])) continue;
+        $before=workspace_undo_image($change['before_row']);
+        $after=workspace_undo_image($change['after_row']);
+        $owned=$fields[(int)$change['record_id']];
+        if ($change['table_name']==='cell_versions') {
+            $column=($after??$before)['field_key'];
+            $wasActive=!empty($before['active']);
+            $isActive=!empty($after['active']);
+            $affected=isset($owned[$column]) && ($wasActive!==$isActive || ($isActive &&
+                workspace_undo_carrier_invoice_value($column,$before['value']??null)!==
+                workspace_undo_carrier_invoice_value($column,$after['value']??null)));
+        } else {
+            $previous=workspace_undo_image($before['values_json']??null)??[];
+            $next=workspace_undo_image($after['values_json']??null)??[];
+            $affected=false;
+            foreach (array_keys($owned) as $column) {
+                if (workspace_undo_carrier_invoice_value($column,$previous[$column]??null)!==
+                    workspace_undo_carrier_invoice_value($column,$next[$column]??null)) {
+                    $affected=true;
+                    break;
+                }
+            }
+            if (isset($owned['Y'])) {
+                $affected=$affected || ($previous['tripExpenseVatRate']??null)!==($next['tripExpenseVatRate']??null)
+                    || ($previous['tripFormulas']['Y']??null)!==($next['tripFormulas']['Y']??null);
+            }
+        }
+        if (!$affected) continue;
+        wquery('INSERT INTO carrier_invoice_undo_retired(batch_id,register_id) VALUES(?,?)',[$batch,$registerId]);
+        $retired[$batch]=true;
+        $scope=(int)$change['scope_table_id'];
+        $actor=(int)$change['actor_id'];
+        $actors[$actor][$scope]=true;
+    }
+    foreach ($actors as $actor=>$scopes) foreach (array_keys($scopes) as $scope) {
+        workspace_event('undo.available',['userId'=>$actor,'scopeTableId'=>$scope]);
+    }
 }
 
 function workspace_undo_where(string $table,array $row): array {

@@ -30,6 +30,8 @@ function workspace_role_matrix_rows(): array {
                 'trip.main'=>['Основное',null],
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.carrier-registers'=>['Реестры перевозчиков',['logist','directory_senior_logist',...$admin]],
+                'trip.carrier-invoices'=>['Счета перевозчиков',$super],
+                'trip.carrier-invoice-adjustments'=>['Согласованные превышения',$super],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню ячейки'=>[
@@ -118,6 +120,11 @@ function workspace_role_matrix_rows(): array {
                 'trip.restore'=>['Восстанавливать рейс из архива',null],
                 'trip.delete'=>['Удалять рейс или выделенные рейсы',null],
                 'trip.invoices'=>['Вводить счета за перевозку и ТО',null],
+                'trip.carrier-invoice-prepare'=>['Формировать реестры перевозчиков и вводить реквизиты счёта',$super],
+                'trip.carrier-invoice-review'=>['Сверять счета закреплённых перевозчиков',$super],
+                'trip.carrier-invoice-accept'=>['Принимать счета перевозчиков с корректировкой',$super],
+                'trip.carrier-invoice-payments'=>['Просматривать оплаты счетов перевозчиков',$super],
+                'trip.carrier-invoice-allocate'=>['Распределять оплаты счетов перевозчиков',$super],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],

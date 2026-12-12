@@ -34,6 +34,12 @@
       <h1><strong>Сводный отчёт</strong></h1>
       <nav class="vitrine-catalog-actions" aria-label="Направления и общие отчёты" data-analytics-directions></nav>
       <nav class="vitrine-catalog-actions" aria-label="Разделы сводного отчёта" data-analytics-tabs></nav>
+      <?php if (workspace_role_matrix_can('trip.carrier-invoices') && workspace_role_matrix_can('trip.carrier-invoice-adjustments')): ?>
+        <nav class="vitrine-catalog-actions" aria-label="Отчёты по счетам перевозчиков">
+          <a class="vitrine-tariff-back" data-trip-view-link="carrier-adjustments"
+             href="<?= $escape($viewUrl('/carrier-invoices?tab=adjustments')) ?>">Согласованные превышения</a>
+        </nav>
+      <?php endif; ?>
     </section>
     <?php if (workspace_analytics_can_share()): ?>
       <template data-analytics-eye-icon><?php require __DIR__.'/vitrine-eye-icon.php'; ?></template>

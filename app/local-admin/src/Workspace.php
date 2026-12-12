@@ -717,7 +717,11 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
-        if (($_GET['table']??null)==='carrier-registers') {
+        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments'],true)) {
+            $GLOBALS['workspaceCarrierInvoicesView']=true;
+            $_GET['tab']=match ($_GET['table']) {
+                'carrier-registers'=>'registers','carrier-invoice-adjustments'=>'adjustments',default=>'invoices',
+            };
             require_once __DIR__.'/WorkspaceCarrierRegisters.php';
             header('Cache-Control: no-store');
             $model=workspace_carrier_register_grid(workspace_carrier_registers_access());

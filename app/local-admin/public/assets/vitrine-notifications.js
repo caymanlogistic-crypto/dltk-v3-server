@@ -79,7 +79,8 @@
     const duplicate = Array.from(host.children).some(toast =>
       toast.classList.contains(`is-${entry.tone}`) &&
       toast.querySelector('.toast-title')?.textContent === entry.title &&
-      toast.querySelector('.toast-desc')?.textContent === entry.message
+      toast.querySelector('.toast-desc')?.textContent === entry.message &&
+      (toast.querySelector('.toast-content a')?.getAttribute('href') ?? null) === (entry.link?.href ?? null)
     );
     if (duplicate) return;
     if (entry.tone === 'danger') window.dispatchEvent(new Event('planex:notification-error'));
@@ -105,6 +106,13 @@
     description.className = 'toast-desc';
     description.textContent = entry.message;
     content.append(title, description);
+    if (entry.link) {
+      const link=document.createElement('a');
+      link.className='vitrine-cell-link';
+      link.href=entry.link.href;
+      link.textContent=entry.link.label;
+      content.append(link);
+    }
 
     const close = document.createElement('button');
     close.type = 'button';
@@ -187,12 +195,19 @@
       if (callback !== null && typeof callback !== 'function') throw new TypeError('A notification text resolver must be a function or null');
       templateResolver = callback;
     },
-    show({tone = 'success', title, message, eventKey, variables} = {}) {
+    show({tone = 'success', title, message, eventKey, variables, link} = {}) {
       if (!Object.hasOwn(labels, tone)) throw new TypeError('Unknown notification tone');
       const body = String(message ?? '').trim();
       if (!body) return;
       const original = {tone, title: String(title ?? labels[tone].title), message: body};
-      present(resolveText(original, eventKey, variables));
+      const entry=resolveText(original, eventKey, variables);
+      if (typeof link?.href==='string' && typeof link.label==='string' && link.label.trim()) {
+        const href=new URL(link.href,location.href);
+        if (href.origin===location.origin && /^https?:$/.test(href.protocol)) {
+          entry.link={href:href.pathname+href.search+href.hash,label:link.label.trim()};
+        }
+      }
+      present(entry);
     }
   });
 })();
