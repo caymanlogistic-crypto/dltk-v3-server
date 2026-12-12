@@ -52,12 +52,14 @@
   function showState(dialog, model) {
     const status = dialog.querySelector('[data-ezz-status]');
     const label = model.reason ? model.label + ' · ' + model.reason : model.label;
-    if ((!controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== label) status.textContent = label;
+    const caption = [label, model.sourceMessage].filter(Boolean).join(' · ');
+    if ((!controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== caption) status.textContent = caption;
     const link = dialog.querySelector('[data-ezz-provider]');
     link.hidden = !model.providerUrl || Boolean(controls.get(dialog).sourceChanges);
     if (model.providerUrl) {
       link.href = model.providerUrl;
-      link.textContent = model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
+      link.textContent = model.state === 'archived' ? 'Скачать оригинал из архива'
+        : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
     if (model.state) for (const button of tripButtons(model.recordId)) button.textContent = model.label;
@@ -149,6 +151,15 @@
       caption.htmlFor = id;
       caption.textContent = label + (required && model.editable ? ' *' : '');
       hint.id = id + '-error';
+      const sourceValue = fieldValue(model.sourceData ?? {}, key);
+      const note = model.editable && sourceValue && model.sourceNotes?.[key]
+        ? document.createElement('small') : null;
+      if (note) {
+        note.id = id + '-source';
+        note.className = 'vitrine-invoice-difference';
+        note.textContent = model.sourceNotes[key];
+        note.hidden = sourceValue !== value;
+      }
       container.append(caption);
       let field;
       let read;
@@ -173,11 +184,12 @@
         container.append(field);
       }
       field.id = id;
-      field.setAttribute('aria-describedby', hint.id);
+      field.setAttribute('aria-describedby', note && !note.hidden ? hint.id + ' ' + note.id : hint.id);
       if (required && editable) field.setAttribute('aria-required', 'true');
+      if (note) container.append(note);
       container.append(hint);
       sections.get(group).block.append(container);
-      fields.set(key, {field, hint, read, group, required});
+      fields.set(key, {field, hint, read, group, required, note, sourceValue});
     }
     renderErrors(dialog, model.editable ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
@@ -269,8 +281,14 @@
     const previous = control.sourceStamp;
     const changed = key => current.revision[key] !== previous.revision[key];
     const changeCarrier = changed('carrier') && previous.carrier !== current.carrier;
-    const fieldChanged = (group, key) => changed(group) &&
-      (group !== 'cargo' || previous.cargo?.[key] !== current.cargo?.[key]);
+    const fieldChanged = (group, key) => {
+      if (!changed(group)) return false;
+      if (group === 'cargo') return previous.cargo?.[key] !== current.cargo?.[key];
+      if (group !== 'carrier' || changeCarrier) return true;
+      if (previous.carrierFields) return previous.carrierFields[key] !== current.carrierFields?.[key];
+      if (previous.revision.carrier === current.nativeCarrierRevision) return current.archiveCarrierFields?.includes(key) ?? true;
+      return true;
+    };
     for (const [group, keys] of Object.entries(sourceFields)) {
       for (const key of keys) {
         if (!fieldChanged(group,key) || key.startsWith('points.') || (key === 'shipperBox' && latest.state)) continue;
@@ -453,8 +471,12 @@
     const item = control?.fields.get(key);
     if (!control?.model?.editable || !item) return;
     if (control.reviewToken) control.verifiedFields.add(key);
-    const empty = !String(item.read() ?? '').trim();
-    if (item.required && empty) setFieldError(item, 'Заполните поле.');
+    const input = String(item.read() ?? '').trim();
+    if (item.note) {
+      item.note.hidden = input !== item.sourceValue;
+      item.field.setAttribute('aria-describedby', item.note.hidden ? item.hint.id : item.hint.id + ' ' + item.note.id);
+    }
+    if (item.required && !input) setFieldError(item, 'Заполните поле.');
     else if (item.hint.textContent === 'Заполните поле.') setFieldError(item, '');
     showChecklist(dialog);
   }

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceEzzDraft.php';
+require_once __DIR__.'/WorkspaceEzzArchive.php';
 require_once __DIR__.'/WorkspaceEzzFixture.php';
 
 const WORKSPACE_EZZ_COLUMNS=['EZR','F','H','I','E','K','S','EZS','C','G','AI','AJ','AK'];
@@ -9,6 +10,7 @@ const WORKSPACE_EZZ_STATUS=[
     'sent'=>'Ждём подтверждения',
     'accepted'=>'Подтверждена',
     'rejected'=>'Отклонена',
+    'archived'=>'Оформлена в архиве',
 ];
 
 function workspace_ezz_requested(array $table): bool {
@@ -106,6 +108,7 @@ function workspace_ezz_project_grid(array $data): array {
         $recordIds=array_column($trips,'id');
         $documents=array_column(wquery('SELECT record_id,state FROM trip_ezz_documents WHERE record_id IN ('
             .implode(',',array_fill(0,count($recordIds),'?')).')',$recordIds)->fetchAll(),'state','record_id');
+        $documents=array_fill_keys(array_keys(workspace_ezz_archived_trips($recordIds)),'archived')+$documents;
     }
     $allowed=workspace_role_matrix_can('trip.ezz.prepare');
     $fixture=workspace_ezz_fixture_enabled();
@@ -178,6 +181,9 @@ function workspace_ezz_endpoint(string $method): never {
         if (!workspace_ezz_fixture_enabled()) throw new ApiError('ezz_transport','Испытательный контур не подключён.',503);
         workspace_ezz_save($table,$trip,$input);
     }
+    if ($archive=workspace_ezz_archived_trips([$id])[$id]??null) {
+        json_response(workspace_ezz_archived_detail($trip,$archive));
+    }
     if ($method==='GET' && workspace_ezz_fixture_enabled()) workspace_ezz_observe($id);
     $document=workspace_ezz_document($id);
     $canEdit=workspace_role_matrix_can('trip.ezz.prepare') && workspace_ezz_fixture_enabled()
@@ -200,6 +206,7 @@ function workspace_ezz_endpoint(string $method): never {
         'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
         'sourceData'=>$canEdit ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
+        'sourceNotes'=>$canEdit ? (object)$sources['notes'] : (object)[],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
         'providerUrl'=>$document && $state && !$changes && ($state!=='draft' || !$errors)
@@ -218,6 +225,7 @@ function workspace_ezz_statuses(array $table,mixed $raw): never {
         $rows=wquery('SELECT record_id,state FROM trip_ezz_documents WHERE state IS NOT NULL AND record_id IN ('
             .implode(',',array_fill(0,count($keys),'?')).')',$keys)->fetchAll();
         foreach ($rows as $row) $statuses[$row['record_id']]=WORKSPACE_EZZ_STATUS[$row['state']];
+        foreach (workspace_ezz_archived_trips($keys) as $recordId=>$archive) $statuses[$recordId]=WORKSPACE_EZZ_STATUS['archived'];
     }
     json_response(['statuses'=>(object)$statuses]);
 }
@@ -231,6 +239,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
     try {
         $current=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
         if (!$current) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+        workspace_ezz_require_unissued($recordId);
         $sources=workspace_ezz_source_snapshot($table,$current);
         $stamp=$sources['stamp'];
         workspace_ezz_check_source_revision(workspace_ezz_source_changes($input['sourceRevision']??null,$stamp['revision']));
@@ -262,6 +271,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             if (($input['sourceReview']??null)!==$review) workspace_ezz_check_source_revision($changes);
         }
         $errors=workspace_ezz_validate($payload);
+        if (isset($sources['notes']['carrierBox']) && workspace_ezz_archive_guid($payload['carrierBox'])===$initial['carrierBox']
+            && $payload['carrierInn']!==$initial['carrierInn']) {
+            $errors['carrierBox']='Ящик из архива принадлежит другому ИНН. Укажите ящик перевозчика.';
+        }
         if ($changes) $errors=workspace_ezz_review_errors($payload,$saved,$sources,$changes,$input['verifiedFields']??null)+$errors;
         if ($state!==null && $payload['shipperBox']!==$savedData['shipperBox']) {
             $errors['shipperBox']='Ящик указан при создании черновика.';
