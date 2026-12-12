@@ -609,6 +609,9 @@ function vitrine_save_cell(): never {
 }
 
 function vitrine_save_cell_request(): never {
+    if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='ezz') {
+        throw new ApiError('readonly','Заполняйте заказ-заявку в карточке ЭЗЗ.',403);
+    }
     if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
         throw new ApiError('readonly','Заполняйте Титул 1 в черновике.',403);
     }

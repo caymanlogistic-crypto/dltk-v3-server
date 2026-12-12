@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceEzzDraft.php';
 require_once __DIR__.'/WorkspaceEzzFixture.php';
 
-const WORKSPACE_EZZ_COLUMNS=['EZR','F','H','EZM','S','EZS'];
+const WORKSPACE_EZZ_COLUMNS=['EZR','F','H','I','E','K','S','EZS','C','G','AI','AJ','AK'];
 const WORKSPACE_EZZ_STATUS=[
     'draft'=>'Черновик в Контуре',
     'sent'=>'Ждём подтверждения',
@@ -28,12 +28,18 @@ function workspace_ezz_can_view(array $table): bool {
 
 function workspace_ezz_columns(array $columns): array {
     $byLetter=array_column($columns,null,'letter');
-    $labels=['EZR'=>'Рейс','F'=>'Дата загрузки','H'=>'Контейнер','EZM'=>'Маршрут','S'=>'Перевозчик','EZS'=>'Статус ЭЗЗ'];
+    $labels=['EZR'=>'Рейс','F'=>'Дата загрузки','H'=>'Контейнер','I'=>'Тип КТК','E'=>'Постановка',
+        'K'=>'Выгрузка','EZS'=>'Статус ЭЗЗ'];
+    $widths=['EZR'=>66,'F'=>112,'H'=>124,'I'=>66,'E'=>105,'K'=>176,'S'=>142,'EZS'=>172];
     $result=[];
-    foreach ($labels as $letter=>$label) {
-        $result[]=['letter'=>$letter,'label'=>$label,'readOnly'=>'Данные для электронной заказ-заявки']
-            + array_intersect_key($byLetter[$letter]??[],['width'=>true,'alignRight'=>true])
-            + ['filter'=>in_array($letter,['F','H','S'],true)];
+    foreach (WORKSPACE_EZZ_COLUMNS as $letter) {
+        $source=$byLetter[$letter]??null;
+        $computed=in_array($letter,['EZR','EZS'],true);
+        if (!$source && !$computed) continue;
+        $result[]=['letter'=>$letter,'label'=>$labels[$letter]??trim($source['label']),
+            'readOnly'=>'Данные электронной заказ-заявки','width'=>$widths[$letter]??$source['width']??null,
+            'alignRight'=>$source['alignRight']??false,'filter'=>!$computed && ($source['filter']??true)]
+            + ($letter==='EZS' ? ['displayLetter'=>'T'] : []);
     }
     return $result;
 }
@@ -103,6 +109,7 @@ function workspace_ezz_project_grid(array $data): array {
     }
     $allowed=workspace_role_matrix_can('trip.ezz.prepare');
     $fixture=workspace_ezz_fixture_enabled();
+    $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
     $projected=[];
     foreach ($data['rows'] as $row) {
         $trip=$trips[$row['rowIndex']]??null;
@@ -110,25 +117,19 @@ function workspace_ezz_project_grid(array $data): array {
         $id=(int)$trip['id'];
         $state=$documents[$id]??null;
         $restriction=workspace_ezz_restriction($trip);
-        $route=workspace_ezz_route($row);
         $label=WORKSPACE_EZZ_STATUS[$state??'']??$restriction;
         $canPrepare=$restriction==='' && $allowed && $fixture;
         if ($label==='') $label=$canPrepare ? 'Подготовить черновик'
             : ($allowed ? 'Испытательный контур не подключён' : 'Нет права на подготовку');
+        $values=array_intersect_key($row['values'],$visible);
+        if (array_key_exists('K',$values)) $values['K']=$row['tripUnload']['label']??$values['K'];
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $state!==null,
-            'values'=>['EZR'=>(string)$row['rowIndex'],'EZM'=>implode(' → ',$route),'EZS'=>$label]
-                +array_intersect_key($row['values'],['F'=>true,'H'=>true,'S'=>true])];
+            'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
     $data['rows']=$projected;
     $data['tripRowMenu']=[];
     $data['tripDraft']=null;
     return $data;
-}
-
-function workspace_ezz_route(array $row): array {
-    $start=trim((string)($row['values']['E']??''));
-    $stops=array_column($row['tripUnload']['details']??[],'address');
-    return array_values(array_filter([$start,...$stops],static fn(string $point): bool=>$point!==''));
 }
 
 function workspace_ezz_document(int $recordId,bool $lock=false): ?array {
@@ -181,7 +182,7 @@ function workspace_ezz_endpoint(string $method): never {
     $document=workspace_ezz_document($id);
     $canEdit=workspace_role_matrix_can('trip.ezz.prepare') && workspace_ezz_fixture_enabled()
         && workspace_ezz_restriction($trip)==='' && ($document===null || $document['state']===null || $document['state']==='draft');
-    $sources=$canEdit || $document===null ? workspace_ezz_source_snapshot($table,$trip) : null;
+    $sources=workspace_ezz_source_snapshot($table,$trip);
     $saved=$document ? workspace_ezz_document_version($document) : null;
     $fields=$saved['data']??$sources['data'];
     $stamp=$sources['stamp']??null;
@@ -192,6 +193,7 @@ function workspace_ezz_endpoint(string $method): never {
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика',
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
+        'context'=>$sources['context'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)workspace_ezz_validate($fields),
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
