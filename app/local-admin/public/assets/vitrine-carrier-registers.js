@@ -18,14 +18,15 @@
   const cash=value=>value===null || value===undefined ? '—' : money.format(value/100);
   const date=value=>value?.split('-').reverse().join('.')||'—';
   const amountValue=value=>value===null || value===undefined ? '' : (value/100).toFixed(2);
-  const lists=['list','create','detail'];
+  const lists=['list','create','detail','adjustment-detail'];
+  const tab=root.dataset.tab;
   const compareForm=q('compare');
   const invoiceFields={invoice:'Номер счёта',invoiceDate:'Дата счёта',total:'Итого по счёту',registerNumber:'Номер нашего реестра'};
   const editedInvoiceFields=new Set();
   const tripForm=q('create-form');
   const dialog=q('dialog');
-  let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[];
-  let guardingUnload=false,confirmedNavigation=false;
+  let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[],invoiceCarriers=[],invoiceCarrier='';
+  let guardingUnload=false,confirmedNavigation=false,manualPending=false;
   let activeView='list',activeRegisterId=null,viewVersion=0,pendingCreate=null;
 
   function isCreating() {
@@ -113,6 +114,7 @@
   }
   function endpoint(params={}) {
     const url=new URL(root.dataset.endpoint,location.href);
+    url.searchParams.set('tab',tab);
     for (const [key,value] of Object.entries(params)) url.searchParams.set(key,value);
     return url;
   }
@@ -163,17 +165,35 @@
   const listBody=q('list-rows');
   const listColumns=listBody.closest('table').dataset.originalColumns.split(',');
   const searchField=q('list-actions').elements.q;
-  let latestListRequest=0;
-  function registerRow(item,rowIndex,query) {
-    const link=node('a',item.number,'vitrine-cell-link');
+  let latestListRequest=0,lastOpened=null;
+  function detailLink(id,label,query='',view=tab) {
+    const link=node('a',label,'vitrine-cell-link');
     const url=new URL(root.dataset.registerPage,location.href);
+    url.searchParams.set('tab',view);
     const layoutScope=new URL(location.href).searchParams.get('layoutScope');
     if (layoutScope) url.searchParams.set('layoutScope',layoutScope);
     if (query) url.searchParams.set('q',query);
-    url.searchParams.set('id',item.id);
+    url.searchParams.set('id',id);
     link.href=url.href;
-
-    const tr=row([link,item.carrier_name,date(item.date_from)+' – '+date(item.date_to),labels[item.status]]);
+    link.dataset.registerOpen=id;
+    return link;
+  }
+  function registerRow(item,rowIndex,query) {
+    const label=Number(item.adjusted) ? 'Принят с корректировкой' : labels[item.status];
+    let values;
+    if (tab==='adjustments') {
+      values=[detailLink(item.register_id,item.invoice_number,query),item.carrier_name,cash(item.invoice_total),
+        cash(item.previous_total),cash(item.accepted_total),item.accepted_by_name,item.accepted_at,item.reason];
+    } else if (tab==='invoices') {
+      const standalone=Boolean(Number(item.standalone));
+      values=[detailLink(item.id,item.invoice_number??'Уточнить реквизиты',query),date(item.invoice_date),item.carrier_name||'—',
+        standalone ? '—' : item.number,cash(item.total_minor),label,cash(item.invoice_number ? item.paid_minor : null),
+        item.paid_minor===undefined || item.total_minor===null ? '—' : cash(item.total_minor-item.paid_minor)];
+    } else {
+      values=[detailLink(item.id,item.number,query),item.carrier_name,date(item.date_from)+' – '+date(item.date_to),
+        item.tripCount,cash(item.registerAmount),label,item.invoice_number??'—'];
+    }
+    const tr=row(values);
     tr.setAttribute('data-vitrine-row','');
     for (const [index,cell] of [...tr.cells].entries()) cell.dataset.column=listColumns[index];
     const number=node('th',String(rowIndex+1),'vitrine-row-number');
@@ -186,20 +206,25 @@
     const isCurrent=()=>sequence===latestListRequest && query===searchField.value.trim();
     let data;
     try {
-      data=await api('list',null,{q:query});
+      if (tab==='adjustments') data={registers:await api('adjustments'),carriers:[]};
+      else data=await api('list',null,{q:query});
     } catch (error) {
       if (isCurrent()) throw error;
       return;
     }
     if (!isCurrent()) return;
     carriers=data.carriers;
+    invoiceCarriers=data.invoiceCarriers??[];
     q('new').disabled=false;
-    const rows=data.registers.map((item,index)=>registerRow(item,index,query));
+    const records=tab==='adjustments' && query ? data.registers.filter(item=>
+      [item.invoice_number,item.carrier_name].some(value=>value.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')))) : data.registers;
+    const rows=records.map((item,index)=>registerRow(item,index,query));
     window.VitrineDisplay.prepareRows(rows);
     listBody.replaceChildren(...rows);
     const empty=q('list-rows-empty');
     empty.hidden=rows.length!==0;
-    empty.textContent=query ? 'По вашему запросу ничего не найдено.' : 'Реестров пока нет.';
+    empty.textContent=query ? 'По вашему запросу ничего не найдено.' :
+      ({invoices:'Счетов пока нет.',adjustments:'Согласованных превышений пока нет.'}[tab]??'Реестров пока нет.');
     q('search-limit').hidden=!data.hasMore;
     const url=new URL(location.href);
     if (query) url.searchParams.set('q',query);
@@ -401,8 +426,9 @@
       trip.row,date(trip.date),trip.values.H,cash(trip.rate),cash(trip.idle),cash(trip.overweight),
     ])));
   }
-  function markDirty() {
+  function markDirty(manual=false) {
     draftDirty=true;
+    manualPending=manual;
     draftVersion++;
     syncLeaveGuard();
     renderResult();
@@ -428,6 +454,9 @@
       if (field==='date') { control.type='date';control.value=data[field]??''; }
       return control;
     }),remove]);
+    const choice=input('choice',data.choice??'','Рейс');
+    choice.type='hidden';
+    tr.lastElementChild.append(choice);
     return tr;
   }
   function syncIncomingLimit() {
@@ -521,7 +550,7 @@
       if (file.source_key) item.append(node('span','Диадок','cell-muted'));
       if (file.signature==='edo-present') item.append(node('span','ЭП приложена','cell-muted'));
       if (file.extracted?.notice) item.append(node('span',file.extracted.notice,'cell-muted'));
-      if (isOpen() && file.extracted && (file.extracted.lines?.length || file.extracted.invoice || file.extracted.total)) {
+      if (isOpen() && register.canReview && file.extracted && (file.extracted.lines?.length || file.extracted.invoice || file.extracted.total)) {
         item.append(' ',button('Подставить данные',event=>{
           const opener=event.currentTarget;
           run(()=>useRecognition(file,opener),opener);
@@ -554,41 +583,77 @@
   }
   function renderResult() {
     const review=register.review;
-    const needsRecheck=Boolean(review && isOpen() && draftDirty);
+    const needsRecheck=Boolean(review && isOpen() && (draftDirty || review.stale));
+    const missingLines=!review && register.invoice && isOpen() && !hasIncomingValues();
     const scanPending=register.status==='mismatch' && review?.needsScanReview;
     const hasDiscrepancy=hasReconciliationDiscrepancy(review);
     const scanHint='Проверьте данные и подпись на скане, отметьте проверку и нажмите «Сверить».';
     const mismatchHint='Есть расхождения. Исправьте строки или загрузите исправленный комплект.';
     const cancelled=register.status==='cancelled';
     const cancelledHint='Реестр отменён. Рейсы доступны для нового реестра.';
-    q('state').textContent=needsRecheck ? 'Требуется повторная сверка' :
+    q('state').textContent=missingLines ? 'Уточнить суммы по рейсам' : needsRecheck ? 'Требуется повторная сверка' :
       scanPending && !hasDiscrepancy ? 'Требуется проверка скана' : labels[register.status];
-    q('result').hidden=!review && !cancelled;
-    q('post').hidden=register.status!=='matched' || !register.canPost || needsRecheck;
+    q('result').hidden=!review && !cancelled && !missingLines;
+    q('post').hidden=register.status!=='matched' || !register.canPost || needsRecheck || register.requiresCurrentReview;
     q('post').disabled=needsRecheck;
-    q('result-rows').closest('.table-card').hidden=!review || needsRecheck;
+    const adjustable=register.status==='mismatch' && review?.complete && !needsRecheck;
+    q('adjust').hidden=!adjustable || !register.canAdjust;
+    q('result-rows').closest('.table-card').hidden=!review || (needsRecheck && !manualPending);
     if (!review) {
       if (cancelled) q('summary').textContent=cancelledHint;
+      else if (missingLines) q('summary').textContent='Итого по счёту '+cash(register.invoice.total)+
+        ' ₽. Загрузите разбивку по рейсам или внесите суммы из оригинала.';
       return;
     }
     if (needsRecheck) {
       q('summary').textContent='Данные изменились. Нажмите «Сверить», чтобы проверить их заново.';
-      return;
+      if (!manualPending) return;
     }
-    const hint=register.status==='posted' ? 'Счёт разнесён по рейсам.' :
+    const hint=register.status==='posted' ? (register.acceptedWithAdjustment ? 'Счёт принят с корректировкой.' : 'Счёт разнесён по рейсам.') :
       cancelled ? cancelledHint :
       register.status==='received' ? 'Загружены новые документы. Выполните сверку заново.' :
       scanPending ? (hasDiscrepancy ? mismatchHint+' '+scanHint : scanHint) :
-      review.matched ? (register.canPost ? 'Суммы сходятся. Подтвердите разноску.' : 'Суммы сходятся. Для разноски нужны права на запись счёта.') :
-      mismatchHint;
-    q('summary').textContent=hint+' По реестру '+cash(review.expectedTotal)+' ₽, по счёту '+cash(review.total)+
-      ' ₽, по строкам '+cash(review.rowsTotal)+' ₽.'+(review.numberConflict ? ' Номер полученного реестра отличается.' : '');
-    gridRows('result-rows',review.lines.map(line=>row([
-      line.container,date(line.date),cash(line.expectedRate),cash(line.rate),cash(line.expectedIdle),cash(line.idle),
-      [line.rate,line.idle,line.expectedRate,line.expectedIdle].some(value=>value===null) ? '—' :
-        cash(line.rate+line.idle-line.expectedRate-line.expectedIdle),
-      explanations[line.state],
-    ])));
+      review.matched ? (register.requiresCurrentReview ? 'Суммы сходятся. Повторите сверку в карточке счёта перед разноской.' :
+        register.canPost ? 'Суммы сходятся. Подтвердите разноску.' : 'Суммы сходятся. Для разноски нужны права на запись счёта.') :
+      adjustable ? (register.canAdjust ? 'Все рейсы сверены. Проверьте разницу и укажите причину корректировки.' :
+        'Все рейсы сверены. Счёт с расхождением принимает старший логист.') : mismatchHint;
+    if (!needsRecheck) q('summary').textContent=hint+' '+(register.standalone ? 'По расчёту ' : 'По реестру ')+
+      cash(review.expectedTotal)+' ₽, по счёту '+cash(review.total)+' ₽, по строкам '+cash(review.rowsTotal)+
+      ' ₽.'+(review.numberConflict ? ' Номер полученного реестра отличается.' : '');
+    const byId=new Map(register.snapshot.trips.map(trip=>[trip.id,trip]));
+    gridRows('result-rows',review.lines.map((line,index)=>{
+      const selected=q('incoming').rows[index]?.querySelector('[name=choice]')?.value;
+      const trip=byId.get(selected ? Number(selected) : line.recordId);
+      const proposed=trip ? '№ '+trip.row+' · '+trip.values.H+' · '+date(trip.date) : '—';
+      const label=line.state==='absent' ? '—' : [line.ordinal || index+1,line.container,date(line.date)].join(' · ');
+      const expected=line.expectedRate===null ? null : line.expectedRate+line.expectedIdle;
+      const claimed=line.rate===null || line.idle===null ? null : line.rate+line.idle;
+      const result=node('span',selected && manualPending ? 'Рейс выбран. Нужна повторная сверка' : explanations[line.state]);
+      if (register.canReview && isOpen() && ['invalid','missing','ambiguous','duplicate'].includes(line.state)) {
+        const choose=button('Выбрать рейс',()=>selectTripForLine(index,line,choose));
+        result.append(' ',choose);
+      }
+      return row([label,proposed,cash(expected),cash(claimed),expected===null || claimed===null ? '—' : cash(claimed-expected),result]);
+    }));
+  }
+  async function selectTripForLine(index,line,opener) {
+    const target=q('incoming').rows[index];
+    if (!target) return;
+    const available=register.snapshot.trips.filter(trip=>!line.candidates?.length || line.candidates.includes(trip.id));
+    const options=[{value:'',label:'Выберите рейс'},...available.map(trip=>({value:String(trip.id),label:'№ '+trip.row+' · '+trip.values.H+' · '+date(trip.date)}))];
+    let chosen='';
+    const caption=node('p','Рейс для строки '+(line.ordinal||index+1));
+    caption.id='carrier-invoice-trip-choice';
+    const place=node('div');
+    const confirm=dialog.querySelector('[value=confirm]');
+    mountSelect(place,options,'',caption.id,value=>{chosen=value;confirm.disabled=!value;});
+    confirm.disabled=true;
+    try {
+      if (!await getConfirm('Уточнить рейс',[caption,place],'Связать',opener) || !chosen) return;
+      target.querySelector('[name=choice]').value=chosen;
+      target.querySelector('input').focus();
+      markDirty(true);
+    } finally {confirm.disabled=false;}
   }
   function renderDetail(data,preserve=false) {
     register=data;
@@ -599,6 +664,7 @@
       editedInvoiceFields.clear();
       q('upload').reset();
       draftDirty=false;
+      manualPending=false;
       source=String(review?.fileId??'');
       if (review) {
         compareForm.elements.invoice.value=review.invoice;
@@ -607,20 +673,79 @@
         compareForm.elements.registerNumber.value=review.registerNumber;
         compareForm.elements.scanReviewed.checked=review.scanReviewed;
       }
+      if (register.invoice) {
+        compareForm.elements.invoice.value=register.invoice.number;
+        compareForm.elements.invoiceDate.value=register.invoice.date;
+        compareForm.elements.total.value=amountValue(register.invoice.total);
+      }
       setIncoming(review?.lines.filter(line=>line.state!=='absent').map(line=>({...line,rate:amountValue(line.rate),idle:amountValue(line.idle)}))??[]);
+      if (register.canAssign) {
+        invoiceCarrier=register.carrierId ? String(register.carrierId) : '';
+        for (const field of ['invoice','invoiceDate','total']) {
+          const suggestions=new Set(register.files.map(file=>file.extracted?.[field]).filter(Boolean));
+          if (suggestions.size===1) compareForm.elements[field].value=[...suggestions][0];
+        }
+      }
     }
-    q('title').textContent=register.number+' · '+register.carrier;
-    q('sent').hidden=register.status!=='prepared';
-    q('cancel').hidden=!editable;
-    q('file-actions').hidden=!editable;
-    q('compare-section').hidden=!editable || !register.files.length;
+    q('title').textContent=register.standalone ? (register.invoice ? 'Счёт №'+register.invoice.number+' · '+register.carrier :
+      'Входящий счёт') : register.number+' · '+register.carrier;
+    q('invoice-conflict').hidden=true;
+    q('intake-carrier-field').hidden=!register.canAssign;
+    if (register.canAssign && !preserve) {
+      mountSelect(q('intake-carrier'),[{value:'',label:'Выберите перевозчика'},
+        ...invoiceCarriers.map(item=>({value:String(item.id),label:item.name}))],invoiceCarrier,'carrier-invoice-intake-carrier',value=>{
+        invoiceCarrier=value;
+        markDirty();
+      });
+    }
+    const reviewEditable=editable && register.canReview && !register.canAssign && register.files.some(file=>file.mime!=='application/octet-stream');
+    const headerEditable=editable && (register.canPrepare || register.canAssign);
+    q('sent').hidden=register.status!=='prepared' || !register.canPrepare;
+    q('cancel').hidden=!headerEditable || register.standalone;
+    q('export').hidden=q('snapshot-container').hidden=register.standalone;
+    q('file-actions').hidden=!editable || !register.canReview;
+    q('diadoc').hidden=!register.carrierId;
+    q('compare-section').hidden=!headerEditable && !reviewEditable;
+    q('compare-editor').hidden=!reviewEditable;
+    q('source-field').hidden=!reviewEditable;
+    q('number-field').hidden=!reviewEditable || register.standalone;
+    q('save-header').hidden=!headerEditable;
+    q('payments').hidden=register.status!=='posted' || !register.canSeePayments;
+    if (!preserve) {
+      q('payment-summary').textContent='';
+      gridRows('payment-rows',[]);
+    }
     renderSnapshot();
     renderFiles();
     renderSources();
+    if (register.canAssign) compareForm.elements.scanReviewed.closest('label').hidden=true;
     renderResult();
     show('detail',register.id);
   }
   async function openRegister(id,startedIn) {
+    if (tab==='adjustments') {
+      const data=await api('adjustments',null,{id});
+      if (viewVersion!==startedIn) return;
+      const heading=q('adjustment-title');
+      heading.textContent='Счёт №'+data.invoice_number+' · '+data.carrier_name;
+      const original=q('adjustment-original');
+      original.href=detailLink(id,data.invoice_number,'','invoices').href;
+      original.hidden=!data.canOpenOriginal;
+      gridRows('adjustment-rows',data.trips.map(trip=>{
+        const tr=row([trip.row,trip.container,date(trip.date),cash(trip.previousRate),
+          cash(trip.acceptedRate),cash(trip.difference),trip.difference ? 'Изменена' : 'Совпала']);
+        if (trip.difference) for (const cell of tr.cells) {
+          cell.classList.add('has-status-color');
+          cell.style.setProperty('--status-display-fill','var(--vitrine-preset-yellow)');
+          cell.style.setProperty('--status-display-text','var(--vitrine-preset-yellow-ink,var(--text-main))');
+        }
+        return tr;
+      }));
+      show('adjustment-detail',id);
+      heading.tabIndex=-1;
+      heading.focus();
+      return;
+    }
     const result=await api('details',null,{id});
     if (viewVersion!==startedIn) return;
     renderDetail(result);
@@ -651,13 +776,42 @@
     notice('Реестр '+result.number+' сформирован.');
   }
   q('new').addEventListener('click',openNew);
-  for (const back of root.querySelectorAll('[data-register-back]')) back.addEventListener('click',()=>run(async()=>{
+  const intakeButton=q('intake');
+  if (intakeButton) {
+    const picker=q('intake-file');
+    intakeButton.addEventListener('click',()=>picker.click());
+    picker.addEventListener('change',()=>run(async()=>{
+      if (!picker.files.length) return;
+      const request=new FormData();
+      request.set('action','upload-intake');
+      request.set('document',picker.files[0]);
+      const startedIn=viewVersion;
+      try {
+        const result=await api('upload-intake',request);
+        if (viewVersion===startedIn) {
+          lastOpened=result.id;
+          renderDetail(result);
+          q('title').tabIndex=-1;
+          q('title').focus();
+        }
+        notice('Файл загружен. Проверьте реквизиты счёта.');
+      } finally {picker.value='';}
+    },intakeButton));
+  }
+  listBody.addEventListener('click',event=>{
+    const link=event.target.closest('[data-register-open]');
+    if (!link || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    lastOpened=link.dataset.registerOpen;
+    run(()=>openRegister(lastOpened,viewVersion));
+  });
+  for (const back of root.querySelectorAll('[data-register-back],[data-register-adjustment-back]')) back.addEventListener('click',()=>run(async()=>{
     if (!await confirmExit(back)) return;
     show('list');
-    q('new').focus();
     await loadList();
+    (listBody.querySelector('[data-register-open="'+lastOpened+'"]') ?? searchField).focus();
   },back));
-  for (const link of root.querySelectorAll('[data-trip-view-link]')) link.addEventListener('click',event=>{
+  for (const link of root.querySelectorAll('[data-trip-view-link],[data-register-tab-link]')) link.addEventListener('click',event=>{
     if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||
         event.altKey || link.target || !hasUnsavedChanges()) return;
     event.preventDefault();
@@ -746,6 +900,10 @@
   });
   compareForm.addEventListener('submit',event=>{
     event.preventDefault();
+    if (q('compare-editor').hidden) {
+      if (!q('save-header').hidden) q('save-header').click();
+      return;
+    }
     const fields=event.currentTarget.elements;
     const lines=[...q('incoming').rows].map(tr=>Object.fromEntries([...tr.querySelectorAll('input')].map(control=>[control.name,control.value])));
     const submittedDraft=draftVersion;
@@ -756,11 +914,55 @@
         total:fields.total.value,registerNumber:fields.registerNumber.value,scanReviewed:fields.scanReviewed.checked,lines});
       const applied=receiveRegisterChange(startedIn,()=>{
         draftDirty=draftVersion!==submittedDraft;
+        if (!draftDirty) manualPending=false;
         renderDetail(result,true);
       });
       if (!applied || !draftDirty) notifyReconciliation(result,!applied);
     },event.submitter);
   });
+  q('save-header').addEventListener('click',event=>run(async()=>{
+    const fields=compareForm.elements;
+    if (![fields.invoice,fields.invoiceDate,fields.total].every(field=>field.reportValidity())) return;
+    const startedIn=viewVersion;
+    const submittedDraft=draftVersion;
+    const assign=register.canAssign;
+    if (assign && !invoiceCarrier) {
+      q('intake-carrier').querySelector('[role=combobox]').focus();
+      throw new Error('Выберите перевозчика.');
+    }
+    let result;
+    try {
+      result=await mutate(assign ? 'assign-intake' : 'save-header',{invoice:fields.invoice.value,invoiceDate:fields.invoiceDate.value,
+        total:fields.total.value,carrier:invoiceCarrier});
+    } catch (error) {
+      if (error.details?.existingId && viewVersion===startedIn) {
+        const conflict=q('invoice-conflict');
+        const link=detailLink(error.details.existingId,'Открыть счёт №'+error.details.invoice,'','invoices');
+        conflict.replaceChildren(document.createTextNode(error.message+' '),link);
+        conflict.hidden=false;
+        link.focus();
+      }
+      throw error;
+    }
+    receiveRegisterChange(startedIn,()=>{
+      if (assign) {
+        renderDetail(result);
+        const fromFile=result.files.find(file=>file.extracted?.lines?.length);
+        if (!result.review && fromFile) {
+          setIncoming(fromFile.extracted.lines);
+          selectSource(fromFile.id);
+          renderSources();
+        }
+        return;
+      }
+      if (draftVersion===submittedDraft) {
+        editedInvoiceFields.clear();
+        draftDirty=hasIncomingValues() && draftDirty;
+      }
+      renderDetail(result,true);
+    });
+    notice('Реквизиты счёта сохранены в '+result.number+'.');
+  },event.currentTarget));
   q('post').addEventListener('click',event=>{
     const opener=event.currentTarget;
     run(async()=>{
@@ -772,10 +974,102 @@
       notice('Счёт разнесён по рейсам реестра '+result.number+'.');
     },opener);
   });
+  q('adjust').addEventListener('click',event=>{
+    const opener=event.currentTarget;
+    run(async()=>{
+      const description=node('p','Сумма по реестру '+cash(register.review.expectedTotal)+' ₽. Сумма счёта '+cash(register.review.total)+
+        ' ₽. При подтверждении ставки и маржа будут пересчитаны по всем связанным рейсам.');
+      const label=node('label','Причина корректировки','field-label');
+      label.htmlFor='carrier-invoice-adjustment-reason';
+      const reason=node('textarea','','field-input');
+      reason.id=label.htmlFor;
+      reason.maxLength=1000;
+      const confirm=dialog.querySelector('[value=confirm]');
+      confirm.disabled=true;
+      reason.addEventListener('input',()=>{confirm.disabled=!reason.value.trim();});
+      try {
+        if (!await getConfirm('Принять счёт с корректировкой?',[description,label,reason],'Принять с корректировкой',opener)) return;
+        const startedIn=viewVersion;
+        const result=await mutate('accept-adjustment',{reason:reason.value});
+        receiveRegisterChange(startedIn,()=>renderDetail(result));
+        notice('Счёт в реестре '+result.number+' принят с корректировкой.');
+      } finally {confirm.disabled=false;}
+    },opener);
+  });
+  function renderPayments(data) {
+    q('payment-summary').textContent='Оплачено '+cash(data.paid)+' ₽. Остаток '+cash(data.remaining)+' ₽.'+
+      (data.configured ? '' : ' Для подбора платежей нужны организация, валюта и период выписки 1С.');
+    const rows=data.linked.map(item=>row([item.number,date(item.date),item.purpose,cash(item.amount),
+      item.needsReview ? 'Списание изменилось. Нужна проверка' : 'Распределён']));
+    for (const payment of data.suggestions) {
+      const state=node('span',payment.matchesInvoice ? 'Совпало назначение' : 'Проверьте назначение');
+      if (data.canAllocate && payment.confirmed) {
+        const allocate=button('Распределить',()=>chooseAllocation(payment,data,allocate));
+        state.append(' ',allocate);
+        if (payment.matchesInvoice && payment.available===payment.amount && payment.amount<=data.remaining) {
+          const auto=button('Связать по назначению',()=>run(()=>saveAllocation(payment,
+            [{id:register.id,amount:amountValue(payment.amount)}],true),auto));
+          state.append(' ',auto);
+        }
+      }
+      rows.push(row([payment.number,date(payment.date),payment.purpose,cash(payment.available),state]));
+    }
+    gridRows('payment-rows',rows);
+  }
+  async function saveAllocation(payment,allocations,automatic=false) {
+    const startedIn=viewVersion;
+    const id=register.id;
+    await api(automatic ? 'auto-payment' : 'allocate-payment',{payment:payment.key,hash:payment.hash,allocations});
+    if (viewVersion===startedIn) {
+      const data=await api('payments',null,{id});
+      if (viewVersion===startedIn) renderPayments(data);
+    }
+    notice('Распределение платежа сохранено.');
+  }
+  function chooseAllocation(payment,data,opener) {
+    run(async()=>{
+      const startedIn=viewVersion;
+      const {registers}=await api('list',null,{q:register.carrier,tab:'invoices'});
+      if (viewVersion!==startedIn) return;
+      const available=registers.filter(item=>item.status==='posted' && item.carrier_name===register.carrier &&
+        Number(item.total_minor)>Number(item.paid_minor));
+      const controls=available.map(item=>{
+        const label=node('label','Счёт №'+item.invoice_number+' · '+item.number,'vitrine-tariff-edition');
+        const amount=input('allocation','',label.textContent,'decimal');
+        label.append(amount);
+        return {id:Number(item.id),amount,label};
+      });
+      if (!controls.length) throw new Error('Для этого перевозчика нет принятых счетов с остатком.');
+      const initial=controls.find(control=>control.id===register.id);
+      if (initial) initial.amount.value=amountValue(Math.min(data.remaining,payment.available));
+      const caption=node('p','Платёж №'+payment.number+' · доступно '+cash(payment.available)+' ₽.');
+      if (!await getConfirm('Распределить платёж',[caption,...controls.map(control=>control.label)],'Распределить',opener)) return;
+      const allocations=controls.filter(control=>control.amount.value.trim()).map(({id,amount})=>({id,amount:amount.value}));
+      if (!allocations.length) throw new Error('Укажите сумму хотя бы для одного счёта.');
+      await saveAllocation(payment,allocations);
+    },opener);
+  }
+  q('load-payments').addEventListener('click',event=>run(async()=>{
+    const startedIn=viewVersion;
+    const data=await api('payments',null,{id:register.id});
+    if (viewVersion===startedIn) renderPayments(data);
+  },event.currentTarget));
   run(async()=>{
-    const initial=new URLSearchParams(location.search).get('id');
+    const url=new URL(location.href);
+    const initial=url.searchParams.get('id');
+    const documentId=url.searchParams.get('diadoc');
     const startedIn=viewVersion;
     await loadList();
-    if (initial && viewVersion===startedIn) await openRegister(initial,startedIn);
+    if (viewVersion!==startedIn) return;
+    if (documentId && tab==='invoices') {
+      const result=await api('open-diadoc-invoice',{document:documentId});
+      if (viewVersion!==startedIn) return;
+      url.searchParams.delete('diadoc');
+      url.searchParams.set('id',result.id);
+      history.replaceState(history.state,'',url);
+      renderDetail(result);
+      q('title').tabIndex=-1;
+      q('title').focus();
+    } else if (initial) await openRegister(initial,startedIn);
   });
 }, ['VitrineCarrierRegisterSearch']);

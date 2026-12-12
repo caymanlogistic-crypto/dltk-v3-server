@@ -8,7 +8,7 @@ function workspace_carrier_register_container(mixed $value): string {
     return preg_replace('/[\s\p{Pd}]+/u','',$value)??'';
 }
 
-function workspace_carrier_register_comparison(array $snapshot,array $input,string $number): array {
+function workspace_carrier_register_comparison(array $snapshot,array $input,string $number,bool $standalone=false): array {
     $invoice=trim(is_string($input['invoice']??null) ? $input['invoice'] : '');
     $date=workspace_carrier_register_date($input['invoiceDate']??null);
     $total=workspace_carrier_register_minor($input['total']??null);
@@ -21,6 +21,7 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
     $numberMatches=mb_strtoupper($suppliedNumber)===mb_strtoupper($number);
     $findByOrdinal=$numberMatches && in_array('number',array_column($snapshot['columns'],'field'),true);
     $trips=$snapshot['trips'];
+    $tripsById=array_column($trips,null,'id');
     $matches=$seen=[];
     $actualTotal=0;
     foreach ($lines as $offset=>$line) {
@@ -31,21 +32,28 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
         $rate=workspace_carrier_register_minor($line['rate']??null);
         $idle=workspace_carrier_register_minor($line['idle']??null);
         $rowNo=filter_var($line['ordinal']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $choice=filter_var($line['choice']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($rate!==null) $actualTotal+=$rate;
         if ($idle!==null) $actualTotal+=$idle;
         $matches[$offset]=['recordId'=>null,'ordinal'=>$rowNo ?: null,'container'=>$containerLabel,
-            'date'=>$tripDate,'rate'=>$rate,'idle'=>$idle,'expectedRate'=>null,'expectedIdle'=>null,'state'=>'invalid'];
-        if ($container==='' || !$tripDate || $rate===null) continue;
-        $window=(new DateTimeImmutable($tripDate))->modify('-14 days')->format('Y-m-d');
-        $end=(new DateTimeImmutable($tripDate))->modify('+14 days')->format('Y-m-d');
-        $eligible=static fn(array $trip): bool=>$trip['date']>=$window && $trip['date']<=$end
-            && workspace_carrier_register_container((string)($trip['values']['H']??''))===$container;
-        if ($findByOrdinal && $rowNo) {
-            $candidate=$trips[$rowNo-1]??null;
-            $candidates=$candidate && $eligible($candidate) ? [$candidate] : [];
+            'date'=>$tripDate,'rate'=>$rate,'idle'=>$idle,'expectedRate'=>null,'expectedIdle'=>null,'state'=>'invalid',
+            'choice'=>$choice ?: null,'candidates'=>[]];
+        if ($rate===null || (!$choice && ($container==='' || !$tripDate))) continue;
+        if ($choice) {
+            $candidate=$tripsById[$choice]??null;
+            $candidates=$candidate ? [$candidate] : [];
         } else {
-            $candidates=array_values(array_filter($trips,$eligible));
+            $window=(new DateTimeImmutable($tripDate))->modify('-14 days')->format('Y-m-d');
+            $end=(new DateTimeImmutable($tripDate))->modify('+14 days')->format('Y-m-d');
+            $candidates=array_values(array_filter($trips,static fn(array $trip): bool=>
+                $trip['date']>=$window && $trip['date']<=$end
+                && workspace_carrier_register_container((string)($trip['values']['H']??''))===$container));
+            if ($findByOrdinal && $rowNo && count($candidates)>1) {
+                $ordinalId=$trips[$rowNo-1]['id']??null;
+                $candidates=array_values(array_filter($candidates,static fn(array $trip): bool=>$trip['id']===$ordinalId));
+            }
         }
+        $matches[$offset]['candidates']=array_column($candidates,'id');
         if (count($candidates)!==1) {
             $matches[$offset]['state']=$candidates ? 'ambiguous' : 'missing';
             continue;
@@ -55,23 +63,27 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
         $expectedIdle=$trip['idle']+$trip['overweight'];
         if ($idle===null && ($line['idle']??'')==='' && $expectedIdle===0) $idle=0;
         $matches[$offset]=array_replace($matches[$offset],['recordId'=>$id,'expectedRate'=>$trip['rate'],'expectedIdle'=>$expectedIdle,
-            'idle'=>$idle,'state'=>$trip['rate']===$rate && $expectedIdle===$idle ? 'matched' : 'amount']);
+            'idle'=>$idle,'state'=>$idle===null ? 'invalid' :
+                ($trip['rate']===$rate && $expectedIdle===$idle ? 'matched' : 'amount')]);
         $seen[$id][]=$offset;
     }
     foreach ($seen as $offsets) {
         if (count($offsets)>1) foreach ($offsets as $offset) $matches[$offset]['state']='duplicate';
     }
-    foreach ($trips as $trip) if (!isset($seen[$trip['id']])) {
+    foreach ($trips as $trip) if (!$standalone && !isset($seen[$trip['id']])) {
         $matches[]=['recordId'=>$trip['id'],'ordinal'=>null,'container'=>$trip['values']['H']??'','date'=>$trip['date'],
             'rate'=>null,'idle'=>null,'expectedRate'=>$trip['rate'],'expectedIdle'=>$trip['idle']+$trip['overweight'],'state'=>'absent'];
     }
-    $expectedTotal=array_sum(array_map(static fn(array $trip): int=>$trip['rate']+$trip['idle']+$trip['overweight'],$trips));
+    $expectedTrips=$standalone ? array_intersect_key($tripsById,$seen) : $trips;
+    $expectedTotal=array_sum(array_map(static fn(array $trip): int=>$trip['rate']+$trip['idle']+$trip['overweight'],$expectedTrips));
     $numberConflict=$suppliedNumber!=='' && !$numberMatches;
-    $matched=!$numberConflict && $total===$actualTotal && $total===$expectedTotal
-        && count(array_filter($matches,static fn(array $line): bool=>$line['state']!=='matched'))===0;
+    $complete=!$numberConflict && $total===$actualTotal
+        && !array_filter($matches,static fn(array $line): bool=>!in_array($line['state'],['matched','amount'],true));
+    $matched=$complete && $total===$expectedTotal
+        && !array_filter($matches,static fn(array $line): bool=>$line['state']!=='matched');
     return ['invoice'=>$invoice,'invoiceDate'=>$date,'registerNumber'=>$suppliedNumber,'total'=>$total,
         'expectedTotal'=>$expectedTotal,'rowsTotal'=>$actualTotal,'numberConflict'=>$numberConflict,
-        'matched'=>$matched,'lines'=>$matches];
+        'matched'=>$matched,'complete'=>$complete,'lines'=>$matches];
 }
 
 function workspace_carrier_register_compare(array $table,array $body): array {
@@ -84,15 +96,23 @@ function workspace_carrier_register_compare(array $table,array $body): array {
             throw new ApiError('missing_document','Прикрепите оригиналы и выберите файл, по которому сверяете строки.');
         }
         $snapshot=json_decode($register['snapshot'],true,512,JSON_THROW_ON_ERROR);
-        $review=workspace_carrier_register_comparison($snapshot,$body,workspace_carrier_register_number($id));
+        $standalone=workspace_carrier_invoices_view() && workspace_carrier_invoice_intake($id);
+        if ($standalone) $snapshot=workspace_carrier_invoice_candidate_snapshot($table,$register,$body,$snapshot);
+        $review=workspace_carrier_register_comparison($snapshot,$body,$standalone ? '' : workspace_carrier_register_number($id),$standalone);
+        if (workspace_carrier_invoices_view()) {
+            workspace_carrier_invoice_require_review($table,$register);
+            workspace_carrier_invoice_bind($table,$register,$review);
+            $review['tripRevisions']=workspace_carrier_invoice_trip_revisions($table,$snapshot);
+        }
         $review['fileId']=$fileId;
         $review['scanReviewed']=($body['scanReviewed']??false)===true;
         $extracted=$file['extracted'] ? json_decode($file['extracted'],true,512,JSON_THROW_ON_ERROR) : [];
         $review['needsScanReview']=(str_starts_with($file['mime'],'image/') || ($extracted['method']??null)==='ocr')
             && !$review['scanReviewed'];
-        if ($review['needsScanReview']) $review['matched']=false;
+        if ($review['needsScanReview']) $review['matched']=$review['complete']=false;
         $status=$review['matched'] ? 'matched' : 'mismatch';
-        wquery('UPDATE carrier_trip_registers SET status=?,review=?,revision=revision+1 WHERE id=?',[$status,wjson($review),$id]);
+        wquery('UPDATE carrier_trip_registers SET status=?,review=?,snapshot=?,revision=revision+1 WHERE id=?',
+            [$status,wjson($review),wjson($snapshot),$id]);
         workspace_carrier_register_audit($table,$id,$review['matched'] ? 'Сверено' : 'Есть расхождения',
             ['invoice'=>$review['invoice'],'fileId'=>$fileId,'total'=>$review['total']]);
         return workspace_carrier_register_details($table,$id);
@@ -115,17 +135,35 @@ function workspace_carrier_register_post_trip(array $table,array $record,array $
         'sides'=>['provider'=>['number'=>$review['invoice'],'amount'=>workspace_trip_amount_label($amount)]]]);
 }
 
-function workspace_carrier_register_post(array $table,array $body): array {
+function workspace_carrier_register_post(array $table,array $body,bool $adjust=false): array {
     workspace_role_matrix_require('trip.invoices');
-    return workspace_transaction(static function() use ($table,$body): array {
+    if ($adjust && (!workspace_carrier_invoices_view() || !workspace_carrier_invoice_can_adjust())) {
+        throw new ApiError('forbidden','Корректировку принимает старший логист.',403);
+    }
+    $reason=$adjust && is_string($body['reason']??null) ? trim($body['reason']) : '';
+    if ($adjust && ($reason==='' || mb_strlen($reason)>1000)) throw new ApiError('adjustment_reason','Укажите причину корректировки.');
+    try {
+        return workspace_transaction(static function() use ($table,$body,$adjust,$reason): array {
         $id=(int)($body['id']??0);
-        if (workspace_carrier_register_read($id,true)['status']==='posted') return workspace_carrier_register_details($table,$id);
-        $register=workspace_carrier_register_current($body);
-        if ($register['status']!=='matched') {
-            throw new ApiError('reconciliation_pending','Разнести можно только реестр, прошедший сверку.',409);
+        $locked=workspace_carrier_register_read($id,true);
+        if (workspace_carrier_invoices_view() && !$adjust) workspace_carrier_invoice_require_review($table,$locked);
+        if ($locked['status']==='posted') {
+            $saved=wquery('SELECT reason FROM carrier_invoice_adjustments WHERE register_id=?',[$id])->fetchColumn();
+            if (($saved!==false)!==$adjust || ($adjust && $saved!==$reason)) {
+                throw new ApiError('closed_register','Счёт уже принят.',409);
+            }
+            return workspace_carrier_register_details($table,$id);
         }
-        $review=json_decode($register['review'],true,512,JSON_THROW_ON_ERROR);
+        $register=workspace_carrier_register_current($body);
+        $review=$register['review'] ? json_decode($register['review'],true,512,JSON_THROW_ON_ERROR) : [];
+        if ($adjust ? ($register['status']!=='mismatch' || empty($review['complete'])) : $register['status']!=='matched') {
+            throw new ApiError('reconciliation_pending','Сначала завершите сверку всех строк счёта.',409);
+        }
         $snapshot=json_decode($register['snapshot'],true,512,JSON_THROW_ON_ERROR);
+        $invoice=workspace_carrier_invoices_view() ? workspace_carrier_invoice_info($id) : [];
+        if (workspace_carrier_invoices_view() && !$invoice) {
+            throw new ApiError('reconciliation_pending','Сверьте счёт повторно, чтобы зарегистрировать его реквизиты.',409);
+        }
         $carrier=workspace_carrier_register_carrier($table,(int)$register['carrier_id']);
         $invoiceKey=hash('sha256',wjson([(int)$register['carrier_id'],$review['invoiceDate'],mb_strtolower($review['invoice'])]));
         try {
@@ -136,7 +174,10 @@ function workspace_carrier_register_post(array $table,array $body): array {
         }
         $matchById=array_column($review['lines'],null,'recordId');
         $trips=array_column($snapshot['trips'],null,'id');
+        $standalone=workspace_carrier_invoices_view() && workspace_carrier_invoice_intake($id);
+        if ($standalone) $trips=array_intersect_key($trips,$matchById);
         ksort($trips,SORT_NUMERIC);
+        $rates=[];
         foreach ($trips as $recordId=>$trip) {
             $record=wquery('SELECT r.* FROM records r WHERE r.table_id=? AND r.id=? AND r.archived=FALSE AND '.
                 workspace_archive_row_visible().' FOR UPDATE',[$table['id'],$recordId])->fetch();
@@ -145,19 +186,45 @@ function workspace_carrier_register_post(array $table,array $body): array {
             $link=vitrine_catalog_links($table)['S'];
             $carrierId=workspace_trip_transport_saved_carrier($link,$recordId,vitrine_trip_people_catalog_names($link['id']),
                 workspace_string($raw['S']??''));
-            if ($carrierId!==$carrier['id'] || !workspace_carrier_register_trip_scope($raw,$carrier)
+            if ($carrierId!==$carrier['id'] || (!workspace_carrier_invoices_view() && !workspace_carrier_register_trip_scope($raw,$carrier))
                 || workspace_carrier_register_container((string)($raw['H']??''))!==workspace_carrier_register_container($trip['values']['H'])) {
-                throw new ApiError('trip_changed','У рейса №'.$record['row_num'].' изменились перевозчик, контейнер или логист.',409);
+                throw new ApiError('trip_changed','У рейса №'.$record['row_num'].' изменились данные. Сверьте счёт повторно.',409);
+            }
+            if (workspace_carrier_invoices_view()
+                && !hash_equals($review['tripRevisions'][$recordId]??'',workspace_table_row_token($record))) {
+                throw new ApiError('trip_changed','Рейс №'.$record['row_num'].' изменился. Сверьте счёт повторно.',409);
             }
             $line=$matchById[$recordId];
+            if ($standalone) {
+                if (wquery('SELECT 1 FROM carrier_trip_register_trips WHERE record_id=? FOR UPDATE',[$recordId])->fetchColumn()) {
+                    throw new ApiError('trip_changed','Рейс №'.$record['row_num'].' уже связан с другим счётом.',409);
+                }
+                wquery('INSERT INTO carrier_trip_register_trips(record_id,register_id) VALUES(?,?)',[$recordId,$id]);
+            }
+            if ($adjust) {
+                $rates[]=workspace_carrier_invoice_write_rate($table,$record,$line['rate'],$id);
+                $record=wquery('SELECT * FROM records WHERE id=?',[$recordId])->fetch();
+            }
             workspace_carrier_register_post_trip($table,$record,$line,$review,$id,'transport');
             if ($line['idle']>0) {
                 $record=wquery('SELECT * FROM records WHERE id=?',[$recordId])->fetch();
                 workspace_carrier_register_post_trip($table,$record,$line,$review,$id,'idle');
             }
         }
+        if ($adjust) {
+            $actor=workspace_current_user();
+            wquery('INSERT INTO carrier_invoice_adjustments(register_id,invoice_number,carrier_name,invoice_total,previous_total,
+                accepted_total,accepted_by,accepted_by_name,reason,trips) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                [$id,$review['invoice'],$register['carrier_name'],$review['total'],$review['expectedTotal'],$review['rowsTotal'],
+                    $actor['id'],$actor['name'],$reason,wjson($rates)]);
+        }
         wquery("UPDATE carrier_trip_registers SET status='posted',posted_at=UTC_TIMESTAMP(6),revision=revision+1 WHERE id=?",[$id]);
-        workspace_carrier_register_audit($table,$id,'Разнесено',['invoice'=>$review['invoice'],'trips'=>count($trips)]);
+        workspace_carrier_register_audit($table,$id,$adjust ? 'Принято с корректировкой' : 'Разнесено',
+            ['invoice'=>$review['invoice'],'trips'=>count($trips)]);
         return workspace_carrier_register_details($table,$id);
-    },true);
+        },true);
+    } catch (ApiError $error) {
+        if ($adjust && $error->publicCode==='margin_rule_rejected') WorkspaceTripExpenseAttempts::saveRejection();
+        throw $error;
+    }
 }
