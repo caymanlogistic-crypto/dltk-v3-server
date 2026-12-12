@@ -5,7 +5,7 @@
   const base = document.querySelector('meta[name="app-base-path"]')?.content ?? '';
   const terminal = document.querySelector('meta[name="vitrine-terminal-navigation"]');
   const terminalHandoff = 'dltk-vitrine-terminal-transition:' + base;
-  const views = ['', 'terminal-expenses', 'counterparty-settlements'];
+  const views = ['', 'etrn', 'terminal-expenses', 'counterparty-settlements'];
   const viewportViews = [...views, 'international'];
   const waiting = [];
   const pending = 'data-vitrine-document-pending';

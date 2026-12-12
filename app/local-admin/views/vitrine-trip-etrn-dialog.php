@@ -1,0 +1,18 @@
+<dialog class="vitrine-catalog-dialog vitrine-trip-invoice-dialog" id="trip-etrn-dialog"
+        aria-labelledby="trip-etrn-title" data-etrn-url="<?= $escape($viewUrl('/api/workspace/trip-etrn')) ?>">
+  <form>
+    <header class="modal-head">
+      <h2 class="modal-title" id="trip-etrn-title">ЭТрН</h2>
+    </header>
+    <div class="modal-body">
+      <p data-etrn-stage role="status" tabindex="-1"></p>
+      <p class="vitrine-editor-error" data-etrn-error role="alert" tabindex="-1" hidden></p>
+      <div data-etrn-fields></div>
+      <ol data-etrn-history aria-label="История титулов" hidden></ol>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-secondary" data-etrn-close>Закрыть</button>
+      <button type="submit" class="btn btn-primary" data-etrn-save hidden>Сохранить черновик</button>
+    </footer>
+  </form>
+</dialog>
