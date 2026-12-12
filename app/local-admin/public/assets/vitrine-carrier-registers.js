@@ -1057,7 +1057,7 @@
         state.append(' ',allocate);
         if (payment.canAuto) {
           const auto=button('Связать по назначению',()=>run(()=>saveAllocation(payment,
-            [{id:register.id,amount:amountValue(payment.amount)}],true),auto));
+            [{id:register.id,amount:amountValue(payment.amount)}],true,auto),auto));
           state.append(' ',auto);
         }
       }
@@ -1065,11 +1065,23 @@
     }
     gridRows('payment-rows',rows);
   }
-  async function saveAllocation(payment,allocations,automatic=false) {
+  async function saveAllocation(payment,allocations,automatic=false,opener=null) {
     const startedIn=viewVersion;
     const id=register.id;
-    const data=await api(automatic ? 'auto-payment' : 'allocate-payment',{payment:payment.key,hash:payment.hash,allocations,viewId:id});
-    if (viewVersion===startedIn) renderPayments(data);
+    let data;
+    try {
+      data=await api(automatic ? 'auto-payment' : 'allocate-payment',{payment:payment.key,hash:payment.hash,allocations,viewId:id});
+    } catch (error) {
+      if (opener && viewVersion===startedIn) {
+        opener.disabled=false;
+        opener.focus();
+      }
+      throw error;
+    }
+    if (viewVersion===startedIn) {
+      renderPayments(data);
+      q('load-payments').focus();
+    }
     notice('Распределение платежа сохранено.');
   }
   function chooseAllocation(payment,data,opener) {
@@ -1104,7 +1116,6 @@
         if (!allocations.length) throw new Error('Укажите сумму хотя бы для одного счёта.');
         await saveAllocation(payment,allocations);
         paymentDrafts.delete(draftKey);
-        if (viewVersion===startedIn) q('load-payments').focus();
       } catch (error) {
         opener.disabled=false;
         if (viewVersion===startedIn) opener.focus();
