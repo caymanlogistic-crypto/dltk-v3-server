@@ -187,7 +187,11 @@
       if (!model.editable && control.model.editable) {
         control.model = {...control.model, editable:false};
         dialog.querySelector('[data-ezz-save]').hidden = true;
-        for (const {field} of control.fields.values()) field.setAttribute('aria-disabled', 'true');
+        for (const {field} of control.fields.values()) {
+          field.readOnly = true;
+          field.removeAttribute('aria-required');
+          if (field.getAttribute('role') === 'combobox') field.disabled = true;
+        }
       }
     } catch {
       // The current form stays open during a temporary failure.
