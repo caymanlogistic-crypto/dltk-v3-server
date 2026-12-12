@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=1&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=1&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1&trip-client-billing=1'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -23,6 +23,7 @@ $isKonturData = $directory==='kontur-data';
 $isDiadocData = $directory==='diadoc-data';
 $clientCatalog = $directory === 'clients';
 $invoiceTemplatesView = $invoiceTemplatesView ?? false;
+$billingView = $billingView ?? false;
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
 $terminalDiscountDirectory = $data['terminalDiscountDirectory'] ?? null;
@@ -30,7 +31,7 @@ $canManageDiscountRows = !empty($terminalDiscountDirectory['canEdit']);
 $canManageDirectory = $catalogGrid['canEdit'] ?? false;
 $canReorderCatalogRows = ($catalogGrid['canReorder'] ?? $canManageDirectory)
     && !in_array($_GET['archive']??null,['1','all'],true);
-$canManageRows = $canManageDirectory || (!$directory && !empty($data['table']['id']) &&
+$canManageRows = $canManageDirectory || (!$directory && !$billingView && !empty($data['table']['id']) &&
     workspace_can('table',(string)$data['table']['id'],'edit',$data['table']['id']));
 $canDeleteRows = $canManageRows || !empty($catalogGrid['canDelete']);
 $rowArchive = $catalogGrid['archive'] ?? (($_GET['archive']??null)==='1');
@@ -165,7 +166,7 @@ $preferences=empty($error) ? ($data['preferences']??workspace_preferences($curre
 $systemLayout=!empty($preferences['editsLayoutDefaults']);
 $isAvtovyvoz = !$directory && $currentTable['slug']==='vyvoz';
 $tripClientCopy = $isAvtovyvoz && vitrine_trip_client_copy_allowed();
-$selectableOrderRows = !$directory && !in_array($_GET['archive']??null,['1','all'],true)
+$selectableOrderRows = !$directory && !$billingView && !in_array($_GET['archive']??null,['1','all'],true)
     && workspace_vitrine_supports_row_selection($currentTable['slug']);
 $tripView = $currentTable['tripView'] ?? '';
 $tripViewFragment = $tripViewFragment ?? false;
@@ -173,8 +174,8 @@ $showTripRowOrder = $selectableOrderRows && empty($error) && ($internationalDate
     ($isAvtovyvoz && in_array('F',array_column($data['columns']??[],'letter'),true)));
 $orderDateField = workspace_vitrine_order_date_field($currentTable['slug']);
 $canReorderTripRows = $showTripRowOrder && $canManageRows;
-$quickCatalogs = $isAvtovyvoz && !$rowArchive && empty($error) ? vitrine_quick_catalogs($currentTable) : [];
-$restoreOrderViewport = ($isAvtovyvoz || $isInternational) && !$rowArchive && empty($error);
+$quickCatalogs = $isAvtovyvoz && !$billingView && !$rowArchive && empty($error) ? vitrine_quick_catalogs($currentTable) : [];
+$restoreOrderViewport = ($isAvtovyvoz || $isInternational) && !$billingView && !$rowArchive && empty($error);
 $loginArrival = $restoreOrderViewport && ($_GET['from']??null)==='login';
 $defaultGridWidth = $currentTable['defaultGridWidth'] ?? 'full';
 $gridWidth = $preferences['settings']['layoutWidth'] ?? $defaultGridWidth;
@@ -324,7 +325,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=terminal-tariff-dates&view-mount=1&discount-ink=1&terminal-fields=1&manual-service-amount=2&terminal-client-price=1&fill-empty-rate=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || $invoiceGroups): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2&billing-links=1')) ?>"></script>
   <?php endif; ?>
   <?php if (($isAvtovyvoz && !$rowArchive) || $internationalDates): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=3&undated-drafts=1&live-window=2&order-proof=1&days-ahead=1&trip-opening=2&international-months=1&international-summary=1&trip-transit=1')) ?>"></script>
@@ -363,6 +364,9 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php if ($invoiceTemplatesView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=directory-workflow&checkbox=2&row-label=1&draft-actions=3&row-shortcut=1')) ?>"></script>
+  <?php endif; ?>
+  <?php if ($billingView): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=3')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=1')) ?>"></script>
@@ -409,6 +413,8 @@ if ($tripViewFragment) ob_start();
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
     <?php elseif ($invoiceTemplatesView): ?>
     <?php require __DIR__.'/vitrine-invoice-templates.php'; ?>
+    <?php elseif ($billingView): ?>
+    <?php require __DIR__.'/vitrine-trip-client-billing.php'; ?>
     <?php else: ?>
     <?php if ($terminalTariffs !== null): ?>
       <?php require __DIR__.'/vitrine-terminal-tariffs.php'; ?>
@@ -441,7 +447,7 @@ if ($tripViewFragment) ob_start();
         ?>
         <?php if (!$firstView): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; $firstView=false; ?>
         <span class="vitrine-catalog-actions">
-          <a class="vitrine-tariff-back" data-trip-view-link="<?= $escape($view) ?>"
+          <a class="vitrine-tariff-back<?= $view==='client-billing' ? ' analytics-tab' : '' ?>" <?php if ($view!=='client-billing'): ?>data-trip-view-link="<?= $escape($view) ?>"<?php endif; ?>
              href="<?= $escape($viewUrl('/vitrine?'.http_build_query($query))) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
             <?php if ($selected): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
           </a>

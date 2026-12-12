@@ -926,7 +926,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=$onecView===null && !$analyticsView && !$invoiceTemplatesView
+    $billingView=$onecView===null && !$roleMatrixView && !$analyticsView && !$invoiceTemplatesView
+        && ($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing'
+        && !isset($_GET['catalog']) && !isset($_GET['quickCatalog']);
+    $tripViewFragment=$onecView===null && !$analyticsView && !$invoiceTemplatesView && !$billingView
         && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
@@ -981,6 +984,9 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $title=$data['invoiceTemplates']['view']==='drafts' ? 'Черновики счетов' :
                 ($data['invoiceTemplates']['compose'] ? 'Новый черновик' : 'Шаблоны счетов');
             $data['table']=['id'=>0,'slug'=>'invoice-templates','title'=>$title,'directoryKey'=>'invoice-templates','columns'=>[]];
+        } elseif ($billingView) {
+            require_once __DIR__.'/WorkspaceTripBilling.php';
+            $data=trip_billing_page($_GET);
         } else {
             $data = $directory ? workspace_column_filtered_directory($directory)
                 : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));

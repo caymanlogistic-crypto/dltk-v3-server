@@ -106,6 +106,20 @@
     }
     context.status.hidden = visible;
     context.status.textContent = visible ? '' : 'Счета недоступны для просмотра.';
+    context.billing.replaceChildren(...(context.data.billingLinks ?? []).map(item => {
+      const link = document.createElement('a');
+      link.className = 'vitrine-tariff-back analytics-tab';
+      link.href = item.url;
+      link.textContent = item.label;
+      link.addEventListener('click', event => {
+        if (!Object.keys(changes(context)).length) return;
+        event.preventDefault();
+        notify('Сначала сохраните введённые данные.', 'warning');
+        context.save.focus();
+      });
+      return link;
+    }));
+    context.billing.hidden = !context.billing.childElementCount;
     context.save.hidden = !editable;
     context.save.disabled = !Object.keys(changes(context)).length;
     context.close.textContent = editable ? 'Отмена' : 'Закрыть';
@@ -129,11 +143,13 @@
       dialog, group, row, cell, button, controller:new AbortController(),
       parties:[...dialog.querySelectorAll('[data-trip-invoice-party]')].map(party => [party.dataset.tripInvoiceParty, party]),
       status:dialog.querySelector('[data-trip-invoices-status]'),
+      billing:dialog.querySelector('[data-trip-invoices-billing]'),
       save:dialog.querySelector('[data-trip-invoices-save]'), close:dialog.querySelector('[data-trip-invoices-close]'), busy:false
     };
     active = context;
     context.status.hidden = false;
     context.status.textContent = 'Загрузка…';
+    context.billing.hidden = true;
     context.save.hidden = true;
     context.save.disabled = true;
     context.close.textContent = 'Закрыть';

@@ -12,6 +12,7 @@
     </header>
     <div class="modal-body">
       <p data-trip-invoices-status role="status">Загрузка…</p>
+      <div class="vitrine-catalog-actions" data-trip-invoices-billing hidden></div>
       <?php foreach ($labels as $key=>$label): ?>
       <section class="vitrine-invoice-party" data-trip-invoice-party="<?= $escape($key) ?>"
                aria-labelledby="<?= $escape($dialogId.'-'.$key) ?>" hidden>

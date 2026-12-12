@@ -87,6 +87,7 @@ function client_invoice_draft_list(string $where,array $args): array {
         $rows=wquery("SELECT d.id,d.client_id,d.revision,d.details,d.created_at,e.name
             FROM client_invoice_drafts d JOIN catalog_entries e ON e.id=d.client_id
             WHERE e.catalog_id=? AND e.active=1
+            AND JSON_CONTAINS_PATH(d.details,'one','$.tripSources')=0
             AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
             $where ORDER BY d.id DESC LIMIT 51",$args);
         foreach ($rows as $row) {
@@ -330,14 +331,16 @@ function client_invoice_state(array $client,mixed $requestedBuyer=null): array {
             }
         }
     }
-    $drafts=$id===0 ? [] : wquery('SELECT id,created_at FROM client_invoice_drafts WHERE client_id=? ORDER BY id DESC',[$id])->fetchAll();
+    $drafts=$id===0 ? [] : wquery("SELECT id,created_at FROM client_invoice_drafts WHERE client_id=?
+        AND JSON_CONTAINS_PATH(details,'one','$.tripSources')=0 ORDER BY id DESC",[$id])->fetchAll();
     return ['client'=>$client,'revision'=>(int)$row['revision'],'template'=>$template,'buyers'=>(object)$buyers,
         'references'=>array_map(static fn(array $items): object=>(object)$items,$references),
         'initial'=>$initial,'defaults'=>$defaults,'drafts'=>$drafts,'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
 }
 
 function client_invoice_draft(int $clientId,int $draftId): array {
-    $row=wquery('SELECT id,revision,details,created_at FROM client_invoice_drafts WHERE client_id=? AND id=?',
+    $row=wquery("SELECT id,revision,details,created_at FROM client_invoice_drafts WHERE client_id=? AND id=?
+        AND JSON_CONTAINS_PATH(details,'one','$.tripSources')=0",
         [$clientId,$draftId])->fetch();
     if (!$row) throw new ApiError('not_found','Черновик этого клиента не найден.',404);
     return client_invoice_draft_projection($row);
