@@ -12,7 +12,7 @@ foreach ([
     'posted_vat'=>'НДС выставленных счетов',
     'posted'=>'Выставлено с НДС',
     'without_compensation'=>'Без компенсации',
-    'paid'=>'Оплачено',
+    'paid'=>'Поступило оплат, включая частичные',
     'balance'=>'Остаток к оплате',
 ] as $key=>$label) {
     $unknown=(int)($ipIncomplete[$key]??0);
@@ -41,13 +41,16 @@ foreach ($ipData['suppliers']??[] as $provider=>$item) {
         'pik'=>'ПИК Комфорт', 'mosvodokanal'=>'Мосводоканал', default=>(string)$provider,
     },$item);
 }
-$collectionLabels=['paid'=>'Оплачено','waiting'=>'К оплате','overdue'=>'Просрочено','review'=>'На сверке'];
+$collectionLabels=['paid'=>'Полностью оплачено','waiting'=>'К оплате','overdue'=>'Просрочено','review'=>'На сверке'];
 $collectionRows=[];
 foreach ($collectionLabels as $key=>$label) {
     $item=$ipData['collections'][$key]??[];
-    $collectionRows[]=[$label,$item['invoice_count']??null,
-        $ipMoney($key==='review' ? ($item['known_balance']??null) : ($item['amount']??null)),
-        $item['unknown_balance_count']??null];
+    $balance=match ($key) {
+        'waiting','overdue'=>$item['amount']??null,
+        'review'=>$item['known_balance']??null,
+        default=>null,
+    };
+    $collectionRows[]=[$label,$item['invoice_count']??null,$ipMoney($balance),$item['unknown_balance_count']??null];
 }
 $ipInvoiceRows=[];
 foreach ($ipData['rows'] as $row) {
@@ -106,7 +109,7 @@ $coverageEnd=workspace_ip_report_date($coverage['last_date']??null);
   <h3 class="analytics-appendix-title">Начисления и счета</h3>
   <?php $renderIpTable('Начисления и счета',['Показатель','Сумма','Сверка'],$expenseTotalRows,[1]); ?>
   <h3 class="analytics-appendix-title">Статусы оплат</h3>
-  <?php $renderIpTable('Статусы оплат',['Статус','Счетов','Сумма','Неизвестных остатков'],$collectionRows,[1,2,3]); ?>
+  <?php $renderIpTable('Статусы оплат',['Статус','Счетов','Известный остаток к оплате','Неизвестных остатков'],$collectionRows,[1,2,3]); ?>
   <h3 class="analytics-appendix-title">Договоры и счета</h3>
   <?php $renderIpTable('Договоры и счета',
       ['Договор','Арендатор','Помещения','Начислено','К счёту','Счёт и дата','Выставлено','НДС','Оплачено','Остаток','Оплата','Просрочка с'],

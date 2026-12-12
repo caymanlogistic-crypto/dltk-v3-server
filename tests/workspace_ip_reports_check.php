@@ -52,4 +52,33 @@ if (workspace_ip_report_decimal(null,'₽')!=='—' || workspace_ip_report_decim
     || workspace_ip_report_decimal('25.1250','м²')!=='25,125 м²') {
     throw new RuntimeException('IP report formatting must preserve decimals and distinguish null from zero');
 }
-echo "IP report catalogue, parameters and formatting passed.\n";
+
+$ipReport=['month'=>'2026-11','months'=>['2026-11']];
+$ipData=['as_of'=>'2026-12-10','totals'=>['paid'=>'2050.00'],'rows'=>[
+    ['paid'=>'1050.00','collection_status'=>'paid','overdue_from'=>'2026-12-07'],
+    ['paid'=>'1000.00','balance'=>'2600.00','collection_status'=>'overdue','overdue_from'=>'2026-12-07'],
+], 'collections'=>[
+    'paid'=>['invoice_count'=>1,'amount'=>'2050.00'],
+    'overdue'=>['invoice_count'=>1,'amount'=>'2600.00'],
+    'review'=>['invoice_count'=>2,'known_balance'=>'400.00','unknown_balance_count'=>1],
+]];
+$escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
+$tables=[];
+$renderIpTable=static function(string $label,array $headings,array $rows) use (&$tables): void {
+    $tables[$label]=['headings'=>$headings,'rows'=>$rows];
+};
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
+ob_end_clean();
+$summary=$tables['Начисления и счета']['rows'];
+$statuses=$tables['Статусы оплат'];
+$invoices=$tables['Договоры и счета']['rows'];
+if (!in_array(['Поступило оплат, включая частичные','2 050 ₽','—'],$summary,true)
+    || $statuses['headings'][2]!=='Известный остаток к оплате'
+    || $statuses['rows'][0]!==['Полностью оплачено',1,'—',null]
+    || $statuses['rows'][2]!==['Просрочено',1,'2 600 ₽',null]
+    || $statuses['rows'][3]!==['На сверке',2,'400 ₽',1]
+    || $invoices[0][11]!=='—' || $invoices[1][11]!=='07.12.2026') {
+    throw new RuntimeException('Payment totals, balances by status and overdue dates must remain distinct');
+}
+echo "IP report catalogue, parameters, formatting and payment summary passed.\n";
