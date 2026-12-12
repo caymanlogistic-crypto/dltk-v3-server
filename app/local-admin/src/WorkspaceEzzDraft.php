@@ -177,7 +177,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $fields=['number'=>'','date'=>(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d'),
         'creator'=>(string)($settings['legalName']??''),
         'shipperName'=>(string)($settings['legalName']??''),'shipperInn'=>(string)($settings['inn']??''),
-        'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>(string)($fleet['legalName']??'') ?: (string)($row['values']['S']??''),
+        'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>trim((string)($fleet['legalName']??'')),
         'carrierInn'=>(string)($carrier['B']??''),'carrierBox'=>(string)($boxes[$carrierId]??''),
         'senderParticipant'=>(string)($settings['participantId']??''),
         'recipientParticipant'=>(string)($carrier['edoId']??''),
@@ -194,6 +194,8 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
 
 function workspace_ezz_field_definitions(array $data): array {
     $select=static fn(array $options): array=>['select',120,true,$options];
+    $decimal=static fn(int $digits,int $fraction,bool $required=true): array=>
+        ['decimal',$digits+1,$required,null,[$digits,$fraction]];
     $blocks=[
         'Контрагенты'=>[
             'creator'=>['Организация, составившая заказ-заявку','text',1000],
@@ -222,12 +224,12 @@ function workspace_ezz_field_definitions(array $data): array {
             'cargoCondition'=>['Состояние груза','text',1000],
             'cargoPackaging'=>['Код вида тары (CN — контейнер)','packaging',2],
             'cargoPlaces'=>['Количество мест','integer',4],
-            'cargoGross'=>['Масса брутто груза, кг','decimal',15],
-            'cargoNet'=>['Масса нетто груза, кг','decimal',15,false],
-            'cargoVolume'=>['Объём груза, м³','decimal',15],
-            'cargoLength'=>['Длина, м','decimal',15],
-            'cargoWidth'=>['Ширина, м','decimal',15],
-            'cargoHeight'=>['Высота, м','decimal',15],
+            'cargoGross'=>['Масса брутто груза, кг',...$decimal(17,3)],
+            'cargoNet'=>['Масса нетто груза, кг',...$decimal(17,3,false)],
+            'cargoVolume'=>['Объём груза, м³',...$decimal(5,2)],
+            'cargoLength'=>['Длина грузового места, м',...$decimal(5,3)],
+            'cargoWidth'=>['Ширина грузового места, м',...$decimal(5,3)],
+            'cargoHeight'=>['Высота грузового места, м',...$decimal(5,3)],
             'weighing'=>['Способ определения массы',...$select([
                 '01'=>'Взвешивание по общей массе','02'=>'Взвешивание поосно','03'=>'Расчётная масса груза',
             ])],
@@ -236,8 +238,8 @@ function workspace_ezz_field_definitions(array $data): array {
         ],
         'Требования к автомобилю и перевозке'=>[
             'vehicleType'=>['Тип автомобиля','text',1000],
-            'vehicleWeight'=>['Грузоподъёмность, т','decimal',15],
-            'vehicleVolume'=>['Вместимость, м³','decimal',15],
+            'vehicleWeight'=>['Грузоподъёмность, т',...$decimal(5,2)],
+            'vehicleVolume'=>['Вместимость, м³',...$decimal(5,2)],
             'sanitary'=>['Санитарные требования','text',2000],
             'food'=>['Требования к перевозке пищевых продуктов','text',1000],
             'other'=>['Прочие требования','text',1000,false],
@@ -254,7 +256,8 @@ function workspace_ezz_field_definitions(array $data): array {
     $fields=[];
     foreach ($blocks as $section=>$definitions) foreach ($definitions as $key=>$definition) {
         $fields[]=['key'=>$key,'group'=>$section,'label'=>$definition[0],'type'=>$definition[1],
-            'max'=>$definition[2],'required'=>$definition[3]??true,'options'=>$definition[4]??null];
+            'max'=>$definition[2],'required'=>$definition[3]??true,'options'=>$definition[4]??null]
+            + (isset($definition[5]) ? ['decimalLimits'=>$definition[5]] : []);
     }
     return $fields;
 }
@@ -274,6 +277,23 @@ function workspace_ezz_clean_fields(mixed $input,int $pointCount): array {
         else $data['points'][(int)$parts[1]][$parts[2]]=$value;
     }
     return $data;
+}
+
+function workspace_ezz_decimal_valid(string $value,array $limits): bool {
+    if (!preg_match('/^(\d+)(?:\.(\d+))?$/D',$value,$parts)) return false;
+    [$digits,$scale]=$limits;
+    $fraction=rtrim($parts[2]??'','0');
+    $significant=ltrim($parts[1].$fraction,'0');
+    return $significant!=='' && strlen($fraction)<=$scale && strlen($significant)<=$digits;
+}
+
+function workspace_ezz_decimal_compare(string $left,string $right): int {
+    [$leftWhole,$leftFraction]=array_pad(explode('.',$left,2),2,'');
+    [$rightWhole,$rightFraction]=array_pad(explode('.',$right,2),2,'');
+    $leftWhole=ltrim($leftWhole,'0');
+    $rightWhole=ltrim($rightWhole,'0');
+    return (strlen($leftWhole)<=>strlen($rightWhole)) ?: strcmp($leftWhole,$rightWhole)
+        ?: strcmp(rtrim($leftFraction,'0'),rtrim($rightFraction,'0'));
 }
 
 function workspace_ezz_validate(array $data): array {
@@ -301,14 +321,14 @@ function workspace_ezz_validate(array $data): array {
             'participant'=>preg_match('/^[A-Za-z0-9@.\-]{4,46}$/D',$value),
             'packaging'=>preg_match('/^[A-Z0-9]{2}$/D',$value),
             'integer'=>preg_match('/^\d+$/D',$value) && (float)$value>0,
-            'decimal'=>preg_match('/^\d+(?:\.\d+)?$/D',$value) && (float)$value>0,
+            'decimal'=>workspace_ezz_decimal_valid($value,$field['decimalLimits']),
             'select'=>isset($field['options'][$value]),
             default=>true,
         };
         if (!$valid) $errors[$key]='Проверьте формат значения.';
     }
     if (($data['cargoNet']??'')!=='' && ($data['cargoGross']??'')!=='' && !isset($errors['cargoNet']) && !isset($errors['cargoGross'])
-        && (float)$data['cargoNet']>(float)$data['cargoGross']) $errors['cargoNet']='Нетто должно быть не больше брутто.';
+        && workspace_ezz_decimal_compare($data['cargoNet'],$data['cargoGross'])>0) $errors['cargoNet']='Нетто должно быть не больше брутто.';
     if (($data['contractNumber']??'')!=='' && ($data['contractDate']??'')==='') $errors['contractDate']='Укажите дату договора.';
     if (($data['contractDate']??'')!=='' && ($data['contractNumber']??'')==='') $errors['contractNumber']='Укажите номер договора.';
     foreach ($data['points']??[] as $index=>$point) {

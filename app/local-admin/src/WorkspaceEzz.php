@@ -185,6 +185,7 @@ function workspace_ezz_endpoint(string $method): never {
     $sources=workspace_ezz_source_snapshot($table,$trip);
     $saved=$document ? workspace_ezz_document_version($document) : null;
     $fields=$saved['data']??$sources['data'];
+    $errors=workspace_ezz_validate($fields);
     $stamp=$sources['stamp']??null;
     $changes=$canEdit && $saved ? workspace_ezz_source_changes($saved['source']['revision']??null,$stamp['revision']) : [];
     $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
@@ -194,14 +195,15 @@ function workspace_ezz_endpoint(string $method): never {
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'context'=>$sources['context'],
-        'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)workspace_ezz_validate($fields),
+        'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
         'sourceData'=>$canEdit ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
-        'providerUrl'=>$document && $state && !$changes && workspace_ezz_fixture_enabled() && workspace_role_matrix_can('trip.ezz.prepare')
+        'providerUrl'=>$document && $state && !$changes && ($state!=='draft' || !$errors)
+            && workspace_ezz_fixture_enabled() && workspace_role_matrix_can('trip.ezz.prepare')
             ? app_url_path('/api/workspace/ezz-fixture?recordId='.$id) : null]);
 }
 

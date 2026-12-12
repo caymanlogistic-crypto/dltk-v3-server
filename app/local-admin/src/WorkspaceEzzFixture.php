@@ -109,6 +109,8 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
             $version=workspace_ezz_version($message['payload_json']);
             workspace_ezz_check_source_revision(workspace_ezz_source_changes($version['source']['revision']??null,
                 $sources['stamp']['revision']));
+            $errors=workspace_ezz_validate($version['data']);
+            if ($errors) throw new ApiError('ezz_validation','Исправьте поля черновика в ЛК перед отправкой.',422,['fields'=>$errors]);
         }
         workspace_ezz_record_observation($document,$message);
         $reference=$next==='sent' ? [workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid()]
