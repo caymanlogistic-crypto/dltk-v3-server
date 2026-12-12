@@ -65,7 +65,13 @@ function workspace_ezz_version(?string $json): ?array {
     if ($json===null) return null;
     $value=json_decode($json,true,flags:JSON_THROW_ON_ERROR);
     if (isset($value['data'],$value['source'])) return $value;
-    return ['data'=>$value,'source'=>null];
+    $stamp=$value['_ezzSource']??null;
+    unset($value['_ezzSource']);
+    return ['data'=>$value,'source'=>$stamp];
+}
+
+function workspace_ezz_version_json(array $version): string {
+    return wjson($version['data']+['_ezzSource'=>$version['source']]);
 }
 
 function workspace_ezz_same_version(?array $current,array $wanted): bool {

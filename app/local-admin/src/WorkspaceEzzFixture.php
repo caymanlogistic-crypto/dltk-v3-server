@@ -42,12 +42,12 @@ function workspace_ezz_fixture_draft(int $recordId,string $operationId,int $expe
             if ($expected!==0) throw new ApiError('ezz_conflict','Испытательный черновик изменился.',409);
             wquery("INSERT INTO trip_ezz_fixture_messages
                 (operation_id,revision,state,payload_json,box_id,message_id,entity_id,title_id,external_uuid)
-                VALUES (?,1,'draft',?,?,?,?,?,?)",[$operationId,wjson($wanted),$wanted['data']['shipperBox'],
+                VALUES (?,1,'draft',?,?,?,?,?,?)",[$operationId,workspace_ezz_version_json($wanted),$wanted['data']['shipperBox'],
                 workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
             $receiptLost=runtime_config()['EZZ_FIXTURE_LOSE_FIRST_RESPONSE']??null;
         } elseif ($message['state']==='draft' && (int)$message['revision']===$expected) {
             wquery('UPDATE trip_ezz_fixture_messages SET revision=revision+1,payload_json=?,message_id=?,entity_id=?,title_id=?
-                WHERE operation_id=?',[wjson($wanted),workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
+                WHERE operation_id=?',[workspace_ezz_version_json($wanted),workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
         }
         $db->commit();
     } catch (Throwable $error) {
