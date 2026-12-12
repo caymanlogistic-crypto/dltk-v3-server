@@ -36,6 +36,7 @@ function vitrine_apply_trip_view(array $data): array {
     $data['table']=workspace_trip_view_grid($data['table']);
     if ($data['table']['slug']==='vyvoz') {
         $data['columns']=workspace_trip_view_columns($data['columns'],$data['table']['tripView']??'');
+        if (($data['table']['tripView']??null)==='ezz') $data=workspace_ezz_project_grid($data);
     }
     return $data;
 }
@@ -104,7 +105,7 @@ function vitrine_rows_endpoint(): never {
         json_response(['value'=>$value]);
     }
     $data = $directory ? workspace_column_filtered_directory($directory,$ids)
-        : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1',includeViewOptions:false));
+        : vitrine_workspace_view_data($ids,($_GET['archive']??null)==='1',false);
     if (($_GET['expenseVat']??null)==='1') {
         if ($directory!==null || $data['table']['slug']!=='vyvoz' || count($ids)!==1) {
             throw new ApiError('invalid_rows','Выберите один рейс Автовывоза.');
@@ -188,6 +189,15 @@ function vitrine_rows_endpoint(): never {
     $columnClass='vitrine_column_class';
     ob_start(); require __DIR__.'/../views/vitrine-rows.php'; $html=ob_get_clean();
     json_response(['html'=>$html,'rowIds'=>array_column($rows,'rowIndex')]);
+}
+
+function vitrine_workspace_view_data(?array $ids,bool $archive,bool $includeViewOptions=true): array {
+    $table=workspace_table();
+    if (workspace_ezz_requested($table)) {
+        workspace_ezz_require($table,$archive);
+        if ($ids!==null) $ids=array_keys(workspace_ezz_trips($table,$ids));
+    }
+    return vitrine_apply_trip_view(vitrine_data($ids,$archive,table:$table,includeViewOptions:$includeViewOptions));
 }
 
 function vitrine_validate_single_line(string $value, array $row, string $column): void {
@@ -976,7 +986,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
         } else {
             $data = $directory ? workspace_column_filtered_directory($directory)
-                : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
+                : vitrine_workspace_view_data(null,($_GET['archive']??null)==='1');
         }
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             if (($_GET['storage']??null)==='1') {
