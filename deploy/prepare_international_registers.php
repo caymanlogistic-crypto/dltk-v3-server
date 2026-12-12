@@ -7,13 +7,29 @@ require_once __DIR__.'/../app/local-admin/src/WorkspaceEmployeeRoster.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceInternationalRegisters.php';
 
 if (PHP_SAPI!=='cli') exit(1);
-$options=getopt('',['database:','actor:','accounts:','apply']);
+$options=getopt('',['database:','actor:','accounts:','active-sha:','apply']);
 $database=$options['database']??'';
 $actor=$options['actor']??'';
 $apply=isset($options['apply']);
-if ($database!==runtime_config()['DB_NAME'] || $actor==='') {
+$config=runtime_config();
+if ($database!==$config['DB_NAME'] || $actor==='') {
     fwrite(STDERR,"Use --database=<configured database> --actor=<superadmin login> and optionally --apply.\n");
     exit(2);
+}
+if ($apply && parse_url($config['APP_URL'],PHP_URL_SCHEME)==='https') {
+    // Older releases do not recognize the new restricted roles or guard the second register.
+    $expected=$options['active-sha']??'';
+    $url=rtrim($config['APP_URL'],'/').$config['APP_BASE_PATH'].'/assets/deployment-version.json';
+    $context=stream_context_create(['http'=>['timeout'=>8,'follow_location'=>0]]);
+    $published=preg_match('/^[a-f0-9]{40}$/D',$expected)
+        ? json_decode((string)@file_get_contents($url,false,$context),true) : null;
+    $asset='/assets/vitrine-international-editor.js';
+    $served=($published['commit']??null)===$expected
+        ? @file_get_contents(rtrim($config['APP_URL'],'/').$config['APP_BASE_PATH'].$asset,false,$context) : false;
+    $checked=file_get_contents(__DIR__.'/../app/local-admin/public'.$asset);
+    if ($served===false || $checked===false || str_replace("\r\n","\n",$served)!==str_replace("\r\n","\n",$checked)) {
+        throw new RuntimeException('Publish and verify the compatible application SHA before applying the migration.');
+    }
 }
 $actorRow=wquery("SELECT u.id,u.auth_version FROM users u JOIN user_roles ur ON ur.user_id=u.id
     JOIN roles r ON r.id=ur.role_id WHERE r.code='superadmin' AND u.login=? AND u.active=1",[$actor])->fetch();
