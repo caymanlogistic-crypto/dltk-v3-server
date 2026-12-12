@@ -35,6 +35,9 @@
 
   try { resume = JSON.parse(sessionStorage.getItem(storageKey)) || {}; } catch {}
   const chosen = new Set((resume.trips || []).map(Number));
+  for (const row of grid.querySelectorAll('[data-trip-billing-row]')) {
+    if (!row.querySelector('[data-billing-select]')) chosen.delete(Number(row.dataset.tripBillingRow));
+  }
   for (const check of checks) check.checked = chosen.has(Number(check.value));
   const makeRequestId = () => crypto.randomUUID();
 
@@ -426,7 +429,7 @@
   nativeClient.after(picker.element);
   if (resume.restoreSelection) {
     delete resume.restoreSelection;
-    const target = checks.find(check=>check.checked) || prepare || picker.field;
+    const target = checks.find(check=>check.checked) || picker.field;
     target.focus();
   }
   remember();
