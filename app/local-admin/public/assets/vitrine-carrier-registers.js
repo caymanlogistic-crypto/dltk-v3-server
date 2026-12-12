@@ -17,6 +17,9 @@
   const money=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
   const cash=value=>value===null || value===undefined ? '—' : money.format(value/100);
   const date=value=>value?.split('-').reverse().join('.')||'—';
+  const moscowTime=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',
+    year:'numeric',hour:'2-digit',minute:'2-digit'});
+  const dateTime=value=>value ? moscowTime.format(new Date(value.slice(0,19).replace(' ','T')+'Z'))+' МСК' : '—';
   const amountValue=value=>value===null || value===undefined ? '' : (value/100).toFixed(2);
   const lists=['list','create','detail','adjustment-detail'];
   const tab=root.dataset.tab;
@@ -187,7 +190,7 @@
     let values;
     if (tab==='adjustments') {
       values=[detailLink(item.register_id,item.invoice_number,query),item.carrier_name,cash(item.invoice_total),
-        cash(item.previous_total),cash(item.accepted_total),item.accepted_by_name,item.accepted_at,item.reason];
+        cash(item.previous_total),cash(item.accepted_total),item.accepted_by_name,dateTime(item.accepted_at),item.reason];
     } else if (tab==='invoices') {
       const standalone=Boolean(Number(item.standalone));
       const showsPaid=item.status==='posted' && item.paid_minor!==undefined && item.total_minor!==null;
@@ -753,7 +756,7 @@
       const original=q('adjustment-original');
       original.href=detailLink(id,data.invoice_number,'','invoices').href;
       original.hidden=!data.canOpenOriginal;
-      q('adjustment-decision').textContent='Принял '+data.accepted_by_name+' · '+data.accepted_at+' · Причина — '+data.reason;
+      q('adjustment-decision').textContent='Принял '+data.accepted_by_name+' · '+dateTime(data.accepted_at)+' · Причина — '+data.reason;
       gridRows('adjustment-rows',data.trips.map(trip=>{
         const tr=row([trip.row,trip.container,date(trip.date),cash(trip.previousRate),
           cash(trip.acceptedRate),cash(trip.difference),cash(trip.previousMargin),cash(trip.acceptedMargin),
