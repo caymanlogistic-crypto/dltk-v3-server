@@ -13,7 +13,7 @@
   const explanations={
     matched:'Совпало',amount:'Разница в суммах',missing:'Рейс не найден в периоде ±14 дней',
     ambiguous:'Подходит несколько рейсов',absent:'Нет строки в полученном реестре',duplicate:'Рейс указан повторно',
-    invalid:'Проверьте КТК, дату и суммы',
+    invalid:'Проверьте КТК, дату и суммы',unprovided:'Уточнить сумму по рейсу',
   };
   const money=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
   const cash=value=>value===null || value===undefined ? '—' : money.format(value/100);
@@ -604,6 +604,7 @@
   }
   function renderResult() {
     const review=register.review;
+    const preview=register.preview;
     const needsRecheck=Boolean(review && isOpen() && (draftDirty || review.stale));
     const missingLines=!review && register.invoice && isOpen() && source!=='snapshot' && !hasIncomingValues();
     const scanPending=register.status==='mismatch' && review?.needsScanReview;
@@ -620,6 +621,10 @@
     const adjustable=register.status==='mismatch' && review?.complete && !needsRecheck;
     q('adjust').hidden=!adjustable || !register.canAdjust;
     q('result-rows').closest('.table-card').hidden=!review || (needsRecheck && !manualPending);
+    if (!review && preview && !cancelled) {
+      renderPreview(preview);
+      return;
+    }
     if (!review) {
       if (cancelled) q('summary').textContent=cancelledHint;
       else if (missingLines) q('summary').textContent='Итого по счёту '+cash(register.invoice.total)+
@@ -644,18 +649,62 @@
       q('summary').textContent=hint+' По расчёту '+cash(review.expectedTotal)+' ₽, по счёту '+cash(review.total)+' ₽, по строкам '+
         cash(review.rowsTotal)+' ₽.'+initial+(review.numberConflict ? ' Номер полученного реестра отличается.' : '');
     }
-    const byId=new Map(register.snapshot.trips.map(trip=>[trip.id,trip]));
-    gridRows('result-rows',review.lines.map((line,index)=>{
+    renderComparisonRows(review.lines,register.snapshot.trips,register.canReview && isOpen());
+  }
+  function renderPreview(preview) {
+    const isRegister=preview.source==='register';
+    const changedHeader=isRegister && editedInvoiceFields.size>0;
+    const totals=[];
+    if (preview.expectedTotal!==null) {
+      totals.push((isRegister ? 'По отправленному реестру ' : 'По найденным рейсам ')+cash(preview.expectedTotal)+' ₽');
+    }
+    if (preview.total!==null) totals.push('по счёту '+cash(preview.total)+' ₽');
+    if (!isRegister && preview.rowsTotal!==null) totals.push('по распознанным строкам '+cash(preview.rowsTotal)+' ₽');
+    if (isRegister) totals.push('разница '+cash(preview.total-preview.expectedTotal)+' ₽');
+    let hint;
+    let status='Предварительная сверка';
+    if (changedHeader) {
+      status='Реквизиты изменены';
+      hint='Сохраните реквизиты, чтобы обновить предварительную сверку.';
+    } else if (isRegister) {
+      if (preview.rowsTotal===null) status='Уточнить суммы по рейсам';
+      hint=preview.rowsTotal===null ? 'Итог отличается. Закреплённому логисту нужна разбивка перевозчика.' :
+        'Итог совпал с отправленным реестром. '+(register.canReview ? 'Проверьте суммы и нажмите «Сверить».' :
+          'Окончательную сверку выполнит закреплённый логист.');
+    } else if (preview.multipleSources) {
+      hint='В пакете несколько разных разбивок. Выберите нужный оригинал.';
+    } else if (!preview.lines.length) {
+      status='Уточнить суммы по рейсам';
+      hint=register.canAssign ? 'Подтвердите реквизиты, затем загрузите разбивку или внесите суммы по рейсам из оригинала.' :
+        'Загрузите разбивку или внесите суммы по рейсам из оригинала.';
+    } else if (register.canAssign) {
+      hint='Подтвердите реквизиты счёта, затем проверьте предложенные рейсы и суммы.';
+    } else if (draftDirty) {
+      hint='Проверьте введённые данные и выполните сверку.';
+    } else {
+      hint='Проверьте предложенные рейсы и суммы. Дополните пропуски и нажмите «Сверить».';
+    }
+    q('state').textContent=status;
+    q('result').hidden=false;
+    q('summary').textContent=hint+(!changedHeader && totals.length ? ' '+totals.join(', ').replace(/^./u,letter=>letter.toUpperCase())+'.' : '');
+    const rowsVisible=!changedHeader && preview.lines.length && (!draftDirty || manualPending || isRegister);
+    q('result-rows').closest('.table-card').hidden=!rowsVisible;
+    if (rowsVisible) renderComparisonRows(preview.lines,preview.trips??register.snapshot.trips,
+      !isRegister && register.canReview && !register.canAssign);
+  }
+  function renderComparisonRows(lines,trips,allowManual) {
+    const byId=new Map(trips.map(trip=>[trip.id,trip]));
+    gridRows('result-rows',lines.map((line,index)=>{
       const selected=q('incoming').rows[index]?.querySelector('[name=choice]')?.value;
       const trip=byId.get(selected ? Number(selected) : line.recordId);
       const proposed=trip ? '№ '+trip.row+' · '+trip.values.H+' · '+date(trip.date) : manualTripLabels.get(selected)??'—';
-      const label=line.state==='absent' ? '—' : [line.ordinal || index+1,line.container,date(line.date)].join(' · ');
+      const label=line.state==='absent' ? '—' : [line.ordinal || index+1,line.container,date(line.date)].filter(Boolean).join(' · ');
       const expected=line.expectedRate===null ? null : line.expectedRate+line.expectedIdle;
       const claimed=line.rate===null || line.idle===null ? null : line.rate+line.idle;
       const state=selected && manualPending ? 'Рейс выбран. Нужна повторная сверка' :
         line.sentRate!==undefined ? 'В отправленном реестре '+cash(line.sentRate+line.sentIdle)+' ₽' : explanations[line.state];
       const result=node('span',state);
-      if (register.canReview && isOpen() && ['invalid','missing','ambiguous','duplicate'].includes(line.state)) {
+      if (allowManual && ['invalid','missing','ambiguous','duplicate'].includes(line.state)) {
         const choose=button('Выбрать рейс',()=>selectTripForLine(index,line,choose));
         result.append(' ',choose);
       }
@@ -665,7 +714,8 @@
   async function selectTripForLine(index,line,opener) {
     const target=q('incoming').rows[index];
     if (!target) return;
-    const available=register.snapshot.trips.filter(trip=>!line.candidates?.length || line.candidates.includes(trip.id));
+    const trips=register.review ? register.snapshot.trips : register.preview?.trips??register.snapshot.trips;
+    const available=trips.filter(trip=>!line.candidates?.length || line.candidates.includes(trip.id));
     const queryKey=value=>{
       const latin=value.trim().replace(/^(?:№|рейс)\s*/iu,'').replace(/[\s\p{Pd}]+/gu,'').toUpperCase()
         .replace(/[АВЕКМНОРСТУХ]/g,letter=>'ABEKMHOPCTYX'['АВЕКМНОРСТУХ'.indexOf(letter)]);
@@ -743,6 +793,7 @@
     register=data;
     const editable=isOpen();
     const review=register.review;
+    const preview=register.preview;
     if (!preserve) {
       compareForm.reset();
       editedInvoiceFields.clear();
@@ -750,8 +801,9 @@
       draftDirty=false;
       manualPending=false;
       manualTripLabels.clear();
-      source=review?.source==='snapshot' ? 'snapshot' : String(review?.fileId??
-        (register.canCompareSnapshot && !register.files.length ? 'snapshot' : ''));
+      source=review?.source==='snapshot' || (!review && preview?.source==='register' && preview.rowsTotal!==null && register.canCompareSnapshot)
+        ? 'snapshot' : String(review?.fileId??preview?.fileId??
+          (register.canCompareSnapshot && !register.files.length && !preview ? 'snapshot' : ''));
       if (review) {
         compareForm.elements.invoice.value=review.invoice;
         compareForm.elements.invoiceDate.value=review.invoiceDate;
@@ -764,7 +816,9 @@
         compareForm.elements.invoiceDate.value=register.invoice.date;
         compareForm.elements.total.value=amountValue(register.invoice.total);
       }
-      setIncoming(review?.lines.filter(line=>line.state!=='absent').map(line=>({...line,rate:amountValue(line.rate),idle:amountValue(line.idle)}))??[]);
+      const initialRows=review?.lines ?? (preview?.source==='diadoc' ? preview.lines : []);
+      setIncoming(initialRows.filter(line=>line.state!=='absent').map(line=>({...line,rate:amountValue(line.rate),idle:amountValue(line.idle)})));
+      if (!review && preview?.source==='diadoc') compareForm.elements.registerNumber.value=preview.registerNumber;
       if (register.canAssign) {
         invoiceCarrier=register.carrierId ? String(register.carrierId) : '';
         for (const field of ['invoice','invoiceDate','total']) {
@@ -1041,13 +1095,16 @@
         return;
       }
       if (assign) {
-        renderDetail(result);
+        const keepLines=result.id===register.id && Boolean(source) && hasIncomingValues();
+        if (keepLines && draftVersion===submittedDraft) editedInvoiceFields.clear();
+        renderDetail(result,keepLines);
         const fromFile=result.files.find(file=>file.extracted?.lines?.length);
-        if (!result.review && fromFile) {
+        if (!result.review && !result.preview && fromFile) {
           setIncoming(fromFile.extracted.lines);
           selectSource(fromFile.id);
           renderSources();
         }
+        q('source').querySelector('[role=combobox]').focus();
         return;
       }
       if (draftVersion===submittedDraft) {
@@ -1133,7 +1190,7 @@
     const id=register.id;
     let data;
     try {
-      data=await api(automatic ? 'auto-payment' : 'allocate-payment',{payment:payment.key,hash:payment.hash,allocations,viewId:id});
+      data=await requestAllocation(payment,allocations,id,automatic);
     } catch (error) {
       if (opener && viewVersion===startedIn) {
         opener.disabled=false;
@@ -1141,16 +1198,28 @@
       }
       throw error;
     }
+    showAllocationSaved(data,startedIn);
+  }
+  function requestAllocation(payment,allocations,id,automatic=false) {
+    return api(automatic ? 'auto-payment' : 'allocate-payment',{payment:payment.key,hash:payment.hash,allocations,viewId:id});
+  }
+  function showAllocationSaved(data,startedIn) {
     if (viewVersion===startedIn) {
       renderPayments(data);
       q('load-payments').focus();
     }
     notice('Распределение платежа сохранено.');
   }
+  function allocationMinor(input) {
+    const text=input.trim().replace(/[ \u00a0\u202f]/g,'');
+    const match=/^([0-9]{1,10})(?:[.,]([0-9]{1,2}))?$/.exec(text);
+    return match ? Number(match[1])*100+Number((match[2]??'').padEnd(2,'0')) : 0;
+  }
   function chooseAllocation(payment,data,opener) {
     run(async()=>{
       const startedIn=viewVersion;
-      const draftKey=register.id+':'+payment.key;
+      const invoiceId=register.id;
+      const draftKey=invoiceId+':'+payment.key;
       const {registers}=await api('list',null,{q:register.carrier,tab:'invoices'});
       if (viewVersion!==startedIn) return;
       const available=registers.filter(item=>item.status==='posted' && item.carrier_name===register.carrier &&
@@ -1171,18 +1240,72 @@
       }
       const caption=node('p','Платёж №'+payment.number+' · доступно '+cash(payment.available)+' ₽.');
       const response=getConfirm('Распределить платёж',[caption,...controls.map(control=>control.label)],'Распределить',opener);
-      (controls.find(control=>control.id===register.id)??controls[0]).amount.focus();
-      if (!await response) return;
-      const allocations=controls.filter(control=>control.amount.value.trim()).map(({id,amount})=>({id,amount:amount.value}));
-      paymentDrafts.set(draftKey,allocations);
+      const form=dialog.querySelector('form');
+      const confirm=form.querySelector('[value=confirm]');
+      const buttons=[...form.querySelectorAll('button')];
+      let lastAmount=(controls.find(control=>control.id===register.id)??controls[0]).amount;
+      let saving=false;
+      let saved=null;
+      lastAmount.focus();
+      const edited=event=>{
+        if (event.target.name!=='allocation') return;
+        lastAmount=event.target;
+        lastAmount.removeAttribute('aria-invalid');
+      };
+      const cancel=event=>{if (saving) event.preventDefault();};
+      const enter=event=>{
+        if (event.key!=='Enter' || event.target.name!=='allocation') return;
+        event.preventDefault();
+        if (!saving) form.requestSubmit(confirm);
+      };
+      const fail=(message,amount=lastAmount)=>{
+        amount.setAttribute('aria-invalid','true');
+        amount.focus();
+        notice(message,'danger');
+      };
+      const submit=async event=>{
+        if (saving) {
+          event.preventDefault();
+          return;
+        }
+        if (event.submitter && event.submitter!==confirm) return;
+        event.preventDefault();
+        const filled=controls.filter(control=>control.amount.value.trim());
+        const allocations=filled.map(({id,amount})=>({id,amount:amount.value}));
+        paymentDrafts.set(draftKey,allocations);
+        if (!filled.length) return fail('Укажите сумму хотя бы для одного счёта.');
+        const invalid=filled.find(control=>allocationMinor(control.amount.value)<=0);
+        if (invalid) return fail('Укажите положительную сумму с точностью до копеек.',invalid.amount);
+        const total=allocations.reduce((sum,item)=>sum+allocationMinor(item.amount),0);
+        if (total>payment.available) return fail('Сумма распределения превышает доступные '+cash(payment.available)+' ₽.');
+        saving=true;
+        for (const button of buttons) button.disabled=true;
+        for (const control of controls) control.amount.readOnly=true;
+        try {
+          saved=await requestAllocation(payment,allocations,invoiceId);
+        } catch (error) {
+          fail(error.message);
+        } finally {
+          saving=false;
+          for (const button of buttons) button.disabled=false;
+          for (const control of controls) control.amount.readOnly=false;
+        }
+        if (saved) dialog.close('confirm');
+      };
+      form.addEventListener('input',edited);
+      form.addEventListener('keydown',enter);
+      form.addEventListener('submit',submit);
+      dialog.addEventListener('cancel',cancel);
       try {
-        if (!allocations.length) throw new Error('Укажите сумму хотя бы для одного счёта.');
-        await saveAllocation(payment,allocations);
-        paymentDrafts.delete(draftKey);
-      } catch (error) {
-        opener.disabled=false;
-        if (viewVersion===startedIn) opener.focus();
-        throw error;
+        if (await response && saved) {
+          paymentDrafts.delete(draftKey);
+          showAllocationSaved(saved,startedIn);
+        }
+      } finally {
+        form.removeEventListener('input',edited);
+        form.removeEventListener('keydown',enter);
+        form.removeEventListener('submit',submit);
+        dialog.removeEventListener('cancel',cancel);
       }
     },opener);
   }
