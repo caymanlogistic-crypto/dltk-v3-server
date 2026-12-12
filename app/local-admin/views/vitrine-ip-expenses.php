@@ -1,19 +1,11 @@
 <?php
 $ipMoney=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
-$calculation=($_GET['view']??null)==='calculation';
+$calculation=$ipCalculation;
 $month=$ipReport['month'];
 $totals=$ipData['totals'];
 $collections=$ipData['collections']??[];
 $paymentDate=$ipData['payment_as_of']??null;
-$coverage=$ipData['bank_coverage']??[];
-$coverageStart=workspace_ip_report_date($coverage['first_date']??null);
-$coverageEnd=workspace_ip_report_date($coverage['last_date']??null);
-$finishedAt=$coverage['finished_at']??null;
-$loadedAt=is_string($finishedAt) && preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/',$finishedAt)
-    ? workspace_ip_report_date(substr($finishedAt,0,10)).', '.substr($finishedAt,11,5).' МСК' : null;
 $supplierTotals=$ipData['supplier_totals']??[];
-$receipts=isset($supplierTotals['received'],$supplierTotals['expected'])
-    ? $supplierTotals['received'].' из '.$supplierTotals['expected'] : '—';
 $receiptsExpected=(int)($supplierTotals['expected']??0);
 $hasReceiptAmounts=$receiptsExpected===0 || (int)($supplierTotals['missing']??0)<$receiptsExpected;
 $requiresReview=array_sum($ipData['incomplete']??[]) || ($collections['review']['invoice_count']??0)>0;
@@ -26,15 +18,6 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
 ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Переменные расходы · часть 1</h2></header>
-  <nav class="vitrine-catalog-actions" aria-label="Листы переменных расходов">
-    <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($ipUrl($ipSelected,$month)) ?>"<?= !$calculation ? ' aria-current="page"' : '' ?>>
-      <?php if (!$calculation): ?><strong>Отчёт</strong><?php else: ?>Отчёт<?php endif; ?>
-    </a>
-    <span class="cell-muted" aria-hidden="true">│</span>
-    <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($ipUrl($ipSelected,$month,true)) ?>"<?= $calculation ? ' aria-current="page"' : '' ?>>
-      <?php if ($calculation): ?><strong>Расчёт</strong><?php else: ?>Расчёт<?php endif; ?>
-    </a>
-  </nav>
   <?php if (count($ipReport['months'])>1): ?>
   <nav class="vitrine-catalog-actions" aria-label="Расчётный месяц">
     <?php foreach ($ipReport['months'] as $availableMonth): ?>
@@ -45,14 +28,6 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
     <?php endforeach; ?>
   </nav>
   <?php endif; ?>
-  <p class="analytics-note">ИП Яковлев А. А. · Период <?= $escape(substr($month,5).'.'.substr($month,0,4)) ?>.
-    Расчёт на <?= $escape(workspace_ip_report_date($ipData['as_of'])) ?>.
-  </p>
-  <p class="analytics-note">Квитанции <?= $escape($receipts) ?>.
-    <?= $paymentDate===null ? 'Выписка для сверки оплат отсутствует.'
-        : 'Оплаты по выписке на '.$escape(workspace_ip_report_date($paymentDate)).'.' ?>
-    <?php if ($loadedAt!==null): ?>Выписка 1С загружена <?= $escape($loadedAt) ?>.<?php endif; ?>
-  </p>
   <?php if ($requiresReview): ?>
     <p class="analytics-note"><strong>Часть данных на сверке.</strong> Суммы приведены по известным значениям.</p>
   <?php endif; ?>
@@ -68,13 +43,16 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
         ['Осталось без компенсации',null,$hasReceiptAmounts ? $uncompensated : null],
     ];
     $renderIpTable('Начисления и счета',['Показатель','Счетов','Сумма, ₽'],$summary,[1,2],
-        ['Всего выставлено с НДС',$invoiceCount,$ipMoney($totals['posted']??null)]);
+        ['Всего выставлено с НДС',$invoiceCount,$ipMoney($totals['posted']??null)],layoutPart:'charges');
+    $paidCount=isset($collections['paid']['invoice_count']) ? (int)$collections['paid']['invoice_count'] : null;
+    $fullyPaid=workspace_ip_report_minor_label(workspace_ip_fully_paid_total($postedRows,$paidCount));
     $payments=[
         ['Поступило оплат, включая частичные',null,$ipMoney($totals['paid']??null)],
-        ['Полностью оплачено',$collections['paid']['invoice_count']??null,null],
-        ['Ждёт оплаты · остаток',$collections['waiting']['invoice_count']??null,$ipMoney($collections['waiting']['amount']??null)],
-        ['Просрочено · остаток',$collections['overdue']['invoice_count']??null,$ipMoney($collections['overdue']['amount']??null)],
+        ['Полностью оплачено',$paidCount,$fullyPaid],
+        ['Ждёт оплаты',$collections['waiting']['invoice_count']??null,$ipMoney($collections['waiting']['amount']??null)],
     ];
+    $overdueRow=count($payments);
+    $payments[]=['Просрочено',$collections['overdue']['invoice_count']??null,$ipMoney($collections['overdue']['amount']??null)];
     if ($collections['review']['invoice_count']??0) {
         $unknown=$collections['review']['unknown_balance_count']??0;
         $reviewCount=$collections['review']['invoice_count'];
@@ -83,7 +61,8 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
     }
   ?>
   <h3 class="analytics-appendix-title">Оплата счетов</h3>
-  <?php $renderIpTable('Оплата счетов',['Показатель','Счетов','Сумма, ₽'],$payments,[1,2]); ?>
+  <?php $renderIpTable('Оплата счетов',['Показатель','Счетов','Сумма, ₽'],$payments,[1,2],
+      alertAmounts:[$overdueRow=>2],layoutPart:'payments'); ?>
   <p class="analytics-note"><strong>Контроль начислений, НДС и оплат</strong> · <?= $escape($checkLabel) ?>.</p>
   <p class="analytics-note">К распределению входят текущие начисления и положительные перерасчёты поставщиков.</p>
   <?php else:
@@ -111,20 +90,17 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
         $ipMoney($totals['posted_vat']??null),$ipMoney($totals['posted']??null),$ipMoney($totals['paid']??null),
         $ipMoney($totals['balance']??null),'',''];
   ?>
-  <?php if ($coverageStart!=='—' && $coverageEnd!=='—'): ?>
-    <p class="analytics-note">Выписка охватывает период с <?= $escape($coverageStart) ?> по <?= $escape($coverageEnd) ?>.</p>
-  <?php endif; ?>
-  <?php $renderIpTable('Квитанции и расчёт аренды',['Квитанции и расчёт аренды','Значение'],$calcRows,[1]); ?>
+  <?php $renderIpTable('Квитанции и расчёт аренды',['Квитанции и расчёт аренды','Значение'],$calcRows,[1],layoutPart:'rental-cost'); ?>
   <h3 class="analytics-appendix-title">Счета 1С</h3>
   <?php $renderIpTable('Счета 1С',
       ['Счёт 1С','Дата счёта','До НДС','НДС','С НДС','Оплачено','Остаток','Просрочка с, если не оплачен','Статус'],
-      $invoiceRows,[2,3,4,5,6],$invoiceTotal,[],2); ?>
+      $invoiceRows,[2,3,4,5,6],$invoiceTotal,[],2,layoutPart:'invoices'); ?>
   <h3 class="analytics-appendix-title">Контрольные разницы</h3>
   <?php $renderIpTable('Контрольные разницы',['Проверка','Разница'],[
       ['Начисления и распределение',workspace_ip_report_minor_label($checks[0])],
       ['Счета до НДС и с НДС',workspace_ip_report_minor_label($checks[1])],
       ['Счета и суммы по статусам',workspace_ip_report_minor_label($checks[2])],
       ['Счета и количество по статусам',$checks[3]],
-  ],[1]); ?>
+  ],[1],layoutPart:'checks'); ?>
   <?php endif; ?>
 </section>

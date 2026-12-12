@@ -32,22 +32,10 @@ foreach ($ipData['subtotals']??[] as $item) {
     };
     $vacancySubtotals[$lastRowByType[$type]]=$vacancyTotalRow($item,$label);
 }
-$missingRent=max(0,(int)($ipData['totals']['count']??0)-(int)($ipData['totals']['with_rent']??0));
-$missingArea=max(0,(int)($ipData['totals']['count']??0)-(int)($ipData['totals']['with_area']??0));
-$missingDays=count(array_filter($ipData['rows'],static fn(array $row): bool=>($row['vacant_days']??null)===null));
 ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Свободные площади</h2></header>
-  <p class="analytics-note">ИП Яковлев А. А. · На <?= $escape(workspace_ip_report_date($ipData['as_of'])) ?></p>
-  <p class="analytics-note">Итоги по известным ставкам. Ставки с НДС, если он предусмотрен договором. «—» — нет данных.</p>
-  <?php if ($missingRent || $missingArea || $missingDays): ?>
-    <p class="analytics-note">
-      <?= $missingRent ? 'Нет подтверждённой ставки · '.$missingRent.'.' : '' ?>
-      <?= $missingArea ? 'Нет площади · '.$missingArea.'.' : '' ?>
-      <?= $missingDays ? 'Нет срока простоя · '.$missingDays.'.' : '' ?>
-    </p>
-  <?php endif; ?>
   <?php $renderIpTable('Свободные объекты',
       ['Объект','Тип объекта','Этаж','Площадь, м²','Последний арендатор','Период последней аренды','Последняя аренда, ₽/мес.','Простой, дней'],
-      $vacancyRows,[3,6,7],$vacancyTotalRow($ipData['totals'],'Всего'),$vacancySubtotals,3); ?>
+      $vacancyRows,[3,6,7],$vacancyTotalRow($ipData['totals'],'Всего'),$vacancySubtotals,3,layoutPart:'objects'); ?>
 </section>

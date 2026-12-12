@@ -90,6 +90,7 @@ if (workspace_ip_report_decimal(null,'₽')!=='—' || workspace_ip_report_decim
 
 $ipReport=['month'=>'2026-11','months'=>['2026-11']];
 $ipSelected=$expenses;
+$ipCalculation=false;
 $ipUrl=static fn(string $id,?string $month=null,bool $calculation=false): string=>'/ip-reports?'.http_build_query([
     'report'=>$id,'month'=>$month,'view'=>$calculation ? 'calculation' : null,
 ]);
@@ -115,25 +116,33 @@ $ipData=['as_of'=>'2026-12-10','payment_as_of'=>'2026-12-10','overdue_business_d
 $escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
 $tables=[];
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
-    array $subtotals=[],int $labelSpan=1) use (&$tables): void {
-    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan');
+    array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='') use (&$tables): void {
+    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart');
 };
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
 $summary=ob_get_clean();
 if ($tables['Начисления и счета']['total']!==['Всего выставлено с НДС',3,'6 750 ₽']
     || $tables['Оплата счетов']['rows'][0]!==['Поступило оплат, включая частичные',null,'2 050 ₽']
-    || $tables['Оплата счетов']['rows'][1]!==['Полностью оплачено',1,null]
+    || $tables['Оплата счетов']['rows'][1]!==['Полностью оплачено',1,'1 050 ₽']
+    || $tables['Оплата счетов']['rows'][2]!==['Ждёт оплаты',1,'2 100 ₽']
+    || $tables['Оплата счетов']['rows'][3]!==['Просрочено',1,'2 600 ₽'] || $tables['Оплата счетов']['alertAmounts']!==[3=>2]
+    || str_contains($summary,'ИП Яковлев') || str_contains($summary,'Оплаты по выписке')
     || !str_contains($summary,'Сходятся') || isset($tables['Счета 1С'])) {
     throw new RuntimeException('Workbook summary must distinguish payment totals from fully paid counts');
 }
+if (workspace_ip_fully_paid_total($ipData['rows'],2)!==null
+    || workspace_ip_fully_paid_total([],0)!==0
+    || workspace_ip_fully_paid_total([['collection_status'=>'paid','paid'=>null]],1)!==null) {
+    throw new RuntimeException('Fully paid amount must reflect complete evidence for the paid count');
+}
 
-$_GET['view']='calculation';
+$ipCalculation=true;
 $tables=[];
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
 ob_end_clean();
-unset($_GET['view']);
+$ipCalculation=false;
 $invoices=$tables['Счета 1С']['rows'];
 if (count($invoices)!==3 || $invoices[0][7]!==null || $invoices[1][7]!=='07.12.2026'
     || $invoices[2][7]!=='14.12.2026' || $invoices[1][2]!=='3 500 ₽'

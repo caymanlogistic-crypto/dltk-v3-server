@@ -1,13 +1,21 @@
 <?php
 $ipReport=$ipReport??null;
 $ipSelected=$ipReport['report']??(is_string($_GET['report']??null) ? $_GET['report'] : array_key_first(WORKSPACE_IP_REPORTS));
-$ipUrl=static function(string $report,?string $month=null,bool $calculation=false) use ($viewUrl): string {
+$ipCalculation=($_GET['view']??null)==='calculation';
+$ipWidthScope=($_GET['layoutScope']??null)==='system' && workspace_role_matrix_can('display.defaults')
+    ? 'system' : (workspace_role_matrix_can('display.personal') ? 'personal' : 'readonly');
+$ipUrl=static function(string $report,?string $month=null,bool $calculation=false) use ($viewUrl,$ipWidthScope): string {
     $query=['report'=>$report];
     if ($month!==null) $query['month']=$month;
     if ($calculation) $query['view']='calculation';
+    if ($ipWidthScope==='system') $query['layoutScope']='system';
     return $viewUrl('/ip-reports?'.http_build_query($query));
 };
-$renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,array $subtotals=[],int $labelSpan=1) use ($escape): void {
+$renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
+    array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='') use ($escape,$ipSelected,$ipWidthScope): void {
+    $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$ipSelected][$layoutPart]??[];
+    $layout=['direction'=>'ip','report'=>$ipSelected,'part'=>$layoutPart];
+    if ($ipWidthScope==='system') $layout['layoutScope']='system';
     $renderTotal=static function(array $row,string $class) use ($escape,$amounts,$labelSpan): void { ?>
       <tr class="<?= $class ?>">
         <th scope="row" colspan="<?= $labelSpan ?>"><?= $escape($row[0]) ?></th>
@@ -16,18 +24,26 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
         <?php endforeach; ?>
       </tr>
     <?php }; ?>
-    <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0">
+    <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
+         data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>">
       <table class="ws-table" aria-label="<?= $escape($label) ?>">
+        <colgroup>
+          <?php foreach ($weights as $weight): ?><col data-ip-column-weight="<?= $weight ?>"><?php endforeach; ?>
+        </colgroup>
         <thead><tr>
           <?php foreach ($headings as $index=>$caption): ?>
-            <th scope="col"<?= in_array($index,$amounts,true) ? ' class="analytics-amount"' : '' ?>><?= $escape($caption) ?></th>
+            <th scope="col"<?= in_array($index,$amounts,true) ? ' class="analytics-amount"' : '' ?>><span class="vitrine-column-label"><?= $escape($caption) ?></span></th>
           <?php endforeach; ?>
         </tr></thead>
         <tbody>
           <?php foreach ($rows as $rowIndex=>$row): ?>
           <tr>
             <?php foreach ($row as $index=>$value): ?>
-            <td class="<?= in_array($index,$amounts,true) ? 'analytics-amount' : 'analytics-wrap-text' ?>"><?= $escape((string)($value??'—')) ?></td>
+            <td class="<?= in_array($index,$amounts,true) ? 'analytics-amount' : 'analytics-wrap-text' ?>">
+              <?php if (($alertAmounts[$rowIndex]??null)===$index && $value!==null && $value!=='—'): ?>
+                <strong class="analytics-amount-warning"><?= $escape((string)$value) ?></strong>
+              <?php else: ?><?= $escape((string)($value??'—')) ?><?php endif; ?>
+            </td>
             <?php endforeach; ?>
           </tr>
           <?php if (isset($subtotals[$rowIndex])) $renderTotal($subtotals[$rowIndex],'analytics-group-subtotal'); ?>
@@ -56,6 +72,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>"></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
+      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=8',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
@@ -64,7 +82,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
 <a class="vitrine-skip" href="#workspace">К отчётам ИП</a>
 <div class="app app--workspace">
   <?php require __DIR__.'/vitrine-topbar.php'; ?>
-  <main class="content ui-detail-card analytics-page ip-reports-page" id="workspace" tabindex="-1">
+  <main class="content ui-detail-card analytics-page ip-reports-page" id="workspace" tabindex="-1" data-analytics-width-scope="<?= $ipWidthScope ?>">
     <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Отчёты ИП">
       <h1><strong>ИП</strong></h1>
       <nav class="vitrine-catalog-actions" aria-label="Отчёты ИП">
@@ -78,9 +96,23 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
           </span>
         <?php endforeach; ?>
       </nav>
+      <?php if ($ipSelected==='variable-expenses-part-one'): ?>
+      <nav class="vitrine-catalog-actions" aria-label="Листы переменных расходов" data-analytics-tabs>
+        <?php foreach ([0=>'Отчёт',1=>'Расчёт'] as $calculation=>$label):
+            $active=(bool)$calculation===$ipCalculation; ?>
+          <span class="vitrine-catalog-actions">
+            <?php if ($calculation): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
+            <a class="vitrine-tariff-back analytics-tab"
+               href="<?= $escape($ipUrl($ipSelected,$ipReport['month']??null,(bool)$calculation)) ?>"<?= $active ? ' aria-current="page"' : '' ?>>
+               <?php if ($active): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
+            </a>
+          </span>
+        <?php endforeach; ?>
+      </nav>
+      <?php endif; ?>
     </section>
     <div class="table-scroll">
-      <div class="ws-main">
+      <div class="ws-main" id="ws-content" data-vitrine-ip-reports>
         <div class="analytics-layout">
           <?php if ($ipReport===null): ?>
           <section class="analytics-list">

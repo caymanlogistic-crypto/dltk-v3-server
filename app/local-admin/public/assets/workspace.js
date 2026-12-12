@@ -45,6 +45,20 @@
    window.VitrinePageNavigation?.waitFor(ready);
    return;
  }
+ if (root.hasAttribute('data-vitrine-ip-reports')) {
+   const {attachColumns}=window.WorkspaceAnalyticsColumns.create(api,error);
+   const editable=root.closest('.analytics-page').dataset.analyticsWidthScope!=='readonly';
+   for (const wrap of root.querySelectorAll('[data-ip-column-layout]')) {
+     const table=wrap.querySelector('table');
+     const columns=Array.from(table.querySelectorAll('col'));
+     const headers=Array.from(table.tHead.rows[0].cells);
+     if (columns.length!==headers.length) continue;
+     const weights=columns.map(column=>Number(column.dataset.ipColumnWeight));
+     table.dataset.ipColumnsReady='';
+     attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable});
+   }
+   return;
+ }
  function modal(title){const d=el('dialog','ws-dialog'),h=el('header','modal-head'),b=el('div','modal-body'),f=el('footer','modal-foot');h.append(el('h2','',title),button('Закрыть',()=>d.close()));d.append(h,b,f);document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();return{d,b,f};}
  const roleName=r=>typeof r==='string'?r:r.name;
  async function history(){let cursor=null,loadVersion=0;root.replaceChildren();const toolbar=el('div','ws-toolbar'),tab=select('Таблица',[{value:'',label:'Все таблицы'},...boot.tables.map(t=>({value:t.slug,label:t.title}))],params.get('table')||''),row=input('Номер строки','number',params.get('row')||'');row.field.min='1';const users=root.hasAttribute('data-employee-filter') ? await api('users') : null;

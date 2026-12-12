@@ -8,6 +8,16 @@ const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
     'variable-expenses-part-one'=>'Переменные расходы · часть 1',
 ];
+const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
+    'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
+    'variable-expenses-part-one'=>[
+        'charges'=>[62,13,25],
+        'payments'=>[62,13,25],
+        'rental-cost'=>[72,28],
+        'invoices'=>[12,11,11,10,11,11,11,16,13],
+        'checks'=>[72,28],
+    ],
+];
 
 function workspace_ip_reports_request(string $suffix=''): array {
     $config=runtime_config();
@@ -168,6 +178,20 @@ function workspace_ip_expense_receipt_total(array $totals): ?int {
     $current=workspace_trip_amount_minor($totals['current_charges']??null);
     $positive=workspace_trip_amount_minor($totals['positive_adjustments']??null);
     return $current===null || $positive===null ? null : $current+$positive;
+}
+
+function workspace_ip_fully_paid_total(array $postedRows,?int $expectedCount): ?int {
+    if ($expectedCount===null) return null;
+    $count=0;
+    $total=0;
+    foreach ($postedRows as $row) {
+        if (($row['collection_status']??null)!=='paid') continue;
+        $amount=workspace_trip_amount_minor($row['paid']??null);
+        if ($amount===null) return null;
+        $count++;
+        $total+=$amount;
+    }
+    return $count===$expectedCount ? $total : null;
 }
 
 function workspace_ip_expense_controls(array $data,int $invoiceCount): array {

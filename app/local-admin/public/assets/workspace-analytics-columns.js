@@ -355,7 +355,7 @@
       }
       if (editable) headers.forEach((header,index)=>{
         grips.push(window.VitrineColumnResize.attach(header,{
-          label:header.title,
+          label:header.querySelector('.vitrine-column-label')?.textContent.trim() || header.title,
           read:()=>header.getBoundingClientRect().width,
           minimum:min,
           maximum:max,

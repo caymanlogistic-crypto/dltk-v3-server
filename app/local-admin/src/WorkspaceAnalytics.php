@@ -32,11 +32,19 @@ function workspace_analytics_width_preferences(array $query,?array $body): array
     $direction=workspace_analytics_selection($query,'direction');
     $report=workspace_analytics_selection($query,'report');
     $part=workspace_analytics_selection($query,'part');
-    if (!in_array($direction,['freight','terminal'],true) || !isset(WORKSPACE_ANALYTICS_REPORTS[$report]) ||
+    $lastColumn=$part==='divider' ? 0 : 23;
+    if ($direction==='ip') {
+        require_once __DIR__.'/WorkspaceIpReports.php';
+        $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$report][$part]??null;
+        if ($weights===null) throw new ApiError('analytics_widths','Таблица отчёта не найдена.',404);
+        workspace_role_matrix_require('ip.reports.view');
+        $lastColumn=count($weights)-1;
+    } elseif (!in_array($direction,['freight','terminal'],true) || !isset(WORKSPACE_ANALYTICS_REPORTS[$report]) ||
         !in_array($part,[...WORKSPACE_ANALYTICS_COLUMN_PARTS,'divider'],true)) {
         throw new ApiError('analytics_widths','Таблица отчёта не найдена.',404);
+    } else {
+        workspace_analytics_require_tab(workspace_analytics_access_scope(),$direction,$report);
     }
-    workspace_analytics_require_tab(workspace_analytics_access_scope(),$direction,$report);
     $hasPersonalOrder=$direction==='freight' && $report==='managers' && $part==='secondary' &&
         ($query['layoutScope']??null)!=='system';
     $writeOrder=false;
@@ -55,7 +63,7 @@ function workspace_analytics_width_preferences(array $query,?array $body): array
         }
     }
     $grid=['slug'=>'analytics','directoryKey'=>implode('_',['analytics',$direction,$report,$part]),
-        'columns'=>array_map(static fn(int $index): array=>['letter'=>'c'.$index],range(0,$part==='divider' ? 0 : 23))];
+        'columns'=>array_map(static fn(int $index): array=>['letter'=>'c'.$index],range(0,$lastColumn))];
     $preferences=workspace_preferences($grid,$writeOrder ? null : $body);
     $result=['widths'=>(object)$preferences['settings']['widths'],
         'defaults'=>(object)($preferences['layoutDefaults']['settings']['widths']??[])];
