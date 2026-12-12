@@ -71,3 +71,12 @@ CREATE TABLE IF NOT EXISTS carrier_invoice_allocations (
     KEY carrier_invoice_allocations_invoice (register_id),
     CONSTRAINT carrier_invoice_allocation_parent FOREIGN KEY (register_id) REFERENCES carrier_register_invoices(register_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS carrier_invoice_undo_retired (
+    batch_id BIGINT UNSIGNED PRIMARY KEY,
+    register_id BIGINT UNSIGNED NOT NULL,
+    CONSTRAINT carrier_invoice_undo_batch FOREIGN KEY (batch_id) REFERENCES workspace_undo_batches(id) ON DELETE CASCADE,
+    CONSTRAINT carrier_invoice_undo_register FOREIGN KEY (register_id) REFERENCES carrier_trip_registers(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO workspace_meta (`key`,value) VALUES ('carrier_invoice_undo_v1','true');

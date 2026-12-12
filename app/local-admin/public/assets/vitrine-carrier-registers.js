@@ -30,6 +30,7 @@
   const editedInvoiceFields=new Set();
   const adjustmentDrafts=new Map();
   const paymentDrafts=new Map();
+  const manualTripLabels=new Map();
   const tripForm=q('create-form');
   const dialog=q('dialog');
   let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[],invoiceCarriers=[],invoiceCarrier='';
@@ -114,10 +115,11 @@
       if (emptyText) empty.textContent=emptyText;
     }
   }
-  function mountSelect(where,options,value,label,onSelect) {
-    const select=window.VitrineSelect.create(options,value,{searchable:true,showLabels:true,onSelect});
+  function mountSelect(where,options,value,label,onSelect,settings={}) {
+    const select=window.VitrineSelect.create(options,value,{searchable:true,showLabels:true,onSelect,...settings});
     select.field.setAttribute('aria-labelledby',label);
     where.replaceChildren(select.element);
+    return select;
   }
   function endpoint(params={}) {
     const url=new URL(root.dataset.endpoint,location.href);
@@ -645,11 +647,13 @@
     gridRows('result-rows',review.lines.map((line,index)=>{
       const selected=q('incoming').rows[index]?.querySelector('[name=choice]')?.value;
       const trip=byId.get(selected ? Number(selected) : line.recordId);
-      const proposed=trip ? '№ '+trip.row+' · '+trip.values.H+' · '+date(trip.date) : '—';
+      const proposed=trip ? '№ '+trip.row+' · '+trip.values.H+' · '+date(trip.date) : manualTripLabels.get(selected)??'—';
       const label=line.state==='absent' ? '—' : [line.ordinal || index+1,line.container,date(line.date)].join(' · ');
       const expected=line.expectedRate===null ? null : line.expectedRate+line.expectedIdle;
       const claimed=line.rate===null || line.idle===null ? null : line.rate+line.idle;
-      const result=node('span',selected && manualPending ? 'Рейс выбран. Нужна повторная сверка' : explanations[line.state]);
+      const state=selected && manualPending ? 'Рейс выбран. Нужна повторная сверка' :
+        line.sentRate!==undefined ? 'В отправленном реестре '+cash(line.sentRate+line.sentIdle)+' ₽' : explanations[line.state];
+      const result=node('span',state);
       if (register.canReview && isOpen() && ['invalid','missing','ambiguous','duplicate'].includes(line.state)) {
         const choose=button('Выбрать рейс',()=>selectTripForLine(index,line,choose));
         result.append(' ',choose);
@@ -661,22 +665,70 @@
     const target=q('incoming').rows[index];
     if (!target) return;
     const available=register.snapshot.trips.filter(trip=>!line.candidates?.length || line.candidates.includes(trip.id));
-    const options=[{value:'',label:'Выберите рейс'},...available.map(trip=>({value:String(trip.id),label:'№ '+trip.row+' · '+trip.values.H+' · '+date(trip.date)}))];
+    const queryKey=value=>value.replace(/^(?:№|рейс)\s*/iu,'').replace(/[\s\p{Pd}]+/gu,'').toUpperCase();
+    const hint={value:'',label:register.standalone ? 'Номер рейса или контейнер' : 'Выберите рейс'};
+    const optionLabels=new Map();
+    const option=trip=>{
+      const container=trip.container??trip.values.H;
+      const id=String(trip.id);
+      const label='№ '+trip.row+' · '+container+' · '+date(trip.date);
+      optionLabels.set(id,label);
+      return {value:id,label,search:queryKey(container)+' '+trip.row};
+    };
+    const options=[hint,...available.map(option)];
     let chosen='';
     const caption=node('p','Рейс для строки '+(line.ordinal||index+1));
     caption.id='carrier-invoice-trip-choice';
     const place=node('div');
     const confirm=dialog.querySelector('[value=confirm]');
-    mountSelect(place,options,'',caption.id,value=>{chosen=value;confirm.disabled=!value;});
+    const feedback=node('p');
+    feedback.setAttribute('role','status');
+    const select=mountSelect(place,options,'',caption.id,value=>{
+      chosen=value;
+      confirm.disabled=!value;
+    },{searchKey:queryKey});
+    let timer=null,sequence=0;
+    if (register.standalone) {
+      const id=register.id;
+      select.field.addEventListener('input',()=>{
+        chosen='';
+        confirm.disabled=true;
+        window.clearTimeout(timer);
+        const query=select.field.value.trim();
+        const request=++sequence;
+        if (!query) {
+          select.replaceOptions(options,'');
+          select.open();
+          feedback.textContent='';
+          return;
+        }
+        timer=window.setTimeout(async()=>{
+          try {
+            const {trips}=await api('manual-trips',null,{id,q:query});
+            if (request!==sequence || !dialog.open) return;
+            select.replaceOptions([hint,...trips.map(option)],undefined);
+            select.open();
+            feedback.textContent=trips.length ? '' : 'Рейсы не найдены. Проверьте номер рейса или контейнер.';
+          } catch (error) {
+            if (request===sequence && dialog.open) feedback.textContent=error.message;
+          }
+        },250);
+      });
+    }
     confirm.disabled=true;
     try {
-      const response=getConfirm('Уточнить рейс',[caption,place],'Связать',opener);
+      const response=getConfirm('Уточнить рейс',[caption,place,feedback],'Связать',opener);
       place.querySelector('[role=combobox]').focus();
       if (!await response || !chosen) return;
       target.querySelector('[name=choice]').value=chosen;
+      manualTripLabels.set(chosen,optionLabels.get(chosen));
       target.querySelector('input').focus();
       markDirty(true);
-    } finally {confirm.disabled=false;}
+    } finally {
+      window.clearTimeout(timer);
+      sequence++;
+      confirm.disabled=false;
+    }
   }
   function renderDetail(data,preserve=false) {
     register=data;
@@ -688,6 +740,7 @@
       q('upload').reset();
       draftDirty=false;
       manualPending=false;
+      manualTripLabels.clear();
       source=review?.source==='snapshot' ? 'snapshot' : String(review?.fileId??
         (register.canCompareSnapshot && !register.files.length ? 'snapshot' : ''));
       if (review) {

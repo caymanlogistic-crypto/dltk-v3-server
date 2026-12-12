@@ -221,17 +221,20 @@ function workspace_carrier_invoice_candidate_snapshot(array $table,array $regist
     $from=[];
     $containers=[];
     $undated=[];
+    $chosen=[];
     foreach ($lines as $line) {
         if (!is_array($line)) continue;
         $date=workspace_carrier_register_date($line['date']??null);
         if ($date) $from[]=$date;
+        $choice=filter_var($line['choice']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($choice) $chosen[$choice]=true;
         $container=workspace_carrier_register_container($line['container']??null);
         if ($container!=='') {
             $containers[$container]=true;
             if (!$date) $undated[$container]=true;
         }
     }
-    if (!$from && !$undated) return $snapshot;
+    if (!$from && !$undated && !$chosen) return $snapshot;
     $carrier=workspace_carrier_register_carrier($table,(int)$register['carrier_id']);
     $candidates=[];
     if ($from) {
@@ -240,12 +243,28 @@ function workspace_carrier_invoice_candidate_snapshot(array $table,array $regist
         $candidates=workspace_carrier_register_trip_query($table,$carrier,$start,$end);
     }
     if ($undated) $candidates+=workspace_carrier_register_trip_query($table,$carrier,'1000-01-01','9999-12-31',containers:$undated);
+    $explicit=$chosen ? workspace_carrier_register_trip_query($table,$carrier,'1000-01-01','9999-12-31',array_keys($chosen)) : [];
+    $candidates=$explicit+$candidates;
     foreach ($candidates as &$trip) $trip+=['idle'=>0,'overweight'=>0];
     unset($trip);
     $matching=array_filter($candidates,static fn(array $trip): bool=>
         isset($containers[workspace_carrier_register_container($trip['values']['H']??'')]));
-    $snapshot['trips']=array_values(array_slice($matching+$candidates,0,500,true));
+    $snapshot['trips']=array_values(array_slice(array_intersect_key($candidates,$chosen)+$matching+$candidates,0,500,true));
     return $snapshot;
+}
+
+function workspace_carrier_invoice_search_manual_trips(array $table,int $id,string $query): array {
+    $register=workspace_carrier_register_read($id);
+    workspace_carrier_invoice_require_review($table,$register);
+    if (!workspace_carrier_invoice_intake($id) || !(int)$register['carrier_id'] || in_array($register['status'],['posted','cancelled'],true)) {
+        return [];
+    }
+    $query=workspace_carrier_register_container(preg_replace('/^(?:№|рейс)\s*/ui','',$query)??'');
+    if (!preg_match('/^(?:[0-9]{1,9}|[A-Z0-9]{4,24})$/D',$query)) return [];
+    $carrier=workspace_carrier_register_carrier($table,(int)$register['carrier_id']);
+    $matches=workspace_carrier_register_trip_query($table,$carrier,'1000-01-01','9999-12-31',search:$query);
+    return array_values(array_map(static fn(array $trip): array=>['id'=>$trip['id'],'row'=>$trip['row'],'date'=>$trip['date'],
+        'container'=>$trip['values']['H']??''],$matches));
 }
 
 function workspace_carrier_invoice_save_header(array $table,array $body): array {

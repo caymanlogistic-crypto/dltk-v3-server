@@ -77,7 +77,7 @@ function workspace_carrier_register_trip_scope(array $raw,array $carrier): bool 
 }
 
 function workspace_carrier_register_trip_query(array $table,array $carrier,string $from,string $to,?array $selected=null,
-    ?array $containers=null): array {
+    ?array $containers=null,?string $search=null): array {
     $condition=$selected===null ? '' : ' AND r.id IN ('.implode(',',array_fill(0,count($selected),'?')).')';
     $records=wquery("SELECT r.id,r.row_num,r.values_json FROM records r
         LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
@@ -91,11 +91,15 @@ function workspace_carrier_register_trip_query(array $table,array $carrier,strin
     foreach ($records as $record) {
         $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
         $date=workspace_carrier_register_date($raw['F']??null);
-        if ($containers!==null && !isset($containers[workspace_carrier_register_container($raw['H']??null)])) continue;
+        $container=workspace_carrier_register_container($raw['H']??null);
+        if ($containers!==null && !isset($containers[$container])) continue;
+        if ($search!==null && !(ctype_digit($search) && (int)$search===(int)$record['row_num'])
+            && (strlen($search)<4 || !str_contains($container,$search))) continue;
         if ($date && $date>=$from && $date<=$to && workspace_carrier_register_trip_scope($raw,$carrier)) {
             $indexed[(int)$record['row_num']]=['id'=>(int)$record['id'],'date'=>$date];
         }
     }
+    if ($search!==null) $indexed=array_slice($indexed,0,50,true);
     $result=[];
     $fields=array_fill_keys(['A','E','F','G','H','I','J','K','M','O','P','S','W','Y','CW','CX','DL','DM'],true);
     foreach (array_chunk(array_keys($indexed),200) as $numbers) {
@@ -426,6 +430,7 @@ function workspace_carrier_registers_api(): never {
             'diadoc'=>['documents'=>workspace_carrier_register_diadoc_options($id)],
             'adjustments'=>workspace_carrier_invoice_adjustments($id ?: null),
             'payments'=>workspace_carrier_payment_rows($id),
+            'manual-trips'=>['trips'=>workspace_carrier_invoice_search_manual_trips($table,$id,workspace_carrier_register_search_query())],
             'diadoc-notices'=>['notices'=>workspace_carrier_invoice_diadoc_notices($table)],
             default=>throw new ApiError('not_found','Действие не найдено.',404),
         });

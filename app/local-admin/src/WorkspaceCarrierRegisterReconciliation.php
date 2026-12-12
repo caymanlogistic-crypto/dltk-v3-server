@@ -128,14 +128,26 @@ function workspace_carrier_register_compare(array $table,array $body): array {
             if (!$standalone) {
                 $review['registerTotal']=array_sum(array_map(static fn(array $trip): int=>
                     $trip['rate']+$trip['idle']+$trip['overweight'],$snapshot['trips']));
-                if ($review['total']!==$review['registerTotal']) $review['matched']=false;
+                $sentTrips=array_column($snapshot['trips'],null,'id');
+                $review['registerConflict']=$review['total']!==$review['registerTotal'];
+                foreach ($review['lines'] as &$line) {
+                    $sent=$sentTrips[$line['recordId']]??null;
+                    if ($sent && $line['rate']!==null && $line['idle']!==null && ($sent['rate']!==$line['rate']
+                        || $sent['idle']+$sent['overweight']!==$line['idle'])) {
+                        $line['sentRate']=$sent['rate'];
+                        $line['sentIdle']=$sent['idle']+$sent['overweight'];
+                        $review['registerConflict']=true;
+                    }
+                }
+                unset($line);
+                if ($review['registerConflict']) $review['matched']=false;
             }
             $review['margins']=workspace_carrier_invoice_review_margins($review['lines'],$tripValues);
         }
         $review['source']=$snapshotSource ? 'snapshot' : 'document';
         $review['fileId']=$snapshotSource ? null : $fileId;
         $review['scanReviewed']=($body['scanReviewed']??false)===true;
-        $extracted=$file['extracted'] ? json_decode($file['extracted'],true,512,JSON_THROW_ON_ERROR) : [];
+        $extracted=$file && $file['extracted'] ? json_decode($file['extracted'],true,512,JSON_THROW_ON_ERROR) : [];
         $review['needsScanReview']=($file && (str_starts_with($file['mime'],'image/') || ($extracted['method']??null)==='ocr'))
             && !$review['scanReviewed'];
         if ($review['needsScanReview']) $review['matched']=$review['complete']=false;
@@ -255,6 +267,7 @@ function workspace_carrier_register_post(array $table,array $body,bool $adjust=f
                         $actor['id'],$actor['name'],$reason,wjson($rates)]);
             }
             wquery("UPDATE carrier_trip_registers SET status='posted',posted_at=UTC_TIMESTAMP(6),revision=revision+1 WHERE id=?",[$id]);
+            if (workspace_carrier_invoices_view()) workspace_undo_retire_carrier_invoice((int)$table['id'],$id,$matchById,$adjust);
             workspace_carrier_register_audit($table,$id,$adjust ? 'Принято с корректировкой' : 'Разнесено',
                 ['invoice'=>$review['invoice'],'trips'=>count($trips)]);
             return workspace_carrier_register_details($table,$id);
