@@ -5055,9 +5055,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   outline:2px solid var(--accent) !important;
   outline-offset:-2px;
 }
-.vitrine .ip-reports-page .ws-table { min-inline-size:32rem; }
-.vitrine .ip-reports-page .ws-table:has(thead th:nth-child(5)) { min-inline-size:42rem; }
-.vitrine .ip-reports-page .ws-table:has(thead th:nth-child(12)) { min-inline-size:72rem; }
+.vitrine .ip-reports-page .ws-table { table-layout:auto; min-inline-size:26rem; }
+.vitrine .ip-reports-page .ws-table:has(thead th:nth-child(8)) { min-inline-size:56rem; }
+.vitrine .ip-reports-page .ws-table :is(thead th,tbody th,tfoot th) { white-space:normal; }
 .vitrine .analytics-page .analytics-heading-with-access {
   align-items:flex-start;
   flex-wrap:wrap;

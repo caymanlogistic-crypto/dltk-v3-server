@@ -1,12 +1,21 @@
 <?php
 $ipReport=$ipReport??null;
 $ipSelected=$ipReport['report']??(is_string($_GET['report']??null) ? $_GET['report'] : array_key_first(WORKSPACE_IP_REPORTS));
-$ipUrl=static function(string $report,?string $month=null) use ($viewUrl): string {
+$ipUrl=static function(string $report,?string $month=null,bool $calculation=false) use ($viewUrl): string {
     $query=['report'=>$report];
     if ($month!==null) $query['month']=$month;
+    if ($calculation) $query['view']='calculation';
     return $viewUrl('/ip-reports?'.http_build_query($query));
 };
-$renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null) use ($escape): void { ?>
+$renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,array $subtotals=[],int $labelSpan=1) use ($escape): void {
+    $renderTotal=static function(array $row,string $class) use ($escape,$amounts,$labelSpan): void { ?>
+      <tr class="<?= $class ?>">
+        <th scope="row" colspan="<?= $labelSpan ?>"><?= $escape($row[0]) ?></th>
+        <?php foreach (array_slice($row,$labelSpan,null,true) as $index=>$value): ?>
+          <td<?= in_array($index,$amounts,true) ? ' class="analytics-amount"' : '' ?>><?= $escape((string)($value??'—')) ?></td>
+        <?php endforeach; ?>
+      </tr>
+    <?php }; ?>
     <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0">
       <table class="ws-table" aria-label="<?= $escape($label) ?>">
         <thead><tr>
@@ -15,24 +24,20 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
           <?php endforeach; ?>
         </tr></thead>
         <tbody>
-          <?php foreach ($rows as $row): ?>
+          <?php foreach ($rows as $rowIndex=>$row): ?>
           <tr>
             <?php foreach ($row as $index=>$value): ?>
             <td class="<?= in_array($index,$amounts,true) ? 'analytics-amount' : 'analytics-wrap-text' ?>"><?= $escape((string)($value??'—')) ?></td>
             <?php endforeach; ?>
           </tr>
+          <?php if (isset($subtotals[$rowIndex])) $renderTotal($subtotals[$rowIndex],'analytics-group-subtotal'); ?>
           <?php endforeach; ?>
           <?php if (!$rows): ?>
             <tr><td class="ws-empty" colspan="<?= count($headings) ?>">Нет данных за выбранный период.</td></tr>
           <?php endif; ?>
         </tbody>
         <?php if ($total!==null): ?>
-          <tfoot><tr>
-            <th scope="row"><?= $escape($total[0]) ?></th>
-            <?php foreach (array_slice($total,1,null,true) as $index=>$value): ?>
-              <td<?= in_array($index,$amounts,true) ? ' class="analytics-amount"' : '' ?>><?= $escape((string)($value??'—')) ?></td>
-            <?php endforeach; ?>
-          </tr></tfoot>
+          <tfoot><?php $renderTotal($total,''); ?></tfoot>
         <?php endif; ?>
       </table>
     </div>
