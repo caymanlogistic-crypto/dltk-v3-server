@@ -314,7 +314,7 @@ if ($tripViewFragment) ob_start();
   <?php if (!$directory): ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-statuses.js?view-mount=1&live-window=2'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1&option-labels=1')) ?>"></script>
   <?php if ($filterColumns || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=filter-layer-field&view-mount=2&async-window=1')) ?>"></script>
   <?php endif; ?>
@@ -361,7 +361,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-16&shared-amounts=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-17&shared-amounts=1')) ?>"></script>
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&carrier-registers=1')) ?>"></script>
   <?php if ($terminalTariffs !== null): ?>

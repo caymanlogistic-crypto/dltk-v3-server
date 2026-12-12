@@ -35,10 +35,16 @@
   const tripForm=q('create-form');
   const selectionToolbar=q('selection-toolbar');
   const canPrepare=selectionToolbar.hasAttribute('data-register-preparation');
+  const tripPlural=new Intl.PluralRules('ru');
   const dialog=q('dialog');
   let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[],invoiceCarriers=[],invoiceCarrier='';
   let guardingUnload=false,confirmedNavigation=false,manualPending=false;
   let activeView='list',activeRegisterId=null,viewVersion=0,pendingCreate=null;
+  let carrierSelect=null,tripCounts={},tripCountPeriod='',tripCountRequest=0,tripCountTimer;
+  scope?.cleanup(()=>{
+    tripCountRequest++;
+    window.clearTimeout(tripCountTimer);
+  });
 
   function isCreating() {
     return pendingCreate?.viewVersion===viewVersion;
@@ -160,6 +166,7 @@
     });
   }
   function show(view,id=null) {
+    const returningToList=view==='list' && activeView!=='list';
     if (view!==activeView || id!==activeRegisterId) {
       activeView=view;
       activeRegisterId=id;
@@ -172,6 +179,7 @@
     q('new').hidden=view!=='list';
     syncCreateLock();
     renderSelection();
+    if (returningToList) refreshTripCounts();
     syncLeaveGuard();
     const url=new URL(location.href);
     if (id) {
@@ -241,6 +249,7 @@
     if (canPrepare && !q('carrier').firstElementChild) {
       initializeTripFilters();
       selectionToolbar.hidden=activeView!=='list';
+      refreshTripCounts();
     }
     const rows=data.registers.map((item,index)=>registerRow(item,index,query));
     window.VitrineDisplay.prepareRows(rows);
@@ -268,7 +277,7 @@
     return true;
   }
   function initializeTripFilters() {
-    mountSelect(q('carrier'),[{value:'',label:'Выбрать'},...carriers.map(item=>({value:item.id,label:item.name}))],
+    carrierSelect=mountSelect(q('carrier'),[{value:'',label:'Выбрать'},...carriers.map(item=>({value:item.id,label:item.name}))],
       '','carrier-register-carrier-label',value=>{
         carrier=value;
         q('carrier').querySelector('[role=combobox]').removeAttribute('aria-invalid');
@@ -280,7 +289,7 @@
     renderSelection();
   }
   function openNew() {
-    if (!filtersMatch(selection) || !selection.trips.length) return;
+    if (!currentTripSelection() || !selection.trips.length) return;
     show('create');
     q('select-all').focus();
   }
@@ -306,10 +315,51 @@
     const current=tripFilters();
     return Boolean(filters && filters.carrier===current.carrier && filters.from===current.from && filters.to===current.to);
   }
+  function currentTripSelection() {
+    return filtersMatch(selection) && !selection.stale;
+  }
+  function renderTripCounts() {
+    const labels=new Map();
+    for (const item of carriers) {
+      const count=tripCounts[item.id];
+      if (!Number.isInteger(count)) continue;
+      const unit={one:'рейс',few:'рейса'}[tripPlural.select(count)]??'рейсов';
+      labels.set(String(item.id),item.name+' · '+count+' '+unit);
+    }
+    carrierSelect.setOptionLabels(labels);
+  }
+  function refreshTripCounts(delay=0,clear=false) {
+    if (!carrierSelect) return;
+    window.clearTimeout(tripCountTimer);
+    const request=++tripCountRequest;
+    const {from,to}=tripFilters();
+    const period=from+'/'+to;
+    if (clear || tripCountPeriod!==period) {
+      tripCountPeriod=period;
+      tripCounts={};
+      renderTripCounts();
+    }
+    if (!from || !to || from>to || selectionToolbar.hidden) return;
+    tripCountTimer=window.setTimeout(async()=>{
+      const isCurrent=()=>request===tripCountRequest && !selectionToolbar.hidden;
+      try {
+        const {counts}=await api('trip-counts',null,{from,to});
+        if (!isCurrent()) return;
+        tripCounts=counts;
+        renderTripCounts();
+        if (filtersMatch(selection) && Number.isInteger(counts[selection.carrier]) && counts[selection.carrier]!==selection.trips.length) {
+          selection.stale=true;
+          renderSelection();
+        }
+      } catch {
+        if (isCurrent()) notice('Не удалось обновить число рейсов. Обновите страницу или повторите поиск.','warning');
+      }
+    },delay);
+  }
   function renderSelection() {
     const visible=[...q('trip-rows').querySelectorAll('input[type=checkbox]')];
     const count=visible.filter(control=>control.checked).length;
-    const current=filtersMatch(selection);
+    const current=currentTripSelection();
     q('select-all').disabled=!visible.length || !current;
     q('select-all').checked=visible.length>0 && count===visible.length;
     q('select-all').indeterminate=count>0 && count!==visible.length;
@@ -317,7 +367,9 @@
     const selecting=activeView==='create';
     const tooMany=current && count>500;
     summary.hidden=selectionToolbar.hidden || (!(selection && !current) && !tooMany);
-    if (selection && !current) {
+    if (selection?.stale && filtersMatch(selection)) {
+      summary.textContent='Список рейсов изменился. Нажмите «Найти рейсы», чтобы обновить его.';
+    } else if (selection && !current) {
       summary.textContent='Фильтры изменились. Показан список за '+date(selection.from)+' – '+
         date(selection.to)+'. Нажмите «Найти рейсы», чтобы обновить его.';
     } else if (tooMany) {
@@ -366,6 +418,7 @@
     if (event.target.type==='date') {
       q('filters').elements.to.removeAttribute('aria-invalid');
       renderSelection();
+      refreshTripCounts(180);
     }
   });
   q('filters').addEventListener('submit',event=>{
@@ -390,6 +443,9 @@
       const previous=new Map(selection?.carrier===current.carrier ? tripDraft().map(trip=>[trip.id,trip]) : []);
       selection={...current,trips:result.trips};
       renderTrips(result.trips,previous);
+      tripCounts[current.carrier]=result.trips.length;
+      renderTripCounts();
+      refreshTripCounts();
     },event.submitter);
   });
   q('select-all').addEventListener('change',event=>{
@@ -418,7 +474,7 @@
     const trips=tripDraft().filter(trip=>trip.selected).map(({id,idle,overweight})=>({id,idle,overweight}));
     const startedIn=viewVersion;
     run(async()=>{
-      if (isCreating() || viewVersion!==startedIn || !filtersMatch(selection) || !trips.length) return;
+      if (isCreating() || viewVersion!==startedIn || !currentTripSelection() || !trips.length) return;
       const request={viewVersion:startedIn};
       pendingCreate=request;
       syncCreateLock();
@@ -929,6 +985,7 @@
     q('title').focus();
   }
   async function showCreatedRegister(result,startedIn) {
+    refreshTripCounts(0,true);
     if (viewVersion===startedIn) {
       clearTripSelection();
       try {
@@ -1015,6 +1072,7 @@
       if (!await getConfirm('Отменить реестр?',[node('p','Рейсы снова будут доступны для нового реестра.')],'Отменить реестр',opener)) return;
       const startedIn=viewVersion;
       const result=await mutate('cancel');
+      refreshTripCounts(0,true);
       receiveRegisterChange(startedIn,()=>{renderDetail(result);q('title').focus();});
       notice('Реестр '+result.number+' отменён.');
     },opener);

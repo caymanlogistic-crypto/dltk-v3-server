@@ -71,6 +71,13 @@ function workspace_carrier_register_carriers(array $table): array {
     return $result;
 }
 
+function workspace_carrier_register_preparation_carriers(array $table): array {
+    if (!workspace_carrier_invoices_view()) return workspace_carrier_register_carriers($table);
+    if (!workspace_carrier_invoice_can_prepare()) return [];
+    return array_filter(workspace_carrier_register_carriers($table),
+        static fn(array $carrier): bool=>$carrier['usesRegister'] && $carrier['logist']);
+}
+
 function workspace_carrier_register_trip_scope(array $raw,array $carrier): bool {
     if (workspace_carrier_invoices_view() && (workspace_carrier_invoice_can_prepare() ||
         (workspace_role_matrix_can('trip.carrier-invoice-review') && $carrier['logist']===(int)workspace_current_user()['id']))) return true;
@@ -82,15 +89,23 @@ function workspace_carrier_register_trip_scope(array $raw,array $carrier): bool 
 
 function workspace_carrier_register_trip_query(array $table,array $carrier,string $from,string $to,?array $selected=null,
     ?array $containers=null,?string $search=null): array {
+    return workspace_carrier_register_trip_groups($table,[$carrier['id']=>$carrier],$from,$to,$selected,$containers,$search)[$carrier['id']]??[];
+}
+
+function workspace_carrier_register_trip_groups(array $table,array $carriers,string $from,string $to,?array $selected=null,
+    ?array $containers=null,?string $search=null): array {
+    if (!$carriers || $selected===[]) return [];
+    $profiles=implode(',',array_fill(0,count($carriers),'?'));
     $condition=$selected===null ? '' : ' AND r.id IN ('.implode(',',array_fill(0,count($selected),'?')).')';
-    $records=wquery("SELECT r.id,r.row_num,r.values_json FROM records r
+    $records=wquery("SELECT r.id,r.row_num,r.values_json,carrier.id AS carrier_id FROM records r
         LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
         LEFT JOIN carrier_trip_register_trips registered ON registered.record_id=r.id
+        JOIN catalog_entries carrier ON carrier.id IN ($profiles) AND (ref.entry_id=carrier.id OR
+            (ref.entry_id IS NULL AND LOWER(TRIM(r.values_json->>'$.S'))=LOWER(carrier.name)))
         WHERE r.table_id=? AND r.row_num>1 AND r.archived=FALSE AND ".workspace_archive_row_visible()."
-            AND registered.record_id IS NULL AND (ref.entry_id=? OR
-            (ref.entry_id IS NULL AND LOWER(TRIM(r.values_json->>'$.S'))=LOWER(?)))".$condition.
-            ' ORDER BY r.id'.($selected===null ? '' : ' FOR UPDATE'),
-        [$table['id'],$carrier['id'],$carrier['name'],...($selected??[])])->fetchAll();
+            AND registered.record_id IS NULL".$condition.
+            ' ORDER BY r.id'.($selected===null ? '' : ' FOR UPDATE OF r, ref, registered'),
+        [...array_keys($carriers),$table['id'],...($selected??[])])->fetchAll();
     $indexed=[];
     foreach ($records as $record) {
         $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
@@ -99,8 +114,11 @@ function workspace_carrier_register_trip_query(array $table,array $carrier,strin
         if ($containers!==null && !isset($containers[$container])) continue;
         if ($search!==null && !(ctype_digit($search) && (int)$search===(int)$record['row_num'])
             && (strlen($search)<4 || !str_contains($container,$search))) continue;
-        if ($date && $date>=$from && $date<=$to && workspace_carrier_register_trip_scope($raw,$carrier)) {
-            $indexed[(int)$record['row_num']]=['id'=>(int)$record['id'],'date'=>$date];
+        $carrierId=(int)$record['carrier_id'];
+        if ($date && $date>=$from && $date<=$to && workspace_carrier_register_trip_scope($raw,$carriers[$carrierId])) {
+            $number=(int)$record['row_num'];
+            $indexed[$number]??=['id'=>(int)$record['id'],'date'=>$date,'carriers'=>[]];
+            $indexed[$number]['carriers'][]=$carrierId;
         }
     }
     if ($search!==null) $indexed=array_slice($indexed,0,50,true);
@@ -113,8 +131,10 @@ function workspace_carrier_register_trip_query(array $table,array $carrier,strin
             if ($expected===null || $expected<=0 || trim((string)($values['H']??''))==='' ||
                 preg_match('/отмен/ui',(string)($values['A']??'')) || trim((string)($values['CW']??''))!==''
                 || trim((string)($values['CX']??''))!=='') continue;
-            $source=$indexed[$row['rowIndex']];
-            $result[$source['id']]=$source+['row'=>$row['rowIndex'],'values'=>$values,'rate'=>$expected];
+            ['carriers'=>$eligible,'id'=>$id,'date'=>$date]=$indexed[$row['rowIndex']];
+            foreach ($eligible as $carrierId) {
+                $result[$carrierId][$id]=['id'=>$id,'date'=>$date,'row'=>$row['rowIndex'],'values'=>$values,'rate'=>$expected];
+            }
         }
     }
     return $result;
@@ -414,6 +434,14 @@ function workspace_carrier_registers_api(): never {
         $action=$_GET['action']??'list';
         $id=(int)($_GET['id']??0);
         if ($action==='file') workspace_carrier_register_download($id,(int)($_GET['file']??0));
+        if ($action==='trip-counts') {
+            workspace_role_matrix_require('trip.carrier-invoice-prepare');
+            [$from,$to]=workspace_carrier_register_range($_GET);
+            $carriers=workspace_carrier_register_preparation_carriers($table);
+            $counts=array_replace(array_fill_keys(array_keys($carriers),0),
+                array_map('count',workspace_carrier_register_trip_groups($table,$carriers,$from,$to)));
+            json_response(['counts'=>(object)$counts]);
+        }
         if ($action==='trips') {
             [$from,$to]=workspace_carrier_register_range($_GET);
             $carrier=workspace_carrier_register_carrier($table,$_GET['carrier']??null);
@@ -425,9 +453,7 @@ function workspace_carrier_registers_api(): never {
         }
         json_response(match ($action) {
             'list'=>workspace_carrier_register_list(workspace_carrier_register_search_query())+
-                ['carriers'=>array_values(array_filter(workspace_carrier_register_carriers($table),
-                    static fn(array $carrier): bool=>!workspace_carrier_invoices_view() ||
-                        (workspace_carrier_invoice_can_prepare() && $carrier['usesRegister'] && $carrier['logist']))),
+                ['carriers'=>array_values(workspace_carrier_register_preparation_carriers($table)),
                     'invoiceCarriers'=>workspace_role_matrix_can('trip.carrier-invoice-review') ? array_values(array_filter(
                         workspace_carrier_register_carriers($table),static fn(array $carrier): bool=>workspace_carrier_register_manage_all()
                             || $carrier['logist']===(int)workspace_current_user()['id'])) : []],
