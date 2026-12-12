@@ -80,7 +80,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                     aria-label="<?= $escape('Новая строка на '.$row['tripDraftDate']) ?>"<?php if (isset($row['tripDraftAnchor'])): ?> data-trip-draft-anchor="<?= (int)$row['tripDraftAnchor'] ?>"<?php endif; ?><?php endif; ?>
                 data-row-number="<?= (int)$row['rowIndex'] ?>">
             <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && (($selectableSavedRows && $row['rowIndex']>0) ||
-                !empty($row['selectableDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($rowLabel) ?><?php if (($compactTripRows || !empty($isAvtovyvoz)) && !$exportTripValues): ?>
+                !empty($row['selectableDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($rowLabel) ?><?php if (($compactTripRows || !empty($isAvtovyvoz)) && !$exportTripValues && !isset($row['ezzAction'])): ?>
               <button type="button" class="vitrine-cell-icon" data-trip-copy-details title="Скопировать данные рейса" aria-label="Скопировать данные рейса<?= $blankRowLabel ? '' : ', строка '.$escape($rowLabel) ?>">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
               </button>
@@ -90,6 +90,16 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             <?php foreach ($columns as $column): ?>
             <?php
               $letter = $column['letter'];
+              if (isset($row['ezzAction']) && !$exportTripValues): ?>
+              <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= (int)$row['rowIndex'] ?>"
+                  data-label="<?= $escape($column['label']) ?>" data-kind="text" aria-readonly="true"
+                  data-readonly-cell="" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
+                <?php if ($letter==='EZS' && $row['ezzAction']): ?>
+                  <button class="btn btn-secondary" type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
+                          aria-haspopup="dialog"><?= $escape($row['values'][$letter]) ?></button>
+                <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
+              </td>
+              <?php continue; endif;
               $discountEdit = in_array($letter,['E','F'],true) ? ($row['discountEdit']??null) : null;
               $kind = $row['kinds'][$letter] ?? $column['kind'] ?? 'text';
               if (isset($row['integration'])) {

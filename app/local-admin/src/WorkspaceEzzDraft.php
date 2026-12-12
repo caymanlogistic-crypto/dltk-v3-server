@@ -1,0 +1,156 @@
+<?php
+declare(strict_types=1);
+
+function workspace_ezz_initial_fields(array $table,array $trip,array $row): array {
+    $settings=workspace_client_catalog_metadata('ezz_sender');
+    $links=vitrine_catalog_links($table);
+    $carrierId=(int)($trip['carrier_id']??0);
+    $carrierVisible=$carrierId && isset($links['S']) && workspace_can('catalog',(string)$links['S']['id'],'view',$table['id']);
+    $carrier=$carrierVisible ? workspace_carrier_entry_details($carrierId) : [];
+    $fleet=$carrierVisible ? workspace_client_catalog_metadata('carrier_fleet_'.$carrierId) : [];
+    $boxes=$carrierVisible ? workspace_client_catalog_metadata('ezz_carrier_boxes') : [];
+    $terminalId=(int)($row['references']['E']['id']??0);
+    $terminalAddress='';
+    if ($terminalId && isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
+        $terminal=workspace_client_catalog_metadata('catalog_details_'.$links['E']['id']);
+        $requisites=workspace_terminal_requisite_values($terminal,$terminalId);
+        $terminalAddress=trim((string)($requisites['E']??''));
+        if (str_contains($terminalAddress,"\n")) $terminalAddress='';
+    }
+    $gross=vitrine_grouped_decimal_input((string)($row['values']['J']??''),3)??'';
+    $fields=['number'=>'','date'=>(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d'),
+        'creator'=>(string)($settings['legalName']??''),
+        'shipperName'=>(string)($settings['legalName']??''),'shipperInn'=>(string)($settings['inn']??''),
+        'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>(string)($fleet['legalName']??'') ?: (string)($row['values']['S']??''),
+        'carrierInn'=>(string)($carrier['B']??''),'carrierBox'=>(string)($boxes[$carrierId]??''),
+        'senderParticipant'=>(string)($settings['participantId']??''),
+        'recipientParticipant'=>(string)($carrier['edoId']??''),
+        'supplyAddress'=>$terminalAddress,'supplyTime'=>'',
+        'cargoName'=>(string)($row['values']['AK']??''),'cargoPlaces'=>(string)($row['values']['AJ']??''),
+        'cargoGross'=>str_replace(',','.',preg_replace('/[ \x{00A0}\x{202F}]/u','',$gross)),
+        'points'=>[['address'=>$terminalAddress,'time'=>'']]];
+    foreach ($row['tripUnload']['details']??[] as $point) $fields['points'][]=['address'=>$point['address'],'time'=>''];
+    if (count($fields['points'])===1) $fields['points'][]=['address'=>'','time'=>''];
+    return $fields;
+}
+
+function workspace_ezz_field_definitions(array $data): array {
+    $select=static fn(array $options): array=>['select',120,true,$options];
+    $blocks=[
+        'Контрагенты'=>[
+            'creator'=>['Организация, составившая заказ-заявку','text',1000],
+            'shipperName'=>['Грузоотправитель','text',1000],
+            'shipperInn'=>['ИНН грузоотправителя','inn',12],
+            'shipperBox'=>['Ящик грузоотправителя','uuid',36],
+            'senderParticipant'=>['Идентификатор ЭДО отправителя','participant',46,false],
+            'carrierName'=>['Юридическое наименование перевозчика','text',1000],
+            'carrierInn'=>['ИНН перевозчика','inn',12],
+            'carrierBox'=>['Ящик перевозчика','uuid',36],
+            'recipientParticipant'=>['Идентификатор ЭДО получателя','participant',46,false],
+        ],
+        'Заказ-заявка'=>[
+            'number'=>['Номер ЭЗЗ','text',1000],
+            'date'=>['Дата составления','date',10],
+            'contractNumber'=>['Номер договора перевозки','text',1000,false],
+            'contractDate'=>['Дата договора перевозки','date',10,false],
+        ],
+        'Маршрут и сроки'=>[
+            'supplyAddress'=>['Адрес подачи автомобиля','text',1000],
+            'supplyTime'=>['Дата и время подачи, МСК','datetime-local',16],
+            'deadlines'=>['Сроки перевозки','text',1000,false],
+        ],
+        'Груз'=>[
+            'cargoName'=>['Наименование груза','text',2000],
+            'cargoCondition'=>['Состояние груза','text',1000],
+            'cargoPackaging'=>['Вид упаковки','text',1000],
+            'cargoPlaces'=>['Количество мест','integer',10],
+            'cargoGross'=>['Масса брутто, кг','decimal',15],
+            'cargoVolume'=>['Объём груза, м³','decimal',15],
+            'cargoLength'=>['Длина, м','decimal',15],
+            'cargoWidth'=>['Ширина, м','decimal',15],
+            'cargoHeight'=>['Высота, м','decimal',15],
+            'weighing'=>['Способ определения массы','text',1000],
+            'distribution'=>['Распределение по платформе',...$select(['Possible'=>'Возможно','NotPossible'=>'Невозможно'])],
+            'divisibility'=>['Делимость груза',...$select(['Indivisible'=>'Неделимый','Divisible'=>'Делимый'])],
+        ],
+        'Требования к автомобилю и перевозке'=>[
+            'vehicleType'=>['Тип автомобиля','text',1000],
+            'vehicleWeight'=>['Грузоподъёмность, т','decimal',15],
+            'vehicleVolume'=>['Вместимость, м³','decimal',15],
+            'sanitary'=>['Санитарные требования','text',2000],
+            'food'=>['Требования к перевозке пищевых продуктов','text',1000],
+            'other'=>['Прочие требования','text',1000,false],
+        ],
+    ];
+    foreach ($data['points']??[] as $index=>$point) {
+        $name=$index===0 ? 'Погрузка' : ('Выгрузка '.($index));
+        $prefix='points.'.$index.'.';
+        $blocks['Маршрут и сроки'][$prefix.'address']=[$name.' · адрес','text',1000];
+        $blocks['Маршрут и сроки'][$prefix.'owner']=[$name.' · владелец инфраструктуры','text',1000,false];
+        $blocks['Маршрут и сроки'][$prefix.'ownerInn']=[$name.' · ИНН владельца','inn',12,false];
+        $blocks['Маршрут и сроки'][$prefix.'time']=[$name.' · дата и время, МСК','datetime-local',16,false];
+    }
+    $fields=[];
+    foreach ($blocks as $section=>$definitions) foreach ($definitions as $key=>$definition) {
+        $fields[]=['key'=>$key,'group'=>$section,'label'=>$definition[0],'type'=>$definition[1],
+            'max'=>$definition[2],'required'=>$definition[3]??true,'options'=>$definition[4]??null];
+    }
+    return $fields;
+}
+
+function workspace_ezz_clean_fields(mixed $input,int $pointCount): array {
+    if (!is_array($input)) throw new ApiError('ezz_fields','Проверьте поля черновика.');
+    $data=['points'=>array_fill(0,$pointCount,[])];
+    foreach (workspace_ezz_field_definitions($data) as $field) {
+        $key=$field['key'];
+        $parts=explode('.',$key);
+        $value=count($parts)===1 ? ($input[$key]??'') : ($input['points'][(int)$parts[1]][$parts[2]]??'');
+        if (!is_string($value)) throw new ApiError('ezz_fields','Проверьте тип значений в черновике.');
+        $value=trim($value);
+        if (in_array($field['type'],['integer','decimal'],true)) $value=str_replace(',','.',$value);
+        if (count($parts)===1) $data[$key]=$value;
+        else $data['points'][(int)$parts[1]][$parts[2]]=$value;
+    }
+    return $data;
+}
+
+function workspace_ezz_validate(array $data): array {
+    $errors=[];
+    $dateValid=static fn(string $value): bool=>preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)
+        && checkdate((int)substr($value,5,2),(int)substr($value,8,2),(int)substr($value,0,4));
+    foreach (workspace_ezz_field_definitions($data) as $field) {
+        $key=$field['key'];
+        $parts=explode('.',$key);
+        $value=count($parts)===1 ? ($data[$key]??'') : ($data['points'][(int)$parts[1]][$parts[2]]??'');
+        if ($value==='') {
+            if ($field['required']) $errors[$key]='Заполните поле.';
+            continue;
+        }
+        if (mb_strlen($value)>$field['max'] || preg_match('/[\x00-\x1F\x7F]/u',$value)) {
+            $errors[$key]='Проверьте длину и символы.';
+            continue;
+        }
+        $valid=match($field['type']) {
+            'date'=>$dateValid($value),
+            'datetime-local'=>preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/D',$value)
+                && $dateValid(substr($value,0,10)),
+            'inn'=>preg_match('/^(?:\d{10}|\d{12})$/D',$value),
+            'uuid'=>preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD',$value),
+            'participant'=>preg_match('/^[A-Za-z0-9@.\-]{4,46}$/D',$value),
+            'integer'=>preg_match('/^\d+$/D',$value) && (float)$value>0,
+            'decimal'=>preg_match('/^\d+(?:\.\d+)?$/D',$value) && (float)$value>0,
+            'select'=>isset($field['options'][$value]),
+            default=>true,
+        };
+        if (!$valid) $errors[$key]='Проверьте формат значения.';
+    }
+    if (($data['contractNumber']??'')!=='' && ($data['contractDate']??'')==='') $errors['contractDate']='Укажите дату договора.';
+    if (($data['contractDate']??'')!=='' && ($data['contractNumber']??'')==='') $errors['contractNumber']='Укажите номер договора.';
+    foreach ($data['points']??[] as $index=>$point) {
+        if ((($point['owner']??'')==='')!== (($point['ownerInn']??'')==='')) {
+            $key=($point['owner']??'')==='' ? 'owner' : 'ownerInn';
+            $errors['points.'.$index.'.'.$key]='Укажите имя и ИНН владельца.';
+        }
+    }
+    return $errors;
+}

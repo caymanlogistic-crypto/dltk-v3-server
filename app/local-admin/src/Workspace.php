@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceCatalogs.php';
+require_once __DIR__.'/WorkspaceEzz.php';
 require_once __DIR__.'/WorkspaceRoleMatrix.php';
 require_once __DIR__.'/WorkspaceAnalyticsAccess.php';
 require_once __DIR__.'/WorkspaceReports.php';
@@ -252,11 +253,13 @@ const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COL
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
+    'ezz'=>WORKSPACE_EZZ_COLUMNS,
     'terminal-expenses'=>WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,
     'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z','DF','CZ','DB','DH','DG',WORKSPACE_TRIP_IDLE_INVOICE_COLUMN],
 ];
 const WORKSPACE_TRIP_VIEW_LABELS=[
     ''=>'Основное',
+    'ezz'=>'ЭЗЗ',
     'terminal-expenses'=>'Терминальные расходы',
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
 ];
@@ -306,6 +309,7 @@ function workspace_trip_invoice_field_allowed(string $column,string $action,int 
 }
 
 function workspace_trip_view_columns(array $columns,string $view,bool $includeAdditional=true): array {
+    if ($view==='ezz') return workspace_ezz_columns($columns);
     $byLetter=array_column($columns,null,'letter');
     $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
     if ($view!=='') $omitted[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
@@ -321,7 +325,8 @@ function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']!=='vyvoz') return $grid;
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
-    workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
+    if ($view==='ezz') workspace_ezz_require($grid,($_GET['archive']??null)==='1');
+    else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
     return workspace_trip_view_layout($grid,$view);
 }
 
@@ -538,6 +543,7 @@ function workspace_search_visible_grid(array $table,string $rows,array $args,str
 }
 
 function workspace_manifest_payload(array $table,bool $archive,?bool $groupTripsByDate=null): array {
+    if (workspace_ezz_requested($table)) return workspace_ezz_manifest($table,$archive);
     $filters=workspace_column_filters($table);
     $terminalPickupFilter=workspace_terminal_pickup_filter($table);
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
@@ -694,6 +700,8 @@ function workspace_tables(): array {
 }
 function workspace_api(string $path): never {
     $method=$_SERVER['REQUEST_METHOD'];if(!in_array($method,['GET','POST'],true))throw new ApiError('method','Метод не поддерживается.',405);
+    if ($path==='/api/workspace/ezz') workspace_ezz_endpoint($method);
+    if ($path==='/api/workspace/ezz-fixture') workspace_ezz_fixture_endpoint($method);
     if ($path==='/api/workspace/tickets') workspace_ticket_endpoint($method);
     if ($path==='/api/workspace/ticket-file') workspace_ticket_file_response($method);
     if ($path==='/api/workspace/trip-cell-history' && $method==='GET') {
@@ -739,7 +747,8 @@ function workspace_api(string $path): never {
         $table=workspace_table();
         $manifest=workspace_manifest_payload($table,($_GET['archive']??null)==='1');
         if (($_SERVER['HTTP_X_DLTK_SCOPED_LIVE']??'')==='1') {
-            $manifest['viewableColumns']=array_column(array_filter($table['columns'],
+            $columns=workspace_ezz_requested($table) ? workspace_ezz_columns($table['columns']) : $table['columns'];
+            $manifest['viewableColumns']=array_column(array_filter($columns,
                 static fn(array $column): bool=>workspace_vitrine_field_visible($column,$table['id'])),'letter');
         }
         json_response($manifest);
