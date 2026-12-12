@@ -405,6 +405,7 @@
         refreshSelection = true;
         resume.id = state.id;
         resume.revision = state.revision;
+        chosen.clear();
         for (const item of state.details.tripSources) chosen.add(item.record);
         remember();
       }
@@ -430,7 +431,18 @@
   if (resume.restoreSelection) {
     delete resume.restoreSelection;
     const target = checks.find(check=>check.checked) || picker.field;
-    target.focus();
+    const workspace = grid.closest('[data-vitrine-tab-workspace]');
+    const restoreFocus = () => target.focus({preventScroll:true});
+    if (workspace?.inert || workspace?.hidden) {
+      const observer = new MutationObserver(() => {
+        if (workspace.inert || workspace.hidden) return;
+        observer.disconnect();
+        restoreFocus();
+      });
+      observer.observe(workspace,{attributes:true,attributeFilter:['inert','hidden']});
+    } else {
+      restoreFocus();
+    }
   }
   remember();
   if (Number(grid.dataset.draft)) open(grid.dataset.draft,null);
