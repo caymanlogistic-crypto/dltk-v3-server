@@ -38,7 +38,7 @@ try {
 }
 
 $sources=['carrier'=>'Исходный перевозчик','carrierInn'=>'7700000001','carrierEdo'=>'directory-edo'];
-$fingerprints=['carrierEdo'=>'original-source'];
+$fingerprints=['carrier'=>'original-source','carrierInn'=>'original-source','carrierEdo'=>'original-source'];
 $saved=['carrierEdo'=>'existing-edo','cargoPlaces'=>'3'];
 $input=['manualSources'=>$fingerprints,'partyIdentities'=>['carrierEdo'=>hash('sha256',wjson(['Исходный перевозчик','7700000001']))]];
 [$effective,$previous]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,['carrierInn'=>'7700000002']);
@@ -54,6 +54,10 @@ expect_etrn($effective['carrierInn']==='' && isset($confirmation['carrierInn']),
 [$effective]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,
     ['carrier'=>'Уточнённое наименование','carrierInn'=>'7700000001','carrierEdo'=>'verified-edo']);
 expect_etrn($effective['carrierInn']==='7700000001','A corrected name can use the same explicitly confirmed taxpayer ID');
+[$effective,,,$confirmation]=workspace_trip_etrn_effective_fields($sources,$fingerprints,
+    $saved,$input,['carrierInn'=>'7700000002','carrierEdo'=>'different-edo']);
+expect_etrn($effective['carrier']==='' && isset($confirmation['carrier']),
+    'A new taxpayer ID and EDI ID require an explicitly confirmed party name');
 
 foreach ([
     'new'=>'Черновик ДЛТК · Т1','r-consignor-signed'=>'На проверке · Т1',

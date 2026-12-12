@@ -245,7 +245,10 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         $fields[$name]=['label'=>$label,'source'=>$column,'required'=>$required,'value'=>$values[$name]??'',
             'manual'=>array_key_exists($name,$saved) && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)];
         if ($stale) $fields[$name]['previousManual']=$previous[$name];
-        if (isset($requiredConfirmation[$name])) $fields[$name]['confirmPartyInn']=true;
+        if (isset($requiredConfirmation[$name])) {
+            $fields[$name]['confirmPartyIdentity']=str_ends_with($name,'Inn')
+                ? 'Проверьте и укажите ИНН для нового наименования.' : 'Проверьте и укажите наименование для нового ИНН.';
+        }
     }
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources])),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
@@ -306,7 +309,7 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         $stored=$current ? json_decode($current['fields'],true,32,JSON_THROW_ON_ERROR) : [];
         $previousInput=json_decode($current['document_input']??'null',true,32,JSON_THROW_ON_ERROR)??[];
-        [$effective,,$identities]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$previousInput,$manual);
+        [$effective,,$identities,$pairConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$previousInput,$manual);
         $effective=array_intersect_key($effective,$visible);
         $stored=array_replace($stored,$manual);
         if (($effective['consignorInn']??'')!=='' && $effective['consignorInn']!==$identity['inn']) {
@@ -314,7 +317,7 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         $missing=[];
         foreach (WORKSPACE_TRIP_ETRN_FIELDS as $name=>[$label,,$required]) {
-            if (($required || ($effective['forwarder']??'')==='Да' && in_array($name,['customer','customerInn','customerContract'],true))
+            if (($required || isset($pairConfirmation[$name]) || ($effective['forwarder']??'')==='Да' && in_array($name,['customer','customerInn','customerContract'],true))
                 && ($effective[$name]??'')==='') $missing[]=$label;
         }
         $next=$identity['demo'] && !$missing ? 'pending' : 'local';
@@ -322,7 +325,8 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         $savedSources=array_replace($previousInput['manualSources']??[],array_intersect_key($manualSources,$manual));
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=wjson(['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
-            'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'fields'=>$missing ? null : $effective]);
+            'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
+            'fields'=>$missing ? null : $effective]);
         if (!$current) {
             wquery('INSERT INTO trip_etrn_drafts (record_id,operation_id,box_id,phase,fields,document_input,actor_id) VALUES (?,?,?,?,?,?,?)',
                 [$id,workspace_trip_etrn_operation_id(),$identity['box'],$next,wjson($stored),$documentInput,$actor]);
@@ -349,7 +353,7 @@ function workspace_trip_etrn_trial_resolve(array $doc,string $sourceRevision): b
             // The test provider and the draft are locked by the same trip transaction.
             wquery("UPDATE trip_etrn_drafts SET phase='local',operation_id=?,document_input=?,revision=revision+1 WHERE record_id=?",
                 [workspace_trip_etrn_operation_id(),wjson(['manualSources'=>$input['manualSources']??[],
-                    'partyIdentities'=>$input['partyIdentities']??[]]),$doc['record_id']]);
+                    'partyIdentities'=>$input['partyIdentities']??[],'pairConfirmation'=>$input['pairConfirmation']??[]]),$doc['record_id']]);
             return false;
         }
         $result=workspace_trip_etrn_trial_create($doc,$input['fields']);
