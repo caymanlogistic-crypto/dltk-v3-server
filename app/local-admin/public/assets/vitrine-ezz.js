@@ -190,7 +190,11 @@
         for (const {field} of control.fields.values()) {
           field.readOnly = true;
           field.removeAttribute('aria-required');
-          if (field.getAttribute('role') === 'combobox') field.disabled = true;
+          if (field.getAttribute('role') !== 'combobox') continue;
+          const select = field.closest('.vitrine-select');
+          if (select?.contains(document.activeElement)) dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
+          if (select) select.inert = true;
+          field.disabled = true;
         }
       }
     } catch {
