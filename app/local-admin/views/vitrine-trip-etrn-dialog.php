@@ -1,4 +1,4 @@
-<dialog class="vitrine-catalog-dialog vitrine-trip-invoice-dialog" id="trip-etrn-dialog"
+<dialog class="vitrine-catalog-dialog vitrine-trip-invoice-dialog vitrine-trip-history-dialog" id="trip-etrn-dialog"
         aria-labelledby="trip-etrn-title" data-etrn-url="<?= $escape($viewUrl('/api/workspace/trip-etrn')) ?>">
   <form>
     <header class="modal-head">
@@ -17,7 +17,7 @@
     </div>
     <footer class="modal-foot">
       <button type="button" class="btn btn-secondary" data-etrn-back hidden>К истории</button>
-      <button type="button" class="btn btn-secondary" data-etrn-close>Закрыть</button>
+      <button type="button" class="btn btn-secondary" data-cell-history-close>Закрыть</button>
       <button type="submit" class="btn btn-primary" data-etrn-save hidden>Сохранить черновик</button>
     </footer>
   </form>
