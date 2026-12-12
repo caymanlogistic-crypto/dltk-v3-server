@@ -90,6 +90,16 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             <?php foreach ($columns as $column): ?>
             <?php
               $letter = $column['letter'];
+              if ($letter==='DY' && ($data['table']['tripView']??null)==='etrn'):
+            ?>
+            <td data-edit-cell data-row="<?= (int)$row['rowIndex'] ?>" data-column="DY" data-kind="text" data-label="Статус ЭТрН"
+                aria-readonly="true" data-readonly-cell="Статус поступает из ЭТрН" tabindex="-1"<?= isset($initialColumnHidden['DY']) ? ' hidden' : '' ?>>
+              <?php if (!empty($row['tripEtrnAction']) && !$exportTripValues): ?>
+              <button type="button" class="vitrine-tariff-back" data-trip-etrn-row="<?= (int)$row['rowIndex'] ?>"
+                      aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DY']) ?></button>
+              <?php else: ?><?= $escape($row['values']['DY']??'') ?><?php endif; ?>
+            </td>
+            <?php continue; endif;
               $discountEdit = in_array($letter,['E','F'],true) ? ($row['discountEdit']??null) : null;
               $kind = $row['kinds'][$letter] ?? $column['kind'] ?? 'text';
               if (isset($row['integration'])) {

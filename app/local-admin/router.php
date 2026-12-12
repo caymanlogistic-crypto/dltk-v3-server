@@ -39,6 +39,10 @@ try {
         $diagnostics->authComplete($authStart);
         $diagnostics->startHandler();
     }
+    if ($path==='/api/workspace/trip-etrn') {
+        require_once __DIR__.'/src/WorkspaceTripEtrn.php';
+        workspace_trip_etrn_endpoint();
+    }
     if ($path==='/analytics' || ($path==='/workspace' && ($_GET['section']??null)==='analytics')) {
         $scope=workspace_analytics_access_scope();
         $query=$_GET;

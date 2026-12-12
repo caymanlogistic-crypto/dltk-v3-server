@@ -252,11 +252,13 @@ const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COL
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
+    'etrn'=>['DW','F','H','B','S','DX','DY'],
     'terminal-expenses'=>WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,
     'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z','DF','CZ','DB','DH','DG',WORKSPACE_TRIP_IDLE_INVOICE_COLUMN],
 ];
 const WORKSPACE_TRIP_VIEW_LABELS=[
     ''=>'Основное',
+    'etrn'=>'ЭТрН',
     'terminal-expenses'=>'Терминальные расходы',
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
 ];
@@ -307,6 +309,16 @@ function workspace_trip_invoice_field_allowed(string $column,string $action,int 
 
 function workspace_trip_view_columns(array $columns,string $view,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
+    if ($view==='etrn') {
+        require_once __DIR__.'/WorkspaceTripEtrn.php';
+        $ordered=[];
+        foreach (WORKSPACE_TRIP_ETRN_COLUMNS as $letter=>$label) {
+            if (!isset($byLetter[$letter]) && !in_array($letter,['DW','DX','DY'],true)) continue;
+            $ordered[]=array_replace($byLetter[$letter]??['letter'=>$letter,'filter'=>false],
+                ['label'=>$label,'readOnly'=>'Данные рейса','export'=>false]);
+        }
+        return $ordered;
+    }
     $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
     if ($view!=='') $omitted[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
     $byLetter=array_diff_key($byLetter,array_fill_keys($omitted,true));
@@ -541,6 +553,12 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     $filters=workspace_column_filters($table);
     $terminalPickupFilter=workspace_terminal_pickup_filter($table);
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
+    if ($table['slug']==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
+        require_once __DIR__.'/WorkspaceTripEtrn.php';
+        workspace_role_matrix_require('trip.etrn');
+        if ($filters) $ids=workspace_filter_table_rows($table,$ids,$archive,$filters);
+        return ['rowIds'=>$archive ? [] : workspace_trip_etrn_manifest($table,$ids),'columnFilters'=>(object)$filters];
+    }
     if ($terminalPickupFilter==='depot') {
         $matching=[];
         foreach (workspace_column_filter_table_values($table,$ids,$archive,['E'=>true]) as $id=>$row) {
@@ -572,6 +590,7 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     }
     return $order+$state;
 }
+
 
 function workspace_vitrine_supports_row_selection(string $slug): bool {
     return in_array($slug,['vyvoz',WORKSPACE_INTERNATIONAL_TABLE],true);
