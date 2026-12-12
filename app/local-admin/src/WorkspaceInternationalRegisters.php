@@ -1,6 +1,28 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_INTERNATIONAL_PICKUP_CHOICES = ['Да','Нет','Клиент думает'];
+
+function workspace_international_employee_choices(): array {
+    static $choices;
+    if ($choices!==null) return $choices;
+    $choices=[];
+    foreach (workspace_employee_records(active:true) as $employee) {
+        if ($employee['accessPaused'] || !array_intersect(workspace_international_role_codes(),array_column($employee['roles'],'code'))) continue;
+        $name=workspace_account_short_name($employee['name']);
+        if ($name!=='') $choices[$name]=$name;
+    }
+    return $choices=array_values($choices);
+}
+
+function workspace_international_inline_choices(array $table,string $field,?array $boundChoices=null): ?array {
+    if ($field==='D') return workspace_international_employee_choices();
+    if ($table['slug']===WORKSPACE_INTERNATIONAL_TABLE && $field==='W') return WORKSPACE_INTERNATIONAL_PICKUP_CHOICES;
+    if ($table['slug']!==WORKSPACE_INTERNATIONAL_REQUESTS || $field!=='T') return null;
+    $boundChoices??=vitrine_catalog_options($table,[])[0];
+    return array_values(array_unique(array_merge($boundChoices['R']??[],$boundChoices['S']??[])));
+}
+
 function workspace_international_register_columns(string $view): array {
     static $schema;
     $schema??=json_decode(file_get_contents(__DIR__.'/international-registers.json'),true,512,JSON_THROW_ON_ERROR);
@@ -34,7 +56,6 @@ function workspace_international_catalog_accepts_details(string $slug,string $fi
             workspace_catalog_validate_name($value);
             return true;
         }
-        if ($field==='W') return preg_match('/^(?:Да · .+|Нет|Клиент думает)$/uiD',$value)===1;
         if ($field==='O' && str_contains($value,' · ')) {
             return (bool)vitrine_find_catalog_entry($catalog,explode(' · ',$value,2)[0]);
         }
@@ -54,14 +75,12 @@ function workspace_international_register_value(string $slug,string $field,strin
     }
     if ($field==='W' && $value!=='') {
         $parts=explode(' · ',$value,2);
-        $state=match (mb_strtolower(trim($parts[0]))) {
-            'да'=>'Да','нет'=>'Нет','клиент думает'=>'Клиент думает',default=>null,
-        };
-        if ($state!==null) {
-            $address=trim($parts[1]??'');
-            if ($state==='Да' && $address==='') throw new ApiError('international_pickup','Укажите адрес автовывоза.');
-            return $state.($state==='Да' ? ' · '.$address : '');
-        }
+        $choices=array_combine(array_map('mb_strtolower',WORKSPACE_INTERNATIONAL_PICKUP_CHOICES),WORKSPACE_INTERNATIONAL_PICKUP_CHOICES);
+        $state=$choices[mb_strtolower(trim($parts[0]))]??null;
+        if ($state===null) throw new ApiError('international_pickup','Выберите вариант в поле SD.');
+        $address=trim($parts[1]??'');
+        if ($state==='Да' && $address==='') throw new ApiError('international_pickup','Укажите адрес автовывоза.');
+        return $state.($state==='Да' ? ' · '.$address : '');
     }
     if ($field==='B' && preg_match('/^MP[0-9]{1,9}$/iD',trim($value))) return strtoupper(trim($value));
     return in_array($field,['P','Q'],true) ? mb_strtoupper(trim($value)) : $value;

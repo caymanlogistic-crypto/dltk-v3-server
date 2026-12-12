@@ -459,6 +459,16 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
     if (!empty($data['table']['internationalRegisters'])) {
         require_once __DIR__.'/WorkspaceInternationalRegisters.php';
         $value=workspace_international_register_value($data['table']['slug'],$column,$value);
+        if ($data['table']['slug']===WORKSPACE_INTERNATIONAL_TABLE && $column==='W') return [];
+        if ($value!=='' && ($column==='D' || ($data['table']['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && $column==='T')) &&
+            !in_array($value,$target['choices'][$column]??[],true)) {
+            if ($sourceRow!==null && ($source['table']??null)===$data['table']['slug'] &&
+                vitrine_verified_table_copy($data['table'],$column,$value,$source,[$sourceRow])!==null &&
+                vitrine_trip_copy_row_visible($data['table'],$sourceRow)) {
+                return ['legacyCatalogPaste'=>true];
+            }
+            throw new ApiError('invalid_reference','Выберите значение из списка.');
+        }
         if ($value!=='' && $genericBinding!==null &&
             workspace_international_catalog_accepts_details($data['table']['slug'],$column,$value,(int)$genericBinding)) return [];
     }

@@ -414,6 +414,13 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $optionLinks=$projecting ? array_intersect_key($links,$dependentLinks+
         ($calculateProjection || $analyticsClientLink!==null ? ['B'=>true] : [])) : $links;
     [$boundChoices,$boundCatalogs,$entriesByName]=$projecting && !$optionLinks ? [[],[],[]] : vitrine_catalog_options($t,$optionLinks);
+    if (!$projecting && !empty($t['internationalRegisters'])) {
+        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+        foreach (array_intersect(['D','W','T'],array_keys($visibleFields)) as $field) {
+            $options=workspace_international_inline_choices($t,$field,$boundChoices);
+            if ($options!==null) $boundChoices[$field]=$options;
+        }
+    }
     $clientCatalog=$servicesAccess && $fullStorageAccess && !empty($calculated['BL']['field'])
         && !array_diff(['BC','BE'],array_column($columns,'letter')) ? workspace_trip_storage_client_catalog($t['id']) : null;
     $clientProfiles=$clientCatalog===null ? [] : workspace_client_requisites($clientCatalog);
@@ -1000,7 +1007,14 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $value=$body['reset']?$body['original']:$body['value'];
         if (!empty($t['internationalRegisters'])) {
             require_once __DIR__.'/WorkspaceInternationalRegisters.php';
-            if (!$body['reset']) $value=workspace_international_register_value($t['slug'],$key,$value);
+            if (!$body['reset'] && $value!==workspace_string($values[$key]??'')) {
+                $value=workspace_international_register_value($t['slug'],$key,$value);
+                if ($value!=='' && empty($body['legacyCatalogPaste']) &&
+                    ($key==='D' || ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && $key==='T')) &&
+                    !in_array($value,workspace_international_inline_choices($t,$key),true)) {
+                    throw new ApiError('invalid_reference','Выберите значение из списка.');
+                }
+            }
         }
         if ($key==='AZ' && !$body['reset'] && workspace_trip_storage_enabled($t)) {
             $mode=workspace_trip_storage_mode($value);

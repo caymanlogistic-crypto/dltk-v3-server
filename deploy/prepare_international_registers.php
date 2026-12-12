@@ -77,6 +77,52 @@ function international_migration_existing_catalog(int $table,string $field): int
     return $id;
 }
 
+function international_migration_remove_inline_catalogs(int $main,int $requests): void {
+    $bindingsByKind=[
+        'international-staff'=>[[$main,'D'],[$requests,'D']],
+        'international-pickup-options'=>[[$main,'W']],
+        'international-rail-parties'=>[[$requests,'T']],
+    ];
+    foreach ($bindingsByKind as $kind=>$expected) {
+        $catalogs=wquery('SELECT id,scope FROM catalogs WHERE kind=? FOR UPDATE',[$kind])->fetchAll();
+        foreach ($catalogs as $catalog) {
+            $id=(int)$catalog['id'];
+            $actual=wquery('SELECT table_id,field_key FROM catalog_bindings WHERE catalog_id=?',[$id])->fetchAll();
+            if ($catalog['scope']!=='local') throw new RuntimeException('Unexpected catalog scope for '.$kind);
+            foreach ($actual as $binding) {
+                if (!in_array([(int)$binding['table_id'],$binding['field_key']],$expected,true)) {
+                    throw new RuntimeException('Unexpected catalog binding for '.$kind);
+                }
+            }
+            $invalid=wquery("SELECT 1 FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+                JOIN records r ON r.id=rr.record_id LEFT JOIN catalog_bindings b
+                ON b.catalog_id=e.catalog_id AND b.table_id=r.table_id AND b.field_key=rr.field_key
+                LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key=rr.field_key
+                WHERE e.catalog_id=? AND (b.catalog_id IS NULL OR
+                NOT (BINARY (CASE WHEN v.record_id IS NULL THEN JSON_UNQUOTE(JSON_EXTRACT(r.values_json,CONCAT('$.',rr.field_key)))
+                    WHEN v.active THEN v.value ELSE JSON_UNQUOTE(JSON_EXTRACT(r.baseline_json,CONCAT('$.',rr.field_key))) END)
+                    <=> BINARY e.name)) LIMIT 1",[$id])->fetchColumn();
+            if ($invalid) throw new RuntimeException('A saved value cannot be kept without the catalog '.$kind);
+            if (workspace_undo_enabled()) {
+                $batches=wquery("SELECT DISTINCT batch_id FROM workspace_undo_changes
+                    JOIN workspace_undo_batches b ON b.id=batch_id WHERE b.scope_table_id IN (?,?) AND (
+                    (table_name='catalogs' AND ? IN (before_row->>'$.id',after_row->>'$.id')) OR
+                    (table_name IN ('catalog_bindings','catalog_entries') AND ? IN (before_row->>'$.catalog_id',after_row->>'$.catalog_id')) OR
+                    (table_name='record_references' AND EXISTS (SELECT 1 FROM catalog_entries e WHERE e.catalog_id=?
+                        AND e.id IN (before_row->>'$.entry_id',after_row->>'$.entry_id'))))",[$main,$requests,$id,$id,$id])->fetchAll(PDO::FETCH_COLUMN);
+                foreach ($batches as $batch) wquery('DELETE FROM workspace_undo_batches WHERE id=?',[$batch]);
+            }
+            wquery('DELETE rr FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id WHERE e.catalog_id=?',[$id]);
+            wquery('DELETE FROM catalog_bindings WHERE catalog_id=?',[$id]);
+            wquery('DELETE FROM catalog_entries WHERE catalog_id=?',[$id]);
+            wquery('DELETE FROM catalogs WHERE id=?',[$id]);
+            wquery('DELETE FROM workspace_meta WHERE `key`=?',['directory_excel_order_'.$id]);
+            workspace_audit(['tableId'=>$expected[0][0],'category'=>'catalog','label'=>'Служебный справочник Международки',
+                'action'=>'delete','before'=>['kind'=>$kind]]);
+        }
+    }
+}
+
 function international_migration_account(array $entry): array {
     $role=$entry['role']??'';
     if (!in_array($role,[WORKSPACE_INTERNATIONAL_LOGIST,WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST],true)) {
@@ -152,22 +198,11 @@ try {
         ]);
         wquery('UPDATE catalogs SET title=? WHERE id=?',['Статусы перевозки',$existingStatus]);
     }
-    $staff=international_migration_catalog('international-staff','Сотрудники',[[$main,'D'],[$requests,'D']]);
-    $rail=international_migration_catalog('international-rail-parties','ЖД линии и агенты',[[$requests,'T']]);
-    $sd=international_migration_catalog('international-pickup-options','Автовывоз ДЛТК',[[$main,'W']]);
-    if ($installed===false) {
-        international_migration_add_options($sd,array_fill_keys(['Да','Нет','Клиент думает'],null));
-        foreach (['I','J'] as $field) {
-            $entries=wquery('SELECT name FROM catalog_entries WHERE catalog_id=? AND active=1',
-                [international_migration_existing_catalog($main,$field)])->fetchAll(PDO::FETCH_COLUMN);
-            international_migration_add_options($rail,array_fill_keys($entries,null));
-        }
-    }
+    international_migration_remove_inline_catalogs($main,$requests);
     foreach ([WORKSPACE_INTERNATIONAL_LOGIST,WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST] as $role) workspace_roster_role_id($role);
     $changed=0;
     foreach ($accounts as $entry) {
         $saved=international_migration_account($entry);
-        international_migration_add_options($staff,[$saved['name']=>null]);
         $changed+=isset($saved['changed']) ? 1 : 0;
     }
     if ($installed===false) {
