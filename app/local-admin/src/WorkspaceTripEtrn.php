@@ -219,7 +219,7 @@ function workspace_trip_etrn_record(array $table,int $number): array {
     return $record;
 }
 
-function workspace_trip_etrn_view(array $table,array $record,?array &$manualSources=null): array {
+function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null): array {
     $doc=workspace_trip_etrn_document((int)$record['id']);
     if (!$doc || $doc['phase']==='local') {
         $doc=workspace_trip_etrn_existing($table,$record,workspace_trip_etrn_mirror_candidates([$record]))??$doc;
@@ -236,16 +236,15 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$manualSour
     $saved=$canDraft && $doc ? json_decode($doc['fields'],true,32,JSON_THROW_ON_ERROR) : [];
     $manualSources=$canDraft ? workspace_trip_etrn_manual_sources($sources,$record) : [];
     $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
-    $savedSources=$documentInput['manualSources']??[];
+    $draftSources=[$sources,$manualSources];
+    [$values,$previous]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
     $fields=[];
     foreach ($canDraft ? WORKSPACE_TRIP_ETRN_FIELDS : [] as $name=>[$label,$column,$required]) {
         if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
-        $hasManual=array_key_exists($name,$saved);
-        $stale=$hasManual && isset($manualSources[$name]) && ($savedSources[$name]??null)!==$manualSources[$name];
-        $fields[$name]=['label'=>$label,'source'=>$column,'required'=>$required,
-            'value'=>$hasManual && !$stale ? $saved[$name] : ($sources[$name]??''),
-            'manual'=>$hasManual && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)];
-        if ($stale) $fields[$name]['previousManual']=$saved[$name];
+        $stale=array_key_exists($name,$previous);
+        $fields[$name]=['label'=>$label,'source'=>$column,'required'=>$required,'value'=>$values[$name]??'',
+            'manual'=>array_key_exists($name,$saved) && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)];
+        if ($stale) $fields[$name]['previousManual']=$previous[$name];
     }
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources])),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
@@ -273,7 +272,8 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         if (!$fresh) {
             throw new ApiError('not_found','Рейс больше не доступен.',404);
         }
-        $form=workspace_trip_etrn_view($table,$fresh,$manualSources);
+        $form=workspace_trip_etrn_view($table,$fresh,$draftSources);
+        [$sources,$manualSources]=$draftSources;
         if ($form['owner']!=='dltk' || !$form['editable'] && !$form['canRetry'] && $form['phase']!=='linked') {
             throw new ApiError('forbidden','Для этого рейса черновик ДЛТК недоступен.',403);
         }
@@ -304,8 +304,10 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
             $manual[$name]=workspace_trip_etrn_validate_field($name,trim($value));
         }
         $stored=$current ? json_decode($current['fields'],true,32,JSON_THROW_ON_ERROR) : [];
+        $previousInput=json_decode($current['document_input']??'null',true,32,JSON_THROW_ON_ERROR)??[];
+        [$effective,,$identities]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$previousInput,$manual);
+        $effective=array_intersect_key($effective,$visible);
         $stored=array_replace($stored,$manual);
-        $effective=array_replace(array_map(static fn(array $f): string=>$f['value'],$visible),$manual);
         if (($effective['consignorInn']??'')!==$identity['inn']) {
             throw new ApiError('etrn_field','ИНН грузоотправителя должен соответствовать ящику ДЛТК.',422,['field'=>'consignorInn']);
         }
@@ -316,10 +318,10 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         $next=$identity['demo'] && !$missing ? 'pending' : 'local';
         $actor=(int)workspace_current_user()['id'];
-        $previousInput=json_decode($current['document_input']??'null',true,32,JSON_THROW_ON_ERROR);
         $savedSources=array_replace($previousInput['manualSources']??[],array_intersect_key($manualSources,$manual));
+        $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=wjson(['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
-            'fields'=>$missing ? null : $effective]);
+            'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'fields'=>$missing ? null : $effective]);
         if (!$current) {
             wquery('INSERT INTO trip_etrn_drafts (record_id,operation_id,box_id,phase,fields,document_input,actor_id) VALUES (?,?,?,?,?,?,?)',
                 [$id,workspace_trip_etrn_operation_id(),$identity['box'],$next,wjson($stored),$documentInput,$actor]);
@@ -345,7 +347,8 @@ function workspace_trip_etrn_trial_resolve(array $doc,string $sourceRevision): b
         if (($input['sourceRevision']??null)!==$sourceRevision) {
             // The test provider and the draft are locked by the same trip transaction.
             wquery("UPDATE trip_etrn_drafts SET phase='local',operation_id=?,document_input=?,revision=revision+1 WHERE record_id=?",
-                [workspace_trip_etrn_operation_id(),wjson(['manualSources'=>$input['manualSources']??[]]),$doc['record_id']]);
+                [workspace_trip_etrn_operation_id(),wjson(['manualSources'=>$input['manualSources']??[],
+                    'partyIdentities'=>$input['partyIdentities']??[]]),$doc['record_id']]);
             return false;
         }
         $result=workspace_trip_etrn_trial_create($doc,$input['fields']);
