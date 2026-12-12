@@ -399,8 +399,16 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     if ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) foreach (['F','C','U','V'] as $field) {
         $readOnly[$field]='Заполняется автоматически.';
     }
-    $catalog=$projecting && !isset($filterColumns['A']) ? ['statuses'=>[],'palette'=>[]] : workspace_status_catalog($t);
+    $catalog=$projecting && !isset($filterColumns['A']) ? ['statuses'=>[],'palette'=>[]] :
+        workspace_status_catalog($t,$t['slug']===WORKSPACE_INTERNATIONAL_TABLE && isset($visibleFields['A']));
     $byId=[];$byName=[];foreach($catalog['statuses'] as &$status){$status['id']=(int)$status['id'];$status['revision']=(int)$status['revision'];$byId[$status['id']]=$status;$byName[vitrine_status_key($status['name'])]=$status;}unset($status);
+    foreach ($catalog['historicalStatuses']??[] as $historicalStatus) {
+        $historicalStatus['id']=(int)$historicalStatus['id'];
+        $historicalStatus['revision']=(int)$historicalStatus['revision'];
+        $byId[$historicalStatus['id']]=$historicalStatus;
+        $byName[vitrine_status_key($historicalStatus['name'])]??=$historicalStatus;
+    }
+    unset($catalog['historicalStatuses']);
     $analyticsClientLink=$includeAnalyticsContext && $isAvtovyvoz && isset($filterColumns['B'],$visibleFields['B'],$links['B']) &&
         workspace_can('catalog',(string)$links['B']['id'],'view',$t['id']) ? $links['B'] : null;
     $optionLinks=$projecting ? array_intersect_key($links,$dependentLinks+
