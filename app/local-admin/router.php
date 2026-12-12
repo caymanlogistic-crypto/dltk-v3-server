@@ -105,6 +105,10 @@ try {
         require_once __DIR__.'/src/WorkspaceClientInvoices.php';
         client_invoice_api($_SERVER['REQUEST_METHOD']??'');
     }
+    if ($path==='/api/workspace/trip-client-billing') {
+        require_once __DIR__.'/src/WorkspaceTripBilling.php';
+        trip_billing_api($_SERVER['REQUEST_METHOD']??'');
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
     if ($path === '/api/vitrine/tab-session') {
         if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);

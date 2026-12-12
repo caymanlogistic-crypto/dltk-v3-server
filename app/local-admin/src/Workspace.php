@@ -259,6 +259,7 @@ const WORKSPACE_TRIP_VIEW_LABELS=[
     ''=>'Основное',
     'terminal-expenses'=>'Терминальные расходы',
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
+    'client-billing'=>'Выставление клиентам',
 ];
 
 function workspace_trip_settlement_columns_unavailable_to_tab(): array {
