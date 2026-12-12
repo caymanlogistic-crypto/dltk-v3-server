@@ -3960,7 +3960,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   min-block-size:27px;
   line-height:1.3;
 }
-.vitrine-services-storage-field .field-input[aria-invalid="true"] { border-color:var(--danger-border); background:var(--danger-field); }
+.vitrine-services-storage-field .field-input[aria-invalid="true"],
+.vitrine [data-register-create-form] .field-input[aria-invalid="true"] { border-color:var(--danger-border); background:var(--danger-field); }
 .vitrine .vitrine-catalog-dialog.vitrine-trip-tariff-dialog { width:min(520px,calc(100vw - 24px)); }
 .vitrine .vitrine-trip-tariff-dialog[open] { display:flex; flex-direction:column; overflow:hidden; }
 .vitrine-trip-tariff-heading { display:grid; gap:4px; min-inline-size:0; }
@@ -4500,7 +4501,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-terminal-heading p { margin:3px 0 0; color:var(--text-muted); overflow-wrap:anywhere; }
 .vitrine .vitrine-excel-button.btn-icon { display:inline-grid; place-items:center; flex:none; box-sizing:border-box; inline-size:var(--control-h); block-size:var(--control-h); }
-.vitrine :is([data-vitrine-undo],[data-vitrine-redo]):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
+.vitrine :is([data-vitrine-undo],[data-vitrine-redo]):focus-visible,
+.vitrine [data-carrier-registers] :is(.ui-checkbox,.vitrine-cell-link):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-directory-import-form { margin:0; }
 .vitrine [data-terminal-price-link] {
   max-inline-size:100%; vertical-align:middle; text-decoration:none;
@@ -4511,6 +4513,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine a[data-terminal-price-link][data-terminal-price-open] {
   display:inline-block; color:var(--accent); font-weight:600;
 }
+.vitrine .vitrine-table .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
+.vitrine .vitrine-table .vitrine-cell-link:hover { color:var(--accent-hover); }
 .vitrine a[data-terminal-price-link][data-terminal-price-open]:hover { color:var(--accent-hover); }
 .vitrine [data-terminal-price-link] > span {
   display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -4697,6 +4701,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   }
 }
 @media(max-width:1610px) {
+  .vitrine .vitrine-avtovyvoz-toolbar > form[data-register-list-actions],
   .vitrine .vitrine-avtovyvoz-toolbar > form:has(> [data-terminal-pickup-filter]):has(> [data-vitrine-column-filter-reset]:not([hidden])) {
     grid-column:1 / -1;
     flex-wrap:wrap;

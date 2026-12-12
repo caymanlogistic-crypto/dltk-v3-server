@@ -1,0 +1,341 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/DirectoryXlsx.php';
+require_once __DIR__.'/WorkspaceTicketFiles.php';
+require_once __DIR__.'/DiadocArchive.php';
+
+const WORKSPACE_CARRIER_REGISTER_FILE_LIMIT=8_000_000;
+
+function workspace_carrier_register_read_xlsx(string $path,string $name,int $length,array $register): array {
+    $snapshot=json_decode($register['snapshot'],true,512,JSON_THROW_ON_ERROR);
+    $codes=[];
+    foreach ($snapshot['columns'] as $field) {
+        $codes[mb_strtolower(trim($field['label']))]=$field['field'];
+    }
+    $codes+=['#'=>'number','№'=>'number','№ п/п'=>'number','дата'=>'F','дата рейса'=>'F','дата выгрузки'=>'F',
+        'номер ктк'=>'H','контейнер'=>'H','номер контейнера'=>'H','ставка'=>'Y','расход'=>'Y',
+        'простой'=>'idle-overweight','простой + перевес'=>'idle-overweight'];
+    $rows=directory_xlsx_read(['name'=>$name,'size'=>$length,'tmp_name'=>$path,'error'=>UPLOAD_ERR_OK],range(1,64),64,'Реестр');
+    $selected=null;
+    $label='';
+    $lines=[];
+    foreach ($rows as $cells) {
+        if ($selected===null) {
+            $candidate=[];
+            foreach ($cells as $column=>$value) {
+                $code=$codes[mb_strtolower(trim($value))]??null;
+                if ($code!==null && !isset($candidate[$code])) $candidate[$code]=$column;
+                if (preg_match('/РП-\d+/ui',$value,$number)) $label=mb_strtoupper($number[0]);
+            }
+            if (isset($candidate['F'],$candidate['H'],$candidate['Y'])) $selected=$candidate;
+            continue;
+        }
+        $container=trim($cells[$selected['H']]??'');
+        $date=workspace_carrier_register_date($cells[$selected['F']]??null);
+        if ($container==='' && !$date) continue;
+        $lines[]=['ordinal'=>$cells[$selected['number']??0]??'','container'=>$container,
+            'date'=>$date??'','rate'=>$cells[$selected['Y']]??'',
+            'idle'=>trim($cells[$selected['idle-overweight']??0]??'')];
+        if (count($lines)>500) break;
+    }
+    return ['lines'=>$lines,'registerNumber'=>$label,'method'=>'excel'];
+}
+
+function workspace_carrier_register_tool(string $name,array $args): string {
+    $configured=runtime_config()['CARRIER_REGISTER_'.strtoupper($name)]??null;
+    $binary=is_string($configured) && $configured!=='' ? $configured
+        : (PHP_OS_FAMILY==='Windows' ? $name.'.exe' : '/usr/bin/'.$name);
+    if (str_starts_with($binary,'/') && !is_executable($binary)) return '';
+    $process=@proc_open([$binary,...$args],[0=>['pipe','r'],1=>['pipe','w'],2=>['file',PHP_OS_FAMILY==='Windows' ? 'NUL' : '/dev/null','a']],$pipes);
+    if (!is_resource($process)) return '';
+    fclose($pipes[0]);
+    $deadline=microtime(true)+8;
+    $output='';
+    if (PHP_OS_FAMILY!=='Windows') stream_set_blocking($pipes[1],false);
+    else stream_set_timeout($pipes[1],2);
+    do {
+        $status=proc_get_status($process);
+        $output.=(string)fread($pipes[1],65536);
+        if (!$status['running'] && feof($pipes[1])) break;
+        if (strlen($output)>500_000 || microtime(true)>$deadline) {
+            proc_terminate($process,9);
+            $output='';
+            break;
+        }
+        usleep(20_000);
+    } while (true);
+    fclose($pipes[1]);
+    proc_close($process);
+    return $output;
+}
+
+function workspace_carrier_register_document_text(string $path,string $mime): array {
+    if ($mime==='application/pdf') {
+        $text=workspace_carrier_register_tool('pdftotext',['-layout','-l','10',$path,'-']);
+        if (preg_match('/[\p{L}\d]{4}/u',$text)) return ['text'=>$text,'method'=>'text'];
+        $prefix=tempnam(private_dir(),'carrier-scan-');
+        if ($prefix===false) return ['text'=>'','method'=>'manual'];
+        try {
+            workspace_carrier_register_tool('pdftoppm',['-f','1','-l','3','-scale-to','2000','-png',$path,$prefix]);
+            foreach (glob($prefix.'-*.png') ?: [] as $image) {
+                $text.="\n".workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','6']);
+            }
+        } finally {
+            foreach (glob($prefix.'-*.png') ?: [] as $image) @unlink($image);
+            @unlink($prefix);
+        }
+        return ['text'=>$text,'method'=>'ocr'];
+    }
+    if (str_starts_with($mime,'image/')) {
+        return ['text'=>workspace_carrier_register_tool('tesseract',[$path,'stdout','-l','rus+eng','--psm','6']),'method'=>'ocr'];
+    }
+    return ['text'=>'','method'=>'manual'];
+}
+
+function workspace_carrier_register_text_fields(array $input): array {
+    $text=mb_convert_encoding($input['text'],'UTF-8','UTF-8');
+    $result=['method'=>$input['method'],'lines'=>[]];
+    if (preg_match('/РП-\d+/ui',$text,$number)) $result['registerNumber']=mb_strtoupper($number[0]);
+    if (preg_match('/сч[её]т(?:[- ]фактура)?\s*(?:на\s+оплату\s*)?(?:№|N)\s*([^\s,;]+)\s+от\s+(\d{1,2}\.\d{1,2}\.\d{4})/ui',
+        $text,$invoice)) {
+        $result['invoice']=$invoice[1];
+        $result['invoiceDate']=workspace_carrier_register_date($invoice[2]);
+    }
+    if (preg_match('/(?:всего\s+к\s+оплате|итого\s+к\s+оплате)\s*:?\s*([\d \x{00A0}]+[.,]\d{2})/ui',$text,$total)) {
+        $result['total']=trim($total[1]);
+    }
+    foreach (preg_split('/\R/u',$text) ?: [] as $line) {
+        if (!preg_match('/\b([A-ZА-Я]{4})\s*([0-9]{7})\b/ui',$line,$container)
+            || !preg_match('/\b(\d{1,2}\.\d{1,2}\.\d{4})\b/u',$line,$date)) continue;
+        $amounts=preg_split('/(?:[ \t]{2,}|\|)/u',trim($line)) ?: [];
+        $amounts=array_values(array_filter($amounts,static fn(string $part): bool=>str_contains($part,',')
+            && workspace_carrier_register_minor(trim($part))!==null));
+        if (!$amounts) continue;
+        $result['lines'][]=['ordinal'=>'','container'=>$container[1].$container[2],
+            'date'=>workspace_carrier_register_date($date[1])??'','rate'=>$amounts[0],'idle'=>$amounts[1]??''];
+        if (count($result['lines'])>=500) break;
+    }
+    if ($text!=='') $result['text']=mb_substr(trim($text),0,10000);
+    return $result;
+}
+
+function workspace_carrier_register_xml_fields(string $data): ?array {
+    $doc=new DOMDocument();
+    if (!@$doc->loadXML($data,LIBXML_NONET) || $doc->doctype) return null;
+    $xp=new DOMXPath($doc);
+    $invoice=$xp->query('//*[local-name()="СвСчФакт"]')->item(0);
+    $total=$xp->query('//*[local-name()="ВсегоОпл"]')->item(0);
+    $result=['method'=>'xml','lines'=>[]];
+    if ($invoice instanceof DOMElement) {
+        $result['invoice']=$invoice->getAttribute('НомерСчФ');
+        $result['invoiceDate']=workspace_carrier_register_date($invoice->getAttribute('ДатаСчФ'));
+    }
+    if ($total instanceof DOMElement) $result['total']=$total->getAttribute('СтТовУчНалВсего');
+    return $result;
+}
+
+function workspace_carrier_register_file(string $filename,string $data,string $path,array $register,?string $source=null,string $signature='unknown'): ?array {
+    if ($data==='' || strlen($data)>WORKSPACE_CARRIER_REGISTER_FILE_LIMIT) return null;
+    $filename=mb_substr(basename(str_replace(chr(92),'/',$filename)),0,180);
+    $extension=strtolower(pathinfo($filename,PATHINFO_EXTENSION));
+    $extract=null;
+    if ($extension==='xml') {
+        $extract=workspace_carrier_register_xml_fields($data);
+        $mime=$extract===null ? null : 'application/xml';
+    } elseif (in_array($extension,['sig','sgn'],true)) {
+        $mime='application/octet-stream';
+    } else {
+        $allowed=['xlsx','pdf','jpg','jpeg','png','webp'];
+        $mime=in_array($extension,$allowed,true) ? workspace_ticket_file_type($extension,$data,$path) : null;
+        if ($mime!==null && $extension==='xlsx') {
+            $mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+            try {
+                $extract=workspace_carrier_register_read_xlsx($path,$filename,strlen($data),$register);
+            } catch (ApiError $error) {
+                if ($error->httpStatus>=500) throw $error;
+                $extract=['method'=>'manual','lines'=>[],'notice'=>$error->publicMessage];
+            }
+        } elseif ($mime!==null) {
+            $extract=workspace_carrier_register_text_fields(workspace_carrier_register_document_text($path,$mime));
+        }
+    }
+    if ($mime===null) return null;
+    return ['filename'=>$filename,'data'=>$data,'mime'=>$mime,'hash'=>hash('sha256',$data),
+        'source'=>$source,'signature'=>$signature,'extracted'=>$extract];
+}
+
+function workspace_carrier_register_save_files(array $table,array $body,array $files): array {
+    if (!$files) throw new ApiError('documents','Выберите ZIP с документами, PDF, Excel, XML или изображение до 8 МБ.');
+    return workspace_transaction(static function() use ($table,$body,$files): array {
+        $register=workspace_carrier_register_current($body);
+        $id=(int)$register['id'];
+        $count=0;
+        foreach ($files as $file) {
+            $existing=wquery('SELECT id,source_key,signature FROM carrier_trip_register_files WHERE register_id=? AND fingerprint=?',
+                [$id,$file['hash']])->fetch();
+            if ($existing) {
+                if ($file['source']!==null && ($existing['source_key']===null ||
+                    ($existing['signature']==='unknown' && $file['signature']!=='unknown'))) {
+                    wquery('UPDATE carrier_trip_register_files SET source_key=?,signature=? WHERE id=?',
+                        [$file['source'],$file['signature'],$existing['id']]);
+                    $count++;
+                }
+                continue;
+            }
+            wquery('INSERT INTO carrier_trip_register_files(register_id,fingerprint,filename,mime,content,source_key,signature,extracted)
+                VALUES(?,?,?,?,?,?,?,?)',[$id,$file['hash'],$file['filename'],$file['mime'],$file['data'],$file['source'],
+                    $file['signature'],$file['extracted']===null ? null : wjson($file['extracted'])]);
+            $count++;
+        }
+        if ($count) {
+            wquery("UPDATE carrier_trip_registers SET status='received',received_at=COALESCE(received_at,UTC_TIMESTAMP(6)),
+                revision=revision+1 WHERE id=?",[$id]);
+            workspace_carrier_register_audit($table,$id,'Документы получены',['files'=>$count]);
+        }
+        return workspace_carrier_register_details($table,$id);
+    },true);
+}
+
+function workspace_carrier_register_upload(array $table,array $body,array $upload): array {
+    $register=workspace_carrier_register_read((int)($body['id']??0));
+    $path=$upload['tmp_name']??null;
+    if (($upload['error']??null)!==UPLOAD_ERR_OK || !is_string($path) || !is_uploaded_file($path)
+        || !is_string($upload['name']??null)) throw new ApiError('documents','Выберите файл до 8 МБ и повторите загрузку.');
+    $data=file_get_contents($path,false,null,0,WORKSPACE_CARRIER_REGISTER_FILE_LIMIT+1);
+    if (strtolower(pathinfo($upload['name'],PATHINFO_EXTENSION))==='zip' && is_string($data)
+        && strlen($data)<=WORKSPACE_CARRIER_REGISTER_FILE_LIMIT) {
+        return workspace_carrier_register_save_files($table,$body,workspace_carrier_register_zip_upload($path,$register));
+    }
+    $file=is_string($data) ? workspace_carrier_register_file($upload['name'],$data,$path,$register) : null;
+    return workspace_carrier_register_save_files($table,$body,$file ? [$file] : []);
+}
+
+function workspace_carrier_register_zip_file(string $name,string $bytes,array $register,?string $source=null,string $signature='unknown'): ?array {
+    $temp=tempnam(private_dir(),'carrier-document-');
+    if ($temp===false) throw new ApiError('archive','Не удалось открыть файлы комплекта.',503);
+    try {
+        if (file_put_contents($temp,$bytes)!==strlen($bytes)) throw new ApiError('archive','Не удалось открыть файлы комплекта.',503);
+        return workspace_carrier_register_file($name,$bytes,$temp,$register,$source,$signature);
+    } finally {
+        @unlink($temp);
+    }
+}
+
+function workspace_carrier_register_zip_upload(string $path,array $register): array {
+    $zip=new ZipArchive();
+    if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new ApiError('archive','Не удалось открыть ZIP.');
+    $files=[];
+    $total=0;
+    try {
+        for ($index=0;$index<$zip->numFiles;$index++) {
+            $entry=$zip->statIndex($index);
+            if (!$entry || !in_array(strtolower(pathinfo($entry['name'],PATHINFO_EXTENSION)),
+                ['xlsx','pdf','xml','jpg','jpeg','png','webp','sig','sgn'],true)) continue;
+            $total+=$entry['size'];
+            if ($entry['size']>WORKSPACE_CARRIER_REGISTER_FILE_LIMIT || $total>24_000_000 || count($files)>=20) {
+                throw new ApiError('archive','Загрузите до 20 документов общим размером до 24 МБ после распаковки.',413);
+            }
+            $bytes=$zip->getFromIndex($index);
+            if (is_string($bytes) && $bytes!=='') {
+                $file=workspace_carrier_register_zip_file($entry['name'],$bytes,$register);
+                if ($file) $files[]=$file;
+            }
+        }
+    } finally {
+        $zip->close();
+    }
+    return $files;
+}
+
+function workspace_carrier_register_download(int $id,int $file): never {
+    workspace_carrier_register_read($id);
+    $document=wquery('SELECT filename,mime,content FROM carrier_trip_register_files WHERE register_id=? AND id=?',[$id,$file])->fetch();
+    if (!$document) throw new ApiError('not_found','Файл не найден.',404);
+    header('Content-Type: '.$document['mime']);
+    header("Content-Disposition: attachment; filename=\"document\"; filename*=UTF-8''".rawurlencode($document['filename']));
+    echo $document['content'];
+    exit;
+}
+
+function workspace_carrier_register_partner_boxes(int $carrierId): array {
+    $details=workspace_carrier_entry_details($carrierId);
+    $inn=preg_replace('/\s+/','',$details['B']);
+    $edo=$details['edoId'];
+    if ($edo==='' && !preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) {
+        throw new ApiError('carrier_edo','Заполните ИНН или идентификатор ЭДО в карточке перевозчика.');
+    }
+    try {
+        $token=integration_diadoc_access(true);
+        $organizations=$edo!=='' ? [integration_diadoc_request($token,'/GetOrganization',['fnsParticipantId'=>$edo])]
+            : (integration_diadoc_request($token,'/GetOrganizationsByInnKpp',['inn'=>$inn])['Organizations']??[]);
+    } catch (IntegrationServiceError $error) {
+        throw new ApiError('carrier_edo','Диадок не вернул ящик перевозчика. Проверьте подключение и реквизиты.',503);
+    }
+    $boxes=[];
+    foreach ($organizations as $organization) foreach ($organization['Boxes']??[] as $box) {
+        $value=integration_diadoc_id($box['BoxId']??$box['BoxIdGuid']??null);
+        if ($value!==null) $boxes[$value]=true;
+    }
+    return array_keys($boxes);
+}
+
+function workspace_carrier_register_diadoc_options(int $id): array {
+    $register=workspace_carrier_register_read($id);
+    $boxes=workspace_carrier_register_partner_boxes((int)$register['carrier_id']);
+    if (!$boxes) return [];
+    $start=(new DateTimeImmutable($register['date_from']))->modify('-14 days')->format('Y-m-d');
+    $placeholders=implode(',',array_fill(0,count($boxes),'?'));
+    return wquery("SELECT d.id,d.document_date,d.document_number,d.type_label,m.pending,
+        (m.archive_version IS NOT NULL) AS available FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
+        WHERE d.document_direction='Inbound' AND d.document_date>=?
+            AND LOWER(REPLACE(SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-','')) IN ($placeholders)
+        ORDER BY d.document_date DESC,d.id DESC LIMIT 100",[$start,...$boxes])->fetchAll();
+}
+
+function workspace_carrier_register_attach_diadoc(array $table,array $body): array {
+    $register=workspace_carrier_register_read((int)($body['id']??0));
+    $document=(int)($body['document']??0);
+    $choices=array_column(workspace_carrier_register_diadoc_options((int)$register['id']),null,'id');
+    if (empty($choices[$document]['available'])) throw new ApiError('not_found','Архив выбранного документа ещё недоступен.',404);
+    $record=wquery('SELECT d.box_id,d.message_id,m.archive_version FROM diadoc_documents d
+        JOIN diadoc_messages m USING (box_id,message_id) WHERE d.id=?',[$document])->fetch();
+    if (!$record || !$record['archive_version']) throw new ApiError('archive','Диадок обновляет архив. Повторите попытку.',409);
+    $path=diadoc_archive_path($record['box_id'],$record['message_id'],$record['archive_version']);
+    $files=workspace_carrier_register_read_diadoc_archive($path,$record['box_id'],$record['message_id'],$register);
+    return workspace_carrier_register_save_files($table,$body,$files);
+}
+
+function workspace_carrier_register_read_diadoc_archive(string $path,string $box,string $message,array $register): array {
+    $zip=new ZipArchive();
+    if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new ApiError('archive','Диадок обновляет архив. Повторите попытку.',409);
+    $files=[];
+    try {
+        $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
+        $entities=$manifest ? (json_decode($manifest,true)['Entities']??[]) : [];
+        $signed=[];
+        foreach ($entities as $entity) if (($entity['EntityType']??'')==='Signature') {
+            $parent=integration_diadoc_id($entity['ParentEntityId']??null);
+            if ($parent!==null && (int)($entity['Content']['Size']??0)>0) $signed[$parent]=true;
+        }
+        $total=0;
+        for ($index=0;$index<$zip->numFiles;$index++) {
+            $entry=$zip->statIndex($index);
+            if (!$entry || $entry['size']>WORKSPACE_CARRIER_REGISTER_FILE_LIMIT
+                || !preg_match('/^(\d{3})-(.+)$/D',$entry['name'],$filename)) continue;
+            $entity=$entities[(int)$filename[1]-1]??[];
+            $entityId=integration_diadoc_id($entity['EntityId']??null);
+            if (!$entityId) continue;
+            $total+=$entry['size'];
+            if ($total>24_000_000) throw new ApiError('archive','Пакет больше 24 МБ. Загрузите нужные документы отдельно.',413);
+            $bytes=$zip->getFromIndex($index);
+            if (!is_string($bytes) || $bytes==='') continue;
+            $file=workspace_carrier_register_zip_file($filename[2],$bytes,$register,
+                $box.'/'.$message.'/'.$entityId,isset($signed[$entityId]) ? 'edo-present' : 'unknown');
+            if ($file) $files[]=$file;
+        }
+    } finally {
+        $zip->close();
+    }
+    return $files;
+}

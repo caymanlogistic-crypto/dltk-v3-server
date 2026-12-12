@@ -148,7 +148,7 @@
     }
   }
   const matrix = document.querySelector('.vitrine-tariff-matrix, [data-tariff-empty-grid]');
-  const table = document.querySelector('.vitrine-table') ?? matrix;
+  const table = document.querySelector('.vitrine-table[data-original-columns]') ?? matrix;
   if (!table) {
     window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},paintCell:()=>{}});
     return;
@@ -768,7 +768,7 @@
     window.VitrineColumnResize.attach(header,{
       label:letter,
       read:()=>header.getBoundingClientRect().width,
-      tabIndex:document.body.dataset.vitrineCatalog ? 0 : -1,
+      tabIndex:document.body.dataset.vitrineCatalog || tableSlug==='carrier-registers' ? 0 : -1,
       canDrag:()=> {
         if (!hasOpenEditor()) return true;
         window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});
