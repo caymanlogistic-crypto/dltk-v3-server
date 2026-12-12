@@ -28,6 +28,7 @@
   let editing = false;
   let confirming = false;
   let busy = false;
+  let refreshSelection = false;
   let resume = {};
   const edits = new Map();
   const notices = (message, tone = 'danger') => window.PlanexNotifications.show({message, tone});
@@ -270,7 +271,7 @@
   }
 
   function markIssued() {
-    if (state.onec === 'ready') return;
+    if (['ready','rejected'].includes(state.onec)) return;
     delete resume.id;
     delete resume.request;
     for (const id of state.details.tripSources.map(line => line.record)) {
@@ -365,6 +366,12 @@
   });
   dialog.addEventListener('close',()=>{
     setPageDraft(null);
+    if (refreshSelection) {
+      resume.restoreSelection = true;
+      remember();
+      location.reload();
+      return;
+    }
     if (source?.isConnected && !source.disabled) source.focus();
     else if (source === prepare && chosen.size) prepare.focus();
     else grid.querySelector('[data-billing-open="' + state.id + '"]')?.focus();
@@ -386,10 +393,18 @@
         title.focus();
         return;
       }
+      const previousStatus = state.onec;
       state = await request({action:state.onec === 'saved' ? 'diadoc' : 'issue',id:state.id,
         revision:state.revision,confirmed:confirming});
       confirming = false;
       editing = state.canPrepare && state.onec === 'rejected';
+      if (editing && previousStatus==='pending') {
+        refreshSelection = true;
+        resume.id = state.id;
+        resume.revision = state.revision;
+        for (const item of state.details.tripSources) chosen.add(item.record);
+        remember();
+      }
       markIssued();
       render();
       title.focus();
@@ -409,6 +424,11 @@
   picker.field.setAttribute('aria-label','Клиент');
   nativeClient.hidden = true;
   nativeClient.after(picker.element);
+  if (resume.restoreSelection) {
+    delete resume.restoreSelection;
+    const target = checks.find(check=>check.checked) || prepare || picker.field;
+    target.focus();
+  }
   remember();
   if (Number(grid.dataset.draft)) open(grid.dataset.draft,null);
 })();

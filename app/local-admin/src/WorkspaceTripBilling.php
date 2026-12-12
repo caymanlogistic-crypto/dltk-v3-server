@@ -148,7 +148,7 @@ function trip_billing_saved_by_record(array $ids): array {
     $slots=implode(',',array_fill(0,count($ids),'?'));
     $drafts=wquery("SELECT s.record_id,s.draft_id,b.onec_status,b.onec_number,b.diadoc_status
         FROM trip_client_billing_sources s JOIN trip_client_billing b ON b.draft_id=s.draft_id
-        WHERE s.record_id IN ($slots) AND b.actor_id=? AND b.onec_status='ready' ORDER BY s.draft_id DESC",
+        WHERE s.record_id IN ($slots) AND b.actor_id=? AND b.onec_status IN ('ready','rejected') ORDER BY s.draft_id DESC",
         [...$ids,workspace_current_user()['id']])->fetchAll();
     $result=[];
     foreach ($drafts as $draft) $result[(int)$draft['record_id']]??=$draft;
@@ -385,7 +385,7 @@ function trip_billing_save(array $table,array $client,array $input): array {
     },true);
 }
 
-function trip_billing_reserve(array $table,array $client,array $record,bool $alreadyReserved): void {
+function trip_billing_reserve(array $table,array $client,array $record): void {
     $details=trip_billing_details($record);
     $oldSources=$details['tripSources'];
     $ids=array_values(array_unique(array_column($oldSources,'record')));
@@ -396,7 +396,9 @@ function trip_billing_reserve(array $table,array $client,array $record,bool $alr
     if (!client_invoice_totals($details['lines'])) {
         throw new ApiError('invalid_billing','Проверьте цену и НДС во всех строках.');
     }
-    if ($alreadyReserved) return;
+    if ($record['onec_status']==='rejected') {
+        wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$record['id']]);
+    }
     try {
         foreach ($oldSources as $source) {
             wquery('INSERT INTO trip_client_billing_claims (record_id,service_key,draft_id) VALUES (?,?,?)',
@@ -424,7 +426,7 @@ function trip_billing_prepare_submission(array $table,array $client,int $id,arra
             throw new ApiError('billing_confirmation','Подтвердите выставление счёта.');
         }
         if ($provider==='onec' && in_array($status,['ready','rejected'],true)) {
-            trip_billing_reserve($table,$client,$record,$status==='rejected');
+            trip_billing_reserve($table,$client,$record);
         }
         $token=bin2hex(random_bytes(16));
         wquery("UPDATE trip_client_billing SET $field='pending',lease_token=?,lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND
@@ -450,6 +452,9 @@ function trip_billing_submit_provider(array $table,array $client,int $id,array $
         if ($provider==='onec') {
             wquery('UPDATE trip_client_billing SET onec_status=?,onec_id=?,onec_number=?,lease_token=NULL,lease_until=NULL
                 WHERE draft_id=?',[$result['status'],$result['id']??null,$result['number']??null,$id]);
+            if ($result['status']==='rejected') {
+                wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
+            }
         } else {
             wquery('UPDATE trip_client_billing SET diadoc_status=?,diadoc_id=?,lease_token=NULL,lease_until=NULL
                 WHERE draft_id=?',[$result['status'],$result['id']??null,$id]);
