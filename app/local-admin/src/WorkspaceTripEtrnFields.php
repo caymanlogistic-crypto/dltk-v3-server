@@ -83,6 +83,11 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
             $requiredConfirmation[$field]=$manualSources[$field];
         }
         $current=[$values[$party]??'',$values[$inn]??''];
+        if (($nameEdited || $innEdited || $needsName || $needsInn || isset($saved[$party]) || isset($saved[$inn]))
+            && ($current[0]==='')!==($current[1]==='')) {
+            $missingField=$current[0]==='' ? $party : $inn;
+            $requiredConfirmation[$missingField]=$manualSources[$missingField];
+        }
         $identity=hash('sha256',wjson($current));
         foreach ($credentials as $field) {
             $identities[$field]=$identity;

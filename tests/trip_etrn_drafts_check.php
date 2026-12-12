@@ -58,6 +58,14 @@ expect_etrn($effective['carrierInn']==='7700000001','A corrected name can use th
     $saved,$input,['carrierInn'=>'7700000002','carrierEdo'=>'different-edo']);
 expect_etrn($effective['carrier']==='' && isset($confirmation['carrier']),
     'A new taxpayer ID and EDI ID require an explicitly confirmed party name');
+$customerSources=['customer'=>'Исходный заказчик','customerInn'=>'7700000003'];
+$customerContext=['customer'=>'current-source','customerInn'=>'current-source'];
+[, , , $confirmation]=workspace_trip_etrn_effective_fields($customerSources,$customerContext,[],[],
+    ['customer'=>'Новый заказчик','customerInn'=>'']);
+expect_etrn(isset($confirmation['customerInn']),'Empty taxpayer ID cannot confirm a partially supplied optional party');
+[, , , $confirmation]=workspace_trip_etrn_effective_fields($customerSources,$customerContext,[],[],
+    ['customer'=>'','customerInn'=>'']);
+expect_etrn($confirmation===[],'The optional party can be cleared as a whole');
 
 foreach ([
     'new'=>'Черновик ДЛТК · Т1','r-consignor-signed'=>'На проверке · Т1',
