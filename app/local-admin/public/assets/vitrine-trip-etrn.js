@@ -158,6 +158,7 @@
       if (Object.hasOwn(field,'previousManual')) {
         note.append(node('span',' · Ранее введено вручную: '+(field.previousManual || 'пусто')+'. Сверьте с текущими данными.'));
       }
+      if (field.confirmPartyInn) note.append(node('span',' · Проверьте и укажите ИНН для нового наименования.'));
       note.id = input.id+'-source';
       input.setAttribute('aria-describedby',note.id);
       label.htmlFor = input.id;

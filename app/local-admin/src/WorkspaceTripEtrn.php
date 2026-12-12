@@ -237,7 +237,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $manualSources=$canDraft ? workspace_trip_etrn_manual_sources($sources,$record) : [];
     $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
     $draftSources=[$sources,$manualSources];
-    [$values,$previous]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
+    [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
     $fields=[];
     foreach ($canDraft ? WORKSPACE_TRIP_ETRN_FIELDS : [] as $name=>[$label,$column,$required]) {
         if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
@@ -245,6 +245,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         $fields[$name]=['label'=>$label,'source'=>$column,'required'=>$required,'value'=>$values[$name]??'',
             'manual'=>array_key_exists($name,$saved) && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)];
         if ($stale) $fields[$name]['previousManual']=$previous[$name];
+        if (isset($requiredConfirmation[$name])) $fields[$name]['confirmPartyInn']=true;
     }
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources])),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
@@ -308,7 +309,7 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         [$effective,,$identities]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$previousInput,$manual);
         $effective=array_intersect_key($effective,$visible);
         $stored=array_replace($stored,$manual);
-        if (($effective['consignorInn']??'')!==$identity['inn']) {
+        if (($effective['consignorInn']??'')!=='' && $effective['consignorInn']!==$identity['inn']) {
             throw new ApiError('etrn_field','ИНН грузоотправителя должен соответствовать ящику ДЛТК.',422,['field'=>'consignorInn']);
         }
         $missing=[];
