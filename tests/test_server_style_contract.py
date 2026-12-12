@@ -21,7 +21,7 @@ class VitrineStyleContract(unittest.TestCase):
         )
 
     def test_views_use_only_the_shared_stylesheet(self):
-        entry_points = {'login.php', 'vitrine.php', 'workspace.php'}
+        entry_points = {'login.php', 'vitrine.php', 'vitrine-ezz-fixture.php', 'workspace.php'}
         for view in (APP / 'views').rglob('*.php'):
             with self.subTest(view=view.name):
                 source = view.read_text(encoding='utf-8')
