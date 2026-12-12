@@ -37,6 +37,17 @@ try {
     expect_etrn($error->details['field']==='loadingPlan','Missing field context');
 }
 
+$sources=['carrier'=>'Исходный перевозчик','carrierInn'=>'7700000001','carrierEdo'=>'directory-edo'];
+$fingerprints=['carrierEdo'=>'original-source'];
+$saved=['carrierEdo'=>'existing-edo','cargoPlaces'=>'3'];
+$input=['manualSources'=>$fingerprints,'partyIdentities'=>['carrierEdo'=>hash('sha256',wjson(['Исходный перевозчик','7700000001']))]];
+[$effective,$previous]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,['carrierInn'=>'7700000002']);
+expect_etrn($effective['carrierEdo']==='' && $previous['carrierEdo']==='existing-edo'
+    && $effective['cargoPlaces']==='3','Party replacement must invalidate old credentials but keep cargo');
+[$effective]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,
+    ['carrierInn'=>'7700000002','carrierEdo'=>'verified-new-edo']);
+expect_etrn($effective['carrierEdo']==='verified-new-edo','Explicit credentials must bind to the new party');
+
 foreach ([
     'new'=>'Черновик ДЛТК · Т1','r-consignor-signed'=>'На проверке · Т1',
     'r-wait-driver-approve'=>'Ждём водителя · Т2','r-wait-carrier-sign'=>'Ждём перевозчика · Т2',

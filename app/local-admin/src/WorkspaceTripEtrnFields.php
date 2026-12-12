@@ -32,7 +32,8 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record): array
     $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $groups=[
         [['AA'],['consignor','consignorInn','consignorKpp','consignorEdo']],
-        [['AC'],['customer','customerInn','customerKpp','customerContract','forwarder']],
+        [['AC'],['customer','customerInn','customerKpp','customerContract']],
+        [['AA','AC'],['forwarder']],
         [['S'],['carrier','carrierInn','carrierKpp','carrierEdo']],
         [['AE','tripConsigneeIds'],['consignee','consigneeInn','consigneeKpp','consigneeEdo']],
         [['E'],['origin']], [['K'],['destination']],
@@ -47,6 +48,38 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record): array
         foreach ($fields as $field) $fingerprints[$field]=$fingerprint;
     }
     return $fingerprints;
+}
+
+function workspace_trip_etrn_effective_fields(array $sources,array $manualSources,array $saved,array $input,array $edits=[]): array {
+    $previous=[];
+    foreach ($saved as $field=>$value) {
+        if (isset($manualSources[$field]) && ($input['manualSources'][$field]??null)!==$manualSources[$field]) {
+            $previous[$field]=$value;
+        }
+    }
+    $values=array_replace($sources,array_diff_key($saved,$previous),$edits);
+    $partyFields=[
+        'consignor'=>['consignorKpp','consignorEdo'], 'customer'=>['customerKpp','customerContract'],
+        'carrier'=>['carrierKpp','carrierEdo'], 'consignee'=>['consigneeKpp','consigneeEdo'],
+    ];
+    $identities=[];
+    foreach ($partyFields as $party=>$credentials) {
+        $inn=$party.'Inn';
+        $original=[$sources[$party]??'',$sources[$inn]??''];
+        $current=[$values[$party]??'',$values[$inn]??''];
+        $identity=hash('sha256',wjson($current));
+        foreach ($credentials as $field) {
+            $identities[$field]=$identity;
+            if (array_key_exists($field,$edits)) continue;
+            if (array_key_exists($field,$saved) && ($input['partyIdentities'][$field]??null)!==$identity) {
+                $previous[$field]=$saved[$field];
+            }
+            if (array_key_exists($field,$previous) || $current!==$original && !array_key_exists($field,$saved)) {
+                $values[$field]=$current===$original ? ($sources[$field]??'') : '';
+            }
+        }
+    }
+    return [$values,$previous,$identities];
 }
 
 function workspace_trip_etrn_validate_field(string $name,string $value): string {
