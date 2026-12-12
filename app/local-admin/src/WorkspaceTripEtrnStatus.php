@@ -94,7 +94,7 @@ function workspace_trip_etrn_from_kontur(array $detail,array $link,array $record
             default=>['unknown','Статус уточняется'],
         };
         $event=['title'=>$title,'actor'=>$actor,'status'=>$status,'label'=>$label,'at'=>$item['createdAt']??null,
-            'reason'=>''];
+            'reason'=>'','id'=>workspace_trip_etrn_uuid($item['id']??null) ? $item['id'] : null];
         if ($status==='signature-error' && is_string($item['signingOperationInfo']['result']??null)) {
             $event['reason']=$item['signingOperationInfo']['result'];
         }

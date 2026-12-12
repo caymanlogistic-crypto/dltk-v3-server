@@ -9,8 +9,14 @@
       <p class="vitrine-editor-error" data-etrn-error role="alert" tabindex="-1" hidden></p>
       <div data-etrn-fields></div>
       <ol data-etrn-history aria-label="История титулов" hidden></ol>
+      <section data-etrn-title-detail aria-labelledby="trip-etrn-detail-title" hidden>
+        <h3 id="trip-etrn-detail-title" tabindex="-1"></h3>
+        <dl></dl>
+        <a class="vitrine-tariff-back" target="_blank" rel="noopener" hidden></a>
+      </section>
     </div>
     <footer class="modal-foot">
+      <button type="button" class="btn btn-secondary" data-etrn-back hidden>К истории</button>
       <button type="button" class="btn btn-secondary" data-etrn-close>Закрыть</button>
       <button type="submit" class="btn btn-primary" data-etrn-save hidden>Сохранить черновик</button>
     </footer>
