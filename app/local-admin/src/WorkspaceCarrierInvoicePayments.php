@@ -163,8 +163,13 @@ function workspace_carrier_payment_allocate(array $body,bool $automatic=false): 
                     throw new ApiError('payment_ambiguous','Платёж требует ручного распределения.',409);
                 }
             }
-            if ($amount>workspace_carrier_payment_remaining($id,(int)$invoice['total_minor'])) {
-                throw new ApiError('payment_balance','Сумма превышает остаток по счёту.',409);
+            $remaining=workspace_carrier_payment_remaining($id,(int)$invoice['total_minor']);
+            if ($amount>$remaining) {
+                $number=$invoice['invoice_number'];
+                $formatted=number_format($remaining/100,2,',',' ');
+                throw new ApiError('payment_balance',
+                    "Сумма превышает остаток по счёту №$number. Доступно $formatted ₽.",409,
+                    ['invoiceId'=>$id,'invoiceNumber'=>$number,'remainingMinor'=>$remaining]);
             }
             $added+=$amount;
             if (isset($previous[$id])) {

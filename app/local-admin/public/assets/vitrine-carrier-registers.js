@@ -1225,7 +1225,8 @@
       const available=registers.filter(item=>item.status==='posted' && item.carrier_name===register.carrier &&
         !payment.assignedInvoices.includes(Number(item.id)) && Number(item.total_minor)>Number(item.paid_minor));
       const controls=available.map(item=>{
-        const label=node('label','Счёт №'+item.invoice_number+' · '+item.number,'vitrine-tariff-edition');
+        const remaining=Number(item.total_minor)-Number(item.paid_minor);
+        const label=node('label','Счёт №'+item.invoice_number+' · '+item.number+' · остаток '+cash(remaining)+' ₽','vitrine-tariff-edition');
         const amount=input('allocation','',label.textContent,'decimal');
         label.append(amount);
         return {id:Number(item.id),amount,label};
@@ -1270,6 +1271,7 @@
         }
         if (event.submitter && event.submitter!==confirm) return;
         event.preventDefault();
+        for (const control of controls) control.amount.removeAttribute('aria-invalid');
         const filled=controls.filter(control=>control.amount.value.trim());
         const allocations=filled.map(({id,amount})=>({id,amount:amount.value}));
         paymentDrafts.set(draftKey,allocations);
@@ -1284,7 +1286,8 @@
         try {
           saved=await requestAllocation(payment,allocations,invoiceId);
         } catch (error) {
-          fail(error.message);
+          const rejected=controls.find(control=>control.id===error.details?.invoiceId);
+          fail(error.message,rejected?.amount);
         } finally {
           saving=false;
           for (const button of buttons) button.disabled=false;
