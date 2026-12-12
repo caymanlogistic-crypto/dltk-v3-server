@@ -82,24 +82,30 @@ function workspace_ezz_record_observation(array $document,array $provider): void
         [$recordId,$provider['revision'],$provider['state'],wjson($reference),$provider['reason']]);
 }
 
-function workspace_ezz_fixture_transition(array $table,int $id,string $required,string $next,string $reason): void {
+function workspace_ezz_fixture_stale_version(): never {
+    throw new ApiError('ezz_fixture_version_changed','Версия документа изменилась. Откройте актуальный документ.',409);
+}
+
+function workspace_ezz_fixture_transition(array $table,int $id,string $required,string $next,string $reason,
+    int $expectedRevision,string $expectedMessageId): array {
     $db=workspace_db();
     $db->beginTransaction();
     try {
-        $sources=null;
+        $trip=null;
         if ($next==='sent') {
             $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
             if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
-            $restriction=workspace_ezz_restriction($trip);
-            if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
-            $sources=workspace_ezz_source_snapshot($table,$trip);
         }
         $document=workspace_ezz_document($id,true);
         $message=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
-        if (!$message || $message['state']!==$required) {
-            throw new ApiError('ezz_fixture_transition','Испытательный статус уже изменился.',409);
+        if (!$message || $message['state']!==$required || (int)$message['revision']!==$expectedRevision
+            || $message['message_id']!==$expectedMessageId) {
+            workspace_ezz_fixture_stale_version();
         }
-        if ($sources!==null) {
+        if ($trip!==null) {
+            $restriction=workspace_ezz_restriction($trip);
+            if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
+            $sources=workspace_ezz_source_snapshot($table,$trip);
             $version=workspace_ezz_version($message['payload_json']);
             workspace_ezz_check_source_revision(workspace_ezz_source_changes($version['source']['revision']??null,
                 $sources['stamp']['revision']));
@@ -111,12 +117,22 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
             reason=?,message_id=?,entity_id=?,title_id=? WHERE operation_id=?',
             [$next,$reason,...$reference,$message['operation_id']]);
         $document['revision']=$message['revision'];
-        workspace_ezz_record_observation($document,workspace_ezz_fixture_message($message['operation_id'],true));
+        $updated=workspace_ezz_fixture_message($message['operation_id'],true);
+        workspace_ezz_record_observation($document,$updated);
         $db->commit();
+        return $updated;
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
         throw $error;
     }
+}
+
+function workspace_ezz_fixture_snapshot(int $id,array $message): array {
+    $observed=wquery('SELECT observed_at FROM trip_ezz_transitions WHERE record_id=? AND revision=?',
+        [$id,$message['revision']])->fetchColumn();
+    return ['recordId'=>$id,'revision'=>(int)$message['revision'],'state'=>$message['state'],
+        'label'=>WORKSPACE_EZZ_STATUS[$message['state']],'reason'=>$message['reason'],
+        'observedAt'=>utc_iso($observed ?: null),'reference'=>workspace_ezz_reference($message)];
 }
 
 function workspace_ezz_fixture_endpoint(string $method): never {
@@ -130,9 +146,6 @@ function workspace_ezz_fixture_endpoint(string $method): never {
     if (!$id || !isset(workspace_ezz_trips($table,[$id],true)[$id])) {
         throw new ApiError('ezz_trip','Рейс недоступен.',404);
     }
-    $document=workspace_ezz_document($id);
-    $message=$document ? workspace_ezz_fixture_message($document['operation_id']) : null;
-    if (!$message) throw new ApiError('not_found','Испытательный документ не найден.',404);
     if ($method==='POST') {
         $next=$input['action']??'';
         $required=match ($next) {'sent'=>'draft','accepted','rejected'=>'sent',default=>null};
@@ -140,12 +153,21 @@ function workspace_ezz_fixture_endpoint(string $method): never {
         if (!$required || !is_string($reason) || mb_strlen($reason)>1000 || ($next==='rejected' && trim($reason)==='')) {
             throw new ApiError('ezz_fixture_transition','Выберите действие и укажите причину отказа.');
         }
-        workspace_ezz_fixture_transition($table,$id,$required,$next,$next==='rejected' ? trim($reason) : '');
-        json_response(['state'=>$next,'label'=>WORKSPACE_EZZ_STATUS[$next]]);
+        $expectedRevision=$input['expectedRevision']??null;
+        $expectedMessageId=$input['expectedMessageId']??null;
+        if (!is_int($expectedRevision) || $expectedRevision<1 || !is_string($expectedMessageId)
+            || strlen($expectedMessageId)!==36) workspace_ezz_fixture_stale_version();
+        $message=workspace_ezz_fixture_transition($table,$id,$required,$next,$next==='rejected' ? trim($reason) : '',
+            $expectedRevision,$expectedMessageId);
+        json_response(workspace_ezz_fixture_snapshot($id,$message));
     }
+    workspace_ezz_observe($id);
+    $document=workspace_ezz_document($id);
+    $message=$document ? workspace_ezz_fixture_message($document['operation_id']) : null;
+    if (!$message) throw new ApiError('not_found','Испытательный документ не найден.',404);
+    $snapshot=workspace_ezz_fixture_snapshot($id,$message);
     if (str_contains($_SERVER['HTTP_ACCEPT']??'','application/json')) {
-        json_response(['state'=>$message['state'],'label'=>WORKSPACE_EZZ_STATUS[$message['state']],
-            'reference'=>workspace_ezz_reference($message),'reason'=>$message['reason']]);
+        json_response($snapshot);
     }
     header('Content-Type: text/html; charset=utf-8');
     require __DIR__.'/../views/vitrine-ezz-fixture.php';
