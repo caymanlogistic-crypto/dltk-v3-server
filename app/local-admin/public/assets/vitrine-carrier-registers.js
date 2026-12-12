@@ -683,11 +683,15 @@
     const confirm=dialog.querySelector('[value=confirm]');
     const feedback=node('p');
     feedback.setAttribute('role','status');
+    let timer=null,sequence=0;
     const select=mountSelect(place,options,'',caption.id,value=>{
+      window.clearTimeout(timer);
+      sequence++;
       chosen=value;
       confirm.disabled=!value;
     },{searchKey:queryKey});
-    let timer=null,sequence=0;
+    const activeQuery=request=>request===sequence && dialog.open &&
+      document.activeElement===select.field && select.field.getAttribute('aria-expanded')==='true';
     if (register.standalone) {
       const id=register.id;
       select.field.addEventListener('input',()=>{
@@ -705,12 +709,12 @@
         timer=window.setTimeout(async()=>{
           try {
             const {trips}=await api('manual-trips',null,{id,q:query});
-            if (request!==sequence || !dialog.open) return;
+            if (!activeQuery(request)) return;
             select.replaceOptions([hint,...trips.map(option)],undefined);
             select.open();
             feedback.textContent=trips.length ? '' : 'Рейсы не найдены. Проверьте номер рейса или контейнер.';
           } catch (error) {
-            if (request===sequence && dialog.open) feedback.textContent=error.message;
+            if (activeQuery(request)) feedback.textContent=error.message;
           }
         },250);
       });
