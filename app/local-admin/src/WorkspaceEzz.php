@@ -278,9 +278,9 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         }
         if ($document===null) {
             wquery('INSERT INTO trip_ezz_documents (record_id,operation_id,payload_json,pending_json) VALUES (?,?,?,?)',
-                [$recordId,$operation,wjson(['data'=>$initial,'source'=>$stamp]),wjson($wanted)]);
+                [$recordId,$operation,workspace_ezz_version_json(['data'=>$initial,'source'=>$stamp]),workspace_ezz_version_json($wanted)]);
         } elseif ($replacePending) {
-            wquery('UPDATE trip_ezz_documents SET pending_json=? WHERE record_id=?',[wjson($wanted),$recordId]);
+            wquery('UPDATE trip_ezz_documents SET pending_json=? WHERE record_id=?',[workspace_ezz_version_json($wanted),$recordId]);
         }
         $db->commit();
     } catch (Throwable $error) {
