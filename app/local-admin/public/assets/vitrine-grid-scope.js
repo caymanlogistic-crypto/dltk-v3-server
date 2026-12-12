@@ -21,7 +21,8 @@
     const tripLayoutEndpoint = !catalog && tableSlug==='vyvoz'
         && ['/api/workspace/manifest','/api/vitrine/cell'].includes(path);
     if (!catalog && tableSlug==='vyvoz' && tripView
-        && (tripLayoutEndpoint || ['/api/workspace/preferences','/api/vitrine/rows'].includes(path))) {
+        && (tripLayoutEndpoint || ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)
+          || (tripView==='ezz' && path==='/api/workspace/column-filters'))) {
       params.set('tripView',tripView);
       if (tripView==='terminal-expenses' && !tripLayoutEndpoint) params.set('tripExpensesAllColumns','1');
       if (tripView==='counterparty-settlements' && !tripLayoutEndpoint) params.set('tripInvoiceColumns','6');
