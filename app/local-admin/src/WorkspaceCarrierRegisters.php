@@ -6,6 +6,7 @@ require_once __DIR__.'/WorkspaceAnalytics.php';
 require_once __DIR__.'/WorkspaceCarrierRegisterDocuments.php';
 require_once __DIR__.'/WorkspaceCarrierRegisterReconciliation.php';
 require_once __DIR__.'/WorkspaceCarrierInvoices.php';
+require_once __DIR__.'/WorkspaceCarrierInvoicePreview.php';
 require_once __DIR__.'/WorkspaceCarrierInvoicePayments.php';
 require_once __DIR__.'/WorkspaceCarrierInvoiceDiadoc.php';
 
@@ -270,6 +271,8 @@ function workspace_carrier_register_details(array $table,int $id): array {
     $canReview=workspace_carrier_invoice_can_review($table,$register);
     return array_replace($data,[
         'invoice'=>$invoice ? ['number'=>$invoice['invoice_number'],'date'=>$invoice['invoice_date'],'total'=>(int)$invoice['total_minor']] : null,
+        'preview'=>!$review && !in_array($register['status'],['posted','cancelled'],true)
+            ? workspace_carrier_invoice_preview($table,$register,$snapshot,$files,$invoice,$standalone,$canReview) : null,
         'standalone'=>$standalone,
         'carrierId'=>(int)$register['carrier_id'],
         'canAssign'=>$standalone && !$invoice && $canReview,

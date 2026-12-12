@@ -215,7 +215,7 @@ function workspace_carrier_invoice_attach_existing_review(array $table,array $re
     return workspace_carrier_register_details($table,$id);
 }
 
-function workspace_carrier_invoice_candidate_snapshot(array $table,array $register,array $body,array $snapshot): array {
+function workspace_carrier_invoice_candidate_snapshot(array $table,array $register,array $body,array $snapshot,bool $onlyMatching=false): array {
     $lines=$body['lines']??[];
     if (!is_array($lines) || count($lines)>500) return $snapshot;
     $from=[];
@@ -234,13 +234,13 @@ function workspace_carrier_invoice_candidate_snapshot(array $table,array $regist
             if (!$date) $undated[$container]=true;
         }
     }
-    if (!$from && !$undated && !$chosen) return $snapshot;
+    if ((!$from && !$undated && !$chosen) || ($onlyMatching && !$containers)) return $snapshot;
     $carrier=workspace_carrier_register_carrier($table,(int)$register['carrier_id']);
     $candidates=[];
     if ($from) {
         $start=(new DateTimeImmutable(min($from)))->modify('-14 days')->format('Y-m-d');
         $end=(new DateTimeImmutable(max($from)))->modify('+14 days')->format('Y-m-d');
-        $candidates=workspace_carrier_register_trip_query($table,$carrier,$start,$end);
+        $candidates=workspace_carrier_register_trip_query($table,$carrier,$start,$end,containers:$onlyMatching ? $containers : null);
     }
     if ($undated) $candidates+=workspace_carrier_register_trip_query($table,$carrier,'1000-01-01','9999-12-31',containers:$undated);
     $explicit=$chosen ? workspace_carrier_register_trip_query($table,$carrier,'1000-01-01','9999-12-31',array_keys($chosen)) : [];

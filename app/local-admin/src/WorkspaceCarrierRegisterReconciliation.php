@@ -20,7 +20,17 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
     $suppliedNumber=trim(is_string($input['registerNumber']??null) ? $input['registerNumber'] : '');
     $numberMatches=mb_strtoupper($suppliedNumber)===mb_strtoupper($number);
     $findByOrdinal=$numberMatches && in_array('number',array_column($snapshot['columns'],'field'),true);
-    $trips=$snapshot['trips'];
+    $result=workspace_carrier_register_compare_rows($snapshot['trips'],$lines,$standalone,$findByOrdinal);
+    $numberConflict=$suppliedNumber!=='' && !$numberMatches;
+    $complete=!$numberConflict && $total===$result['rowsTotal']
+        && !array_filter($result['lines'],static fn(array $line): bool=>!in_array($line['state'],['matched','amount'],true));
+    $matched=$complete && $total===$result['expectedTotal']
+        && !array_filter($result['lines'],static fn(array $line): bool=>$line['state']!=='matched');
+    return ['invoice'=>$invoice,'invoiceDate'=>$date,'registerNumber'=>$suppliedNumber,'total'=>$total,
+        'numberConflict'=>$numberConflict,'matched'=>$matched,'complete'=>$complete]+$result;
+}
+
+function workspace_carrier_register_compare_rows(array $trips,array $lines,bool $standalone,bool $findByOrdinal=false): array {
     $tripsById=array_column($trips,null,'id');
     $matches=$seen=[];
     $actualTotal=0;
@@ -42,7 +52,7 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
             $matches[$offset]['candidates']=array_column(array_filter($trips,static fn(array $trip): bool=>
                 workspace_carrier_register_container($trip['values']['H']??null)===$container),'id');
         }
-        if ($rate===null || (!$choice && ($container==='' || !$tripDate))) continue;
+        if (!$choice && ($container==='' || !$tripDate)) continue;
         if ($choice) {
             $candidate=$tripsById[$choice]??null;
             $candidates=$candidate ? [$candidate] : [];
@@ -67,7 +77,7 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
         $expectedIdle=$trip['idle']+$trip['overweight'];
         if ($idle===null && ($line['idle']??'')==='' && $expectedIdle===0) $idle=0;
         $matches[$offset]=array_replace($matches[$offset],['recordId'=>$id,'expectedRate'=>$trip['rate'],'expectedIdle'=>$expectedIdle,
-            'idle'=>$idle,'state'=>$idle===null ? 'invalid' :
+            'idle'=>$idle,'state'=>$rate===null || $idle===null ? 'invalid' :
                 ($trip['rate']===$rate && $expectedIdle===$idle ? 'matched' : 'amount')]);
         $seen[$id][]=$offset;
     }
@@ -80,14 +90,7 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
     }
     $expectedTrips=$standalone ? array_intersect_key($tripsById,$seen) : $trips;
     $expectedTotal=array_sum(array_map(static fn(array $trip): int=>$trip['rate']+$trip['idle']+$trip['overweight'],$expectedTrips));
-    $numberConflict=$suppliedNumber!=='' && !$numberMatches;
-    $complete=!$numberConflict && $total===$actualTotal
-        && !array_filter($matches,static fn(array $line): bool=>!in_array($line['state'],['matched','amount'],true));
-    $matched=$complete && $total===$expectedTotal
-        && !array_filter($matches,static fn(array $line): bool=>$line['state']!=='matched');
-    return ['invoice'=>$invoice,'invoiceDate'=>$date,'registerNumber'=>$suppliedNumber,'total'=>$total,
-        'expectedTotal'=>$expectedTotal,'rowsTotal'=>$actualTotal,'numberConflict'=>$numberConflict,
-        'matched'=>$matched,'complete'=>$complete,'lines'=>$matches];
+    return ['expectedTotal'=>$expectedTotal,'rowsTotal'=>$actualTotal,'lines'=>$matches];
 }
 
 function workspace_carrier_register_compare(array $table,array $body): array {

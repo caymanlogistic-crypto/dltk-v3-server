@@ -45,4 +45,16 @@ $input['registerNumber']='';
 $result=workspace_carrier_register_comparison($ambiguous,$input,'РП-000004');
 assert_carrier_register(!$result['matched'] && $result['lines'][0]['state']==='ambiguous','An ambiguous container must not match');
 
+$preview=workspace_carrier_invoice_register_preview($snapshot,1_545_000);
+assert_carrier_register($preview['rowsTotal']===1_545_000 && $preview['lines'][0]['rate']===1_500_000
+    && !isset($preview['matched']),'A matching header should yield a proposal from the sent statement only');
+$preview=workspace_carrier_invoice_register_preview($snapshot,1_545_001);
+assert_carrier_register($preview['rowsTotal']===null && $preview['lines'][0]['rate']===null
+    && $preview['lines'][0]['expectedRate']===1_500_000,'A conflicting total should show the expected row without inventing invoice amounts');
+
+$input['lines'][0]['rate']='';
+$result=$compare($input);
+assert_carrier_register(!$result['complete'] && $result['lines'][0]['recordId']===1 && $result['lines'][0]['state']==='invalid',
+    'Known trip identifiers keep their proposal when invoice amounts need input');
+
 echo "Carrier register comparison passed.\n";
