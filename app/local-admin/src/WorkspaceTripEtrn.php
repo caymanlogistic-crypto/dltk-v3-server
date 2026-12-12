@@ -307,6 +307,13 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
             }
             $manual[$name]=workspace_trip_etrn_validate_field($name,trim($value));
         }
+        // An optional customer can be removed even when the preceding save blanked only one field for review.
+        foreach (['customer'=>'customerInn','customerInn'=>'customer'] as $name=>$other) {
+            if (($manual[$name]??null)==='' && !array_key_exists($other,$manual)
+                && !empty($visible[$other]['confirmPartyIdentity']) && $visible[$other]['value']==='') {
+                $manual[$other]='';
+            }
+        }
         $stored=$current ? json_decode($current['fields'],true,32,JSON_THROW_ON_ERROR) : [];
         $previousInput=json_decode($current['document_input']??'null',true,32,JSON_THROW_ON_ERROR)??[];
         [$effective,,$identities,$pairConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$previousInput,$manual);
