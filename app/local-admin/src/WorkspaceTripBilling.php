@@ -25,6 +25,16 @@ function trip_billing_table(): array {
     return $table;
 }
 
+function trip_billing_can_view(): bool {
+    try {
+        trip_billing_table();
+        return true;
+    } catch (ApiError $e) {
+        if ($e->httpStatus!==403) throw $e;
+        return false;
+    }
+}
+
 function trip_billing_require_source_access(array $table): void {
     $columns=array_column($table['columns'],null,'letter');
     $required=['A','B','F','H','X','BL','DC','CU','CV','CY','CZ','DJ','DK','BM','BN','BP','BQ',

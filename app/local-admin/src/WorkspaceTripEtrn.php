@@ -20,9 +20,15 @@ function workspace_trip_etrn_identity(): array {
     return $identity=['box'=>$organization['box_id']??'','inn'=>$payload['inn']??'','demo'=>false];
 }
 
+function workspace_trip_etrn_can_view(array $table): bool {
+    return workspace_role_matrix_can('trip.etrn') && workspace_can('field','F','view',$table['id'])
+        && workspace_can('field','H','view',$table['id']);
+}
+
 function workspace_trip_etrn_manifest(array $table,array $ids): array {
-    workspace_role_matrix_require('trip.etrn');
-    foreach (['F','H'] as $field) workspace_require('field',$field,'view',$table['id']);
+    if (!workspace_trip_etrn_can_view($table)) {
+        throw new ApiError('forbidden','Для этого действия нет доступа.',403);
+    }
     $allowed=[];
     foreach (array_chunk($ids,500) as $page) {
         $marks=implode(',',array_fill(0,count($page),'?'));

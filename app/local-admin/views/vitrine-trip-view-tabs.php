@@ -11,6 +11,14 @@ foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label) {
       $registry=$view==='carrier-registers';
       if (!workspace_role_matrix_can($registry ? 'trip.carrier-invoices' : workspace_role_matrix_trip_view($view))) continue;
       if ($view==='ezz' && ($rowArchive || !$tripTable || !workspace_ezz_can_view($tripTable))) continue;
+      if ($view==='etrn') {
+          require_once __DIR__.'/../src/WorkspaceTripEtrn.php';
+          if (!$tripTable || !workspace_trip_etrn_can_view($tripTable)) continue;
+      }
+      if ($view==='client-billing' && !$billingView) {
+          require_once __DIR__.'/../src/WorkspaceTripBilling.php';
+          if (!$tripTable || !trip_billing_can_view()) continue;
+      }
       $selected=$carrierRegisterView ? $registry : ($billingView ? $view==='client-billing' : $tripView===$view);
       $switchInPlace=!$carrierRegisterView && !$billingView && !$registry && $view!=='client-billing';
       $query=$tripViewQuery+['tripView'=>$view==='' ? 'main' : $view];
