@@ -116,8 +116,8 @@ function workspace_international_fill_from_request(array $table,array $record,ar
         if ($value==='') continue;
         $catalog=$targetBindings[$target]??null;
         $entry=null;
-        if ($catalog!==null) {
-            if (($sourceBindings[$field]??null)!==$catalog || !workspace_can('catalog',(string)$catalog,'view',$sourceTable) ||
+        if ($target!=='X') {
+            if ($catalog===null || ($sourceBindings[$field]??null)!==$catalog || !workspace_can('catalog',(string)$catalog,'view',$sourceTable) ||
                 !workspace_can('catalog',(string)$catalog,'view',$table['id'])) continue;
             $entry=wquery("SELECT e.id,e.name FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
                 WHERE rr.record_id=? AND rr.field_key=? AND e.catalog_id=? AND e.active=1",

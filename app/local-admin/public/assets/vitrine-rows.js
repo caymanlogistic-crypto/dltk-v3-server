@@ -1374,6 +1374,9 @@
         const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters || pickupFilterChanged;
         const selectionChanged=searchChanged || filterChanged;
         window.VitrineColumnFilters?.sync(result.columnFilters??{});
+        if (internationalRegister && Array.isArray(result.internationalRequestChoices)) {
+          window.VitrineGrid?.updateInternationalRequestChoices?.(result.internationalRequestChoices);
+        }
         const generalDraftsChanged=tripDraftBody && result.tripGeneralDrafts &&
           result.tripGeneralDrafts.join(',')!==draftKeys().join(',');
         const structureChanged=next.join(',')!==ids.join(',') || (dateLayout && !dateLayout.agrees(nextDateGroups));

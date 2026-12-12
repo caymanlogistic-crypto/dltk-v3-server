@@ -529,6 +529,10 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     if (!$archive && $table['slug']==='international') {
         require_once __DIR__.'/WorkspaceInternationalDates.php';
         $order=workspace_international_date_order($table,$ids);
+        if (!empty($table['internationalRegisters']) && workspace_can('field','B','view',$table['id'])) {
+            require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+            $order['internationalRequestChoices']=workspace_international_request_choices();
+        }
         if (workspace_can('table',(string)$table['id'],'edit',$table['id'])) {
             $order['tripGeneralDrafts']=workspace_vitrine_flat_draft_slots($table);
         }

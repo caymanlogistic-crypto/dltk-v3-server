@@ -2242,6 +2242,7 @@
     const typedCatalog = (isUnloadingCell(cell) || isDropoffCell(cell) || isEdoPartyCell(cell)) && /^[\p{L}0-9]$/u.test(event.key);
     const internationalMode=cell.dataset.internationalEditor;
     const typedInternational=['amount','amounts'].includes(internationalMode) ? /^\d$/.test(event.key)
+      : internationalMode==='request-ref' ? /^[a-z0-9]$/i.test(event.key)
       : internationalMode==='checks' && /^\p{L}$/u.test(event.key);
     if ((typedInternational || typedType || typedCatalog || ((typedText || typedContainer) && (cell.dataset.choices ?? '[]') === '[]'))
       && !cell.hasAttribute('data-required-choice')
@@ -2553,7 +2554,8 @@
     tripSelection:()=>tripGridUsed ? remembered : null,
     openDeliveredField:open,
     editing:()=>Boolean(active || clearTarget),
-    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,fieldColorStatus,fieldColorStatusLabel,colorStatusControl,invalidateOrderStatusOptions,
+    editingCell:()=>active?.cell||clearTarget,applyRemote,patchSharedOptions,
+    updateInternationalRequestChoices:options=>{sharedOptions.B=options;},fieldColorStatus,fieldColorStatusLabel,colorStatusControl,invalidateOrderStatusOptions,
     rangeBusy:()=>Boolean(undoing || pendingCells.size || window.VitrineRangePaste?.busy()),
     rememberRange:range=>pasteUndo.push({range}),
     applyRangeSave(cell,result,editAction){

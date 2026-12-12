@@ -480,7 +480,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $sharedOptions=array_intersect_key($boundChoices,$sharedCatalogs+array_fill_keys($partyColumns,true));
         if ($editTripLogist) $sharedOptions['AM']=workspace_trip_logist_options($logistPeople);
         if (isset($sharedChoices['B']) && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
-            $sharedOptions['B']=workspace_international_request_choices();
+            $sharedOptions['B']=$manifest['internationalRequestChoices']??workspace_international_request_choices();
         }
         if (isset($sharedOptions['I'],$boundCatalogs['I'])) {
             $catalogId=(int)$boundCatalogs['I'];
