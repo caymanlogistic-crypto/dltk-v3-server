@@ -25,7 +25,7 @@
   const sourceFields = {
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
-    cargo:['cargoName','cargoPlaces','cargoGross'],
+    cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant']
   };
   const carrierContract = ['contractNumber','contractDate'];
@@ -54,27 +54,56 @@
     const label = model.reason ? model.label + ' · ' + model.reason : model.label;
     if ((!controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== label) status.textContent = label;
     const link = dialog.querySelector('[data-ezz-provider]');
-    link.hidden = !model.providerUrl;
-    if (model.providerUrl) link.href = model.providerUrl;
+    link.hidden = !model.providerUrl || Boolean(controls.get(dialog).sourceChanges);
+    if (model.providerUrl) {
+      link.href = model.providerUrl;
+      link.textContent = model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
+    }
     else link.removeAttribute('href');
     if (model.state) for (const button of tripButtons(model.recordId)) button.textContent = model.label;
     showHistory(dialog, model.history);
   }
 
-  function renderErrors(dialog, errors, focus = false) {
-    let first;
-    for (const [key, {field, hint}] of controls.get(dialog).fields) {
-      const error = errors?.[key];
-      hint.textContent = error || '';
-      hint.hidden = !error;
-      if (error) {
-        first ??= field;
-        field.setAttribute('aria-invalid', 'true');
-      } else {
-        field.removeAttribute('aria-invalid');
+  function setFieldError({field, hint}, issue) {
+    hint.textContent = issue || '';
+    hint.hidden = !issue;
+    if (issue) field.setAttribute('aria-invalid', 'true');
+    else field.removeAttribute('aria-invalid');
+  }
+
+  function showChecklist(dialog) {
+    const {fields, sections, model} = controls.get(dialog);
+    const counts = new Map();
+    for (const {field, group} of fields.values()) {
+      if (model.editable && field.getAttribute('aria-invalid') === 'true') {
+        counts.set(group, (counts.get(group) ?? 0) + 1);
       }
     }
-    if (focus) first?.focus();
+    let total = 0;
+    for (const [group, {indicator, summary}] of sections) {
+      const count = counts.get(group) ?? 0;
+      total += count;
+      indicator.textContent = count ? ' · К проверке — ' + count : '';
+      summary.toggleAttribute('data-ezz-incomplete', count > 0);
+    }
+    const checklist = dialog.querySelector('[data-ezz-checklist]');
+    checklist.hidden = !model.editable;
+    const message = total ? 'Полей к заполнению или проверке — ' + total : 'Проверьте данные перед сохранением';
+    if (checklist.textContent !== message) checklist.textContent = message;
+  }
+
+  function renderErrors(dialog, errors, focus = false) {
+    let first;
+    for (const [key, item] of controls.get(dialog).fields) {
+      const issue = errors?.[key];
+      setFieldError(item, issue);
+      if (issue) first ??= item.field;
+    }
+    showChecklist(dialog);
+    if (focus && first) {
+      first.closest('details').open = true;
+      first.focus();
+    }
   }
 
   function fieldValue(data, key) {
@@ -84,27 +113,32 @@
 
   function renderFields(dialog, model) {
     const host = dialog.querySelector('[data-ezz-fields]');
-    const fields = controls.get(dialog).fields;
+    const {fields, sections} = controls.get(dialog);
     fields.clear();
+    sections.clear();
     host.replaceChildren();
-    let lastGroup;
-    let block;
     for (const definition of model.fields) {
       const {key, group, label, type, max, required, options} = definition;
-      if (group !== lastGroup) {
-        lastGroup = group;
-        const section = document.createElement('section');
-        section.className = 'vitrine-invoice-party';
-        const heading = document.createElement('h3');
-        heading.textContent = group;
-        heading.id = 'ezz-group-' + key;
-        section.setAttribute('aria-labelledby', heading.id);
-        block = document.createElement('div');
-        block.className = 'vitrine-invoice-party-fields';
-        section.append(heading, block);
-        host.append(section);
-      }
       const value = fieldValue(model.data, key);
+      if (!model.editable && !value) continue;
+      if (!sections.has(group)) {
+        const section = document.createElement('details');
+        section.className = 'vitrine-invoice-party';
+        section.name = 'ezz-draft-section';
+        const summary = document.createElement('summary');
+        summary.tabIndex = 0;
+        const title = document.createElement('span');
+        title.className = 'vitrine-tariff-back';
+        title.textContent = group;
+        const indicator = document.createElement('small');
+        indicator.className = 'vitrine-invoice-difference';
+        const block = document.createElement('div');
+        block.className = 'vitrine-invoice-party-fields';
+        summary.append(title, indicator);
+        section.append(summary, block);
+        host.append(section);
+        sections.set(group, {block, indicator, summary});
+      }
       const container = document.createElement('div');
       container.className = 'vitrine-invoice-field';
       const caption = document.createElement('label');
@@ -131,7 +165,7 @@
         field = document.createElement('input');
         field.className = 'field-input';
         field.type = editable && ['date','datetime-local'].includes(type) ? type : 'text';
-        field.value = options && !editable ? options[value] || '' : value || '';
+        field.value = options && !editable ? options[value] || value || '' : value || '';
         field.maxLength = max;
         field.readOnly = !editable;
         if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
@@ -142,8 +176,8 @@
       field.setAttribute('aria-describedby', hint.id);
       if (required && editable) field.setAttribute('aria-required', 'true');
       container.append(hint);
-      block.append(container);
-      fields.set(key, {field, hint, read});
+      sections.get(group).block.append(container);
+      fields.set(key, {field, hint, read, group, required});
     }
     renderErrors(dialog, model.editable ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
@@ -152,10 +186,12 @@
   }
 
   function showSourceReview(dialog, changes, message) {
-    const status = dialog.querySelector('[data-ezz-status]');
-    status.textContent = message + ' Проверьте «' + Object.values(changes).join('», «') + '».';
+    const error = dialog.querySelector('[data-ezz-error]');
+    error.hidden = false;
+    error.textContent = message + ' Где проверить: ' + Object.values(changes).join('; ') + '.';
+    dialog.querySelector('[data-ezz-provider]').hidden = true;
     dialog.querySelector('[data-ezz-save]').textContent = 'Обновить данные рейса';
-    return status.textContent;
+    return error.textContent;
   }
 
   function render(dialog, model, reviewed = false) {
@@ -165,8 +201,16 @@
     control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
     control.reviewToken = reviewed ? model.sourceReview?.token : null;
     control.verifiedFields = new Set();
-    dialog.querySelector('[data-ezz-summary]').textContent = ['Рейс ' + model.rowNumber, model.planDate, model.container]
-      .filter(Boolean).join(' · ');
+    const displayed = ['Рейс ' + model.rowNumber, model.planDate, model.container];
+    if (model.context?.containerType) displayed.push('Тип КТК ' + model.context.containerType);
+    if (model.context?.slot) displayed.push('Слот рейса ' + model.context.slot);
+    if (model.context?.time) displayed.push('Время рейса ' + model.context.time);
+    const summary = dialog.querySelector('[data-ezz-summary]');
+    summary.textContent = displayed.filter(Boolean).join(' · ');
+    summary.hidden = false;
+    const error = dialog.querySelector('[data-ezz-error]');
+    error.hidden = true;
+    error.textContent = '';
     showState(dialog, model);
     renderFields(dialog, model);
     if (control.sourceChanges) {
@@ -177,10 +221,16 @@
 
   async function open(dialog, button) {
     if (dialog.open) return;
-    const control = {id: button.dataset.ezzOpen, button, fields: new Map(), saving:false};
+    const control = {id: button.dataset.ezzOpen, button, fields: new Map(), sections: new Map(), saving:false};
     controls.set(dialog, control);
     dialog.querySelector('[data-ezz-fields]').replaceChildren();
-    dialog.querySelector('[data-ezz-summary]').textContent = '';
+    const summary = dialog.querySelector('[data-ezz-summary]');
+    summary.textContent = '';
+    summary.hidden = true;
+    dialog.querySelector('[data-ezz-checklist]').hidden = true;
+    const errorBox = dialog.querySelector('[data-ezz-error]');
+    errorBox.hidden = true;
+    errorBox.textContent = '';
     dialog.querySelector('[data-ezz-status]').textContent = 'Загрузка…';
     dialog.querySelector('[data-ezz-provider]').hidden = true;
     dialog.querySelector('[data-ezz-history]').hidden = true;
@@ -188,7 +238,13 @@
     dialog.showModal();
     try {
       const model = await request(detailUrl(dialog, control.id));
-      if (dialog.open && controls.get(dialog) === control) render(dialog, model);
+      if (dialog.open && controls.get(dialog) === control) {
+        render(dialog, model);
+        if (document.activeElement?.matches('[data-ezz-close]')) {
+          const first = dialog.querySelector('[data-ezz-incomplete]');
+          first?.focus({preventScroll:true});
+        }
+      }
     } catch (error) {
       if (dialog.open && controls.get(dialog) === control) dialog.querySelector('[data-ezz-status]').textContent = error.message;
     }
@@ -213,10 +269,11 @@
     const previous = control.sourceStamp;
     const changed = key => current.revision[key] !== previous.revision[key];
     const changeCarrier = changed('carrier') && previous.carrier !== current.carrier;
+    const fieldChanged = (group, key) => changed(group) &&
+      (group !== 'cargo' || previous.cargo?.[key] !== current.cargo?.[key]);
     for (const [group, keys] of Object.entries(sourceFields)) {
-      if (!changed(group)) continue;
       for (const key of keys) {
-        if (key.startsWith('points.') || (key === 'shipperBox' && latest.state)) continue;
+        if (!fieldChanged(group,key) || key.startsWith('points.') || (key === 'shipperBox' && latest.state)) continue;
         data[key] = latest.sourceData[key] || '';
       }
     }
@@ -241,7 +298,7 @@
       const pointIndex = key.match(/^points\.(\d+)\./)?.[1];
       return (pointIndex && replacedStops.has(pointIndex))
         || (changeCarrier && carrierContract.includes(key))
-        || Object.entries(sourceFields).some(([group, keys]) => changed(group) && keys.includes(key)
+        || Object.entries(sourceFields).some(([group, keys]) => keys.includes(key) && fieldChanged(group,key)
           && !(key === 'shipperBox' && latest.state));
     }).map(field => [field.key, 'Сверьте обновлённое поле.']));
     render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}}, true);
@@ -273,16 +330,18 @@
       }
     } catch (error) {
       if (dialog.open) {
-        const status = dialog.querySelector('[data-ezz-status]');
         if (error.sourceChanges) {
           control.sourceChanges = error.sourceChanges;
           showSourceReview(dialog, error.sourceChanges, error.message);
+          button.disabled = false;
+          button.focus();
         } else {
-          status.textContent = error.message;
+          const errorBox = dialog.querySelector('[data-ezz-error]');
+          errorBox.hidden = false;
+          errorBox.textContent = error.message;
+          if (error.fields) renderErrors(dialog, error.fields, true);
+          else notify(error.message);
         }
-        if (error.fields) renderErrors(dialog, error.fields, true);
-        else if (error.sourceChanges) notify(status.textContent);
-        else notify(error.message);
       }
     } finally {
       control.saving = false;
@@ -311,6 +370,7 @@
           if (select) select.inert = true;
           field.disabled = true;
         }
+        renderErrors(dialog, {});
       }
     } catch {
       // The current form stays open during a temporary failure.
@@ -347,9 +407,12 @@
 
   function wrapTab(dialog, event) {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const stops = [...dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')]
-      .filter(field => field.tabIndex >= 0 && !field.matches(':disabled') &&
-        !field.closest('[hidden],[inert]') && field.getClientRects().length > 0);
+    const stops = [...dialog.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]')]
+      .filter(field => {
+        const closed = field.closest('details:not([open])');
+        return field.tabIndex >= 0 && !field.matches(':disabled') && !field.closest('[hidden],[inert]') &&
+          (!closed || field === closed.querySelector('summary')) && field.getClientRects().length > 0;
+      });
     const current = stops.indexOf(document.activeElement);
     if (!stops.length || (current >= 0 && (event.shiftKey ? current > 0 : current < stops.length-1))) return;
     event.preventDefault();
@@ -383,12 +446,20 @@
   document.addEventListener('cancel', event => {
     if (event.target.matches('[data-ezz-dialog]') && controls.get(event.target)?.saving) event.preventDefault();
   }, true);
-  document.addEventListener('input', event => {
+  function updateFieldFeedback(event) {
     const dialog = event.target.closest?.('[data-ezz-dialog]');
     const control = controls.get(dialog);
     const key = event.target.id?.replace(/^ezz-/,'');
-    if (control?.reviewToken && control.fields.has(key)) control.verifiedFields.add(key);
-  });
+    const item = control?.fields.get(key);
+    if (!control?.model?.editable || !item) return;
+    if (control.reviewToken) control.verifiedFields.add(key);
+    const empty = !String(item.read() ?? '').trim();
+    if (item.required && empty) setFieldError(item, 'Заполните поле.');
+    else if (item.hint.textContent === 'Заполните поле.') setFieldError(item, '');
+    showChecklist(dialog);
+  }
+  document.addEventListener('input', updateFieldFeedback);
+  document.addEventListener('change', updateFieldFeedback);
   document.addEventListener('close', event => {
     if (!event.target.matches('[data-ezz-dialog]')) return;
     const control = controls.get(event.target);

@@ -95,10 +95,10 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               if (isset($row['ezzAction']) && !$exportTripValues): ?>
               <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= (int)$row['rowIndex'] ?>"
                   data-label="<?= $escape($column['label']) ?>" data-kind="text" aria-readonly="true"
-                  data-readonly-cell="" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
+                  data-readonly-cell="" class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
                 <?php if ($letter==='EZS' && $row['ezzAction']): ?>
-                  <button class="btn btn-secondary" type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
-                          aria-haspopup="dialog"><?= $escape($row['values'][$letter]) ?></button>
+                  <button class="vitrine-tariff-back" type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
+                          aria-haspopup="dialog" aria-controls="ezz-dialog"><?= $escape($row['values'][$letter]) ?></button>
                 <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
               </td>
               <?php continue; endif;

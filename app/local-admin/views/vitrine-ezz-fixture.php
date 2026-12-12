@@ -11,7 +11,7 @@ $reloadUrl=app_url_path('/api/workspace/ezz-fixture?recordId='.$id);
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
   <title>Испытательный сценарий ЭЗЗ</title>
   <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css')) ?>">
-  <script defer src="<?= $escape(app_url_path('/assets/vitrine-ezz.js?v=10')) ?>"></script>
+  <script defer src="<?= $escape(app_url_path('/assets/vitrine-ezz.js?v=13')) ?>"></script>
 </head>
 <body>
 <main class="content ui-detail-card">
