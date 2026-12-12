@@ -196,6 +196,13 @@ function workspace_undo_status(array $actor,int $scopeTableId): array {
     return ['action'=>$available($undo),'redo'=>$available($redo),'history'=>$history,'limit'=>WORKSPACE_UNDO_LIMIT];
 }
 
+function workspace_undo_carrier_invoice_value(string $column,mixed $value): int|string {
+    if (in_array($column,['CX','DM','Y'],true)) {
+        return workspace_trip_amount_minor($value)??workspace_string($value);
+    }
+    return workspace_string($value);
+}
+
 function workspace_undo_retire_carrier_invoice(int $tableId,int $registerId,array $lines,bool $adjusted): void {
     if (!workspace_undo_enabled() || !workspace_undo_carrier_invoice_enabled()) return;
     $fields=[];
@@ -223,13 +230,22 @@ function workspace_undo_retire_carrier_invoice(int $tableId,int $registerId,arra
         $owned=$fields[(int)$change['record_id']];
         if ($change['table_name']==='cell_versions') {
             $column=($after??$before)['field_key'];
-            $keys=['value'=>true,'active'=>true];
-            $affected=isset($owned[$column])
-                && array_intersect_key($before??[],$keys)!=array_intersect_key($after??[],$keys);
+            $wasActive=!empty($before['active']);
+            $isActive=!empty($after['active']);
+            $affected=isset($owned[$column]) && ($wasActive!==$isActive || ($isActive &&
+                workspace_undo_carrier_invoice_value($column,$before['value']??null)!==
+                workspace_undo_carrier_invoice_value($column,$after['value']??null)));
         } else {
             $previous=workspace_undo_image($before['values_json']??null)??[];
             $next=workspace_undo_image($after['values_json']??null)??[];
-            $affected=array_intersect_key($previous,$owned)!=array_intersect_key($next,$owned);
+            $affected=false;
+            foreach (array_keys($owned) as $column) {
+                if (workspace_undo_carrier_invoice_value($column,$previous[$column]??null)!==
+                    workspace_undo_carrier_invoice_value($column,$next[$column]??null)) {
+                    $affected=true;
+                    break;
+                }
+            }
             if (isset($owned['Y'])) {
                 $affected=$affected || ($previous['tripExpenseVatRate']??null)!==($next['tripExpenseVatRate']??null)
                     || ($previous['tripFormulas']['Y']??null)!==($next['tripFormulas']['Y']??null);
