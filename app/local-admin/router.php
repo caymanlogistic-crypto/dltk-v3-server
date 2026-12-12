@@ -61,6 +61,13 @@ try {
         render_vitrine(analyticsView:true);
         return;
     }
+    if ($path==='/ip-reports') {
+        workspace_role_matrix_require('ip.reports.view');
+        require_once __DIR__.'/src/Vitrine.php';
+        header('Cache-Control: no-store');
+        render_vitrine(ipReportsView:true);
+        return;
+    }
     if ($path==='/system/role-access') {
         if (!workspace_role_matrix_is_admin()) throw new ApiError('forbidden','Права настраивает суперадмин.',403);
         require_once __DIR__.'/src/Vitrine.php';
@@ -164,7 +171,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

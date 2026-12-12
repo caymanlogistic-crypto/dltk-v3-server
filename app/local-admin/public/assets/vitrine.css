@@ -5051,6 +5051,13 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .analytics-page .analytics-header > nav { justify-content:center; }
 .vitrine .analytics-page .analytics-header > [data-analytics-tabs] { grid-column:1 / -1; }
 .vitrine .analytics-page .analytics-header > [data-analytics-tabs]:empty { display:none; }
+.vitrine .ip-reports-page :is(.analytics-tab,.ws-scroll):focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:-2px;
+}
+.vitrine .ip-reports-page .ws-table { min-inline-size:32rem; }
+.vitrine .ip-reports-page .ws-table:has(thead th:nth-child(5)) { min-inline-size:42rem; }
+.vitrine .ip-reports-page .ws-table:has(thead th:nth-child(12)) { min-inline-size:72rem; }
 .vitrine .analytics-page .analytics-heading-with-access {
   align-items:flex-start;
   flex-wrap:wrap;

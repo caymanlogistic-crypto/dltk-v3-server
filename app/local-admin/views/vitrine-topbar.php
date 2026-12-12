@@ -9,6 +9,9 @@
       <?php foreach($workspaceTables as $table): ?>
         <a class="nav-item <?= $currentTable['id']===$table['id']?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
       <?php endforeach; ?>
+      <?php if ($showIpReportsMenu??workspace_role_matrix_can('ip.reports.view')): ?>
+        <a class="nav-item<?= !empty($ipReportsView) ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/ip-reports')) ?>"<?= !empty($ipReportsView) ? ' aria-current="page"' : '' ?>><span class="nav-label">ИП</span></a>
+      <?php endif; ?>
       <?php if ($showAnalyticsMenu): ?>
         <a class="nav-item<?= $analyticsView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/analytics')) ?>"<?= $analyticsView ? ' aria-current="page"' : '' ?>><span class="nav-label">Сводный отчёт</span></a>
       <?php endif; ?>
@@ -44,7 +47,7 @@
         </div>
       </details>
       <?php endif; ?>
-      <?php if (!$analyticsView): ?>
+      <?php if (!$analyticsView && empty($ipReportsView)): ?>
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">
