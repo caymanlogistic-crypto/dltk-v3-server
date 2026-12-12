@@ -9,7 +9,10 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
     $placeholders=implode(',',array_fill(0,count($carriers),'?'));
     $parameters=array_keys($carriers);
     if ($documentId!==null) $parameters[]=$documentId;
-    return wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,m.archive_version,
+    $titleIdentity='№[[:space:]]*[^[:space:]]{1,40}[[:space:]]+от[[:space:]]+'
+        .'([[:digit:]]{1,2}[.][[:digit:]]{1,2}[.][[:digit:]]{4}|[[:digit:]]{1,2}[[:space:]]+[[:alpha:]]+[[:space:]]+[[:digit:]]{4})';
+    return wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.document_date,d.document_number,m.archive_version,
+        d.payload->>'$.DocumentDate' AS provider_document_date,d.payload->>'$.Title' AS provider_title,
         b.carrier_id,b.organization_key,i.register_id
         FROM carrier_invoice_diadoc_boxes b JOIN diadoc_documents d ON d.box_id=b.box_id
         AND LOWER(REPLACE(SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-',''))=b.partner_box_id
@@ -21,6 +24,14 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
             SELECT 1 FROM diadoc_documents typed WHERE typed.box_id=d.box_id AND typed.message_id=d.message_id
             AND typed.document_direction='Inbound' AND typed.document_type IN ('Invoice','UniversalTransferDocument')
             AND typed.entity_id=LOWER(REPLACE(d.payload->>'$.ParentEntityId','-',''))))
+        AND NOT (d.document_type='Nonformalized' AND REGEXP_LIKE(COALESCE(d.payload->>'$.Title',''),
+            '^[[:space:]]*(УПД|Универсальный передаточный документ)([[:space:]]|$)','i') AND EXISTS (
+            SELECT 1 FROM diadoc_documents n WHERE n.box_id=d.box_id AND n.message_id=d.message_id
+            AND n.document_direction='Inbound' AND n.document_type='Nonformalized'
+            AND n.payload->>'$.CounteragentBoxId'=d.payload->>'$.CounteragentBoxId'
+            AND REGEXP_LIKE(n.payload->>'$.Title','^[[:space:]]*Сч[её]т[[:space:]]+на[[:space:]]+оплату[[:space:]]+№','i')
+            AND REGEXP_REPLACE(REGEXP_SUBSTR(LOWER(n.payload->>'$.Title'),'$titleIdentity'),'[[:space:]]+','')
+                =REGEXP_REPLACE(REGEXP_SUBSTR(LOWER(d.payload->>'$.Title'),'$titleIdentity'),'[[:space:]]+','')))
         AND m.archive_version IS NOT NULL".
         ($documentId===null ? ' AND i.document_id IS NULL ORDER BY d.id DESC LIMIT 10' : ' AND d.id=?'),$parameters)->fetchAll();
 }
@@ -28,7 +39,16 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
 function workspace_carrier_invoice_diadoc_notices(array $table): array {
     $notices=[];
     foreach (workspace_carrier_invoice_diadoc_candidates($table) as $document) {
-        $notices[]=['id'=>(int)$document['id'],'number'=>$document['document_number'],'date'=>$document['document_date']];
+        if (!is_file(diadoc_archive_path($document['box_id'],$document['message_id'],$document['archive_version']))) continue;
+        $number=trim((string)$document['document_number']);
+        $label=null;
+        if ($number==='' && $document['document_type']==='Nonformalized' &&
+            preg_match('~^\s*Сч[её]т\s+на\s+оплату\s+№\s*([\p{L}\d][\p{L}\d./-]{0,39})\s+от\s+\d~ui',
+                (string)$document['provider_title'],$header)) {
+            $number=$header[1];
+            $label='Счёт на оплату №'.$number;
+        }
+        $notices[]=['id'=>(int)$document['id'],'number'=>$number,'label'=>$label,'date'=>$document['document_date']];
     }
     return $notices;
 }
@@ -62,16 +82,24 @@ function workspace_carrier_invoice_diadoc_open(array $table,array $body): array 
 }
 
 function workspace_carrier_invoice_diadoc_existing(array $table,array $carrier,array $document,array $files): ?array {
+    $providerNumber=trim((string)$document['document_number']);
+    $providerDate=$document['document_date'];
+    if ($document['document_type']==='Nonformalized') {
+        $providerDate=workspace_carrier_register_date($document['provider_document_date']??null);
+    } elseif ($providerNumber==='') {
+        return null;
+    }
     $header=null;
     foreach ($files as $file) {
         $data=$file['extracted']??[];
         if (empty($data['invoice']) || empty($data['invoiceDate']) || empty($data['total'])) continue;
-        if ($data['invoice']!==$document['document_number'] || $data['invoiceDate']!==$document['document_date']) continue;
         try {
             $candidate=workspace_carrier_invoice_header($data);
         } catch (ApiError) {
             continue;
         }
+        if (($providerNumber!=='' && $candidate['invoice']!==$providerNumber) ||
+            ($providerDate!==null && $candidate['invoiceDate']!==$providerDate)) continue;
         if ($header && $header!==$candidate) return null;
         $header=$candidate;
     }

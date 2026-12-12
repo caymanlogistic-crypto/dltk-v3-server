@@ -35,8 +35,11 @@ function workspace_carrier_register_grid(array $table): array {
 
 function workspace_carrier_register_tab(): string {
     return match ($_GET['tab']??null) {
-        'registers'=>'registers','adjustments'=>'adjustments',
-        default=>workspace_carrier_invoices_view() && !str_contains($_SERVER['REQUEST_URI']??'','carrier-registers') ? 'invoices' : 'registers',
+        'invoices'=>'invoices','registers'=>'registers','adjustments'=>'adjustments',
+        default=>!workspace_carrier_invoices_view() || str_contains($_SERVER['REQUEST_URI']??'','carrier-registers')
+            || (!isset($_GET['id']) && !isset($_GET['diadoc'])
+                && workspace_carrier_invoice_can_prepare() && !workspace_role_matrix_can('trip.carrier-invoice-review'))
+            ? 'registers' : 'invoices',
     };
 }
 

@@ -33,6 +33,8 @@
   const paymentDrafts=new Map();
   const manualTripLabels=new Map();
   const tripForm=q('create-form');
+  const selectionToolbar=q('selection-toolbar');
+  const canPrepare=selectionToolbar.hasAttribute('data-register-preparation');
   const dialog=q('dialog');
   let register=null,carrier='',selection=null,source='',draftDirty=false,draftVersion=0,carriers=[],invoiceCarriers=[],invoiceCarrier='';
   let guardingUnload=false,confirmedNavigation=false,manualPending=false;
@@ -165,11 +167,17 @@
     }
     for (const name of lists) q(name).hidden=name!==view;
     q('list-actions').hidden=view!=='list';
+    selectionToolbar.hidden=!canPrepare || !['list','create'].includes(view);
+    q('back-from-create').hidden=q('create-submit').hidden=view!=='create';
+    q('new').hidden=view!=='list';
     syncCreateLock();
+    renderSelection();
     syncLeaveGuard();
     const url=new URL(location.href);
-    if (id) url.searchParams.set('id',id);
-    else url.searchParams.delete('id');
+    if (id) {
+      url.searchParams.set('tab',tab);
+      url.searchParams.set('id',id);
+    } else url.searchParams.delete('id');
     if (url.href!==location.href) history.replaceState(history.state,'',url);
   }
   const listBody=q('list-rows');
@@ -230,7 +238,10 @@
     if (!isCurrent()) return;
     carriers=data.carriers;
     invoiceCarriers=data.invoiceCarriers??[];
-    q('new').disabled=false;
+    if (canPrepare && !q('carrier').firstElementChild) {
+      initializeTripFilters();
+      selectionToolbar.hidden=activeView!=='list';
+    }
     const rows=data.registers.map((item,index)=>registerRow(item,index,query));
     window.VitrineDisplay.prepareRows(rows);
     listBody.replaceChildren(...rows);
@@ -256,21 +267,23 @@
     apply();
     return true;
   }
-  function openNew() {
-    carrier='';
-    selection=null;
-    q('filters').reset();
-    gridRows('trip-rows',[],'Выберите перевозчика и период, затем нажмите «Найти рейсы».');
+  function initializeTripFilters() {
     mountSelect(q('carrier'),[{value:'',label:'Выбрать'},...carriers.map(item=>({value:item.id,label:item.name}))],
       '','carrier-register-carrier-label',value=>{carrier=value;renderSelection();});
     const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     q('filters').elements.from.value=today.slice(0,8)+'01';
     q('filters').elements.to.value=today;
-    q('select-all').checked=false;
-    q('select-all').disabled=true;
-    show('create');
     renderSelection();
-    q('carrier').querySelector('[role=combobox]').focus();
+  }
+  function openNew() {
+    if (!filtersMatch(selection) || !selection.trips.length) return;
+    show('create');
+    q('select-all').focus();
+  }
+  function clearTripSelection() {
+    selection=null;
+    gridRows('trip-rows',[],'Выберите перевозчика и период, затем нажмите «Найти рейсы».');
+    renderSelection();
   }
   function input(name,value,label,mode='') {
     const field=node('input','','field-input');
@@ -297,8 +310,9 @@
     q('select-all').checked=visible.length>0 && count===visible.length;
     q('select-all').indeterminate=count>0 && count!==visible.length;
     const summary=q('selection');
+    const selecting=activeView==='create';
     const tooMany=current && count>500;
-    summary.hidden=!(selection && !current) && !tooMany;
+    summary.hidden=selectionToolbar.hidden || (!(selection && !current) && !tooMany);
     if (selection && !current) {
       summary.textContent='Фильтры изменились. Показан список за '+date(selection.from)+' – '+
         date(selection.to)+'. Нажмите «Найти рейсы», чтобы обновить его.';
@@ -308,7 +322,8 @@
     syncLeaveGuard();
     const counter=q('selection-count');
     counter.hidden=!current;
-    counter.textContent='Выбрано рейсов: '+count;
+    counter.textContent='Подходит рейсов: '+visible.length+(selecting ? ' · Выбрано: '+count : '');
+    q('new').disabled=!current || !visible.length;
     q('create-submit').disabled=isCreating() || !count || !current || tooMany;
     for (const control of visible) {
       control.disabled=!current;
@@ -355,7 +370,7 @@
       const result=await api('trips',null,current);
       if (viewVersion!==startedIn || !filtersMatch(current)) return;
       const previous=new Map(selection?.carrier===current.carrier ? tripDraft().map(trip=>[trip.id,trip]) : []);
-      selection=current;
+      selection={...current,trips:result.trips};
       renderTrips(result.trips,previous);
     },event.submitter);
   });
@@ -897,6 +912,7 @@
   }
   async function showCreatedRegister(result,startedIn) {
     if (viewVersion===startedIn) {
+      clearTripSelection();
       try {
         await openRegister(result.id,startedIn);
       } catch {
@@ -951,9 +967,12 @@
   for (const back of root.querySelectorAll('[data-register-back],[data-register-adjustment-back]')) back.addEventListener('click',()=>run(async()=>{
     if (!await confirmExit(back)) return;
     const fromCreate=activeView==='create';
+    if (fromCreate && isCreating()) clearTripSelection();
+    else if (fromCreate && selection) renderTrips(selection.trips,new Map());
     show('list');
     await loadList();
-    (fromCreate ? q('new') : listBody.querySelector('[data-register-open="'+lastOpened+'"]') ?? searchField).focus();
+    (fromCreate ? (q('new').disabled ? q('filters').querySelector('[type=submit]') : q('new'))
+      : listBody.querySelector('[data-register-open="'+lastOpened+'"]') ?? searchField).focus();
   },back));
   for (const link of root.querySelectorAll('[data-trip-view-link],[data-register-tab-link]')) link.addEventListener('click',event=>{
     if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||

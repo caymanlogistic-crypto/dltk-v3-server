@@ -22,7 +22,7 @@
         url.searchParams.set('diadoc',item.id);
         seen.add(item.id);
         window.PlanexNotifications.show({tone:'info',title:'Входящий документ Диадока',
-          message:item.number ? 'Получен документ №'+item.number+'.' : 'Получен документ перевозчика.',
+          message:item.label ?? (item.number ? 'Получен документ №'+item.number+'.' : 'Получен документ перевозчика.'),
           link:{href:url.href,label:'Открыть сверку'}});
       }
     } catch (error) {
