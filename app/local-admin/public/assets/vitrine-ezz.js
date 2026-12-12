@@ -24,10 +24,11 @@
   const eventTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Moscow'});
   const sourceFields = {
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant'],
-    loading:['supplyAddress','points.0.address'],
+    loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
     cargo:['cargoName','cargoPlaces','cargoGross'],
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant']
   };
+  const carrierContract = ['contractNumber','contractDate'];
 
   function showHistory(dialog, history) {
     const control = controls.get(dialog);
@@ -150,13 +151,28 @@
     saveButton.textContent = 'Сохранить черновик';
   }
 
-  function render(dialog, model) {
+  function showSourceReview(dialog, changes, message) {
+    const status = dialog.querySelector('[data-ezz-status]');
+    status.textContent = message + ' Проверьте «' + Object.values(changes).join('», «') + '».';
+    dialog.querySelector('[data-ezz-save]').textContent = 'Обновить данные рейса';
+    return status.textContent;
+  }
+
+  function render(dialog, model, reviewed = false) {
     const control = controls.get(dialog);
     control.model = model;
+    control.sourceStamp = !reviewed && model.sourceReview ? model.draftSourceStamp ?? {revision:{},points:[]} : model.sourceStamp;
+    control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
+    control.reviewToken = reviewed ? model.sourceReview?.token : null;
+    control.verifiedFields = new Set();
     dialog.querySelector('[data-ezz-summary]').textContent = ['Рейс ' + model.recordId, model.planDate, model.container]
       .filter(Boolean).join(' · ');
     showState(dialog, model);
     renderFields(dialog, model);
+    if (control.sourceChanges) {
+      showSourceReview(dialog, control.sourceChanges, model.draftSourceStamp
+        ? 'Рейс изменился после сохранения этой версии.' : 'У этой версии нет сохранённой сверки с рейсом.');
+    }
   }
 
   async function open(dialog, button) {
@@ -193,7 +209,10 @@
     if (!latest.editable || latest.revision !== control.model.revision) {
       throw new Error('Черновик уже изменился. Откройте актуальный документ.');
     }
-    const changed = key => latest.sourceRevision[key] !== control.model.sourceRevision[key];
+    const current = latest.sourceStamp;
+    const previous = control.sourceStamp;
+    const changed = key => current.revision[key] !== previous.revision[key];
+    const changeCarrier = changed('carrier') && previous.carrier !== current.carrier;
     for (const [group, keys] of Object.entries(sourceFields)) {
       if (!changed(group)) continue;
       for (const key of keys) {
@@ -201,14 +220,16 @@
         data[key] = latest.sourceData[key] || '';
       }
     }
+    if (changeCarrier) for (const key of carrierContract) data[key] = '';
     if (changed('loading')) data.points[0] = latest.sourceData.points[0];
+    const replacedStops = new Set();
     if (changed('unloading')) {
-      const previous = control.model.sourceData.points.slice(1).map((point, index) => ({
-        address:point.address, value:data.points[index+1]
-      }));
-      const stops = latest.sourceData.points.slice(1).map(point => {
-        const index = previous.findIndex(item => item.address && item.address === point.address);
-        return index < 0 ? point : previous.splice(index,1)[0].value ?? point;
+      const bySignature = new Map(previous.points.slice(1).map((key, index) => [key, data.points[index+1]]));
+      const stops = latest.sourceData.points.slice(1).map((point, index) => {
+        const key = current.points[index+1];
+        if (key && bySignature.get(key)) return bySignature.get(key);
+        replacedStops.add(String(index+1));
+        return point;
       });
       data.points = [data.points[0], ...stops];
     }
@@ -217,12 +238,13 @@
       .map(field => [field.key, 'Заполните поле.']));
     const reviewFields = Object.fromEntries(fields.filter(field => {
       const key = field.key;
-      return (changed('unloading') && /^points\.[1-9]\d*\.address$/.test(key))
+      const pointIndex = key.match(/^points\.(\d+)\./)?.[1];
+      return (pointIndex && replacedStops.has(pointIndex))
+        || (changeCarrier && carrierContract.includes(key))
         || Object.entries(sourceFields).some(([group, keys]) => changed(group) && keys.includes(key)
           && !(key === 'shipperBox' && latest.state));
     }).map(field => [field.key, 'Сверьте обновлённое поле.']));
-    control.sourceChanges = null;
-    render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}});
+    render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}}, true);
     dialog.querySelector('[data-ezz-status]').textContent = 'Данные рейса обновлены. Сверьте поля перед сохранением.';
     renderErrors(dialog, {...reviewFields,...errors}, true);
     if (!Object.keys(reviewFields).length && !Object.keys(errors).length) dialog.querySelector('[data-ezz-close]').focus();
@@ -242,7 +264,8 @@
         return;
       }
       const model = await request(dialog.dataset.endpoint, {recordId:Number(control.id), revision:control.model.revision,
-        sourceRevision:control.model.sourceRevision, data});
+        sourceRevision:control.model.sourceRevision, sourceReview:control.reviewToken,
+        verifiedFields:[...control.verifiedFields], data});
       if (dialog.open) {
         render(dialog, model);
         const link = dialog.querySelector('[data-ezz-provider]');
@@ -253,8 +276,7 @@
         const status = dialog.querySelector('[data-ezz-status]');
         if (error.sourceChanges) {
           control.sourceChanges = error.sourceChanges;
-          status.textContent = error.message + ' Изменились «' + Object.values(error.sourceChanges).join('», «') + '».';
-          button.textContent = 'Обновить данные рейса';
+          showSourceReview(dialog, error.sourceChanges, error.message);
         } else {
           status.textContent = error.message;
         }
@@ -361,6 +383,12 @@
   document.addEventListener('cancel', event => {
     if (event.target.matches('[data-ezz-dialog]') && controls.get(event.target)?.saving) event.preventDefault();
   }, true);
+  document.addEventListener('input', event => {
+    const dialog = event.target.closest?.('[data-ezz-dialog]');
+    const control = controls.get(dialog);
+    const key = event.target.id?.replace(/^ezz-/,'');
+    if (control?.reviewToken && control.fields.has(key)) control.verifiedFields.add(key);
+  });
   document.addEventListener('close', event => {
     if (!event.target.matches('[data-ezz-dialog]')) return;
     const control = controls.get(event.target);

@@ -141,6 +141,11 @@ function workspace_ezz_reference(array $document): array {
         'titleId'=>$document['title_id'],'externalUuid'=>$document['external_uuid']];
 }
 
+function workspace_ezz_document_version(array $document): array {
+    return ($document['state']===null ? workspace_ezz_version($document['pending_json']) : null)
+        ?? workspace_ezz_version($document['payload_json']);
+}
+
 function workspace_ezz_history(int $recordId,int $revision): array {
     if (!$revision) return [];
     $events=wquery('SELECT revision,state,reason,observed_at FROM trip_ezz_transitions
@@ -177,19 +182,24 @@ function workspace_ezz_endpoint(string $method): never {
     $canEdit=workspace_role_matrix_can('trip.ezz.prepare') && workspace_ezz_fixture_enabled()
         && workspace_ezz_restriction($trip)==='' && ($document===null || $document['state']===null || $document['state']==='draft');
     $sources=$canEdit || $document===null ? workspace_ezz_source_snapshot($table,$trip) : null;
-    $fields=$document ? json_decode($document['payload_json'],true,flags:JSON_THROW_ON_ERROR)
-        : $sources['data'];
+    $saved=$document ? workspace_ezz_document_version($document) : null;
+    $fields=$saved['data']??$sources['data'];
+    $stamp=$sources['stamp']??null;
+    $changes=$canEdit && $saved ? workspace_ezz_source_changes($saved['source']['revision']??null,$stamp['revision']) : [];
+    $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
     $state=$document['state']??null;
     $revision=(int)($document['revision']??0);
     json_response(['recordId'=>$id,'state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика',
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)workspace_ezz_validate($fields),
-        'sourceRevision'=>$canEdit ? $sources['revision'] : null,'sourceData'=>$canEdit ? $sources['data'] : null,
+        'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
+        'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
+        'sourceData'=>$canEdit ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
-        'providerUrl'=>$document && $state && workspace_ezz_fixture_enabled() && workspace_role_matrix_can('trip.ezz.prepare')
+        'providerUrl'=>$document && $state && !$changes && workspace_ezz_fixture_enabled() && workspace_role_matrix_can('trip.ezz.prepare')
             ? app_url_path('/api/workspace/ezz-fixture?recordId='.$id) : null]);
 }
 
@@ -218,37 +228,46 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         $current=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
         if (!$current) throw new ApiError('ezz_trip','Рейс недоступен.',404);
         $sources=workspace_ezz_source_snapshot($table,$current);
-        workspace_ezz_check_source_revision($input['sourceRevision']??null,$sources['revision']);
+        $stamp=$sources['stamp'];
+        workspace_ezz_check_source_revision(workspace_ezz_source_changes($input['sourceRevision']??null,$stamp['revision']));
         $restriction=workspace_ezz_restriction($current);
         if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
         $initial=$sources['data'];
         $document=workspace_ezz_document($recordId,true);
         $state=$document['state']??null;
-        $saved=$document ? json_decode($document['payload_json'],true,flags:JSON_THROW_ON_ERROR) : $initial;
+        $saved=$document ? workspace_ezz_document_version($document) : null;
+        $savedData=$saved['data']??$initial;
+        $changes=$saved ? workspace_ezz_source_changes($saved['source']['revision']??null,$stamp['revision']) : [];
         $sourceCount=count($initial['points']);
         $submittedPoints=$input['data']['points']??null;
         $pointCount=is_array($submittedPoints) && count($submittedPoints)===$sourceCount
-            ? $sourceCount : count($saved['points']);
+            ? $sourceCount : count($savedData['points']);
+        if (isset($changes['unloading'])) $pointCount=$sourceCount;
         $payload=workspace_ezz_clean_fields($input['data']??null,$pointCount);
+        $wanted=['data'=>$payload,'source'=>$stamp];
         $revision=(int)($document['revision']??0);
         if ($expected!==$revision || ($state!==null && $state!=='draft')) {
-            if ($expected<$revision && $payload===workspace_ezz_clean_fields($saved,count($saved['points']))) {
+            if ($expected<$revision && workspace_ezz_same_version($saved,$wanted)) {
                 $db->commit();
                 return;
             }
             throw new ApiError('ezz_changed','Черновик уже изменился. Откройте его заново.',409);
         }
+        if ($changes) {
+            $review=workspace_ezz_review_token($document,$saved['source'],$stamp);
+            if (($input['sourceReview']??null)!==$review) workspace_ezz_check_source_revision($changes);
+        }
         $errors=workspace_ezz_validate($payload);
-        if ($state!==null && $payload['shipperBox']!==$saved['shipperBox']) {
+        if ($changes) $errors=workspace_ezz_review_errors($payload,$saved,$sources,$changes,$input['verifiedFields']??null)+$errors;
+        if ($state!==null && $payload['shipperBox']!==$savedData['shipperBox']) {
             $errors['shipperBox']='Ящик указан при создании черновика.';
         }
         if ($errors) {
             throw new ApiError('ezz_validation','Проверьте поля черновика.',422,['fields'=>$errors]);
         }
         $operation=$document['operation_id']??workspace_ezz_uuid();
-        $pending=$document && $document['pending_json']!==null
-            ? json_decode($document['pending_json'],true,flags:JSON_THROW_ON_ERROR) : null;
-        $replacePending=$pending===null || $payload!==workspace_ezz_clean_fields($pending,count($pending['points']));
+        $pending=$document ? workspace_ezz_version($document['pending_json']) : null;
+        $replacePending=!workspace_ezz_same_version($pending,$wanted);
         if ($pending!==null && $replacePending) {
             $provider=workspace_ezz_fixture_message($operation,true);
             if ($provider && (int)$provider['revision']>$expected) {
@@ -259,20 +278,20 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         }
         if ($document===null) {
             wquery('INSERT INTO trip_ezz_documents (record_id,operation_id,payload_json,pending_json) VALUES (?,?,?,?)',
-                [$recordId,$operation,wjson($initial),wjson($payload)]);
+                [$recordId,$operation,wjson(['data'=>$initial,'source'=>$stamp]),wjson($wanted)]);
         } elseif ($replacePending) {
-            wquery('UPDATE trip_ezz_documents SET pending_json=? WHERE record_id=?',[wjson($payload),$recordId]);
+            wquery('UPDATE trip_ezz_documents SET pending_json=? WHERE record_id=?',[wjson($wanted),$recordId]);
         }
         $db->commit();
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
         throw $error;
     }
-    workspace_ezz_fixture_draft($recordId,$operation,$expected,$payload);
+    workspace_ezz_fixture_draft($recordId,$operation,$expected,$wanted);
     workspace_ezz_observe($recordId);
     $resolved=workspace_ezz_document($recordId);
-    $resolvedPayload=$resolved ? json_decode($resolved['payload_json'],true,flags:JSON_THROW_ON_ERROR) : null;
-    if (($resolved['state']??null)!=='draft' || $payload!==workspace_ezz_clean_fields($resolvedPayload,$pointCount)) {
+    $resolvedVersion=$resolved ? workspace_ezz_document_version($resolved) : null;
+    if (($resolved['state']??null)!=='draft' || !workspace_ezz_same_version($resolvedVersion,$wanted)) {
         throw new ApiError('ezz_changed','Предыдущее сохранение завершилось. Откройте актуальный документ.',409);
     }
 }
