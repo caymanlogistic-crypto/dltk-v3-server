@@ -102,6 +102,7 @@
     }
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
     save.hidden = !result.editable && !result.canRetry;
+    dialog.classList.toggle('vitrine-trip-history-dialog', save.hidden);
     save.textContent = result.phase==='pending' ? 'Проверить создание' : 'Сохранить черновик';
     fields.replaceChildren();
     history.replaceChildren();
@@ -168,6 +169,7 @@
     const state = {row:button.dataset.tripEtrnRow,button,controller:new AbortController(),busy:false};
     active = state;
     status.textContent = 'Загрузка…';
+    dialog.classList.remove('vitrine-trip-history-dialog');
     error.hidden = true;
     save.hidden = history.hidden = detail.hidden = back.hidden = true;
     fields.replaceChildren();

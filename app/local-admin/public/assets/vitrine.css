@@ -4564,7 +4564,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-trip-history-dialog .ws-table th { overflow-wrap:anywhere; }
 .vitrine .vitrine-trip-history-dialog .modal-foot { flex-wrap:wrap; justify-content:space-between; }
 .vitrine .vitrine-trip-history-dialog [data-cell-history-close] { margin-left:auto; }
-.vitrine #trip-etrn-dialog :is([tabindex],button,a):focus-visible,
 .vitrine .vitrine-trip-history-dialog :is([tabindex],button):focus-visible {
   outline:2px solid var(--accent) !important; outline-offset:-2px;
 }
