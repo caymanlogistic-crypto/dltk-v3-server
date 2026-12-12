@@ -470,12 +470,18 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $boundChoices['AU']=array_map(static fn(string $name): array=>['value'=>$name,'label'=>$name,'color'=>$byName[$name]??null],
             $boundChoices['AU']??[]);
     }
+    if (isset($visibleFields['B']) && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
+        $sharedChoices['B']='B';
+    }
     $sharedOptions=[];
     if ($editTripLogist) $sharedChoices['AM']='AM';
     $containerTypeRules=null;
     if ($includeViewOptions) {
         $sharedOptions=array_intersect_key($boundChoices,$sharedCatalogs+array_fill_keys($partyColumns,true));
         if ($editTripLogist) $sharedOptions['AM']=workspace_trip_logist_options($logistPeople);
+        if (isset($sharedChoices['B']) && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
+            $sharedOptions['B']=workspace_international_request_choices();
+        }
         if (isset($sharedOptions['I'],$boundCatalogs['I'])) {
             $catalogId=(int)$boundCatalogs['I'];
             $names=$entriesByName['I']??[];
@@ -626,6 +632,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if (isset($links['P']) && in_array($key,['P',$links['P']['phoneTarget'],$documentsColumn],true)) continue;
             if (isset($orderedParties[$key]) && !empty($orderedPartyIds[$key])) continue;
             $values[$key]=vitrine_catalog_reference_label($ref,$links[$key]??null);
+            if (!empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE &&
+                in_array($key,['P','Q'],true)) $values[$key]=mb_strtoupper($values[$key]);
         }
         $driverReference=$refs[(int)$r['id']]['P']??null;
         $driverId=$driverReference && $driverReference['catalogId']===$driverCatalog ? $driverReference['id'] : 0;

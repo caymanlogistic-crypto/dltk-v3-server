@@ -599,4 +599,14 @@ verify(workspace_international_month_summary(2,[],[])=== 'Заявок 2' &&
     workspace_international_month_summary(2,[],['M','W'])=== 'Заявок 2 · Контейнеров — · Автовывоз ДЛТК —',
     'International totals omit inaccessible fields and distinguish missing data from zero');
 
+require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalRegisters.php';
+$internationalColumns=array_column(workspace_international_register_columns('main'),null,'letter');
+verify($internationalColumns['W']['label']==='SD / авто-вывоз ДЛТК' &&
+    $internationalColumns['W']['editor']==='pickup' && $internationalColumns['X']['label']==='маршрут заявки' &&
+    !isset($internationalColumns['X']['editor']),
+    'International route and pickup occupy separate fields and keep their original keys');
+verify(workspace_international_register_value('international','W','Да · Пример адреса')==='Да · Пример адреса' &&
+    workspace_international_register_value('international','X','Маршрут через порт')==='Маршрут через порт',
+    'International pickup validation does not normalize the separate route field');
+
 echo 'PASS '.$checks." clipboard format, arithmetic and column filter checks\n";

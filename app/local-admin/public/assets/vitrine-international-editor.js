@@ -50,16 +50,16 @@
     const note=input(parent,mixed ? 'Дополнительно' : 'Можно дописать вручную',extra.join(separator));
     return {first:checks[0]?.field??note,typed:note,value:()=>[...checkedValues(checks),note.value.trim()].filter(Boolean).join(separator)};
   }
-  function manualChoice(parent,options,initial,pickup) {
+  function manualChoice(parent,options,initial,pickup,requestRef) {
     const manual='\u0001manual';
     const [existing,...detail]=initial.split(separator);
     const known=options.some(option=>option.value===initial);
     const selected=pickup && options.some(option=>option.value===existing) ? existing : initial;
     const select=window.VitrineSelect.create(pickup ? options : [...options,{value:manual,label:'Ввести вручную'}],
       known || options.some(option=>option.value===selected) ? selected : initial ? manual : '',{searchable:!pickup});
-    select.field.setAttribute('aria-label','Значение из справочника');
+    select.field.setAttribute('aria-label',requestRef ? 'Выбрать из запросов' : 'Значение из справочника');
     parent.append(select.element);
-    const field=input(parent,pickup ? 'Адрес' : 'Ввести вручную',pickup ? detail.join(separator) : known ? '' : initial);
+    const field=input(parent,pickup ? 'Адрес' : requestRef ? 'Номер заявки' : 'Ввести вручную',pickup ? detail.join(separator) : known ? '' : initial);
     const sync=()=>{ field.parentElement.hidden=select.resolveValue()!==(pickup ? 'Да' : manual); };
     select.field.addEventListener('change',()=>{sync();if (!field.parentElement.hidden) field.focus();});
     sync();
@@ -150,7 +150,9 @@
     panel.append(group);
     const list=JSON.parse(cell.dataset.internationalChecks||'[]');
     let control;
-    if (mode==='manual-choice' || mode==='pickup') control=manualChoice(group,options,initial,mode==='pickup');
+    if (['manual-choice','pickup','request-ref'].includes(mode)) {
+      control=manualChoice(group,options,initial,mode==='pickup',mode==='request-ref');
+    }
     else if (mode==='amounts' || mode==='amount') control=amounts(group,initial,mode==='amounts');
     else if (mode==='container') control=load(group,options,initial,cell);
     else if (mode==='select-and-checks') {

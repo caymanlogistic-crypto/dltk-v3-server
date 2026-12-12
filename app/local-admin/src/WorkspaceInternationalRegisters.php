@@ -83,23 +83,54 @@ function workspace_international_request_stage(array $table,array $record,array 
     return $patches;
 }
 
+function workspace_international_request_choices(): array {
+    $id=workspace_international_resources()['tables'][WORKSPACE_INTERNATIONAL_REQUESTS]??0;
+    if (!$id || !workspace_can('table',(string)$id,'view',$id) || !workspace_can('field','F','view',$id)) return [];
+    $options=[];
+    foreach (wquery("SELECT JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.F')) AS number
+        FROM records WHERE table_id=? AND archived=0 AND row_num>1 ORDER BY row_num DESC LIMIT 300",
+        [$id]) as $request) {
+        $number=$request['number']??'';
+        if (preg_match('/^MP[0-9]{1,9}$/D',$number)) $options[$number]=['value'=>$number,'label'=>$number];
+    }
+    return array_values($options);
+}
+
 function workspace_international_fill_from_request(array $table,array $record,array &$values,string $number,array $actor,string $request,string $operation): array {
     $number=mb_strtoupper(trim($number));
     if (!preg_match('/^MP[0-9]{1,9}$/D',$number)) return [];
     $sourceTable=workspace_international_resources()['tables'][WORKSPACE_INTERNATIONAL_REQUESTS]??0;
     if (!$sourceTable || !workspace_can('table',(string)$sourceTable,'view',$sourceTable) ||
         !workspace_can('field','F','view',$sourceTable)) return [];
-    $source=wquery("SELECT r.values_json FROM records r WHERE r.table_id=? AND r.archived=0
-        AND JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.F'))=? LIMIT 2",[$sourceTable,$number])->fetchAll(PDO::FETCH_COLUMN);
+    $source=wquery("SELECT r.id,r.values_json FROM records r WHERE r.table_id=? AND r.archived=0
+        AND JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.F'))=? LIMIT 2",[$sourceTable,$number])->fetchAll();
     if (count($source)!==1) return [];
-    $data=json_decode($source[0],true,512,JSON_THROW_ON_ERROR);
+    $data=json_decode($source[0]['values_json'],true,512,JSON_THROW_ON_ERROR);
+    $targetBindings=vitrine_generic_catalog_bindings($table);
+    $sourceBindings=vitrine_generic_catalog_bindings(['id'=>$sourceTable,'internationalRegisters'=>true,'slug'=>WORKSPACE_INTERNATIONAL_REQUESTS]);
     $patches=[];
     foreach (['E'=>'E','R'=>'G','O'=>'H','P'=>'N','X'=>'O'] as $target=>$field) {
         if (workspace_string($values[$target]??'')!=='' || !workspace_can('field',$field,'view',$sourceTable) ||
             !workspace_can('field',$target,'view',$table['id']) || !workspace_can('field',$target,'edit',$table['id'])) continue;
         $value=workspace_string($data[$field]??'');
         if ($value==='') continue;
+        $catalog=$targetBindings[$target]??null;
+        $entry=null;
+        if ($catalog!==null) {
+            if (($sourceBindings[$field]??null)!==$catalog || !workspace_can('catalog',(string)$catalog,'view',$sourceTable) ||
+                !workspace_can('catalog',(string)$catalog,'view',$table['id'])) continue;
+            $entry=wquery("SELECT e.id,e.name FROM record_references rr JOIN catalog_entries e ON e.id=rr.entry_id
+                WHERE rr.record_id=? AND rr.field_key=? AND e.catalog_id=? AND e.active=1",
+                [$source[0]['id'],$field,$catalog])->fetch() ?: vitrine_find_catalog_entry($catalog,$value);
+            if (!$entry) continue;
+            $value=workspace_international_register_value($table['slug'],$target,$entry['name']);
+        }
         $patch=vitrine_update_catalog_value($table,$record,$values,$target,$value,'',$actor,'edit',$request,$operation,false,publish:false);
+        if ($patch && $entry) {
+            wquery('INSERT INTO record_references(record_id,field_key,entry_id) VALUES(?,?,?)
+                ON DUPLICATE KEY UPDATE entry_id=VALUES(entry_id)',[$record['id'],$target,$entry['id']]);
+            $patch+=['referenceId'=>(int)$entry['id'],'catalogId'=>$catalog];
+        }
         if ($patch) $patches[]=$patch;
     }
     return $patches;
@@ -109,6 +140,8 @@ function workspace_international_fill_from_request(array $table,array $record,ar
 function workspace_international_customer_emails(array $table): array {
     if ($table['slug']!==WORKSPACE_INTERNATIONAL_TABLE || empty($table['internationalRegisters']) ||
         !workspace_can('field','E','view',$table['id']) || !workspace_can('field','F','view',$table['id'])) return [];
+    $catalog=vitrine_generic_catalog_bindings($table)['E']??null;
+    if ($catalog!==null && !workspace_can('catalog',(string)$catalog,'view',$table['id'])) return [];
     $groups=[];
     foreach (wquery("SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.E')) AS client,
         JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.F')) AS emails FROM records WHERE table_id=? AND archived=0",
