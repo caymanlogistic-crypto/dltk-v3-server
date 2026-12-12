@@ -81,7 +81,8 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
             || ($response['report_id']??null)!==$report || ($response['parameters']['month']??null)!==$month
             || !is_array($data) || ($data['currency']??null)!=='RUB' || workspace_ip_report_date($data['as_of']??null)==='—'
             || !is_array($data['rows']??null) || !array_is_list($data['rows']) || !is_array($data['totals']??null)
-            || count(array_filter($data['rows'],'is_array'))!==count($data['rows'])) {
+            || count(array_filter($data['rows'],'is_array'))!==count($data['rows'])
+            || !workspace_ip_report_details_valid($report,$data)) {
             throw new IntegrationServiceError('response','Некорректный ответ отчёта.');
         }
     } catch (IntegrationServiceError $error) {
@@ -91,6 +92,59 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
     }
 
     return compact('report','month','months','data');
+}
+
+function workspace_ip_report_columns_valid(array $row,array $fields): bool {
+    foreach ($fields as $field) {
+        if (isset($row[$field]) && !is_string($row[$field]) && !is_int($row[$field])) return false;
+    }
+    return true;
+}
+
+function workspace_ip_report_details_valid(string $report,array $data): bool {
+    if ($report==='vacant-areas') {
+        $subtotals=$data['subtotals']??[];
+        if (!is_array($subtotals) || !array_is_list($subtotals)) return false;
+        $totalsFields=['type_label','count','with_area','with_rent','area_m2','previous_monthly_rent'];
+        foreach ([$data['totals'],...$subtotals] as $subtotal) {
+            if (!is_array($subtotal) || !workspace_ip_report_columns_valid($subtotal,$totalsFields)) return false;
+        }
+        foreach ($data['rows'] as $row) {
+            if (!workspace_ip_report_columns_valid($row,['object','type_label','floor','area_m2','previous_monthly_rent','vacant_days'])) return false;
+        }
+        return true;
+    }
+
+    foreach (['suppliers','supplier_totals','collections','known','incomplete','bank_coverage'] as $section) {
+        if (!is_array($data[$section]??[])) return false;
+    }
+    $supplierFields=['expected','received','missing','payable_missing','charged','adjustment','net','payable'];
+    foreach (array_merge([$data['supplier_totals']??[]],array_values($data['suppliers']??[])) as $supplier) {
+        if (!is_array($supplier) || !workspace_ip_report_columns_valid($supplier,$supplierFields)) return false;
+    }
+    foreach ($data['collections']??[] as $collection) {
+        if (!is_array($collection)
+            || !workspace_ip_report_columns_valid($collection,['invoice_count','amount','known_balance','unknown_balance_count'])) return false;
+    }
+    foreach (array_merge(array_values($data['known']??[]),array_values($data['incomplete']??[])) as $count) {
+        if ($count!==null && !is_int($count)) return false;
+    }
+    foreach ($data['rows'] as $row) {
+        $invoice=$row['invoice']??[];
+        $rooms=$row['rooms']??[];
+        if (!workspace_ip_report_columns_valid($row,['contract_number','tenant','reimbursable','to_bill','paid','balance','collection_status','overdue_from'])
+            || !is_array($invoice) || !workspace_ip_report_columns_valid($invoice,['number','date','state','amount','vat'])
+            || !is_array($rooms) || !array_is_list($rooms)) return false;
+        foreach ($rooms as $room) {
+            if (!is_array($room) || !workspace_ip_report_columns_valid($room,['name'])) return false;
+            $days=$room['rented_days']??[];
+            if (!is_array($days) || !array_is_list($days)) return false;
+            foreach ($days as $day) {
+                if (!is_int($day) || $day<1 || $day>31) return false;
+            }
+        }
+    }
+    return true;
 }
 
 function workspace_ip_report_decimal(mixed $value,string $unit): string {

@@ -46,6 +46,41 @@ try {
 } catch (ApiError $error) {
     if ($error->httpStatus!==503) throw $error;
 }
+foreach ([
+    [$vacancy,['subtotals'=>['bad']]],
+    [$expenses,['suppliers'=>'bad']],
+    [$expenses,['suppliers'=>['pik'=>'bad']]],
+    [$expenses,['supplier_totals'=>'bad']],
+    [$expenses,['collections'=>['review'=>'bad']]],
+    [$expenses,['incomplete'=>['paid'=>[]]]],
+    [$expenses,['rows'=>[['invoice'=>'bad']]]],
+    [$expenses,['rows'=>[['rooms'=>['bad']]]]],
+    [$expenses,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>'bad']]]]]],
+    [$expenses,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>[1,[]]]]]]]],
+] as [$report,$invalid]) {
+    try {
+        workspace_ip_reports_page(['report'=>$report],static function(string $suffix='') use ($source,$invalid): array {
+            $response=$source($suffix);
+            if ($suffix!=='') $response['data']=array_replace($response['data'],$invalid);
+            return $response;
+        });
+        throw new RuntimeException('Unexpectedly accepted a malformed nested report value');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==503 || $error->publicCode!=='ip_report_unavailable') throw $error;
+    }
+}
+$partial=workspace_ip_reports_page(['report'=>$expenses],static function(string $suffix='') use ($source): array {
+    $response=$source($suffix);
+    if ($suffix!=='') $response['data']['rows']=[[
+        'invoice'=>['number'=>null,'amount'=>null],
+        'rooms'=>[['name'=>'Комната','rented_days'=>null]],
+        'paid'=>null,
+    ]];
+    return $response;
+});
+if ($partial['data']['rows'][0]['invoice']!==['number'=>null,'amount'=>null]) {
+    throw new RuntimeException('Unknown nested report values must be preserved');
+}
 if (workspace_ip_report_decimal(null,'₽')!=='—' || workspace_ip_report_decimal('0.00','₽')!=='0 ₽'
     || workspace_ip_report_decimal('1234567.20','₽')!=='1 234 567,20 ₽'
     || workspace_ip_report_decimal('-36.02','₽')!=='-36,02 ₽'
