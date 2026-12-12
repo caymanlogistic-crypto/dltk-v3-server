@@ -7,10 +7,9 @@ function workspace_trip_etrn_trial_find(string $operation,string $box): ?array {
     return $result===false ? null : json_decode($result,true,64,JSON_THROW_ON_ERROR);
 }
 
-function workspace_trip_etrn_trial_create(array $doc): ?array {
+function workspace_trip_etrn_trial_create(array $doc,array $fields): ?array {
     $operation=$doc['operation_id'];
     $box=$doc['box_id'];
-    $fields=json_decode($doc['document_input'],true,32,JSON_THROW_ON_ERROR);
     if (!$fields || empty($fields['number'])) throw new ApiError('etrn_fields','Заполните реквизиты Т1.',422);
     $now=gmdate(DATE_ATOM);
     $result=['operation'=>$operation,'box'=>$box,'document'=>workspace_trip_etrn_operation_id(),

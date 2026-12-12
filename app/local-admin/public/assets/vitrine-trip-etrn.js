@@ -45,7 +45,7 @@
     const result = await response.json();
     if (!response.ok || result.error) {
       throw Object.assign(new Error(result.error?.message ?? 'Не удалось прочитать данные ЭТрН.'),
-        {field:result.error?.details?.field});
+        {field:result.error?.details?.field,reopened:result.error?.details?.reopened});
     }
     return result;
   }
@@ -276,7 +276,15 @@
         status.focus();
       }
     } catch (problem) {
-      if (active===state) showError(problem.message,state.inputs?.get(problem.field)?.input);
+      if (active!==state) return;
+      if (problem.reopened) {
+        try {
+          const current = await getResult(state);
+          if (active!==state) return;
+          render(state,current);
+        } catch { /* The same message also explains how to continue after reopening. */ }
+      }
+      showError(problem.message,state.inputs?.get(problem.field)?.input);
     } finally {
       state.busy = save.disabled = close.disabled = false;
       if (!error.hidden && active===state && state.result.phase==='pending') save.focus();
