@@ -15,9 +15,9 @@ $reloadUrl=app_url_path('/api/workspace/ezz-fixture?recordId='.$id);
 </head>
 <body>
 <main class="content ui-detail-card">
-  <section class="table-card">
+  <section class="panel">
     <header class="modal-head"><h1 class="modal-title">Испытательный сценарий ЭЗЗ</h1></header>
-    <div class="modal-body">
+    <div class="panel-section">
       <p>Подставной транспорт. Рейс <?= (int)$id ?>.</p>
       <p>Версия <?= $snapshot['revision'] ?><?php if ($observedAt): ?>
         · <time datetime="<?= $escape($observedAt) ?>"><?= $escape($moscowTime) ?></time> МСК<?php endif; ?></p>
