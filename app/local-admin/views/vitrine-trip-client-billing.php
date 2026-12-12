@@ -86,7 +86,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             <td data-column="B"><?= $escape($row['date'] ?: '—') ?></td>
             <td data-column="C"><?= $escape($row['container'] ?: '—') ?></td>
             <td data-column="D"><?= $escape($row['client']) ?></td>
-            <td data-column="E">
+            <td data-column="E"<?= $row['reason'] ? ' data-multiline' : '' ?>>
               <?= $escape($row['status']) ?>
               <?php if ($row['reason']): ?><small class="vitrine-trip-tariff-source"><?= $escape(implode(' · ',$row['reason'])) ?></small><?php endif; ?>
             </td>
