@@ -12,7 +12,7 @@
       <section data-etrn-title-detail aria-labelledby="trip-etrn-detail-title" hidden>
         <h3 id="trip-etrn-detail-title" tabindex="-1"></h3>
         <dl></dl>
-        <a class="vitrine-tariff-back" target="_blank" rel="noopener" hidden></a>
+        <a class="vitrine-tariff-back" tabindex="0" target="_blank" rel="noopener" hidden></a>
       </section>
     </div>
     <footer class="modal-foot">
