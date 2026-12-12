@@ -344,7 +344,8 @@
       table.style.setProperty('--vitrine-preset-green-ink',ink(shown));
     }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
-    table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"],td[style*="--multiple-consignees-fill"]').forEach(paintCell);
+    const paletteScope=table.closest('[data-carrier-registers]')??table;
+    paletteScope.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"],td[style*="--multiple-consignees-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));
   }
   function applyOrder(order) {

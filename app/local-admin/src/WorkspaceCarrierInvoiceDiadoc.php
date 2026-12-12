@@ -19,7 +19,8 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
         AND d.document_type IN ('Invoice','UniversalTransferDocument','Nonformalized')
         AND (d.document_type<>'Nonformalized' OR NOT EXISTS(
             SELECT 1 FROM diadoc_documents typed WHERE typed.box_id=d.box_id AND typed.message_id=d.message_id
-            AND typed.document_direction='Inbound' AND typed.document_type IN ('Invoice','UniversalTransferDocument')))
+            AND typed.document_direction='Inbound' AND typed.document_type IN ('Invoice','UniversalTransferDocument')
+            AND typed.entity_id=LOWER(REPLACE(d.payload->>'$.ParentEntityId','-',''))))
         AND m.archive_version IS NOT NULL".
         ($documentId===null ? ' AND i.document_id IS NULL ORDER BY d.id DESC LIMIT 10' : ' AND d.id=?'),$parameters)->fetchAll();
 }

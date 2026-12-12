@@ -20,6 +20,8 @@
   const amountValue=value=>value===null || value===undefined ? '' : (value/100).toFixed(2);
   const lists=['list','create','detail','adjustment-detail'];
   const tab=root.dataset.tab;
+  const palette=JSON.parse(document.getElementById('vitrine-status-data')?.content || '{}').palette??[];
+  const adjustmentColor=palette.find(item=>item.name==='Жёлтый')?.fill;
   const compareForm=q('compare');
   const invoiceFields={invoice:'Номер счёта',invoiceDate:'Дата счёта',total:'Итого по счёту',registerNumber:'Номер нашего реестра'};
   const editedInvoiceFields=new Set();
@@ -198,7 +200,11 @@
     }
     const tr=row(values);
     tr.setAttribute('data-vitrine-row','');
-    for (const [index,cell] of [...tr.cells].entries()) cell.dataset.column=listColumns[index];
+    const numbers={invoices:[4,6,7],registers:[3,4],adjustments:[2,3,4]}[tab];
+    for (const [index,cell] of [...tr.cells].entries()) {
+      cell.dataset.column=listColumns[index];
+      if (numbers.includes(index)) cell.style.textAlign='right';
+    }
     const number=node('th',String(rowIndex+1),'vitrine-row-number');
     number.scope='row';
     tr.prepend(number);
@@ -740,10 +746,10 @@
       gridRows('adjustment-rows',data.trips.map(trip=>{
         const tr=row([trip.row,trip.container,date(trip.date),cash(trip.previousRate),
           cash(trip.acceptedRate),cash(trip.difference),trip.difference ? 'Изменена' : 'Совпала']);
-        if (trip.difference) for (const cell of tr.cells) {
+        if (trip.difference && adjustmentColor) for (const cell of tr.cells) {
           cell.classList.add('has-status-color');
-          cell.style.setProperty('--status-display-fill','var(--vitrine-preset-yellow)');
-          cell.style.setProperty('--status-display-text','var(--vitrine-preset-yellow-ink,var(--text-main))');
+          cell.dataset.statusColor=adjustmentColor;
+          window.VitrineDisplay.paintCell(cell);
         }
         return tr;
       }));
