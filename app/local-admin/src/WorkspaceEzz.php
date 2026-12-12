@@ -101,7 +101,7 @@ function workspace_ezz_project_grid(array $data): array {
         $state=$documents[$id]??null;
         $restriction=workspace_ezz_restriction($trip);
         $route=workspace_ezz_route($row);
-        $label=WORKSPACE_EZZ_STATUS[$state]??$restriction;
+        $label=WORKSPACE_EZZ_STATUS[$state??'']??$restriction;
         $canPrepare=$restriction==='' && $allowed && $fixture;
         if ($label==='') $label=$canPrepare ? 'Подготовить черновик'
             : ($allowed ? 'Испытательный контур не подключён' : 'Нет права на подготовку');
@@ -135,6 +135,7 @@ function workspace_ezz_endpoint(string $method): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
     workspace_ezz_require($table);
+    if ($method==='GET' && isset($_GET['statuses'])) workspace_ezz_statuses($table,$_GET['statuses']);
     $input=$method==='POST' ? wbody() : $_GET;
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id) throw new ApiError('ezz_trip','Укажите рейс.');
@@ -153,13 +154,28 @@ function workspace_ezz_endpoint(string $method): never {
     $fields=$document ? json_decode($document['payload_json'],true,flags:JSON_THROW_ON_ERROR)
         : workspace_ezz_initial_fields($table,$trip,$row);
     $state=$document['state']??null;
-    json_response(['recordId'=>$id,'state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state]??'Подготовка черновика',
+    json_response(['recordId'=>$id,'state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика',
         'reason'=>$document['reason']??'','revision'=>(int)($document['revision']??0),'editable'=>$canEdit,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)workspace_ezz_validate($fields),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
         'providerUrl'=>$document && $state && workspace_ezz_fixture_enabled() && workspace_role_matrix_can('trip.ezz.prepare')
             ? app_url_path('/api/workspace/ezz-fixture?recordId='.$id) : null]);
+}
+
+function workspace_ezz_statuses(array $table,mixed $raw): never {
+    if (!is_string($raw) || strlen($raw)>3500 || !preg_match('/^\d+(?:,\d+){0,159}$/D',$raw)) {
+        throw new ApiError('ezz_trip','Укажите рейсы.');
+    }
+    $trips=workspace_ezz_trips($table,array_map('intval',explode(',',$raw)),true);
+    $statuses=[];
+    if ($trips) {
+        $keys=array_keys($trips);
+        $rows=wquery('SELECT record_id,state FROM trip_ezz_documents WHERE state IS NOT NULL AND record_id IN ('
+            .implode(',',array_fill(0,count($keys),'?')).')',$keys)->fetchAll();
+        foreach ($rows as $row) $statuses[$row['record_id']]=WORKSPACE_EZZ_STATUS[$row['state']];
+    }
+    json_response(['statuses'=>(object)$statuses]);
 }
 
 function workspace_ezz_save(array $table,array $trip,array $input): void {
@@ -178,13 +194,22 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         }
         $document=workspace_ezz_document($recordId,true);
         $state=$document['state']??null;
-        if ($expected!==(int)($document['revision']??0) || ($state!==null && $state!=='draft')) {
-            throw new ApiError('ezz_changed','Черновик уже изменился. Откройте его заново.',409);
-        }
         $saved=$document ? json_decode($document['payload_json'],true,flags:JSON_THROW_ON_ERROR) : $initial;
         $pointCount=count($saved['points']);
         $payload=workspace_ezz_clean_fields($input['data']??null,$pointCount);
-        if ($errors=workspace_ezz_validate($payload)) {
+        $revision=(int)($document['revision']??0);
+        if ($expected!==$revision || ($state!==null && $state!=='draft')) {
+            if ($expected<$revision && $payload===workspace_ezz_clean_fields($saved,$pointCount)) {
+                $db->commit();
+                return;
+            }
+            throw new ApiError('ezz_changed','Черновик уже изменился. Откройте его заново.',409);
+        }
+        $errors=workspace_ezz_validate($payload);
+        if ($state!==null && $payload['shipperBox']!==$saved['shipperBox']) {
+            $errors['shipperBox']='Ящик указан при создании черновика.';
+        }
+        if ($errors) {
             throw new ApiError('ezz_validation','Проверьте поля черновика.',422,['fields'=>$errors]);
         }
         $operation=$document['operation_id']??workspace_ezz_uuid();

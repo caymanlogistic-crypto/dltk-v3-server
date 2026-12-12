@@ -86,7 +86,8 @@
       container.append(caption);
       let field;
       let read;
-      if (options && model.editable) {
+      const editable = model.editable && !(model.state && key === 'shipperBox');
+      if (options && editable) {
         const choices = [{value:'', label:'Выберите'}, ...Object.entries(options).map(([code, title]) => ({
           value:code, label:title
         }))];
@@ -97,17 +98,17 @@
       } else {
         field = document.createElement('input');
         field.className = 'field-input';
-        field.type = model.editable && ['date','datetime-local'].includes(type) ? type : 'text';
-        field.value = options && !model.editable ? options[value] || '' : value || '';
+        field.type = editable && ['date','datetime-local'].includes(type) ? type : 'text';
+        field.value = options && !editable ? options[value] || '' : value || '';
         field.maxLength = max;
-        field.readOnly = !model.editable;
+        field.readOnly = !editable;
         if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
         read = () => field.value;
         container.append(field);
       }
       field.id = id;
       field.setAttribute('aria-describedby', hint.id);
-      if (required && model.editable) field.setAttribute('aria-required', 'true');
+      if (required && editable) field.setAttribute('aria-required', 'true');
       container.append(hint);
       block.append(container);
       fields.set(key, {field, hint, read});
@@ -194,8 +195,32 @@
       control.refreshing = false;
     }
   }
-  window.setInterval(() => { if (!document.hidden) refresh(); }, 12000);
-  window.addEventListener('focus', refresh);
+  let gridRefreshing = false;
+  async function refreshView() {
+    if (document.hidden || gridRefreshing) return;
+    const dialog = document.querySelector('[data-ezz-dialog]');
+    if (dialog?.open) {
+      await refresh();
+      return;
+    }
+    const buttons = [...document.querySelectorAll('[data-ezz-open]')].slice(0,160);
+    if (!dialog || buttons.length===0) return;
+    gridRefreshing = true;
+    try {
+      const ids = buttons.map(button => button.dataset.ezzOpen);
+      const result = await request(dialog.dataset.endpoint + '?statuses=' + ids.join(','));
+      for (const button of buttons) {
+        const label = result.statuses[button.dataset.ezzOpen];
+        if (button.isConnected && label && label !== button.textContent) button.textContent = label;
+      }
+    } catch {
+      // The next refresh can recover without replacing the table.
+    } finally {
+      gridRefreshing = false;
+    }
+  }
+  window.setInterval(refreshView, 12000);
+  window.addEventListener('focus', refreshView);
 
   window.addEventListener('keydown', event => {
     const button = event.target.closest?.('[data-ezz-open]');

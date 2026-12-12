@@ -8,7 +8,7 @@ $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUO
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
   <title>Испытательный сценарий ЭЗЗ</title>
   <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css')) ?>">
-  <script defer src="<?= $escape(app_url_path('/assets/vitrine-ezz.js?v=3')) ?>"></script>
+  <script defer src="<?= $escape(app_url_path('/assets/vitrine-ezz.js?v=4')) ?>"></script>
 </head>
 <body>
 <main class="content ui-detail-card">
