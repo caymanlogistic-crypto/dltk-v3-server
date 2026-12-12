@@ -158,7 +158,7 @@
       if (Object.hasOwn(field,'previousManual')) {
         note.append(node('span',' · Ранее введено вручную: '+(field.previousManual || 'пусто')+'. Сверьте с текущими данными.'));
       }
-      if (field.confirmPartyInn) note.append(node('span',' · Проверьте и укажите ИНН для нового наименования.'));
+      if (field.confirmPartyIdentity) note.append(node('span',' · '+field.confirmPartyIdentity));
       note.id = input.id+'-source';
       input.setAttribute('aria-describedby',note.id);
       label.htmlFor = input.id;
@@ -269,7 +269,9 @@
       if (button && result.stage.label) button.textContent = result.stage.label;
       if (result.missing?.length) {
         const missing = new Set(result.missing);
-        const target = Array.from(state.inputs.values()).find(input=>missing.has(input.label))?.input;
+        const controls = Array.from(state.inputs);
+        const target = (controls.find(([name,input])=>result.fields[name].confirmPartyIdentity && missing.has(input.label))
+          ?? controls.find(([,input])=>missing.has(input.label)))?.[1].input;
         showError('Черновик сохранён. Заполните: '+result.missing.join(', ')+'.',target);
       } else if (result.phase==='pending') {
         showError('Ответ учебного контура ещё не подтверждён. Нажмите «Проверить создание».',save);

@@ -57,7 +57,8 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
             $previous[$field]=$value;
         }
     }
-    $values=array_replace($sources,array_diff_key($saved,$previous),$edits);
+    $before=array_replace($sources,array_diff_key($saved,$previous));
+    $values=array_replace($before,$edits);
     $partyFields=[
         'consignor'=>['consignorKpp','consignorEdo'], 'customer'=>['customerKpp','customerContract'],
         'carrier'=>['carrierKpp','carrierEdo'], 'consignee'=>['consigneeKpp','consigneeEdo'],
@@ -67,20 +68,21 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
     foreach ($partyFields as $party=>$credentials) {
         $inn=$party.'Inn';
         $original=[$sources[$party]??'',$sources[$inn]??''];
-        $name=$values[$party]??'';
-        $nameIdentity=hash('sha256',wjson($name));
-        $identities[$inn]=$nameIdentity;
-        if (!array_key_exists($inn,$edits)) {
-            $hasManualInn=array_key_exists($inn,$saved);
-            if ($hasManualInn && ($input['partyIdentities'][$inn]??null)!==$nameIdentity) $previous[$inn]=$saved[$inn];
-            if ($name!==$original[0] && (!$hasManualInn || array_key_exists($inn,$previous))) {
-                $values[$inn]='';
-                $requiredConfirmation[$inn]=true;
-            } elseif (array_key_exists($inn,$previous)) {
-                $values[$inn]=$original[1];
-            }
+        $needsName=isset($manualSources[$party]) && ($input['pairConfirmation'][$party]??null)===$manualSources[$party];
+        $needsInn=isset($manualSources[$inn]) && ($input['pairConfirmation'][$inn]??null)===$manualSources[$inn];
+        $nameEdited=array_key_exists($party,$edits);
+        $innEdited=array_key_exists($inn,$edits);
+        $changedName=$nameEdited && $edits[$party]!==($before[$party]??'');
+        $changedInn=$innEdited && $edits[$inn]!==($before[$inn]??'');
+        $confirmName=!$nameEdited && ($needsName || $changedInn && !$needsInn);
+        $confirmInn=!$innEdited && ($needsInn || $changedName && !$needsName);
+        foreach ([$party=>$confirmName,$inn=>$confirmInn] as $field=>$confirm) {
+            if (!$confirm) continue;
+            if (array_key_exists($field,$saved)) $previous[$field]=$saved[$field];
+            $values[$field]='';
+            $requiredConfirmation[$field]=$manualSources[$field];
         }
-        $current=[$name,$values[$inn]??''];
+        $current=[$values[$party]??'',$values[$inn]??''];
         $identity=hash('sha256',wjson($current));
         foreach ($credentials as $field) {
             $identities[$field]=$identity;
