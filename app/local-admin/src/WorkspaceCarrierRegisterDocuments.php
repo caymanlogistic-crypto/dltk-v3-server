@@ -326,13 +326,19 @@ function workspace_carrier_register_attach_diadoc(array $table,array $body): arr
     return workspace_carrier_register_save_files($table,$body,$files);
 }
 
-function workspace_carrier_register_read_diadoc_archive(string $path,string $box,string $message,array $register): array {
+function workspace_carrier_register_read_diadoc_archive(string $path,string $box,string $message,array $register,?string $rootEntity=null): array {
     $zip=new ZipArchive();
     if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new ApiError('archive','Диадок обновляет архив. Повторите попытку.',409);
     $files=[];
     try {
         $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
         $entities=$manifest ? (json_decode($manifest,true)['Entities']??[]) : [];
+        $parents=[];
+        foreach ($entities as $entity) {
+            $child=integration_diadoc_id($entity['EntityId']??null);
+            $parent=integration_diadoc_id($entity['ParentEntityId']??null);
+            if ($child!==null && $parent!==null) $parents[$child]=$parent;
+        }
         $signed=[];
         foreach ($entities as $entity) if (($entity['EntityType']??'')==='Signature') {
             $parent=integration_diadoc_id($entity['ParentEntityId']??null);
@@ -346,6 +352,15 @@ function workspace_carrier_register_read_diadoc_archive(string $path,string $box
             $entity=$entities[(int)$filename[1]-1]??[];
             $entityId=integration_diadoc_id($entity['EntityId']??null);
             if (!$entityId) continue;
+            if ($rootEntity!==null) {
+                $ancestor=$entityId;
+                $seen=[];
+                while ($ancestor!==$rootEntity && isset($parents[$ancestor]) && !isset($seen[$ancestor])) {
+                    $seen[$ancestor]=true;
+                    $ancestor=$parents[$ancestor];
+                }
+                if ($ancestor!==$rootEntity) continue;
+            }
             $total+=$entry['size'];
             if ($total>24_000_000) throw new ApiError('archive','Пакет больше 24 МБ. Загрузите нужные документы отдельно.',413);
             $bytes=$zip->getFromIndex($index);

@@ -9,7 +9,7 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
     $placeholders=implode(',',array_fill(0,count($carriers),'?'));
     $parameters=array_keys($carriers);
     if ($documentId!==null) $parameters[]=$documentId;
-    return wquery("SELECT d.id,d.box_id,d.message_id,d.document_date,d.document_number,m.archive_version,
+    return wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,m.archive_version,
         b.carrier_id,b.organization_key,i.register_id
         FROM carrier_invoice_diadoc_boxes b JOIN diadoc_documents d ON d.box_id=b.box_id
         AND LOWER(REPLACE(SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-',''))=b.partner_box_id
@@ -17,17 +17,16 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
         LEFT JOIN carrier_invoice_diadoc_intake i ON i.document_id=d.id
         WHERE b.carrier_id IN ($placeholders) AND d.document_direction='Inbound'
         AND d.document_type IN ('Invoice','UniversalTransferDocument','Nonformalized')
+        AND (d.document_type<>'Nonformalized' OR NOT EXISTS(
+            SELECT 1 FROM diadoc_documents typed WHERE typed.box_id=d.box_id AND typed.message_id=d.message_id
+            AND typed.document_direction='Inbound' AND typed.document_type IN ('Invoice','UniversalTransferDocument')))
         AND m.archive_version IS NOT NULL".
         ($documentId===null ? ' AND i.document_id IS NULL ORDER BY d.id DESC LIMIT 10' : ' AND d.id=?'),$parameters)->fetchAll();
 }
 
 function workspace_carrier_invoice_diadoc_notices(array $table): array {
-    $seen=[];
     $notices=[];
     foreach (workspace_carrier_invoice_diadoc_candidates($table) as $document) {
-        $message=$document['box_id'].':'.$document['message_id'];
-        if (isset($seen[$message])) continue;
-        $seen[$message]=true;
         $notices[]=['id'=>(int)$document['id'],'number'=>$document['document_number'],'date'=>$document['document_date']];
     }
     return $notices;
@@ -50,15 +49,13 @@ function workspace_carrier_invoice_diadoc_open(array $table,array $body): array 
             throw new ApiError('diadoc_organization','Проверьте соответствие ящика Диадока и юрлица плательщика.',409);
         }
         $path=diadoc_archive_path($document['box_id'],$document['message_id'],$document['archive_version']);
+        $siblings=(int)wquery("SELECT COUNT(*) FROM diadoc_documents WHERE box_id=? AND message_id=? AND document_direction='Inbound'
+            AND document_type IN ('Invoice','UniversalTransferDocument','Nonformalized')",[$document['box_id'],$document['message_id']])->fetchColumn();
         $files=workspace_carrier_register_read_diadoc_archive($path,$document['box_id'],$document['message_id'],
-            ['snapshot'=>wjson(['columns'=>[],'trips'=>[]])]);
+            ['snapshot'=>wjson(['columns'=>[],'trips'=>[]])],$siblings>1 ? $document['entity_id'] : null);
         $draft=workspace_carrier_invoice_diadoc_existing($table,$carrier,$document,$files)
             ?? workspace_carrier_invoice_create_intake($table,$files,'diadoc',$carrier);
-        // All invoice representations in the same envelope open the same review.
-        wquery("INSERT INTO carrier_invoice_diadoc_intake(document_id,register_id)
-            SELECT d.id,? FROM diadoc_documents d WHERE d.box_id=? AND d.message_id=? AND d.document_direction='Inbound'
-            ON DUPLICATE KEY UPDATE register_id=carrier_invoice_diadoc_intake.register_id",
-            [$draft['id'],$document['box_id'],$document['message_id']]);
+        wquery('INSERT INTO carrier_invoice_diadoc_intake(document_id,register_id) VALUES(?,?)',[$documentId,$draft['id']]);
         return $draft;
     },true);
 }

@@ -89,6 +89,7 @@ function workspace_carrier_register_comparison(array $snapshot,array $input,stri
 function workspace_carrier_register_compare(array $table,array $body): array {
     return workspace_transaction(static function() use ($table,$body): array {
         $register=workspace_carrier_register_current($body);
+        if (workspace_carrier_invoices_view()) workspace_carrier_invoice_require_review($table,$register);
         $id=(int)$register['id'];
         $fileId=(int)($body['fileId']??0);
         $file=wquery('SELECT mime,extracted FROM carrier_trip_register_files WHERE register_id=? AND id=?',[$id,$fileId])->fetch();
@@ -98,11 +99,17 @@ function workspace_carrier_register_compare(array $table,array $body): array {
         $snapshot=json_decode($register['snapshot'],true,512,JSON_THROW_ON_ERROR);
         $standalone=workspace_carrier_invoices_view() && workspace_carrier_invoice_intake($id);
         if ($standalone) $snapshot=workspace_carrier_invoice_candidate_snapshot($table,$register,$body,$snapshot);
-        $review=workspace_carrier_register_comparison($snapshot,$body,$standalone ? '' : workspace_carrier_register_number($id),$standalone);
+        $calculated=$snapshot;
+        $revisions=[];
+        if (workspace_carrier_invoices_view()) [$calculated,$revisions]=workspace_carrier_invoice_review_rates($table,$snapshot);
+        $review=workspace_carrier_register_comparison($calculated,$body,$standalone ? '' : workspace_carrier_register_number($id),$standalone);
         if (workspace_carrier_invoices_view()) {
-            workspace_carrier_invoice_require_review($table,$register);
             workspace_carrier_invoice_bind($table,$register,$review);
-            $review['tripRevisions']=workspace_carrier_invoice_trip_revisions($table,$snapshot);
+            $review['tripRevisions']=$revisions;
+            if (!$standalone) {
+                $review['registerTotal']=array_sum(array_map(static fn(array $trip): int=>
+                    $trip['rate']+$trip['idle']+$trip['overweight'],$snapshot['trips']));
+            }
         }
         $review['fileId']=$fileId;
         $review['scanReviewed']=($body['scanReviewed']??false)===true;
@@ -165,7 +172,12 @@ function workspace_carrier_register_post(array $table,array $body,bool $adjust=f
             throw new ApiError('reconciliation_pending','Сверьте счёт повторно, чтобы зарегистрировать его реквизиты.',409);
         }
         $carrier=workspace_carrier_register_carrier($table,(int)$register['carrier_id']);
-        $invoiceKey=hash('sha256',wjson([(int)$register['carrier_id'],$review['invoiceDate'],mb_strtolower($review['invoice'])]));
+        $legacyKey=hash('sha256',wjson([(int)$register['carrier_id'],$review['invoiceDate'],mb_strtolower($review['invoice'])]));
+        $invoiceKey=$invoice['identity_hash']??$legacyKey;
+        if ($invoice && wquery('SELECT 1 FROM carrier_trip_registers r LEFT JOIN carrier_register_invoices i ON i.register_id=r.id
+            WHERE r.invoice_key=? AND r.id<>? AND i.register_id IS NULL',[$legacyKey,$id])->fetchColumn()) {
+            throw new ApiError('duplicate_invoice','По прежней разноске с этими реквизитами не определено юрлицо. Проверьте прежний счёт.',409);
+        }
         try {
             wquery('UPDATE carrier_trip_registers SET invoice_key=? WHERE id=?',[$invoiceKey,$id]);
         } catch (PDOException $error) {

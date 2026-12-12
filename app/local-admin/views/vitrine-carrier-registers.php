@@ -96,8 +96,8 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
   <section data-register-detail class="table-card vitrine-table-card" hidden aria-label="Карточка реестра">
     <div class="table-scroll">
     <div class="vitrine-catalog-toolbar">
-      <button class="btn btn-secondary" type="button" data-register-back>К списку реестров</button>
-      <h1><strong data-register-title></strong></h1>
+      <button class="btn btn-secondary" type="button" data-register-back><?= $registerTab==='invoices' ? 'К списку счетов' : 'К списку реестров' ?></button>
+      <h1><strong data-register-title tabindex="-1"></strong></h1>
       <strong data-register-state></strong>
       <div class="vitrine-grid-tools">
         <button class="btn btn-secondary" type="button" data-register-export>Скачать Excel</button>

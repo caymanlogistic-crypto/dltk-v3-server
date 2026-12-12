@@ -32,7 +32,9 @@ function workspace_carrier_payment_reference(array $payment): ?string {
 }
 
 function workspace_carrier_payment_remaining(int $id,int $total): int {
-    return $total-(int)wquery('SELECT COALESCE(SUM(amount_minor),0) FROM carrier_invoice_allocations WHERE register_id=?',[$id])
+    return $total-(int)wquery("SELECT COALESCE(SUM(a.amount_minor),0) FROM carrier_invoice_allocations a
+        JOIN onec_data_records p ON p.resource='debits' AND p.record_key=a.payment_key AND p.payload_hash=a.payment_hash
+        AND p.source_present=TRUE WHERE a.register_id=?",[$id])
         ->fetchColumn();
 }
 
@@ -52,7 +54,7 @@ function workspace_carrier_payment_rows(int $id): array {
         $valid=$record['source_present'] && $record['payment_hash']===$record['payload_hash'];
         $payment=$record['payload'] ? workspace_carrier_payment_details($record) : [];
         $linked[]=['number'=>$payment['number']??null,'date'=>$payment['date']??null,'purpose'=>$payment['purpose']??null,
-            'amount'=>(int)$record['amount_minor'],'needsReview'=>!$valid];
+            'paymentAmount'=>$payment['amount']??null,'amount'=>(int)$record['amount_minor'],'needsReview'=>!$valid];
         if ($valid) $paid+=(int)$record['amount_minor'];
     }
     $suggestions=[];
@@ -60,7 +62,7 @@ function workspace_carrier_payment_rows(int $id): array {
         && (bool)wquery("SELECT 1 FROM onec_sync_scope WHERE id=1")->fetchColumn();
     if ($configured && $paid<(int)$invoice['total_minor']) {
         foreach (wquery("SELECT p.*,CAST(COALESCE((SELECT SUM(a.amount_minor) FROM carrier_invoice_allocations a
-            WHERE a.payment_key=p.record_key),0) AS SIGNED) AS allocated FROM onec_data_records p
+            WHERE a.payment_key=p.record_key AND a.payment_hash=p.payload_hash),0) AS SIGNED) AS allocated FROM onec_data_records p
             JOIN onec_sync_scope s ON s.id=1 AND p.record_date>=CAST(s.document_start AS CHAR)
             WHERE p.resource='debits' AND p.source_present=TRUE
             AND p.payload->>'$.\"Организация_Key\"'=? AND p.payload->>'$.\"ВалютаДокумента_Key\"'=?
@@ -109,6 +111,7 @@ function workspace_carrier_payment_allocate(array $body,bool $automatic=false): 
         }
         $previous=array_column(wquery('SELECT register_id,amount_minor,payment_hash FROM carrier_invoice_allocations
             WHERE payment_key=? FOR UPDATE',[$key])->fetchAll(),null,'register_id');
+        $confirmed=array_filter($previous,static fn(array $line): bool=>$line['payment_hash']===$hash);
         $added=0;
         foreach ($amounts as $id=>$amount) {
             $register=workspace_carrier_register_read($id,true);
@@ -117,8 +120,8 @@ function workspace_carrier_payment_allocate(array $body,bool $automatic=false): 
                 || !workspace_carrier_payment_same_party($payment,$invoice,(int)$register['carrier_id'])) {
                 throw new ApiError('payment_invoice_conflict','Проверьте счёт, плательщика, перевозчика и валюту.',409);
             }
-            if (isset($previous[$id])) {
-                if ((int)$previous[$id]['amount_minor']===$amount && $previous[$id]['payment_hash']===$hash) continue;
+            if (isset($confirmed[$id])) {
+                if ((int)$confirmed[$id]['amount_minor']===$amount) continue;
                 throw new ApiError('payment_allocated','Распределение этого платежа уже сохранено.',409);
             }
             if ($automatic) {
@@ -137,10 +140,18 @@ function workspace_carrier_payment_allocate(array $body,bool $automatic=false): 
                 throw new ApiError('payment_balance','Сумма превышает остаток по счёту.',409);
             }
             $added+=$amount;
-            wquery('INSERT INTO carrier_invoice_allocations(payment_key,register_id,amount_minor,payment_hash,allocated_by)
-                VALUES(?,?,?,?,?)',[$key,$id,$amount,$hash,workspace_current_user()['id']]);
+            if (isset($previous[$id])) {
+                wquery('UPDATE carrier_invoice_allocations SET amount_minor=?,payment_hash=?,allocated_by=?,allocated_at=UTC_TIMESTAMP(6)
+                    WHERE payment_key=? AND register_id=?',[$amount,$hash,workspace_current_user()['id'],$key,$id]);
+            } else {
+                wquery('INSERT INTO carrier_invoice_allocations(payment_key,register_id,amount_minor,payment_hash,allocated_by)
+                    VALUES(?,?,?,?,?)',[$key,$id,$amount,$hash,workspace_current_user()['id']]);
+            }
+            workspace_carrier_register_audit(workspace_table('vyvoz'),$id,
+                isset($previous[$id]) ? 'Платёж перепроверен' : 'Платёж распределён',
+                ['payment'=>$key,'revision'=>$hash,'amount'=>$amount,'previous'=>$previous[$id]??null]);
         }
-        if ($added+array_sum(array_column($previous,'amount_minor'))>$payment['amount']) {
+        if ($added+array_sum(array_column($confirmed,'amount_minor'))>$payment['amount']) {
             throw new ApiError('payment_balance','Сумма распределения превышает списание в 1С.',409);
         }
         return workspace_carrier_payment_rows((int)array_key_first($amounts));

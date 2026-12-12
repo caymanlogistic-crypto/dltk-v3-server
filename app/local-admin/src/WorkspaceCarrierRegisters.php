@@ -214,7 +214,9 @@ function workspace_carrier_register_read(int $id,bool $lock=false): array {
     $owned=$record && (int)$record['created_by']===(int)workspace_current_user()['id'];
     $authorized=$owned || workspace_carrier_register_manage_all();
     if ($record && workspace_carrier_invoices_view()) {
-        $authorized=$authorized || workspace_carrier_invoice_can_adjust()
+        $authorized=workspace_carrier_register_manage_all() || workspace_carrier_invoice_can_adjust()
+            || ($owned && (!(int)$record['carrier_id']
+                || (workspace_carrier_invoice_can_prepare() && !workspace_carrier_invoice_intake($id))))
             || workspace_carrier_invoice_can_review(workspace_table('vyvoz'),$record);
     }
     if (!$record || !$authorized) {
@@ -258,7 +260,7 @@ function workspace_carrier_register_details(array $table,int $id): array {
     if (!workspace_carrier_invoices_view()) return $data;
     $invoice=workspace_carrier_invoice_info($id);
     $standalone=workspace_carrier_invoice_intake($id);
-    $canReview=workspace_carrier_invoice_can_review($table,$register,$invoice);
+    $canReview=workspace_carrier_invoice_can_review($table,$register);
     return array_replace($data,[
         'invoice'=>$invoice ? ['number'=>$invoice['invoice_number'],'date'=>$invoice['invoice_date'],'total'=>(int)$invoice['total_minor']] : null,
         'standalone'=>$standalone,
@@ -288,16 +290,15 @@ function workspace_carrier_register_list(string $query): array {
     $invoices=workspace_carrier_invoices_view();
     $invoiceList=$invoices && workspace_carrier_register_tab()==='invoices';
     if (!workspace_carrier_register_manage_all() && (!$invoices || !workspace_carrier_invoice_can_adjust())) {
-        $owner=['r.created_by=?'];
+        $owner=[$invoices ? '(r.created_by=? AND (r.carrier_id=0'.
+            (workspace_carrier_invoice_can_prepare() ? ' OR n.register_id IS NULL' : '').'))' : 'r.created_by=?'];
         $parameters[]=(int)workspace_current_user()['id'];
         if ($invoices && workspace_role_matrix_can('trip.carrier-invoice-review')) {
             $user=(int)workspace_current_user()['id'];
-            $owner[]='i.owner_id=?';
-            $parameters[]=$user;
             $carriers=array_filter(workspace_carrier_register_carriers(workspace_table('vyvoz')),
                 static fn(array $carrier): bool=>$carrier['logist']===$user);
             if ($carriers) {
-                $owner[]='(i.register_id IS NULL AND r.carrier_id IN ('.implode(',',array_fill(0,count($carriers),'?')).'))';
+                $owner[]='r.carrier_id IN ('.implode(',',array_fill(0,count($carriers),'?')).')';
                 array_push($parameters,...array_keys($carriers));
             }
         }

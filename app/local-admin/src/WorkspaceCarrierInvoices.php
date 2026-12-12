@@ -19,18 +19,16 @@ function workspace_carrier_invoice_profile(int $carrierId,bool $lock=false): arr
         ->fetch()?:[];
 }
 
-function workspace_carrier_invoice_owner(array $table,array $register,?array $invoice=null): int {
-    $invoice??=workspace_carrier_invoice_info((int)$register['id']);
-    if (!empty($invoice['owner_id'])) return (int)$invoice['owner_id'];
+function workspace_carrier_invoice_owner(array $table,array $register): int {
     $link=vitrine_catalog_links($table)['S']??null;
     return $link ? (int)(workspace_carrier_logist_accounts($link['id'])[(int)$register['carrier_id']]??0) : 0;
 }
 
-function workspace_carrier_invoice_can_review(array $table,array $register,?array $invoice=null): bool {
+function workspace_carrier_invoice_can_review(array $table,array $register): bool {
     return workspace_role_matrix_can('trip.carrier-invoice-review')
         && (workspace_carrier_register_manage_all()
             || (!(int)$register['carrier_id'] && (int)$register['created_by']===(int)workspace_current_user()['id'])
-            || workspace_carrier_invoice_owner($table,$register,$invoice)===(int)workspace_current_user()['id']);
+            || workspace_carrier_invoice_owner($table,$register)===(int)workspace_current_user()['id']);
 }
 
 function workspace_carrier_invoice_require_review(array $table,array $register): void {
@@ -76,7 +74,7 @@ function workspace_carrier_invoice_bind(array $table,array $register,array $head
     $id=(int)$register['id'];
     $carrierId=(int)$register['carrier_id'];
     $saved=workspace_carrier_invoice_info($id);
-    $owner=workspace_carrier_invoice_owner($table,$register,$saved);
+    $owner=workspace_carrier_invoice_owner($table,$register);
     if (!$owner && !workspace_carrier_invoice_intake($id)) {
         throw new ApiError('carrier_logist_required','За перевозчиком нужно закрепить логиста.',409);
     }
@@ -221,13 +219,29 @@ function workspace_carrier_invoice_save_header(array $table,array $body): array 
     },true);
 }
 
-function workspace_carrier_invoice_trip_revisions(array $table,array $snapshot): array {
+function workspace_carrier_invoice_review_rates(array $table,array $snapshot): array {
     $ids=array_column($snapshot['trips'],'id');
-    if (!$ids) return [];
+    if (!$ids) return [$snapshot,[]];
     $placeholders=implode(',',array_fill(0,count($ids),'?'));
     $records=wquery("SELECT * FROM records WHERE table_id=? AND id IN ($placeholders) AND archived=FALSE ORDER BY id",
         [$table['id'],...$ids])->fetchAll();
-    return array_map('workspace_table_row_token',array_column($records,null,'id'));
+    $byId=array_column($records,null,'id');
+    $revisions=[];
+    foreach ($snapshot['trips'] as &$trip) {
+        $record=$byId[$trip['id']]??null;
+        if (!$record) throw new ApiError('trip_changed','Рейс №'.$trip['row'].' удалён или перемещён в архив.',409);
+        $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+        $rate=workspace_trip_amount_minor($values['Y']??null);
+        if ($rate===null || $rate<0 || workspace_carrier_register_date($values['F']??null)!==$trip['date']
+            || workspace_carrier_register_container($values['H']??null)!==workspace_carrier_register_container($trip['values']['H']??null)
+            || preg_match('/отмен/ui',(string)($values['A']??''))) {
+            throw new ApiError('trip_changed','У рейса №'.$record['row_num'].' изменились данные. Проверьте рейс перед сверкой.',409);
+        }
+        $trip['rate']=$rate;
+        $revisions[$trip['id']]=workspace_table_row_token($record);
+    }
+    unset($trip);
+    return [$snapshot,$revisions];
 }
 
 function workspace_carrier_invoice_write_rate(array $table,array $record,int $amount,int $id): array {
@@ -235,10 +249,12 @@ function workspace_carrier_invoice_write_rate(array $table,array $record,int $am
     $before=workspace_trip_amount_minor($raw['Y']??null);
     $beforeMargin=workspace_trip_amount_minor(workspace_trip_margin($raw));
     if ($amount!==$before) {
+        $baseline=json_decode($record['baseline_json'],true,512,JSON_THROW_ON_ERROR);
         $revision=(int)wquery("SELECT revision FROM cell_versions WHERE record_id=? AND field_key='Y'",[$record['id']])->fetchColumn();
         $rate=workspace_expense_vat_rate($raw['tripExpenseVatRate']??null);
         vitrine_store(['action'=>'save','row'=>(int)$record['row_num'],'column'=>'Y','value'=>workspace_trip_amount_label($amount),
-            'revision'=>$revision,'reset'=>false,'editAction'=>'edit','tripFormula'=>null,'expenseVat'=>['rate'=>$rate,'side'=>'gross'],
+            'revision'=>$revision,'reset'=>false,'original'=>workspace_string($baseline['Y']??''),'editAction'=>'edit',
+            'tripFormula'=>null,'expenseVat'=>['rate'=>$rate,'side'=>'gross'],
             'requestId'=>'carrier-rate-'.$id.'-'.$record['id']],table:$table);
     }
     $saved=wquery('SELECT values_json FROM records WHERE id=?',[$record['id']])->fetchColumn();
@@ -251,9 +267,18 @@ function workspace_carrier_invoice_write_rate(array $table,array $record,int $am
 
 function workspace_carrier_invoice_adjustments(?int $id=null): array {
     workspace_role_matrix_require('trip.carrier-invoice-adjustments');
+    $query=workspace_carrier_register_search_query();
+    $parameters=$id===null ? [] : [$id];
+    $condition=$id===null ? '' : ' WHERE register_id=?';
+    if ($id===null && $query!=='') {
+        $pattern='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        $condition=" WHERE invoice_number LIKE ? ESCAPE '!' OR carrier_name LIKE ? ESCAPE '!'
+            OR CONCAT('РП-',LPAD(CAST(register_id AS CHAR),GREATEST(6,CHAR_LENGTH(CAST(register_id AS CHAR))),'0')) LIKE ? ESCAPE '!'";
+        $parameters=[$pattern,$pattern,$pattern];
+    }
     $rows=wquery('SELECT register_id,invoice_number,carrier_name,invoice_total,previous_total,accepted_total,
         accepted_by_name,accepted_at,reason'.($id===null ? '' : ',trips').' FROM carrier_invoice_adjustments'.
-        ($id===null ? ' ORDER BY accepted_at DESC,register_id DESC LIMIT 200' : ' WHERE register_id=?'),$id===null ? [] : [$id])->fetchAll();
+        $condition.($id===null ? ' ORDER BY accepted_at DESC,register_id DESC LIMIT 200' : ''),$parameters)->fetchAll();
     if ($id===null) return $rows;
     if (!$rows) throw new ApiError('not_found','Согласованное превышение не найдено.',404);
     $row=$rows[0];
