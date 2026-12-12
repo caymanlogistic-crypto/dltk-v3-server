@@ -272,9 +272,6 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         if (($body['record']??null)!==$id) throw new ApiError('etrn_revision','Рейс изменился. Откройте актуальную строку.',409);
         $current=workspace_trip_etrn_document($id);
-        if (($body['sourceRevision']??null)!==$form['sourceRevision']) {
-            throw new ApiError('etrn_revision','Данные рейса изменились. Сверьте их и откройте черновик снова.',409);
-        }
         $currentRevision=(int)($current['revision']??0);
         $phase=$current['phase']??null;
         if ($intent==='recover' && $phase==='linked' && $currentRevision===$revision+1) {
@@ -286,6 +283,9 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         if ($intent==='recover' || in_array($phase,['pending','linked'],true) || $currentRevision!==$revision) {
             throw new ApiError('etrn_revision','Черновик уже изменён. Откройте актуальную версию.',409);
+        }
+        if (($body['sourceRevision']??null)!==$form['sourceRevision']) {
+            throw new ApiError('etrn_revision','Данные рейса изменились. Сверьте их и откройте черновик снова.',409);
         }
         $visible=(array)$form['fields'];
         $manual=[];
