@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS carrier_invoice_diadoc_intake (
     CONSTRAINT carrier_invoice_diadoc_parent FOREIGN KEY (register_id) REFERENCES carrier_trip_registers(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS carrier_invoice_aliases (
+    source_id BIGINT UNSIGNED PRIMARY KEY,
+    register_id BIGINT UNSIGNED NOT NULL,
+    CONSTRAINT carrier_invoice_alias_parent FOREIGN KEY (register_id) REFERENCES carrier_trip_registers(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS carrier_invoice_adjustments (
     register_id BIGINT UNSIGNED PRIMARY KEY,
     invoice_number VARCHAR(160) NOT NULL,

@@ -31,6 +31,15 @@ function workspace_carrier_payment_reference(array $payment): ?string {
     return $match[1];
 }
 
+function workspace_carrier_payment_invoice_candidates(array $invoice,int $carrierId,?string $number): array {
+    if ($number===null) return [];
+    return array_map('intval',wquery("SELECT i.register_id FROM carrier_register_invoices i
+        JOIN carrier_trip_registers r ON r.id=i.register_id
+        WHERE r.carrier_id=? AND i.organization_key=? AND i.currency_key=?
+        AND LOWER(i.invoice_number)=? AND r.status<>'cancelled'",
+        [$carrierId,$invoice['organization_key'],$invoice['currency_key'],$number])->fetchAll(PDO::FETCH_COLUMN));
+}
+
 function workspace_carrier_payment_remaining(int $id,int $total): int {
     return $total-(int)wquery("SELECT COALESCE(SUM(a.amount_minor),0) FROM carrier_invoice_allocations a
         JOIN onec_data_records p ON p.resource='debits' AND p.record_key=a.payment_key AND p.payload_hash=a.payment_hash
@@ -48,13 +57,16 @@ function workspace_carrier_payment_rows(int $id): array {
     }
     $linked=[];
     $paid=0;
-    foreach (wquery("SELECT a.*,p.payload,p.payload_hash,p.record_date,p.source_present,p.record_key
+    foreach (wquery("SELECT a.*,p.payload,p.payload_hash,p.record_date,p.source_present,p.record_key,
+        (SELECT COALESCE(SUM(part.amount_minor),0) FROM carrier_invoice_allocations part
+        WHERE part.payment_key=p.record_key AND part.payment_hash=p.payload_hash) AS allocated
         FROM carrier_invoice_allocations a LEFT JOIN onec_data_records p ON p.resource='debits' AND p.record_key=a.payment_key
         WHERE a.register_id=? ORDER BY p.record_date,a.payment_key",[$id]) as $record) {
         $valid=$record['source_present'] && $record['payment_hash']===$record['payload_hash'];
         $payment=$record['payload'] ? workspace_carrier_payment_details($record) : [];
         $linked[]=['number'=>$payment['number']??null,'date'=>$payment['date']??null,'purpose'=>$payment['purpose']??null,
-            'paymentAmount'=>$payment['amount']??null,'amount'=>(int)$record['amount_minor'],'needsReview'=>!$valid];
+            'paymentAmount'=>$payment['amount']??null,'amount'=>(int)$record['amount_minor'],
+            'unallocated'=>$valid && $payment['amount'] ? $payment['amount']-(int)$record['allocated'] : null,'needsReview'=>!$valid];
         if ($valid) $paid+=(int)$record['amount_minor'];
     }
     $suggestions=[];
@@ -62,7 +74,9 @@ function workspace_carrier_payment_rows(int $id): array {
         && (bool)wquery("SELECT 1 FROM onec_sync_scope WHERE id=1")->fetchColumn();
     if ($configured && $paid<(int)$invoice['total_minor']) {
         foreach (wquery("SELECT p.*,CAST(COALESCE((SELECT SUM(a.amount_minor) FROM carrier_invoice_allocations a
-            WHERE a.payment_key=p.record_key AND a.payment_hash=p.payload_hash),0) AS SIGNED) AS allocated FROM onec_data_records p
+            WHERE a.payment_key=p.record_key AND a.payment_hash=p.payload_hash),0) AS SIGNED) AS allocated,
+            EXISTS(SELECT 1 FROM carrier_invoice_allocations a WHERE a.payment_key=p.record_key) AS hasHistory
+            FROM onec_data_records p
             JOIN onec_sync_scope s ON s.id=1 AND p.record_date>=CAST(s.document_start AS CHAR)
             WHERE p.resource='debits' AND p.source_present=TRUE
             AND p.payload->>'$.\"Организация_Key\"'=? AND p.payload->>'$.\"ВалютаДокумента_Key\"'=?
@@ -70,8 +84,10 @@ function workspace_carrier_payment_rows(int $id): array {
             $payment=workspace_carrier_payment_details($record);
             if (!workspace_carrier_payment_same_party($payment,$invoice,(int)$register['carrier_id'])
                 || $payment['amount']<=(int)$record['allocated']) continue;
-            $suggestions[]=$payment+['available'=>$payment['amount']-(int)$record['allocated'],
-                'matchesInvoice'=>workspace_carrier_payment_reference($payment)===mb_strtolower($invoice['invoice_number'])];
+            $matches=workspace_carrier_payment_invoice_candidates($invoice,(int)$register['carrier_id'],
+                workspace_carrier_payment_reference($payment));
+            $suggestions[]=$payment+['available'=>$payment['amount']-(int)$record['allocated'],'matchesInvoice'=>in_array($id,$matches,true),
+                'canAuto'=>$matches===[$id] && !$record['hasHistory'] && $payment['amount']<=(int)$invoice['total_minor']-$paid];
             if (count($suggestions)>=200) break;
         }
     }
@@ -98,7 +114,10 @@ function workspace_carrier_payment_allocate(array $body,bool $automatic=false): 
         $amounts[$id]=$amount;
     }
     ksort($amounts,SORT_NUMERIC);
-    return workspace_transaction(static function() use ($key,$hash,$amounts,$automatic): array {
+    $viewId=filter_var($body['viewId']??array_key_first($amounts),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if (!$viewId) throw new ApiError('payment','Укажите счёт, из которого открыта оплата.');
+    return workspace_transaction(static function() use ($key,$hash,$amounts,$automatic,$viewId): array {
+        workspace_carrier_register_read($viewId);
         $record=wquery("SELECT p.* FROM onec_data_records p JOIN onec_sync_scope s
             ON s.id=1 AND p.record_date>=CAST(s.document_start AS CHAR)
             WHERE p.resource='debits' AND p.record_key=? AND p.source_present=TRUE FOR UPDATE",[$key])->fetch();
@@ -125,14 +144,9 @@ function workspace_carrier_payment_allocate(array $body,bool $automatic=false): 
                 throw new ApiError('payment_allocated','Распределение этого платежа уже сохранено.',409);
             }
             if ($automatic) {
-                $number=workspace_carrier_payment_reference($payment);
-                $candidates=wquery("SELECT i.register_id FROM carrier_register_invoices i
-                    JOIN carrier_trip_registers r ON r.id=i.register_id
-                    WHERE r.carrier_id=? AND i.organization_key=? AND i.currency_key=?
-                    AND LOWER(i.invoice_number)=? AND r.status<>'cancelled'",
-                    [$register['carrier_id'],$invoice['organization_key'],$invoice['currency_key'],$number])->fetchAll(PDO::FETCH_COLUMN);
-                if (!$number || count($candidates)!==1 || (int)$candidates[0]!==$id
-                    || $previous || $amount!==$payment['amount']) {
+                $candidates=workspace_carrier_payment_invoice_candidates($invoice,(int)$register['carrier_id'],
+                    workspace_carrier_payment_reference($payment));
+                if ($candidates!==[$id] || $previous || $amount!==$payment['amount']) {
                     throw new ApiError('payment_ambiguous','Платёж требует ручного распределения.',409);
                 }
             }
@@ -154,6 +168,6 @@ function workspace_carrier_payment_allocate(array $body,bool $automatic=false): 
         if ($added+array_sum(array_column($confirmed,'amount_minor'))>$payment['amount']) {
             throw new ApiError('payment_balance','Сумма распределения превышает списание в 1С.',409);
         }
-        return workspace_carrier_payment_rows((int)array_key_first($amounts));
+        return workspace_carrier_payment_rows($viewId);
     },true);
 }

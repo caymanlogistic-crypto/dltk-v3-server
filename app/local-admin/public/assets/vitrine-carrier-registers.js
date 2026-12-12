@@ -534,7 +534,8 @@
   }
   function renderSources() {
     const files=register.files.filter(file=>file.mime!=='application/octet-stream');
-    mountSelect(q('source'),[{value:'',label:'Выберите полученный документ'},...files.map(file=>({value:file.id,label:file.filename}))],
+    const snapshot=register.canCompareSnapshot ? [{value:'snapshot',label:'Наш отправленный реестр'}] : [];
+    mountSelect(q('source'),[{value:'',label:'Выберите источник'},...snapshot,...files.map(file=>({value:file.id,label:file.filename}))],
       source,'carrier-register-file-label',value=>run(()=>changeSource(value)));
     showScanField();
   }
@@ -547,6 +548,13 @@
     const file=register.files.find(item=>String(item.id)===source);
     const scan=file && (file.mime.startsWith('image/') || file.extracted?.method==='ocr');
     compareForm.elements.scanReviewed.closest('label').hidden=!scan;
+    const snapshot=source==='snapshot';
+    q('snapshot-source-note').hidden=!snapshot;
+    q('incoming').closest('.table-card').hidden=snapshot;
+    q('add-line').hidden=snapshot;
+    q('number-field').hidden=q('compare-editor').hidden || snapshot || register.standalone;
+    if (snapshot) q('incoming-limit').hidden=true;
+    else syncIncomingLimit();
   }
   function renderFiles() {
     const files=q('files');
@@ -591,7 +599,7 @@
   function renderResult() {
     const review=register.review;
     const needsRecheck=Boolean(review && isOpen() && (draftDirty || review.stale));
-    const missingLines=!review && register.invoice && isOpen() && !hasIncomingValues();
+    const missingLines=!review && register.invoice && isOpen() && source!=='snapshot' && !hasIncomingValues();
     const scanPending=register.status==='mismatch' && review?.needsScanReview;
     const hasDiscrepancy=hasReconciliationDiscrepancy(review);
     const scanHint='Проверьте данные и подпись на скане, отметьте проверку и нажмите «Сверить».';
@@ -677,7 +685,8 @@
       q('upload').reset();
       draftDirty=false;
       manualPending=false;
-      source=String(review?.fileId??'');
+      source=review?.source==='snapshot' ? 'snapshot' : String(review?.fileId??
+        (register.canCompareSnapshot && !register.files.length ? 'snapshot' : ''));
       if (review) {
         compareForm.elements.invoice.value=review.invoice;
         compareForm.elements.invoiceDate.value=review.invoiceDate;
@@ -710,7 +719,8 @@
         markDirty();
       });
     }
-    const reviewEditable=editable && register.canReview && !register.canAssign && register.files.some(file=>file.mime!=='application/octet-stream');
+    const reviewEditable=editable && register.canReview && !register.canAssign &&
+      (register.canCompareSnapshot || register.files.some(file=>file.mime!=='application/octet-stream'));
     const headerEditable=editable && (register.canPrepare || register.canAssign);
     q('sent').hidden=register.status!=='prepared' || !register.canPrepare;
     q('cancel').hidden=!headerEditable || register.standalone;
@@ -743,9 +753,11 @@
       const original=q('adjustment-original');
       original.href=detailLink(id,data.invoice_number,'','invoices').href;
       original.hidden=!data.canOpenOriginal;
+      q('adjustment-decision').textContent='Принял '+data.accepted_by_name+' · '+data.accepted_at+' · Причина — '+data.reason;
       gridRows('adjustment-rows',data.trips.map(trip=>{
         const tr=row([trip.row,trip.container,date(trip.date),cash(trip.previousRate),
-          cash(trip.acceptedRate),cash(trip.difference),trip.difference ? 'Изменена' : 'Совпала']);
+          cash(trip.acceptedRate),cash(trip.difference),cash(trip.previousMargin),cash(trip.acceptedMargin),
+          trip.difference ? 'Изменена' : 'Совпала']);
         if (trip.difference && adjustmentColor) for (const cell of tr.cells) {
           cell.classList.add('has-status-color');
           cell.dataset.statusColor=adjustmentColor;
@@ -923,7 +935,8 @@
     const startedIn=viewVersion;
     run(async()=>{
       if (!source) throw new Error('Выберите источник строк.');
-      const result=await mutate('compare',{fileId:Number(source),invoice:fields.invoice.value,invoiceDate:fields.invoiceDate.value,
+      const result=await mutate('compare',{source:source==='snapshot'?'snapshot':'document',fileId:source==='snapshot'?null:Number(source),
+        invoice:fields.invoice.value,invoiceDate:fields.invoiceDate.value,
         total:fields.total.value,registerNumber:fields.registerNumber.value,scanReviewed:fields.scanReviewed.checked,lines});
       const applied=receiveRegisterChange(startedIn,()=>{
         draftDirty=draftVersion!==submittedDraft;
@@ -958,6 +971,10 @@
       throw error;
     }
     receiveRegisterChange(startedIn,()=>{
+      if (!assign && !register.review && result.review) {
+        renderDetail(result);
+        return;
+      }
       if (assign) {
         renderDetail(result);
         const fromFile=result.files.find(file=>file.extracted?.lines?.length);
@@ -990,8 +1007,13 @@
   q('adjust').addEventListener('click',event=>{
     const opener=event.currentTarget;
     run(async()=>{
-      const description=node('p','Сумма по реестру '+cash(register.review.expectedTotal)+' ₽. Сумма счёта '+cash(register.review.total)+
-        ' ₽. При подтверждении ставки и маржа будут пересчитаны по всем связанным рейсам.');
+      const sent=register.review.registerTotal;
+      const description=node('p',(sent===undefined ? '' : 'Отправленный реестр '+cash(sent)+' ₽. ')+
+        'Текущий расчёт '+cash(register.review.expectedTotal)+' ₽. Сумма счёта '+cash(register.review.total)+' ₽.');
+      const margins=Object.values(register.review.margins??{});
+      const totalMargin=key=>margins.length && margins.every(item=>item[key]!==null) ? margins.reduce((sum,item)=>sum+item[key],0) : null;
+      const projection=node('p','Маржа до '+cash(totalMargin('previous'))+' ₽. Маржа после '+cash(totalMargin('proposed'))+' ₽.');
+      const undoNote=node('p','Принятие меняет ставки по счёту целиком. Отмена ячейки в Автовывозе к этой операции не применяется.');
       const label=node('label','Причина корректировки','field-label');
       label.htmlFor='carrier-invoice-adjustment-reason';
       const reason=node('textarea','','field-input');
@@ -1003,7 +1025,7 @@
       confirm.disabled=!reason.value.trim();
       reason.addEventListener('input',()=>{confirm.disabled=!reason.value.trim();});
       try {
-        const response=getConfirm('Принять счёт с корректировкой?',[description,label,reason],'Принять с корректировкой',opener);
+        const response=getConfirm('Принять счёт с корректировкой?',[description,projection,undoNote,label,reason],'Принять с корректировкой',opener);
         reason.focus();
         if (!await response) return;
         const startedIn=viewVersion;
@@ -1022,31 +1044,29 @@
   function renderPayments(data) {
     q('payment-summary').textContent='Оплачено '+cash(data.paid)+' ₽. Остаток '+cash(data.remaining)+' ₽.'+
       (data.configured ? '' : ' Для подбора платежей нужны организация, валюта и период выписки 1С.');
-    const rows=data.linked.map(item=>row([item.number,date(item.date),item.purpose,cash(item.amount),
+    const rows=data.linked.map(item=>row([item.number,date(item.date),item.purpose,cash(item.paymentAmount),
+      cash(item.amount),cash(item.unallocated),
       item.needsReview ? 'Списание изменилось. Нужна проверка' : 'Распределён']));
     for (const payment of data.suggestions) {
-      const state=node('span',payment.matchesInvoice ? 'Совпало назначение' : 'Проверьте назначение');
+      const state=node('span',payment.canAuto ? 'Совпало назначение' : 'Нужна проверка');
       if (data.canAllocate && payment.confirmed) {
         const allocate=button('Распределить',()=>chooseAllocation(payment,data,allocate));
         state.append(' ',allocate);
-        if (payment.matchesInvoice && payment.available===payment.amount && payment.amount<=data.remaining) {
+        if (payment.canAuto) {
           const auto=button('Связать по назначению',()=>run(()=>saveAllocation(payment,
             [{id:register.id,amount:amountValue(payment.amount)}],true),auto));
           state.append(' ',auto);
         }
       }
-      rows.push(row([payment.number,date(payment.date),payment.purpose,cash(payment.available),state]));
+      rows.push(row([payment.number,date(payment.date),payment.purpose,cash(payment.amount),'—',cash(payment.available),state]));
     }
     gridRows('payment-rows',rows);
   }
   async function saveAllocation(payment,allocations,automatic=false) {
     const startedIn=viewVersion;
     const id=register.id;
-    await api(automatic ? 'auto-payment' : 'allocate-payment',{payment:payment.key,hash:payment.hash,allocations});
-    if (viewVersion===startedIn) {
-      const data=await api('payments',null,{id});
-      if (viewVersion===startedIn) renderPayments(data);
-    }
+    const data=await api(automatic ? 'auto-payment' : 'allocate-payment',{payment:payment.key,hash:payment.hash,allocations,viewId:id});
+    if (viewVersion===startedIn) renderPayments(data);
     notice('Распределение платежа сохранено.');
   }
   function chooseAllocation(payment,data,opener) {

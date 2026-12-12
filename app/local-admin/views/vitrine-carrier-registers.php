@@ -154,6 +154,7 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
         </div>
         <p class="vitrine-message vitrine-empty" data-register-invoice-conflict hidden></p>
         <div data-register-compare-editor>
+        <p class="vitrine-message vitrine-empty" data-register-snapshot-source-note hidden>Для точного итога используются рейсы и суммы отправленного реестра.</p>
         <?php $registerGrid('incoming','Строки документа перевозчика для проверки',[
             ['№ строки реестра',119,''],['КТК',148,''],['Дата по документу',139,''],['Ставка, ₽',139,'registry-ui-number'],
             ['Простой и перевес, ₽',155,'registry-ui-number'],['Действие',123,''],
@@ -172,7 +173,8 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
         <span data-register-payment-summary role="status"></span>
       </div>
       <?php $registerGrid('payment-rows','Распределённые платежи и совпадения из 1С',[
-          ['Платёж',105,''],['Дата',112,''],['Назначение',275,''],['Сумма, ₽',132,'registry-ui-number'],['Результат',240,''],
+          ['Платёж',105,''],['Дата',112,''],['Назначение',245,''],['Сумма платежа, ₽',130,'registry-ui-number'],
+          ['На этот счёт, ₽',125,'registry-ui-number'],['Нераспределено, ₽',132,'registry-ui-number'],['Результат',210,''],
       ]); ?>
     </section>
     </div>
@@ -183,9 +185,11 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
       <h1><strong data-register-adjustment-title></strong></h1>
       <a class="vitrine-cell-link" data-register-adjustment-original hidden>Открыть карточку счёта</a>
     </div>
+    <div class="vitrine-catalog-toolbar" data-register-adjustment-decision></div>
     <?php $registerGrid('adjustment-rows','Ставки по рейсам',[
         ['Рейс',85,''],['Контейнер',148,''],['Дата загрузки',130,''],['Прежняя ставка',140,'registry-ui-number'],
-        ['Новая ставка',140,'registry-ui-number'],['Разница',112,'registry-ui-number'],['Изменение',130,''],
+        ['Новая ставка',140,'registry-ui-number'],['Разница',112,'registry-ui-number'],['Маржа до',132,'registry-ui-number'],
+        ['Маржа после',132,'registry-ui-number'],['Изменение',130,''],
     ]); ?>
   </section>
   <dialog class="vitrine-status-dialog" data-register-dialog aria-labelledby="carrier-register-dialog-title">

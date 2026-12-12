@@ -42,7 +42,7 @@ function workspace_trip_delivered_status(array $record,array $version): string {
 
 /** Call under the workspace writer transaction, including when a caller already locked the records. */
 function workspace_trip_require_delivered_confirmation(array $table,array $targets,?array $request,
-    bool $byId=false,?array $records=null,bool $fieldRights=true): void {
+    bool $byId=false,?array $records=null,bool $fieldRights=true,bool $confirmedInvoiceAdjustment=false): void {
     if ($table['slug']!=='vyvoz' || !$targets) return;
     $key=$byId ? 'id' : 'row_num';
     if ($records===null) {
@@ -83,12 +83,14 @@ function workspace_trip_require_delivered_confirmation(array $table,array $targe
         workspace_require('field',$column,'view',$table['id']);
         workspace_require('field',$column,'edit',$table['id']);
     }
-    if (!workspace_trip_delivered_can_confirm() || $request===null) {
+    if (!workspace_trip_delivered_can_confirm() || ($request===null && !$confirmedInvoiceAdjustment)) {
         if (!workspace_can('field','A','view',$table['id'])) {
             throw new ApiError('forbidden','Для этого действия нет доступа.',403);
         }
         throw new ApiError('trip_delivered_locked','Поле защищено. Обратитесь к старшему менеджеру или старшему логисту.',403);
     }
+    // The invoice action already confirmed the protected change, including the amount and its reason.
+    if ($confirmedInvoiceAdjustment) return;
     if (!is_string($request['id'])) {
         throw new ApiError('invalid_request','Укажите идентификатор сохранения.',422);
     }

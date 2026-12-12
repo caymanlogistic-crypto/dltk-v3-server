@@ -70,6 +70,15 @@ function workspace_carrier_invoice_intake(int $id): bool {
     return (bool)wquery('SELECT 1 FROM carrier_invoice_intake WHERE register_id=?',[$id])->fetchColumn();
 }
 
+function workspace_carrier_invoice_merge_originals(int $source,int $destination): void {
+    wquery('INSERT IGNORE INTO carrier_trip_register_files(register_id,fingerprint,filename,mime,content,source_key,signature,extracted)
+        SELECT ?,fingerprint,filename,mime,content,source_key,signature,extracted FROM carrier_trip_register_files WHERE register_id=?',
+        [$destination,$source]);
+    wquery('UPDATE carrier_invoice_diadoc_intake SET register_id=? WHERE register_id=?',[$destination,$source]);
+    wquery('INSERT INTO carrier_invoice_aliases(source_id,register_id) VALUES(?,?)',[$source,$destination]);
+    wquery("UPDATE carrier_trip_registers SET status='cancelled',revision=revision+1 WHERE id=?",[$source]);
+}
+
 function workspace_carrier_invoice_bind(array $table,array $register,array $header): void {
     $id=(int)$register['id'];
     $carrierId=(int)$register['carrier_id'];
@@ -152,11 +161,7 @@ function workspace_carrier_invoice_assign_intake(array $table,array $body): arra
                 throw new ApiError('duplicate_invoice','У существующего счёта отличается сумма или валюта. Проверьте реквизиты обоих оригиналов.',
                     409,['existingId'=>$target,'invoice'=>$header['invoice']]);
             }
-            wquery('INSERT IGNORE INTO carrier_trip_register_files(register_id,fingerprint,filename,mime,content,source_key,signature,extracted)
-                SELECT ?,fingerprint,filename,mime,content,source_key,signature,extracted FROM carrier_trip_register_files WHERE register_id=?',
-                [$target,$id]);
-            wquery("UPDATE carrier_trip_registers SET status='cancelled',revision=revision+1 WHERE id=?",[$id]);
-            wquery('UPDATE carrier_invoice_diadoc_intake SET register_id=? WHERE register_id=?',[$target,$id]);
+            workspace_carrier_invoice_merge_originals($id,$target);
             workspace_carrier_register_audit($table,$target,'Оригинал добавлен из входящего комплекта',['intake'=>$id]);
             return workspace_carrier_register_details($table,$target);
         }
@@ -169,23 +174,72 @@ function workspace_carrier_invoice_assign_intake(array $table,array $body): arra
     },true);
 }
 
+function workspace_carrier_invoice_attach_existing_review(array $table,array $register,array $header): ?array {
+    $id=(int)$register['id'];
+    $carrierId=(int)$register['carrier_id'];
+    $profile=workspace_carrier_invoice_profile($carrierId);
+    $key=workspace_carrier_invoice_identity($carrierId,$profile['organization_key']??null,$header,$id);
+    $incoming=wquery('SELECT r.id,r.status,r.review,i.total_minor,i.currency_key,n.register_id IS NOT NULL AS standalone
+        FROM carrier_register_invoices i JOIN carrier_trip_registers r ON r.id=i.register_id
+        LEFT JOIN carrier_invoice_intake n ON n.register_id=r.id
+        WHERE i.identity_hash=? AND r.id<>? AND r.carrier_id=? FOR UPDATE',[$key,$id,$carrierId])->fetch();
+    if (!$incoming) return null;
+    $source=(int)$incoming['id'];
+    if (!$incoming['standalone'] || $incoming['status']==='posted' || $register['review'] ||
+        (int)$incoming['total_minor']!==$header['total'] || $incoming['currency_key']!==($profile['currency_key']??null)) {
+        $details=[];
+        try {
+            workspace_carrier_register_read($source);
+            $details=['existingId'=>$source,'invoice'=>$header['invoice']];
+        } catch (ApiError $error) {
+            if ($error->publicCode!=='not_found') throw $error;
+        }
+        throw new ApiError('duplicate_invoice','Существующий счёт требует проверки. Сверьте его сумму, валюту и состояние с закреплённым логистом.',
+            409,$details);
+    }
+    workspace_carrier_invoice_merge_originals($source,$id);
+    $review=$incoming['review'] ? json_decode($incoming['review'],true,512,JSON_THROW_ON_ERROR) : null;
+    if ($review) {
+        $review['fileId']=(int)wquery('SELECT dst.id FROM carrier_trip_register_files src JOIN carrier_trip_register_files dst
+            ON dst.fingerprint=src.fingerprint AND dst.register_id=? WHERE src.register_id=? AND src.id=?',
+            [$id,$source,$review['fileId']])->fetchColumn();
+        $review['stale']=true;
+        $review['matched']=$review['complete']=false;
+        unset($review['tripRevisions']);
+    }
+    wquery('UPDATE carrier_register_invoices SET register_id=?,owner_id=? WHERE register_id=?',
+        [$id,workspace_carrier_invoice_owner($table,$register),$source]);
+    wquery("UPDATE carrier_trip_registers SET status='received',received_at=COALESCE(received_at,UTC_TIMESTAMP(6)),
+        review=?,revision=revision+1 WHERE id=?",[$review ? wjson($review) : null,$id]);
+    workspace_carrier_register_audit($table,$id,'Входящий счёт привязан к отправленному реестру',['source'=>$source,'invoice'=>$header['invoice']]);
+    return workspace_carrier_register_details($table,$id);
+}
+
 function workspace_carrier_invoice_candidate_snapshot(array $table,array $register,array $body,array $snapshot): array {
     $lines=$body['lines']??[];
     if (!is_array($lines) || count($lines)>500) return $snapshot;
     $from=[];
     $containers=[];
+    $undated=[];
     foreach ($lines as $line) {
         if (!is_array($line)) continue;
         $date=workspace_carrier_register_date($line['date']??null);
         if ($date) $from[]=$date;
         $container=workspace_carrier_register_container($line['container']??null);
-        if ($container!=='') $containers[$container]=true;
+        if ($container!=='') {
+            $containers[$container]=true;
+            if (!$date) $undated[$container]=true;
+        }
     }
-    if (!$from) return $snapshot;
-    $start=(new DateTimeImmutable(min($from)))->modify('-14 days')->format('Y-m-d');
-    $end=(new DateTimeImmutable(max($from)))->modify('+14 days')->format('Y-m-d');
+    if (!$from && !$undated) return $snapshot;
     $carrier=workspace_carrier_register_carrier($table,(int)$register['carrier_id']);
-    $candidates=workspace_carrier_register_trip_query($table,$carrier,$start,$end);
+    $candidates=[];
+    if ($from) {
+        $start=(new DateTimeImmutable(min($from)))->modify('-14 days')->format('Y-m-d');
+        $end=(new DateTimeImmutable(max($from)))->modify('+14 days')->format('Y-m-d');
+        $candidates=workspace_carrier_register_trip_query($table,$carrier,$start,$end);
+    }
+    if ($undated) $candidates+=workspace_carrier_register_trip_query($table,$carrier,'1000-01-01','9999-12-31',containers:$undated);
     foreach ($candidates as &$trip) $trip+=['idle'=>0,'overweight'=>0];
     unset($trip);
     $matching=array_filter($candidates,static fn(array $trip): bool=>
@@ -206,6 +260,10 @@ function workspace_carrier_invoice_save_header(array $table,array $body): array 
         $existing=workspace_carrier_invoice_info($id);
         if ($existing && $existing['invoice_number']===$header['invoice'] && $existing['invoice_date']===$header['invoiceDate']
             && (int)$existing['total_minor']===$header['total']) return workspace_carrier_register_details($table,$id);
+        if (!$existing) {
+            $merged=workspace_carrier_invoice_attach_existing_review($table,$register,$header);
+            if ($merged) return $merged;
+        }
         workspace_carrier_invoice_bind($table,$register,$header);
         $review=$register['review'] ? json_decode($register['review'],true,512,JSON_THROW_ON_ERROR) : null;
         if ($review) {
@@ -221,12 +279,13 @@ function workspace_carrier_invoice_save_header(array $table,array $body): array 
 
 function workspace_carrier_invoice_review_rates(array $table,array $snapshot): array {
     $ids=array_column($snapshot['trips'],'id');
-    if (!$ids) return [$snapshot,[]];
+    if (!$ids) return [$snapshot,[],[]];
     $placeholders=implode(',',array_fill(0,count($ids),'?'));
     $records=wquery("SELECT * FROM records WHERE table_id=? AND id IN ($placeholders) AND archived=FALSE ORDER BY id",
         [$table['id'],...$ids])->fetchAll();
     $byId=array_column($records,null,'id');
     $revisions=[];
+    $valuesById=[];
     foreach ($snapshot['trips'] as &$trip) {
         $record=$byId[$trip['id']]??null;
         if (!$record) throw new ApiError('trip_changed','Рейс №'.$trip['row'].' удалён или перемещён в архив.',409);
@@ -239,9 +298,24 @@ function workspace_carrier_invoice_review_rates(array $table,array $snapshot): a
         }
         $trip['rate']=$rate;
         $revisions[$trip['id']]=workspace_table_row_token($record);
+        $valuesById[$trip['id']]=$values;
     }
     unset($trip);
-    return [$snapshot,$revisions];
+    return [$snapshot,$revisions,$valuesById];
+}
+
+function workspace_carrier_invoice_review_margins(array $lines,array $valuesById): array {
+    $result=[];
+    foreach ($lines as $line) {
+        $id=$line['recordId'];
+        if ($id===null || $line['rate']===null || !isset($valuesById[$id])) continue;
+        $values=$valuesById[$id];
+        $previous=workspace_trip_amount_minor(workspace_trip_margin($values));
+        $values['Y']=workspace_trip_amount_label($line['rate']);
+        $next=workspace_trip_amount_minor(workspace_trip_margin($values));
+        $result[$id]=['previous'=>$previous,'proposed'=>$next];
+    }
+    return $result;
 }
 
 function workspace_carrier_invoice_write_rate(array $table,array $record,int $amount,int $id): array {
@@ -249,13 +323,15 @@ function workspace_carrier_invoice_write_rate(array $table,array $record,int $am
     $before=workspace_trip_amount_minor($raw['Y']??null);
     $beforeMargin=workspace_trip_amount_minor(workspace_trip_margin($raw));
     if ($amount!==$before) {
+        workspace_trip_require_delivered_confirmation($table,[(int)$record['row_num']=>['Y'=>true]],null,
+            records:[$record],confirmedInvoiceAdjustment:true);
         $baseline=json_decode($record['baseline_json'],true,512,JSON_THROW_ON_ERROR);
         $revision=(int)wquery("SELECT revision FROM cell_versions WHERE record_id=? AND field_key='Y'",[$record['id']])->fetchColumn();
         $rate=workspace_expense_vat_rate($raw['tripExpenseVatRate']??null);
         vitrine_store(['action'=>'save','row'=>(int)$record['row_num'],'column'=>'Y','value'=>workspace_trip_amount_label($amount),
             'revision'=>$revision,'reset'=>false,'original'=>workspace_string($baseline['Y']??''),'editAction'=>'edit',
             'tripFormula'=>null,'expenseVat'=>['rate'=>$rate,'side'=>'gross'],
-            'requestId'=>'carrier-rate-'.$id.'-'.$record['id']],table:$table);
+            'requestId'=>'carrier-rate-'.$id.'-'.$record['id']],table:$table,rangeDeliveryChecked:true);
     }
     $saved=wquery('SELECT values_json FROM records WHERE id=?',[$record['id']])->fetchColumn();
     $after=json_decode($saved,true,512,JSON_THROW_ON_ERROR);
@@ -283,6 +359,11 @@ function workspace_carrier_invoice_adjustments(?int $id=null): array {
     if (!$rows) throw new ApiError('not_found','Согласованное превышение не найдено.',404);
     $row=$rows[0];
     $row['trips']=json_decode($row['trips'],true,512,JSON_THROW_ON_ERROR);
+    $table=workspace_table('vyvoz');
+    if (!workspace_can('field','Z','view',$table['id'])) {
+        foreach ($row['trips'] as &$trip) unset($trip['previousMargin'],$trip['acceptedMargin']);
+        unset($trip);
+    }
     $row['canOpenOriginal']=false;
     if (workspace_role_matrix_can('trip.carrier-invoices')) {
         try {

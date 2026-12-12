@@ -76,7 +76,8 @@ function workspace_carrier_register_trip_scope(array $raw,array $carrier): bool 
     return $assigned===(int)workspace_current_user()['id'];
 }
 
-function workspace_carrier_register_trip_query(array $table,array $carrier,string $from,string $to,?array $selected=null): array {
+function workspace_carrier_register_trip_query(array $table,array $carrier,string $from,string $to,?array $selected=null,
+    ?array $containers=null): array {
     $condition=$selected===null ? '' : ' AND r.id IN ('.implode(',',array_fill(0,count($selected),'?')).')';
     $records=wquery("SELECT r.id,r.row_num,r.values_json FROM records r
         LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
@@ -90,6 +91,7 @@ function workspace_carrier_register_trip_query(array $table,array $carrier,strin
     foreach ($records as $record) {
         $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
         $date=workspace_carrier_register_date($raw['F']??null);
+        if ($containers!==null && !isset($containers[workspace_carrier_register_container($raw['H']??null)])) continue;
         if ($date && $date>=$from && $date<=$to && workspace_carrier_register_trip_scope($raw,$carrier)) {
             $indexed[(int)$record['row_num']]=['id'=>(int)$record['id'],'date'=>$date];
         }
@@ -229,6 +231,7 @@ function workspace_carrier_register_details(array $table,int $id): array {
     $register=workspace_carrier_register_read($id);
     $snapshot=json_decode($register['snapshot'],true,512,JSON_THROW_ON_ERROR);
     $review=$register['review']===null ? null : json_decode($register['review'],true,512,JSON_THROW_ON_ERROR);
+    if ($review && !workspace_can('field','Z','view',$table['id'])) unset($review['margins']);
     $visible=[];
     foreach ($table['columns'] as $column) {
         if (workspace_vitrine_field_visible($column,$table['id'])) $visible[$column['letter']]=true;
@@ -266,6 +269,7 @@ function workspace_carrier_register_details(array $table,int $id): array {
         'standalone'=>$standalone,
         'carrierId'=>(int)$register['carrier_id'],
         'canAssign'=>$standalone && !$invoice && $canReview,
+        'canCompareSnapshot'=>!$standalone && $canReview && $register['sent_at']!==null && $register['status']!=='posted',
         'canPrepare'=>workspace_carrier_invoice_can_prepare()
             && (workspace_carrier_register_manage_all() || (int)$register['created_by']===(int)workspace_current_user()['id']),
         'canReview'=>$canReview,
@@ -306,6 +310,7 @@ function workspace_carrier_register_list(string $query): array {
     }
     if ($invoiceList) $conditions[]="(i.register_id IS NOT NULL OR JSON_EXTRACT(r.review,'$.invoice') IS NOT NULL
         OR (n.register_id IS NOT NULL AND r.status<>'cancelled'))";
+    if ($invoices) $conditions[]='NOT EXISTS(SELECT 1 FROM carrier_invoice_aliases z WHERE z.source_id=r.id)';
     if ($invoices && !$invoiceList) $conditions[]='n.register_id IS NULL';
     if (preg_match('/^(?:рп|rp)\s*[-–—]?\s*([0-9]{6,})$/uiD',$query,$exact)) {
         $conditions[]='CAST(r.id AS CHAR)=?';
@@ -416,7 +421,8 @@ function workspace_carrier_registers_api(): never {
                     'invoiceCarriers'=>workspace_role_matrix_can('trip.carrier-invoice-review') ? array_values(array_filter(
                         workspace_carrier_register_carriers($table),static fn(array $carrier): bool=>workspace_carrier_register_manage_all()
                             || $carrier['logist']===(int)workspace_current_user()['id'])) : []],
-            'details'=>workspace_carrier_register_details($table,$id),
+            'details'=>workspace_carrier_register_details($table,(int)(wquery(
+                'SELECT register_id FROM carrier_invoice_aliases WHERE source_id=?',[$id])->fetchColumn()?:$id)),
             'diadoc'=>['documents'=>workspace_carrier_register_diadoc_options($id)],
             'adjustments'=>workspace_carrier_invoice_adjustments($id ?: null),
             'payments'=>workspace_carrier_payment_rows($id),
