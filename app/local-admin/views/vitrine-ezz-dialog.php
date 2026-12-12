@@ -6,6 +6,15 @@
       <p data-ezz-summary></p>
       <p data-ezz-status role="status"></p>
       <a data-ezz-provider target="_blank" rel="noopener" hidden>Открыть в испытательном контуре</a>
+      <section class="vitrine-invoice-party" data-ezz-history aria-labelledby="ezz-history-title" hidden>
+        <h3 id="ezz-history-title">История ЭЗЗ</h3>
+        <div class="ws-scroll">
+          <table class="ws-table" aria-labelledby="ezz-history-title">
+            <thead><tr><th scope="col">Титул</th><th scope="col">Событие</th><th scope="col">Когда, МСК</th></tr></thead>
+            <tbody data-ezz-events></tbody>
+          </table>
+        </div>
+      </section>
       <div data-ezz-fields></div>
     </div>
     <footer class="modal-foot">

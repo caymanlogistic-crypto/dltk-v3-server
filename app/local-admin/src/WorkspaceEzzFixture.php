@@ -20,10 +20,22 @@ function workspace_ezz_fixture_message(string $operationId,bool $lock=false): ?a
         [$operationId])->fetch() ?: null;
 }
 
-function workspace_ezz_fixture_draft(string $operationId,int $expected,array $payload): void {
+function workspace_ezz_fixture_draft(int $recordId,string $operationId,int $expected,array $payload): void {
     $db=workspace_db();
     $db->beginTransaction();
     try {
+        $document=workspace_ezz_document($recordId,true);
+        if (!$document || $document['operation_id']!==$operationId) {
+            throw new ApiError('ezz_conflict','Испытательный черновик изменился.',409);
+        }
+        if ((int)$document['revision']>$expected) {
+            $db->commit();
+            return;
+        }
+        $pending=json_decode($document['pending_json']??'null',true,flags:JSON_THROW_ON_ERROR);
+        if (!$pending || workspace_ezz_clean_fields($pending,count($pending['points']))!==$payload) {
+            throw new ApiError('ezz_conflict','Данные сохранения изменились. Сверьте черновик.',409);
+        }
         $message=workspace_ezz_fixture_message($operationId,true);
         $receiptLost=false;
         if ($message===null) {
@@ -51,14 +63,42 @@ function workspace_ezz_observe(int $recordId): void {
     try {
         $document=workspace_ezz_document($recordId,true);
         $provider=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
-        if ($provider && (int)$provider['revision']>(int)$document['revision']) {
-            $reference=workspace_ezz_reference($provider);
-            wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,
-                box_id=?,message_id=?,entity_id=?,title_id=?,external_uuid=?,reason=? WHERE record_id=?',
-                [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
-            wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',
-                [$recordId,$provider['revision'],$provider['state'],wjson($reference),$provider['reason']]);
+        if ($provider) workspace_ezz_record_observation($document,$provider);
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
+}
+
+function workspace_ezz_record_observation(array $document,array $provider): void {
+    if ((int)$provider['revision']<=(int)$document['revision']) return;
+    $recordId=(int)$document['record_id'];
+    $reference=workspace_ezz_reference($provider);
+    wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,
+        box_id=?,message_id=?,entity_id=?,title_id=?,external_uuid=?,reason=? WHERE record_id=?',
+        [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
+    wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',
+        [$recordId,$provider['revision'],$provider['state'],wjson($reference),$provider['reason']]);
+}
+
+function workspace_ezz_fixture_transition(int $id,string $required,string $next,string $reason): void {
+    $db=workspace_db();
+    $db->beginTransaction();
+    try {
+        $document=workspace_ezz_document($id,true);
+        $message=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
+        if (!$message || $message['state']!==$required) {
+            throw new ApiError('ezz_fixture_transition','Испытательный статус уже изменился.',409);
         }
+        workspace_ezz_record_observation($document,$message);
+        $reference=$next==='sent' ? [workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid()]
+            : [$message['message_id'],$message['entity_id'],workspace_ezz_uuid()];
+        wquery('UPDATE trip_ezz_fixture_messages SET state=?,revision=revision+1,
+            reason=?,message_id=?,entity_id=?,title_id=? WHERE operation_id=?',
+            [$next,$reason,...$reference,$message['operation_id']]);
+        $document['revision']=$message['revision'];
+        workspace_ezz_record_observation($document,workspace_ezz_fixture_message($message['operation_id'],true));
         $db->commit();
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
@@ -87,13 +127,7 @@ function workspace_ezz_fixture_endpoint(string $method): never {
         if (!$required || !is_string($reason) || mb_strlen($reason)>1000 || ($next==='rejected' && trim($reason)==='')) {
             throw new ApiError('ezz_fixture_transition','Выберите действие и укажите причину отказа.');
         }
-        $reference=$next==='sent' ? [workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid()]
-            : [$message['message_id'],$message['entity_id'],workspace_ezz_uuid()];
-        $updated=wquery('UPDATE trip_ezz_fixture_messages SET state=?,revision=revision+1,
-            reason=?,message_id=?,entity_id=?,title_id=? WHERE operation_id=? AND state=? AND revision=?',
-            [$next,$next==='rejected' ? trim($reason) : '',...$reference,$message['operation_id'],$required,$message['revision']]);
-        if ($updated->rowCount()!==1) throw new ApiError('ezz_fixture_transition','Испытательный статус уже изменился.',409);
-        workspace_ezz_observe($id);
+        workspace_ezz_fixture_transition($id,$required,$next,$next==='rejected' ? trim($reason) : '');
         json_response(['state'=>$next,'label'=>WORKSPACE_EZZ_STATUS[$next]]);
     }
     if (str_contains($_SERVER['HTTP_ACCEPT']??'','application/json')) {
