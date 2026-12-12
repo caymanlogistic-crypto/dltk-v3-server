@@ -72,9 +72,10 @@ function workspace_carrier_register_carriers(array $table): array {
 }
 
 function workspace_carrier_register_preparation_carriers(array $table): array {
-    if (!workspace_carrier_invoices_view()) return workspace_carrier_register_carriers($table);
+    $carriers=workspace_carrier_register_carriers($table);
+    if (!workspace_carrier_invoices_view()) return $carriers;
     if (!workspace_carrier_invoice_can_prepare()) return [];
-    return array_filter(workspace_carrier_register_carriers($table),
+    return array_filter($carriers,
         static fn(array $carrier): bool=>$carrier['usesRegister'] && $carrier['logist']);
 }
 
