@@ -86,17 +86,15 @@ function workspace_role_matrix_rows(): array {
                 'catalog.unload'=>['Точки выгрузки',null],
                 'catalog.dropoff'=>['Точки сдачи',null],
                 'catalog.margin'=>['Минимальная маржа',null],
+                'catalog.edo'=>['Операторы ЭДО',$technical],
+                'catalog.container'=>['Типы контейнеров',$technical],
+                'catalog.customs'=>['Режим',$technical],
                 'catalog.carrier-register-template'=>['Шаблон реестра рейсов для перевозчика',null],
             ],
             'Контрагенты'=>[
                 'catalog.clients'=>['Клиенты',null],
                 'catalog.carriers'=>['Перевозчики',null],
                 'catalog.edo-parties'=>['Контрагенты ЭДО',null],
-            ],
-            'Тех. справочники'=>[
-                'catalog.edo'=>['Операторы ЭДО',$technical],
-                'catalog.container'=>['Типы контейнеров',$technical],
-                'catalog.customs'=>['Режим',$technical],
             ],
             'Учётная запись'=>['account.logout'=>['Выйти',null]],
             'Страница журнала'=>[
