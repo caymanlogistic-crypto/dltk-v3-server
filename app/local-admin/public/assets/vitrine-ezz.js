@@ -13,7 +13,7 @@
     const result = await response.json();
     if (!response.ok) {
       const error = result.error;
-      throw Object.assign(new Error(error?.message || 'Не удалось прочитать данные ЭЗЗ.'), error?.details);
+      throw Object.assign(new Error(error?.message || 'Не удалось прочитать данные ЭЗЗ.'), error?.details, {code:error?.code});
     }
     return result;
   };
@@ -406,14 +406,25 @@
     if (form.matches('[data-ezz-fixture-form]')) {
       event.preventDefault();
       const button = event.submitter;
-      if (!button) return;
+      if (!button || button.disabled) return;
       const status = document.querySelector('[data-ezz-fixture-status]');
-      button.disabled = true;
-      request(location.pathname, {recordId:Number(form.dataset.recordId), action:button.value, reason:form.elements.reason?.value || ''})
+      const buttons = [...form.querySelectorAll('button[type="submit"]')];
+      buttons.forEach(action => { action.disabled = true; });
+      request(location.pathname, {recordId:Number(form.dataset.recordId), action:button.value,
+        expectedRevision:Number(form.dataset.revision), expectedMessageId:form.dataset.messageId,
+        reason:form.elements.reason?.value || ''})
         .then(() => location.reload()).catch(error => {
           status.textContent = error.message;
-          button.disabled = false;
+          if (error.code === 'ezz_fixture_version_changed') {
+            const reload = document.querySelector('[data-ezz-fixture-reload]');
+            reload.hidden = false;
+            reload.focus();
+          } else {
+            buttons.forEach(action => { action.disabled = false; });
+            button.focus();
+          }
         });
     }
   });
+  document.querySelectorAll('[data-ezz-fixture-form] button[type="submit"]').forEach(button => { button.disabled = false; });
 })();
