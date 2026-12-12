@@ -665,7 +665,11 @@
     const target=q('incoming').rows[index];
     if (!target) return;
     const available=register.snapshot.trips.filter(trip=>!line.candidates?.length || line.candidates.includes(trip.id));
-    const queryKey=value=>value.replace(/^(?:№|рейс)\s*/iu,'').replace(/[\s\p{Pd}]+/gu,'').toUpperCase();
+    const queryKey=value=>{
+      const latin=value.trim().replace(/^(?:№|рейс)\s*/iu,'').replace(/[\s\p{Pd}]+/gu,'').toUpperCase()
+        .replace(/[АВЕКМНОРСТУХ]/g,letter=>'ABEKMHOPCTYX'['АВЕКМНОРСТУХ'.indexOf(letter)]);
+      return /^\d+$/.test(latin) ? latin.replace(/^0+(?=\d)/,'') : latin;
+    };
     const hint={value:'',label:register.standalone ? 'Номер рейса или контейнер' : 'Выберите рейс'};
     const optionLabels=new Map();
     const option=trip=>{
