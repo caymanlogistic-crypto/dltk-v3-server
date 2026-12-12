@@ -85,6 +85,16 @@ $independentServices=<<<TEXT
 $independent=$parseText($independentServices)['lines'];
 assert_carrier_register(array_column($independent,'container')===['TGHU1234567','MSKU1234567']
     && array_column($independent,'rate')===['12 000,00','8 000,00'],'Self-contained services retain both recognized lines');
+$pricesOnly=<<<TEXT
+    Счет на оплату № 72 от 03.01.2026
+    №  Товары (работы, услуги)                             Кол-во   Цена          Сумма
+    1  Перевозка 02.01.2026 контейнер TGHU1234567              0,5    100,00
+    2  Перевозка 03.01.2026 контейнер MSKU1234567              2       50,00
+                         Итого:   150,00
+                         Всего к оплате:   150,00
+    TEXT;
+assert_carrier_register($parseText($pricesOnly)['lines']===[],
+    'A coincidentally matching total does not turn prices into missing line amounts');
 assert_carrier_register($parseText(str_replace('8 000,00','8 000,01',$independentServices))['lines']===[],
     'Independent services must sum to the confirmed invoice total');
 assert_carrier_register($parseText(str_replace('Перевозка 03.01.2026 контейнер MSKU1234567',

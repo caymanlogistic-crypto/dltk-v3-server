@@ -111,6 +111,8 @@ function workspace_carrier_register_text_service(string $text,?string $total): ?
     if ($headers!==1 || $total===null) return [];
 
     [$heading,$start]=$tables[0][0];
+    $priceEnd=mb_strripos($heading,'Цена')+mb_strlen('Цена');
+    $sumStart=mb_strripos($heading,'Сумма');
     $table=substr($text,$start+strlen($heading));
     if (preg_match_all('/^\h*Итого\h*:\h*([^\r\n]+)$/miu',$table,$summaries,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)!==1
         || preg_match_all('/^\h*(?:Всего|Итого)\h+к\h+оплате\h*:\h*([^\r\n]+)$/miu',$table,$payable)!==1) return [];
@@ -132,15 +134,18 @@ function workspace_carrier_register_text_service(string $text,?string $total): ?
         $tripText=$count===1 ? $body : $service;
         if (preg_match_all($datePattern,$tripText,$dates)!==1 || preg_match_all($containerPattern,$tripText,$containers)!==1
             || ($date=workspace_carrier_register_date($dates[0][0]))===null) return [];
-        $cells=preg_split('/\h{2,}/u',trim($service)) ?: [];
-        $amounts=array_values(array_filter($cells,static fn(string $part): bool=>
-            preg_match('/[.,]\d{2}$/D',$part) && workspace_carrier_register_minor($part)!==null));
-        $rate=end($amounts);
+        $cells=preg_split('/\h{2,}/u',rtrim($service),-1,PREG_SPLIT_OFFSET_CAPTURE) ?: [];
+        $amounts=array_values(array_filter($cells,static fn(array $cell): bool=>
+            preg_match('/[.,]\d{2}$/D',$cell[0]) && workspace_carrier_register_minor($cell[0])!==null));
+        if (!$amounts || count($amounts)>2) return [];
+        [$rate,$offset]=$amounts[count($amounts)-1];
         $minor=workspace_carrier_register_minor($rate);
-        if (!$minor || count($amounts)>2 ||
-            (count($amounts)===2 && workspace_carrier_register_minor($amounts[0])!==$minor)) return [];
-        if ($count===1 && (!preg_match($datePattern,$service) || !preg_match($containerPattern,$service))
-            && count($amounts)!==2) return [];
+        if (!$minor || (count($amounts)===2 && workspace_carrier_register_minor($amounts[0][0])!==$minor)) return [];
+        if (count($amounts)===1) {
+            $column=mb_strlen(substr($service,0,$offset));
+            if ($column<$priceEnd || $column+mb_strlen($rate)<=$sumStart || str_contains($heading.$service,"\t")
+                || !preg_match($datePattern,$service) || !preg_match($containerPattern,$service)) return [];
+        }
         $sum+=$minor;
         $lines[]=['ordinal'=>$number,'container'=>$containers[1][0].$containers[2][0],
             'date'=>$date,'rate'=>$rate,'idle'=>''];
