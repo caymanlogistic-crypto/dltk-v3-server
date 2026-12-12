@@ -43,6 +43,14 @@ function vitrine_apply_trip_view(array $data): array {
 
 function vitrine_rows_endpoint(): never {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Доступен только просмотр.',405);
+    if (($_GET['tripView']??null)==='ezz' && ($_GET['table']??null)==='vyvoz') {
+        workspace_ezz_require(workspace_table('vyvoz'),($_GET['archive']??null)==='1');
+        $extras=['statusOptions','quickOptions','tripTransportRow','tripServices','tripCharge','tripDriver',
+            'tripClientCopy','fleetDocuments','expenseVat','tripStorage','excelColumns'];
+        if (array_intersect_key($_GET,array_fill_keys($extras,true))) {
+            throw new ApiError('ezz_grid_only','Запрос относится к другому виду Автовывоза.',404);
+        }
+    }
     if (isset($_GET['statusOptions'])) vitrine_field_status_options_endpoint();
     if (isset($_GET['quickOptions'])) vitrine_quick_catalog_options();
     if (isset($_GET['tripTransportRow'])) {

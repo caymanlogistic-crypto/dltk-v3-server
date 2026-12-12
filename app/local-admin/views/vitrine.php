@@ -274,7 +274,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1&point-color=1&observers=3&consignees=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1&opening-steps=1')) ?>"></script><?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&ezz-filter-scope=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=feedback-tickets'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments-highlight&reopen=1&close-message=2')) ?>"></script>
@@ -423,7 +423,7 @@ if ($tripViewFragment) ob_start();
       <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
         <?php $firstView=true; foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
           if (!workspace_role_matrix_can(workspace_role_matrix_trip_view($view))) continue;
-          if ($view==='ezz' && $rowArchive) continue;
+          if ($view==='ezz' && ($rowArchive || !workspace_ezz_can_view($currentTable))) continue;
           $selected=$tripView===$view;
           $query=$tripViewQuery+['tripView'=>$view==='' ? 'main' : $view];
           $settingsViewLabel=$label;

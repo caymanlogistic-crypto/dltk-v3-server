@@ -297,7 +297,8 @@ function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']!=='vyvoz') return $grid;
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
-    workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
+    if ($view==='ezz') workspace_ezz_require($grid,($_GET['archive']??null)==='1');
+    else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
     return workspace_trip_view_layout($grid,$view);
 }
 
@@ -718,7 +719,8 @@ function workspace_api(string $path): never {
         $table=workspace_table();
         $manifest=workspace_manifest_payload($table,($_GET['archive']??null)==='1');
         if (($_SERVER['HTTP_X_DLTK_SCOPED_LIVE']??'')==='1') {
-            $manifest['viewableColumns']=array_column(array_filter($table['columns'],
+            $columns=workspace_ezz_requested($table) ? workspace_ezz_columns($table['columns']) : $table['columns'];
+            $manifest['viewableColumns']=array_column(array_filter($columns,
                 static fn(array $column): bool=>workspace_vitrine_field_visible($column,$table['id'])),'letter');
         }
         json_response($manifest);

@@ -16,9 +16,14 @@ function workspace_ezz_requested(array $table): bool {
 }
 
 function workspace_ezz_require(array $table,bool $archive=false): void {
-    workspace_role_matrix_require('trip.ezz');
+    if (!workspace_ezz_can_view($table)) throw new ApiError('forbidden','Для этого действия нет доступа.',403);
     if ($archive) throw new ApiError('ezz_active_only','ЭЗЗ доступна для рабочих рейсов.',404);
-    foreach (['F','H','S'] as $field) workspace_require('field',$field,'view',$table['id']);
+}
+
+function workspace_ezz_can_view(array $table): bool {
+    if (!workspace_role_matrix_can('trip.ezz')) return false;
+    foreach (['F','H','S'] as $field) if (!workspace_can('field',$field,'view',$table['id'])) return false;
+    return true;
 }
 
 function workspace_ezz_columns(array $columns): array {
@@ -66,10 +71,14 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
 function workspace_ezz_manifest(array $table,bool $archive): array {
     workspace_ezz_require($table,$archive);
     $filters=workspace_column_filters(workspace_trip_view_layout($table,'ezz'));
-    $ids=workspace_manifest($table,false,fullPeriod:true);
-    $ids=array_values(array_intersect($ids,array_keys(workspace_ezz_trips($table,$ids))));
+    $ids=workspace_ezz_allowed_rows($table);
     if ($filters) $ids=workspace_filter_table_rows($table,$ids,false,$filters);
     return ['rowIds'=>$ids,'columnFilters'=>(object)$filters];
+}
+
+function workspace_ezz_allowed_rows(array $table,bool $ignoreToolbar=false): array {
+    $ids=workspace_manifest($table,false,fullPeriod:true,ignoreToolbar:$ignoreToolbar);
+    return array_values(array_intersect($ids,array_keys(workspace_ezz_trips($table,$ids))));
 }
 
 function workspace_ezz_restriction(array $trip): string {
