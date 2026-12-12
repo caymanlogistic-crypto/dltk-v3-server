@@ -74,6 +74,22 @@ assert_carrier_register($textFields['invoice']==='00071' && $textFields['invoice
         'date'=>'2026-01-02','rate'=>'18 234,56','idle'=>'']],'A single service joins its continuation and agrees with both totals');
 $twoServices=str_replace('Итого:',"2 Транспортные услуги   07.01.2026   контейнер MSKU1234567   500,00    500,00\nИтого:",$serviceText);
 assert_carrier_register($parseText($twoServices)['lines']===[],'A second service must not produce guessed amounts or fall back to individual rows');
+$independentServices=<<<TEXT
+    Счет на оплату № 72 от 03.01.2026
+    №  Товары (работы, услуги)                          Цена          Сумма
+    1  Перевозка 02.01.2026 контейнер TGHU1234567                       12 000,00
+    2  Перевозка 03.01.2026 контейнер MSKU1234567                         8 000,00
+                         Итого:   20 000,00
+                         Всего к оплате:   20 000,00
+    TEXT;
+$independent=$parseText($independentServices)['lines'];
+assert_carrier_register(array_column($independent,'container')===['TGHU1234567','MSKU1234567']
+    && array_column($independent,'rate')===['12 000,00','8 000,00'],'Self-contained services retain both recognized lines');
+assert_carrier_register($parseText(str_replace('8 000,00','8 000,01',$independentServices))['lines']===[],
+    'Independent services must sum to the confirmed invoice total');
+assert_carrier_register($parseText(str_replace('Перевозка 03.01.2026 контейнер MSKU1234567',
+    "Перевозка                                               8 000,00\n    03.01.2026 контейнер MSKU1234567",$independentServices))['lines']===[],
+    'Multiple services do not take a container or date from a continuation');
 $differentSummary=str_replace('Итого:      18 234,56','Итого:      18 234,57',$serviceText);
 assert_carrier_register($parseText($differentSummary)['lines']===[],'A one-kopeck disagreement between totals must leave the line unfilled');
 $differentPrice=str_replace('18 234,56     18 234,56','18 234,55     18 234,56',$serviceText);

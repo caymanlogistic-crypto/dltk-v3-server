@@ -269,7 +269,11 @@
   }
   function initializeTripFilters() {
     mountSelect(q('carrier'),[{value:'',label:'Выбрать'},...carriers.map(item=>({value:item.id,label:item.name}))],
-      '','carrier-register-carrier-label',value=>{carrier=value;renderSelection();});
+      '','carrier-register-carrier-label',value=>{
+        carrier=value;
+        q('carrier').querySelector('[role=combobox]').removeAttribute('aria-invalid');
+        renderSelection();
+      });
     const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     q('filters').elements.from.value=today.slice(0,8)+'01';
     q('filters').elements.to.value=today;
@@ -359,14 +363,28 @@
     renderSelection();
   }
   q('filters').addEventListener('input',event=>{
-    if (event.target.type==='date') renderSelection();
+    if (event.target.type==='date') {
+      q('filters').elements.to.removeAttribute('aria-invalid');
+      renderSelection();
+    }
   });
   q('filters').addEventListener('submit',event=>{
     event.preventDefault();
     const current=tripFilters();
     const startedIn=viewVersion;
     run(async()=>{
-      if (!current.carrier) throw new Error('Выберите перевозчика.');
+      if (!current.carrier) {
+        const field=q('carrier').querySelector('[role=combobox]');
+        field.setAttribute('aria-invalid','true');
+        field.focus();
+        throw new Error('Выберите перевозчика.');
+      }
+      if (current.from>current.to) {
+        const field=q('filters').elements.to;
+        field.setAttribute('aria-invalid','true');
+        field.focus();
+        throw new Error('Дата «По» должна быть не раньше даты «С».');
+      }
       const result=await api('trips',null,current);
       if (viewVersion!==startedIn || !filtersMatch(current)) return;
       const previous=new Map(selection?.carrier===current.carrier ? tripDraft().map(trip=>[trip.id,trip]) : []);

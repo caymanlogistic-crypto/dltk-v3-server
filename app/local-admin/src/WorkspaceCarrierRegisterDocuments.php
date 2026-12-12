@@ -113,25 +113,39 @@ function workspace_carrier_register_text_service(string $text,?string $total): ?
     [$heading,$start]=$tables[0][0];
     $table=substr($text,$start+strlen($heading));
     if (preg_match_all('/^\h*Итого\h*:\h*([^\r\n]+)$/miu',$table,$summaries,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)!==1
-        || preg_match_all('/^\h*(?:Всего|Итого)\h+к\h+оплате\h*:\h*[^\r\n]+$/miu',$table)!==1) return [];
+        || preg_match_all('/^\h*(?:Всего|Итого)\h+к\h+оплате\h*:\h*([^\r\n]+)$/miu',$table,$payable)!==1) return [];
     $summary=$summaries[0];
     $amount=workspace_carrier_register_minor($total);
-    if ($amount===null || $amount<=0 || workspace_carrier_register_minor(trim($summary[1][0]))!==$amount) return [];
+    if (!$amount || workspace_carrier_register_minor(trim($summary[1][0]))!==$amount
+        || workspace_carrier_register_minor(trim($payable[1][0]))!==$amount) return [];
 
     $body=substr($table,0,$summary[0][1]);
-    if (preg_match_all('/^\h*(\d+)(?:[.)])?\h+(?=\S)[^\r\n]+/mu',$body,$services)!==1) return [];
-    $amounts=preg_split('/\h{2,}/u',trim($services[0][0])) ?: [];
-    $amounts=array_values(array_filter($amounts,static fn(string $part): bool=>
-        preg_match('/[.,]\d{2}$/D',$part) && workspace_carrier_register_minor($part)!==null));
-    if (count($amounts)!==2 || workspace_carrier_register_minor($amounts[0])!==$amount
-        || workspace_carrier_register_minor($amounts[1])!==$amount) return [];
+    $count=preg_match_all('/^\h*(\d+)(?:[.)])?\h+(?=\S)[^\r\n]+/mu',$body,$services,PREG_SET_ORDER);
+    if (!$count || $count>500) return [];
+    $datePattern='/(?<!\d)\d{1,2}\.\d{1,2}\.\d{4}(?!\d)/u';
+    $containerPattern='/(?<![\p{L}\d])([A-ZА-ЯЁ]{4})\h*(\d{7})(?![\p{L}\d])/ui';
+    if (preg_match_all($datePattern,$body)!==$count || preg_match_all($containerPattern,$body)!==$count) return [];
 
-    if (preg_match_all('/(?<!\d)\d{1,2}\.\d{1,2}\.\d{4}(?!\d)/u',$body,$dates)!==1
-        || preg_match_all('/контейнер\h+(?:№\h*)?([A-ZА-Я]{4})\h*(\d{7})(?![\p{L}\d])/ui',$body,$containers)!==1
-        || ($date=workspace_carrier_register_date($dates[0][0]))===null) return [];
-
-    return [['ordinal'=>$services[1][0],'container'=>$containers[1][0].$containers[2][0],
-        'date'=>$date,'rate'=>$amounts[1],'idle'=>'']];
+    $lines=[];
+    $sum=0;
+    foreach ($services as [$service,$number]) {
+        $tripText=$count===1 ? $body : $service;
+        if (preg_match_all($datePattern,$tripText,$dates)!==1 || preg_match_all($containerPattern,$tripText,$containers)!==1
+            || ($date=workspace_carrier_register_date($dates[0][0]))===null) return [];
+        $cells=preg_split('/\h{2,}/u',trim($service)) ?: [];
+        $amounts=array_values(array_filter($cells,static fn(string $part): bool=>
+            preg_match('/[.,]\d{2}$/D',$part) && workspace_carrier_register_minor($part)!==null));
+        $rate=end($amounts);
+        $minor=workspace_carrier_register_minor($rate);
+        if (!$minor || count($amounts)>2 ||
+            (count($amounts)===2 && workspace_carrier_register_minor($amounts[0])!==$minor)) return [];
+        if ($count===1 && (!preg_match($datePattern,$service) || !preg_match($containerPattern,$service))
+            && count($amounts)!==2) return [];
+        $sum+=$minor;
+        $lines[]=['ordinal'=>$number,'container'=>$containers[1][0].$containers[2][0],
+            'date'=>$date,'rate'=>$rate,'idle'=>''];
+    }
+    return $sum===$amount ? $lines : [];
 }
 
 function workspace_carrier_register_text_fields(array $input): array {

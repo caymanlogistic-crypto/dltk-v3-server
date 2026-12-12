@@ -43,7 +43,9 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
       <?php foreach (['invoices'=>'Счета','registers'=>'Реестры','adjustments'=>'Согласованные превышения'] as $tab=>$label):
           if ($tab==='adjustments' && !workspace_role_matrix_can('trip.carrier-invoice-adjustments')) continue; ?>
         <a class="vitrine-cell-link" href="<?= $escape($viewUrl('/carrier-invoices?tab='.$tab)) ?>"
-           <?= $tab===$registerTab ? 'aria-current="page"' : '' ?> data-register-tab-link><?= $escape($label) ?></a>
+           <?= $tab===$registerTab ? 'aria-current="page"' : '' ?> data-register-tab-link>
+          <?php if ($tab===$registerTab): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
+        </a>
       <?php endforeach; ?>
     </nav>
     <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/carrier-invoices')) ?>" data-register-list-actions>
