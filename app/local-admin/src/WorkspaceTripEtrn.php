@@ -277,9 +277,12 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         $currentRevision=(int)($current['revision']??0);
         $phase=$current['phase']??null;
-        if ($intent==='recover' && ($phase==='pending' && $currentRevision===$revision
-            || $phase==='linked' && $currentRevision===$revision+1)) {
+        if ($intent==='recover' && $phase==='linked' && $currentRevision===$revision+1) {
             return [$current,$fresh];
+        }
+        if ($intent==='recover' && $phase==='pending' && $currentRevision===$revision && $identity['demo']) {
+            $resolved=workspace_trip_etrn_trial_resolve($current,$form['sourceRevision']);
+            return [$current+['needsReview'=>!$resolved],$fresh];
         }
         if ($intent==='recover' || in_array($phase,['pending','linked'],true) || $currentRevision!==$revision) {
             throw new ApiError('etrn_revision','Черновик уже изменён. Откройте актуальную версию.',409);
@@ -306,26 +309,38 @@ function workspace_trip_etrn_save(array $table,array $record,array $body): array
         }
         $next=$identity['demo'] && !$missing ? 'pending' : 'local';
         $actor=(int)workspace_current_user()['id'];
+        $documentInput=$missing ? null : wjson(['sourceRevision'=>$form['sourceRevision'],'fields'=>$effective]);
         if (!$current) {
             wquery('INSERT INTO trip_etrn_drafts (record_id,operation_id,box_id,phase,fields,document_input,actor_id) VALUES (?,?,?,?,?,?,?)',
-                [$id,workspace_trip_etrn_operation_id(),$identity['box'],$next,wjson($stored),$missing ? null : wjson($effective),$actor]);
+                [$id,workspace_trip_etrn_operation_id(),$identity['box'],$next,wjson($stored),$documentInput,$actor]);
         } else {
             wquery('UPDATE trip_etrn_drafts SET phase=?,fields=?,document_input=?,revision=revision+1,actor_id=? WHERE record_id=?',
-                [$next,wjson($stored),$missing ? null : wjson($effective),$actor,$id]);
+                [$next,wjson($stored),$documentInput,$actor,$id]);
         }
-        return [workspace_trip_etrn_document($id)+['missing'=>$missing],$fresh];
+        $doc=workspace_trip_etrn_document($id);
+        if ($next==='pending') workspace_trip_etrn_trial_resolve($doc,$form['sourceRevision']);
+        return [$doc+['missing'=>$missing],$fresh];
     });
-    if ($doc['phase']==='pending' && $identity['demo']) {
-        workspace_trip_etrn_trial_resolve($doc);
+    if (!empty($doc['needsReview'])) {
+        throw new ApiError('etrn_revision','Рейс изменился. Сверьте реквизиты перед созданием Т1.',409,['reopened'=>true]);
     }
     return workspace_trip_etrn_view($table,$record)+['missing'=>$doc['missing']??[]];
 }
 
-function workspace_trip_etrn_trial_resolve(array $doc): void {
+function workspace_trip_etrn_trial_resolve(array $doc,string $sourceRevision): bool {
     require_once __DIR__.'/WorkspaceTripEtrnTrial.php';
     $result=workspace_trip_etrn_trial_find($doc['operation_id'],$doc['box_id']);
-    if (!$result) $result=workspace_trip_etrn_trial_create($doc);
-    if ($result===null) return;
+    if (!$result) {
+        $input=json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR);
+        if (($input['sourceRevision']??null)!==$sourceRevision) {
+            // The test provider and the draft are locked by the same trip transaction.
+            wquery("UPDATE trip_etrn_drafts SET phase='local',operation_id=?,document_input=NULL,revision=revision+1 WHERE record_id=?",
+                [workspace_trip_etrn_operation_id(),$doc['record_id']]);
+            return false;
+        }
+        $result=workspace_trip_etrn_trial_create($doc,$input['fields']);
+    }
+    if ($result===null) return true;
     if ($result['operation']!==$doc['operation_id'] || $result['box']!==$doc['box_id']
         || !workspace_trip_etrn_uuid($result['document']) || !workspace_trip_etrn_uuid($result['title'])
         || !workspace_trip_etrn_uuid($result['transportation'])) {
@@ -335,6 +350,7 @@ function workspace_trip_etrn_trial_resolve(array $doc): void {
         provider_snapshot=?,revision=revision+1 WHERE record_id=? AND phase='pending' AND operation_id=? AND box_id=?",
         [$result['document'],$result['title'],$result['transportation'],wjson($result['snapshot']),$doc['record_id'],
             $doc['operation_id'],$doc['box_id']]);
+    return true;
 }
 
 function workspace_trip_etrn_endpoint(): never {
