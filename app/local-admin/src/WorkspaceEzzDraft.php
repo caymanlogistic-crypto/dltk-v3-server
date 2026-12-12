@@ -10,6 +10,9 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'cargo'=>'Наименование, места и вес груза',
     'shipper'=>'Реквизиты грузоотправителя',
 ];
+const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant'];
+const WORKSPACE_EZZ_CARRIER_CONTRACT=['contractNumber','contractDate'];
+const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
 
 function workspace_ezz_source_snapshot(array $table,array $trip): array {
     $rows=vitrine_data([(int)$trip['row_num']],false,table:$table,includeViewOptions:false)['rows'];
@@ -20,7 +23,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
     $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
     $groups=[
         'carrier'=>[$trip['carrier_id'],$values['S']??null,
-            $fromFields(['carrierName','carrierInn','carrierBox','recipientParticipant'])],
+            $fromFields(WORKSPACE_EZZ_CARRIER_FIELDS)],
         'loading'=>[$references['E']['id']??null,$values['E']??null,$data['supplyAddress']],
         'unloading'=>[$references['K']['id']??null,$values['K']??null,
             $trip['values']['tripUnloadPoints']??[],$row['tripUnload']['details']??[]],
@@ -30,20 +33,96 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         'shipper'=>$fromFields(['creator','shipperName','shipperInn','shipperBox','senderParticipant']),
     ];
     $revision=array_map(static fn(array $group): string=>hash('sha256',wjson([(int)$trip['id'],$group])),$groups);
-    return ['data'=>$data,'revision'=>$revision];
+    $selection=$trip['values']['tripUnloadPoints']??[];
+    $details=$row['tripUnload']['details']??[];
+    $points=[$revision['loading']];
+    foreach ($details as $index=>$point) {
+        $identity=count($selection)===count($details) ? ($selection[$index]['pointId']??null) : null;
+        $points[]=hash('sha256',wjson([$identity??$revision['unloading'],$point]));
+    }
+    if (!$details) $points[]=null;
+    return ['data'=>$data,'stamp'=>['revision'=>$revision,'carrier'=>(int)$trip['carrier_id'],'points'=>$points]];
 }
 
-function workspace_ezz_check_source_revision(mixed $submitted,array $current): void {
+function workspace_ezz_source_changes(mixed $submitted,array $current): array {
     $changes=[];
     foreach ($current as $key=>$revision) {
         if (!is_array($submitted) || ($submitted[$key]??null)!==$revision) {
             $changes[$key]=WORKSPACE_EZZ_SOURCE_GROUPS[$key];
         }
     }
+    return $changes;
+}
+
+function workspace_ezz_check_source_revision(array $changes): void {
     if ($changes) {
         throw new ApiError('ezz_sources_changed','Данные рейса изменились. Сверьте изменения перед сохранением.',
             409,['sourceChanges'=>$changes]);
     }
+}
+
+function workspace_ezz_version(?string $json): ?array {
+    if ($json===null) return null;
+    $value=json_decode($json,true,flags:JSON_THROW_ON_ERROR);
+    if (isset($value['data'],$value['source'])) return $value;
+    return ['data'=>$value,'source'=>null];
+}
+
+function workspace_ezz_same_version(?array $current,array $wanted): bool {
+    return $current!==null && $current['source']==$wanted['source']
+        && workspace_ezz_clean_fields($current['data'],count($current['data']['points']))===$wanted['data'];
+}
+
+function workspace_ezz_review_token(array $document,?array $previous,array $stamp): string {
+    // The form must explicitly accept this particular comparison before posting a new draft version.
+    return hash('sha256',wjson([(int)$document['record_id'],(int)$document['revision'],$previous,$stamp]));
+}
+
+function workspace_ezz_review_errors(array $payload,array $saved,array $sources,array $changes,mixed $confirmed): array {
+    $accepted=is_array($confirmed) ? array_fill_keys(array_filter($confirmed,'is_string'),true) : [];
+    $old=$saved['data'];
+    $current=$sources['stamp'];
+    $previous=$saved['source'];
+    $errors=[];
+    $rejectOld=static function (string $key,array $values,string $value,string $expected='') use (&$errors,$accepted): void {
+        if ($value!=='' && $value!==$expected && in_array($value,$values,true) && !isset($accepted[$key])) {
+            $errors[$key]='Здесь остались прежние данные. Сверьте и введите значение заново.';
+        }
+    };
+    if (isset($changes['carrier'])) {
+        $keys=WORKSPACE_EZZ_CARRIER_FIELDS;
+        if (($previous['carrier']??null)!==$current['carrier']) $keys=[...$keys,...WORKSPACE_EZZ_CARRIER_CONTRACT];
+        foreach ($keys as $key) $rejectOld($key,[$old[$key]??''],$payload[$key]??'',$sources['data'][$key]??'');
+    }
+    if (isset($changes['shipper'])) {
+        foreach (['creator','shipperName','shipperInn','senderParticipant'] as $key) {
+            $rejectOld($key,[$old[$key]??''],$payload[$key]??'',$sources['data'][$key]??'');
+        }
+    }
+    if (isset($changes['loading'])) {
+        $rejectOld('supplyAddress',[$old['supplyAddress']??''],$payload['supplyAddress'],$sources['data']['supplyAddress']);
+        $rejectOld('supplyTime',[$old['supplyTime']??''],$payload['supplyTime']);
+        foreach (WORKSPACE_EZZ_POINT_FIELDS as $key) {
+            $rejectOld('points.0.'.$key,[$old['points'][0][$key]??''],$payload['points'][0][$key]??'',
+                $sources['data']['points'][0][$key]??'');
+        }
+    }
+    if (isset($changes['unloading'])) {
+        $removed=[];
+        foreach (array_slice($old['points'],1,null,true) as $index=>$point) {
+            $signature=$previous['points'][$index]??null;
+            if ($signature===null || !in_array($signature,$current['points'],true)) $removed[]=$point;
+        }
+        foreach (array_slice($payload['points'],1,null,true) as $index=>$point) {
+            $signature=$current['points'][$index]??null;
+            if ($signature!==null && in_array($signature,$previous['points']??[],true)) continue;
+            foreach (WORKSPACE_EZZ_POINT_FIELDS as $key) {
+                $rejectOld('points.'.$index.'.'.$key,array_column($removed,$key),$point[$key]??'',
+                    $sources['data']['points'][$index][$key]??'');
+            }
+        }
+    }
+    return $errors;
 }
 
 function workspace_ezz_initial_fields(array $table,array $trip,array $row): array {
