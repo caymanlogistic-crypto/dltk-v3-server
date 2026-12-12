@@ -95,6 +95,7 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
         if ($next==='sent') {
             $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
             if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+            workspace_ezz_require_unissued($id);
         }
         $document=workspace_ezz_document($id,true);
         $message=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
@@ -147,6 +148,7 @@ function workspace_ezz_fixture_endpoint(string $method): never {
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $trip=$id ? (workspace_ezz_trips($table,[$id],true)[$id]??null) : null;
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+    workspace_ezz_require_unissued($id);
     if ($method==='POST') {
         $next=$input['action']??'';
         $required=match ($next) {'sent'=>'draft','accepted','rejected'=>'sent',default=>null};
