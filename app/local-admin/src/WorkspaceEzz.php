@@ -116,7 +116,7 @@ function workspace_ezz_project_grid(array $data): array {
         if ($label==='') $label=$canPrepare ? 'Подготовить черновик'
             : ($allowed ? 'Испытательный контур не подключён' : 'Нет права на подготовку');
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $state!==null,
-            'values'=>['EZR'=>(string)$id,'EZM'=>implode(' → ',$route),'EZS'=>$label]
+            'values'=>['EZR'=>(string)$row['rowIndex'],'EZM'=>implode(' → ',$route),'EZS'=>$label]
                 +array_intersect_key($row['values'],['F'=>true,'H'=>true,'S'=>true])];
     }
     $data['rows']=$projected;
@@ -189,7 +189,7 @@ function workspace_ezz_endpoint(string $method): never {
     $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
     $state=$document['state']??null;
     $revision=(int)($document['revision']??0);
-    json_response(['recordId'=>$id,'state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика',
+    json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика',
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)workspace_ezz_validate($fields),

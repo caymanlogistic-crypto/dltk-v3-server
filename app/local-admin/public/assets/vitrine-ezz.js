@@ -165,7 +165,7 @@
     control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
     control.reviewToken = reviewed ? model.sourceReview?.token : null;
     control.verifiedFields = new Set();
-    dialog.querySelector('[data-ezz-summary]').textContent = ['Рейс ' + model.recordId, model.planDate, model.container]
+    dialog.querySelector('[data-ezz-summary]').textContent = ['Рейс ' + model.rowNumber, model.planDate, model.container]
       .filter(Boolean).join(' · ');
     showState(dialog, model);
     renderFields(dialog, model);

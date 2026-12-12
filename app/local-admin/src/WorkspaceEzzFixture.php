@@ -143,9 +143,8 @@ function workspace_ezz_fixture_endpoint(string $method): never {
     workspace_role_matrix_require('trip.ezz.prepare');
     $input=$method==='POST' ? wbody() : $_GET;
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    if (!$id || !isset(workspace_ezz_trips($table,[$id],true)[$id])) {
-        throw new ApiError('ezz_trip','Рейс недоступен.',404);
-    }
+    $trip=$id ? (workspace_ezz_trips($table,[$id],true)[$id]??null) : null;
+    if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
     if ($method==='POST') {
         $next=$input['action']??'';
         $required=match ($next) {'sent'=>'draft','accepted','rejected'=>'sent',default=>null};

@@ -18,7 +18,7 @@ $reloadUrl=app_url_path('/api/workspace/ezz-fixture?recordId='.$id);
   <section class="panel">
     <header class="modal-head"><h1 class="modal-title">Испытательный сценарий ЭЗЗ</h1></header>
     <div class="panel-section">
-      <p>Подставной транспорт. Рейс <?= (int)$id ?>.</p>
+      <p>Подставной транспорт. Рейс <?= (int)$trip['row_num'] ?>.</p>
       <p>Версия <?= $snapshot['revision'] ?><?php if ($observedAt): ?>
         · <time datetime="<?= $escape($observedAt) ?>"><?= $escape($moscowTime) ?></time> МСК<?php endif; ?></p>
       <p role="status" data-ezz-fixture-status><?= $escape(WORKSPACE_EZZ_STATUS[$message['state']]) ?></p>
