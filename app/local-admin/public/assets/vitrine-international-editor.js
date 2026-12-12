@@ -55,7 +55,8 @@
     const [existing,...detail]=initial.split(separator);
     const known=options.some(option=>option.value===initial);
     const selected=pickup && options.some(option=>option.value===existing) ? existing : initial;
-    const select=window.VitrineSelect.create(pickup ? options : [...options,{value:manual,label:'Ввести вручную'}],
+    const choices=pickup ? options : [...options,{value:manual,label:'Ввести вручную'}];
+    const select=window.VitrineSelect.create(choices,
       requestRef && firstCharacter!==null ? manual
         : known || options.some(option=>option.value===selected) ? selected : initial ? manual : '',{
         searchable:!pickup,
@@ -68,8 +69,24 @@
     select.field.setAttribute('aria-label',requestRef ? 'Выбрать из запросов' : 'Значение из справочника');
     parent.append(select.element);
     const field=input(parent,pickup ? 'Адрес' : requestRef ? 'Номер заявки' : 'Ввести вручную',pickup ? detail.join(separator) : known ? '' : initial);
-    const sync=()=>{ field.parentElement.hidden=select.resolveValue()!==(pickup ? 'Да' : manual); };
-    if (!pickup) select.field.addEventListener('input',sync);
+    const manualButton=element('button','btn btn-secondary','Ввести вручную');
+    manualButton.type='button';
+    const sync=()=>{
+      const current=select.resolveValue();
+      field.parentElement.hidden=current!==(pickup ? 'Да' : manual);
+      manualButton.hidden=pickup || current!==null;
+    };
+    if (!pickup) {
+      parent.append(manualButton);
+      select.field.addEventListener('input',sync);
+      manualButton.addEventListener('click',()=>{
+        const typed=select.field.value.trim();
+        select.replaceOptions(choices,manual);
+        field.value=typed;
+        sync();
+        field.focus();
+      });
+    }
     sync();
     return {first:select.field,typed:requestRef ? field : null,value:()=>{
       const value=select.resolveValue();

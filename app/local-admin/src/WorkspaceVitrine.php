@@ -470,7 +470,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $boundChoices['AU']=array_map(static fn(string $name): array=>['value'=>$name,'label'=>$name,'color'=>$byName[$name]??null],
             $boundChoices['AU']??[]);
     }
-    if (isset($visibleFields['B']) && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
+    if (!$archive && isset($visibleFields['B']) && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
         $sharedChoices['B']='B';
     }
     $sharedOptions=[];
