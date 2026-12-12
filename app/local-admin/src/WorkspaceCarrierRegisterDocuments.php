@@ -72,7 +72,7 @@ function workspace_carrier_register_tool(string $name,array $args): string {
 
 function workspace_carrier_register_document_text(string $path,string $mime): array {
     if ($mime==='application/pdf') {
-        $text=workspace_carrier_register_tool('pdftotext',['-layout','-l','10',$path,'-']);
+        $text=workspace_carrier_register_tool('pdftotext',['-layout','-l','10','-enc','UTF-8',$path,'-']);
         if (preg_match('/[\p{L}\d]{4}/u',$text)) return ['text'=>$text,'method'=>'text'];
         $prefix=tempnam(private_dir(),'carrier-scan-');
         if ($prefix===false) return ['text'=>'','method'=>'manual'];
@@ -93,17 +93,84 @@ function workspace_carrier_register_document_text(string $path,string $mime): ar
     return ['text'=>'','method'=>'manual'];
 }
 
+function workspace_carrier_register_text_date(string $value): ?string {
+    $months=['января'=>1,'февраля'=>2,'марта'=>3,'апреля'=>4,'мая'=>5,'июня'=>6,
+        'июля'=>7,'августа'=>8,'сентября'=>9,'октября'=>10,'ноября'=>11,'декабря'=>12];
+    if (preg_match('/^(\d{1,2})\h+([а-яё]+)\h+(\d{4})$/uiD',$value,$date)) {
+        $month=$months[mb_strtolower($date[2])]??null;
+        if ($month===null) return null;
+        $value=sprintf('%02d.%02d.%04d',(int)$date[1],$month,(int)$date[3]);
+    }
+    return workspace_carrier_register_date($value);
+}
+
+function workspace_carrier_register_text_service(string $text,?string $total): ?array {
+    $header='/^\h*№\h+(?:Товары|Наименование)\h+[^\r\n]*Цена\h+[^\r\n]*Сумма\h*$/miu';
+    $headers=preg_match_all($header,$text,$tables,PREG_OFFSET_CAPTURE);
+    if (!$headers) return null;
+    if ($headers!==1 || $total===null) return [];
+
+    [$heading,$start]=$tables[0][0];
+    $priceEnd=mb_strripos($heading,'Цена')+mb_strlen('Цена');
+    $sumStart=mb_strripos($heading,'Сумма');
+    $table=substr($text,$start+strlen($heading));
+    if (preg_match_all('/^\h*Итого\h*:\h*([^\r\n]+)$/miu',$table,$summaries,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)!==1
+        || preg_match_all('/^\h*(?:Всего|Итого)\h+к\h+оплате\h*:\h*([^\r\n]+)$/miu',$table,$payable)!==1) return [];
+    $summary=$summaries[0];
+    $amount=workspace_carrier_register_minor($total);
+    if (!$amount || workspace_carrier_register_minor(trim($summary[1][0]))!==$amount
+        || workspace_carrier_register_minor(trim($payable[1][0]))!==$amount) return [];
+
+    $body=substr($table,0,$summary[0][1]);
+    $count=preg_match_all('/^\h*(\d+)(?:[.)])?\h+(?=\S)[^\r\n]+/mu',$body,$services,PREG_SET_ORDER);
+    if (!$count || $count>500) return [];
+    $datePattern='/(?<!\d)\d{1,2}\.\d{1,2}\.\d{4}(?!\d)/u';
+    $containerPattern='/(?<![\p{L}\d])([A-ZА-ЯЁ]{4})\h*(\d{7})(?![\p{L}\d])/ui';
+    if (preg_match_all($datePattern,$body)!==$count || preg_match_all($containerPattern,$body)!==$count) return [];
+
+    $lines=[];
+    $sum=0;
+    foreach ($services as [$service,$number]) {
+        $tripText=$count===1 ? $body : $service;
+        if (preg_match_all($datePattern,$tripText,$dates)!==1 || preg_match_all($containerPattern,$tripText,$containers)!==1
+            || ($date=workspace_carrier_register_date($dates[0][0]))===null) return [];
+        $cells=preg_split('/\h{2,}/u',rtrim($service),-1,PREG_SPLIT_OFFSET_CAPTURE) ?: [];
+        $amounts=array_values(array_filter($cells,static fn(array $cell): bool=>
+            preg_match('/[.,]\d{2}$/D',$cell[0]) && workspace_carrier_register_minor($cell[0])!==null));
+        if (!$amounts || count($amounts)>2) return [];
+        [$rate,$offset]=$amounts[count($amounts)-1];
+        $minor=workspace_carrier_register_minor($rate);
+        if (!$minor || (count($amounts)===2 && workspace_carrier_register_minor($amounts[0][0])!==$minor)) return [];
+        if (count($amounts)===1) {
+            $column=mb_strlen(substr($service,0,$offset));
+            if ($column<$priceEnd || $column+mb_strlen($rate)<=$sumStart || str_contains($heading.$service,"\t")
+                || !preg_match($datePattern,$service) || !preg_match($containerPattern,$service)) return [];
+        }
+        $sum+=$minor;
+        $lines[]=['ordinal'=>$number,'container'=>$containers[1][0].$containers[2][0],
+            'date'=>$date,'rate'=>$rate,'idle'=>''];
+    }
+    return $sum===$amount ? $lines : [];
+}
+
 function workspace_carrier_register_text_fields(array $input): array {
     $text=mb_convert_encoding($input['text'],'UTF-8','UTF-8');
+    $text=preg_replace('/\R/u',"\n",$text)??$text;
     $result=['method'=>$input['method'],'lines'=>[]];
     if (preg_match('/РП-\d+/ui',$text,$number)) $result['registerNumber']=mb_strtoupper($number[0]);
-    if (preg_match('/сч[её]т(?:[- ]фактура)?\s*(?:на\s+оплату\s*)?(?:№|N)\s*([^\s,;]+)\s+от\s+(\d{1,2}\.\d{1,2}\.\d{4})/ui',
+    if (preg_match('/сч[её]т(?:[- ]фактура)?\s*(?:на\s+оплату\s*)?(?:№|N)\s*([^\s,;]+)\s+от\s+(\d{1,2}(?:\.\d{1,2}\.|\h+[а-яё]+\h+)\d{4})/ui',
         $text,$invoice)) {
         $result['invoice']=$invoice[1];
-        $result['invoiceDate']=workspace_carrier_register_date($invoice[2]);
+        $result['invoiceDate']=workspace_carrier_register_text_date($invoice[2]);
     }
-    if (preg_match('/(?:всего\s+к\s+оплате|итого\s+к\s+оплате)\s*:?\s*([\d \x{00A0}]+[.,]\d{2})/ui',$text,$total)) {
+    if (preg_match('/(?:всего\s+к\s+оплате|итого\s+к\s+оплате)\s*:?\s*([\d\h]+[.,]\d{2})/ui',$text,$total)) {
         $result['total']=trim($total[1]);
+    }
+    $service=workspace_carrier_register_text_service($text,$result['total']??null);
+    if ($service!==null) {
+        $result['lines']=$service;
+        $result['text']=mb_substr(trim($text),0,10000);
+        return $result;
     }
     foreach (preg_split('/\R/u',$text) ?: [] as $line) {
         if (!preg_match('/\b([A-ZА-Я]{4})\s*([0-9]{7})\b/ui',$line,$container)
@@ -326,32 +393,46 @@ function workspace_carrier_register_attach_diadoc(array $table,array $body): arr
     return workspace_carrier_register_save_files($table,$body,$files);
 }
 
+function workspace_carrier_register_diadoc_members(ZipArchive $zip): array {
+    $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
+    $entities=$manifest ? (json_decode($manifest,true)['Entities']??[]) : [];
+    $parents=[];
+    $known=[];
+    foreach ($entities as $entity) {
+        $child=integration_diadoc_id($entity['EntityId']??null);
+        $parent=integration_diadoc_id($entity['ParentEntityId']??null);
+        if ($child!==null) {
+            $known[$child]=true;
+            if ($parent!==null) $parents[$child]=$parent;
+        }
+    }
+    $signed=[];
+    $members=[];
+    for ($index=0;$index<$zip->numFiles;$index++) {
+        $entry=$zip->statIndex($index);
+        if (!$entry || $entry['size']<=0 || $entry['size']>WORKSPACE_CARRIER_REGISTER_FILE_LIMIT
+            || !preg_match('/^(\d{3})-(.+)$/D',$entry['name'],$filename)) continue;
+        $entity=$entities[(int)$filename[1]-1]??[];
+        $entityId=integration_diadoc_id($entity['EntityId']??null);
+        if (!$entityId) continue;
+        $members[$index]=[$entry['size'],$filename[2],$entityId];
+        $parent=$parents[$entityId]??null;
+        if (($entity['EntityType']??null)==='Signature' && $parent!==null && isset($known[$parent])) {
+            $prefix=$zip->getFromIndex($index,1);
+            if (is_string($prefix) && $prefix!=='') $signed[$parent]=true;
+        }
+    }
+    return [$members,$parents,$signed];
+}
+
 function workspace_carrier_register_read_diadoc_archive(string $path,string $box,string $message,array $register,?string $rootEntity=null): array {
     $zip=new ZipArchive();
     if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new ApiError('archive','Диадок обновляет архив. Повторите попытку.',409);
     $files=[];
     try {
-        $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
-        $entities=$manifest ? (json_decode($manifest,true)['Entities']??[]) : [];
-        $parents=[];
-        foreach ($entities as $entity) {
-            $child=integration_diadoc_id($entity['EntityId']??null);
-            $parent=integration_diadoc_id($entity['ParentEntityId']??null);
-            if ($child!==null && $parent!==null) $parents[$child]=$parent;
-        }
-        $signed=[];
-        foreach ($entities as $entity) if (($entity['EntityType']??'')==='Signature') {
-            $parent=integration_diadoc_id($entity['ParentEntityId']??null);
-            if ($parent!==null && (int)($entity['Content']['Size']??0)>0) $signed[$parent]=true;
-        }
+        [$members,$parents,$signed]=workspace_carrier_register_diadoc_members($zip);
         $total=0;
-        for ($index=0;$index<$zip->numFiles;$index++) {
-            $entry=$zip->statIndex($index);
-            if (!$entry || $entry['size']>WORKSPACE_CARRIER_REGISTER_FILE_LIMIT
-                || !preg_match('/^(\d{3})-(.+)$/D',$entry['name'],$filename)) continue;
-            $entity=$entities[(int)$filename[1]-1]??[];
-            $entityId=integration_diadoc_id($entity['EntityId']??null);
-            if (!$entityId) continue;
+        foreach ($members as $index=>[$size,$filename,$entityId]) {
             if ($rootEntity!==null) {
                 $ancestor=$entityId;
                 $seen=[];
@@ -361,11 +442,11 @@ function workspace_carrier_register_read_diadoc_archive(string $path,string $box
                 }
                 if ($ancestor!==$rootEntity) continue;
             }
-            $total+=$entry['size'];
+            $total+=$size;
             if ($total>24_000_000) throw new ApiError('archive','Пакет больше 24 МБ. Загрузите нужные документы отдельно.',413);
             $bytes=$zip->getFromIndex($index);
             if (!is_string($bytes) || $bytes==='') continue;
-            $file=workspace_carrier_register_zip_file($filename[2],$bytes,$register,
+            $file=workspace_carrier_register_zip_file($filename,$bytes,$register,
                 $box.'/'.$message.'/'.$entityId,isset($signed[$entityId]) ? 'edo-present' : 'unknown');
             if ($file) $files[]=$file;
         }

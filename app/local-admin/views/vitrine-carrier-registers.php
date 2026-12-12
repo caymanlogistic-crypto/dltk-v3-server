@@ -43,7 +43,9 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
       <?php foreach (['invoices'=>'Счета','registers'=>'Реестры','adjustments'=>'Согласованные превышения'] as $tab=>$label):
           if ($tab==='adjustments' && !workspace_role_matrix_can('trip.carrier-invoice-adjustments')) continue; ?>
         <a class="vitrine-cell-link" href="<?= $escape($viewUrl('/carrier-invoices?tab='.$tab)) ?>"
-           <?= $tab===$registerTab ? 'aria-current="page"' : '' ?> data-register-tab-link><?= $escape($label) ?></a>
+           <?= $tab===$registerTab ? 'aria-current="page"' : '' ?> data-register-tab-link>
+          <?php if ($tab===$registerTab): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
+        </a>
       <?php endforeach; ?>
     </nav>
     <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/carrier-invoices')) ?>" data-register-list-actions>
@@ -57,21 +59,15 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
       $settingsViewLabel=$currentTable['title'];
       require __DIR__.'/vitrine-grid-settings-button.php';
       ?>
-      <button class="btn btn-primary" type="button" data-register-new disabled
-        <?= $registerTab!=='registers' || !workspace_carrier_invoice_can_prepare() ? 'hidden' : '' ?>>Создать реестр</button>
       <?php if ($registerTab==='invoices' && workspace_role_matrix_can('trip.carrier-invoice-review')): ?>
         <input type="file" data-register-intake-file hidden accept=".zip,.xlsx,.xml,.pdf,.png,.jpeg,.jpg,.webp">
         <button class="btn btn-primary" type="button" data-register-intake>Загрузить документы</button>
       <?php endif; ?>
     </form>
   </section>
-  <section data-register-list class="vitrine-grid-region" aria-label="Список реестров">
-    <div class="vitrine-message vitrine-empty" role="status" data-register-search-limit hidden>Показано 200 последних реестров. Уточните номер или перевозчика, чтобы найти нужный.</div>
-    <?php require __DIR__.'/vitrine-table.php'; ?>
-  </section>
-  <section data-register-create class="vitrine-grid-region" hidden aria-label="Новый реестр перевозчика">
-    <div class="vitrine-catalog-toolbar">
-      <button class="btn btn-secondary" type="button" data-register-back>К списку реестров</button>
+    <div class="vitrine-catalog-toolbar" data-register-selection-toolbar hidden
+      <?= $registerTab==='registers' && workspace_carrier_invoice_can_prepare() ? 'data-register-preparation' : '' ?>>
+      <button class="btn btn-secondary" type="button" data-register-back data-register-back-from-create hidden>К списку реестров</button>
       <form class="vitrine-catalog-actions" data-register-filters>
         <div class="vitrine-tariff-edition">
           <span class="field-label" id="carrier-register-carrier-label">Перевозчик</span><div data-register-carrier></div>
@@ -82,10 +78,16 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
       </form>
       <div class="vitrine-grid-tools">
         <span class="cell-muted" role="status" data-register-selection-count hidden></span>
-        <button class="btn btn-primary" type="submit" form="carrier-register-create-form" data-register-create-submit disabled>Сформировать реестр</button>
+        <button class="btn btn-primary" type="button" data-register-new disabled>Создать реестр</button>
+        <button class="btn btn-primary" type="submit" form="carrier-register-create-form" data-register-create-submit disabled hidden>Сформировать реестр</button>
       </div>
     </div>
     <div class="vitrine-message vitrine-empty" role="status" data-register-selection hidden></div>
+  <section data-register-list class="vitrine-grid-region" aria-label="Список реестров">
+    <div class="vitrine-message vitrine-empty" role="status" data-register-search-limit hidden>Показано 200 последних реестров. Уточните номер или перевозчика, чтобы найти нужный.</div>
+    <?php require __DIR__.'/vitrine-table.php'; ?>
+  </section>
+  <section data-register-create class="vitrine-grid-region" hidden aria-label="Новый реестр перевозчика">
     <form class="vitrine-grid-region" id="carrier-register-create-form" data-register-create-form>
       <?php $registerGrid('trip-rows','Рейсы для включения в реестр',[
           ['Рейс',85,''],['Дата рейса',113,''],['Номер КТК',145,''],['Выгрузка',248,''],

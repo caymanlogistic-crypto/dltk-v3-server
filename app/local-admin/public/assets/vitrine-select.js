@@ -250,7 +250,12 @@
         field.placeholder = options.find(option => option.value === '')?.label || 'Не выбран';
         empty.hidden = true;
       }
-      return {element,field,resolveValue,replaceOptions,open,position:floating ? position : null};
+      function setOptionLabels(labels) {
+        for (const [index,option] of options.entries()) {
+          nodes[index].querySelector('.cs-value').textContent=labels.get(option.value)??option.label;
+        }
+      }
+      return {element,field,resolveValue,replaceOptions,setOptionLabels,open,position:floating ? position : null};
     }
   });
 })();
