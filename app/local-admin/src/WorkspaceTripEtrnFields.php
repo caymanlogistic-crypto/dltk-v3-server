@@ -28,6 +28,27 @@ const WORKSPACE_TRIP_ETRN_FIELDS=[
 
 const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','orderDate','loadingParty','cargoCondition','package','seal','weightMethod'];
 
+function workspace_trip_etrn_manual_sources(array $sources,array $record): array {
+    $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+    $groups=[
+        [['AA'],['consignor','consignorInn','consignorKpp','consignorEdo']],
+        [['AC'],['customer','customerInn','customerKpp','customerContract','forwarder']],
+        [['S'],['carrier','carrierInn','carrierKpp','carrierEdo']],
+        [['AE','tripConsigneeIds'],['consignee','consigneeInn','consigneeKpp','consigneeEdo']],
+        [['E'],['origin']], [['K'],['destination']],
+        [['E','K','F','W'],['loadingPlan']],
+        [['P'],['driver']], [['O'],['vehicle','trailer']], [['AG'],['observers']],
+    ];
+    $fingerprints=[];
+    foreach ($groups as [$columns,$fields]) {
+        $parts=[array_intersect_key($sources,array_fill_keys($fields,true)),
+            array_map(static fn(string $column): mixed=>$raw[$column]??null,$columns)];
+        $fingerprint=hash('sha256',wjson($parts));
+        foreach ($fields as $field) $fingerprints[$field]=$fingerprint;
+    }
+    return $fingerprints;
+}
+
 function workspace_trip_etrn_validate_field(string $name,string $value): string {
     if ($value==='') return $value;
     $valid=match ($name) {
