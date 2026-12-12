@@ -9,6 +9,7 @@
     prepared:'Сформирован',sent:'Отправлен',received:'Документы получены',mismatch:'Есть расхождения',
     matched:'Сверено',posted:'Разнесено',cancelled:'Отменён',
   };
+  const postingUndoInfo='Ctrl+Z в Автовывозе отменяет правки ячеек. Принятый счёт и его разноска сохраняются.';
   const explanations={
     matched:'Совпало',amount:'Разница в суммах',missing:'Рейс не найден в периоде ±14 дней',
     ambiguous:'Подходит несколько рейсов',absent:'Нет строки в полученном реестре',duplicate:'Рейс указан повторно',
@@ -1061,7 +1062,7 @@
     const opener=event.currentTarget;
     run(async()=>{
       const description=node('p','Счёт №'+register.review.invoice+' на сумму '+cash(register.review.total)+' ₽ будет записан по рейсам этого реестра.');
-      if (!await getConfirm('Разнести счёт по рейсам?',[description],'Разнести счёт',opener)) return;
+      if (!await getConfirm('Разнести счёт по рейсам?',[description,node('p',postingUndoInfo)],'Разнести счёт',opener)) return;
       const startedIn=viewVersion;
       const result=await mutate('post');
       receiveRegisterChange(startedIn,()=>{renderDetail(result);q('title').focus();});
@@ -1077,7 +1078,7 @@
       const margins=Object.values(register.review.margins??{});
       const totalMargin=key=>margins.length && margins.every(item=>item[key]!==null) ? margins.reduce((sum,item)=>sum+item[key],0) : null;
       const projection=node('p','Маржа до '+cash(totalMargin('previous'))+' ₽. Маржа после '+cash(totalMargin('proposed'))+' ₽.');
-      const undoNote=node('p','Принятие меняет ставки по счёту целиком. Отмена ячейки в Автовывозе к этой операции не применяется.');
+      const undoNote=node('p',postingUndoInfo);
       const label=node('label','Причина корректировки','field-label');
       label.htmlFor='carrier-invoice-adjustment-reason';
       const reason=node('textarea','','field-input');
