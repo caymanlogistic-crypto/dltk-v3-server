@@ -465,9 +465,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             AND color IS NOT NULL',$colorCatalogIds)->fetchAll(PDO::FETCH_KEY_PAIR)
         : [];
     if (isset($colorLinks['AU'])) {
-        $byName=wquery('SELECT name,color FROM catalog_entries WHERE catalog_id=? AND active=1',
+        $orderStatusColors=wquery('SELECT name,color FROM catalog_entries WHERE catalog_id=? AND active=1',
             [$boundCatalogs['AU']])->fetchAll(PDO::FETCH_KEY_PAIR);
-        $boundChoices['AU']=array_map(static fn(string $name): array=>['value'=>$name,'label'=>$name,'color'=>$byName[$name]??null],
+        $boundChoices['AU']=array_map(static fn(string $name): array=>['value'=>$name,'label'=>$name,'color'=>$orderStatusColors[$name]??null],
             $boundChoices['AU']??[]);
     }
     if (!$archive && isset($visibleFields['B']) && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
