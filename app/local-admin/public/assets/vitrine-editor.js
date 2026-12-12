@@ -224,6 +224,7 @@
       || editor.unload?.dirty()
       || editor.orderedParties?.dirty()
       || editor.fleetDriver?.dirty()
+      || editor.international?.dirty()
       || (editor.orderControl && editor.orderControl.resolveValue() !== editor.initialOrder)
       || (editor.requestField && editor.requestField.checked !== editor.initialRequest);
   }
@@ -937,13 +938,18 @@
       editor.expenseVat.amountField().focus({preventScroll:true});
       return;
     }
-    const value = clear ? '' : colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
+    let internationalValue;
+    if (!reset && !clear && editor.international) {
+      try { internationalValue=editor.international.value(); }
+      catch (error) { report(error.message,'danger'); return; }
+    }
+    const value = clear ? '' : internationalValue ?? (colorOnly ? editor.cell.textContent : unloadPoints ? (unloadPoints[0]?.address ?? '')
       : partyLabels ? (partyLabels[0] ?? '')
       : editor.requestField?.checked ? window.VitrineSlot.requestLabel
       : editor.cargoWeights ? editor.cargoWeights.value()
       : copiedExpense || (!reset && isTripFormulaCopy(editor.cell,editor.paste?.source)) ? editor.paste.source.value
       : expenseVat ? expenseVat.value
-      : editor.resolveValue ? editor.resolveValue() : editor.field.value;
+      : editor.resolveValue ? editor.resolveValue() : editor.field.value);
     if (editor.tripLogistRevision!==undefined && (value===null || !/^\d+$/.test(value))) {
       report('Выберите логиста из списка.','danger');
       editor.field.focus({preventScroll:true});
@@ -1471,7 +1477,8 @@
     if (!Array.isArray(choices)) choices = [];
     const globalRuleLabel=cell.dataset.column==='D' ? document.body.dataset.marginGlobalLabel : '';
     const marginClient=Boolean(globalRuleLabel);
-    const useCustom = marginClient || tripLogistEditor || (!mask && (catalog || !isSingleLine) && (isStatus || choices.length > 0 || Number(cell.dataset.catalogId) > 0));
+    const buildInternational=cell.dataset.internationalEditor && window.VitrineInternationalEditor;
+    const useCustom = !buildInternational && ( marginClient || tripLogistEditor || (!mask && (catalog || !isSingleLine) && (isStatus || choices.length > 0 || Number(cell.dataset.catalogId) > 0)));
     const typeEditor = isContainerTypeCell(cell);
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
     const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
@@ -1508,7 +1515,8 @@
     const control = useCustom
       ? window.VitrineSelect.create(catalogOptions(),initialChoice,{searchable:searchableCatalog,
         floating:unloadEditor || orderedPartyEditor,showLabels:unloadEditor || orderedPartyEditor || fleetEditor || tripLogistEditor,
-        showColorSwatches:isStatus || typeEditor || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
+        showColorSwatches:isStatus || typeEditor ||
+          (document.body.dataset.workspaceTable==='international' && cell.dataset.column==='AU') || ['E','T','U','U2'].includes(cell.dataset.sharedChoices),
         ...(fleetEditor ? {searchKey:fleetSearchKey} : {})})
       : null;
     const field = control?.field || element(mask || isSingleLine ? 'input' : 'textarea', 'field-input');
@@ -1602,8 +1610,11 @@
     let orderedParties=null;
     let fleetDriver=null;
     let cargoWeights=null;
+    let international=null;
     const fleetGroup = fleetGroups.find(([,columns]) => columns.includes(cell.dataset.column));
-    if (fleetGroup) {
+    if (buildInternational) {
+      international=buildInternational.mount(panel,cell,catalogOptions(),initialValue,firstCharacter);
+    } else if (fleetGroup) {
       fleetDriver=fleetGroupFields(panel,cell,field,fleetGroup);
     } else if (dropoffEditor) {
       dropoff=window.VitrineDropoff.attach(panel,control,cell);
@@ -1714,7 +1725,7 @@
         if (dropoff) field.dispatchEvent(new Event('change'));
       }
     });
-    if (!useCustom && !dropoff && !mask && !isSingleLine && !isStatus && !documentStatusEditor && !incomeEditor && !catalog && !orderField) {
+    if (!useCustom && !international && !dropoff && !mask && !isSingleLine && !isStatus && !documentStatusEditor && !incomeEditor && !catalog && !orderField) {
       panel.append(element('p', 'vitrine-editor-help', 'Enter — сохранить · Esc — отменить'));
     }
     const error = element('p', 'vitrine-editor-error');
@@ -1762,7 +1773,7 @@
     }
     cell.classList.add('is-editing');
     select(cell);
-    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, orderOptions:cellStatus?.options, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, orderedParties, fleetDriver, cargoWeights, clientFreeDays, globalRule, initialGlobal, expenseVat,
+    active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, orderOptions:cellStatus?.options, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, orderedParties, fleetDriver, cargoWeights, international, clientFreeDays, globalRule, initialGlobal, expenseVat,
       resolveValue:globalRule ? ()=>globalRule.checked ? globalRuleLabel : control.resolveValue() : control?.resolveValue, buttons, saveButton, error, saving:false };
     if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField,opening}}));
@@ -1777,7 +1788,7 @@
     }, true);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === 'Enter' && (event.target === field || unload?.isAddress(event.target) || orderedParties?.hasField(event.target) || event.target === orderField || event.target === requestField
+      if (event.key === 'Enter' && (event.target === field || (international?.contains(event.target) && event.target.tagName==='INPUT' && event.target.type!=='checkbox' && event.target.getAttribute('role')!=='combobox') || unload?.isAddress(event.target) || orderedParties?.hasField(event.target) || event.target === orderField || event.target === requestField
           || event.target === globalRule || event.target === expenseVat?.net || event.target === expenseVat?.picker.field
           || event.target === tariff?.multiplier || fleetDriver?.fields.includes(event.target) || event.target === cargoWeights?.gross
           || (dropoff?.fields.includes(event.target) && event.target.tagName === 'INPUT'))
@@ -1792,11 +1803,11 @@
     });
     field.addEventListener('input',fitEditor);
     fitEditor();
-    (globalRule?.checked ? globalRule : (expenseVat?.focusField() ?? field)).focus();
+    (globalRule?.checked ? globalRule : (international?.first ?? expenseVat?.focusField() ?? field)).focus();
     if (expenseVat) expenseVat.refreshRate();
     if (tariff) fillTripCharge(active,tariff,firstCharacter===null);
     const caret=firstCharacter===null && searchableCatalog ? 0 : field.value.length;
-    field.setSelectionRange(caret,caret);
+    if (!international) field.setSelectionRange(caret,caret);
     if ((fleetEditor || dropoffEditor || typeEditor || unloadEditor || orderedPartyEditor) && firstCharacter !== null) {
       field.dispatchEvent(new InputEvent('input',{inputType:'insertText',bubbles:true}));
     }
@@ -2229,7 +2240,10 @@
     const typedContainer = cell.dataset.kind === 'container' && /^[a-z]$/i.test(event.key);
     const typedType = isContainerTypeCell(cell) && /^[\p{L}0-9]$/u.test(event.key);
     const typedCatalog = (isUnloadingCell(cell) || isDropoffCell(cell) || isEdoPartyCell(cell)) && /^[\p{L}0-9]$/u.test(event.key);
-    if ((typedType || typedCatalog || ((typedText || typedContainer) && (cell.dataset.choices ?? '[]') === '[]'))
+    const internationalMode=cell.dataset.internationalEditor;
+    const typedInternational=['amount','amounts'].includes(internationalMode) ? /^\d$/.test(event.key)
+      : internationalMode==='checks' && /^\p{L}$/u.test(event.key);
+    if ((typedInternational || typedType || typedCatalog || ((typedText || typedContainer) && (cell.dataset.choices ?? '[]') === '[]'))
       && !cell.hasAttribute('data-required-choice')
       && !cell.hasAttribute('data-readonly-cell') && !event.defaultPrevented && !event.isComposing
       && (!event.ctrlKey && !event.metaKey && !event.altKey || event.getModifierState('AltGraph'))) {

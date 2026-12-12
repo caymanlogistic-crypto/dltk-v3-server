@@ -6,8 +6,12 @@
     <a class="sidebar-brand vitrine-brand" href="<?= htmlspecialchars(app_url_path('/vitrine'),ENT_QUOTES,'UTF-8') ?>"><span class="logo-mark" aria-hidden="true"></span><span class="brand-name">ЛК ДЛТК</span></a>
     <nav class="vitrine-topnav" aria-label="Основная навигация">
       <div class="vitrine-nav-start">
-      <?php foreach($workspaceTables as $table): ?>
-        <a class="nav-item <?= $currentTable['id']===$table['id']?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
+      <?php foreach($workspaceTables as $table):
+          if ($table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) continue;
+          $activeTable=$currentTable['id']===$table['id'] ||
+              ($table['slug']===WORKSPACE_INTERNATIONAL_TABLE && $isInternational);
+      ?>
+        <a class="nav-item <?= $activeTable?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']===WORKSPACE_INTERNATIONAL_TABLE && $internationalCatalogSlug!==null ? $internationalCatalogSlug : $table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
       <?php endforeach; ?>
       <?php if ($showAnalyticsMenu): ?>
         <a class="nav-item<?= $analyticsView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/analytics')) ?>"<?= $analyticsView ? ' aria-current="page"' : '' ?>><span class="nav-label">Сводный отчёт</span></a>
@@ -79,7 +83,8 @@
         <summary class="nav-item is-parent<?= $isColorDirectory ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Статусы</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Статусы">
           <?php if ($canOpenStatuses): ?>
-          <a class="nav-sub-item<?= $directory === 'flight-statuses' ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=flight-statuses&table='.$managementTable)) ?>"<?= $directory === 'flight-statuses' ? ' aria-current="page"' : '' ?>>Рейсы</a>
+          <a class="nav-sub-item<?= $directory === 'flight-statuses' ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=flight-statuses&table='.$managementTable)) ?>"<?= $directory === 'flight-statuses' ? ' aria-current="page"' : '' ?>><?= $escape($inCatalogContext && workspace_international_table($managementTable)
+              ? ($managementTable===WORKSPACE_INTERNATIONAL_REQUESTS ? 'Запросы' : 'Перевозки') : 'Рейсы') ?></a>
           <?php endif; ?>
           <?php if ($canViewClientColors): ?>
           <a class="nav-sub-item<?= $directory === 'client-order-statuses' ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=client-order-statuses')) ?>"<?= $directory === 'client-order-statuses' ? ' aria-current="page"' : '' ?>>Клиенты</a>
@@ -88,11 +93,12 @@
           <a class="nav-sub-item<?= $directory === $item['directory'] ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog='.$item['directory'])) ?>"<?= $directory === $item['directory'] ? ' aria-current="page"' : '' ?>><?= $escape($tripStatusNavLabels[$column]) ?></a>
           <?php endforeach; ?>
           <?php foreach ($documentColorMenu as $item): $current=$currentCatalogId===(int)$item['id']; ?>
-          <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'])) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($documentStatusNavLabels[$item['kind']]) ?></a>
+          <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$item['id'].($internationalCatalogSlug!==null ? '&table='.$internationalCatalogSlug : ''))) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($documentStatusNavLabels[$item['kind']]) ?></a>
           <?php endforeach; ?>
         </div>
       </details>
       <?php endif; ?>
+      <?php if (!$inCatalogContext || $boundCatalogMenu): ?>
       <details class="vitrine-folder" id="vitrine-catalogs">
         <summary class="nav-item is-parent<?= !$analyticsView && $directory && !$isColorDirectory && !$isSystemDirectory && !$isGroupedCatalog && !$isConnectionData ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Справочники</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Справочники">
@@ -107,10 +113,11 @@
           ?>
           <button type="button" class="nav-sub-item" data-analytics-margin-menu aria-haspopup="dialog"><?= $escape($item['title']) ?></button>
           <?php endif; else: ?>
-          <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl($item['url']??('/vitrine?catalog=entries&id='.$item['id']))) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
+          <a class="nav-sub-item<?= $current ? ' is-active' : '' ?>" href="<?= $escape($viewUrl($item['url']??('/vitrine?catalog=entries&id='.$item['id'].($internationalCatalogSlug!==null ? '&table='.$internationalCatalogSlug : '')))) ?>"<?= $current ? ' aria-current="page"' : '' ?>><?= $escape($item['title']) ?></a>
           <?php endif; endforeach; ?>
         </div>
       </details>
+      <?php endif; ?>
       <?php foreach ($catalogFolders as $folder => $links):
           $links = array_filter($links);
           if (!$links) continue;

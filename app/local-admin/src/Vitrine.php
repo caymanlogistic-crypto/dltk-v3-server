@@ -456,6 +456,12 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         if ($value!=='') workspace_expense_vat_gross($value,'gross','none');
         return [];
     }
+    if (!empty($data['table']['internationalRegisters'])) {
+        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+        $value=workspace_international_register_value($data['table']['slug'],$column,$value);
+        if ($value!=='' && $genericBinding!==null &&
+            workspace_international_catalog_accepts_details($data['table']['slug'],$column,$value,(int)$genericBinding)) return [];
+    }
     $normalized = $compact ? vitrine_compact_input($value,$compactKind) : null;
     if ($compactKind==='documentDate' && $normalized===null && $sourceRow!==null &&
         ($source['table']??null)===$data['table']['slug'] &&
@@ -826,7 +832,10 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $statusId = null;
     if ($body['column']==='A' && !$body['reset'] && $body['value']!=='') {
         foreach ($data['statuses'] as $status) if (vitrine_status_key($status['name'])===vitrine_status_key($body['value'])) { $statusId=$status['id']; $body['value']=$status['name']; }
-        if ($statusId===null && $body['value']!==$original && $body['value']!==($current['values']['A']??'')) throw new ApiError('unknown_status','Выберите статус из справочника или добавьте новый в «Цвета ячеек → Статусы».');
+        if ($statusId===null && $body['value']!==$original && $body['value']!==($current['values']['A']??'')) {
+            throw new ApiError('unknown_status',workspace_international_table($data['table']['slug'])
+                ? 'Выберите статус из списка.' : 'Выберите статус из справочника или добавьте новый в «Цвета ячеек → Статусы».');
+        }
     }
     $orderEdit=[];
     if (array_key_exists('orderStatus',$body)) {

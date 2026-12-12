@@ -122,6 +122,14 @@ function workspace_undo_scope_table_id(int|string $batch): int {
     return !$records && count($tables)===1 ? array_key_first($tables) : 0;
 }
 
+function workspace_undo_exclude(callable $write): mixed {
+    $batch=$GLOBALS['workspaceUndoBatch']??null;
+    if ($batch===null) return $write();
+    wquery('SET @dltk_undo_batch=NULL');
+    try { return $write(); }
+    finally { wquery('SET @dltk_undo_batch=?',[$batch]); }
+}
+
 function workspace_undo_finish(): void {
     $batch = $GLOBALS['workspaceUndoBatch']??null;
     if ($batch===null) return;
@@ -224,16 +232,16 @@ function workspace_undo_international_catalog_change(array $change,int $internat
         $row=json_decode($image,true,512,JSON_THROW_ON_ERROR);
         switch ($change['table_name']) {
             case 'catalog_bindings':
-                if ((int)$row['table_id']===$internationalId) return true;
+                if (in_array((int)$row['table_id'],workspace_international_resources()['tables'],true)) return true;
                 break;
             case 'catalogs':
             case 'catalog_entries':
                 $catalog=(int)($change['table_name']==='catalogs' ? $row['id'] : $row['catalog_id']);
-                if (workspace_international_catalog_owner($catalog)===$internationalId) return true;
+                if (workspace_international_catalog_owner($catalog)>0) return true;
                 break;
             case 'workspace_meta':
                 if (preg_match('/^(?:catalog_(?:layout|width)_defaults|catalog_preferences_\d+|directory_excel_order)_(\d+)$/D',
-                    $row['key'],$match) && workspace_international_catalog_owner((int)$match[1])===$internationalId) return true;
+                    $row['key'],$match) && workspace_international_catalog_owner((int)$match[1])>0) return true;
                 break;
         }
     }

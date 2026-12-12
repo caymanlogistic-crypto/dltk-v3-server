@@ -108,6 +108,7 @@ function workspace_international_add_month_activity(array &$activity,array $valu
 
     $mark=$values['W']??null;
     $pickup=is_bool($mark) ? (string)(int)$mark : mb_strtolower(workspace_international_activity_text($mark));
+    $pickup=explode(' · ',$pickup,2)[0];
     if (in_array($pickup,['да','есть','1','true','+','нет','0','false','-'],true)) {
         $activity['pickup']=($activity['pickup']??0)+(int)in_array($pickup,['да','есть','1','true','+'],true);
     }

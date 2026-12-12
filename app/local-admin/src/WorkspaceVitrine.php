@@ -188,11 +188,18 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
     $compactInputs=$isAvtovyvoz ? vitrine_trip_compact_inputs($columns)
-        : ($t['slug']===WORKSPACE_INTERNATIONAL_TABLE ? [WORKSPACE_INTERNATIONAL_ORDER_DATE=>'documentDate'] : []);
+        : ($t['slug']===WORKSPACE_INTERNATIONAL_TABLE ? array_fill_keys(
+            !empty($t['internationalRegisters']) ? ['C','Z','AA','AB','AC','AD','AE','AF','AM','AO'] : ['C'],'documentDate')
+            : ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS ? ['B'=>'documentDate'] : []));
     $slots=array_column(array_filter($columns,static fn(array $column): bool=>mb_strtolower(trim($column['label']))==='слот'),null,'letter');
     $singleLine=array_fill_keys(array_column(array_filter($columns,
         static fn(array $column): bool=>mb_strtolower(trim($column['label']))==='релиз'),'letter'),true);
     $links=vitrine_catalog_links($t);
+    $customerEmails=[];
+    if (!$projecting && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
+        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+        $customerEmails=workspace_international_customer_emails($t);
+    }
     $genericBindings=array_diff_key(vitrine_generic_catalog_bindings($t),$links);
     $blockedGeneric=array_filter($genericBindings,
         static fn(int $catalog): bool=>!workspace_can('catalog',(string)$catalog,'view',$t['id']));
@@ -389,6 +396,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
     }
     foreach ($blockedGeneric as $field=>$_) $readOnly[$field]='Нет доступа к справочнику.';
+    if ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) foreach (['F','C','U','V'] as $field) {
+        $readOnly[$field]='Заполняется автоматически.';
+    }
     $catalog=$projecting && !isset($filterColumns['A']) ? ['statuses'=>[],'palette'=>[]] : workspace_status_catalog($t);
     $byId=[];$byName=[];foreach($catalog['statuses'] as &$status){$status['id']=(int)$status['id'];$status['revision']=(int)$status['revision'];$byId[$status['id']]=$status;$byName[vitrine_status_key($status['name'])]=$status;}unset($status);
     $analyticsClientLink=$includeAnalyticsContext && $isAvtovyvoz && isset($filterColumns['B'],$visibleFields['B'],$links['B']) &&
@@ -447,11 +457,19 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $logistPeople=$readTripLogist ? workspace_carrier_logist_people() : [];
     $colorLinks=$projecting ? [] : array_filter(array_intersect_key($links,$boundCatalogs),
         static fn(array $link): bool=>vitrine_catalog_uses_cell_fill($link['kind']));
+    if (!empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE &&
+        isset($boundCatalogs['AU'])) $colorLinks['AU']=['id'=>$boundCatalogs['AU'],'kind'=>'international-order-statuses'];
     $colorCatalogIds=array_column($colorLinks,'id');
     $catalogColors=$colorCatalogIds
         ? wquery('SELECT id,color FROM catalog_entries WHERE catalog_id IN ('.implode(',',array_fill(0,count($colorCatalogIds),'?')).')
             AND color IS NOT NULL',$colorCatalogIds)->fetchAll(PDO::FETCH_KEY_PAIR)
         : [];
+    if (isset($colorLinks['AU'])) {
+        $byName=wquery('SELECT name,color FROM catalog_entries WHERE catalog_id=? AND active=1',
+            [$boundCatalogs['AU']])->fetchAll(PDO::FETCH_KEY_PAIR);
+        $boundChoices['AU']=array_map(static fn(string $name): array=>['value'=>$name,'label'=>$name,'color'=>$byName[$name]??null],
+            $boundChoices['AU']??[]);
+    }
     $sharedOptions=[];
     if ($editTripLogist) $sharedChoices['AM']='AM';
     $containerTypeRules=null;
@@ -486,7 +504,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $field=$ref['field_key'];
             $catalogId=(int)$ref['catalog_id'];
             if (isset($blockedGeneric[$field]) ||
-                ((isset($genericBindings[$field]) || $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) &&
+                ((isset($genericBindings[$field]) || workspace_international_table($t['slug'])) &&
                     ($referenceBindings[$field]??null)!==$catalogId)) continue;
             $refs[(int)$ref['record_id']][$field]=['id'=>(int)$ref['id'],'catalogId'=>$catalogId,'name'=>$ref['name']];
         }
@@ -771,6 +789,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($isAvtovyvoz && isset($visibleFields['K'])) {
             $catalogFills['K']=$tripUnloadView===null ? ($unloadPoint['color']??'') : ($tripUnloadView['color']??'');
         }
+        if ($customerEmails && isset($values['E'])) {
+            $choices['F']=$customerEmails[vitrine_catalog_key($values['E'])]??[];
+        }
         $rows[]=['catalogFills'=>$catalogFills,'references'=>$refs[(int)$r['id']]??[],'catalogBindings'=>$boundCatalogs,'recordId'=>(int)$r['id'],'rowIndex'=>(int)$r['row_num'],'values'=>$displayValues,'originalValues'=>$baseline,'baseHash'=>hash('sha256',$r['baseline_json']),'choices'=>$choices,'kinds'=>$kinds,'compactInputs'=>$compactInputs,'singleLine'=>$singleLine,'edits'=>$rowEdits,'statusId'=>$status['id']??null,'statusColor'=>$status['color']??null,'orderStatus'=>$orderStatus,'tripDate'=>$tripDate,
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills,
             'expenseMarginOverride'=>$isAvtovyvoz && isset($visibleFields['Y']) && !empty($values['tripExpenseMarginOverride']),
@@ -961,6 +982,10 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             return $result;
         }
         $value=$body['reset']?$body['original']:$body['value'];
+        if (!empty($t['internationalRegisters'])) {
+            require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+            if (!$body['reset']) $value=workspace_international_register_value($t['slug'],$key,$value);
+        }
         if ($key==='AZ' && !$body['reset'] && workspace_trip_storage_enabled($t)) {
             $mode=workspace_trip_storage_mode($value);
             if (trim($value)!=='' && $mode==='') throw new ApiError('invalid_tariff_mode','Выберите ГТД или ВТТ.');
@@ -1226,10 +1251,24 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             if ($value!=='') {
                 $entry=vitrine_find_catalog_entry($binding,$value);
                 $reference=$entry ? (int)$entry['id'] : null;
-                if (!$reference && !$historicalCatalog && !$body['reset']) {
+                $allowsCustom=!$entry && !empty($t['internationalRegisters']) && !$body['reset'] &&
+                    workspace_international_catalog_accepts_details($t['slug'],$key,$value,(int)$binding);
+                if (!$reference && !$historicalCatalog && !$body['reset'] && !$allowsCustom) {
                     throw new ApiError('invalid_reference','Выберите значение из справочника этой таблицы.');
                 }
-                if ($entry) $value=$entry['name'];
+                if ($entry) $value=workspace_international_table($t['slug']) && in_array($key,['P','Q'],true)
+                    ? mb_strtoupper($entry['name']) : $entry['name'];
+                elseif ($allowsCustom && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE && in_array($key,['P','Q'],true)) {
+                    workspace_require('catalog',(string)$binding,'edit',$t['id']);
+                    $name=workspace_catalog_validate_name($value);
+                    $reference=workspace_undo_exclude(static function () use ($binding,$name): int {
+                        wquery('INSERT INTO catalog_entries(catalog_id,name,normalized) VALUES(?,?,?)',
+                            [$binding,$name,vitrine_catalog_key($name)]);
+                        return (int)workspace_db()->lastInsertId();
+                    });
+                    workspace_audit(['tableId'=>$t['id'],'category'=>'catalog','label'=>next_label($t['columns'],$key),
+                        'action'=>'create','after'=>['name'=>$name,'_historyCatalogId'=>$binding]]);
+                }
             }
         }
         $statusId=$key==='A' ? ($body['statusId']??null) : null;
@@ -1363,7 +1402,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         $catalogStyle=[];
         if ($t['slug']==='vyvoz' && ($link['kind']??null)==='unload-points') {
             $catalogStyle=['catalogFill'=>$tripUnloadView===null ? ($entry['color']??null) : $tripUnloadView['color']];
-        } elseif(vitrine_catalog_uses_cell_fill($link['kind']??'')){
+        } elseif(vitrine_catalog_uses_cell_fill($link['kind']??'') ||
+            (!empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE && $key==='AU')){
             if(!$historicalCatalog&&!$entry&&$value!=='')$entry=vitrine_find_catalog_entry($binding,$value,$link['kind']==='terminals-main');
             $catalogStyle=['catalogFill'=>$entry['color']??null];
         }
@@ -1446,6 +1486,13 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                 if ($key==='O') unset($values['tripVehicleBrands']);
             }
         }
+        if ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && $key==='A' && $writeValue && !$body['reset'] && $action!=='undo') {
+            $derived['dependentCells']=workspace_international_request_stage($t,$r,$values,$value,$u,$request,$operation);
+        }
+        if (!empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE &&
+            $key==='B' && $writeValue && !$body['reset'] && $action!=='undo') {
+            $derived['dependentCells']=workspace_international_fill_from_request($t,$r,$values,$value,$u,$request,$operation);
+        }
         if ($key==='Y' && $t['slug']==='vyvoz' && ($writeValue || $expenseVatChanged)) {
             if ($expenseMarginOverride) $values['tripExpenseMarginOverride']=true;
             else unset($values['tripExpenseMarginOverride']);
@@ -1493,7 +1540,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         if ($key==='M' && !$clear && $value===$before && !$reference && !empty($priorPoint)) $reference=$priorPoint;
         $status=$statusId?wquery('SELECT color FROM catalog_entries WHERE id=?',[$statusId])->fetch():null;
         $rowActionPatch=[];
-        if (($t['slug']==='vyvoz' && $key==='A') || $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
+        if (($t['slug']==='vyvoz' && $key==='A') || workspace_international_table($t['slug'])) {
             $savedRow=wquery('SELECT id,updated_at,archived,values_json FROM records WHERE id=?',[$r['id']])->fetch();
             $rowActionPatch=['rowToken'=>workspace_table_row_token($savedRow),'rowVersion'=>$savedRow['updated_at']];
         }
