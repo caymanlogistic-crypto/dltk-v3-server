@@ -63,10 +63,24 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
         'carrier'=>['carrierKpp','carrierEdo'], 'consignee'=>['consigneeKpp','consigneeEdo'],
     ];
     $identities=[];
+    $requiredConfirmation=[];
     foreach ($partyFields as $party=>$credentials) {
         $inn=$party.'Inn';
         $original=[$sources[$party]??'',$sources[$inn]??''];
-        $current=[$values[$party]??'',$values[$inn]??''];
+        $name=$values[$party]??'';
+        $nameIdentity=hash('sha256',wjson($name));
+        $identities[$inn]=$nameIdentity;
+        if (!array_key_exists($inn,$edits)) {
+            $hasManualInn=array_key_exists($inn,$saved);
+            if ($hasManualInn && ($input['partyIdentities'][$inn]??null)!==$nameIdentity) $previous[$inn]=$saved[$inn];
+            if ($name!==$original[0] && (!$hasManualInn || array_key_exists($inn,$previous))) {
+                $values[$inn]='';
+                $requiredConfirmation[$inn]=true;
+            } elseif (array_key_exists($inn,$previous)) {
+                $values[$inn]=$original[1];
+            }
+        }
+        $current=[$name,$values[$inn]??''];
         $identity=hash('sha256',wjson($current));
         foreach ($credentials as $field) {
             $identities[$field]=$identity;
@@ -79,7 +93,7 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
             }
         }
     }
-    return [$values,$previous,$identities];
+    return [$values,$previous,$identities,$requiredConfirmation];
 }
 
 function workspace_trip_etrn_validate_field(string $name,string $value): string {
