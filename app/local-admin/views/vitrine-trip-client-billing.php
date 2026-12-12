@@ -4,10 +4,10 @@ $billing=$data['billing'];
 $params=['table'=>'vyvoz','tripView'=>'client-billing'];
 $filters=array_filter(['billingClient'=>$billing['client'],'q'=>$billing['search']]);
 $billingUrl=static fn(array $query): string=>$viewUrl('/vitrine?'.http_build_query($query,'','&',PHP_QUERY_RFC3986));
-$labels=['Рейс','Дата загрузки','Контейнер','Клиент','Готовность','Сумма клиенту','Счёт 1С','Черновик Диадока'];
+$labels=TRIP_BILLING_COLUMNS;
 $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем результат','rejected'=>'Ошибка сохранения','saved'=>'Сохранён'];
 ?>
-<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" data-trip-billing-toolbar aria-label="Управление таблицей">
+<section class="vitrine-catalog-toolbar" aria-label="Управление таблицей">
   <h1>Таблица: <strong><?= $escape($currentTable['title']) ?></strong></h1>
   <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
     <?php $first=true; foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
@@ -15,13 +15,17 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
       $selected=$view==='client-billing';
     ?>
       <?php if (!$first): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; $first=false; ?>
-      <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($billingUrl(['table'=>'vyvoz','tripView'=>$view?:'main'])) ?>"
-        <?= $selected ? 'aria-current="page"' : '' ?>><?= $selected ? '<strong>'.$escape($label).'</strong>' : $escape($label) ?></a>
+      <span class="vitrine-catalog-actions">
+        <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($billingUrl(['table'=>'vyvoz','tripView'=>$view?:'main'])) ?>"
+          <?= $selected ? 'aria-current="page"' : '' ?>><?= $selected ? '<strong>'.$escape($label).'</strong>' : $escape($label) ?></a>
+        <?php if ($selected): $settingsViewLabel=$label; require __DIR__.'/vitrine-grid-settings-button.php'; endif; ?>
+      </span>
     <?php endforeach; ?>
   </nav>
   <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>" data-trip-billing-filter>
     <input type="hidden" name="table" value="vyvoz">
     <input type="hidden" name="tripView" value="client-billing">
+    <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
     <label data-trip-billing-client>
       <span class="vitrine-sr-only">Клиент</span>
       <select class="field-input" name="billingClient" aria-label="Клиент">
@@ -43,32 +47,51 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
   data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
   <section class="table-card vitrine-table-card" aria-label="Выставление клиентам">
     <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
-      <table class="table vitrine-table" aria-label="Выставление клиентам">
+      <table class="table vitrine-table" aria-label="Выставление клиентам" data-freeze-columns>
+        <colgroup><col class="vitrine-row-column"><?php foreach (array_slice($labels,1) as $letter=>$label): ?><col data-column="<?= $escape($letter) ?>"><?php endforeach; ?></colgroup>
         <thead><tr>
-          <?php foreach ($labels as $index=>$label): ?>
-          <th scope="col"<?= $index===0 ? ' class="vitrine-row-number"' : '' ?>><span class="vitrine-column-label"><?= $escape($label) ?></span></th>
+          <th scope="col" class="vitrine-row-number"><?= $escape($labels['A']) ?></th>
+          <?php foreach (array_slice($labels,1) as $letter=>$label): ?>
+          <th scope="col" data-column="<?= $escape($letter) ?>">
+            <span class="vitrine-column-letter"><?= $escape($letter) ?></span>
+            <div class="display-column-controls">
+              <button type="button" class="display-column-hide" data-column-hide
+                aria-label="<?= $escape('Скрыть столбец '.$label) ?>" aria-haspopup="dialog">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 18 18M10.6 10.7a2 2 0 0 0 2.7 2.7M9.2 5.3a10.8 10.8 0 0 1 2.8-.4c6 0 10 7.1 10 7.1a17.4 17.4 0 0 1-2.7 3.4M6.3 6.3A18.3 18.3 0 0 0 2 12s4 7.1 10 7.1c1.6 0 3-.5 4.3-1.2"/></svg>
+              </button>
+              <button type="button" class="display-column-drag" data-column-drag
+                aria-label="<?= $escape('Переместить столбец '.$label) ?>" aria-keyshortcuts="ArrowLeft ArrowRight">
+                <?php require __DIR__.'/vitrine-drag-grip.php'; ?>
+              </button>
+              <button type="button" class="display-column-pin" data-column-pin aria-pressed="false"
+                aria-label="<?= $escape('Закрепление столбца '.$label) ?>">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5m-7-5v-1a2 2 0 0 1 1.1-1.8l1.8-.9A2 2 0 0 0 9 11.5V6H8a2 2 0 0 1 0-4h8a2 2 0 0 1 0 4h-1v5.5a2 2 0 0 0 1.1 1.8l1.8.9A2 2 0 0 1 19 16v1z"/></svg>
+              </button>
+            </div>
+            <span class="vitrine-column-label"><?= $escape($label) ?></span>
+          </th>
           <?php endforeach; ?>
         </tr></thead>
         <tbody>
         <?php foreach ($billing['rows'] as $row): ?>
-          <tr data-trip-billing-row="<?= (int)$row['id'] ?>">
+          <tr data-trip-billing-row="<?= (int)$row['id'] ?>" data-vitrine-row>
             <th class="vitrine-row-number" scope="row">
               <?php if ($billing['canPrepare'] && $row['ready']): ?>
-              <label class="checkbox-item">
-                <input type="checkbox" data-billing-select value="<?= (int)$row['id'] ?>" aria-label="<?= $escape('Выбрать рейс '.$row['row']) ?>">
-                <span class="checkbox-mark" aria-hidden="true"></span><?= (int)$row['row'] ?>
+              <label class="checkbox-inline">
+                <input class="field-input" type="checkbox" data-billing-select value="<?= (int)$row['id'] ?>"
+                  aria-label="<?= $escape('Выбрать рейс '.$row['row']) ?>"><?= (int)$row['row'] ?>
               </label>
               <?php else: ?><?= (int)$row['row'] ?><?php endif; ?>
             </th>
-            <td><?= $escape($row['date'] ?: '—') ?></td>
-            <td><?= $escape($row['container'] ?: '—') ?></td>
-            <td><?= $escape($row['client']) ?></td>
-            <td>
+            <td data-column="B"><?= $escape($row['date'] ?: '—') ?></td>
+            <td data-column="C"><?= $escape($row['container'] ?: '—') ?></td>
+            <td data-column="D"><?= $escape($row['client']) ?></td>
+            <td data-column="E">
               <?= $escape($row['status']) ?>
               <?php if ($row['reason']): ?><small class="vitrine-trip-tariff-source"><?= $escape(implode(' · ',$row['reason'])) ?></small><?php endif; ?>
             </td>
-            <td class="registry-ui-number"><?= $row['gross']===null ? '—' : $escape(workspace_trip_amount_label($row['gross']).' ₽') ?></td>
-            <td>
+            <td data-column="F" class="registry-ui-number"><?= $row['gross']===null ? '—' : $escape(workspace_trip_amount_label($row['gross']).' ₽') ?></td>
+            <td data-column="G">
               <?php foreach ($row['documents'] as $document): ?>
               <button type="button" class="vitrine-client-relations-cell" data-billing-open="<?= (int)$document['draft_id'] ?>"
                 aria-haspopup="dialog" aria-controls="trip-client-billing-dialog"><?= $escape($document['onec_number'] ?: 'Черновик №'.$document['draft_id']) ?></button>
@@ -79,7 +102,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
               <?php endforeach; ?>
               <?php if (!$row['documents'] && !$row['legacy']): ?>—<?php endif; ?>
             </td>
-            <td><?php $issued=array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='saved'); ?>
+            <td data-column="H"><?php $issued=array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='saved'); ?>
               <?= $escape($issued ? implode(' · ',array_map(static fn(array $item): string=>$diadocLabels[$item['diadoc_status']],$issued)) : '—') ?></td>
           </tr>
         <?php endforeach; ?>
@@ -89,6 +112,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     </div>
   </section>
 </div>
+<?php require __DIR__.'/vitrine-hide-column-dialog.php'; ?>
 <?php if ($billing['next'] || $billing['before']): ?>
 <nav class="vitrine-catalog-toolbar" aria-label="Страницы рейсов">
   <?php if ($billing['before']): ?><a class="btn btn-secondary analytics-tab" href="<?= $escape($billingUrl($params+$filters)) ?>">К последним</a><?php endif; ?>
