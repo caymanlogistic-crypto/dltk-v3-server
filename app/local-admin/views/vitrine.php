@@ -274,6 +274,11 @@ if ($tripViewFragment) ob_start();
         data-preset="<?= $escape($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??'base') ?>">
   <?php endif; ?>
   <script defer blocking="render" data-vitrine-gate-script src="<?= $escape($viewUrl('/assets/vitrine-tab-gate.js?v=analytics-margin-lock&diagnostic-steps=1')) ?>"></script>
+  <?php $showCarrierInvoiceNotices = workspace_role_matrix_can('trip.carrier-invoices') && workspace_role_matrix_can('trip.carrier-invoice-review'); ?>
+  <?php if ($showCarrierInvoiceNotices): ?>
+  <meta name="carrier-invoice-notice-endpoint" content="<?= $escape($viewUrl('/api/carrier-invoices')) ?>"
+        data-page="<?= $escape($viewUrl('/carrier-invoices')) ?>">
+  <?php endif; ?>
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=legacy-tables')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
@@ -288,9 +293,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1&opening-steps=1')) ?>"></script><?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&ezz-filter-scope=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=carrier-invoice-link'),ENT_QUOTES,'UTF-8') ?>"></script>
-  <?php if (workspace_role_matrix_can('trip.carrier-invoices') && workspace_role_matrix_can('trip.carrier-invoice-review')): ?>
-    <meta name="carrier-invoice-notice-endpoint" content="<?= $escape($viewUrl('/api/carrier-invoices')) ?>"
-          data-page="<?= $escape($viewUrl('/carrier-invoices')) ?>">
+  <?php if ($showCarrierInvoiceNotices): ?>
     <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-invoice-notices.js?v=1')) ?>"></script>
   <?php endif; ?>
   <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>
