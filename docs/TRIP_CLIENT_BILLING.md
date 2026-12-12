@@ -21,7 +21,7 @@
 
 ## Испытательная копия
 
-Применить `deploy/client_invoice_templates.sql`, затем `deploy/trip_client_billing.sql`. Приложению нужны SELECT, INSERT и UPDATE на `trip_client_billing`, SELECT, INSERT и DELETE на `trip_client_billing_sources`, SELECT и INSERT на `trip_client_billing_claims` и текущие права на таблицы шаблонов и черновиков.
+Применить `deploy/client_invoice_templates.sql`, затем `deploy/trip_client_billing.sql`. Приложению нужны SELECT, INSERT и UPDATE на `trip_client_billing`, SELECT, INSERT и DELETE на `trip_client_billing_sources` и `trip_client_billing_claims` и текущие права на таблицы шаблонов и черновиков.
 
 В приватном каталоге учебного экземпляра `trip-client-billing-products.json` содержит соответствия ключей начислений UUID услуг 1С. Ключ уровня клиента задаётся ID справочника. Для утверждённых общих соответствий предусмотрен `default`. Сервис проверяет, что позиция активна в номенклатуре и присутствует в применяемом шаблоне.
 
