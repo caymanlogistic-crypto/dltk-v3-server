@@ -94,6 +94,8 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             <td data-column="G">
               <?php foreach ($row['documents'] as $document): ?>
               <button type="button" class="vitrine-client-relations-cell" data-billing-open="<?= (int)$document['draft_id'] ?>"
+                <?php if ($document['onec_status']==='pending'): ?>data-billing-reserved<?php endif; ?>
+                <?php if ($document['onec_status']==='saved'): ?>data-billing-diadoc="<?= $escape($document['diadoc_status']) ?>"<?php endif; ?>
                 aria-haspopup="dialog" aria-controls="trip-client-billing-dialog"><?= $escape($document['onec_number'] ?: 'Черновик №'.$document['draft_id']) ?></button>
               <?php endforeach; ?>
               <?php foreach ($row['legacy'] as $number): ?>

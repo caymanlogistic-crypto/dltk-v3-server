@@ -288,31 +288,46 @@
     title.focus();
   }
 
-  function markIssued() {
+  function markIssued(previousStatus) {
     if (['ready','rejected'].includes(state.onec)) return;
-    delete resume.id;
-    delete resume.request;
-    for (const id of state.details.tripSources.map(line => line.record)) {
+    if (resume.id === state.id) {
+      delete resume.id;
+      delete resume.request;
+    }
+    const newIssue = ['ready','rejected'].includes(previousStatus);
+    const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён'};
+    for (const id of new Set(state.details.tripSources.map(line => line.record))) {
       const row = grid.querySelector('[data-trip-billing-row="' + id + '"]');
       if (!row) continue;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'vitrine-client-relations-cell';
       button.dataset.billingOpen = state.id;
+      button.setAttribute('aria-haspopup','dialog');
+      button.setAttribute('aria-controls',dialog.id);
+      if (state.onec === 'pending') button.dataset.billingReserved = '';
+      if (state.onec === 'saved') button.dataset.billingDiadoc = state.diadoc;
       button.textContent = state.onecNumber || 'Черновик №' + state.id;
       const billCell = row.querySelector('[data-column="G"]');
       const previous = billCell.querySelector('[data-billing-open="' + state.id + '"]');
       if (previous) previous.replaceWith(button);
       else {
         if (billCell.textContent.trim() === '—') billCell.textContent = '';
-        billCell.append(button);
+        billCell.prepend(button);
       }
-      const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён'};
-      row.querySelector('[data-column="H"]').textContent = diadocStates[state.diadoc];
-      const check = row.querySelector('[data-billing-select]');
-      if (check) check.closest('label').replaceWith(document.createTextNode(check.getAttribute('aria-label').split(' ').at(-1)));
-      row.querySelector('[data-column="E"]').textContent = state.onec === 'saved' ? 'Счёт выставлен' : 'Услуги зарезервированы';
-      chosen.delete(id);
+      const diadoc = [...billCell.querySelectorAll('[data-billing-diadoc]')].map(item => diadocStates[item.dataset.billingDiadoc]);
+      row.querySelector('[data-column="H"]').textContent = diadoc.join(' · ') || '—';
+      const status = row.querySelector('[data-column="E"]');
+      const reserved = billCell.querySelector('[data-billing-reserved]');
+      if (newIssue) {
+        const check = row.querySelector('[data-billing-select]');
+        if (check) check.closest('label').replaceWith(document.createTextNode(check.closest('label').textContent.trim()));
+        status.textContent = reserved ? 'Услуги зарезервированы' : 'Счёт выставлен';
+        row.querySelector('[data-column="F"]').textContent = '—';
+        chosen.delete(id);
+      } else if (previousStatus === 'pending' && !reserved && status.textContent.trim() === 'Услуги зарезервированы') {
+        status.textContent = 'Счёт выставлен';
+      }
     }
     remember();
   }
@@ -424,7 +439,7 @@
         for (const item of state.details.tripSources) chosen.add(item.record);
         remember();
       }
-      markIssued();
+      markIssued(previousStatus);
       render();
       title.focus();
     } catch (error) { showError(error); }

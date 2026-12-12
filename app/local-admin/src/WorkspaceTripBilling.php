@@ -177,7 +177,7 @@ function trip_billing_saved_by_record(array $ids): array {
 function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null): array {
     if (!$records) return [];
     $numbers=array_map('intval',array_column($records,'row_num'));
-    $fields=array_fill_keys(['A','B','E','F','H','X','BL','DC','CU','CV','CY','CZ','DJ','DK','BF',
+    $fields=array_fill_keys(['A','B','E','F','H','X','BL','DC','CU','CV','CY','CZ','DJ','DK','BF','BM','BN','BP','BQ',
         ...array_keys(TRIP_BILLING_TRANSPORT_EXTRAS),...WORKSPACE_TRIP_SERVICE_FIELDS],true);
     $projection=vitrine_data($numbers,false,$fields,$table,false,true);
     $values=array_column($projection['rows'],null,'rowIndex');
@@ -209,24 +209,42 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             if (($v[$document]??'')!=='' || ($v[$sum]??'')!=='') $legacy[$group]=($v[$document]??'') ?: 'Счёт указан во взаиморасчётах';
         }
         $gross=workspace_trip_amount_minor($v['X']??null);
-        $terminal=$data['terminalItems']['client']??[];
-        $extra=[];
+        $terminalItems=$data['terminalItems']??[];
+        $terminal=$terminalItems['client']??[];
+        $amounts=['X'=>$gross,...$terminal];
         foreach (TRIP_BILLING_TRANSPORT_EXTRAS as $key=>$label) {
-            $amount=workspace_trip_amount_minor($v[$key]??null);
-            if ($amount!==null && $amount!==0) $extra[$key]=$amount;
+            $amounts[$key]=workspace_trip_amount_minor($v[$key]??null);
         }
+        $covered=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
+        $amounts=array_filter($amounts,static fn(?int $amount,string $key): bool=>
+            !isset($covered[$key]) && !isset($legacy[trip_billing_service_group($key)]) && $amount!==null && $amount!==0,
+            ARRAY_FILTER_USE_BOTH);
+        $incompleteExtras=[];
+        foreach (['BO'=>['BM','BN'],'BR'=>['BP','BQ']] as $key=>[$quantityField,$rateField]) {
+            if (!isset($covered[$key]) && !isset($legacy[trip_billing_service_group($key)])
+                && workspace_trip_amount_minor($v[$quantityField]??null)>0 && workspace_trip_amount_minor($v[$rateField]??null)===null) {
+                $incompleteExtras[]='Укажите ставку для «'.TRIP_BILLING_TRANSPORT_EXTRAS[$key].'»';
+            }
+        }
+        $missingTransport=!isset($covered['X']) && !isset($legacy['transport']) && ($gross===null || $gross<=0);
+        $terminalCharges=array_filter($terminalItems['terminal']??[]);
+        $terminalTotals=array_map('trim',explode(' / ',$v['BL']??''));
+        $unknownTerminalCharges=(bool)array_filter($terminalTotals,static fn(string $total): bool=>
+            !in_array($total,['','—'],true) && workspace_trip_amount_minor($total)!==0);
+        $missingTerminal=!isset($legacy['terminal']) && !$terminal
+            && (array_diff_key($terminalCharges,$covered) || (!$terminalCharges && $unknownTerminalCharges));
         $cancelled=workspace_trip_cancelled_name($v['A']??'');
         if ($cancelled) $reason[]='Рейс отменён';
-        if (empty($v['F'])) $reason[]='Укажите дату загрузки';
-        if (empty($v['H'])) $reason[]='Укажите контейнер';
-        if ($gross===null || $gross<=0) $reason[]='Укажите доход перевозки';
-        if (!in_array($v['BL']??'',['','—'],true) && !$terminal) $reason[]='Завершите расчёт дохода ТО';
-        if ($templateError!=='') $reason[]=$templateError;
+        if ($amounts || $missingTransport || $missingTerminal || $incompleteExtras) {
+            if (empty($v['F'])) $reason[]='Укажите дату загрузки';
+            if (empty($v['H'])) $reason[]='Укажите контейнер';
+            if ($missingTransport) $reason[]='Укажите доход перевозки';
+            if ($missingTerminal) $reason[]='Завершите расчёт дохода ТО';
+            array_push($reason,...$incompleteExtras);
+            if ($templateError!=='') $reason[]=$templateError;
+        }
         $lines=[];
-        foreach (['X'=>$gross,...$terminal,...$extra] as $key=>$amount) {
-            $claim=$allClaims[$key]??null;
-            if ($amount===null || $amount===0 || ($claim!==null && (int)$claim['draft_id']!==$draftId)
-                || isset($legacy[trip_billing_service_group($key)]) || $template===null) continue;
+        foreach ($template===null ? [] : $amounts as $key=>$amount) {
             $label=match ($key) {
                 'X'=>'Перевозка', 'BF'=>'Хранение',
                 default=>TRIP_BILLING_TRANSPORT_EXTRAS[$key]??$columns[$key]??$key,
@@ -251,17 +269,19 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $documents=array_values(array_column($allClaims,null,'draft_id'));
         if (!$lines && !$documents && !$legacy && !$reason) $reason[]='Нет услуг к выставлению';
         $ready=!$reason && (bool)$lines;
+        $totals=$ready ? client_invoice_totals(array_column($lines,'line')) : null;
         $state=match (true) {
             $cancelled=>'Отменён',
             $ready=>'Готов',
             (bool)$reason=>'Нужно заполнить',
+            in_array('pending',array_column($documents,'onec_status'),true)=>'Услуги зарезервированы',
             in_array('saved',array_column($documents,'onec_status'),true) || (bool)$legacy=>'Счёт выставлен',
             default=>'Услуги зарезервированы',
         };
         if (isset($saved[$id])) $documents[]=$saved[$id];
         $rows[$id]=['id'=>$id,'row'=>$number,'date'=>$v['F']??'','container'=>$v['H']??'','client'=>$client['name'],
             'ready'=>$ready,'status'=>$state,'reason'=>array_values(array_unique($reason)),
-            'gross'=>$gross===null ? null : $gross+array_sum($terminal)+array_sum($extra),'legacy'=>array_values($legacy),
+            'gross'=>workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
             'documents'=>$documents,'lines'=>$lines];
     }
     return [$rows,$template];
