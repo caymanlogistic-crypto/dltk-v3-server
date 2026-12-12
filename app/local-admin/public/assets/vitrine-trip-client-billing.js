@@ -254,8 +254,11 @@
     back.hidden = !editing && !confirming;
     close.hidden = editing || confirming;
     primary.hidden = !state.canIssue || !state.transport || state.diadoc === 'saved';
-    primary.textContent = state.onec === 'saved' ? 'Сохранить черновик Диадока'
-      : (state.onec === 'pending' ? 'Проверить счёт в 1С' : 'Выставить счёт');
+    if (state.onec === 'saved') {
+      primary.textContent = state.diadoc === 'pending' ? 'Проверить черновик Диадока' : 'Сохранить черновик Диадока';
+    } else {
+      primary.textContent = state.onec === 'pending' ? 'Проверить счёт в 1С' : 'Выставить счёт';
+    }
     if (confirming) back.textContent = 'К черновику';
     else back.textContent = 'К отбору';
   }
