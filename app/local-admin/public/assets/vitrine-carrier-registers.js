@@ -1051,7 +1051,8 @@
       cash(item.amount),cash(item.unallocated),
       item.needsReview ? 'Списание изменилось. Нужна проверка' : 'Распределён']));
     for (const payment of data.suggestions) {
-      const state=node('span',payment.canAuto ? 'Совпало назначение' : 'Нужна проверка');
+      const state=node('span',payment.canAuto ? 'Совпало назначение' :
+        payment.assignedInvoices.includes(register.id) ? 'Остаток можно распределить на другой счёт' : 'Нужна проверка');
       if (data.canAllocate && payment.confirmed) {
         const allocate=button('Распределить',()=>chooseAllocation(payment,data,allocate));
         state.append(' ',allocate);
@@ -1091,7 +1092,7 @@
       const {registers}=await api('list',null,{q:register.carrier,tab:'invoices'});
       if (viewVersion!==startedIn) return;
       const available=registers.filter(item=>item.status==='posted' && item.carrier_name===register.carrier &&
-        Number(item.total_minor)>Number(item.paid_minor));
+        !payment.assignedInvoices.includes(Number(item.id)) && Number(item.total_minor)>Number(item.paid_minor));
       const controls=available.map(item=>{
         const label=node('label','Счёт №'+item.invoice_number+' · '+item.number,'vitrine-tariff-edition');
         const amount=input('allocation','',label.textContent,'decimal');

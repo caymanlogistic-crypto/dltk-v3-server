@@ -86,8 +86,21 @@ function workspace_carrier_payment_rows(int $id): array {
                 || $payment['amount']<=(int)$record['allocated']) continue;
             $matches=workspace_carrier_payment_invoice_candidates($invoice,(int)$register['carrier_id'],
                 workspace_carrier_payment_reference($payment));
+            $assigned=[];
+            if ((int)$record['allocated']>0) {
+                foreach (wquery('SELECT register_id FROM carrier_invoice_allocations WHERE payment_key=? AND payment_hash=?',
+                    [$record['record_key'],$record['payload_hash']])->fetchAll(PDO::FETCH_COLUMN) as $linkedId) {
+                    try {
+                        workspace_carrier_register_read((int)$linkedId);
+                        $assigned[]=(int)$linkedId;
+                    } catch (ApiError $error) {
+                        if ($error->publicCode!=='not_found') throw $error;
+                    }
+                }
+            }
             $suggestions[]=$payment+['available'=>$payment['amount']-(int)$record['allocated'],'matchesInvoice'=>in_array($id,$matches,true),
-                'canAuto'=>$matches===[$id] && !$record['hasHistory'] && $payment['amount']<=(int)$invoice['total_minor']-$paid];
+                'assignedInvoices'=>$assigned,'canAuto'=>$matches===[$id] && !$record['hasHistory']
+                    && $payment['amount']<=(int)$invoice['total_minor']-$paid];
             if (count($suggestions)>=200) break;
         }
     }
