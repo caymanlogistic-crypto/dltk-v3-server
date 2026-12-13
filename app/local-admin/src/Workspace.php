@@ -745,6 +745,26 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
+        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox'],true)) {
+            require_once __DIR__.'/WorkspaceCrone.php';
+            crone_require_admin();
+            $GLOBALS['workspaceCarrierInvoicesView']=true;
+            $_GET['tab']=match ($_GET['table']) {
+                'carrier-registers'=>'registers','carrier-invoice-adjustments'=>'adjustments','carrier-received-inbox'=>'incoming',default=>'invoices',
+            };
+            require_once __DIR__.'/WorkspaceCarrierRegisters.php';
+            header('Cache-Control: no-store');
+            $grid=workspace_carrier_register_grid(workspace_carrier_registers_access());
+            json_response(workspace_preferences($grid,$method==='POST' ? wbody() : null));
+        }
+        if (in_array($_GET['table']??null,['terminal-invoices','terminal-invoice-lines','terminal-received-invoices'],true)) {
+            require_once __DIR__.'/WorkspaceCrone.php';
+            crone_require_admin();
+            require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
+            header('Cache-Control: no-store');
+            $grid=terminal_invoice_grid($_GET['table']==='terminal-invoice-lines',$_GET['table']==='terminal-received-invoices');
+            json_response(terminal_invoice_preferences($grid,$method==='POST' ? wbody() : null));
+        }
         $directory=vitrine_directory_requested();
         $model=$directory ? workspace_directory_grid_model($directory) : workspace_trip_view_grid(workspace_table());
         $body=$method==='POST'?wbody():null;

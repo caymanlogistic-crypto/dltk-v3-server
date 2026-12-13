@@ -1,0 +1,79 @@
+<?php
+declare(strict_types=1);
+$searchValue=workspace_carrier_register_search_query();
+$filter=($_GET['fromTrip']??null)==='1';
+$document=array_key_exists('document',$_GET);
+$documentId=filter_var($_GET['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+$query=['tab'=>'incoming'];
+if ($searchValue!=='') $query['q']=$searchValue;
+if ($filter) $query['fromTrip']='1';
+if ($systemLayout) $query['layoutScope']='system';
+$back=$query;
+$before=filter_var($_GET['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+if ($before) $back['before']=$before;
+$toggle=$query;
+if ($filter) unset($toggle['fromTrip']); else $toggle['fromTrip']='1';
+$carrierInboxView=true;
+require __DIR__.'/vitrine-hide-column-dialog.php';
+?>
+<section class="vitrine-grid-region" data-carrier-received-inbox
+    data-endpoint="<?= $escape($viewUrl('/api/carrier-received-inbox')) ?>"
+    data-page="<?= $escape($viewUrl('/carrier-invoices')) ?>" data-trip-page="<?= $escape($viewUrl('/vitrine')) ?>" aria-label="Полученные счета перевозчиков">
+  <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды Автовывоза">
+    <h1>Таблица: <strong>Автовывоз</strong></h1>
+    <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
+  </section>
+  <section class="vitrine-catalog-toolbar" aria-label="Счета перевозчиков">
+    <nav class="vitrine-catalog-actions" aria-label="Счета и реестры">
+      <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?tab=incoming')) ?>" aria-current="page"><strong>Полученные счета</strong></a>
+      <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?tab=invoices')) ?>">Счета</a>
+      <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?tab=registers')) ?>">Реестры</a>
+      <?php if (workspace_role_matrix_can('trip.carrier-invoice-adjustments')): ?>
+      <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?tab=adjustments')) ?>">Согласованные превышения</a>
+      <?php endif; ?>
+    </nav>
+    <?php if ($document): ?>
+    <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?'.http_build_query($back)).($documentId ? '#carrier-inbox-document-'.$documentId : '')) ?>">К полученным счетам</a>
+    <?php else: ?>
+    <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/carrier-invoices')) ?>" data-carrier-inbox-search>
+      <input type="hidden" name="tab" value="incoming">
+      <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
+      <?php if ($filter): ?><input type="hidden" name="fromTrip" value="1"><?php endif; ?>
+      <?php $searchLabel='Документ, перевозчик или контейнер'; $searchProgress='Поиск…'; require __DIR__.'/vitrine-search-field.php'; ?>
+      <button class="btn btn-secondary" type="submit">Найти</button>
+      <a class="btn <?= $filter ? 'btn-primary' : 'btn-secondary' ?> analytics-tab" data-carrier-inbox-cutoff
+         href="<?= $escape($viewUrl('/carrier-invoices?'.http_build_query($toggle))) ?>">
+        <?= $filter ? 'Показать все даты' : 'Рейсы с 09.12.2026' ?>
+      </a>
+      <?php $settingsViewLabel='Полученные счета'; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+    </form>
+    <?php endif; ?>
+  </section>
+  <?php if ($document): ?>
+  <section class="vitrine-catalog-toolbar" aria-label="Входящий документ">
+    <h2 tabindex="-1" data-carrier-inbox-title>Входящий документ</h2>
+    <span data-carrier-inbox-meta></span>
+    <div class="vitrine-grid-tools">
+      <button class="btn btn-primary" type="button" data-carrier-inbox-recognize hidden>Распознать документ</button>
+    </div>
+  </section>
+  <div class="vitrine-message" data-carrier-inbox-message role="status" hidden></div>
+  <div class="vitrine-catalog-toolbar" data-carrier-inbox-files hidden aria-label="Оригинал и приложения"></div>
+  <section class="table-card vitrine-table-card" aria-label="Возможные рейсы">
+    <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Строки документа">
+      <table class="table vitrine-table">
+        <thead><tr><th scope="col">Строка</th><th scope="col">Контейнер</th><th scope="col">Дата по документу</th>
+          <th scope="col">Возможный рейс</th><th scope="col">Результат</th></tr></thead>
+        <tbody data-carrier-inbox-lines></tbody>
+      </table>
+    </div>
+  </section>
+  <?php else: ?>
+  <?php if ($filter): ?><p class="vitrine-message" role="status">Скрыты документы, которые относятся только к рейсам до 09.12.2026. Сомнительные связи остаются на проверке.</p><?php endif; ?>
+  <div class="vitrine-message" data-carrier-inbox-message role="status" hidden></div>
+  <?php require __DIR__.'/vitrine-table.php'; ?>
+  <nav class="vitrine-catalog-toolbar" data-carrier-inbox-more hidden aria-label="Следующая страница">
+    <a class="btn btn-secondary analytics-tab">Следующие документы</a>
+  </nav>
+  <?php endif; ?>
+</section>

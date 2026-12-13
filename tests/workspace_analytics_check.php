@@ -72,6 +72,8 @@ foreach ([
     [['raw_status'=>'Отменён'],true],
     [['raw_status'=>'Отмена'],true],
     [['raw_status'=>'отмена загрузки'],false],
+    [['raw_status'=>1],false],
+    [['raw_status'=>'Отмена','status_edited'=>true,'edited_status'=>1],false],
     [['raw_status'=>'Сдан','status_edited'=>1,'edited_status'=>'Сдан','selected_status'=>'Отмена'],true],
     [['raw_status'=>'Сдан','status_edited'=>1,'edited_status'=>'Отменён'],true],
     [['raw_status'=>'Отмена','status_edited'=>1,'edited_status'=>'В пути','selected_status'=>'В пути'],false],
