@@ -151,10 +151,10 @@
     const date = result.date?.split('-').reverse().join('.');
     summary.textContent = ['Рейс '+result.row,result.container,date,result.trial ? 'Учебный контур' : ''].filter(Boolean).join(' · ');
     summary.hidden = false;
-    status.textContent = result.editable && !result.stage.label ? '' : result.statusLabel;
+    status.textContent = result.statusLabel;
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
-    if (result.owner==='unknown') {
+    if (result.owner==='unknown' && !result.cancelled) {
       status.append(node('small',' · Сверьте грузоотправителя в «Основном». Если поле недоступно, передайте номер рейса ответственному.','cell-muted'));
     }
     status.hidden = !status.textContent;

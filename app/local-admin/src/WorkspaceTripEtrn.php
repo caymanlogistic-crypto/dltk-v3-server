@@ -200,12 +200,12 @@ function workspace_trip_etrn_confirmed_snapshot(array $snapshot,?array $previous
     return $snapshot;
 }
 
-function workspace_trip_etrn_cell_label(string $owner,array $stage,bool $canPrepare,bool $cancelled): string {
+function workspace_trip_etrn_form_label(string $owner,array $stage,bool $canPrepare,bool $cancelled): string {
+    if ($cancelled && $stage['label']==='') return 'Рейс отменён';
     if ($owner==='client') return 'Оформляет клиент'.($stage['label']!=='' ? ' · '.$stage['label'] : '');
-    if ($owner==='unknown') return 'Уточнить оформителя'.($stage['label']!=='' ? ' · '.$stage['label'] : '');
+    if ($owner==='unknown') return 'Оформитель не определён'.($stage['label']!=='' ? ' · '.$stage['label'] : '');
     if ($stage['label']!=='') return $stage['label'];
-    if ($cancelled) return 'Рейс отменён';
-    return $canPrepare ? 'Подготовить черновик' : 'Т1 не создан';
+    return $canPrepare ? 'Оформляет ДЛТК' : 'Оформляет ДЛТК · Нет права на подготовку Т1';
 }
 
 function workspace_trip_etrn_status_entries(array $table): array {
@@ -227,7 +227,6 @@ function workspace_trip_etrn_rows(array $data): array {
     $wanted=array_values(array_filter(array_column($data['rows'],'rowIndex'),static fn(int $id): bool=>$id>0));
     $records=array_column(vitrine_requested_records($table,workspace_trip_etrn_manifest($table,$wanted),false),null,'row_num');
     $candidates=workspace_trip_etrn_mirror_candidates($records);
-    $canDraft=workspace_role_matrix_can('trip.etrn.prepare');
     $statuses=workspace_trip_etrn_status_entries($table);
     foreach ($data['rows'] as $key=>&$row) {
         $id=$row['rowIndex'];
@@ -243,10 +242,9 @@ function workspace_trip_etrn_rows(array $data): array {
         if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
         $stage=workspace_trip_etrn_stage($doc,$owner);
         $cancelled=!empty($row['tripCancelled']);
-        $canPrepare=$owner==='dltk' && $canDraft && !$cancelled;
-        $action=!$foreign && (($doc && $doc['phase']!=='discarded') || $canPrepare || $owner!=='dltk');
+        $action=!$foreign && (!$cancelled || $stage['label']!=='');
         $row['values']['DW']=(string)$id;
-        $label=workspace_trip_etrn_cell_label($owner,$stage,$canPrepare,$cancelled);
+        $label=workspace_trip_etrn_cell_label($stage,$action,$cancelled);
         $status=workspace_trip_etrn_cell_status($label,$statuses);
         $row['values']['DY']=$status['label'];
         $row['catalogFills']['DY']=$status['fill'];
@@ -344,13 +342,14 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         }
     }
     $stage=workspace_trip_etrn_stage($doc,$owner);
-    $label=workspace_trip_etrn_cell_label($owner,$stage,$canDraft,$cancelled);
+    $label=workspace_trip_etrn_cell_label($stage,true,$cancelled);
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources,$observerDetails,$routeDetails])),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
-        'stage'=>$stage,'statusLabel'=>$label,'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
+        'stage'=>$stage,'statusLabel'=>workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
+        'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
         'fields'=>(object)$fields,'observers'=>$observerDetails,'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
-        'editable'=>$editable,'kppSyncKey'=>$kppSyncKey,
+        'editable'=>$editable,'cancelled'=>$cancelled,'kppSyncKey'=>$kppSyncKey,
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
         'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,

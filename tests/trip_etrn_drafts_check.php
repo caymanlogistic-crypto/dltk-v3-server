@@ -21,8 +21,19 @@ $statuses=[];
 foreach (['СЭТ (сделать ЭТРН)'=>'#CFE9E4','Ждём водителя'=>'#F7F2D2','Завершена'=>'invalid'] as $name=>$color) {
     $statuses[vitrine_catalog_key($name)]=['name'=>$name,'color'=>$color];
 }
-expect_etrn(workspace_trip_etrn_cell_status('Подготовить черновик',$statuses)===['label'=>'СЭТ (сделать ЭТРН)','fill'=>'#CFE9E4'],
-    'Use the catalogue action label and fill for preparation');
+expect_etrn(workspace_trip_etrn_cell_status('Выпустить ЭТрН',$statuses)===['label'=>'Выпустить ЭТрН','fill'=>'#CFE9E4'],
+    'Keep the release action label and reuse the configured preparation color');
+$firstTitle=['label'=>''];
+foreach (['dltk'=>'Оформляет ДЛТК','client'=>'Оформляет клиент','unknown'=>'Оформитель не определён'] as $owner=>$formLabel) {
+    expect_etrn(workspace_trip_etrn_form_label($owner,$firstTitle,$owner==='dltk',false)===$formLabel,
+        'The first-title form explains '.$owner);
+}
+expect_etrn(workspace_trip_etrn_cell_label($firstTitle,true,false)==='Выпустить ЭТрН'
+    && workspace_trip_etrn_cell_label($firstTitle,false,false)==='Т1 не создан'
+    && workspace_trip_etrn_cell_label($firstTitle,true,true)==='Рейс отменён',
+    'Offer a common opening action for active trips and preserve inaccessible and cancelled states');
+expect_etrn(workspace_trip_etrn_cell_label(['label'=>'Ждём получателя · Т3'],true,false)==='Ждём получателя · Т3',
+    'An existing title keeps its status in the grid');
 expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses)===['label'=>'Ждём водителя · Т4','fill'=>'#F7F2D2'],
     'A matching base status uses the configured fill and retains its title');
 expect_etrn(workspace_trip_etrn_cell_status('На проверке · Т1',$statuses)===['label'=>'На проверке · Т1','fill'=>''],
