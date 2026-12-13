@@ -89,7 +89,17 @@ function workspace_trip_invoices_read(array $body): array {
         $archive=($_GET['archive']??null)==='1';
         $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=?',[$table['id'],$number,(int)$archive])->fetch();
         if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
-        return workspace_trip_invoice_state($table,$number,$group,$record,$archive);
+        $state=workspace_trip_invoice_state($table,$number,$group,$record,$archive);
+        if (workspace_role_matrix_can('trip.billing.view') && $state['sides']['client']['canViewNumber']) {
+            require_once __DIR__.'/WorkspaceTripBilling.php';
+            try {
+                trip_billing_table();
+                $state['billingLinks']=trip_billing_settlement_links((int)$record['id'],$group);
+            } catch (ApiError $error) {
+                if ($error->httpStatus!==403) throw $error;
+            }
+        }
+        return $state;
     });
 }
 

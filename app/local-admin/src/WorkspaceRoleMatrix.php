@@ -29,6 +29,11 @@ function workspace_role_matrix_rows(): array {
             'Автовывоз'=>[
                 'trip.main'=>['Основное',null],
                 'trip.expenses'=>['Терминальные расходы',null],
+                'trip.carrier-registers'=>['Реестры перевозчиков',['logist','directory_senior_logist',...$admin]],
+                'trip.carrier-invoices'=>['Счета перевозчиков',$super],
+                'trip.terminal-invoices.view'=>['Счета терминалов',$super],
+                'trip.carrier-invoice-adjustments'=>['Согласованные превышения',$super],
+                'trip.billing.view'=>['Выставление клиентам',$super],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню ячейки'=>[
@@ -120,6 +125,14 @@ function workspace_role_matrix_rows(): array {
                 'trip.restore'=>['Восстанавливать рейс из архива',null],
                 'trip.delete'=>['Удалять рейс или выделенные рейсы',null],
                 'trip.invoices'=>['Вводить счета за перевозку и ТО',null],
+                'trip.carrier-invoice-allocate'=>['Распределять оплаты счетов перевозчиков',[]],
+                'trip.carrier-invoice-accept'=>['Принимать счета перевозчиков с корректировкой',[]],
+                'trip.carrier-invoice-prepare'=>['Формировать реестры перевозчиков и вводить реквизиты счёта',[]],
+                'trip.carrier-invoice-review'=>['Сверять счета закреплённых перевозчиков',$super],
+                'trip.carrier-invoice-payments'=>['Просматривать оплаты счетов перевозчиков',$super],
+                'trip.terminal-invoices.approve'=>['Связывать рейсы и согласовывать счета терминалов',$super],
+                'trip.billing.prepare'=>['Готовить счета клиентам',$super],
+                'trip.billing.issue'=>['Выставлять счета клиентам',$super],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],
@@ -262,7 +275,8 @@ function workspace_role_matrix_catalog(string $kind): ?string {
 
 function workspace_role_matrix_trip_view(string $view): string {
     return match ($view) {
-        'terminal-expenses'=>'trip.expenses', 'counterparty-settlements'=>'trip.settlements', default=>'trip.main',
+        'terminal-expenses'=>'trip.expenses', 'counterparty-settlements'=>'trip.settlements',
+        'client-billing'=>'trip.billing.view', default=>'trip.main',
     };
 }
 

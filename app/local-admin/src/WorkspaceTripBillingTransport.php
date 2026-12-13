@@ -1,0 +1,40 @@
+<?php
+declare(strict_types=1);
+
+function trip_billing_transport_enabled(): bool {
+    $runtime=runtime_config();
+    return ($runtime['TRIP_BILLING_TRANSPORT']??'')==='fixture'
+        && in_array(parse_url($runtime['APP_URL'],PHP_URL_HOST),['localhost','127.0.0.1'],true)
+        && str_starts_with($runtime['APP_SESSION_COOKIE'],'dltk_v3_qa_');
+}
+
+function trip_billing_fixture(string $provider,int $draftId,string $operation,array $details,bool $lookup,string $token): array {
+    if (!trip_billing_transport_enabled() || !workspace_db()->inTransaction()) {
+        throw new LogicException('Billing fixture requires an isolated workspace transaction.');
+    }
+    $payloadHash=hash('sha256',wjson($details));
+    $entry=wquery('SELECT payload_hash,result FROM trip_client_billing_fixture_results WHERE draft_id=? AND provider=?',
+        [$draftId,$provider])->fetch();
+    $stored=$entry ? json_decode($entry['result'],true,64,JSON_THROW_ON_ERROR) : null;
+    if (($stored['status']??null)==='saved') {
+        return $entry['payload_hash']===$payloadHash ? $stored : ['status'=>'pending'];
+    }
+    if ($lookup) return ['status'=>'pending'];
+    $config=private_dir().'/trip-client-billing-test.json';
+    $fixtures=is_file($config) ? json_decode(file_get_contents($config),true,64,JSON_THROW_ON_ERROR) : [];
+    $firstSource=$details['tripSources'][0];
+    $behavior=$fixtures[$firstSource['record']][$provider]??'success';
+    if ($behavior==='no-result') return ['status'=>'pending'];
+    $reference=hash('sha256',$provider.':'.$draftId.':'.$operation);
+    $result=$behavior==='reject-once' && $stored===null
+        ? ['status'=>'rejected']
+        : ['status'=>'saved','id'=>'QA-'.strtoupper($provider).'-'.substr($reference,0,24),
+            'number'=>'QA-'.strtoupper(substr($reference,0,10))];
+    $json=wjson($result);
+    $written=wquery('INSERT INTO trip_client_billing_fixture_results (draft_id,provider,payload_hash,result)
+        SELECT draft_id,?,?,? FROM trip_client_billing WHERE draft_id=? AND lease_token=? AND lease_until>UTC_TIMESTAMP(6)
+        ON DUPLICATE KEY UPDATE payload_hash=?,result=?',
+        [$provider,$payloadHash,$json,$draftId,$token,$payloadHash,$json])->rowCount();
+    if ($written===0) throw new ApiError('billing_pending','Допуск к запросу истёк. Откройте актуальный черновик.',409);
+    return $behavior==='lost-once' ? ['status'=>'pending'] : $result;
+}

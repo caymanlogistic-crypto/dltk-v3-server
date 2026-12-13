@@ -22,22 +22,26 @@
   const carrierPrintStyles = {F:4, 'unloading-date':4, G:5, Y:3, J:8, 'idle-overweight':3};
 
   function templateCellStyle(print, row, column) {
-    if (row === 0) return 1;
-    if (row === 2) return print.totals.includes(column) ? 7 : 6;
+    if (row === (print.headerRow ?? 0)) return 1;
+    if (row === (print.totalRow ?? 2)) return print.totals.includes(column) ? 7 : 6;
     return carrierPrintStyles[print.fields[column]] ?? 2;
   }
 
   function worksheet(rows, widths, print) {
     const content = rows.map((row,index) =>
-      '<row r="' + (index + 1) + '"' + (print && index === 0 ? ' ht="26" customHeight="1"' : '') + '>'
+      '<row r="' + (index + 1) + '"' + (print && index === (print.headerRow ?? 0) ? ' ht="26" customHeight="1"' : '') + '>'
       + row.map((value, column) => {
         const attrs = print ? ' r="' + excelColumn(column) + (index + 1) + '" s="'
           + templateCellStyle(print, index, column) + '"' : '';
-        if (print && index === 2 && print.totals.includes(column)) {
+        if (print && index === (print.totalRow??2) && print.totals.includes(column)) {
           const ref = excelColumn(column);
-          return '<c' + attrs + '><f>SUM(' + ref + '$2:INDEX(' + ref + ':' + ref + ',ROW()-1))</f><v>0</v></c>';
+          const firstRow=(print.headerRow??0)+2;
+          return '<c' + attrs + '><f>SUM(' + ref + '$'+firstRow+':INDEX(' + ref + ':' + ref + ',ROW()-1))</f><v>'+(print.filled ? value : 0)+'</v></c>';
         }
-        if (print && index === 1 && print.fields[column] === 'idle-overweight') {
+        if (print?.filled && index>(print.headerRow??0) && index<print.totalRow && print.fields[column]==='idle-overweight') {
+          return '<c'+attrs+'><f>SUM(Доплаты!A'+index+':B'+index+')</f><v>'+value+'</v></c>';
+        }
+        if (print && !print.filled && index === 1 && print.fields[column] === 'idle-overweight') {
           return '<c' + attrs + '><f>IF(COUNT(INDEX(Доплаты!A:B,ROW(),1),INDEX(Доплаты!A:B,ROW(),2))=0,"",SUM(INDEX(Доплаты!A:B,ROW(),1),INDEX(Доплаты!A:B,ROW(),2)))</f><v>0</v></c>';
         }
         if (print && value === '') return '<c' + attrs + '/>';
@@ -47,11 +51,13 @@
     );
     const controls = print ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : '';
     const format = print ? '<sheetFormatPr defaultRowHeight="18"/>' : '';
-    const sizing = widths.length ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+    const frozenRows=(print?.headerRow ?? 0)+1;
+    const sizing = widths.length ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="'+frozenRows+'" topLeftCell="A'+(frozenRows+1)+'" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
       + format + '<cols>' + widths.map((width,index) => '<col min="' + (index + 1) + '" max="' + (index + 1) + '" width="' + width + '" customWidth="1"/>').join('') + '</cols>' : '';
     const pageSetup = print ? '<pageMargins left="0.3" right="0.3" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>'
       + '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0" blackAndWhite="1"/>' : '';
-    return '<worksheet xmlns="' + spreadsheet + '">' + controls + sizing + '<sheetData>' + content.join('') + '</sheetData>' + pageSetup + '</worksheet>';
+    const titleMerge=print?.headerRow===1 && widths.length>1 ? '<mergeCells count="1"><mergeCell ref="A1:'+excelColumn(widths.length-1)+'1"/></mergeCells>' : '';
+    return '<worksheet xmlns="' + spreadsheet + '">' + controls + sizing + '<sheetData>' + content.join('') + '</sheetData>' + titleMerge + pageSetup + '</worksheet>';
   }
 
   function printStyles() {
@@ -94,7 +100,7 @@
     const stylesType = print ? '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' : '';
     const stylesLink = print ? '<Relationship Id="rId2" Type="' + relationships + '/styles" Target="styles.xml"/>' : '';
     const sheetName = print ? 'Реестр' : 'Таблица';
-    const printTitles = print ? '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">Реестр!$1:$1</definedName></definedNames>' : '';
+    const printTitles = print ? '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">Реестр!$1:$'+((print.headerRow??0)+1)+'</definedName></definedNames>' : '';
     const extras = print?.fields.includes('idle-overweight');
     const extrasType = extras ? '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' : '';
     const extrasLink = extras ? '<Relationship Id="rId3" Type="' + relationships + '/worksheet" Target="worksheets/sheet2.xml"/>' : '';
@@ -106,8 +112,8 @@
       'xl/_rels/workbook.xml.rels': '<Relationships xmlns="' + packageRelationships + '"><Relationship Id="rId1" Type="' + relationships + '/worksheet" Target="worksheets/sheet1.xml"/>' + stylesLink + extrasLink + '</Relationships>',
       'xl/worksheets/sheet1.xml': worksheet(rows, widths, print),
       ...(print ? {'xl/styles.xml': printStyles()} : {}),
-      ...(extras ? {'xl/worksheets/sheet2.xml': worksheet([['Простой, ₽','Перевес, ₽'],['','']], [20,20],
-        {fields:['Y','Y'],totals:[]})} : {}),
+      ...(extras ? {'xl/worksheets/sheet2.xml': worksheet([['Простой, ₽','Перевес, ₽'],...(print.charges??[['','']])], [20,20],
+        {fields:['Y','Y'],totals:[],filled:print.filled,totalRow:-1})} : {}),
     };
     // XLSX is an Open Packaging Convention ZIP. Store the XML parts without compression.
     const encoder = new TextEncoder(), parts = [], directory = [];
@@ -193,7 +199,37 @@
     downloadBlob(workbook(rows, widths, {fields,totals}), name);
   }
 
-  window.VitrineTableExport = Object.freeze({download,downloadFile});
+  function downloadFilledCarrierRegister(register) {
+    const {columns,trips}=register.snapshot;
+    const fields=columns.map(column=>column.field);
+    const rows=[
+      [register.number+' · '+register.carrier+' · '+register.from+' – '+register.to],
+      columns.map(column=>column.label),
+      ...trips.map((trip,index)=>fields.map(field=>{
+        if (field==='number') return index+1;
+        if (field==='Y') return trip.rate/100;
+        if (field==='idle-overweight') return (trip.idle+trip.overweight)/100;
+        if (field==='F') return trip.date.split('-').reverse().join('.');
+        return trip.values[field]??'';
+      })),
+    ];
+    const widths=columns.map(column=>carrierPrintWidths[column.field]??Math.min(24,Math.max(10,column.label.length)));
+    const totals=[];
+    const total=fields.map((field,i)=>{
+      if (field==='Y' || field==='idle-overweight') {
+        totals.push(i);
+        return trips.reduce((sum,trip)=>sum+(field==='Y' ? trip.rate : trip.idle+trip.overweight),0)/100;
+      }
+      return '';
+    });
+    const label=fields.findIndex(field=>field!=='Y' && field!=='idle-overweight');
+    if (label>=0) total[label]='Итого';
+    rows.push(total);
+    downloadBlob(workbook(rows,widths,{fields,totals,headerRow:1,totalRow:rows.length-1,filled:true,
+      charges:trips.map(trip=>[trip.idle/100,trip.overweight/100])}),register.number+' '+register.carrier);
+  }
+
+  window.VitrineTableExport = Object.freeze({download,downloadFile,downloadFilledCarrierRegister});
   if (!button || (!table && !button.dataset.carrierRegisterTemplate)) return;
   button.addEventListener('click', async () => {
     if (button.dataset.carrierRegisterTemplate) {

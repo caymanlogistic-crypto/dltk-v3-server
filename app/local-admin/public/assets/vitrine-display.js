@@ -148,7 +148,7 @@
     }
   }
   const matrix = document.querySelector('.vitrine-tariff-matrix, [data-tariff-empty-grid]');
-  const table = document.querySelector('.vitrine-table') ?? matrix;
+  const table = document.querySelector('.vitrine-table[data-original-columns]') ?? matrix;
   if (!table) {
     window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},paintCell:()=>{}});
     return;
@@ -344,7 +344,8 @@
       table.style.setProperty('--vitrine-preset-green-ink',ink(shown));
     }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
-    table.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"],td[style*="--multiple-consignees-fill"]').forEach(paintCell);
+    const paletteScope=table.closest('[data-carrier-registers]')??table;
+    paletteScope.querySelectorAll('td.has-status-color,td[style*="--catalog-fill"],td[style*="--order-status-fill"],td[style*="--multiple-consignees-fill"]').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));
   }
   function applyOrder(order) {
@@ -768,7 +769,7 @@
     window.VitrineColumnResize.attach(header,{
       label:letter,
       read:()=>header.getBoundingClientRect().width,
-      tabIndex:document.body.dataset.vitrineCatalog ? 0 : -1,
+      tabIndex:document.body.dataset.vitrineCatalog || tableSlug==='carrier-registers' || table.hasAttribute('data-column-resize-keyboard') ? 0 : -1,
       canDrag:()=> {
         if (!hasOpenEditor()) return true;
         window.PlanexNotifications.show({tone:'warning',message:'Сначала сохраните правку ячейки или нажмите «Отмена».'});
