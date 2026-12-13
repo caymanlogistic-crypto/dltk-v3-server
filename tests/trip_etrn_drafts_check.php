@@ -17,6 +17,18 @@ expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[['title'=>'Т1','status'=>'sent'],$draftTitle]]),'Sent title with a later draft cannot be discarded');
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'on-the-way','titles'=>[$draftTitle]]),'Transport in progress cannot be discarded');
 
+$statuses=[];
+foreach (['СЭТ (сделать ЭТРН)'=>'#CFE9E4','Ждём водителя'=>'#F7F2D2','Завершена'=>'invalid'] as $name=>$color) {
+    $statuses[vitrine_catalog_key($name)]=['name'=>$name,'color'=>$color];
+}
+expect_etrn(workspace_trip_etrn_cell_status('Подготовить черновик',$statuses)===['label'=>'СЭТ (сделать ЭТРН)','fill'=>'#CFE9E4'],
+    'Use the catalogue action label and fill for preparation');
+expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses)===['label'=>'Ждём водителя · Т4','fill'=>'#F7F2D2'],
+    'A matching base status uses the configured fill and retains its title');
+expect_etrn(workspace_trip_etrn_cell_status('На проверке · Т1',$statuses)===['label'=>'На проверке · Т1','fill'=>''],
+    'An unmatched provider status stays neutral');
+expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']==='','Ignore invalid catalogue colors');
+
 $date='2026-12-15';
 $destination='г. Новосибирск, ул. Учебная, д. 2';
 foreach ([
@@ -38,6 +50,7 @@ expect_etrn(workspace_trip_etrn_weights('5 589 / 4580.4')===['4580.4','5589'],'L
 expect_etrn(workspace_trip_etrn_weights('4580,400 / 5589')===['4580.4','5589'],'Typed pair order');
 expect_etrn(workspace_trip_etrn_weights('4500')===['4500',''],'Standalone net');
 expect_etrn(workspace_trip_etrn_weights('— / 5000')===['','5000'],'Standalone gross');
+expect_etrn(workspace_trip_etrn_weights('— / 18 300')===['','18300'],'The gross-only format must not fill net');
 expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000001','C'=>''])['kpp']
     ==='770001001','Use explicit trip KPP when the directory field is empty');
 expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000002','C'=>''])['kpp']

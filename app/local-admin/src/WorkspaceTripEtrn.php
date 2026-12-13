@@ -208,12 +208,27 @@ function workspace_trip_etrn_cell_label(string $owner,array $stage,bool $canPrep
     return $canPrepare ? 'Подготовить черновик' : 'Т1 не создан';
 }
 
+function workspace_trip_etrn_status_entries(array $table): array {
+    static $byTable=[];
+    $tableId=$table['id'];
+    if (isset($byTable[$tableId])) return $byTable[$tableId];
+    $catalog=vitrine_catalog_links($table)['U']['id']??null;
+    if ($catalog===null || !workspace_role_matrix_can('status.etrn')
+        || !workspace_can('catalog',(string)$catalog,'view',$tableId)) return $byTable[$tableId]=[];
+    $entries=[];
+    foreach (wquery('SELECT name,color FROM catalog_entries WHERE catalog_id=? AND active=1',[$catalog])->fetchAll() as $row) {
+        $entries[vitrine_catalog_key($row['name'])]=$row;
+    }
+    return $byTable[$tableId]=$entries;
+}
+
 function workspace_trip_etrn_rows(array $data): array {
     $table=$data['table'];
     $wanted=array_values(array_filter(array_column($data['rows'],'rowIndex'),static fn(int $id): bool=>$id>0));
     $records=array_column(vitrine_requested_records($table,workspace_trip_etrn_manifest($table,$wanted),false),null,'row_num');
     $candidates=workspace_trip_etrn_mirror_candidates($records);
     $canDraft=workspace_role_matrix_can('trip.etrn.prepare');
+    $statuses=workspace_trip_etrn_status_entries($table);
     foreach ($data['rows'] as $key=>&$row) {
         $id=$row['rowIndex'];
         $record=$records[$id]??null;
@@ -231,7 +246,10 @@ function workspace_trip_etrn_rows(array $data): array {
         $canPrepare=$owner==='dltk' && $canDraft && !$cancelled;
         $action=!$foreign && (($doc && $doc['phase']!=='discarded') || $canPrepare || $owner!=='dltk');
         $row['values']['DW']=(string)$id;
-        $row['values']['DY']=workspace_trip_etrn_cell_label($owner,$stage,$canPrepare,$cancelled);
+        $label=workspace_trip_etrn_cell_label($owner,$stage,$canPrepare,$cancelled);
+        $status=workspace_trip_etrn_cell_status($label,$statuses);
+        $row['values']['DY']=$status['label'];
+        $row['catalogFills']['DY']=$status['fill'];
         $row['tripEtrnAction']=$action ? (int)$record['id'] : null;
         $row['rowActions']=false;
     }
@@ -340,9 +358,10 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         }
     }
     $stage=workspace_trip_etrn_stage($doc,$owner);
+    $label=workspace_trip_etrn_cell_label($owner,$stage,$canDraft,$cancelled);
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources,$observerDetails,$routeDetails])),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
-        'stage'=>$stage,'statusLabel'=>workspace_trip_etrn_cell_label($owner,$stage,$canDraft,$cancelled),
+        'stage'=>$stage,'statusLabel'=>$label,'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
         'fields'=>(object)$fields,'observers'=>$observerDetails,'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
         'editable'=>$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true),

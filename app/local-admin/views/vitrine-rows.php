@@ -91,12 +91,14 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             <?php
               $letter = $column['letter'];
               if (($data['table']['tripView']??null)==='etrn'):
+              $cellStyle=$letter==='DY' && !$exportTripValues && !empty($row['catalogFills']['DY'])
+                  ? '--catalog-fill: '.$row['catalogFills']['DY'] : '';
             ?>
             <td data-edit-cell data-row="<?= (int)$row['rowIndex'] ?>" data-column="<?= $escape($letter) ?>"
                 data-kind="text" data-label="<?= $escape($column['label']) ?>" aria-readonly="true" data-readonly-cell=""
-                class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
+                class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
-              <button type="button" class="btn btn-secondary" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
+              <button type="button" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
                       aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DY']) ?></button>
               <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
             </td>

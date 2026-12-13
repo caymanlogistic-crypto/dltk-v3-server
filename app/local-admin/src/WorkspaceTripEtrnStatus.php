@@ -1,6 +1,19 @@
 <?php
 declare(strict_types=1);
 
+function workspace_trip_etrn_cell_status(string $label,array $entries): array {
+    $entry=$entries[vitrine_catalog_key($label)]??null;
+    if (!$entry && $label==='Подготовить черновик') {
+        $entry=$entries[vitrine_catalog_key('СЭТ (сделать ЭТРН)')]??null;
+    }
+    if (!$entry && preg_match('/^(.*) · (Т[1-7])$/uD',$label,$parts)) {
+        $entry=$entries[vitrine_catalog_key($parts[1])]??null;
+        if ($entry) $entry['name'].=' · '.$parts[2];
+    }
+    $fill=(string)($entry['color']??'');
+    return ['label'=>$entry['name']??$label,'fill'=>preg_match('/^#[0-9a-f]{6}$/iD',$fill) ? $fill : ''];
+}
+
 function workspace_trip_etrn_status(array $snapshot): array {
     $state=$snapshot['state']??'';
     $titles=$snapshot['titles']??[];

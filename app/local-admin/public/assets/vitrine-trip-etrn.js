@@ -38,22 +38,40 @@
       'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','directives','redirectPhone','signer','signerPosition'],true],
-    ['Параметры машины и прицепа',['vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity',
+    ['Тягач и прицеп',['vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity',
       'trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity'],true],
   ];
   const forwarderOptions = [{value:'',label:'Уточнить'},{value:'Да',label:'Да'},{value:'Нет',label:'Нет'}];
   const loaderOptions = [{value:'',label:'Выберите'},{value:'1',label:'Грузоотправитель'},{value:'2',label:'Другая организация'}];
   const ownerOptions = [...loaderOptions,{value:'3',label:'Не установлен'}];
   const fieldLabels = {
-    forwarder:'Грузоотправитель — экспедитор',
+    forwarder:'Экспедитор',
     origin:'Адрес погрузки',
     destination:'Адрес выгрузки',
     cargoName:'Наименование груза',
-    cargoPlaces:'Мест в строке груза',
+    cargoPlaces:'Мест в строке',
+    gross:'Брутто, кг', net:'Нетто, кг',
+    consignorInn:'ИНН отправителя', consignorKpp:'КПП отправителя', consignorEdo:'ID ЭДО отправителя',
+    consignorPhone:'Тел. отправителя', carrierPhone:'Тел. перевозчика',
+    consigneeInn:'ИНН получателя', consigneeKpp:'КПП получателя', consigneeEdo:'ID ЭДО получателя',
+    consigneePhone:'Тел. получателя', customerPhone:'Тел. заказчика',
+    loadingParty:'Кто грузит', weightMethod:'Метод взвешивания',
+    originRegion:'Регион погрузки', originCity:'Город погрузки', originStreet:'Улица погрузки', originBuilding:'Дом погрузки',
+    destinationRegion:'Регион выгрузки', destinationCity:'Город выгрузки', destinationStreet:'Улица выгрузки', destinationBuilding:'Дом выгрузки',
+    driverLicenseSeries:'Серия ВУ', driverLicenseNumber:'Номер ВУ', driverLicenseDate:'Дата выдачи ВУ',
+    containerCode:'Код контейнера', loadingArrival:'Прибытие на погрузку', loadingDeparture:'Убытие с погрузки',
+    loadingPlaces:'Мест при погрузке', loadingTimezone:'Смещение UTC',
+    loaderName:'Орг. погрузки', loaderInn:'ИНН исполнителя', loaderPhone:'Тел. исполнителя',
+    loadingOwnerMode:'Владелец места', loadingOwnerName:'Имя владельца', loadingOwnerInn:'ИНН владельца',
+    loadingOwnerPhone:'Тел. владельца', loadingOwnerReason:'Почему неизвестен',
+    directives:'Указания отправителя', redirectPhone:'Тел. для переадресации', signerPosition:'Должность',
+    vehicleModel:'Модель тягача', vehicleOwnership:'Владение тягачом', vehicleCapacity:'Грузоподъёмн. тягача, т',
+    trailerModel:'Модель прицепа', trailerOwnership:'Владение прицепом', trailerCapacity:'Грузоподъёмн. прицепа, т',
   };
   const missingHelp = {
     cargoPlaces:'Из колонки «Места».',
     gross:'Из поля «Вес груза (нетто)».',
+    net:'Из поля нетто в колонке AI.',
     carrierEdo:'Из карточки перевозчика.',
     consigneeEdo:'Из справочника «Контрагенты ЭДО».',
     customerContract:'Из действующего договора заказчика.',
@@ -129,6 +147,7 @@
   function render(state, result) {
     state.result = result;
     state.inputs = new Map();
+    state.progress = [];
     const date = result.date?.split('-').reverse().join('.');
     summary.textContent = ['Рейс '+result.row,result.container,date,result.trial ? 'Учебный контур' : ''].filter(Boolean).join(' · ');
     summary.hidden = false;
@@ -173,10 +192,6 @@
       const addresses = result.route.deliveries.map(address=>[address]);
       fields.append(disclosureList('Точки выгрузки ('+addresses.length+')',addresses));
     }
-    if (result.observers.length) {
-      const observerRows = result.observers.map(observer=>[observer.label,observer.operator]);
-      fields.append(disclosureList('Наблюдатели ('+observerRows.length+')',observerRows));
-    }
   }
 
   function renderActions(state) {
@@ -203,9 +218,9 @@
     (shown ? close : discard.hidden ? close : discard).focus();
   }
 
-  function disclosureList(title, rows) {
+  function disclosureList(title, rows, grouped=true) {
     const disclosure = node('details',null,'vitrine-invoice-party');
-    disclosure.name = 'trip-etrn-details';
+    if (grouped) disclosure.name = 'trip-etrn-details';
     const caption = node('summary',title);
     caption.tabIndex = 0;
     const list = node('ol');
@@ -218,18 +233,66 @@
     for (const [title,names,collapsed] of groups) {
       const section = node(collapsed ? 'details' : 'section',null,'vitrine-invoice-party');
       const heading = node(collapsed ? 'summary' : 'h3',title);
+      const progress = node('strong');
+      progress.dataset.etrnProgress = '';
+      heading.append(' ',progress);
+      if (names.includes('cargoName')) section.dataset.etrnCompact = 'cargo';
+      if (names.includes('loadingPlan')) section.dataset.etrnCompact = 'transport';
       if (collapsed) {
         section.name = 'trip-etrn-details';
         heading.tabIndex = 0;
       }
-      section.toggleAttribute('data-etrn-party-details',names.includes('carrierEdo'));
+      const partyDetails = names.includes('carrierEdo');
+      section.toggleAttribute('data-etrn-party-details',partyDetails);
       const block = node('div',null,'vitrine-invoice-party-fields');
       section.append(heading,block);
-      for (const name of names) {
-        const field = result.fields[name];
-        if (field) block.append(renderField(state,name,field));
+      const visible = names.filter(name=>result.fields[name]);
+      for (const name of visible) block.append(renderField(state,name,result.fields[name]));
+      if (partyDetails && result.fields.observers) {
+        const rows = result.observers.map(({label,inn,operator})=>[label,inn!==label ? inn : '',operator]);
+        const observers = disclosureList('Наблюдатели ('+rows.length+')',rows,false);
+        observers.dataset.etrnObservers = '';
+        observers.append(node('p','Добавляются в «Основном», столбец AG.'));
+        if (!rows.length) observers.querySelector('ol').remove();
+        section.append(observers);
       }
-      if (block.childElementCount) fields.append(section);
+      if (visible.length) {
+        state.progress.push({names:visible,element:progress});
+        fields.append(section);
+      }
+    }
+    updateProgress(state);
+  }
+
+  function updateProgress(state) {
+    const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    const customer = value('forwarder')==='Да' || Boolean(value('customer') || value('customerInn'));
+    const trailer = Boolean(value('trailer'));
+    const driverInn = Boolean(value('driverInn'));
+    const inactive = new Set([
+      ...(!customer ? ['customer','customerInn','customerKpp','customerContract','customerPhone'] : []),
+      ...(!trailer ? ['trailer','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity'] : []),
+      ...(driverInn ? ['driverLicenseSeries','driverLicenseNumber','driverLicenseDate'] : ['driverInn']),
+      ...(value('loaderMode')!=='2' ? ['loaderName','loaderInn','loaderPhone'] : []),
+      ...(value('loadingOwnerMode')!=='2' ? ['loadingOwnerName','loadingOwnerInn','loadingOwnerPhone'] : []),
+      ...(value('loadingOwnerMode')!=='3' ? ['loadingOwnerReason'] : []),
+    ]);
+    for (const party of ['consignor','carrier','consignee','customer']) {
+      if (/^\d{12}$/.test(value(party+'Inn'))) inactive.add(party+'Kpp');
+    }
+    for (const name of ['loaderName','loaderInn','loaderPhone','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
+      'loadingOwnerReason','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']) {
+      const wrapper = state.inputs.get(name)?.input.closest('.vitrine-invoice-field');
+      if (wrapper) wrapper.hidden = inactive.has(name) && !value(name);
+    }
+    for (const {names,element} of state.progress) {
+      const applicable = names.filter(name=>!inactive.has(name));
+      const filled = applicable.filter(name=>Boolean(value(name))).length;
+      const complete = filled===applicable.length;
+      const percent = complete ? 100 : Math.floor(100*filled/applicable.length);
+      element.textContent = percent+'%';
+      element.setAttribute('aria-label',`Заполнено ${filled} из ${applicable.length} полей, ${percent}%`);
+      element.classList.toggle('is-complete',complete);
     }
   }
 
@@ -268,6 +331,7 @@
       set = next => { input.value = next; };
     }
     input.id = 'trip-etrn-'+name;
+    input.setAttribute('aria-label',field.label);
     note.hidden = !note.textContent;
     note.id = input.id+'-hint';
     input.setAttribute('aria-describedby',note.id);
@@ -280,7 +344,12 @@
 
   function updateRow(state,result) {
     const button = document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]');
-    if (button && result.statusLabel) button.textContent = result.statusLabel;
+    if (!button || !result.statusCell) return;
+    button.textContent = result.statusCell.label;
+    const cell = button.closest('td');
+    if (result.statusCell.fill) cell.style.setProperty('--catalog-fill',result.statusCell.fill);
+    else cell.style.removeProperty('--catalog-fill');
+    window.VitrineDisplay?.paintCell(cell);
   }
 
   function reviewSources(state,current,updates) {
@@ -291,6 +360,7 @@
     for (const [name,value] of Object.entries(updates)) {
       if (!state.changedFields.has(name)) state.inputs.get(name)?.set(value);
     }
+    updateProgress(state);
     const changed = Array.from(state.changedFields).map(name=>current.fields[name]?.label).filter(Boolean);
     const target = Array.from(state.changedFields).map(name=>state.inputs.get(name)?.input).find(Boolean);
     return {changed,target};
@@ -322,8 +392,14 @@
   }
 
   const events = scope?.signal ? {signal:scope.signal} : undefined;
+  function refreshProgress() {
+    if (active?.progress?.length) updateProgress(active);
+  }
+  form.addEventListener('input',refreshProgress);
+  form.addEventListener('change',refreshProgress);
   document.addEventListener('click',event => {
-    const button = event.target.closest('[data-trip-etrn-record]');
+    const cell = event.target.closest('[data-edit-cell][data-column="DY"]');
+    const button = cell?.querySelector('[data-trip-etrn-record]');
     if (button && !dialog.open) open(button);
   },events);
   document.addEventListener('keydown',event => {
