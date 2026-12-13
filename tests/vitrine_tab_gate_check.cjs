@@ -364,7 +364,7 @@ async function checkPendingWorkspace(retire) {
     DltkPaths:{path: path => path},
     PlanexNotifications:{show: () => { state.notices++; }}
   });
-  const node = () => ({append() {}, replaceChildren() {}});
+  const node = () => ({append() {}, replaceChildren() {}, hasAttribute: () => false});
   const document = {
     body:{dataset:{workspaceSection:'catalogs'}},
     getElementById:node,
