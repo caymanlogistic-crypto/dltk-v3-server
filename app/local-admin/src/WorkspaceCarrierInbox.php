@@ -170,7 +170,10 @@ function carrier_inbox_text_trip_lines(string $text): array {
     return $lines;
 }
 
-function carrier_inbox_position_trips(string $text): array {
+function carrier_inbox_position_trips(string $text,bool $transportDateLabels=false): array {
+    $datePattern=$transportDateLabels
+        ? '/\b(?:дата\h+(?:перевозки|рейса|подачи|выгрузки|загрузки|доставки)|загрузка|погрузка|выгрузка|подача|доставка)\b\s*[:№]?\s*(\d{1,2}\.\d{1,2}\.\d{2,4})(?!\d)/ui'
+        : '/\bдата\h+(?:выгрузки|загрузки|рейса)\h*[:№]?\h*(\d{1,2}[.]\d{1,2}[.]\d{2,4})(?!\d)/ui';
     $positions=preg_split('/(?=^\h*\d{1,3}\h+Транспортные\h+услуги\b)/mui',$text) ?: [];
     array_shift($positions);
     $trips=[];
@@ -180,7 +183,7 @@ function carrier_inbox_position_trips(string $text): array {
         $lines=array_values(array_filter($lines,static fn(string $line): bool=>trim($line)!=''));
         if (!$lines || count($lines)>10) continue;
         $position=implode("\n",$lines);
-        preg_match_all('/\bдата\h+(?:выгрузки|загрузки|рейса)\h*[:№]?\h*(\d{1,2}[.]\d{1,2}[.]\d{2,4})(?!\d)/ui',$position,$dates);
+        preg_match_all($datePattern,$position,$dates);
         preg_match_all('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/ui',$position,$containers);
         $dates=array_values(array_unique(array_filter(array_map('workspace_carrier_register_date',$dates[1]))));
         $containers=array_values(array_unique(array_map('workspace_carrier_register_container',$containers[0])));
@@ -215,7 +218,8 @@ function carrier_inbox_pdf(string $bytes,bool $ocr): array {
     return $facts;
 }
 
-function carrier_inbox_xml(string $bytes): array {
+function carrier_inbox_xml(string $bytes,?callable $tripReader=null): array {
+    $tripReader??='carrier_inbox_text_trip_lines';
     $facts=workspace_carrier_register_xml_fields($bytes)??[];
     if (!$facts) return [];
     $xml=new DOMDocument();
@@ -224,7 +228,7 @@ function carrier_inbox_xml(string $bytes): array {
     foreach ($xpath->query('//*[local-name()="СведТов" or local-name()="Строка"]') as $line) {
         $values=[];
         foreach ($xpath->query('.//@* | .//text()',$line) as $item) $values[]=$item->nodeValue;
-        $facts['lines']=[...$facts['lines'],...carrier_inbox_text_trip_lines(implode(' ',$values))];
+        $facts['lines']=[...$facts['lines'],...$tripReader(implode(' ',$values))];
     }
     return $facts;
 }

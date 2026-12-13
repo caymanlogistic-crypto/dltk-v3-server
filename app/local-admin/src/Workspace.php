@@ -806,7 +806,7 @@ function workspace_api(string $path): never {
                 crone_require_admin();
             }
             $model=workspace_carrier_register_grid(workspace_carrier_registers_access(),$invoiceBucket);
-            json_response(workspace_preferences($model,$method==='POST' ? wbody() : null));
+            json_response(workspace_carrier_register_preferences($model,$method==='POST' ? wbody() : null));
         }
         if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing' && !isset($_GET['catalog'])) {
             require_once __DIR__.'/WorkspaceTripBilling.php';

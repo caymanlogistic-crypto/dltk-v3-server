@@ -6,6 +6,7 @@
   const files=dialog.querySelector('[data-diadoc-preview-files]');
   const status=dialog.querySelector('[data-diadoc-preview-status]');
   const retry=dialog.querySelector('[data-diadoc-preview-retry]');
+  const trips=dialog.querySelector('[data-diadoc-preview-trips]');
   const footer=dialog.querySelector('[data-diadoc-preview-footer]');
   const archive=dialog.querySelector('[data-diadoc-preview-archive]');
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
@@ -22,6 +23,26 @@
     return target;
   }
 
+  function renderTrips(reading) {
+    if (!trips || !(reading?.pairs?.length || reading?.undated?.length)) return;
+    const heading=trips.querySelector('[data-diadoc-preview-trips-heading]');
+    const source=reading.source==='register' ? 'из реестра' : 'из счёта';
+    const status=reading.state==='partial' ? ' · частично' : '';
+    heading.textContent='Даты и контейнеры '+source+status+(reading.dateField ? ` (${reading.dateField})` : '');
+    const rows=reading.pairs.map(pair=>{
+      const li=document.createElement('li');
+      li.textContent=pair.date.split('-').reverse().join('.')+' · '+pair.container;
+      return li;
+    });
+    for (const container of reading.undated??[]) {
+      const li=document.createElement('li');
+      li.textContent='Дата не найдена · '+container;
+      rows.push(li);
+    }
+    trips.querySelector('[data-diadoc-preview-trips-list]').replaceChildren(...rows);
+    trips.hidden=false;
+  }
+
   async function load() {
     pending?.abort();
     const controller=new AbortController();
@@ -35,6 +56,7 @@
     bundle.removeAttribute('href');
     files.replaceChildren();
     files.hidden=true;
+    if (trips) trips.hidden=true;
     try {
       const response=await request(url(),{signal:controller.signal});
       const data=await response.json().catch(()=>null);
@@ -56,6 +78,7 @@
         files.append(row);
       }
       files.hidden=!files.children.length;
+      renderTrips(item.tripReading);
       status.textContent=item.needsRegister ? 'Нужен реестр.' : (files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : '');
@@ -83,7 +106,7 @@
         || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener=trigger;
-    title.textContent=trigger.textContent.trim();
+    title.textContent=trigger.dataset.diadocInvoiceTrips??trigger.textContent.trim();
     dialog.showModal();
     close.focus();
     void load();
