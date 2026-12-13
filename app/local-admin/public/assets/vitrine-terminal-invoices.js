@@ -127,10 +127,16 @@
       if (connectionView) {
         const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
         const title=[number,item.title].filter(Boolean).join(' · ') || 'Счёт без номера';
-        const source=link(title,endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
+        const source=link(title,item.previewUrl??endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
         source.id='terminal-received-document-'+item.id;
         source.dataset.diadocInvoiceDocument=item.id;
-        source.setAttribute('aria-haspopup','dialog');
+        if (item.previewUrl) {
+          source.target='_blank';
+          source.rel='noopener';
+          source.setAttribute('aria-label',source.textContent+' — открыть в новой вкладке');
+        } else {
+          source.setAttribute('aria-haspopup','dialog');
+        }
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,
           item.archive ? 'Доступен' : 'Ожидает загрузки',item.archive ? packageLink(item) : '—'],[],['A','B','C','D','F','G']);
       }

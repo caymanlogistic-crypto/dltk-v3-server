@@ -93,6 +93,20 @@ function diadoc_invoice_presentation_files(array $row): array {
     } finally { $zip->close(); }
 }
 
+function diadoc_invoice_presentation_single(array $row): ?int {
+    $zip=diadoc_invoice_connection_open_archive($row);
+    if (!$zip) return null;
+    try {
+        $single=null;
+        foreach (diadoc_invoice_connection_members($row,$zip) as $index=>$member) {
+            if (diadoc_invoice_presentation_kind($zip,$index,$member)===null) continue;
+            if ($single!==null) return null;
+            $single=$index;
+        }
+        return $single;
+    } finally { $zip->close(); }
+}
+
 function diadoc_invoice_presentation_escape(mixed $value): string {
     return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 }
