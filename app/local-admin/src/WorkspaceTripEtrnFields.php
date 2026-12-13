@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
+require_once __DIR__.'/WorkspaceTripTransport.php';
 
 const WORKSPACE_TRIP_ETRN_FIELDS=[
     'number'=>['Номер ЭТрН','H',true], 'deliveryDate'=>['Дата доставки','F',true],
@@ -251,8 +252,92 @@ function workspace_trip_etrn_carrier_operator(int $catalogId,int $carrierId,stri
     return count($codes)===1 ? strtoupper((string)array_key_first($codes)) : '';
 }
 
+function workspace_trip_etrn_driver_sources(array $table,int $recordId,int $catalogId,int $reference,
+    string $name,string $tripPhone,string $legacyDocuments): array {
+    $sources=['driverPhone'=>workspace_trip_etrn_contact_phone($tripPhone)];
+    $tableId=$table['id'];
+    if (!$catalogId || $name==='' || !workspace_can('catalog',(string)$catalogId,'view',$tableId)) return $sources;
+    if (!$reference) {
+        $reference=(int)wquery("SELECT o.entry_id FROM fleet_trip_origins o
+            WHERE o.record_id=? AND o.field_key='P' AND NOT EXISTS
+            (SELECT 1 FROM cell_versions v WHERE v.record_id=o.record_id AND v.field_key='P' AND v.active=TRUE)",[$recordId])->fetchColumn();
+    }
+    $reference=$reference ?: (int)(vitrine_find_trip_driver($catalogId,$name)['id']??0);
+    $driver=$reference ? wquery("SELECT e.name,p.phone FROM catalog_entries e JOIN fleet_driver_profiles p ON p.entry_id=e.id
+        WHERE e.id=? AND e.catalog_id=? AND e.active=1 AND NOT EXISTS
+        (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))",[$reference,$catalogId])->fetch() : false;
+    $matched=$driver && in_array(vitrine_catalog_key($name),[
+        vitrine_catalog_key($driver['name']),vitrine_catalog_key($driver['name'].' · №'.$reference),
+    ],true);
+    if ($matched) {
+        $sources['driver']=$driver['name'];
+        if ($tripPhone==='' && workspace_can('field','Q','view',$tableId)) {
+            $sources['driverPhone']=workspace_trip_etrn_contact_phone($driver['phone']);
+        }
+    }
+    if (!workspace_fleet_trip_documents_can_view($tableId)) return $sources;
+    $documents=$matched ? (workspace_driver_directory_requisites([$reference])[$reference]??[])
+        : (!$reference && $legacyDocuments!=='' ? workspace_fleet_legacy_trip_documents($legacyDocuments)['values'] : []);
+    $inn=$documents['N']??'';
+    if ($matched && preg_match('/^[0-9]{12}$/D',$inn)) $sources['driverInn']=$inn;
+    if (preg_match('/^\s*(\d{2})[\h-]*(\d{2})[\h№-]*(\d{6})\s*$/uD',$documents['K']??'',$license)) {
+        $sources['driverLicenseSeries']=$license[1].$license[2];
+        $sources['driverLicenseNumber']=$license[3];
+        $date=implode('-',array_reverse(explode('.',$documents['L']??'')));
+        if (workspace_trip_move_date_valid($date)) $sources['driverLicenseDate']=$date;
+    }
+    return $sources;
+}
+
+function workspace_trip_etrn_contact_phone(string $value): string {
+    $phone=(workspace_fleet_phone_list($value)??[])[0]??$value;
+    return preg_match('/^\+?[0-9 ()-]{7,20}$/D',$phone) ? $phone : '';
+}
+
+function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $links,array $fields,int $carrierId): array {
+    if ($fields['vehicle']==='') return [];
+    $rawVehicle=trim(workspace_string($values['O']??''));
+    $carrierCatalog=$links['S']['id']??null;
+    $brands=[];
+    if ($carrierCatalog && $fields['carrier']!=='' && workspace_can('catalog',(string)$carrierCatalog,'view',$table['id'])) {
+        $carrierName=trim(workspace_string($values['S']??''));
+        if (!$carrierId) $carrierId=(int)(vitrine_find_catalog_entry($carrierCatalog,$carrierName)['id']??0);
+        if ($carrierId) {
+            $brands=workspace_trip_transport_brands($table,[
+                'values'=>['O'=>$rawVehicle,'S'=>$carrierName],
+                'tripVehicleBrands'=>$values['tripVehicleBrands']??null,
+                'references'=>['S'=>['id'=>$carrierId,'catalogId'=>$carrierCatalog]],
+            ],null);
+        }
+    }
+    $model=$brands['Марка тягача']??'';
+    $trailer=$brands['Марка полуприцепа']??'';
+    $type='';
+    $catalog=workspace_fleet_catalog('fleet-vehicles');
+    if ($catalog && workspace_can('catalog',(string)$catalog,'view',$table['id'])) {
+        $vehicles=wquery("SELECT p.brand,p.vehicle_type FROM fleet_vehicle_profiles p JOIN catalog_entries e ON e.id=p.entry_id
+            WHERE e.catalog_id=? AND e.active=1 AND e.normalized=? AND NOT EXISTS
+            (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))",
+            [$catalog,workspace_fleet_plate_key($fields['vehicle'])])->fetchAll();
+        if (count($vehicles)===1) {
+            $vehicle=$vehicles[0];
+            if ($model==='' || $vehicle['brand']==='' || vitrine_catalog_key($model)===vitrine_catalog_key($vehicle['brand'])) {
+                $candidate=trim($vehicle['vehicle_type']);
+                // Some legacy profiles store container sizes in the vehicle type column.
+                if (!preg_match('~^(20|40|45)(\h*/\h*(20|40|45))*$~D',$candidate)) $type=$candidate;
+            }
+            if ($model==='') $model=$vehicle['brand'];
+        }
+        $key=workspace_fleet_trailer_profile_key($fields['trailer']);
+        if ($trailer==='' && $key!=='') {
+            $trailer=(string)wquery('SELECT brand FROM fleet_trailer_profiles WHERE plate_key=?',[$key])->fetchColumn();
+        }
+    }
+    return ['vehicleModel'=>$model,'vehicleType'=>$type,'trailerModel'=>$fields['trailer']!=='' ? $trailer : ''];
+}
+
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
-    ?array &$operators=null): array {
+    ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null): array {
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -260,6 +345,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         ? trim(workspace_string($values[$field]??'')) : '';
     $recipientIds=workspace_trip_ordered_party_ids('AE',$values,(int)($references['AE']??0));
     $operators=[];
+    $partyCards=[];
     $parties=[];
     foreach (['AA'=>'consignor','AC'=>'customer','AE'=>'consignee'] as $field=>$role) {
         $isConsignee=$role==='consignee';
@@ -272,24 +358,37 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         if ($ambiguous || !workspace_can('field',$field,'view',$table['id']) || ($label==='' && !$changedRecipient)) continue;
         $link=$links[$field]??null;
         if ($link && $entryId && workspace_can('catalog',(string)$link['id'],'view',$table['id'])) {
-            $entry=wquery('SELECT name FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',[$entryId,$link['id']])->fetchColumn();
-            if ($entry!==false) {
+            $entry=wquery('SELECT name,revision FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',[$entryId,$link['id']])->fetch();
+            if ($entry) {
                 $profile=workspace_edo_party_profiles($link['id'])[$entryId]??[];
-                $parties[$role]=workspace_trip_etrn_party($changedRecipient ? '' : $label,$profile,(string)$entry);
+                $parties[$role]=workspace_trip_etrn_party($changedRecipient ? '' : $label,$profile,$entry['name']);
                 $operators[$role]=strtoupper((string)($profile['operatorCode']??''));
+                if (!empty($profile['B']) && ($profile[$link['role']]??'')==='Да') {
+                    $partyCards[$role]=['id'=>$entryId,'catalogId'=>$link['id'],'kind'=>$link['kind'],
+                        'revision'=>(int)$entry['revision'],'inn'=>$profile['B'],'kpp'=>$profile['C']??'','edo'=>$profile['F']??'',
+                        'cardRole'=>$link['role']];
+                }
             }
         }
     }
     $carrier=workspace_trip_etrn_party($read('S'));
     $carrierCatalog=$links['S']['id']??null;
+    $carrierId=0;
     if ($carrierCatalog && $carrier['name']!=='' && workspace_can('catalog',(string)$carrierCatalog,'view',$table['id'])) {
-        $carrierId=(int)($references['S']??0);
-        if ($carrierId && wquery('SELECT id FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',
-            [$carrierId,$carrierCatalog])->fetchColumn()!==false) {
+        $candidateId=(int)($references['S']??0);
+        $revision=$candidateId ? wquery('SELECT revision FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',
+            [$candidateId,$carrierCatalog])->fetchColumn() : false;
+        if ($revision!==false) {
+            $carrierId=$candidateId;
             $entry=workspace_carrier_entry_details($carrierId);
             $carrier['inn']=$entry['B'] ?: $carrier['inn'];
+            $carrier['kpp']=$entry['kpp'] ?: $carrier['kpp'];
             $carrier['edo']=$entry['edoId'];
             $operators['carrier']=$carrier['edo']==='' ? workspace_trip_etrn_carrier_operator($carrierCatalog,$carrierId,$entry['C']) : '';
+            if ($entry['B']!=='') {
+                $partyCards['carrier']=['id'=>$carrierId,'catalogId'=>$carrierCatalog,'kind'=>'carriers',
+                    'revision'=>(int)$revision,'inn'=>$entry['B'],'kpp'=>$entry['kpp'],'edo'=>$entry['edoId']];
+            }
         }
     }
     $parties['carrier']=$carrier;
@@ -356,5 +455,19 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         $fields[$role.'Kpp']=$party['kpp'];
         $fields[$role.'Edo']=$party['edo'];
     }
-    return array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
+    $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
+    if ($diadoc) {
+        $fields=array_replace($fields,workspace_trip_etrn_driver_sources($table,(int)$record['id'],(int)($links['P']['id']??0),
+            (int)($references['P']??0),$fields['driver'],$read('Q'),$read('R')));
+        $fields+=workspace_trip_etrn_vehicle_sources($table,$values,$links,$fields,$carrierId);
+        $phone=$read('L');
+        $fields['consigneePhone']=preg_match('/^\+?[0-9 ()-]{7,20}$/D',$phone) ? $phone : '';
+        foreach (['driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'] as $name) {
+            if (!empty($fields[$name])) $sourceLabels[$name]='Документы водителя';
+        }
+        foreach (['vehicleModel','vehicleType','trailerModel'] as $name) {
+            if (!empty($fields[$name])) $sourceLabels[$name]='Транспорт рейса';
+        }
+    }
+    return $fields;
 }

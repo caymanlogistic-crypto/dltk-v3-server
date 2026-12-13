@@ -171,8 +171,17 @@ function workspace_history_catalog_visible(array $event,mixed $before,mixed $aft
     return workspace_history_unscoped_catalog_visible();
 }
 
+function workspace_history_catalog_requisites(mixed $value): mixed {
+    if (isset($value['carrierDetails']['kpp']) && !workspace_role_matrix_can('trip.etrn')) {
+        unset($value['carrierDetails']['kpp']);
+    }
+    return $value;
+}
+
 function workspace_history_event(array $r,bool $fleetDocuments,bool $perService=false): ?array {
     if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))return null;
+    if ($r['category']==='trip-etrn-issuer' && (!workspace_role_matrix_can('trip.etrn')
+        || !workspace_history_field_visible($r,'AA') || !workspace_history_field_visible($r,'DX'))) return null;
     if ($r['field_key'] !== null && $r['table_id'] && !workspace_history_field_visible($r,$r['field_key'])) return null;
     if ($r['table_slug']==='vyvoz') {
         if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) return null;
@@ -210,8 +219,8 @@ function workspace_history_event(array $r,bool $fleetDocuments,bool $perService=
         && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
         $r['before_value']=$r['after_value']=null;
     }
-    $before=json_decode($r['before_value']??'null',true);
-    $after=json_decode($r['after_value']??'null',true);
+    $before=workspace_history_catalog_requisites(json_decode($r['before_value']??'null',true));
+    $after=workspace_history_catalog_requisites(json_decode($r['after_value']??'null',true));
     if (!workspace_history_catalog_visible($r,$before,$after)) return null;
     if ($r['category']==='catalog-order' && is_array($after['_historySource']??null)
         && $r['column_label']==='Порядок строк справочника') {

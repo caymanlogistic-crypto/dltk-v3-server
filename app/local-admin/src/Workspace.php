@@ -297,7 +297,7 @@ function workspace_trip_view_columns(array $columns,string $view,bool $includeAd
         return $ordered;
     }
     $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
-    if ($view!=='') $omitted[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
+    if ($view!=='') array_push($omitted,WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,'DX');
     $byLetter=array_diff_key($byLetter,array_fill_keys($omitted,true));
     $ordered=[];
     foreach (WORKSPACE_TRIP_VIEW_COLUMNS[$view]??[] as $letter) {
@@ -310,8 +310,10 @@ function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']!=='vyvoz') return $grid;
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
-    if ($view==='etrn') workspace_trip_etrn_require($grid);
-    else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
+    if ($view==='etrn') {
+        require_once __DIR__.'/WorkspaceTripEtrn.php';
+        workspace_trip_etrn_require($grid);
+    } else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
     return workspace_trip_view_layout($grid,$view);
 }
 
@@ -359,6 +361,13 @@ function workspace_table(?string $slug=null): array {
             $column['label']=$labels[$column['letter']]??$column['label'];
         }
         unset($column);
+        $issuerPosition=array_search('AA',array_column($t['columns'],'letter'),true);
+        if ($issuerPosition!==false && !in_array($_GET['archive']??null,['1','all'],true) && workspace_role_matrix_can('trip.etrn')
+            && workspace_can('field','AA','view',$t['id']) && workspace_can('field','U','view',$t['id'])
+            && workspace_can('field','F','view',$t['id']) && workspace_can('field','H','view',$t['id'])) {
+            array_splice($t['columns'],$issuerPosition+1,0,[['letter'=>'DX','label'=>'Оформитель ЭТрН',
+                'tripEtrnIssuer'=>true,'filter'=>false,'export'=>false,'readOnly'=>'Откройте карточку оформителя.']]);
+        }
         $observerPosition=array_search('AG',array_column($t['columns'],'letter'),true);
         if ($observerPosition!==false) {
             require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';

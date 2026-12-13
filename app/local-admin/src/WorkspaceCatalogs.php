@@ -99,7 +99,7 @@ function workspace_catalog_save(array $b, ?string $deleteReason=null): array {
     return workspace_transaction(static fn()=>workspace_catalog_write($b,$deleteReason));
 }
 
-function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
+function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $confirmedCarrierKpp=null): array {
     $cid=(int)($b['catalogId']??0);$catalog=wquery('SELECT * FROM catalogs WHERE id=?',[$cid])->fetch();if(!$catalog||workspace_catalog_kind_retired($catalog['kind']))throw new ApiError('not_found','Справочник не найден.',404);
     workspace_require_catalog_directory($catalog['kind']);
     if (!workspace_catalog_matrix_can_edit($catalog['kind'])) {
@@ -218,7 +218,10 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null): array {
         $afterRequisites=array_replace($beforeRequisites,$clientRequisites);
         $requisitesChanged=$afterRequisites!==$beforeRequisites;
         $beforeCarrier=$carrierDetails!==null && $old ? workspace_carrier_entry_details((int)$old['id']) : workspace_carrier_details([]);
-        if ($carrierDetails!==null) $carrierDetails['C']=$beforeCarrier['C']; // Preserve the archived source text.
+        if ($carrierDetails!==null) {
+            $carrierDetails['C']=$beforeCarrier['C']; // Preserve the archived source text.
+            $carrierDetails['kpp']=$carrierDetails['B']===$beforeCarrier['B'] ? ($confirmedCarrierKpp??$beforeCarrier['kpp']) : '';
+        }
         $carrierChanged=$carrierDetails!==null && $beforeCarrier!==$carrierDetails;
         $ruleChanged=$marginRule!==null && $marginRule!==$beforeRule;
         $beforeDropoff=$dropoffProfile!==null && $old ? workspace_dropoff_profiles($cid)[(int)$old['id']]??[] : [];

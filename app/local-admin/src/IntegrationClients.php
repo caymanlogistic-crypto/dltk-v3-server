@@ -146,16 +146,25 @@ function integration_dadata_suggestions(string $apiKey, string $method, array $q
     return $suggestions;
 }
 
-function integration_dadata_find_company(string $apiKey, string $inn, ?string $kpp=null, ?callable $transport=null): array {
+function integration_dadata_find_company(string $apiKey, string $inn, ?string $kpp=null, ?callable $transport=null,
+    ?int $completeWithin=null): array {
     if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)
-        || ($kpp!==null && !preg_match('/^[0-9]{9}$/D',$kpp))) {
+        || ($kpp!==null && !preg_match('/^[0-9]{9}$/D',$kpp))
+        || ($completeWithin!==null && ($completeWithin<1 || $completeWithin>300))) {
         throw new IntegrationServiceError('input','Проверьте формат ИНН и КПП.');
     }
-    $query=['query'=>$inn]+($kpp===null ? [] : ['kpp'=>$kpp]);
+    $query=['query'=>$inn]+($kpp===null ? [] : ['kpp'=>$kpp])+($completeWithin===null ? [] : ['count'=>$completeWithin]);
+    $suggestions=integration_dadata_suggestions($apiKey,'findById/party',$query,$transport);
+    if ($completeWithin!==null && count($suggestions)>=$completeWithin) return [];
     $companies=[];
-    foreach (integration_dadata_suggestions($apiKey,'findById/party',$query,$transport) as $entry) {
+    foreach ($suggestions as $entry) {
         $data=$entry['data']??null;
-        if (!is_array($data) || ($data['inn']??null)!==$inn || ($kpp!==null && ($data['kpp']??null)!==$kpp)) continue;
+        if (!is_array($data) || !is_string($data['inn']??null)) {
+            if ($completeWithin!==null) return [];
+            continue;
+        }
+        if ($data['inn']!==$inn || ($kpp!==null && ($data['kpp']??null)!==$kpp)) continue;
+        if ($completeWithin!==null && !empty($data['invalid'])) return [];
         $companies[]=[
             'name'=>$entry['value']??null,
             'inn'=>$data['inn'],

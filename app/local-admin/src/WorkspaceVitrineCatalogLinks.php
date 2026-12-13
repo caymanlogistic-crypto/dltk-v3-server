@@ -247,6 +247,9 @@ function vitrine_derived_catalog_columns(array $links): array {
 }
 
 function vitrine_require_manual_field(array $table,string $column): void {
+    if ($table['slug']==='vyvoz' && $column==='DX') {
+        throw new ApiError('readonly','Откройте карточку оформителя ЭТрН.',403);
+    }
     if ($table['slug']==='vyvoz' && $column===WORKSPACE_TRIP_OBSERVER_EDO_COLUMN) {
         throw new ApiError('derived_field','Данные берутся из справочника. Эту ячейку нельзя редактировать.',403);
     }

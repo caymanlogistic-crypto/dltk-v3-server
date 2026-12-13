@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WORKSPACE_CARRIER_REQUISITE_LABELS=[
-    'G'=>'Официальное наименование','H'=>'Рабочее название','I'=>'Исходные реквизиты',
+    'G'=>'Официальное наименование','H'=>'Рабочее название','I'=>'Исходные реквизиты','J'=>'КПП',
 ];
 
 function workspace_carrier_details(mixed $values): array {
@@ -16,6 +16,11 @@ function workspace_carrier_details(mixed $values): array {
         $details[$column]=trim($value);
     }
     $details['edoId']=workspace_carrier_edo_id($values['edoId']??'');
+    $kpp=$values['kpp']??'';
+    if (!is_string($kpp) || ($kpp!=='' && !preg_match('/^[0-9]{9}$/D',$kpp))) {
+        throw new ApiError('invalid_carrier','КПП перевозчика должен содержать 9 цифр.');
+    }
+    $details['kpp']=$kpp;
     return $details;
 }
 
@@ -30,7 +35,8 @@ function workspace_carrier_edo_id(mixed $value): string {
 
 function workspace_carrier_edo_operator(string $id): string {
     if ($id==='') return '';
-    return workspace_edo_operator_names()[strtolower(substr($id,0,3))]??'';
+    $code=strtoupper(substr($id,0,3));
+    return workspace_edo_operator_names()[strtolower($code)]??$code;
 }
 
 function workspace_carrier_values(array $details,string $logist='',array $fleet=[]): array {
@@ -109,6 +115,7 @@ function workspace_carrier_directory_values(int $catalogId,bool $showFleet=false
     $logists=workspace_carrier_logist_values($catalogId);
     $source=workspace_client_catalog_metadata('catalog_details_'.$catalogId);
     $values=[];
+    $showKpp=workspace_role_matrix_can('trip.etrn');
     foreach (wquery("SELECT e.id,e.name,m.value,f.value AS fleet FROM catalog_entries e
         LEFT JOIN workspace_meta m ON m.`key`=CONCAT('carrier_details_',e.id)
         LEFT JOIN workspace_meta f ON f.`key`=CONCAT('carrier_fleet_',e.id)
@@ -117,6 +124,7 @@ function workspace_carrier_directory_values(int $catalogId,bool $showFleet=false
         $details=$row['value']===null ? [] : (json_decode($row['value'],true)??[]);
         $fleet=json_decode($row['fleet']??'{}',true)??[];
         $values[$id]=workspace_carrier_values(workspace_carrier_details($details),$logists[$id]??'',$fleet);
+        if ($showKpp) $values[$id]['J']=$details['kpp']??'';
         $values[$id]['I']=workspace_carrier_source_requisites($source,$id,['A'=>$row['name']]+$values[$id]);
         if ($showFleet) $values[$id]['F']=workspace_carrier_fleet_summary($fleet);
     }

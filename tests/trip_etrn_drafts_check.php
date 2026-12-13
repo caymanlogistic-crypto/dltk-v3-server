@@ -11,11 +11,45 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
+    'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
+expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>'demo.access-token','expires'=>time()+600]])==='demo.access-token',
+    'A valid current access token can be reused');
+try {
+    vitrine_require_manual_field(['slug'=>'vyvoz'],'DX');
+    throw new RuntimeException('An issuer edit must use the dedicated route');
+} catch (ApiError $error) {
+    expect_etrn($error->httpStatus===403,'Direct writes to the issuer column are denied');
+}
+
 $draftTitle=['title'=>'Т1','status'=>'draft'];
 expect_etrn(workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[$draftTitle]]),'Only initial T1 can be discarded');
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[$draftTitle],'unconfirmed'=>true]),'Unconfirmed result cannot be discarded');
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[['title'=>'Т1','status'=>'sent'],$draftTitle]]),'Sent title with a later draft cannot be discarded');
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'on-the-way','titles'=>[$draftTitle]]),'Transport in progress cannot be discarded');
+
+$statuses=[];
+foreach (['СЭТ (сделать ЭТРН)'=>'#CFE9E4','Ждём водителя'=>'#F7F2D2','Завершена'=>'invalid'] as $name=>$color) {
+    $statuses[vitrine_catalog_key($name)]=['name'=>$name,'color'=>$color];
+}
+expect_etrn(workspace_trip_etrn_cell_status('Выпустить ЭТрН',$statuses)===['label'=>'Выпустить ЭТрН','fill'=>'#CFE9E4'],
+    'Keep the release action label and reuse the configured preparation color');
+$firstTitle=['label'=>''];
+foreach (['dltk'=>'Оформляет ДЛТК','client'=>'Оформляет клиент','unknown'=>'Оформитель не определён'] as $owner=>$formLabel) {
+    expect_etrn(workspace_trip_etrn_form_label($owner,$firstTitle,$owner==='dltk',false)===$formLabel,
+        'The first-title form explains '.$owner);
+}
+expect_etrn(workspace_trip_etrn_cell_label($firstTitle,true,false)==='Выпустить ЭТрН'
+    && workspace_trip_etrn_cell_label($firstTitle,false,false)==='Т1 не создан'
+    && workspace_trip_etrn_cell_label($firstTitle,true,true)==='Рейс отменён',
+    'Offer a common opening action for active trips and preserve inaccessible and cancelled states');
+expect_etrn(workspace_trip_etrn_cell_label(['label'=>'Ждём получателя · Т3'],true,false)==='Ждём получателя · Т3',
+    'An existing title keeps its status in the grid');
+expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses)===['label'=>'Ждём водителя · Т4','fill'=>'#F7F2D2'],
+    'A matching base status uses the configured fill and retains its title');
+expect_etrn(workspace_trip_etrn_cell_status('На проверке · Т1',$statuses)===['label'=>'На проверке · Т1','fill'=>''],
+    'An unmatched provider status stays neutral');
+expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']==='','Ignore invalid catalogue colors');
 
 $date='2026-12-15';
 $destination='г. Новосибирск, ул. Учебная, д. 2';
@@ -38,6 +72,7 @@ expect_etrn(workspace_trip_etrn_weights('5 589 / 4580.4')===['4580.4','5589'],'L
 expect_etrn(workspace_trip_etrn_weights('4580,400 / 5589')===['4580.4','5589'],'Typed pair order');
 expect_etrn(workspace_trip_etrn_weights('4500')===['4500',''],'Standalone net');
 expect_etrn(workspace_trip_etrn_weights('— / 5000')===['','5000'],'Standalone gross');
+expect_etrn(workspace_trip_etrn_weights('— / 18 300')===['','18300'],'The gross-only format must not fill net');
 expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000001','C'=>''])['kpp']
     ==='770001001','Use explicit trip KPP when the directory field is empty');
 expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000002','C'=>''])['kpp']
@@ -63,6 +98,10 @@ $company=['inn'=>$inn,'kpp'=>$kpp,'status'=>'ACTIVE'];
 expect_etrn(workspace_trip_etrn_dadata_kpp([$company,['status'=>'LIQUIDATED','kpp'=>'770002001']+$company],$inn)===$kpp,
     'Only active DaData branches');
 expect_etrn(workspace_trip_etrn_dadata_kpp([$company,['kpp'=>'770002001']+$company],$inn)==='','Ambiguous DaData branches');
+expect_etrn(workspace_trip_etrn_dadata_kpp([$company,['kpp'=>null]+$company],$inn)==='',
+    'An active branch with incomplete details prevents an automatic match');
+expect_etrn(workspace_trip_etrn_dadata_kpp(array_fill(0,WORKSPACE_ETRN_DADATA_LIMIT,$company),$inn)==='',
+    'A full response can omit more branches and must not fill a catalogue record');
 $party=['Inn'=>$inn,'Kpp'=>$kpp,'FnsParticipantId'=>'2BM-EXAMPLE','IsActive'=>true];
 $participants=[$party,['FnsParticipantId'=>'2SB-EXAMPLE']+$party,['FnsParticipantId'=>'2BM-TEST','IsTest'=>true]+$party,
     ['FnsParticipantId'=>'2BM-BRANCH','Kpp'=>'770002001']+$party,['FnsParticipantId'=>'2BM-INACTIVE','IsActive'=>false]+$party];
@@ -82,6 +121,24 @@ $request=static function(string $path,array $params,?array $body=null) use ($inn
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2BM',$request,static fn()=>[])==='2BM-EXAMPLE','Direct Diadoc lookup');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['training-box'])==='2SB-EXAMPLE','Roaming lookup');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['box1','box2'])==='','Ambiguous own box');
+$profile=['inn'=>$inn,'kpp'=>$kpp,'edo'=>''];
+$carrierValues=['carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
+$providerLabels=['carrierKpp'=>'DaData','carrierEdo'=>'Контур.Диадок'];
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,$carrierValues,$providerLabels)===['edo'=>'2BM-EXAMPLE'],
+    'Reuse the registered branch and retain the verified provider ID');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['kpp'=>'']+$profile,$carrierValues,$carrierValues,$providerLabels)
+    ===['kpp'=>$kpp,'edo'=>'2BM-EXAMPLE'],'Save the branch and its provider ID together');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['kpp'=>'']+$profile,$carrierValues,$carrierValues,['carrierEdo'=>'Контур.Диадок'])===[],
+    'Never store a branch-specific ID in a card without the matching branch');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['edo'=>'2BM-CURRENT']+$profile,$carrierValues,$carrierValues,$providerLabels)===[],
+    'Never overwrite a stored ID');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,
+    ['carrierEdo'=>'2SB-MANUAL']+$carrierValues,$providerLabels)===[],'Never write manual form input back to the directory');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,
+    ['carrierKpp'=>'770002001']+$carrierValues,$providerLabels)===[],'An overridden branch blocks auto-fill');
+$person=['carrierInn'=>'770000000001','carrierKpp'=>'','carrierEdo'=>'2BM-PERSON'];
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['inn'=>$person['carrierInn'],'kpp'=>'','edo'=>''],
+    $person,$person,['carrierEdo'=>'Контур.Диадок'])===['edo'=>'2BM-PERSON'],'A confirmed entrepreneur ID does not require KPP');
 $branchSource=['carrier'=>'Компания','carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
 [$mixed]=workspace_trip_etrn_effective_fields($branchSource,[],[],[],['carrierKpp'=>'770002001']);
 expect_etrn($mixed['carrierEdo']==='','A changed branch cannot keep its previous auto-resolved Diadoc ID');
