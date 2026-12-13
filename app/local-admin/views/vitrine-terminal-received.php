@@ -49,7 +49,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
       <?php if ($connectionView): ?><input type="hidden" name="tab" value="terminals"><?php endif; ?>
       <?php if ($recent): ?><input type="hidden" name="current" value="1"><?php endif; ?>
       <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
-      <?php $searchLabel='Номер, терминал или контейнер'; $searchProgress='Поиск документов…'; require __DIR__.'/vitrine-search-field.php'; ?>
+      <?php $searchLabel=$connectionView ? 'Документ, терминал или ИНН' : 'Номер, терминал или контейнер'; $searchProgress='Поиск документов…'; require __DIR__.'/vitrine-search-field.php'; ?>
       <?php $settingsViewLabel=$currentTable['title']; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
     </form>
     <?php endif; ?>
