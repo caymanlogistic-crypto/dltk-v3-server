@@ -88,14 +88,17 @@ function workspace_ezz_fixture_stale_version(): never {
 
 function workspace_ezz_fixture_transition(array $table,int $id,string $required,string $next,string $reason,
     int $expectedRevision,string $expectedMessageId): array {
-    $db=workspace_db();
-    $db->beginTransaction();
-    try {
+    return workspace_transaction(static function() use ($table,$id,$required,$next,$reason,$expectedRevision,$expectedMessageId): array {
         $trip=null;
         if ($next==='sent') {
             $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
             if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
             workspace_ezz_require_unissued($id);
+        }
+        $fixtureReply=$next==='accepted' ? workspace_client_catalog_metadata('ezz_fixture_replies')[$id]??null : null;
+        if (is_string($fixtureReply)) {
+            $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
+            if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
         }
         $document=workspace_ezz_document($id,true);
         $message=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
@@ -103,7 +106,7 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
             || $message['message_id']!==$expectedMessageId) {
             workspace_ezz_fixture_stale_version();
         }
-        if ($trip!==null) {
+        if ($trip!==null && $next==='sent') {
             $restriction=workspace_ezz_restriction($trip);
             if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
             $sources=workspace_ezz_source_snapshot($table,$trip);
@@ -121,13 +124,14 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
             [$next,$reason,...$reference,$message['operation_id']]);
         $document['revision']=$message['revision'];
         $updated=workspace_ezz_fixture_message($message['operation_id'],true);
+        if (is_string($fixtureReply)) {
+            $reply=workspace_ezz_reply_parse($fixtureReply,'ON_ZAKZVGO_TRAINING_'.$id);
+            if ($reply['state']!=='accepted') throw new ApiError('ezz_fixture_reply','Учебный ответ не подтверждает заявку.',422);
+            workspace_ezz_reply_apply($table,$trip,$document,$updated['title_id'],$reply);
+        }
         workspace_ezz_record_observation($document,$updated);
-        $db->commit();
         return $updated;
-    } catch (Throwable $error) {
-        if ($db->inTransaction()) $db->rollBack();
-        throw $error;
-    }
+    },true);
 }
 
 function workspace_ezz_fixture_snapshot(int $id,array $message): array {

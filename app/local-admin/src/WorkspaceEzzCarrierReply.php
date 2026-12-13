@@ -1,0 +1,180 @@
+<?php
+declare(strict_types=1);
+
+function workspace_ezz_trip_snapshot(array $trip): string {
+    $values=$trip['values'];
+    $cells=wquery("SELECT field_key,revision FROM cell_versions WHERE record_id=?
+        AND field_key IN ('A','F','H','S','O','P','X','Y') ORDER BY field_key",[$trip['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
+    $refs=wquery("SELECT field_key,entry_id FROM record_references WHERE record_id=?
+        AND field_key IN ('S','P') ORDER BY field_key",[$trip['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
+    $protected=array_intersect_key($values,array_flip(['A','O','P','S','X','Y','tripExpenseVatRate','tripManualGrey']));
+    ksort($protected);
+    return hash('sha256',wjson([(int)$trip['carrier_id'],$cells,$refs,$protected]));
+}
+
+function workspace_ezz_capture_reply_snapshot(array $trip): void {
+    wquery('INSERT INTO trip_ezz_carrier_replies(record_id,trip_snapshot) VALUES (?,?)
+        ON DUPLICATE KEY UPDATE trip_snapshot=IF(title_id IS NULL,VALUES(trip_snapshot),trip_snapshot),
+        post_attempted=FALSE',
+        [$trip['id'],workspace_ezz_trip_snapshot($trip)]);
+}
+
+function workspace_ezz_reply_xml(string $xml): SimpleXMLElement {
+    if ($xml==='' || strlen($xml)>2_000_000) throw new ApiError('ezz_reply_xml','Не удалось прочитать ответ перевозчика.',422);
+    $root=simplexml_load_string($xml,SimpleXMLElement::class,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
+    if (!$root || dom_import_simplexml($root)->ownerDocument->doctype!==null) {
+        throw new ApiError('ezz_reply_xml','Контур вернул некорректный XML.',422);
+    }
+    return $root;
+}
+
+function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
+    $root=workspace_ezz_reply_xml($xml);
+    $document=$root->Документ;
+    $data=$document->СодИнфПрв;
+    if ($root->getName()!=='Файл' || !str_starts_with((string)$root['ИдФайл'],'ON_ZAKZVPER_')
+        || (string)$document['КНД']!=='1110362' || count($data??[])!==1
+        || (string)$document->ИдИнфГО['ИдФайлИнфГО']!==$senderTitle || $senderTitle==='') {
+        throw new ApiError('ezz_reply_link','Не удалось подтвердить связь ответа с этой заявкой.',422);
+    }
+    $outcome=(string)$data['СодОпер'];
+    if (!in_array($outcome,['1','2'],true)) throw new ApiError('ezz_reply_xml','В ответе перевозчика неизвестное решение.',422);
+    if ($outcome==='2') return ['state'=>'rejected','reason'=>mb_substr(trim((string)$data['ПричОтк']),0,1000)];
+
+    $driver=$data->СвВодит;
+    $vehicles=$data->СвТС;
+    $payment=$data->РазмПлатРасчет;
+    $fio=count($driver??[])===1 ? $driver->ФИО : null;
+    $phones=[];
+    foreach ($driver->Тлф??[] as $phone) $phones[]=(string)$phone;
+    $rate=trim(mb_strtolower((string)$payment['НалСт']));
+    $rate=match ($rate) {
+        'без ндс','безндс','без налога (ндс)'=>'none',
+        '0','0%'=>'0',
+        '5','5%','5/105'=>'5',
+        '7','7%','7/107'=>'7',
+        '10','10%','10/110'=>'10',
+        '20','20%','20/120'=>'20',
+        '22','22%','22/122'=>'22',
+        default=>null,
+    };
+    $gross=(string)$payment['СтТовУчНал'];
+    $net=(string)$payment['СтТовБезНДС'];
+    $amount=static fn(string $value): ?int=>preg_match('/^\d{1,7}(?:\.\d{1,2})?$/D',$value)
+        ? workspace_trip_amount_minor($value) : null;
+    $grossMinor=count($payment??[])===1 ? $amount($gross) : null;
+    $netMinor=$amount($net);
+    if ($grossMinor!==null && $netMinor!==null && $rate!==null
+        && abs(workspace_expense_vat_amounts($grossMinor,'gross',$rate)['net']-$netMinor)>1) $grossMinor=null;
+    return ['state'=>'accepted','reason'=>'',
+        'name'=>$fio && count($fio)===1 ? trim(implode(' ',[(string)$fio['Фамилия'],(string)$fio['Имя'],(string)$fio['Отчество']])) : '',
+        'license'=>preg_replace('/\D/u','',(string)$driver['СерВУ'].(string)$driver['НомВУ']),
+        'phones'=>$phones,
+        'tractor'=>count($vehicles??[])===1 && count($vehicles->ТС??[])===1 ? (string)$vehicles->ТС['РегНомер'] : '',
+        'trailer'=>count($vehicles->Прицеп??[])<=1 ? (string)($vehicles->Прицеп['РегНомер']??'') : null,
+        'rate'=>$rate,'gross'=>$grossMinor,'currency'=>(string)$payment['КодОКВ']];
+}
+
+function workspace_ezz_reply_driver(int $catalog,array $reply): string {
+    $name=vitrine_catalog_key($reply['name']);
+    $options=array_filter(vitrine_trip_driver_options($catalog),
+        static fn(array $driver): bool=>vitrine_catalog_key($driver['name'])===$name);
+    if (!$name || !$options) return '';
+    $ids=array_keys($options);
+    $documents=workspace_driver_directory_documents($ids);
+    $localPhones=workspace_fleet_driver_phone_values($ids);
+    $phoneMatch=static fn(string $phone): ?string=>workspace_fleet_phone_number($phone);
+    $replyPhones=array_filter(array_map($phoneMatch,$reply['phones']));
+    $matches=[];
+    foreach ($options as $id=>$option) {
+        $license=preg_replace('/\D/u','',(string)($documents[$id]['values']['K']??''));
+        if ($reply['license']!=='' && $license!=='') {
+            if ($license===$reply['license']) $matches[$id]=$option['value'];
+            continue;
+        }
+        $phones=array_filter(array_map($phoneMatch,explode(', ',$localPhones[$id]??'')));
+        if (array_intersect($replyPhones,$phones)) $matches[$id]=$option['value'];
+    }
+    return count($matches)===1 ? reset($matches) : '';
+}
+
+function workspace_ezz_reply_apply(array $table,array $trip,array $document,string $titleId,array $reply,
+    ?string $senderTitle=null): void {
+    $id=(int)$document['record_id'];
+    $previous=wquery('SELECT * FROM trip_ezz_carrier_replies WHERE record_id=? FOR UPDATE',[$id])->fetch();
+    if (!empty($previous['title_id'])) return;
+    $version=workspace_ezz_document_version($document);
+    $sources=workspace_ezz_source_snapshot($table,$trip);
+    $message='';
+    if ($senderTitle!==null && $senderTitle!==($previous['original_title_file']??null)) {
+        $message='Перед отправкой заявка изменилась в Контуре. Сверьте её с рейсом.';
+    } elseif (!$previous || !hash_equals($previous['trip_snapshot'],workspace_ezz_trip_snapshot($trip))
+        || workspace_ezz_source_changes($version['source']['revision']??null,$sources['stamp']['revision'])
+        || workspace_ezz_restriction($trip)!=='' || workspace_trip_delivered_name($trip['status_name']??'')) {
+        $message='Данные рейса изменились. Сверьте ответ перевозчика с назначением и расходом.';
+    } else {
+        $db=workspace_db();
+        $activity=WorkspaceActivityOperation::$current;
+        if ($activity!==null) $activity=clone $activity;
+        $db->exec('SAVEPOINT ezz_apply_reply');
+        try {
+            workspace_ezz_reply_write($table,$trip,$titleId,$reply);
+        } catch (ApiError $error) {
+            $db->exec('ROLLBACK TO SAVEPOINT ezz_apply_reply');
+            WorkspaceActivityOperation::$current=$activity;
+            $message=mb_substr('Перенос требует проверки. '.$error->getMessage(),0,500);
+        } finally {
+            $db->exec('RELEASE SAVEPOINT ezz_apply_reply');
+        }
+    }
+    wquery('INSERT INTO trip_ezz_carrier_replies(record_id,trip_snapshot,title_id,application_status,application_message)
+        VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE title_id=VALUES(title_id),
+        application_status=VALUES(application_status),application_message=VALUES(application_message)',
+        [$id,$previous['trip_snapshot']??workspace_ezz_trip_snapshot($trip),$titleId,
+            $message==='' ? 'applied' : 'review',$message ?: 'Водитель, машина и расход сверены с рейсом.']);
+}
+
+function workspace_ezz_reply_write(array $table,array $trip,string $titleId,array $reply): void {
+    foreach (['O','P','Y'] as $field) workspace_require('field',$field,'edit',$table['id']);
+    $links=workspace_trip_transport_links($table);
+    foreach (['S','P'] as $field) workspace_require('catalog',(string)$links[$field]['id'],'view',$table['id']);
+    $driver=workspace_ezz_reply_driver((int)$links['P']['id'],$reply);
+    if ($driver==='') throw new ApiError('ezz_reply_driver','Сопоставьте водителя со справочником.',409);
+    $vehicle=workspace_trip_transport_selection([
+        'carrierId'=>(int)$trip['carrier_id'],'tractor'=>workspace_fleet_plate_key($reply['tractor']),
+        'trailer'=>workspace_fleet_plate_key($reply['trailer']??''),
+    ],(int)$links['S']['id'])['O'];
+    if ($vehicle==='' || $reply['trailer']===null) throw new ApiError('ezz_reply_vehicle','Сверьте машину в парке перевозчика.',409);
+    if ($reply['currency']!=='643' || $reply['rate']===null || $reply['gross']===null) {
+        throw new ApiError('ezz_reply_expense','Сверьте сумму расхода в рублях и ставку НДС из Т2.',409);
+    }
+    $tripValues=$trip['values'];
+    $cost=workspace_trip_amount_minor($tripValues['Y']??null);
+    $vat=$tripValues['tripExpenseVatRate']??null;
+    foreach (['O'=>$vehicle,'P'=>$driver] as $field=>$value) {
+        $current=workspace_string($tripValues[$field]??'');
+        if ($current!=='' && vitrine_catalog_key($current)!==vitrine_catalog_key($value)) {
+            throw new ApiError('ezz_reply_existing','В рейсе уже сохранено другое назначение.',409);
+        }
+    }
+    if (workspace_string($tripValues['Y']??'')!=='' && ($cost!==$reply['gross'] || $vat!==$reply['rate'])) {
+        throw new ApiError('ezz_reply_expense','В рейсе уже сохранён другой расход или ставка НДС.',409);
+    }
+    $row=workspace_trip_transport_row((int)$trip['row_num']);
+    if ((int)$row['recordId']!==(int)$trip['id']) throw new ApiError('ezz_reply_link','Обновите рейс.',409);
+    $request='ezz.reply.'.substr(hash('sha256',$trip['id'].':'.$titleId),0,45);
+    if ($cost===null) {
+        vitrine_store([
+            'action'=>'save','row'=>$row['rowIndex'],'column'=>'Y','value'=>workspace_trip_amount_label($reply['gross']),
+            'revision'=>(int)($row['edits']['Y']['revision']??0),'reset'=>false,'requestId'=>$request.'.y',
+            'editAction'=>'edit','expenseVat'=>['rate'=>$reply['rate'],'side'=>'gross'],
+        ],table:$table,verifiedEzzExpenseRate:$reply['rate']);
+    }
+    $values=array_filter(['O'=>$vehicle,'P'=>$driver],static fn(string $value,string $field): bool=>
+        workspace_string($tripValues[$field]??'')==='',ARRAY_FILTER_USE_BOTH);
+    if ($values) {
+        $revisions=[];
+        foreach ($values as $field=>$value) $revisions[$field]=(int)($row['edits'][$field]['revision']??0);
+        workspace_trip_transport_write($table,$row,$values,$revisions,$request,['action'=>'save','reset'=>false],null);
+    }
+}

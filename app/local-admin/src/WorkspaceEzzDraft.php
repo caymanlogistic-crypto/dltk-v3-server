@@ -10,7 +10,7 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'cargo'=>'«Основное» → AI «Вес груза (нетто)», AJ «Места», AK «Характеристики» и I «Тип»',
     'shipper'=>'Настройки организации-отправителя',
 ];
-const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant'];
+const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'];
 const WORKSPACE_EZZ_CARRIER_CONTRACT=['contractNumber','contractDate'];
 const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
 const WORKSPACE_EZZ_CARGO_FIELDS=['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'];
@@ -56,7 +56,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         'planDate'=>[$values['F']??null,$trip['values']['F']??null,$values['C']??null,$values['G']??null],
         'container'=>[$values['H']??null,$trip['values']['H']??null,$values['I']??null],
         'cargo'=>$fromFields(WORKSPACE_EZZ_CARGO_FIELDS),
-        'shipper'=>$fromFields(['creator','shipperName','shipperInn','shipperBox','senderParticipant']),
+        'shipper'=>$fromFields(['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone']),
     ];
     $digest=static fn(array $group): string=>hash('sha256',wjson([(int)$trip['id'],$group]));
     $revision=array_map($digest,$groups);
@@ -162,7 +162,7 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
         }
     }
     if (isset($changes['shipper'])) {
-        foreach (['creator','shipperName','shipperInn','senderParticipant'] as $key) {
+        foreach (['creator','shipperName','shipperInn','senderParticipant','shipperPhone'] as $key) {
             $rejectOld($key,[$old[$key]??''],$payload[$key]??'',$sources['data'][$key]??'');
         }
     }
@@ -200,6 +200,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $carrier=$carrierVisible ? workspace_carrier_entry_details($carrierId) : [];
     $fleet=$carrierVisible ? workspace_client_catalog_metadata('carrier_fleet_'.$carrierId) : [];
     $boxes=$carrierVisible ? workspace_client_catalog_metadata('ezz_carrier_boxes') : [];
+    $contacts=$carrierVisible ? workspace_client_catalog_metadata('ezz_carrier_phones') : [];
     $terminalId=(int)($row['references']['E']['id']??0);
     $terminalAddress='';
     if ($terminalId && isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
@@ -224,6 +225,8 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
         'shipperName'=>(string)($settings['legalName']??''),'shipperInn'=>(string)($settings['inn']??''),
         'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>trim((string)($fleet['legalName']??'')),
         'carrierInn'=>(string)($carrier['B']??''),'carrierBox'=>(string)($boxes[$carrierId]??''),
+        'shipperPhone'=>trim((string)($settings['phone']??'')),
+        'carrierPhone'=>trim((string)($contacts[$carrierId]??'')),
         'senderParticipant'=>(string)($settings['participantId']??''),
         'recipientParticipant'=>(string)($carrier['edoId']??''),
         'supplyAddress'=>$terminalAddress,'supplyTime'=>'',
@@ -247,10 +250,12 @@ function workspace_ezz_field_definitions(array $data): array {
             'shipperName'=>['Грузоотправитель','text',1000],
             'shipperInn'=>['ИНН грузоотправителя','inn',12],
             'shipperBox'=>['Ящик грузоотправителя','uuid',36],
+            'shipperPhone'=>['Телефон грузоотправителя','phone',40],
             'senderParticipant'=>['Идентификатор ЭДО отправителя','participant',46,false],
             'carrierName'=>['Юридическое наименование перевозчика','text',1000],
             'carrierInn'=>['ИНН перевозчика','inn',12],
             'carrierBox'=>['Ящик перевозчика','uuid',36],
+            'carrierPhone'=>['Телефон перевозчика','phone',40],
             'recipientParticipant'=>['Идентификатор ЭДО получателя','participant',46,false],
         ],
         'Заказ-заявка'=>[
@@ -364,6 +369,8 @@ function workspace_ezz_validate(array $data): array {
             'inn'=>preg_match('/^(?:\d{10}|\d{12})$/D',$value),
             'uuid'=>preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD',$value),
             'participant'=>preg_match('/^[A-Za-z0-9@.\-]{4,46}$/D',$value),
+            'phone'=>preg_match('/^\+?[\d ()-]+$/D',$value)
+                && preg_match('/^\d{6,17}$/D',preg_replace('/\D/','',$value)),
             'packaging'=>preg_match('/^[A-Z0-9]{2}$/D',$value),
             'integer'=>preg_match('/^\d+$/D',$value) && (float)$value>0,
             'decimal'=>workspace_ezz_decimal_valid($value,$field['decimalLimits']),
