@@ -49,8 +49,9 @@ window.VitrineDiadocRenderServices=(services,reading)=>{
   if (!rows.length && reading.state!=='review' && !reading.serviceReview) return;
   const list=services.querySelector('[data-diadoc-preview-service-list]');
   const note=services.querySelector('[data-diadoc-preview-service-note]');
+  const showTotal=Number.isFinite(reading.serviceInvoiceTotal) && !(rows.length===1 && rows[0].amountMinor===reading.serviceInvoiceTotal);
   note.textContent=[reading.serviceReview==='revoked' ? 'Счёт аннулирован' : '',
-    Number.isFinite(reading.serviceInvoiceTotal) ? `Итого по счёту ${currency.format(reading.serviceInvoiceTotal/100)}` : ''].filter(Boolean).join(' · ');
+    showTotal ? `Итого по счёту ${currency.format(reading.serviceInvoiceTotal/100)}` : ''].filter(Boolean).join(' · ');
   note.hidden=!note.textContent;
   const mapping={transport:'Y Расход · CW/CX Счёт перевозчика',
     idle:'DL/DM Полученный счёт за простой',overweight:'DL/DM Доплата по сверке'};
@@ -78,7 +79,7 @@ window.VitrineDiadocRenderServices=(services,reading)=>{
       Number.isFinite(service.amountMinor) ? currency.format(service.amountMinor/100) : '',fields,diadocTripLabel(service.tripResult),check],3);
   }));
   if (!rows.length) {
-    const empty=diadocPreviewRow(['Разбивка услуг требует проверки по оригиналу']);
+    const empty=diadocPreviewRow(['Услуги не распознаны']);
     empty.firstElementChild.colSpan=7;
     list.append(empty);
   }
