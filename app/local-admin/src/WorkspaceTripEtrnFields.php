@@ -46,6 +46,7 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
             'trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']],
         [['F','H'],['number','waybillDate','orderNumber','orderDate']],
         [['E','F','O','P','C'],['loadingArrival','loadingDeparture']],
+        [['AI','J'],['gross']], [['AI'],['net']],
         [['J','AI','AJ','AK','I','H'],['loadingPlaces','mark','containerCode']], [['AG'],['observers']],
     ];
     $fingerprints=[];
@@ -62,7 +63,10 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
 function workspace_trip_etrn_effective_fields(array $sources,array $manualSources,array $saved,array $input,array $edits=[]): array {
     $previous=[];
     foreach ($saved as $field=>$value) {
-        if (isset($manualSources[$field]) && ($input['manualSources'][$field]??null)!==$manualSources[$field]) {
+        $stamp=$input['manualSources'][$field]??null;
+        $legacyWeight=$stamp===null && in_array($field,['gross','net'],true)
+            && ($value!=='' || ($sources[$field]??'')==='');
+        if (isset($manualSources[$field]) && $stamp!==$manualSources[$field] && !$legacyWeight) {
             $previous[$field]=$value;
         }
     }
@@ -226,6 +230,14 @@ function workspace_trip_etrn_weights(string $raw): array {
     return $numbers;
 }
 
+function workspace_trip_etrn_trip_gross(string $raw,string $net): string {
+    $formatted=vitrine_grouped_decimal_input($raw,2);
+    if ($formatted===null) return '';
+    $gross=workspace_trip_etrn_weight_number($formatted);
+    if ($gross===null || $gross<(workspace_trip_etrn_weight_number($net)??0)) return '';
+    return str_replace([' ', ','],['','.'],$formatted);
+}
+
 function workspace_trip_etrn_cargo_places(string $raw): string {
     if (!preg_match('/^([1-9](?:\d{0,6}|\d{0,2}(?:\h\d{3}){1,2}))(?:\h+мест(?:о|а)?)?$/iuD',$raw,$parts)) return '';
     $count=preg_replace('/\h/u','',$parts[1]);
@@ -299,6 +311,7 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
     $rawVehicle=trim(workspace_string($values['O']??''));
     $carrierCatalog=$links['S']['id']??null;
     $brands=[];
+    $trailerType='';
     if ($carrierCatalog && $fields['carrier']!=='' && workspace_can('catalog',(string)$carrierCatalog,'view',$table['id'])) {
         $carrierName=trim(workspace_string($values['S']??''));
         if (!$carrierId) $carrierId=(int)(vitrine_find_catalog_entry($carrierCatalog,$carrierName)['id']??0);
@@ -308,6 +321,9 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
                 'tripVehicleBrands'=>$values['tripVehicleBrands']??null,
                 'references'=>['S'=>['id'=>$carrierId,'catalogId'=>$carrierCatalog]],
             ],null);
+            $fleet=workspace_trip_transport_options(wjson(workspace_client_catalog_metadata('carrier_fleet_'.$carrierId)));
+            $trailerKey=workspace_fleet_plate_key($fields['trailer']);
+            if (isset($fleet['trailers'][$trailerKey])) $trailerType='Полуприцеп';
         }
     }
     $model=$brands['Марка тягача']??'';
@@ -333,7 +349,8 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
             $trailer=(string)wquery('SELECT brand FROM fleet_trailer_profiles WHERE plate_key=?',[$key])->fetchColumn();
         }
     }
-    return ['vehicleModel'=>$model,'vehicleType'=>$type,'trailerModel'=>$fields['trailer']!=='' ? $trailer : ''];
+    return ['vehicleModel'=>$model,'vehicleType'=>$type,'trailerModel'=>$fields['trailer']!=='' ? $trailer : '',
+        'trailerType'=>$trailerType];
 }
 
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
@@ -422,6 +439,10 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $date=$read('F')==='' ? null : workspace_trip_date_key($values['F']);
     [$vehicle,$trailer]=array_pad(preg_split('~\s*/\s*~u',$read('O'),2),2,'');
     [$net,$gross]=workspace_trip_etrn_weights($read('AI'));
+    if ($gross==='') {
+        $gross=workspace_trip_etrn_trip_gross($read('J'),$net);
+        if ($gross!=='') $sourceLabels['gross']='Вес (брутто) · J';
+    }
     $observerDetails=[];
     $observerLabel=$read('AG');
     $observerLink=$links['AG']??null;
@@ -478,7 +499,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         foreach (['driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'] as $name) {
             if (!empty($fields[$name])) $sourceLabels[$name]='Документы водителя';
         }
-        foreach (['vehicleModel','vehicleType','trailerModel'] as $name) {
+        foreach (['vehicleModel','vehicleType','trailerModel','trailerType'] as $name) {
             if (!empty($fields[$name])) $sourceLabels[$name]='Транспорт рейса';
         }
     }

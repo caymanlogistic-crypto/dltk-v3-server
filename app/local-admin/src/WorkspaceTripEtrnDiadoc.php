@@ -174,7 +174,8 @@ function workspace_trip_etrn_diadoc_generate(callable $request,string $box,strin
     return $generated;
 }
 
-function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table,array $record,?callable $request=null): void {
+function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table,array $record,?callable $request=null,
+    bool $allowCreation=true): void {
     $input=json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR);
     $discard=$doc['phase']==='linked';
     $partial=!empty($input['diadocPartial']);
@@ -203,7 +204,7 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
             });
             return;
         }
-        if (!workspace_trip_etrn_diadoc_enabled()) {
+        if (!$allowCreation || !workspace_trip_etrn_diadoc_enabled()) {
             if ($attempted && ($link=workspace_trip_etrn_diadoc_find_prior($request,$doc,$input))) {
                 workspace_trip_etrn_diadoc_bind($doc,$input,$link);
                 return;
