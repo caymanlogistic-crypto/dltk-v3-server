@@ -80,8 +80,10 @@
         } else {
           documentLink.setAttribute('aria-haspopup','dialog');
         }
-        return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,
-          item.archive ? 'Доступен' : 'Ожидает загрузки']);
+        const archive=item.archive && item.archiveVersion
+          ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion}))
+          : item.archive ? 'Доступен' : 'Ожидает загрузки';
+        return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,archive]);
       }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);
     });
