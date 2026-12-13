@@ -152,4 +152,44 @@ check_invoice_connection(array_map($id,$pageOne)===[20,...range(70,22)] && $next
 check_invoice_connection(array_map($id,$pageTwo)===[21,19,71] && $last===null,
     'The next carrier page includes the remaining rows without gaps or duplicates');
 
+$transportInvoice=<<<'TEXT'
+Счет на оплату № 1658 от 30 ноября 2026 г.
+Поставщик (Исполнитель): Общество с ограниченной ответственностью "Транспортный партнер", ИНН 7721774966
+Покупатель (Заказчик): ООО "ДЛТК", ИНН 4025426990
+Автотранспортные услуги согласно реестра № 251П за период
+с 24 по 27 ноября 2026 года.
+Всего к оплате: 13 800,00
+TEXT;
+$invoiceFacts=diadoc_transport_invoice_facts($transportInvoice);
+check_invoice_connection($invoiceFacts===['registerNumber'=>'251П','from'=>'2026-11-24','to'=>'2026-11-27',
+    'invoiceNumber'=>'1658','invoiceDate'=>'2026-11-30','seller'=>'ооотранспортныйпартнер','buyer'=>'ооодлтк',
+    'sellerInn'=>'7721774966','totalMinor'=>1380000], 'Raw PDF verifies the printed reference, suffix, parties, period and exact total');
+check_invoice_connection(diadoc_transport_invoice_facts($transportInvoice."\nРанее согласно реестра № 251")===null,
+    'Multiple references require a manual breakdown');
+foreach (['Реестр № 252П','В оплату включен Реестр № 252П','Услуги подтверждены реестром № 252П',
+    'См. реестр перевозок № 252П'] as $extraReference) {
+    check_invoice_connection(diadoc_transport_invoice_facts($transportInvoice."\n".$extraReference)===null,
+        'A differently worded second register reference also requires a manual breakdown');
+}
+check_invoice_connection(diadoc_transport_invoice_period('Услуги согласно реестра № 253 за период с 30 ноября по 06 декабря 2026 года.')===
+    ['registerNumber'=>'253','from'=>'2026-11-30','to'=>'2026-12-06'], 'A period may span different months');
+$transportRows=[
+    ['Заказчик',2=>'ООО «ДЛТК»'],
+    ["Реестр перевозок №251 П ООО ''Транспортный партнер'' с 24.11.2026 по 27.11.2026"],
+    ['№',3=>'Контейнер',20=>'Итоговая Сумма'],
+    ['1',3=>'ABCD1234567',20=>'2400'],
+    ['2',3=>'EFGH1234567',20=>'11400'],
+    [20=>'13800'],
+];
+$sheet=static fn(array $rows): ?array=>diadoc_transport_sheet_facts([['name'=>'Лист_1','rows'=>$rows]]);
+$transport=$sheet($transportRows);
+check_invoice_connection($transport!==null && $transport['registerNumber']==='251П' && $transport['totalMinor']===1380000
+    && $transport['rows']===2 && $transport['seller']===$invoiceFacts['seller'] && $transport['buyer']===$invoiceFacts['buyer'],
+    'Spreadsheet header and sparse amount columns identify the same registry');
+$wrongTotal=$transportRows;
+$wrongTotal[4][20]='11400,01';
+check_invoice_connection($sheet($wrongTotal)===null,'Sheet subtotal must match all lines to the kopeck');
+$lateLine=[...$transportRows,['3',3=>'IJKL1234567',20=>'25']];
+check_invoice_connection($sheet($lateLine)===null,'A stray charge beyond the total is not silently discarded');
+
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";
