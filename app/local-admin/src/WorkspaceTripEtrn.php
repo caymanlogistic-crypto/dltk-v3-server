@@ -94,7 +94,8 @@ function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=fal
     $marks=implode(',',array_fill(0,count($numbers),'?'));
     $candidates=[];
     foreach(wquery("SELECT id,transportation_id,source_modified,detail,summary->>'$.waybillDocument.number' AS number
-        FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL AND summary->>'$.waybillDocument.number' IN ($marks)",
+        FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL
+            AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted' AND summary->>'$.waybillDocument.number' IN ($marks)",
         [$box,...array_keys($numbers)])->fetchAll() as $row) {
         $candidates[$row['number']][]=$row;
     }
@@ -405,7 +406,8 @@ function workspace_trip_etrn_can_discard(?array $doc,bool $lock=false): bool {
         return workspace_trip_etrn_diadoc_enabled() && workspace_trip_etrn_diadoc_is_linked($doc);
     }
     if (workspace_trip_etrn_kontur_saved($doc)) {
-        $status=wquery("SELECT summary->>'$.status' FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=?",
+        $status=wquery("SELECT summary->>'$.status' FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=?"
+            .($lock ? ' FOR UPDATE' : ''),
             [$doc['box_id'],$doc['transportation_id']])->fetchColumn();
         return is_string($status) && strcasecmp($status,'DraftDeleted')===0;
     }
