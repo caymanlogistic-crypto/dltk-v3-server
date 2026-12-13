@@ -256,11 +256,12 @@ function diadoc_original_invoice_store(array $row,array $facts): bool {
 function diadoc_original_invoice_batch(int $limit=40,int $timeBudget=25): array {
     $scan=max(1,min(500,$limit*3));
     $rows=wquery('SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.payload,candidates.archive_version
-        FROM (SELECT d.id,m.archive_version,d.document_date
-        FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
+        FROM (SELECT d.id,m.archive_version
+        FROM diadoc_documents d FORCE INDEX (PRIMARY)
+        STRAIGHT_JOIN diadoc_messages m USING (box_id,message_id)
         LEFT JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version AND r.recognition_version=?
         WHERE (r.document_id IS NULL OR r.retry_at<=UTC_TIMESTAMP()) AND m.archive_version IS NOT NULL AND '
-        .diadoc_original_invoice_candidate_condition()." ORDER BY d.document_date DESC,d.id DESC LIMIT $scan) candidates
+        .diadoc_original_invoice_candidate_condition()." ORDER BY d.id DESC LIMIT $scan) candidates
         JOIN diadoc_documents d ON d.id=candidates.id",
         [DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION]);
     $deadline=hrtime(true)+$timeBudget*1_000_000_000;
