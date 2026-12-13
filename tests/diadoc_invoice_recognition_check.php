@@ -9,43 +9,51 @@ function check_recognition(bool $valid,string $reason): void {
 
 $header="Счёт на оплату № 9685 от 9 декабря 2026 г.\n";
 $invoice=diadoc_original_invoice_text("Банк: ИНН 1111111111\n".$header
-    ."Поставщик (Исполнитель): Учебный перевозчик ИНН 222222222222\nАдрес: учебный\n"
-    ."Покупатель (Заказчик): Учебный клиент ИНН 3333333333\nВсего к оплате: 100,00\n");
+    ."Поставщик (Исполнитель): Учебный перевозчик ИНН 222222222260\nАдрес: учебный\n"
+    ."Покупатель (Заказчик): Учебный клиент ИНН 3333333330\nВсего к оплате: 100,00\n");
 $facts=diadoc_original_invoice_facts('Nonformalized',['Title'=>'document.pdf'],$invoice);
-check_recognition($facts['is_invoice'] && $facts['seller_inn']==='222222222222' && !$facts['seller_conflict'],
+check_recognition($facts['is_invoice'] && $facts['seller_inn']==='222222222260' && !$facts['seller_conflict'],
     'PDF bill heading and supplier role are recognized independently of the filename');
 check_recognition(str_contains($facts['invoice_title'],'9685'),'The original heading becomes the invoice title');
-check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222222    Покупатель: ИНН 3333333333\n")['sellers']
-    ===['222222222222'],'Requisites in the next column do not become seller evidence');
-check_recognition(diadoc_original_invoice_text($header."Поставщик: Учебная компания Покупатель: Учебный клиент ИНН 3333333333\n")['sellers']===[],
+check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222260    Покупатель: ИНН 3333333330\n")['sellers']
+    ===['222222222260'],'Requisites in the next column do not become seller evidence');
+check_recognition(diadoc_original_invoice_text($header."Поставщик: Учебная компания Покупатель: Учебный клиент ИНН 3333333330\n")['sellers']===[],
     'A buyer flattened onto the supplier line does not supply a missing seller INN');
-check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222222 | Покупатель (Заказчик): ИНН 3333333333\n")['sellers']
-    ===['222222222222'],'Explicit buyer labels delimit a seller on the same extracted line');
-check_recognition(diadoc_original_invoice_text($header."Покупатель: Учебный клиент ИНН 3333333333\n")['sellers']===[],
+check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222260 | Покупатель (Заказчик): ИНН 3333333330\n")['sellers']
+    ===['222222222260'],'Explicit buyer labels delimit a seller on the same extracted line');
+check_recognition(diadoc_original_invoice_text($header."Покупатель: Учебный клиент ИНН 3333333330\n")['sellers']===[],
     'The buyer alone cannot establish the seller');
+
+
+$bankLayout=diadoc_original_invoice_text($header."Поставщик: Учебная компания ИНН 222222222260\n"
+    ."Банковские поля после извлечения: ИНН 222222222261\nПокупатель: ИНН 3333333330\n");
+check_recognition($bankLayout['sellers']===['222222222260'],
+    'An invalid checksum in the extracted supplier block cannot put a valid supplier in conflict');
+check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222261\n")['sellers']===[],
+    'An invalid extracted INN cannot establish a supplier');
 
 $conflict=diadoc_original_invoice_facts('Nonformalized',['Metadata'=>[['Key'=>'SellerInn','Value'=>'4444444444']]],$invoice);
 check_recognition($conflict['is_invoice'] && $conflict['seller_conflict'] && $conflict['seller_inn']===null,
     'Contradictory verified roles are presented as a conflict');
 $metadata=diadoc_original_invoice_facts('XmlProformaInvoice',['Metadata'=>[
-    ['Key'=>'BuyerInn','Value'=>'3333333333'],['Key'=>'SellerInn','Value'=>'222222222222'],
+    ['Key'=>'BuyerInn','Value'=>'3333333330'],['Key'=>'SellerInn','Value'=>'222222222260'],
 ]],diadoc_original_invoice_text(''));
-check_recognition($metadata['is_invoice'] && $metadata['seller_inn']==='222222222222','Formal bills use SellerInn metadata');
+check_recognition($metadata['is_invoice'] && $metadata['seller_inn']==='222222222260','Formal bills use SellerInn metadata');
 
-$act=diadoc_original_invoice_text("Акт № 12\nк счёту за перевозку\n".$header."Поставщик ИНН 222222222222");
+$act=diadoc_original_invoice_text("Акт № 12\nк счёту за перевозку\n".$header."Поставщик ИНН 222222222260");
 check_recognition(!diadoc_original_invoice_facts('Nonformalized',['Title'=>'Счёт на оплату 12.pdf'],$act)['is_invoice'],
     'The main heading of a different document prevails over a reference to a bill and a misleading filename');
 check_recognition(!diadoc_original_invoice_facts('Invoice',['Title'=>'Счёт № 12'],$invoice)['is_invoice'],
     'An invoice for tax purposes is not displayed as a payable bill');
 
 $payee=diadoc_original_invoice_text("ИНН 1234567894\nПолучатель: Учебная компания\nБанк получателя\n".$header
-    ."Плательщик: Учебный клиент ИНН 3333333333");
+    ."Плательщик: Учебный клиент ИНН 3333333330");
 check_recognition($payee['sellers']===['1234567894'],'An expressly identified bank payee is distinct from the payer');
 check_recognition(diadoc_original_invoice_text("ИНН 1234567894\nБанк получателя\n".$header
-    ."Плательщик: Учебный клиент ИНН 3333333333")['sellers']===[],'Unassigned bank details are ignored');
+    ."Плательщик: Учебный клиент ИНН 3333333330")['sellers']===[],'Unassigned bank details are ignored');
 
-$xml=diadoc_original_invoice_xml('<СчетНаОплату><Seller Inn="222222222222"/><Buyer Inn="3333333333"/></СчетНаОплату>');
-check_recognition($xml['heading']!==null && $xml['sellers']===['222222222222'],'XML recognizes the original payable-bill form and its seller');
+$xml=diadoc_original_invoice_xml('<СчетНаОплату><Seller Inn="222222222260"/><Buyer Inn="3333333330"/></СчетНаОплату>');
+check_recognition($xml['heading']!==null && $xml['sellers']===['222222222260'],'XML recognizes the original payable-bill form and its seller');
 
 $compound="\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 $cell=static fn(string $text): string=>pack('vC',mb_strlen($text),1).mb_convert_encoding($text,'UTF-16LE','UTF-8');
