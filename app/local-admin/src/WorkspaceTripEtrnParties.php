@@ -108,34 +108,66 @@ function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool
     return $sources;
 }
 
-function workspace_trip_etrn_kpp_candidates(array $cards,array $sources,array $values,array $labels): array {
+function workspace_trip_etrn_catalog_updates(string $role,array $card,array $sources,array $values,array $labels): array {
+    if (($sources[$role.'Inn']??null)!==$card['inn'] || ($values[$role.'Inn']??null)!==$card['inn']) return [];
+    $changes=[];
+    $kppField=$role.'Kpp';
+    $edoField=$role.'Edo';
+    $branch=$sources[$kppField]??'';
+    if ($branch!==($values[$kppField]??'')) return [];
+    if ($card['kpp']==='' && $branch!=='' && ($labels[$kppField]??null)==='DaData') $changes['kpp']=$branch;
+    $cardBranch=$changes['kpp']??$card['kpp'];
+    if ($card['edo']==='' && ($labels[$edoField]??null)==='Контур.Диадок'
+        && ($sources[$edoField]??'')!=='' && $sources[$edoField]===($values[$edoField]??null)
+        && $cardBranch===$branch && ($branch!=='' || strlen($card['inn'])===12)) {
+        $changes['edo']=$sources[$edoField];
+    }
+    return $changes;
+}
+
+function workspace_trip_etrn_catalog_candidates(array $cards,array $sources,array $values,array $labels): array {
     $candidates=[];
     foreach ($cards as $role=>$card) {
-        $field=$role.'Kpp';
+        $changes=workspace_trip_etrn_catalog_updates($role,$card,$sources,$values,$labels);
+        if (!$changes) continue;
         $catalog=(string)$card['catalogId'];
-        if (($labels[$field]??null)!=='DaData' || ($values[$role.'Inn']??null)!==$card['inn']
-            || ($values[$field]??null)!==$sources[$field]
-            || !workspace_catalog_matrix_can_edit($card['kind']) || !workspace_can('catalog',$catalog,'edit')) continue;
-        $candidates[$card['id']]=$card+['kpp'=>$sources[$field]];
+        if (!workspace_catalog_matrix_can_edit($card['kind']) || !workspace_can('catalog',$catalog,'edit')) continue;
+        $candidates[$card['id']][$role]=$card+['changes'=>$changes];
     }
     ksort($candidates,SORT_NUMERIC);
     return $candidates;
 }
 
-function workspace_trip_etrn_save_catalog_kpp(array $candidate): bool {
-    ['id'=>$id,'catalogId'=>$catalog,'kind'=>$kind,'inn'=>$inn,'kpp'=>$kpp]=$candidate;
+function workspace_trip_etrn_save_catalog_party(array $roles): bool {
+    ['id'=>$id,'catalogId'=>$catalog,'kind'=>$kind,'inn'=>$inn,'kpp'=>$kpp,'revision'=>$revision]=reset($roles);
     $entry=wquery("SELECT e.name,e.revision,e.active FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
         WHERE e.id=? AND e.catalog_id=? AND c.kind=? FOR UPDATE",[$id,$catalog,$kind])->fetch();
-    if (!$entry || !$entry['active'] || workspace_row_deleted('catalog_deleted_client_',$id)) return false;
-    $payload=['catalogId'=>$catalog,'id'=>$id,'revision'=>(int)$entry['revision'],'name'=>$entry['name']];
-    if ($kind==='carriers') {
-        $details=workspace_carrier_entry_details($id);
-        if ($details['B']!==$inn || $details['kpp']!=='') return false;
-        workspace_catalog_write($payload+['carrierDetails'=>$details],confirmedCarrierKpp:$kpp);
+    if (!$entry || !$entry['active'] || (int)$entry['revision']!==$revision
+        || workspace_row_deleted('catalog_deleted_client_',$id)) return false;
+    $payload=['catalogId'=>$catalog,'id'=>$id,'revision'=>$revision,'name'=>$entry['name']];
+    $carrier=$kind==='carriers';
+    $profile=$carrier ? workspace_carrier_entry_details($id) : workspace_client_catalog_metadata('edo_party_'.$id);
+    $branchField=$carrier ? 'kpp' : 'C';
+    $idField=$carrier ? 'edoId' : 'F';
+    if (($profile['B']??'')!==$inn || ($profile[$branchField]??'')!==$kpp) return false;
+    $changes=[];
+    foreach ($roles as $role) {
+        if (!$carrier && ($profile[$role['cardRole']]??null)!=='Да') return false;
+        foreach ($role['changes'] as $field=>$value) {
+            if (isset($changes[$field]) && $changes[$field]!==$value) return false;
+            $changes[$field]=$value;
+        }
+    }
+    $edo=$changes['edo']??null;
+    if ($edo!==null) {
+        $operator=strtolower((string)($profile['operatorCode']??''));
+        if (!empty($profile[$idField]) || (!$carrier && $operator!=='' && $operator!==strtolower(substr($edo,0,3)))) return false;
+        $profile[$idField]=$edo;
+    }
+    if ($carrier) {
+        workspace_catalog_write($payload+['carrierDetails'=>$profile],confirmedCarrierKpp:$changes['kpp']??null);
     } else {
-        $profile=workspace_client_catalog_metadata('edo_party_'.$id);
-        if (($profile['B']??'')!==$inn || !empty($profile['C']) || ($profile[$candidate['cardRole']]??null)!=='Да') return false;
-        $profile['C']=$kpp;
+        $profile['C']=$changes['kpp']??$kpp;
         if (wquery('SELECT 1 FROM catalog_entries WHERE catalog_id=? AND normalized=? AND id<>?',
             [$catalog,workspace_edo_party_key($entry['name'],$profile),$id])->fetchColumn()) return false;
         workspace_catalog_write($payload+['edoParty'=>$profile]);

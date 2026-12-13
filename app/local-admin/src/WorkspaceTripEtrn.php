@@ -322,9 +322,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $columnLabels=array_column($table['columns'],'label','letter');
     [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
     $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
-    $kppCandidates=$editable ? workspace_trip_etrn_kpp_candidates($partyCards,$sources,$values,$sourceLabels) : [];
-    $draftSources=[$sources,$manualSources,$observerDetails,$kppCandidates];
-    $kppSyncKey=$kppCandidates ? hash('sha256',wjson([(int)$record['id'],$kppCandidates])) : null;
+    $partyUpdates=$editable ? workspace_trip_etrn_catalog_candidates($partyCards,$sources,$values,$sourceLabels) : [];
+    $draftSources=[$sources,$manualSources,$observerDetails,$partyUpdates];
+    $partySyncKey=$partyUpdates ? hash('sha256',wjson([(int)$record['id'],$partyUpdates])) : null;
     $fields=[];
     foreach ($canDraft ? $definitions : [] as $name=>[$label,$column,$required]) {
         if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
@@ -349,7 +349,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
         'fields'=>(object)$fields,'observers'=>$observerDetails,'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
-        'editable'=>$editable,'cancelled'=>$cancelled,'kppSyncKey'=>$kppSyncKey,
+        'editable'=>$editable,'cancelled'=>$cancelled,'partySyncKey'=>$partySyncKey,
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
         'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,
@@ -558,11 +558,11 @@ function workspace_trip_etrn_trial_resolve(array $doc,string $sourceRevision): b
     return true;
 }
 
-function workspace_trip_etrn_sync_kpp(array $table,array $record,array $body): array {
+function workspace_trip_etrn_sync_parties(array $table,array $record,array $body): array {
     workspace_role_matrix_require('trip.etrn.prepare');
     $key=$body['key']??null;
     if (array_diff_key($body,['intent'=>true,'key'=>true]) || !is_string($key) || !preg_match('/^[a-f0-9]{64}$/D',$key)) {
-        throw new ApiError('etrn_data','Проверьте запрос на заполнение КПП.',422);
+        throw new ApiError('etrn_data','Проверьте запрос на заполнение реквизитов ЭДО.',422);
     }
     return workspace_transaction(static function() use ($table,$record,$key): array {
         $fresh=wquery('SELECT * FROM records WHERE table_id=? AND id=? AND archived=0 FOR UPDATE',
@@ -570,11 +570,11 @@ function workspace_trip_etrn_sync_kpp(array $table,array $record,array $body): a
         if (!$fresh) throw new ApiError('not_found','Рейс не найден.',404);
         $sources=null;
         $view=workspace_trip_etrn_view($table,$fresh,$sources);
-        if ($view['kppSyncKey']===null || !hash_equals($view['kppSyncKey'],$key)) {
+        if ($view['partySyncKey']===null || !hash_equals($view['partySyncKey'],$key)) {
             throw new ApiError('etrn_revision','Реквизиты изменились. Откройте актуальную форму.',409);
         }
         $saved=0;
-        foreach ($sources[3] as $candidate) $saved+=(int)workspace_trip_etrn_save_catalog_kpp($candidate);
+        foreach ($sources[3] as $candidate) $saved+=(int)workspace_trip_etrn_save_catalog_party($candidate);
         return ['saved'=>$saved,'skipped'=>count($sources[3])-$saved];
     });
 }
@@ -603,6 +603,6 @@ function workspace_trip_etrn_endpoint(): never {
         json_response($view);
     }
     $body=wbody();
-    json_response(workspace_with_access_snapshot(static fn()=>($body['intent']??null)==='syncKpp'
-        ? workspace_trip_etrn_sync_kpp($table,$record,$body) : workspace_trip_etrn_save($table,$record,$body)));
+    json_response(workspace_with_access_snapshot(static fn()=>($body['intent']??null)==='syncParties'
+        ? workspace_trip_etrn_sync_parties($table,$record,$body) : workspace_trip_etrn_save($table,$record,$body)));
 }

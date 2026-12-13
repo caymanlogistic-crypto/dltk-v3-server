@@ -110,6 +110,24 @@ $request=static function(string $path,array $params,?array $body=null) use ($inn
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2BM',$request,static fn()=>[])==='2BM-EXAMPLE','Direct Diadoc lookup');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['training-box'])==='2SB-EXAMPLE','Roaming lookup');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['box1','box2'])==='','Ambiguous own box');
+$profile=['inn'=>$inn,'kpp'=>$kpp,'edo'=>''];
+$carrierValues=['carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
+$providerLabels=['carrierKpp'=>'DaData','carrierEdo'=>'Контур.Диадок'];
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,$carrierValues,$providerLabels)===['edo'=>'2BM-EXAMPLE'],
+    'Reuse the registered branch and retain the verified provider ID');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['kpp'=>'']+$profile,$carrierValues,$carrierValues,$providerLabels)
+    ===['kpp'=>$kpp,'edo'=>'2BM-EXAMPLE'],'Save the branch and its provider ID together');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['kpp'=>'']+$profile,$carrierValues,$carrierValues,['carrierEdo'=>'Контур.Диадок'])===[],
+    'Never store a branch-specific ID in a card without the matching branch');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['edo'=>'2BM-CURRENT']+$profile,$carrierValues,$carrierValues,$providerLabels)===[],
+    'Never overwrite a stored ID');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,
+    ['carrierEdo'=>'2SB-MANUAL']+$carrierValues,$providerLabels)===[],'Never write manual form input back to the directory');
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,
+    ['carrierKpp'=>'770002001']+$carrierValues,$providerLabels)===[],'An overridden branch blocks auto-fill');
+$person=['carrierInn'=>'770000000001','carrierKpp'=>'','carrierEdo'=>'2BM-PERSON'];
+expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['inn'=>$person['carrierInn'],'kpp'=>'','edo'=>''],
+    $person,$person,['carrierEdo'=>'Контур.Диадок'])===['edo'=>'2BM-PERSON'],'A confirmed entrepreneur ID does not require KPP');
 $branchSource=['carrier'=>'Компания','carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
 [$mixed]=workspace_trip_etrn_effective_fields($branchSource,[],[],[],['carrierKpp'=>'770002001']);
 expect_etrn($mixed['carrierEdo']==='','A changed branch cannot keep its previous auto-resolved Diadoc ID');

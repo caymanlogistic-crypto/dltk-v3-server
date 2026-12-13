@@ -358,14 +358,15 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         if ($ambiguous || !workspace_can('field',$field,'view',$table['id']) || ($label==='' && !$changedRecipient)) continue;
         $link=$links[$field]??null;
         if ($link && $entryId && workspace_can('catalog',(string)$link['id'],'view',$table['id'])) {
-            $entry=wquery('SELECT name FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',[$entryId,$link['id']])->fetchColumn();
-            if ($entry!==false) {
+            $entry=wquery('SELECT name,revision FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',[$entryId,$link['id']])->fetch();
+            if ($entry) {
                 $profile=workspace_edo_party_profiles($link['id'])[$entryId]??[];
-                $parties[$role]=workspace_trip_etrn_party($changedRecipient ? '' : $label,$profile,(string)$entry);
+                $parties[$role]=workspace_trip_etrn_party($changedRecipient ? '' : $label,$profile,$entry['name']);
                 $operators[$role]=strtoupper((string)($profile['operatorCode']??''));
-                if (!empty($profile['B']) && empty($profile['C']) && ($profile[$link['role']]??'')==='Да') {
+                if (!empty($profile['B']) && ($profile[$link['role']]??'')==='Да') {
                     $partyCards[$role]=['id'=>$entryId,'catalogId'=>$link['id'],'kind'=>$link['kind'],
-                        'inn'=>$profile['B'],'cardRole'=>$link['role']];
+                        'revision'=>(int)$entry['revision'],'inn'=>$profile['B'],'kpp'=>$profile['C']??'','edo'=>$profile['F']??'',
+                        'cardRole'=>$link['role']];
                 }
             }
         }
@@ -375,16 +376,18 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $carrierId=0;
     if ($carrierCatalog && $carrier['name']!=='' && workspace_can('catalog',(string)$carrierCatalog,'view',$table['id'])) {
         $candidateId=(int)($references['S']??0);
-        if ($candidateId && wquery('SELECT id FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',
-            [$candidateId,$carrierCatalog])->fetchColumn()!==false) {
+        $revision=$candidateId ? wquery('SELECT revision FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',
+            [$candidateId,$carrierCatalog])->fetchColumn() : false;
+        if ($revision!==false) {
             $carrierId=$candidateId;
             $entry=workspace_carrier_entry_details($carrierId);
             $carrier['inn']=$entry['B'] ?: $carrier['inn'];
             $carrier['kpp']=$entry['kpp'] ?: $carrier['kpp'];
             $carrier['edo']=$entry['edoId'];
             $operators['carrier']=$carrier['edo']==='' ? workspace_trip_etrn_carrier_operator($carrierCatalog,$carrierId,$entry['C']) : '';
-            if ($entry['B']!=='' && $entry['kpp']==='') {
-                $partyCards['carrier']=['id'=>$carrierId,'catalogId'=>$carrierCatalog,'kind'=>'carriers','inn'=>$entry['B']];
+            if ($entry['B']!=='') {
+                $partyCards['carrier']=['id'=>$carrierId,'catalogId'=>$carrierCatalog,'kind'=>'carriers',
+                    'revision'=>(int)$revision,'inn'=>$entry['B'],'kpp'=>$entry['kpp'],'edo'=>$entry['edoId']];
             }
         }
     }

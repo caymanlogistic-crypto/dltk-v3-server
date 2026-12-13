@@ -35,7 +35,8 @@ function workspace_carrier_edo_id(mixed $value): string {
 
 function workspace_carrier_edo_operator(string $id): string {
     if ($id==='') return '';
-    return workspace_edo_operator_names()[strtolower(substr($id,0,3))]??'';
+    $code=strtoupper(substr($id,0,3));
+    return workspace_edo_operator_names()[strtolower($code)]??$code;
 }
 
 function workspace_carrier_values(array $details,string $logist='',array $fleet=[]): array {
