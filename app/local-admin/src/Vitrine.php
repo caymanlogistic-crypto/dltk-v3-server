@@ -972,6 +972,11 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         }
         header('Cache-Control: no-store');
     }
+    if (!$invoiceTemplatesView && !$carrierRegisterView && !$roleMatrixView && !$analyticsView
+        && $onecView===null && !isset($_GET['catalog']) && !isset($_GET['quickCatalog'])
+        && ($_GET['tripView']??null)==='ezz' && ($_GET['table']??null)==='vyvoz') {
+        workspace_ezz_require(workspace_table('vyvoz'),($_GET['archive']??null)==='1');
+    }
     header('Vary: Accept',false);
     $eventCursor=workspace_realtime_restricted() ? 0
         : (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();

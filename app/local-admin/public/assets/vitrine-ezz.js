@@ -23,10 +23,10 @@
   const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
   const eventTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Moscow'});
   const sourceFields = {
-    carrier:['carrierName','carrierInn','carrierBox','recipientParticipant'],
+    carrier:['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
-    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant']
+    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone']
   };
   const carrierContract = ['contractNumber','contractDate'];
   const reviewHint = 'Сверьте обновлённое поле.';
@@ -70,6 +70,7 @@
     if (model.providerUrl) {
       link.href = model.providerUrl;
       link.textContent = model.state === 'archived' ? 'Скачать оригинал из архива'
+        : model.providerUrl === 'https://logist.kontur.ru/' ? 'Открыть Контур.Логистику'
         : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
@@ -213,8 +214,8 @@
     }
     renderErrors(dialog, model.editable ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
-    saveButton.hidden = !model.editable;
-    saveButton.textContent = 'Сохранить черновик';
+    saveButton.hidden = !model.editable && !model.pendingRemote;
+    saveButton.textContent = model.pendingRemote ? 'Проверить сохранение' : 'Сохранить черновик';
   }
 
   function showSourceReview(dialog, changes, message) {
@@ -276,6 +277,7 @@
           const first = dialog.querySelector('[data-ezz-incomplete]');
           first?.focus({preventScroll:true});
         }
+        if (model.remoteRefresh) void refresh();
       }
     } catch (error) {
       if (dialog.open && controls.get(dialog) === control) dialog.querySelector('[data-ezz-status]').textContent = error.message;
@@ -344,7 +346,7 @@
 
   async function save(dialog) {
     const control = controls.get(dialog);
-    if (!control?.model?.editable || control.saving) return;
+    if (!control?.model || (!control.model.editable && !control.model.pendingRemote) || control.saving) return;
     const data = readFields(control);
     const button = dialog.querySelector('[data-ezz-save]');
     control.saving = true;
@@ -355,9 +357,11 @@
         await refreshSources(dialog, control, data);
         return;
       }
-      const model = await request(dialog.dataset.endpoint, {recordId:Number(control.id), revision:control.model.revision,
-        sourceRevision:control.model.sourceRevision, sourceReview:control.reviewToken,
-        verifiedFields:[...control.verifiedFields], data});
+      const recordId=Number(control.id);
+      const body=control.model.pendingRemote ? {action:'refresh',recordId}
+        : {recordId, revision:control.model.revision, sourceRevision:control.model.sourceRevision,
+          sourceReview:control.reviewToken, verifiedFields:[...control.verifiedFields], data};
+      const model = await request(dialog.dataset.endpoint, body);
       if (dialog.open) {
         render(dialog, model);
         const link = dialog.querySelector('[data-ezz-provider]');
@@ -365,6 +369,10 @@
       }
     } catch (error) {
       if (dialog.open) {
+        if (['ezz_pending','ezz_external_version'].includes(error.code)) {
+          control.awaitingSave = true;
+          control.model.remoteRefresh = true;
+        }
         if (error.sourceChanges) {
           control.sourceChanges = error.sourceChanges;
           showSourceReview(dialog, error.sourceChanges, error.message);
@@ -387,12 +395,23 @@
   async function refresh() {
     const dialog = document.querySelector('[data-ezz-dialog]');
     const control = controls.get(dialog);
-    if (!dialog?.open || !control?.model?.state || control.saving || control.refreshing) return;
+    if (!dialog?.open || !control?.model || (!control.model.state && !control.model.remoteRefresh)
+      || control.saving || control.refreshing) return;
     control.refreshing = true;
     try {
-      const model = await request(detailUrl(dialog, control.id));
+      const model = control.model.remoteRefresh
+        ? await request(dialog.dataset.endpoint, {action:'refresh',recordId:Number(control.id)})
+        : await request(detailUrl(dialog, control.id));
       if (!dialog.open || controls.get(dialog) !== control || control.saving) return;
+      if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
+        || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
+        || (control.awaitingSave && model.revision > control.model.revision)) {
+        control.awaitingSave = false;
+        render(dialog, model);
+        return;
+      }
       showState(dialog, model);
+      control.model.remoteRefresh = model.remoteRefresh;
       if (!model.editable && control.model.editable) {
         control.model = {...control.model, editable:false};
         dialog.querySelector('[data-ezz-save]').hidden = true;

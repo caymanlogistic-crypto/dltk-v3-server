@@ -1,0 +1,348 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/IntegrationDiadoc.php';
+
+const WORKSPACE_EZZ_DIADOC_TYPE='LogisticsOrderRequest';
+const WORKSPACE_EZZ_DIADOC_VERSION='zakzvper_05_01_01';
+
+function workspace_ezz_diadoc_enabled(): bool {
+    $runtime=runtime_config();
+    return !workspace_ezz_fixture_enabled() && ($runtime['EZZ_DIADOC_TRIAL_ENABLED']??null)==='1'
+        && workspace_ezz_archive_guid($runtime['EZZ_DIADOC_TRIAL_BOX_ID']??null)!==null
+        && trim((string)($runtime['EZZ_DIADOC_TRIAL_RECIPIENTS']??''))!=='';
+}
+
+function workspace_ezz_transport_enabled(): bool {
+    return workspace_ezz_fixture_enabled() || workspace_ezz_diadoc_enabled();
+}
+
+function workspace_ezz_provider_url(array $document): ?string {
+    if (workspace_ezz_fixture_enabled()) return app_url_path('/api/workspace/ezz-fixture?recordId='.$document['record_id']);
+    return workspace_ezz_diadoc_enabled() ? 'https://logist.kontur.ru/' : null;
+}
+
+function workspace_ezz_diadoc_check_boxes(string $sender,string $carrier): void {
+    $runtime=runtime_config();
+    $from=workspace_ezz_archive_guid($sender);
+    $to=workspace_ezz_archive_guid($carrier);
+    $allowed=array_map('workspace_ezz_archive_guid',array_map('trim',explode(',',(string)($runtime['EZZ_DIADOC_TRIAL_RECIPIENTS']??''))));
+    if (!workspace_ezz_diadoc_enabled() || $from===null || $to===null || $from===$to
+        || $from!==workspace_ezz_archive_guid($runtime['EZZ_DIADOC_TRIAL_BOX_ID']??null)
+        || !in_array($to,$allowed,true)) {
+        throw new ApiError('ezz_trial_box','Выберите согласованные испытательные ящики отправителя и перевозчика.',422);
+    }
+}
+
+function workspace_ezz_diadoc_check_organizations(string $access,array $data): void {
+    foreach (['shipper','carrier'] as $side) {
+        $organization=integration_diadoc_request($access,'/GetOrganization',['boxId'=>$data[$side.'Box']]);
+        if (($organization['IsTest']??false)!==true || ($organization['Inn']??'')!==$data[$side.'Inn']) {
+            throw new IntegrationServiceError('configuration','Ящик не подтверждён как испытательный ящик указанной организации.');
+        }
+    }
+}
+
+function workspace_ezz_xml_element(DOMElement $parent,string $tag,array $attributes=[]): DOMElement {
+    $child=$parent->appendChild($parent->ownerDocument->createElement($tag));
+    foreach ($attributes as $name=>$value) if ($value!=='') $child->setAttribute($name,$value);
+    return $child;
+}
+
+function workspace_ezz_diadoc_xml(array $data): string {
+    $doc=new DOMDocument('1.0','utf-8');
+    $title=$doc->appendChild($doc->createElement('LogisticsOrderRequestSenderTitle'));
+    $date=static fn(string $value): string=>implode('.',array_reverse(explode('-',$value)));
+    $moscow=static fn(string $value): string=>
+        (new DateTimeImmutable($value,new DateTimeZone('Europe/Moscow')))->format('d.m.Y\TH:i:sP');
+    foreach (['Number'=>$data['number'],'Date'=>$date($data['date']),'Function'=>'Application',
+        'DocumentCreator'=>$data['creator'],'SenderFnsParticipantId'=>$data['senderParticipant'],
+        'RecipientFnsParticipantId'=>$data['recipientParticipant']] as $name=>$value) {
+        if ($value!=='') $title->setAttribute($name,$value);
+    }
+    if ($data['contractNumber']!=='') {
+        $contract=workspace_ezz_xml_element($title,'TransportContract',
+            ['DocumentNumber'=>$data['contractNumber'],'DocumentDate'=>$date($data['contractDate'])]);
+        $parties=workspace_ezz_xml_element($contract,'PartiesRequisites');
+        foreach (['shipper','carrier'] as $side) {
+            workspace_ezz_xml_element($parties,'PartiesRequisite',['Inn'=>$data[$side.'Inn'],'OrgName'=>$data[$side.'Name']]);
+        }
+    }
+    $order=workspace_ezz_xml_element($title,'OrderRequest',['SanitaryRequirements'=>$data['sanitary'],
+        'FoodRequirements'=>$data['food'],'OtherRequirements'=>$data['other'],'TransportationDeadlines'=>$data['deadlines']]);
+    foreach (['Shipper','Carrier'] as $side) {
+        $organization=workspace_ezz_xml_element($order,$side);
+        $role=strtolower($side);
+        $reference=workspace_ezz_xml_element($organization,'OrganizationReference',['BoxId'=>$data[$role.'Box']]);
+        $phone=workspace_ezz_xml_element(workspace_ezz_xml_element($reference,'Phones'),'Phone');
+        $phone->appendChild($doc->createTextNode($data[$role.'Phone']));
+    }
+    $address=static function(DOMElement $point,string $value): void {
+        $wrapper=workspace_ezz_xml_element($point,'Address');
+        workspace_ezz_xml_element(workspace_ezz_xml_element($wrapper,'Address'),'ForeignAddress',['Country'=>'643','Address'=>$value]);
+    };
+    $supply=workspace_ezz_xml_element($order,'SupplyPoint',['DateTime'=>$moscow($data['supplyTime']),'SupplyDateTimeZone'=>'Specified']);
+    $address($supply,$data['supplyAddress']);
+    $points=workspace_ezz_xml_element($order,'AddressPoints');
+    foreach ($data['points'] as $index=>$point) {
+        $attributes=['PointOrder'=>(string)($index+1),'OperationAtPoint'=>$index===0 ? 'Loading' : 'Unloading'];
+        if (!empty($point['time'])) $attributes+=['OperationDate'=>$moscow($point['time']),'OperationDateTimeZone'=>'Specified'];
+        $node=workspace_ezz_xml_element($points,'AddressPoint',$attributes);
+        $address($node,$point['address']);
+        if (!empty($point['owner'])) workspace_ezz_xml_element($node,'OwnerOrganization',['Name'=>$point['owner'],'Inn'=>$point['ownerInn']]);
+    }
+    $cargo=workspace_ezz_xml_element(workspace_ezz_xml_element($order,'Cargoes'),'Cargo',[
+        'Name'=>$data['cargoName'],'Condition'=>$data['cargoCondition'],'ContainerType'=>$data['cargoPackaging'],
+        'PlaceCount'=>$data['cargoPlaces'],'WeighingMethod'=>$data['weighing'],'Volume'=>$data['cargoVolume'],
+        'DistributionAlongPlatform'=>$data['distribution'],'Divisibility'=>$data['divisibility'],
+    ]);
+    workspace_ezz_xml_element($cargo,'PlacesWeight',['Gross'=>$data['cargoGross'],'Net'=>$data['cargoNet']]);
+    workspace_ezz_xml_element($cargo,'PlacesDimensions',
+        ['Height'=>$data['cargoHeight'],'Length'=>$data['cargoLength'],'Width'=>$data['cargoWidth']]);
+    workspace_ezz_xml_element($order,'VehicleRequirements',
+        ['Type'=>$data['vehicleType'],'WeightCapacity'=>$data['vehicleWeight'],'VolumeCapacity'=>$data['vehicleVolume']]);
+    workspace_ezz_xml_element(workspace_ezz_xml_element($title,'Signers',['BoxId'=>$data['shipperBox']]),'Signer');
+    return $doc->saveXML();
+}
+
+function workspace_ezz_diadoc_attachment(array $message): array {
+    $entities=array_values(array_filter($message['Entities']??[],static fn(array $entity): bool=>
+        ($entity['EntityType']??'')==='Attachment' && str_starts_with((string)($entity['FileName']??''),'ON_ZAKZVGO_')
+        && empty($entity['ParentEntityId'])));
+    if (count($entities)!==1 || empty($entities[0]['EntityId']) || empty($message['MessageId'])) {
+        throw new IntegrationServiceError('response','В сообщении Контур.Диадока не найден единственный титул заявки.');
+    }
+    return $entities[0];
+}
+
+function workspace_ezz_diadoc_save(int $id,string $operation,int $expected,array $wanted): void {
+    $lock='ezz-post-'.$operation;
+    if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) {
+        throw new ApiError('ezz_pending','Контур завершает предыдущее сохранение.',409);
+    }
+    try {
+        workspace_ezz_diadoc_send_pending($id,$operation,$expected,$wanted);
+    } finally {
+        wquery('SELECT RELEASE_LOCK(?)',[$lock]);
+    }
+}
+
+function workspace_ezz_diadoc_discard_pending(int $id,int $expected,array $wanted,string $reviewKind): void {
+    workspace_transaction(static function() use ($id,$expected,$wanted,$reviewKind): void {
+        $document=workspace_ezz_document($id,true);
+        if ($document && (int)$document['revision']===$expected
+            && workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) {
+            wquery('UPDATE trip_ezz_documents SET pending_json=NULL WHERE record_id=?',[$id]);
+            wquery('UPDATE trip_ezz_carrier_replies SET pending_trip_snapshot=NULL,post_attempted=FALSE,
+                post_content=NULL,review_draft_json=?,review_kind=? WHERE record_id=?',
+                [workspace_ezz_version_json($wanted),$reviewKind,$id]);
+        }
+    });
+}
+
+function workspace_ezz_diadoc_send_pending(int $id,string $operation,int $expected,array $wanted): void {
+    $data=$wanted['data'];
+    workspace_ezz_diadoc_check_boxes($data['shipperBox'],$data['carrierBox']);
+    $document=workspace_ezz_document($id);
+    if (!$document || (int)$document['revision']!==$expected
+        || !workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) return;
+    $pending=wquery('SELECT post_attempted,post_content FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch();
+    $wasAttempted=!empty($pending['post_attempted']);
+    try {
+        $access=integration_diadoc_access(true);
+        if ($wasAttempted) {
+            $xml=base64_decode((string)($pending['post_content']??''),true);
+            if (!$xml) throw new IntegrationServiceError('response','Восстановите черновик у администратора ЭДО.');
+        } else {
+            workspace_ezz_diadoc_check_organizations($access,$data);
+            $query=http_build_query(['boxId'=>$data['shipperBox'],'documentTypeNamedId'=>WORKSPACE_EZZ_DIADOC_TYPE,
+                'documentFunction'=>'default','documentVersion'=>WORKSPACE_EZZ_DIADOC_VERSION,'titleIndex'=>0],'','&',PHP_QUERY_RFC3986);
+            $xml=integration_diadoc_http(INTEGRATION_DIADOC_API.'/GenerateTitleXml?'.$query,
+                ['Authorization: Bearer '.$access,'Content-Type: application/xml; charset=utf-8','Accept: application/xml'],
+                workspace_ezz_diadoc_xml($data),2_000_000);
+        }
+    } catch (IntegrationServiceError $error) {
+        if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected');
+        throw new ApiError('ezz_diadoc','Контур не сформировал титул. '.$error->getMessage(),502);
+    }
+    $start=workspace_transaction(static function() use ($id,$expected,$wanted,$xml): bool {
+        $document=workspace_ezz_document($id,true);
+        if (!$document || (int)$document['revision']!==$expected
+            || !workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) return false;
+        wquery('UPDATE trip_ezz_carrier_replies SET post_attempted=TRUE,post_content=? WHERE record_id=?',[base64_encode($xml),$id]);
+        return true;
+    });
+    if (!$start) return;
+    try {
+        $body=workspace_ezz_diadoc_post_body($data,$xml,$expected>0 ? $document['message_id'] : null);
+        $result=integration_diadoc_request($access,'/V3/PostMessage',
+            ['operationId'=>'ezz-'.$operation.'-'.$expected],$body);
+        $attachment=workspace_ezz_diadoc_attachment($result);
+        if (($result['MessageType']??'')!=='Draft' && ($result['IsDraft']??false)!==true) {
+            throw new IntegrationServiceError('response','Контур.Диадок не подтвердил создание черновика.');
+        }
+    } catch (IntegrationServiceError $error) {
+        if ($error->httpStatus===409) {
+            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'conflict');
+            throw new ApiError('ezz_external_version','Контур уже преобразовал или заменил черновик. Ваш ввод сохранён для сверки.',409);
+        }
+        if (in_array($error->httpStatus,[400,422],true) || (!$wasAttempted && in_array($error->httpStatus,[401,403],true))) {
+            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected');
+            throw new ApiError('ezz_diadoc','Контур не принял черновик. '.$error->getMessage(),422);
+        }
+        throw new ApiError('ezz_pending','Контур ещё сохраняет черновик или ответ потерян. Откройте заявку для проверки.',409);
+    }
+    workspace_transaction(static function() use ($id,$operation,$expected,$wanted,$result,$attachment): void {
+        $document=workspace_ezz_document($id,true);
+        if ((int)$document['revision']!==$expected || $document['operation_id']!==$operation) return;
+        workspace_ezz_record_observation($document,['revision'=>$expected+1,'state'=>'draft',
+            'payload_json'=>workspace_ezz_version_json($wanted),'box_id'=>$wanted['data']['shipperBox'],
+            'message_id'=>$result['MessageId'],'entity_id'=>$attachment['EntityId'],'title_id'=>$attachment['EntityId'],
+            'external_uuid'=>null,'reason'=>'']);
+        wquery('UPDATE trip_ezz_carrier_replies SET original_title_file=?,original_draft_id=?,
+            post_attempted=FALSE,post_content=NULL WHERE record_id=?',
+            [preg_replace('/\.xml$/i','',$attachment['FileName']),$result['MessageId'],$id]);
+    });
+}
+
+function workspace_ezz_diadoc_post_body(array $data,string $xml,?string $previousMessage): array {
+    $body=['FromBoxId'=>$data['shipperBox'],'ToBoxId'=>$data['carrierBox'],'IsDraft'=>true,
+        'DocumentAttachments'=>[[
+            'SignedContent'=>['Content'=>base64_encode($xml)],'TypeNamedId'=>WORKSPACE_EZZ_DIADOC_TYPE,
+            'Function'=>'default','Version'=>WORKSPACE_EZZ_DIADOC_VERSION,
+        ]]];
+    if ($previousMessage!==null) $body['FromDraftId']=$previousMessage;
+    return $body;
+}
+
+function workspace_ezz_diadoc_message(string $access,string $box,string $start): array {
+    $visited=[];
+    $current=$start;
+    while (count($visited)<20 && !isset($visited[$current])) {
+        $visited[$current]=true;
+        $message=integration_diadoc_request($access,'/V6/GetMessage',['boxId'=>$box,'messageId'=>$current]);
+        if (($message['MessageId']??null)!==$current || !empty($message['IsDeleted'])) break;
+        $next=$message['DraftIsTransformedToMessageIdList']??[];
+        if (!$next && empty($message['DraftIsRecycled'])) return $message;
+        if (count($next)!==1 || !is_string($next[0]) || $next[0]==='') break;
+        $current=$next[0];
+    }
+    throw new IntegrationServiceError('response','У черновика несколько версий. Сверьте заявку в Контуре.');
+}
+
+function workspace_ezz_diadoc_reply_entity(array $message,string $t1,string $box): ?array {
+    $signed=[];
+    $signer=integration_diadoc_id($box);
+    if ($signer===null) return null;
+    foreach ($message['Entities']??[] as $entity) {
+        if (($entity['EntityType']??'')==='Signature' && integration_diadoc_id($entity['SignerBoxId']??null)===$signer) {
+            $signed[$entity['ParentEntityId']??'']=true;
+        }
+    }
+    $replies=array_values(array_filter($message['Entities']??[],static fn(array $entity): bool=>
+        ($entity['EntityType']??'')==='Attachment' && ($entity['ParentEntityId']??'')===$t1
+        && isset($signed[$entity['EntityId']??''])
+        && (str_starts_with((string)($entity['FileName']??''),'ON_ZAKZVPER_') ||
+            ($entity['AttachmentType']??'')==='XmlSignatureRejection')));
+    if (count($replies)>1) throw new IntegrationServiceError('response','В Контуре получено несколько ответов. Сверьте заявку.');
+    return $replies[0]??null;
+}
+
+function workspace_ezz_diadoc_epd_status(array $document): array {
+    foreach ($document['LastOuterDocflows']??[] as $flow) {
+        $outer=$flow['OuterDocflow']??[];
+        if (($outer['DocflowNamedId']??'')==='KlMt') return $outer['Status']??[];
+    }
+    return [];
+}
+
+function workspace_ezz_diadoc_observe(array $table,int $id): void {
+    $document=workspace_ezz_document($id);
+    if (!$document) return;
+    if ($document['pending_json']!==null) {
+        $pending=workspace_ezz_version($document['pending_json']);
+        if ($pending && (bool)wquery('SELECT post_attempted FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn()) {
+            workspace_ezz_diadoc_save($id,$document['operation_id'],(int)$document['revision'],$pending);
+        }
+        return;
+    }
+    if (!in_array($document['state'],['draft','sent'],true)) return;
+    $saved=workspace_ezz_document_version($document);
+    $box=$document['box_id'];
+    $carrier=$saved['data']['carrierBox'];
+    workspace_ezz_diadoc_check_boxes($box,$carrier);
+    try {
+        $access=integration_diadoc_access(true);
+        $message=workspace_ezz_diadoc_message($access,$box,$document['message_id']);
+        $attachment=workspace_ezz_diadoc_attachment($message);
+        $draft=($message['MessageType']??'')==='Draft';
+        if (!$draft && (($message['MessageType']??'')!=='Letter'
+            || integration_diadoc_id($message['ToBoxId']??null)!==integration_diadoc_id($carrier)
+            || integration_diadoc_id($message['FromBoxId']??null)!==integration_diadoc_id($box))) {
+            throw new IntegrationServiceError('response','Стороны отправленной ЭЗЗ расходятся с черновиком.');
+        }
+        if ($draft) {
+            if ($message['MessageId']!==$document['message_id']) {
+                throw new IntegrationServiceError('response','Черновик изменён в Контуре. Откройте актуальную версию там.');
+            }
+            return;
+        }
+        $sentSignature=array_filter($message['Entities']??[],static fn(array $entity): bool=>
+            ($entity['EntityType']??'')==='Signature' && ($entity['ParentEntityId']??'')===$attachment['EntityId']
+            && integration_diadoc_id($entity['SignerBoxId']??null)===integration_diadoc_id($box));
+        if (!$sentSignature) return;
+        $response=workspace_ezz_diadoc_reply_entity($message,$attachment['EntityId'],$carrier);
+        $reply=null;
+        $epd=[];
+        if ($response!==null) {
+            $xml=integration_diadoc_request($access,'/V4/GetEntityContent',[
+                'boxId'=>$box,'messageId'=>$message['MessageId'],'entityId'=>$response['EntityId']],binary:true);
+            $reply=($response['AttachmentType']??'')==='XmlSignatureRejection'
+                ? ['state'=>'rejected','reason'=>workspace_ezz_rejection_reason($xml)]
+                : workspace_ezz_reply_parse($xml,preg_replace('/\.xml$/i','',$attachment['FileName']));
+            if ($reply['state']==='accepted') {
+                $epd=workspace_ezz_diadoc_epd_status(integration_diadoc_request($access,'/V3/GetDocument',[
+                    'boxId'=>$box,'messageId'=>$message['MessageId'],'entityId'=>$attachment['EntityId']]));
+                if (($epd['NamedId']??'')!=='4000211050' || ($epd['Type']??'')!=='Success') $reply=null;
+            }
+        }
+    } catch (IntegrationServiceError $error) {
+        throw new ApiError('ezz_diadoc','Статус Контура не получен. '.$error->getMessage(),502);
+    }
+    workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd): void {
+        $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
+        $current=workspace_ezz_document($id,true);
+        if (!$trip || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;
+        $provider=$current;
+        $provider['message_id']=$message['MessageId'];
+        $provider['entity_id']=$provider['title_id']=$attachment['EntityId'];
+        if ($current['state']==='draft') {
+            $provider['revision']++;
+            $provider['state']='sent';
+            workspace_ezz_record_observation($current,$provider);
+            $current=$provider;
+        }
+        if ($reply!==null) {
+            $provider['revision']++;
+            $provider['state']=$reply['state'];
+            $provider['reason']=$reply['reason'];
+            $provider['title_id']=$response['EntityId'];
+            foreach ($epd['Details']??[] as $detail) {
+                if (($detail['Code']??'')==='mt-id') {
+                    $provider['external_uuid']=workspace_ezz_archive_guid($detail['Text']??null);
+                }
+            }
+            if ($reply['state']==='accepted') {
+                workspace_ezz_reply_apply($table,$trip,$current,$provider['title_id'],$reply,
+                    preg_replace('/\.xml$/i','',$attachment['FileName']),$message['CreatedFromDraftId']??null);
+            }
+            workspace_ezz_record_observation($current,$provider);
+        }
+    },true);
+}
+
+function workspace_ezz_rejection_reason(string $xml): string {
+    $root=workspace_ezz_reply_xml($xml);
+    $details=$root->xpath('//@ПричОтказ | //@ТекстУвед');
+    $reason=$details ? mb_substr(trim((string)$details[0]),0,1000) : '';
+    return $reason ?: 'Отказ в подписании. Подробнее в документе Контур.Логистики.';
+}

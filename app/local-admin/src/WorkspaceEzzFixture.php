@@ -44,17 +44,18 @@ function workspace_ezz_fixture_draft(int $recordId,string $operationId,int $expe
                 (operation_id,revision,state,payload_json,box_id,message_id,entity_id,title_id,external_uuid)
                 VALUES (?,1,'draft',?,?,?,?,?,?)",[$operationId,workspace_ezz_version_json($wanted),$wanted['data']['shipperBox'],
                 workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
-            $receiptLost=runtime_config()['EZZ_FIXTURE_LOSE_FIRST_RESPONSE']??null;
+            $receiptLost=(runtime_config()['EZZ_FIXTURE_LOSE_FIRST_RESPONSE']??null)==='1';
         } elseif ($message['state']==='draft' && (int)$message['revision']===$expected) {
             wquery('UPDATE trip_ezz_fixture_messages SET revision=revision+1,payload_json=?,message_id=?,entity_id=?,title_id=?
                 WHERE operation_id=?',[workspace_ezz_version_json($wanted),workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
+            $receiptLost=(runtime_config()['EZZ_FIXTURE_LOSE_REVISION']??null)===$recordId.':'.($expected+1);
         }
         $db->commit();
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
         throw $error;
     }
-    if ($receiptLost==='1') throw new ApiError('ezz_timeout','Ответ испытательного контура потерян. Повторите сохранение.',504);
+    if ($receiptLost) throw new ApiError('ezz_timeout','Ответ испытательного контура потерян. Откройте заявку для проверки сохранения.',504);
 }
 
 function workspace_ezz_observe(int $recordId): void {
@@ -80,6 +81,10 @@ function workspace_ezz_record_observation(array $document,array $provider): void
         [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
     wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',
         [$recordId,$provider['revision'],$provider['state'],wjson($reference),$provider['reason']]);
+    if ($provider['state']==='draft') {
+        wquery('UPDATE trip_ezz_carrier_replies SET trip_snapshot=pending_trip_snapshot,pending_trip_snapshot=NULL
+            WHERE record_id=? AND pending_trip_snapshot IS NOT NULL',[$recordId]);
+    }
 }
 
 function workspace_ezz_fixture_stale_version(): never {
@@ -88,14 +93,17 @@ function workspace_ezz_fixture_stale_version(): never {
 
 function workspace_ezz_fixture_transition(array $table,int $id,string $required,string $next,string $reason,
     int $expectedRevision,string $expectedMessageId): array {
-    $db=workspace_db();
-    $db->beginTransaction();
-    try {
+    return workspace_transaction(static function() use ($table,$id,$required,$next,$reason,$expectedRevision,$expectedMessageId): array {
         $trip=null;
         if ($next==='sent') {
             $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
             if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
             workspace_ezz_require_unissued($id);
+        }
+        $fixtureReply=$next==='accepted' ? workspace_client_catalog_metadata('ezz_fixture_replies')[$id]??null : null;
+        if (is_string($fixtureReply)) {
+            $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
+            if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
         }
         $document=workspace_ezz_document($id,true);
         $message=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
@@ -103,7 +111,7 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
             || $message['message_id']!==$expectedMessageId) {
             workspace_ezz_fixture_stale_version();
         }
-        if ($trip!==null) {
+        if ($trip!==null && $next==='sent') {
             $restriction=workspace_ezz_restriction($trip);
             if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
             $sources=workspace_ezz_source_snapshot($table,$trip);
@@ -121,13 +129,14 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
             [$next,$reason,...$reference,$message['operation_id']]);
         $document['revision']=$message['revision'];
         $updated=workspace_ezz_fixture_message($message['operation_id'],true);
+        if (is_string($fixtureReply)) {
+            $reply=workspace_ezz_reply_parse($fixtureReply,'ON_ZAKZVGO_TRAINING_'.$id);
+            if ($reply['state']!=='accepted') throw new ApiError('ezz_fixture_reply','Учебный ответ не подтверждает заявку.',422);
+            workspace_ezz_reply_apply($table,$trip,$document,$updated['title_id'],$reply);
+        }
         workspace_ezz_record_observation($document,$updated);
-        $db->commit();
         return $updated;
-    } catch (Throwable $error) {
-        if ($db->inTransaction()) $db->rollBack();
-        throw $error;
-    }
+    },true);
 }
 
 function workspace_ezz_fixture_snapshot(int $id,array $message): array {
