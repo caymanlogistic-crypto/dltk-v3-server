@@ -1,5 +1,9 @@
 <?php
 declare(strict_types=1);
+if (($_GET['tab']??null)==='received') {
+    require __DIR__.'/vitrine-terminal-received.php';
+    return;
+}
 $terminalDetail=isset($_GET['id']);
 $searchValue=is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
 $terminalQuery=$searchValue==='' ? [] : ['q'=>$searchValue];

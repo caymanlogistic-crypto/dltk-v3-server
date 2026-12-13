@@ -977,7 +977,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     try {
         if ($terminalInvoiceView) {
             require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
-            $data['table']=terminal_invoice_grid(isset($_GET['id']));
+            $data['table']=terminal_invoice_grid(isset($_GET['id']),($_GET['tab']??null)==='received');
             $data['preferences']=terminal_invoice_preferences($data['table']);
             $data['columns']=$data['table']['columns'];
             $data['palette']=workspace_palette();

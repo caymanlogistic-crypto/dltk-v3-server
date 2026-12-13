@@ -169,6 +169,12 @@ try {
     if (in_array($path,['/terminal-invoices','/api/terminal-invoices'],true)) {
         require_once __DIR__.'/src/Vitrine.php';
         require_once __DIR__.'/src/WorkspaceTerminalInvoices.php';
+        if (($_GET['tab']??null)==='received') {
+            require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
+            crone_require_admin();
+            if ($path==='/api/terminal-invoices') terminal_received_api();
+            if (($_SERVER['REQUEST_METHOD']??'')!=='GET') throw new ApiError('method','Метод не поддерживается.',405);
+        }
         if ($path==='/api/terminal-invoices') { terminal_invoices_api(); return; }
         terminal_invoices_access();
         render_vitrine(terminalInvoiceView:true);

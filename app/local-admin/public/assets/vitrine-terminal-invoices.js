@@ -75,6 +75,162 @@
     find('error-text').textContent=message;
     find('error').hidden=!message;
   }
+  if (root.hasAttribute('data-terminal-received')) {
+    const dialog=find('received-picker');
+    const form=dialog.querySelector('form');
+    const confirm=form.querySelector('[value="confirm"]');
+    const tripSearch=find('trip-search');
+    const tripOptions=find('trip-options');
+    const hint=find('trip-hint');
+    const recent=params.get('current')==='1';
+    const showMore=find('more');
+    let items=[],nextBefore,opened,selected,tripTimer;
+    const tripLabel=trip=>`№${trip.row} · ${date(trip.date)} · ${trip.container}`;
+
+    function receivedRow(item,index) {
+      const trips=node('div','','vitrine-catalog-actions');
+      const linked=item.trips.filter(trip=>trip.linked);
+      const candidates=item.trips.filter(trip=>!trip.linked && !trip.archived && (!recent || trip.date>='2026-12-09'));
+      for (const trip of [...linked,...candidates].slice(0,3)) {
+        trips.append(node('span',(trip.linked ? 'Привязан ' : 'Подходит ')+tripLabel(trip)));
+      }
+      if (linked.length+candidates.length>3) trips.append(node('span','Ещё '+(linked.length+candidates.length-3)));
+      const choose=button(linked.length ? 'Привязки' : 'Выбрать рейс',()=>openTripPicker(item,choose));
+      choose.id='terminal-received-trip-'+item.id;
+      trips.append(choose);
+      const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
+      const label=[item.type,number,item.title].filter(Boolean).join(' · ');
+      const original=new URL(root.dataset.archive,location.href);
+      original.searchParams.set('id',item.id);
+      const files=node('div','','vitrine-catalog-actions');
+      if (item.archivedDocument) files.append(link('Архив',original));
+      if (item.invoiceId) {
+        const invoice=new URL(root.dataset.savedInvoices,location.href);
+        invoice.searchParams.set('id',item.invoiceId);
+        files.append(link('Сверка счёта',invoice));
+      }
+      const status=linked.length ? 'Рейс привязан' : candidates.length>1 ? 'Несколько вариантов'
+        : candidates.length ? 'Рейс предложен' : item.recognized ? 'Рейс не найден'
+          : item.archivedDocument ? 'Ожидает распознавания' : 'Архив загружается';
+      return row(index+1,[date(item.date),label,item.terminal,item.containers.join(', ')||'—',trips,status,files]);
+    }
+
+    async function loadReceived(before=null,restore=null) {
+      const key=++request;
+      const q=filter.value.trim();
+      progress.hidden=false;
+      showMore.disabled=true;
+      pageError();
+      try {
+        const data=await send({q,before,current:recent ? '1' : null});
+        if (key!==request || q!==filter.value.trim()) return;
+        items=before ? [...items,...data.documents] : data.documents;
+        nextBefore=data.nextBefore;
+        setRows(items.map(receivedRow),recent ? 'Документы с рейсами с 09.12.2026 не найдены.' : 'Входящие документы терминалов не найдены.');
+        find('pagination').hidden=!nextBefore;
+        const url=new URL(location.href);
+        if (q) url.searchParams.set('q',q); else url.searchParams.delete('q');
+        history.replaceState(history.state,'',url);
+        find('cutoff').href=endpoint({q,layoutScope:params.get('layoutScope'),current:recent ? null : '1'},true);
+        if (restore) (document.getElementById('terminal-received-trip-'+restore)??filter).focus();
+      } catch (error) {
+        if (key===request) pageError(error.message);
+      } finally {
+        if (key===request) { showMore.disabled=false; progress.hidden=true; }
+      }
+    }
+
+    function showTrips(item) {
+      confirm.disabled=true;
+      selected=null;
+      tripOptions.inert=false;
+      tripOptions.replaceChildren();
+      const options=item.trips.filter(trip=>!trip.archived && !trip.linked && (!recent || trip.date>='2026-12-09'))
+        .map(trip=>({value:String(trip.id),label:tripLabel(trip)}));
+      const control=window.VitrineSelect.create([{value:'',label:'Выберите рейс'},...options],'',
+        {showLabels:true,floating:true,onSelect:value=>{ selected=Number(value)||null; confirm.disabled=!selected; }});
+      control.field.setAttribute('aria-label','Рейс для привязки');
+      control.field.disabled=!options.length;
+      tripOptions.append(control.element);
+      for (const trip of item.trips.filter(trip=>trip.linked)) {
+        const line=node('div','','vitrine-catalog-actions');
+        line.append(node('span','Привязан '+tripLabel(trip)));
+        if (trip.editableLink) line.append(button('Снять привязку',()=>saveTrip(trip.id,false)));
+        tripOptions.append(line);
+      }
+      hint.textContent=options.length ? 'Выберите рейс и подтвердите привязку.' : 'Укажите точный номер рейса или контейнер этого терминала.';
+    }
+
+    async function reloadTrips() {
+      const key=++pickerRequest;
+      try {
+        const item=await send({id:opened.id,q:tripSearch.value.trim()});
+        if (key===pickerRequest && dialog.open) showTrips(item);
+      } catch (error) {
+        if (key===pickerRequest && dialog.open) hint.textContent=error.message;
+      }
+    }
+
+    function openTripPicker(item,trigger) {
+      opened=item;
+      opener=trigger;
+      tripSearch.value='';
+      showTrips(item);
+      dialog.showModal();
+      tripSearch.focus();
+    }
+
+    async function saveTrip(trip,attach=true) {
+      if (saving || !trip) return;
+      saving=true;
+      confirm.disabled=true;
+      try {
+        const id=opened.id;
+        await send({}, {id,trip,action:attach ? 'link' : 'unlink'});
+        dialog.close();
+        await loadReceived(null,id);
+      } catch (error) {
+        hint.textContent=error.message;
+        window.PlanexNotifications.show({tone:'danger',message:error.message});
+        confirm.disabled=!selected;
+      } finally { saving=false; }
+    }
+
+    form.addEventListener('submit',event=>{
+      if (saving || event.submitter?.value==='confirm' || !event.submitter) {
+        event.preventDefault();
+        if (document.activeElement===tripSearch) void reloadTrips();
+        else void saveTrip(selected);
+      }
+    });
+    dialog.addEventListener('cancel',event=>{ if (saving) event.preventDefault(); });
+    dialog.addEventListener('close',()=>{
+      clearTimeout(tripTimer);
+      pickerRequest++;
+      if (opener?.isConnected) opener.focus();
+    });
+    tripSearch.addEventListener('input',()=>{
+      pickerRequest++;
+      selected=null;
+      confirm.disabled=true;
+      tripOptions.inert=true;
+      clearTimeout(tripTimer);
+      tripTimer=setTimeout(reloadTrips,220);
+    });
+    tripSearch.addEventListener('keydown',event=>{
+      if (event.key!=='Enter' || event.isComposing) return;
+      event.preventDefault();
+      clearTimeout(tripTimer);
+      void reloadTrips();
+    });
+    search.addEventListener('submit',event=>{event.preventDefault(); clearTimeout(timer); void loadReceived();});
+    filter.addEventListener('input',()=>{clearTimeout(timer); timer=setTimeout(loadReceived,220);});
+    showMore.addEventListener('click',()=>{ if (nextBefore) void loadReceived(nextBefore); });
+    find('retry').addEventListener('click',()=>loadReceived());
+    scope?.cleanup(()=>{clearTimeout(timer);clearTimeout(tripTimer);});
+    void loadReceived();
+    return;
+  }
   function listRow(invoice,index,q) {
     const number=link(invoice.number,endpoint({id:invoice.id,q,layoutScope:params.get('layoutScope')},true));
     number.id='terminal-invoice-'+invoice.id;

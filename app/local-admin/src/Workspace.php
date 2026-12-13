@@ -718,10 +718,10 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
-        if (in_array($_GET['table']??null,['terminal-invoices','terminal-invoice-lines'],true)) {
+        if (in_array($_GET['table']??null,['terminal-invoices','terminal-invoice-lines','terminal-received-invoices'],true)) {
             require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
             header('Cache-Control: no-store');
-            $grid=terminal_invoice_grid(($_GET['table']??null)==='terminal-invoice-lines');
+            $grid=terminal_invoice_grid($_GET['table']==='terminal-invoice-lines',$_GET['table']==='terminal-received-invoices');
             json_response(terminal_invoice_preferences($grid,$method==='POST' ? wbody() : null));
         }
         if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments'],true)) {
