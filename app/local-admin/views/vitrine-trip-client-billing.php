@@ -44,7 +44,9 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
   data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
   <section class="table-card vitrine-table-card" aria-label="Выставление счетов">
     <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
-      <table class="table vitrine-table" aria-label="Выставление счетов" data-freeze-columns>
+      <table class="table vitrine-table" aria-label="Выставление счетов" data-freeze-columns data-column-resize-keyboard
+        data-original-columns="<?= $escape(implode(',',array_keys(array_slice($labels,1)))) ?>"
+        <?php if ($initialLayout['widths']): ?>data-initial-widths="<?= $escape(wjson($initialLayout['widths'])) ?>"<?php endif; ?>>
         <colgroup><col class="vitrine-row-column"><?php foreach (array_slice($labels,1) as $letter=>$label): ?><col data-column="<?= $escape($letter) ?>"><?php endforeach; ?></colgroup>
         <thead><tr>
           <th scope="col" class="vitrine-row-number"><?= $escape($labels['A']) ?></th>
@@ -134,6 +136,11 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     <div class="modal-body">
       <div class="vitrine-invoice-party-fields" data-billing-requisites></div>
       <p data-billing-stage role="status" hidden></p>
+      <div class="vitrine-billing-progress" data-billing-progress hidden>
+        <strong data-billing-operation role="status"></strong>
+        <progress value="0" max="2" aria-label="Ход операции"></progress>
+        <output data-billing-elapsed aria-label="Прошло времени"></output>
+      </div>
       <div class="vitrine-client-relations-scroll" tabindex="0" role="region" aria-label="Строки счёта">
         <table class="vitrine-service-rates" aria-label="Услуги счёта">
           <colgroup><col><col class="vitrine-service-rate-column"><col class="vitrine-service-rate-column">
@@ -151,6 +158,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
       <div data-billing-totals role="status"></div>
       <div class="vitrine-catalog-actions vitrine-services-footer-actions">
         <button class="btn btn-secondary" type="button" data-billing-back>К отбору</button>
+        <button class="btn btn-secondary" type="button" data-billing-rollback hidden>Откатить счёт</button>
         <button class="btn btn-primary" type="submit" data-billing-primary>Выставить счёт</button>
         <button class="btn btn-secondary" type="button" data-billing-close>Закрыть</button>
       </div>

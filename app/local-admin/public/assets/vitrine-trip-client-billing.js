@@ -15,12 +15,17 @@
   const title = dialog.querySelector('h2');
   const form = dialog.querySelector('form');
   const stage = dialog.querySelector('[data-billing-stage]');
+  const activity = dialog.querySelector('[data-billing-progress]');
+  const activityLabel = activity.querySelector('[data-billing-operation]');
+  const meter = activity.querySelector('progress');
+  const elapsed = activity.querySelector('[data-billing-elapsed]');
   const lines = dialog.querySelector('[data-billing-lines]');
   const requisites = dialog.querySelector('[data-billing-requisites]');
   const total = dialog.querySelector('[data-billing-totals]');
   const back = dialog.querySelector('[data-billing-back]');
   const close = dialog.querySelector('[data-billing-close]');
   const primary = dialog.querySelector('[data-billing-primary]');
+  const rollback = dialog.querySelector('[data-billing-rollback]');
   const prepare = filter.querySelector('[data-trip-billing-prepare]');
   const table = grid.querySelector('table');
   let checks = [...grid.querySelectorAll('[data-billing-select]')];
@@ -31,9 +36,11 @@
   let source = null;
   let editing = false;
   let confirming = false;
+  let confirmingRollback = false;
   let busy = false;
   let refreshSelection = false;
   let scheduleFilteredSearch;
+  let searchPending = false;
   let resume = {};
   let chosen = new Set();
   const edits = new Map();
@@ -82,7 +89,7 @@
       } catch {}
     }
     refreshChecks();
-    if (prepare) prepare.disabled = busy || chosen.size === 0;
+    if (prepare) prepare.disabled = busy || searchPending || chosen.size === 0;
   }
 
   function label(text, value) {
@@ -134,8 +141,35 @@
     primary.disabled = value;
     close.disabled = value;
     back.disabled = value;
+    rollback.disabled = value;
     remember();
     if (!value && !dialog.open) scheduleFilteredSearch?.();
+  }
+
+  function operationStep(value,text) {
+    meter.value = value;
+    activityLabel.textContent = text;
+  }
+
+  async function runOperation(completed, text, run) {
+    const started = performance.now();
+    const tick = () => {
+      const seconds = Math.floor((performance.now() - started)/1000);
+      elapsed.textContent = 'Прошло ' + Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0');
+    };
+    operationStep(completed,text);
+    tick();
+    activity.hidden = false;
+    title.focus();
+    const timer = window.setInterval(tick,250);
+    try { await run(); }
+    catch (error) {
+      activityLabel.textContent = 'Операция остановлена.';
+      throw error;
+    } finally {
+      window.clearInterval(timer);
+      tick();
+    }
   }
 
   function showError(error) {
@@ -290,22 +324,31 @@
     };
     const status = [
       state.transport ? 'Учебное подключение.' : 'Испытательное подключение для записи не настроено.',
-      confirming ? 'Проверьте реквизиты и итог перед выставлением.' : onec[state.onec],
+      confirmingRollback ? 'Черновик Диадока и счёт 1С будут отменены. После этого рейсы вернутся в очередь.'
+        : state.rollback === 'done' ? 'Счёт отменён. Рейсы вернутся в очередь.'
+        : state.rollback === 'onec' ? 'Черновик Диадока уже убран. Осталось отменить счёт в 1С.'
+        : confirming ? 'Проверьте реквизиты и итог перед выставлением.' : onec[state.onec],
       state.sourcesChanged ? 'Состав и суммы изменённых рейсов пересчитаны.' : '',
-      state.onec === 'saved' ? diadoc[state.diadoc] : ''
+      state.onec === 'saved' && !state.rollback && !confirmingRollback ? diadoc[state.diadoc] : ''
     ];
     stage.hidden = false;
     stage.textContent = status.filter(Boolean).join(' ');
     renderLines();
-    back.hidden = !editing && !confirming;
-    close.hidden = editing || confirming;
-    primary.hidden = !state.canIssue || !state.transport || state.diadoc === 'saved';
+    back.hidden = !editing && !confirming && !confirmingRollback;
+    close.hidden = editing || confirming || confirmingRollback;
+    rollback.hidden = !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
+      || state.rollback === 'done' || confirmingRollback;
+    rollback.textContent = state.rollback === 'onec' ? 'Продолжить откат' : 'Откатить счёт';
+    primary.hidden = !state.canIssue || !state.transport || (!confirmingRollback && (state.diadoc === 'saved' || state.rollback));
     if (state.onec === 'saved') {
       primary.textContent = state.diadoc === 'pending' ? 'Проверить черновик Диадока' : 'Сохранить черновик Диадока';
     } else {
       primary.textContent = state.onec === 'pending' ? 'Проверить счёт в 1С' : 'Выставить счёт';
     }
-    if (confirming) back.textContent = 'К черновику';
+    if (confirmingRollback) {
+      primary.textContent = 'Подтвердить откат';
+      back.textContent = 'К счёту';
+    } else if (confirming) back.textContent = 'К черновику';
     else back.textContent = 'К отбору';
   }
 
@@ -318,6 +361,8 @@
     source = opener;
     edits.clear();
     confirming = false;
+    confirmingRollback = false;
+    activity.hidden = true;
     editing = state.canPrepare && ['ready','rejected'].includes(state.onec);
     if (fromSelection || editing) {
       resume.id = state.id;
@@ -381,7 +426,7 @@
   }
 
   prepare?.addEventListener('click',async () => {
-    if (busy) return;
+    if (busy || searchPending) return;
     setBusy(true);
     try {
       if (!resume.request) {
@@ -427,6 +472,12 @@
 
   async function returnToSelection() {
     if (busy) return;
+    if (confirmingRollback) {
+      confirmingRollback = false;
+      render();
+      rollback.focus();
+      return;
+    }
     if (confirming) {
       confirming = false;
       render();
@@ -451,6 +502,13 @@
 
   back.addEventListener('click',returnToSelection);
   close.addEventListener('click',returnToSelection);
+  rollback.addEventListener('click',() => {
+    if (busy || rollback.hidden) return;
+    activity.hidden = true;
+    confirmingRollback = true;
+    render();
+    back.focus();
+  });
   dialog.addEventListener('cancel',event=>{
     event.preventDefault();
     returnToSelection();
@@ -460,7 +518,11 @@
     if (refreshSelection) {
       resume.restoreSelection = true;
       remember();
-      location.reload();
+      const url = new URL(location.href);
+      const query = filter.elements.q.value.trim();
+      if (query) url.searchParams.set('q',query);
+      else url.searchParams.delete('q');
+      location.replace(url);
       return;
     }
     if (source?.isConnected && !source.disabled) source.focus();
@@ -471,8 +533,28 @@
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     if (!state || busy || primary.hidden || event.submitter !== primary) return;
+    const previousStatus = state.onec;
+    const rollingBack = confirmingRollback;
     setBusy(true);
     try {
+      if (confirmingRollback) {
+        await runOperation(state.rollback === 'onec' ? 1 : 0,
+          state.rollback === 'onec' ? 'Отменяем счёт в 1С' : 'Убираем черновик Диадока',async()=>{
+            if (!state.rollback) state = await request({action:'rollback',step:'diadoc',id:state.id,revision:state.revision,confirmed:true});
+            if (state.rollback === 'onec') {
+              operationStep(1,'Отменяем счёт в 1С');
+              state = await request({action:'rollback',step:'onec',id:state.id,revision:state.revision,confirmed:true});
+            }
+            if (state.rollback === 'done') {
+              refreshSelection = true;
+              operationStep(2,'Откат завершён');
+            }
+          });
+        confirmingRollback = false;
+        render();
+        title.focus();
+        return;
+      }
       if (['ready','rejected'].includes(state.onec) && !confirming) {
         if (edits.size) {
           const ids = [...new Set(state.details.tripSources.map(line => line.record))];
@@ -484,9 +566,19 @@
         title.focus();
         return;
       }
-      const previousStatus = state.onec;
-      state = await request({action:state.onec === 'saved' ? 'diadoc' : 'issue',id:state.id,
-        revision:state.revision,confirmed:confirming});
+      await runOperation(state.onec === 'saved' ? 1 : 0,
+        state.onec === 'saved' ? 'Проверяем черновик Диадока'
+          : state.onec === 'pending' ? 'Проверяем счёт в 1С' : 'Создаём счёт в 1С',async()=>{
+          const issue = state.onec !== 'saved';
+          if (issue) state = await request({action:'issue',onecOnly:true,id:state.id,revision:state.revision,confirmed:confirming});
+          if (state.onec === 'saved' && (!issue || state.diadoc === 'ready')) {
+            operationStep(1,state.diadoc === 'pending' ? 'Проверяем черновик Диадока' : 'Сохраняем черновик Диадока');
+            state = await request({action:'diadoc',id:state.id,revision:state.revision});
+          }
+          if (state.diadoc === 'saved') operationStep(2,'Счёт создан, черновик Диадока сохранён');
+          else if (state.onec === 'saved') operationStep(1,'Счёт в 1С создан. Черновик Диадока требует проверки.');
+          else operationStep(0,'Счёт в 1С пока не подтверждён');
+        });
       confirming = false;
       editing = state.canPrepare && state.onec === 'rejected';
       if (editing && previousStatus==='pending') {
@@ -500,7 +592,15 @@
       markIssued(previousStatus);
       render();
       title.focus();
-    } catch (error) { showError(error); }
+    } catch (error) {
+      if (rollingBack || (!activity.hidden && state.onec === 'saved')) {
+        confirmingRollback = false;
+        confirming = false;
+        if (!rollingBack) markIssued(previousStatus);
+        render();
+      }
+      showError(error);
+    }
     finally { setBusy(false); }
   });
 
@@ -521,7 +621,13 @@
       const current = ++sequence;
       const query = search.value.trim();
       const url = new URL(location.href);
-      if (query === (url.searchParams.get('q') || '') || dialog.open || busy) {
+      if (query === (url.searchParams.get('q') || '')) {
+        searchPending = false;
+        remember();
+        setSearching(false);
+        return;
+      }
+      if (dialog.open || busy) {
         setSearching(false);
         return;
       }
@@ -538,7 +644,7 @@
         if (!result) throw new Error('Не удалось загрузить список рейсов.');
         if (scope?.inactive || current!==sequence || search.value.trim()!==query || busy || dialog.open) return;
         const rows = [...result.rows];
-        window.VitrineDisplay?.prepareRows(rows);
+        window.VitrineDisplay?.prepareRows?.(rows);
         table.tBodies[0].replaceChildren(...rows);
         checks = [...grid.querySelectorAll('[data-billing-select]')];
         const visible = new Set(checks.map(check=>Number(check.value)));
@@ -547,13 +653,22 @@
         syncGroupWidths();
         history.replaceState(history.state,'',url);
       } catch (error) {
-        if (!scope?.inactive && sequence === current) notices(error.message || 'Не удалось выполнить поиск.');
+        if (!scope?.inactive && sequence === current && search.value.trim()===query) {
+          search.value = new URL(location.href).searchParams.get('q') || '';
+          notices(error.message || 'Не удалось выполнить поиск.');
+        }
       } finally {
-        if (sequence === current) setSearching(false);
+        if (sequence === current) {
+          setSearching(false);
+          searchPending = search.value.trim() !== (new URL(location.href).searchParams.get('q') || '');
+          remember();
+        }
       }
     }
     const scheduleSearch = () => {
       cancel(timer);
+      searchPending = search.value.trim() !== (new URL(location.href).searchParams.get('q') || '');
+      remember();
       timer = schedule(applySearch,220);
     };
     scheduleFilteredSearch = () => {

@@ -38,3 +38,17 @@ function trip_billing_fixture(string $provider,int $draftId,string $operation,ar
     if ($written===0) throw new ApiError('billing_pending','Допуск к запросу истёк. Откройте актуальный черновик.',409);
     return $behavior==='lost-once' ? ['status'=>'pending'] : $result;
 }
+
+function trip_billing_fixture_remove(int $draftId,string $provider,?string $expectedId): void {
+    if (!trip_billing_transport_enabled() || !workspace_db()->inTransaction()) {
+        throw new LogicException('Billing fixture requires an isolated workspace transaction.');
+    }
+    $stored=wquery('SELECT result FROM trip_client_billing_fixture_results WHERE draft_id=? AND provider=? FOR UPDATE',
+        [$draftId,$provider])->fetchColumn();
+    $document=$stored===false ? [] : json_decode($stored,true,64,JSON_THROW_ON_ERROR);
+    $observed=($document['status']??null)==='saved' ? ($document['id']??null) : null;
+    if ($observed!==$expectedId || ($provider==='onec' && $observed===null)) {
+        throw new ApiError('billing_rollback','Сначала подтвердите состояние документа в '.($provider==='onec'?'1С.':'Диадоке.'),409);
+    }
+    if ($observed!==null) wquery('DELETE FROM trip_client_billing_fixture_results WHERE draft_id=? AND provider=?',[$draftId,$provider]);
+}

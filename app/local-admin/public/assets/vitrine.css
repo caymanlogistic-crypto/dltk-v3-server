@@ -4546,6 +4546,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine [data-trip-billing] .ui-checkbox:focus-visible,
 .vitrine [data-carrier-received-inbox] :is(button,input,a):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-directory-import-form { margin:0; }
+.vitrine .vitrine-billing-progress progress { display:block; width:100%; accent-color:var(--accent); }
 .vitrine [data-terminal-price-link] {
   max-inline-size:100%; vertical-align:middle; text-decoration:none;
 }
