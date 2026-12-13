@@ -803,7 +803,8 @@
   }
   window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows,refreshPreferences,tripVatText,
     layoutDefaultsKey:serverPreferences.layoutDefaultsKey});
-  applyWidths(state.widths,initialWidths);applyLines();applyLayoutWidth();applyColumns(initialColumns && !region.hasAttribute('data-trip-billing'));paintAll();applyTripVatDisplay();
+  const billingGrid = region.hasAttribute('data-trip-billing');
+  applyWidths(state.widths,initialWidths && !billingGrid);applyLines();applyLayoutWidth();applyColumns(initialColumns && !billingGrid);paintAll();applyTripVatDisplay();
   let dialog,body,foot,title,opener,draft,mode,dragged,columnContext;
   scope?.cleanup(() => dialog?.remove());
   let savingDialog=false;

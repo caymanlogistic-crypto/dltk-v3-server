@@ -192,8 +192,8 @@ function client_invoice_history(?string $buyer,bool $latestOnly=false): array {
         foreach (wquery("SELECT record_date,record_key FROM onec_data_records $where",[$buyer,$buyer]) as $record) {
             if ($latest===null || $compare($record,$latest)<0) $latest=$record;
         }
-        return $latest ? wquery("SELECT $columns FROM onec_data_records WHERE resource='outgoing' AND record_key=?",
-            [$latest['record_key']])->fetchAll() : [];
+        return $latest ? wquery("SELECT $columns FROM onec_data_records $where AND record_key=?",
+            [$buyer,$buyer,$latest['record_key']])->fetchAll() : [];
     }
     $rows=wquery("SELECT $columns FROM onec_data_records $where",[$buyer,$buyer])->fetchAll();
     // Keep wide JSON documents out of the MySQL sort buffer.
