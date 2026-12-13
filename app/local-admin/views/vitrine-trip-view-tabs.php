@@ -19,6 +19,7 @@ foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label) {
           default=>workspace_role_matrix_trip_view($view),
       };
       if (!workspace_role_matrix_can($permission)) continue;
+      if ($view==='ezz' && ($rowArchive || !workspace_ezz_can_view($currentTable))) continue;
       if ($terminal) {
           require_once __DIR__.'/../src/WorkspaceTerminalInvoices.php';
           if (!$tripTable || !terminal_invoices_can_view(workspace_table('vyvoz'))) continue;
