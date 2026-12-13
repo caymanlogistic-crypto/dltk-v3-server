@@ -13,6 +13,13 @@ function workspace_trip_etrn_diadoc_guid(mixed $id): ?string {
     return substr($hex,0,8).'-'.substr($hex,8,4).'-'.substr($hex,12,4).'-'.substr($hex,16,4).'-'.substr($hex,20);
 }
 
+function workspace_trip_etrn_diadoc_is_linked(?array $doc): bool {
+    return ($doc['phase']??null)==='linked'
+        && workspace_trip_etrn_diadoc_guid($doc['diadoc_box_id']??null)!==null
+        && workspace_trip_etrn_diadoc_guid($doc['diadoc_message_id']??null)!==null
+        && workspace_trip_etrn_diadoc_guid($doc['diadoc_entity_id']??null)!==null;
+}
+
 function workspace_trip_etrn_diadoc_box(array $organizations,string $inn,string $configured=''): string {
     $expected=workspace_trip_etrn_diadoc_guid($configured);
     $boxes=[];
@@ -62,8 +69,8 @@ function workspace_trip_etrn_diadoc_attachment(array $message,string $box,?strin
         'removed'=>!empty($message['DraftIsRecycled']) || !empty($message['IsDeleted'])] : null;
 }
 
-function workspace_trip_etrn_diadoc_post_body(string $box,string $content,string $operation): array {
-    return ['FromBoxId'=>$box,'IsDraft'=>true,'DocumentAttachments'=>[[
+function workspace_trip_etrn_diadoc_post_body(string $box,string $content,string $operation,bool $partial=false): array {
+    return ['FromBoxId'=>$box,'IsDraft'=>true,'StrictDraftValidation'=>!$partial,'DocumentAttachments'=>[[
         'TypeNamedId'=>'LogisticsWaybill','Function'=>'reception','Version'=>'kl_trn_mt_05_01',
         'SignedContent'=>['Content'=>$content],'CustomDocumentId'=>$operation,
     ]]];
@@ -137,6 +144,7 @@ function workspace_trip_etrn_diadoc_observers(callable $request,string $xml,arra
 function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table,array $record,?callable $request=null): void {
     $input=json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR);
     $discard=$doc['phase']==='linked';
+    $partial=!empty($input['diadocPartial']);
     $attempted=!empty($input['diadocContent']);
     $firstPost=false;
     $request??=static function(string $path,array $params=[],?string $body=null,bool $xml=false): array|string {
@@ -186,8 +194,10 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
             workspace_trip_etrn_identity()['inn'],runtime_config()['TRIP_ETRN_DIADOC_BOX_ID']??'');
         if (!$attempted) {
             $xml=workspace_trip_etrn_diadoc_observers($request,$input['diadocXml'],$input['observerParties']??[]);
-            $generated=$request('/GenerateTitleXml',['boxId'=>$box,
-                'documentTypeNamedId'=>'LogisticsWaybill','documentFunction'=>'reception','documentVersion'=>'kl_trn_mt_05_01','titleIndex'=>0],$xml,true);
+            $parameters=['boxId'=>$box,'documentTypeNamedId'=>'LogisticsWaybill','documentFunction'=>'reception',
+                'documentVersion'=>'kl_trn_mt_05_01','titleIndex'=>0];
+            if ($partial) $parameters['disableValidation']='true';
+            $generated=$request('/GenerateTitleXml',$parameters,$xml,true);
             if (!is_string($generated) || trim($generated)==='') throw new IntegrationServiceError('response','Диадок не вернул XML Т1.');
             $fresh=workspace_trip_etrn_record($table,(int)$record['id'],true);
             $current=workspace_trip_etrn_view($table,$fresh);
@@ -202,16 +212,16 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
             $firstPost=true;
         }
         $message=$request('/V3/PostMessage',['operationId'=>$doc['operation_id']],
-            wjson(workspace_trip_etrn_diadoc_post_body($box,$input['diadocContent'],$doc['operation_id'])));
+            wjson(workspace_trip_etrn_diadoc_post_body($box,$input['diadocContent'],$doc['operation_id'],$partial)));
         $link=workspace_trip_etrn_diadoc_attachment($message,$box);
         if (!$link || $link['removed']) throw new ApiError('etrn_diadoc_state','Диадок не подтвердил неподписанный черновик Т1.',409);
         workspace_trip_etrn_diadoc_bind($doc,$input,$link);
     } catch (IntegrationServiceError $error) {
         if (!$discard && (!$attempted || $firstPost && $error->httpStatus===400)) {
             workspace_trip_etrn_diadoc_return_to_local($doc,$input);
-            throw new ApiError('etrn_diadoc_fields',$error->httpStatus===400
-                ? 'Диадок отклонил реквизиты Т1. Сверьте поля черновика.'
-                : 'Диадок недоступен. Черновик сохранён в ЛК.',$error->httpStatus===400 ? 422 : 503,['reopened'=>true]);
+            $message=$error->httpStatus===400 ? 'Диадок отклонил реквизиты Т1. Черновик сохранён в ЛК.'
+                : 'Диадок недоступен. Черновик сохранён в ЛК.';
+            throw new ApiError('etrn_diadoc_fields',$message,$error->httpStatus===400 ? 422 : 503,['reopened'=>true]);
         }
         throw new ApiError('etrn_diadoc_pending','Диадок не подтвердил операцию. Проверьте состояние черновика повторно.',503,
             ['reopened'=>!$discard]);

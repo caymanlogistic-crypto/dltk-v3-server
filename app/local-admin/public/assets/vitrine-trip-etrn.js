@@ -177,6 +177,9 @@
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
     if (result.diadocUnavailable && !state.issuerOnly) status.append(node('small',' · Диадок не отвечает','cell-muted'));
+    if (result.diadocPartial && !state.issuerOnly) {
+      status.append(node('small',' · Дополните реквизиты в Диадоке перед подписанием.','cell-muted'));
+    }
     status.hidden = !status.textContent;
     renderActions(state);
     save.textContent = result.phase==='pending' ? 'Проверить создание' : result.diadoc ? 'Создать черновик в Диадоке' : 'Сохранить черновик';
@@ -242,12 +245,21 @@
     }
     close.textContent = confirming || state.result.editable ? 'Отмена' : 'Закрыть';
     save.hidden = confirming || (!state.result.editable && !state.result.canRetry);
+    const externalDraft = state.result.diadocDraft;
+    discard.textContent = externalDraft ? 'Откатить создание' : 'Удалить черновик';
+    discard.classList.toggle('btn-danger',externalDraft);
+    discard.classList.toggle('btn-secondary',!externalDraft);
     discard.hidden = confirming || !state.result.canDiscard;
     discardConfirm.hidden = !confirming;
   }
 
   function confirmDiscard(state, shown) {
     state.confirmDiscard = shown;
+    const externalDraft = state.result.diadocDraft;
+    discardQuestion.textContent = externalDraft
+      ? 'Откатить создание? Диадок удалит неподписанный черновик. Рейс снова будет доступен для подготовки.'
+      : 'Удалить черновик Т1? Рейс снова будет доступен для подготовки. Введённые в черновике значения будут удалены.';
+    discardConfirm.textContent = externalDraft ? 'Откатить' : 'Удалить';
     discardQuestion.hidden = !shown;
     fields.hidden = shown;
     status.hidden = shown || !status.textContent;
@@ -416,6 +428,7 @@
   }
 
   async function open(button) {
+    active?.controller.abort();
     const state = {recordId:button.dataset.tripEtrnRecord,issuerOnly:button.hasAttribute('data-trip-etrn-issuer'),
       button,controller:new AbortController(),busy:false};
     active = state;
@@ -565,17 +578,18 @@
       state.oldEdits = null;
       render(state,result);
       updateRow(state,result);
-      if (result.missing?.length) {
-        const missing = new Set(result.missing);
+      if (result.draftIssue || result.missing?.length) {
+        const missing = new Set(result.missing ?? []);
         const controls = Array.from(state.inputs);
         const target = (controls.find(([name,input])=>result.fields[name].confirmPartyIdentity && missing.has(input.label))
           ?? controls.find(([,input])=>missing.has(input.label)))?.[1].input;
-        showError('Черновик сохранён. Заполните: '+result.missing.join(', ')+'.',target);
+        const prompt = result.diadoc ? 'Черновик сохранён в ЛК. Для создания в Диадоке заполните: ' : 'Черновик сохранён. Заполните: ';
+        showError(result.draftIssue ? 'Черновик сохранён в ЛК. '+result.draftIssue : prompt+result.missing.join(', ')+'.',target);
       } else if (result.phase==='pending') {
         save.disabled = false;
         save.focus();
       } else {
-        const message = result.diadocDraft ? 'Неподписанный черновик Т1 сохранён в Диадоке.'
+        const message = result.diadocDraft ? 'Создан черновик в Диадоке.'
           : result.phase==='linked' ? 'Учебный черновик Т1 привязан к рейсу.'
           : 'Черновик Т1 сохранён в ЛК.';
         window.PlanexNotifications?.show({tone:'success',message});
@@ -623,7 +637,8 @@
       if (active!==state) return;
       updateRow(state,result);
       dialog.close();
-      window.PlanexNotifications?.show({tone:'success',message:'Черновик Т1 удалён.'});
+      window.PlanexNotifications?.show({tone:'success',message:state.result.diadocDraft
+        ? 'Черновик удалён из Диадока.' : 'Черновик Т1 удалён.'});
     } catch (problem) {
       if (active!==state) return;
       if (problem.status===403 || problem.status===409) {
@@ -660,6 +675,7 @@
     }
   });
   dialog.addEventListener('close',()=>{
+    if (dialog.open) return;
     const state = active;
     active = null;
     if (!state) return;
