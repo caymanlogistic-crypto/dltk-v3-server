@@ -4658,6 +4658,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #ezz-dialog details > .vitrine-invoice-party-fields {
   grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));
 }
+#ezz-dialog details > [data-ezz-party] {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));
+}
 #ezz-dialog .vitrine-invoice-party-fields > .vitrine-invoice-field {
   grid-row:span 2; grid-template-rows:subgrid;
 }
