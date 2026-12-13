@@ -347,7 +347,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=8')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=9')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=5')) ?>"></script>

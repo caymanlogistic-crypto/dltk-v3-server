@@ -176,15 +176,17 @@ try {
     if (in_array($path,['/terminal-invoices','/api/terminal-invoices'],true)) {
         require_once __DIR__.'/src/Vitrine.php';
         require_once __DIR__.'/src/WorkspaceTerminalInvoices.php';
-        if (($_GET['tab']??null)==='received') {
+        $tab=$_GET['tab']??null;
+        if ($tab==='received') {
             require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
             crone_require_admin();
             if ($path==='/api/terminal-invoices') terminal_received_api();
-            if (($_SERVER['REQUEST_METHOD']??'')!=='GET') throw new ApiError('method','Метод не поддерживается.',405);
         }
         if ($path==='/api/terminal-invoices') { terminal_invoices_api(); return; }
         terminal_invoices_access();
-        render_vitrine(terminalInvoiceView:true);
+        $received=$tab==='received' || ($tab===null && !isset($_GET['id'])
+            && in_array('superadmin',workspace_current_role_codes(),true));
+        render_vitrine(terminalInvoiceView:true,terminalReceivedView:$received);
         return;
     }
     if ($path==='/api/vitrine/carrier-register-template') {
