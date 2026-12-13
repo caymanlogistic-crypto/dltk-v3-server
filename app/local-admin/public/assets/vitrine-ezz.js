@@ -154,7 +154,6 @@
         const indicator = document.createElement('strong');
         indicator.dataset.ezzProgress = '';
         indicator.hidden = true;
-        if (key === 'cargoName' || key === 'vehicleType') section.dataset.ezzCompact = key;
         const block = document.createElement('div');
         block.className = 'vitrine-invoice-party-fields';
         block.toggleAttribute('data-ezz-party', group === 'Контрагенты');
