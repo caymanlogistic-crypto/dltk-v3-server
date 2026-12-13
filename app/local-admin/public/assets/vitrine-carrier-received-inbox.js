@@ -146,6 +146,24 @@
       if (decisionDialog.open && document.activeElement===document.body) save.focus();
     }
   });
+  function tripReadingCell(item,title) {
+    const reading=item.tripReading;
+    if (!reading || reading.state==='pending') return 'Ожидает распознавания';
+    if (reading.state==='awaiting_register') return 'Ожидает реестра';
+    const first=reading.pairs[0];
+    const undated=reading.undated?.[0];
+    if (!first && !undated) return 'Нет распознанных данных';
+    const label=first ? date(first.date)+' · '+first.container : undated;
+    const more=reading.pairCount+reading.undatedCount-1;
+    const note=first ? (reading.state==='partial' ? ' · частично' : '') : ' · дата не найдена';
+    const text=label+(more>0 ? ` · ещё ${more}` : '')+note;
+    const result=link(text,local({document:item.id,before:filters.before}));
+    result.dataset.diadocInvoiceDocument=item.id;
+    result.dataset.diadocInvoiceTrips=title;
+    result.setAttribute('aria-haspopup','dialog');
+    if (reading.dateField) result.title=reading.dateField;
+    return result;
+  }
   function renderList(data) {
     if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
     const tbody=root.querySelector('[data-register-list-rows]');
@@ -172,6 +190,7 @@
         if (item.needsRegister) original.append(' · Нужен реестр');
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
         const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
+        if (inboxTab==='carriers') cells.push(tripReadingCell(item,title));
         if (decisionDialog) cells.push(decisionCell(item));
         return row(index,cells);
       }
@@ -203,6 +222,14 @@
       original.append(link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion})));
     }
     if (connectionView) {
+      const reading=item.tripReading;
+      if ((reading?.pairs?.length || reading?.undated?.length) && find('trip-reading')) {
+        const source=reading.source==='register' ? 'из реестра' : 'из счёта';
+        find('trip-heading').textContent='Даты и контейнеры '+source+(reading.state==='partial' ? ' · частично' : '');
+        find('trip-pairs').replaceChildren(...reading.pairs.map(pair=>node('li',date(pair.date)+' · '+pair.container)),
+          ...(reading.undated??[]).map(container=>node('li','Дата не найдена · '+container)));
+        find('trip-reading').hidden=false;
+      }
       original.hidden=!original.childElementCount;
       status(item.archive ? '' : 'Ожидает загрузки оригинала из Диадока.');
       return;

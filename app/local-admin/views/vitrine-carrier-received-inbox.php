@@ -78,6 +78,12 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
   </section>
   <div class="vitrine-message" data-carrier-inbox-message role="status" hidden></div>
   <div class="vitrine-catalog-toolbar" data-carrier-inbox-files hidden aria-label="Оригинал и приложения"></div>
+  <?php if ($connectionView && $inboxTab==='carriers'): ?>
+  <section class="vitrine-status-body" data-carrier-inbox-trip-reading hidden>
+    <h3 data-carrier-inbox-trip-heading></h3>
+    <ul class="vitrine-status-list" data-carrier-inbox-trip-pairs></ul>
+  </section>
+  <?php endif; ?>
   <?php if (!$connectionView): ?>
   <section class="table-card vitrine-table-card" aria-label="Возможные рейсы">
     <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Строки документа">
