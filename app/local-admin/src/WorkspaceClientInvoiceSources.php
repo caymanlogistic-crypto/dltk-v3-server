@@ -150,6 +150,14 @@ function trip_billing_save_client_source(array $client,array $input): array {
         $before=trip_billing_source_fields([$scope],$product,$options);
         if ($fields===$before && ($fields!==[] || isset($overrides[$product]))) return ['fields'=>$fields];
         if ($before!==($input['expected']??null)) throw new ApiError('stale_invoice','Привязка уже изменилась. Обновите список.',409);
+        if (($input['billingRepair']??false)===true && array_diff($before,$fields)) {
+            if (in_array('X',$before,true)) {
+                throw new ApiError('invalid_invoice','Эта услуга используется для автодоставки. Откройте шаблон для изменения её привязки.');
+            }
+            if (($input['confirmReplacement']??false)!==true) {
+                throw new ApiError('invalid_invoice','Подтвердите замену действующей привязки услуги.');
+            }
+        }
         foreach ($fields as $field) {
             if (isset($scope[$field]) && $scope[$field]!==$product) {
                 throw new ApiError('invalid_invoice',$options[$field].' уже привязана к другой услуге.');

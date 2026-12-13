@@ -147,43 +147,11 @@ function trip_billing_template(array $client): array {
     $details=$individual ? $state['template'] : $state['initial'];
     $details['lines']=$state['invoiceLines'];
     $details['templateKind']=$state['templateKind'];
-    $buyers=(array)$state['buyers'];
-    $buyer=$details['buyer']??'';
-    if (!isset($buyers[$buyer])) {
-        throw new ApiError('invalid_invoice','Выберите покупателя 1С и КПП в шаблоне счёта клиента.');
-    }
-    if (strlen($client['inn'])===10 && !preg_match('/^\d{9}$/D',(string)$buyers[$buyer]['kpp'])) {
-        throw new ApiError('invalid_invoice','Проверьте КПП выбранного покупателя в карточке 1С.');
-    }
     $refs=array_map(static fn(object $items): array=>(array)$items,$state['references']);
     if (!$individual && empty($details['contract']) && count($refs['contracts'])===1) {
         $details['contract']=array_key_first($refs['contracts']);
     }
-    foreach (['seller'=>'organizations','contract'=>'contracts','currency'=>'currencies'] as $field=>$catalog) {
-        if (!isset($refs[$catalog][$details[$field]??''])) {
-            throw new ApiError('invalid_invoice','Проверьте договор, поставщика и валюту в шаблоне счёта клиента.');
-        }
-    }
-    $contractRow=wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND ref_key=?
-        AND source_present=1 LIMIT 1",[$details['contract']])->fetch();
-    $contract=$contractRow ? client_invoice_json($contractRow) : [];
-    $contractBuyer=onec_data_guid($contract['Owner_Key']??null) ?? onec_data_guid($contract['Контрагент_Key']??null);
-    $contractSeller=onec_data_guid($contract['Организация_Key']??null);
-    $contractCurrency=onec_data_guid($contract['ВалютаВзаиморасчетов_Key']??$contract['Валюта_Key']??null);
-    if ($contractBuyer!==$buyer || ($contractSeller!==null && $contractSeller!==$details['seller'])
-        || ($contractCurrency!==null && $contractCurrency!==$details['currency'])) {
-        throw new ApiError('invalid_invoice','Договор должен соответствовать покупателю, организации и валюте счёта.');
-    }
-    $currencyRow=wquery("SELECT payload FROM onec_data_records WHERE resource='currencies' AND ref_key=?
-        AND source_present=1 LIMIT 1",[$details['currency']])->fetch();
-    $currency=$currencyRow ? client_invoice_json($currencyRow) : [];
-    if ((string)($currency['Code']??'')!=='643') {
-        throw new ApiError('invalid_invoice','Начисления рейсов в рублях. Выберите рублёвый договор и валюту счёта.');
-    }
-    $details['buyerDetails']=$buyers[$buyer];
-    foreach (['seller'=>'organizations','contract'=>'contracts','currency'=>'currencies'] as $field=>$catalog) {
-        $details[$field.'Label']=$refs[$catalog][$details[$field]];
-    }
+    $details=client_invoice_validate_billing_requisites($client,$details,(array)$state['buyers'],$refs);
     return ['revision'=>$state['revision'],'details'=>$details];
 }
 
@@ -232,7 +200,7 @@ function trip_billing_print_text(string $text,array $values): array {
         }
         $prepared[$token]=implode(' - ',$parts);
     }
-    return ['text'=>strtr($text,$prepared),'missing'=>array_values($missing)];
+    return ['text'=>strtr($text,$prepared),'missing'=>$missing];
 }
 
 function trip_billing_storage_sources(array $terminal,array $storage,array $scope,array $covered): array {
@@ -283,6 +251,12 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $data=$values[$number];
         $v=$data['values'];
         $reason=[];
+        $repairs=[];
+        $report=static function(string $message,string $action='',string $field='',?string $product=null) use (&$reason,&$repairs): void {
+            $reason[]=$message;
+            if ($action!=='') $repairs[$action.':'.$field.':'.($action==='template' ? $product : '')]=
+                compact('message','action','field','product');
+        };
         $allClaims=$claims[$id]??[];
         $legacy=[];
         foreach (['transport'=>['CU','CV'],'terminal'=>['CY','CZ'],'idle'=>['DJ','DK']] as $legacyGroup=>[$document,$sum]) {
@@ -301,7 +275,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         [$terminal,$covered]=trip_billing_storage_sources($terminalItems['client']??[],
             $terminalItems['clientStorage']??[],$fieldsByProduct,$covered);
         if (isset($terminal['BF']) && array_intersect_key($covered,TRIP_BILLING_STORAGE_PARTS)) {
-            $reason[]='Уточните раздельные суммы хранения по рейсу';
+            $report('Уточнить раздельные суммы хранения','trip','BL');
             unset($terminal['BF']);
         }
         $amounts=['X'=>$gross,...$terminal];
@@ -327,7 +301,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         foreach (['BO'=>['BM','BN'],'BR'=>['BP','BQ']] as $key=>[$quantityField,$rateField]) {
             if ($group!=='terminal' && !isset($covered[$key]) && !isset($legacy[trip_billing_service_group($key)])
                 && workspace_trip_amount_minor($v[$quantityField]??null)>0 && workspace_trip_amount_minor($v[$rateField]??null)===null) {
-                $incompleteExtras[]='Укажите ставку для «'.TRIP_BILLING_TRANSPORT_EXTRAS[$key].'»';
+                $incompleteExtras[$rateField]='Укажите ставку для «'.TRIP_BILLING_TRANSPORT_EXTRAS[$key].'»';
             }
         }
         $missingTransport=$group!=='terminal' && !isset($covered['X']) && !isset($legacy['transport']) && ($gross===null || $gross<=0);
@@ -338,19 +312,19 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $missingTerminal=!isset($legacy['terminal']) && !$terminal
             && (array_diff_key($terminalCharges,$covered) || (!$terminalCharges && $unknownTerminalCharges));
         $cancelled=workspace_trip_cancelled_name($v['A']??'');
-        if ($cancelled) $reason[]='Рейс отменён';
+        if ($cancelled) $report('Рейс отменён','trip','A');
         if ($group===null) {
-            if (!$hasAct) $reason[]='Укажите «Да» в столбце «Акт Пор»';
-            if ($issued) $reason[]='Клиентский счёт уже выставлен';
-            if ($pending) $reason[]='Результат выставления счёта ещё проверяется';
+            if (!$hasAct) $report('Укажите «Да» в столбце «Акт Пор»','trip','AQ');
+            if ($issued) $report('Клиентский счёт уже выставлен');
+            if ($pending) $report('Результат выставления счёта ещё проверяется');
         }
         if ($amounts || $missingTransport || $missingTerminal || $incompleteExtras) {
-            if (empty($v['F'])) $reason[]='Укажите дату загрузки';
-            if (empty($v['H'])) $reason[]='Укажите контейнер';
-            if ($missingTransport) $reason[]='Укажите доход перевозки';
-            if ($missingTerminal) $reason[]='Завершите расчёт дохода ТО';
-            array_push($reason,...$incompleteExtras);
-            if ($templateError!=='') $reason[]=$templateError;
+            if (empty($v['F'])) $report('Укажите дату загрузки','trip','F');
+            if (empty($v['H'])) $report('Укажите контейнер','trip','H');
+            if ($missingTransport) $report('Укажите доход перевозки','trip','X');
+            if ($missingTerminal) $report('Завершите расчёт дохода ТО','trip','BL');
+            foreach ($incompleteExtras as $field=>$message) $report($message,'trip',$field);
+            if ($templateError!=='') $report($templateError,'requisites');
         }
         $lines=[];
         $printValues=$v;
@@ -364,23 +338,34 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             };
             $product=$fieldsByProduct[$key]??null;
             $line=is_string($product) && isset($products[$product]) ? ($byProduct[$product]??null) : null;
-            if ($line===null || $amount<0) {
-                $reason[]='Проверьте начисление и номенклатуру для «'.$label.'»';
-                continue;
+            if ($amount<0) {
+                $field=trip_billing_service_group($key)==='terminal' ? 'BL' : $key;
+                $report('Исправьте начисление для «'.$label.'»','trip',$field);
             }
+            if ($key==='BF' && $line===null && !isset($fieldsByProduct['BF'])
+                && array_intersect_key($fieldsByProduct,TRIP_BILLING_STORAGE_PARTS)) {
+                $report('Разнесите хранение до и после выпуска','trip','BL');
+            } elseif ($line===null) {
+                $report('Выберите номенклатуру для «'.$label.'»','service',$key,$product);
+            }
+            if ($line===null || $amount<0) continue;
             $vat=workspace_expense_vat_rate($line['vat']??null);
             if ($vat===null || ($key==='X' && $vat!=='22')) {
-                $reason[]='Проверьте ставку НДС для «'.$label.'»';
+                $report('Проверьте ставку НДС для «'.$label.'»','template','I',$product);
                 continue;
             }
             $price=workspace_trip_amount_label(workspace_trip_gross_to_net_minor($amount,(int)$vat));
             $printed=trip_billing_print_text($line['text'],$printValues);
             if ($printed['missing']) {
                 $reason[]='Для текста счёта заполните '.implode(', ',$printed['missing']);
+                foreach ($printed['missing'] as $field=>$name) {
+                    $message='Заполнить '.$name;
+                    $repairs['trip:'.$field.':']??=['message'=>$message,'action'=>'trip','field'=>$field,'product'=>null];
+                }
                 continue;
             }
             if (mb_strlen($printed['text'])>1000) {
-                $reason[]='Сократите текст счёта до 1 000 знаков';
+                $report('Сократите текст счёта до 1 000 знаков','template','C',$product);
                 continue;
             }
             $preset=['product'=>$product,'text'=>$printed['text'],'quantity'=>'1','unit'=>$line['unit'],
@@ -389,7 +374,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
                 'basis'=>hash('sha256',wjson([$preset,$amount])),'line'=>$preset];
         }
         $documents=array_values(array_column($allClaims,null,'draft_id'));
-        if (!$lines && !$documents && !$legacy && !$reason) $reason[]='Нет услуг к выставлению';
+        if (!$lines && !$documents && !$legacy && !$reason) $report('Нет услуг к выставлению','trip',$group==='terminal' ? 'BL' : 'X');
         $ready=!$reason && (bool)$lines;
         $totals=$ready ? client_invoice_totals(array_column($lines,'line')) : null;
         $state=match (true) {
@@ -404,7 +389,8 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             'ready'=>$ready,'eligible'=>$hasAct && !$issued && !$cancelled,'status'=>$state,
             'reason'=>array_values(array_unique($reason)),
             'gross'=>workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
-            'documents'=>$documents,'lines'=>$lines,'serviceAmounts'=>$serviceAmounts];
+            'documents'=>$documents,'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,'repairs'=>array_values($repairs),
+            'individual'=>($template['details']['templateKind']??null)==='individual'];
     }
     return [$rows,$template];
 }
@@ -898,7 +884,8 @@ function trip_billing_page(array $query): array {
     return ['table'=>$grid,'preferences'=>trip_billing_preferences($grid),'billing'=>[
         'groups'=>$groups,'clients'=>$clients,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
         'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
-        'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare')]];
+        'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare'),
+        'canRepairTemplate'=>workspace_role_matrix_can('accounting.templates.view') && client_invoice_can_edit($catalog)]];
 }
 
 function trip_billing_api(string $method): never {
