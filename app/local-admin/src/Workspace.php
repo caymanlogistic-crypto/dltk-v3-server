@@ -337,8 +337,10 @@ function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']!=='vyvoz') return $grid;
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
-    if ($view==='etrn') workspace_trip_etrn_require($grid);
-    else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
+    if ($view==='etrn') {
+        require_once __DIR__.'/WorkspaceTripEtrn.php';
+        workspace_trip_etrn_require($grid);
+    } else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
     return workspace_trip_view_layout($grid,$view);
 }
 

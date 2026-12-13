@@ -398,10 +398,15 @@
   form.addEventListener('input',refreshProgress);
   form.addEventListener('change',refreshProgress);
   document.addEventListener('click',event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || dialog.open) return;
     const cell = event.target.closest('[data-edit-cell][data-column="DY"]');
     const button = cell?.querySelector('[data-trip-etrn-record]');
-    if (button && !dialog.open) open(button);
-  },events);
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.VitrineGrid?.select(cell);
+    open(button);
+  },{...events,capture:true});
   document.addEventListener('keydown',event => {
     const target = event.target.closest('[data-trip-etrn-record]');
     const cell = event.target.closest('[data-edit-cell][data-column="DY"]');
