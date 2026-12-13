@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocSeparateRegisterFacts.php';
+require_once __DIR__.'/WorkspaceDiadocPackageRegisterFacts.php';
 
 const DIADOC_SEPARATE_REGISTER_CHECK_VERSION=2;
 
@@ -20,16 +21,86 @@ function diadoc_separate_register_original(array $row,int $byteLimit): ?array {
 function diadoc_separate_register_pdf(array $invoice,int $deadline): ?array {
     $file=diadoc_separate_register_original($invoice,DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT);
     if ($file===null || !str_starts_with($file['bytes'],'%PDF-')) return null;
+    return diadoc_transport_invoice_facts(diadoc_register_pdf_text($file['bytes'],'-raw',1,$deadline));
+}
+
+function diadoc_register_pdf_text(string $bytes,string $mode,int $pages,int $deadline): string {
     $tmp=tempnam(private_dir(),'diadoc-register-check-');
-    if ($tmp===false) return null;
+    if ($tmp===false) return '';
     try {
-        if (file_put_contents($tmp,$file['bytes'])!==strlen($file['bytes'])) return null;
-        $text=workspace_carrier_register_tool('pdftotext',['-raw','-l','1','-enc','UTF-8',$tmp,'-'],$deadline);
-        if (!preg_match('/[а-яё]{4}/iu',$text) && hrtime(true)<$deadline) {
+        if (file_put_contents($tmp,$bytes)!==strlen($bytes)) return '';
+        $text=workspace_carrier_register_tool('pdftotext',[$mode,'-l',(string)$pages,'-enc','UTF-8',$tmp,'-'],$deadline);
+        if ($mode==='-raw' && !preg_match('/[а-яё]{4}/iu',$text) && hrtime(true)<$deadline) {
             $text=workspace_carrier_register_pdf_ocr($tmp,1,$deadline)??'';
         }
-        return diadoc_transport_invoice_facts($text);
+        return $text;
     } finally { @unlink($tmp); }
+}
+
+function diadoc_package_register_candidates(array $invoice): array {
+    $partner=carrier_inbox_partner_expr();
+    $result=['bills'=>0,'pending'=>false,'registers'=>[]];
+    $rows=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.fingerprint,d.document_type,$partner AS partner,
+        COALESCE(NULLIF(d.payload->>'$.Title',''),d.payload->>'$.FileName','') AS title,
+        COALESCE(d.payload->>'$.FileName','') AS filename,r.is_invoice,r.retry_at
+        FROM diadoc_documents d LEFT JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=?
+        WHERE d.box_id=? AND d.message_id=? AND d.document_direction='Inbound'
+          AND COALESCE(d.payload->>'$.ParentEntityId','null') IN ('','null')
+          AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+          AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1') ORDER BY d.id",
+        [$invoice['archive_version'],$invoice['box_id'],$invoice['message_id']])->fetchAll();
+    foreach ($rows as $row) {
+        if ((int)$row['id']===(int)$invoice['id'] || $row['is_invoice'] || in_array($row['document_type'],['ProformaInvoice','XmlProformaInvoice'],true)) {
+            $result['bills']++;
+        } elseif ($row['document_type']==='Nonformalized' && (diadoc_invoice_register_attachment_name($row['title'])
+            || diadoc_invoice_register_attachment_name($row['filename']))) {
+            $result['registers'][]=$row+['archive_version'=>$invoice['archive_version']];
+        } elseif ($row['document_type']==='Nonformalized' && !$row['is_invoice']
+            && ($row['is_invoice']===null || $row['retry_at']!==null) && preg_match('/\.pdf$/iu',$row['filename'])) {
+            $result['pending']=true;
+        }
+    }
+    return $result;
+}
+
+function diadoc_package_register_evaluate(array $invoice,array $package,int $deadline): array {
+    if ($package['bills']!==1 || count($package['registers'])!==1) return ['reason'=>'ambiguous_package'];
+    if ($package['pending']) return ['reason'=>'package_recognition_pending'];
+    $register=$package['registers'][0];
+    if ($register['partner']!==$invoice['partner'] || $register['is_invoice']) return ['reason'=>'package_sender_conflict'];
+    $file=diadoc_separate_register_original($invoice,DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT);
+    if ($file===null || !str_starts_with($file['bytes'],'%PDF-')) return ['reason'=>'unreadable_invoice'];
+    $text=diadoc_register_pdf_text($file['bytes'],'-raw',1,$deadline);
+    $reference=diadoc_invoice_document_reference($invoice);
+    $printed=array_values(diadoc_invoice_printed_references($text));
+    $sellers=diadoc_original_invoice_text($text)['sellers'];
+    $expected=diadoc_package_invoice_register_reference($text);
+    $total=diadoc_invoice_payable_total($text);
+    $metadataTotal=diadoc_invoice_register_meta_total($invoice);
+    if (hrtime(true)>=$deadline) return ['reason'=>'time_limit'];
+    if ($reference===null || count($printed)!==1 || $printed[0]['number']!==$reference['number']
+        || $printed[0]['date']!==$reference['date'] || $sellers!==[$invoice['seller_inn']] || $expected===null
+        || $total===null || $total===0 || ($metadataTotal!==null && $metadataTotal!==$total)) return ['reason'=>'package_invoice_facts_conflict'];
+
+    $original=diadoc_separate_register_original($register,DIADOC_PRESENTATION_WORKBOOK_BYTES);
+    if ($original===null) return ['reason'=>'unreadable_register'];
+    $extension=strtolower(pathinfo($original['name'],PATHINFO_EXTENSION));
+    $truncated=false;
+    $facts=match($extension) {
+        'pdf'=>str_starts_with($original['bytes'],'%PDF-')
+            ? diadoc_package_pdf_register_facts(diadoc_register_pdf_text($original['bytes'],'-layout',10,$deadline)) : null,
+        'xlsx'=>diadoc_package_workbook_register_facts(diadoc_invoice_presentation_xlsx($original['bytes'],$truncated)),
+        'xls'=>($stream=diadoc_invoice_presentation_workbook_stream($original['bytes']))!==null
+            ? diadoc_package_workbook_register_facts(diadoc_invoice_presentation_xls($stream,$truncated)) : null,
+        default=>null,
+    };
+    if (hrtime(true)>=$deadline) return ['reason'=>'time_limit'];
+    if (isset($expected['number']) && $expected['year']===null) $expected['year']=substr($reference['date'],0,4);
+    if ($truncated || $facts===null || array_intersect_key($facts,$expected)!==$expected || $facts['totalMinor']!==$total) {
+        return ['reason'=>'package_register_facts_conflict'];
+    }
+    return ['reason'=>'linked','register'=>$register,'archiveMember'=>$original['member'],'facts'=>$facts,
+        'registerDigest'=>hash('sha256',$original['bytes'])];
 }
 
 function diadoc_separate_register_candidates(array $invoice): array {
@@ -103,17 +174,25 @@ function diadoc_separate_register_evaluate(array $invoice,array $candidates,int 
 
 function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array {
     $partner=carrier_inbox_partner_expr();
-    $registerFlags=DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_IN_PACKAGE|DIADOC_REGISTER_PACKAGE_CHECKED|DIADOC_REGISTER_AMBIGUOUS;
+    $resolved=DIADOC_REGISTER_IN_PACKAGE|DIADOC_REGISTER_PACKAGE_CHECKED|DIADOC_REGISTER_AMBIGUOUS;
+    $separate="(TRIM(d.document_number)<>'' AND (r.register_flags & ".DIADOC_REGISTER_REQUESTED.")<>0)";
+    $hasPackage="EXISTS (SELECT 1 FROM diadoc_documents part WHERE part.box_id=d.box_id AND part.message_id=d.message_id
+            AND part.id<>d.id AND part.document_direction='Inbound' AND part.document_type='Nonformalized'
+            AND (LOWER(part.payload->>'$.Title') LIKE 'реестр%' OR LOWER(part.payload->>'$.FileName') LIKE 'реестр%')
+            AND COALESCE(part.payload->>'$.ParentEntityId','null') IN ('','null')
+            AND COALESCE(part.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+            AND COALESCE(part.payload->>'$.IsTest','false') NOT IN ('true','1'))";
     $rows=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.fingerprint,d.document_number,d.document_date,d.document_type,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
-        $partner AS partner,m.archive_version,r.seller_inn,r.invoice_title,s.input_signature,
+        $partner AS partner,m.archive_version,r.seller_inn,r.invoice_title,s.input_signature,$hasPackage AS has_package,$separate AS has_separate,
         s.register_id AS previous_register,s.register_archive_version AS previous_register_version
         FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
         JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version
             AND r.recognition_version BETWEEN ".DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION." AND ".DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION."
         LEFT JOIN diadoc_invoice_separate_registers s ON s.invoice_id=d.id
         WHERE r.is_invoice=1 AND r.seller_conflict=0 AND r.seller_inn IS NOT NULL AND m.pending=0
-            AND TRIM(d.document_number)<>'' AND (r.register_flags & $registerFlags)=".DIADOC_REGISTER_REQUESTED
+            AND (r.register_flags & $resolved)=0
+            AND ($separate OR $hasPackage)"
             ." AND ".diadoc_original_invoice_candidate_condition()."
         ORDER BY d.id")->fetchAll();
     $exclusions=diadoc_invoice_exclusions();
@@ -124,14 +203,32 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         if (integration_diadoc_id($invoice['partner'])===null || in_array(true,diadoc_invoice_exclusion_state($exclusions,(int)$invoice['id'],$invoice['seller_inn']),true)) continue;
         $path=diadoc_invoice_connection_archive_path($invoice);
         if ($path===null || !is_file($path)) continue;
-        $candidates=diadoc_separate_register_candidates($invoice);
-        $signature=hash('sha256',wjson([DIADOC_SEPARATE_REGISTER_CHECK_VERSION,$invoice['fingerprint'],$invoice['archive_version'],
-            $invoice['seller_inn'],$invoice['invoice_title'],$candidates]));
+        $package=$invoice['has_package'] ? diadoc_package_register_candidates($invoice) : null;
+        $candidates=$invoice['has_separate'] ? diadoc_separate_register_candidates($invoice) : [];
+        $signatureParts=[DIADOC_SEPARATE_REGISTER_CHECK_VERSION,$invoice['fingerprint'],$invoice['archive_version'],
+            $invoice['seller_inn'],$invoice['invoice_title'],$candidates];
+        if ($package!==null) $signatureParts[]=['package',3,$package];
+        $signature=hash('sha256',wjson($signatureParts));
         if ($signature===$invoice['input_signature']) continue;
         $check=diadoc_separate_register_evaluate($invoice,$candidates,$deadline);
+        $scope=null;
+        if ($package!==null && $check['reason']!=='time_limit') {
+            $packageCheck=diadoc_package_register_evaluate($invoice,$package,$deadline);
+            if ($packageCheck['reason']==='time_limit') break;
+            if ($check['reason']==='linked' && $packageCheck['reason']==='linked'
+                && !hash_equals($check['registerDigest'],$packageCheck['registerDigest'])) {
+                $check=['reason'=>'competing_registers'];
+                $scope='package';
+            } elseif ($check['reason']!=='linked') {
+                $check=$packageCheck;
+                $scope='package';
+            }
+        }
         if ($check['reason']==='time_limit') break;
         $register=$check['register']??null;
-        $evidence=['reason'=>$check['reason'],'candidates'=>array_map('intval',array_column($candidates,'id'))];
+        $allCandidates=[...$candidates,...($package['registers']??[])];
+        $evidence=['reason'=>$check['reason'],'candidates'=>array_map('intval',array_column($allCandidates,'id'))];
+        if ($scope!==null) $evidence['scope']=$scope;
         if ($register!==null) $evidence['facts']=$check['facts'];
         wquery('INSERT INTO diadoc_invoice_separate_registers (invoice_id,invoice_archive_version,input_signature,seller_inn,
             register_id,register_archive_version,archive_member,evidence,checked_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6)) AS incoming
@@ -160,11 +257,26 @@ function diadoc_separate_register_matches(array $requests): array {
             AND s.invoice_archive_version=CONVERT(q.invoice_version USING ascii) COLLATE ascii_bin
             AND s.seller_inn=CONVERT(q.seller_inn USING ascii) COLLATE ascii_bin
         JOIN diadoc_documents source ON source.id=s.invoice_id
-        JOIN diadoc_documents d ON d.id=s.register_id AND d.box_id=source.box_id AND d.message_id<>source.message_id
-            AND BINARY d.document_number=BINARY source.document_number AND $registerPartner=$sourcePartner
+        JOIN diadoc_documents d ON d.id=s.register_id AND d.box_id=source.box_id AND $registerPartner=$sourcePartner
+            AND ((d.message_id=source.message_id AND s.evidence->>'$.scope'='package')
+                OR (d.message_id<>source.message_id AND BINARY d.document_number=BINARY source.document_number))
         JOIN diadoc_messages m ON m.box_id=d.box_id AND m.message_id=d.message_id AND m.archive_version=s.register_archive_version
         WHERE d.document_direction='Inbound' AND d.document_type='Nonformalized'
             AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')",
         [json_encode(array_values($requests),JSON_THROW_ON_ERROR)])->fetchAll(),null,'invoice_id');
+}
+
+function diadoc_package_register_reviews(array $invoices): array {
+    if (!$invoices) return [];
+    $current=array_column($invoices,'archive_version','id');
+    $ids=array_keys($current);
+    $rows=wquery("SELECT invoice_id,invoice_archive_version FROM diadoc_invoice_separate_registers
+        WHERE invoice_id IN (".implode(',',array_fill(0,count($ids),'?')).") AND register_id IS NULL
+          AND evidence->>'$.scope'='package'",$ids)->fetchAll();
+    $reviews=[];
+    foreach ($rows as $row) {
+        if ($current[$row['invoice_id']]===$row['invoice_archive_version']) $reviews[(int)$row['invoice_id']]=true;
+    }
+    return $reviews;
 }

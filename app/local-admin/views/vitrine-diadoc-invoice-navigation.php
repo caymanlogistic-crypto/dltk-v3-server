@@ -38,6 +38,13 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
       <ul class="vitrine-status-list" data-diadoc-preview-trips-list></ul>
     </section>
     <?php endif; ?>
+    <?php if ($diadocInvoiceTab!=='unclassified'): ?>
+    <section data-diadoc-preview-services hidden>
+      <h3><?= $diadocInvoiceTab==='terminals' ? 'Услуги терминала' : 'Услуги перевозчика' ?></h3>
+      <p data-diadoc-preview-service-note hidden></p>
+      <ul class="vitrine-status-list" data-diadoc-preview-service-list></ul>
+    </section>
+    <?php endif; ?>
   </div>
   <footer class="modal-foot" data-diadoc-preview-footer hidden>
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>
