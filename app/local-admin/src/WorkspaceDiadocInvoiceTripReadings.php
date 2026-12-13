@@ -106,7 +106,8 @@ function diadoc_invoice_trip_evidence(array $reading,bool $terminal,array $trips
     if (($reading['serviceReview']??'')==='revoked') return $reading;
     $hint=$reading['invoiceDateHint']??null;
     $resolve=static function(?string $container,?string $date,?string $until=null) use ($trips,$hint): array {
-        $found=diadoc_invoice_trip_result($trips[$container]??[],$date??$hint,$until,$date===null);
+        $candidates=$container===null ? [] : ($trips[$container]??[]);
+        $found=diadoc_invoice_trip_result($candidates,$date??$hint,$until,$date===null);
         if ($container===null && $found['state']!=='old_period') $found['state']='container_missing';
         return $found;
     };
