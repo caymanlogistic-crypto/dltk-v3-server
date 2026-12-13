@@ -135,8 +135,7 @@ function workspace_read_preferences(array $grid, int $userId): array {
     $preferences=['settings'=>$settings,'version'=>(int)$row['version']];
     if (!empty($grid['resetLegacyPersonalLayout']) &&
         ($settings['_columnOrderVersion']??null)!==$grid['columnOrderVersion']) {
-        $preferences['settings']=null;
-        return $preferences;
+        return ['settings'=>null,'version'=>0];
     }
     if (!isset($grid['columnVisibilityVersion'])) return $preferences;
     return workspace_upgrade_grid_preferences($grid,$preferences+[
