@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoices.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php';
 
 function check_invoice_connection(bool $value,string $message): void {
     if (!$value) throw new RuntimeException($message);
@@ -32,6 +32,32 @@ foreach ($roles as [$carrier,$terminal,$carrierLinked,$terminalLinked,$expected]
     check_invoice_connection(diadoc_invoice_connection_party($carrier,$terminal,$carrierLinked,$terminalLinked)===$expected,
         'Ambiguous document must use its recorded role or stay out of both queues');
 }
+
+$supplier='0100000001';
+$terminal='0300000001';
+$known=[[1=>['name'=>'Перевозчик']],[$supplier=>[1]]];
+$directories=[$known,[$terminal=>[2=>'Терминал']],[]];
+$row=['seller_inn'=>$supplier,'seller_conflict'=>false,'sender_name'=>null,'box_id'=>'','partner'=>null];
+$boxes=[];
+check_invoice_connection(diadoc_invoice_catalog_party($row,$directories,$boxes)===['carriers',$supplier,'Перевозчик'],
+    'Seller INN from the original selects the carrier');
+$row['seller_inn']=$terminal;
+check_invoice_connection(diadoc_invoice_catalog_party($row,$directories,$boxes)===['terminals',$terminal,'Терминал'],
+    'Seller INN from the original selects the terminal');
+$directories[1][$supplier]=[3=>'Та же организация'];
+$row['seller_inn']=$supplier;
+check_invoice_connection(diadoc_invoice_catalog_party($row,$directories,$boxes)[0]==='unclassified',
+    'An organization in both directories needs review');
+$row['seller_conflict']=true;
+check_invoice_connection(diadoc_invoice_catalog_party($row,$directories,$boxes)[1]===null,
+    'Conflicting sellers must not be assigned');
+$row['seller_conflict']=false;
+$row['seller_inn']=null;
+check_invoice_connection(diadoc_invoice_catalog_party($row,$directories,$boxes)[0]==='unclassified',
+    'A bill without a proven seller remains available');
+check_invoice_connection(!str_contains(diadoc_invoice_catalog_query(),'records')
+    && !str_contains(diadoc_invoice_catalog_query(),'carrier_invoice_diadoc_intake'),
+    'Invoice catalogue must not use trip matches or reconciliations');
 
 $root=str_repeat('1',32);
 $attachment=str_repeat('2',32);

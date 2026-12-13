@@ -154,6 +154,10 @@ try {
         kontur_data_route($path);
         return;
     }
+    if ($path==='/api/workspace/client-invoices') {
+        require_once __DIR__.'/src/WorkspaceClientInvoices.php';
+        client_invoice_api($_SERVER['REQUEST_METHOD']??'');
+    }
     if(str_starts_with($path,'/api/workspace/'))workspace_api($path);
     if ($path === '/api/vitrine/tab-session') {
         if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Метод не поддерживается.',405);
@@ -165,11 +169,15 @@ try {
     }
     $tabIssue = $_GET['tabIssue'] ?? null;
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
-        && (in_array($path, ['/vitrine', '/vitrine/', '/diadoc-invoices'], true)
+        && (in_array($path, ['/vitrine', '/vitrine/', '/diadoc-invoices', '/accounting/invoice-templates'], true)
             || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
         if ($path === '/diadoc-invoices') {
             require_once __DIR__.'/src/WorkspaceCrone.php';
             crone_require_admin();
+        }
+        if ($path==='/accounting/invoice-templates') {
+            require_once __DIR__.'/src/WorkspaceClientInvoices.php';
+            client_invoice_catalog();
         }
         $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
         if ($tabMessageEmbedded) {
@@ -208,26 +216,41 @@ try {
         header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
         return;
     }
+    if ($path==='/accounting/invoice-templates') {
+        require_once __DIR__.'/src/WorkspaceClientInvoices.php';
+        client_invoice_catalog();
+        if (($_SERVER['REQUEST_METHOD']??'')!=='GET') throw new ApiError('method_not_allowed','Доступен только просмотр.',405);
+        header('Cache-Control: no-store');
+        if (($_GET['tab']??null)==='drafts' || isset($_GET['compose'])) {
+            header('Location: '.app_url_path('/accounting/invoice-templates?tab=individual'),true,302);
+            return;
+        }
+        require_once __DIR__.'/src/Vitrine.php';
+        render_vitrine(invoiceTemplatesView:true);
+        return;
+    }
     if (in_array($path,['/diadoc-invoices','/api/diadoc-invoices'],true)) {
         require_once __DIR__.'/src/WorkspaceCrone.php';
         require_once __DIR__.'/src/WorkspaceDiadocInvoices.php';
         require_once __DIR__.'/src/Vitrine.php';
         crone_require_admin();
         $bucket=$_GET['tab']??'carriers';
-        if (!in_array($bucket,['carriers','terminals'],true)) {
+        if (!array_key_exists(is_string($bucket) ? $bucket : '',DIADOC_INVOICE_CONNECTION_TABS)) {
             throw new ApiError('not_found','Вкладка счетов Диадока не найдена.',404);
         }
         header('Cache-Control: no-store');
-        if ($bucket==='carriers') {
+        if ($path==='/api/diadoc-invoices') {
+            require_once __DIR__.'/src/WorkspaceDiadocInvoiceCatalog.php';
+            diadoc_invoice_catalog_api($bucket);
+        }
+        if ($bucket!=='terminals') {
             $GLOBALS['workspaceCarrierInvoicesView']=true;
             require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
-            $table=workspace_carrier_registers_access();
-            if ($path==='/api/diadoc-invoices') carrier_inbox_api($table,invoiceConnection:true);
+            workspace_carrier_registers_access();
             $_GET['tab']='incoming';
             render_vitrine(carrierRegisterView:true,diadocInvoiceTab:$bucket);
         } else {
             require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
-            if ($path==='/api/diadoc-invoices') terminal_received_api(invoiceConnection:true);
             render_vitrine(terminalInvoiceView:true,terminalReceivedView:true,diadocInvoiceTab:$bucket);
         }
         return;
@@ -249,7 +272,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/diadoc-invoices','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/accounting/invoice-templates','/diadoc-invoices','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

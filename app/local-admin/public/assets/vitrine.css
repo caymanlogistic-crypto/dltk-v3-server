@@ -3606,6 +3606,34 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-editor-field { display:block; box-sizing:border-box; width:100%; max-width:100%; padding:8px; min-height:var(--vitrine-editor-control-height,34px); font:500 12px/1.45 var(--font); }
 .vitrine textarea.vitrine-editor-field { min-height:94px; max-height:220px; resize:vertical; white-space:pre-wrap; }
 .vitrine .vitrine-editor-help { margin:7px 0 0; color:var(--text-muted); font-size:10px; }
+.vitrine .vitrine-invoice-token { color:var(--danger-text); font-weight:700; }
+.vitrine .vitrine-invoice-text-edit { position:relative; }
+.vitrine .vitrine-invoice-text-edit > :is(textarea,.vitrine-invoice-text-preview) {
+  display:block; box-sizing:border-box; padding:8px; font:500 12px/1.45 var(--font);
+  white-space:pre-wrap; overflow-wrap:break-word; scrollbar-gutter:stable;
+}
+.vitrine .vitrine-invoice-text-preview {
+  position:absolute; inset:1px; overflow:hidden; pointer-events:none; color:var(--text-main);
+}
+.vitrine .vitrine-invoice-text-preview[hidden] { display:none; }
+.vitrine .vitrine-invoice-text-preview .vitrine-invoice-token {
+  font-weight:inherit; -webkit-text-stroke:.35px currentColor;
+}
+.vitrine .vitrine-invoice-text-edit:has(.vitrine-invoice-text-preview:not([hidden])) > textarea {
+  color:transparent; caret-color:var(--text-main);
+}
+.vitrine .vitrine-invoice-text-edit:has(.vitrine-invoice-text-preview:not([hidden])) > textarea::selection {
+  color:transparent; background:color-mix(in srgb,var(--accent) 24%,var(--surface-strong));
+}
+@media (forced-colors:active) {
+  .vitrine .vitrine-invoice-text-edit .vitrine-invoice-text-preview { display:none; }
+  .vitrine .vitrine-invoice-text-edit:has(.vitrine-invoice-text-preview:not([hidden])) > textarea {
+    color:CanvasText; caret-color:auto;
+  }
+  .vitrine .vitrine-invoice-text-edit:has(.vitrine-invoice-text-preview:not([hidden])) > textarea::selection {
+    color:HighlightText; background:Highlight;
+  }
+}
 .vitrine .vitrine-tariff-multiplier { display:flex; gap:6px; align-items:center; margin-top:6px; }
 .vitrine .vitrine-tariff-multiplier .vitrine-editor-field { width:70px; }
 .vitrine .vitrine-expense-formula-field { position:relative; }
@@ -3698,7 +3726,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine [data-quick-row-drag]:active { cursor:grabbing; }
 .vitrine tr[data-quick-drop="before"] > :is(th,td) { box-shadow:inset 0 2px var(--accent); }
 .vitrine tr[data-quick-drop="after"] > :is(th,td) { box-shadow:inset 0 -2px var(--accent); }
-.vitrine [data-trip-row-order] [data-quick-row-drag] { touch-action:none; }
+.vitrine :is([data-trip-row-order],[data-invoice-base-order]) [data-quick-row-drag] { touch-action:none; }
 .vitrine tbody[data-trip-dragging] > tr { transition:translate 120ms ease-out; }
 .vitrine tbody[data-trip-dragging] > tr:is([data-trip-drag-origin],[data-trip-drag-hidden]) { opacity:0; pointer-events:none; }
 .vitrine tbody[data-trip-dragging] > tr[data-trip-drag-shift] { translate:0 var(--vitrine-trip-drag-offset); }
@@ -4468,6 +4496,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   display:flex; flex:none; align-items:center; flex-wrap:wrap; gap:10px 16px;
   padding:10px 16px; background:var(--surface-strong); border-bottom:1px solid var(--line);
 }
+.vitrine .vitrine-catalog-toolbar[data-invoice-base-controls] { border-block-end:0; }
 .vitrine .vitrine-catalog-toolbar h1 { margin:0; }
 .vitrine .vitrine-catalog-toolbar h1, .vitrine .vitrine-editor-title.vitrine-unload-title,
 .vitrine :is(.vitrine-avtovyvoz-toolbar,.vitrine-diadoc-toolbar) :is([data-trip-view-link],[data-onec-view-link],.analytics-tab)[aria-current="page"],
@@ -4744,6 +4773,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-client-relations-cell { display:block; padding:6px 8px; text-align:left; line-height:1.4; white-space:pre-wrap; }
 .vitrine button.vitrine-client-relations-cell { width:100%; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
 .vitrine .vitrine-client-relations-cell:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.vitrine .vitrine-table .vitrine-client-relations-cell.vitrine-cell-link:focus-visible { outline:2px solid var(--accent) !important; }
 .vitrine .vitrine-client-relations-table tr:hover .vitrine-row-menu-trigger { opacity:1; }
 .vitrine .vitrine-client-relations-empty { padding:8px; color:var(--text-muted); }
 @media(max-width:700px) {
