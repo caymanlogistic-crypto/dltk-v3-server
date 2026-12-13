@@ -127,11 +127,14 @@ function client_invoice_buyers(string $inn): array {
 
 function client_invoice_history(?string $buyer): array {
     if ($buyer===null) return [];
-    return wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='outgoing' AND source_present=1
+    $rows=wquery("SELECT ref_key,payload,record_date,record_key FROM onec_data_records WHERE resource='outgoing' AND source_present=1
         AND (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент_Key\"'))=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент\"'))=?)
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Posted'))='true'
-        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'
-        ORDER BY record_date DESC,record_key",[$buyer,$buyer])->fetchAll();
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'",[$buyer,$buyer])->fetchAll();
+    // Keep wide JSON documents out of the MySQL sort buffer.
+    usort($rows,static fn(array $left,array $right): int=>
+        strcmp((string)$right['record_date'],(string)$left['record_date']) ?: strcmp($left['record_key'],$right['record_key']));
+    return $rows;
 }
 
 function client_invoice_references(?string $buyer,array $history): array {
