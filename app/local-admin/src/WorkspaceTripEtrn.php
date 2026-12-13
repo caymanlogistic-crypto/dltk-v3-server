@@ -155,8 +155,8 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
 
 function workspace_trip_etrn_stage(?array $doc,string $owner): array {
     if (!$doc || $doc['phase']==='discarded') return ['label'=>'','history'=>[],'draft'=>false,'updatedAt'=>null];
-    if (!empty($doc['diadoc_message_id'])) {
-        return ['label'=>'Черновик Диадока · Т1','history'=>[],'draft'=>true,'updatedAt'=>utc_iso($doc['updated_at'])];
+    if (workspace_trip_etrn_diadoc_is_linked($doc)) {
+        return ['label'=>'Создан черновик в Диадоке','history'=>[],'draft'=>true,'updatedAt'=>utc_iso($doc['updated_at'])];
     }
     $snapshot=workspace_trip_etrn_snapshot($doc);
     if ($snapshot) {
@@ -365,7 +365,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
         'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,'diadocUnavailable'=>$diadocUnavailable,
-        'diadocDraft'=>!empty($doc['diadoc_message_id'])];
+        'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc)];
 }
 
 function workspace_trip_etrn_can_discard(?array $doc,bool $lock=false): bool {
@@ -377,7 +377,9 @@ function workspace_trip_etrn_can_discard(?array $doc,bool $lock=false): bool {
         return $doc['document_id']===null && $doc['title_id']===null && $doc['transportation_id']===null
             && $doc['etrn_uid']===null && $doc['provider_snapshot']===null;
     }
-    if (workspace_trip_etrn_diadoc_enabled() && !empty($doc['diadoc_message_id'])) return !empty($doc['diadoc_entity_id']);
+    if (!empty($doc['diadoc_message_id'])) {
+        return workspace_trip_etrn_diadoc_enabled() && workspace_trip_etrn_diadoc_is_linked($doc);
+    }
     if (!$identity['demo']) return false;
     require_once __DIR__.'/WorkspaceTripEtrnTrial.php';
     return workspace_trip_etrn_trial_discardable($doc,$lock);

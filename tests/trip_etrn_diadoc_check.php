@@ -50,6 +50,14 @@ foreach (['Нет','Да'] as $forwarder) {
 $box='00000000-0000-4000-8000-000000000001';
 $draft='00000000-0000-4000-8000-000000000002';
 $entity='00000000-0000-4000-8000-000000000003';
+$stored=['phase'=>'linked','diadoc_box_id'=>$box,'diadoc_message_id'=>$draft,'diadoc_entity_id'=>$entity,
+    'updated_at'=>'2026-12-13 12:00:00'];
+expect_draft(workspace_trip_etrn_stage($stored,'dltk')['label']==='Создан черновик в Диадоке',
+    'A confirmed Diadoc draft retains its distinct status after reopening');
+expect_draft(!workspace_trip_etrn_diadoc_is_linked(['diadoc_entity_id'=>null]+$stored)
+    && !workspace_trip_etrn_diadoc_is_linked(['phase'=>'pending']+$stored)
+    && !workspace_trip_etrn_diadoc_is_linked(['phase'=>'discarded']+$stored),
+    'A partial, pending or rolled-back binding cannot be shown as a created Diadoc draft');
 $organization=['Inn'=>$f['consignorInn'],'Boxes'=>[['BoxIdGuid'=>$box]]];
 expect_draft(workspace_trip_etrn_diadoc_box([$organization],$f['consignorInn'])===$box,'Select the box of the exact company');
 try {

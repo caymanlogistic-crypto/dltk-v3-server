@@ -13,6 +13,13 @@ function workspace_trip_etrn_diadoc_guid(mixed $id): ?string {
     return substr($hex,0,8).'-'.substr($hex,8,4).'-'.substr($hex,12,4).'-'.substr($hex,16,4).'-'.substr($hex,20);
 }
 
+function workspace_trip_etrn_diadoc_is_linked(?array $doc): bool {
+    return ($doc['phase']??null)==='linked'
+        && workspace_trip_etrn_diadoc_guid($doc['diadoc_box_id']??null)!==null
+        && workspace_trip_etrn_diadoc_guid($doc['diadoc_message_id']??null)!==null
+        && workspace_trip_etrn_diadoc_guid($doc['diadoc_entity_id']??null)!==null;
+}
+
 function workspace_trip_etrn_diadoc_box(array $organizations,string $inn,string $configured=''): string {
     $expected=workspace_trip_etrn_diadoc_guid($configured);
     $boxes=[];
