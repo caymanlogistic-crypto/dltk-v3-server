@@ -8,10 +8,9 @@
       </div>
     </header>
     <div class="modal-body">
-      <p data-ezz-status role="status"></p>
+      <p data-ezz-status role="status" hidden></p>
       <p class="vitrine-editor-error" data-ezz-error role="alert" hidden></p>
       <a class="vitrine-tariff-back" data-ezz-provider tabindex="0" target="_blank" rel="noopener" hidden>Открыть учебный черновик</a>
-      <p data-ezz-checklist role="status" hidden></p>
       <div data-ezz-fields></div>
       <section class="vitrine-invoice-party" data-ezz-history aria-labelledby="ezz-history-title" hidden>
         <h3 id="ezz-history-title">История ЭЗЗ</h3>

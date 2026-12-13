@@ -30,6 +30,7 @@
   };
   const carrierContract = ['contractNumber','contractDate'];
   const reviewHint = 'Сверьте обновлённое поле.';
+  const requiredHint = 'Заполните поле.';
 
   function carrierFieldChanged(previous, current, key) {
     if (previous?.revision.carrier === current.revision.carrier) return false;
@@ -58,12 +59,16 @@
     dialog.querySelector('[data-ezz-history]').hidden = rows.length===0;
   }
 
-  function showState(dialog, model, opening = false) {
+  function setStatus(dialog, message) {
     const status = dialog.querySelector('[data-ezz-status]');
-    const label = model.reason ? model.label + ' · ' + model.reason : model.label;
-    const caption = [label, model.sourceMessage].filter(Boolean).join(' · ');
-    if ((opening || !controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== caption) {
-      status.textContent = caption;
+    status.hidden = !message;
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function showState(dialog, model, opening = false) {
+    const label = model.state || model.pendingRemote ? model.label : '';
+    if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
+      setStatus(dialog, [label, model.reason, model.sourceMessage].filter(Boolean).join(' · '));
     }
     const link = dialog.querySelector('[data-ezz-provider]');
     link.hidden = !model.providerUrl || Boolean(controls.get(dialog).sourceChanges);
@@ -85,44 +90,36 @@
     else field.removeAttribute('aria-invalid');
   }
 
-  function showChecklist(dialog) {
+  function updateProgress(dialog) {
     const {fields, sections, model} = controls.get(dialog);
-    const counts = new Map([...sections.keys()].map(group => [group, {inputs:0, reviews:0}]));
-    if (model.editable) {
-      for (const [key, {field, hint, group, note}] of fields) {
-        const count = counts.get(group);
-        const invalid = field.getAttribute('aria-invalid') === 'true';
-        if (invalid && hint.textContent !== reviewHint) count.inputs += 1;
-        else if (invalid || (key === 'carrierBox' && note && !note.hidden)) count.reviews += 1;
-      }
-    }
-    const labels = ({inputs,reviews}) => [inputs && 'Заполнить или исправить — ' + inputs,
-      reviews && 'Сверить — ' + reviews].filter(Boolean).join(' · ');
-    const total = {inputs:0,reviews:0};
-    for (const [group, {indicator, summary}] of sections) {
+    const counts = new Map([...sections.keys()].map(group => [group, {filled:0, total:0}]));
+    for (const {group, required, read, hint} of fields.values()) {
+      if (!required) continue;
       const count = counts.get(group);
-      total.inputs += count.inputs;
-      total.reviews += count.reviews;
-      const label = labels(count);
-      indicator.textContent = label;
-      indicator.hidden = !label;
-      indicator.dataset.tone = count.inputs ? 'error' : 'warning';
-      summary.toggleAttribute('data-ezz-incomplete', Boolean(label));
+      count.total += 1;
+      const issue = hint.textContent;
+      if (String(read() ?? '').trim() && (!issue || issue === reviewHint)) count.filled += 1;
     }
-    const checklist = dialog.querySelector('[data-ezz-checklist]');
-    checklist.hidden = !model.editable;
-    const message = labels(total) || 'Проверьте данные перед сохранением';
-    if (checklist.textContent !== message) checklist.textContent = message;
+    for (const [group, {indicator}] of sections) {
+      const {filled,total} = counts.get(group);
+      const complete = filled === total;
+      const percent = complete ? 100 : Math.floor(100 * filled / total);
+      indicator.hidden = !model.editable;
+      indicator.textContent = percent + '%';
+      indicator.setAttribute('aria-label', 'Заполнено ' + filled + ' из ' + total + ' обязательных полей, ' + percent + '%');
+      indicator.classList.toggle('is-complete', complete);
+    }
   }
 
   function renderErrors(dialog, errors, focus = false) {
     let first;
     for (const [key, item] of controls.get(dialog).fields) {
       const issue = errors?.[key];
-      setFieldError(item, issue);
-      if (issue) first ??= item.field;
+      const visibleIssue = !focus && issue === requiredHint ? '' : issue;
+      setFieldError(item, visibleIssue);
+      if (visibleIssue) first ??= item.field;
     }
-    showChecklist(dialog);
+    updateProgress(dialog);
     if (focus && first) {
       first.closest('details').open = true;
       first.focus();
@@ -137,6 +134,8 @@
   function renderFields(dialog, model) {
     const host = dialog.querySelector('[data-ezz-fields]');
     const {fields, sections} = controls.get(dialog);
+    const opening = sections.size === 0;
+    const expanded = [...sections].find(([, item]) => item.section.open)?.[0];
     fields.clear();
     sections.clear();
     host.replaceChildren();
@@ -148,6 +147,7 @@
         const section = document.createElement('details');
         section.className = 'vitrine-invoice-party';
         section.name = 'ezz-draft-section';
+        section.open = opening ? sections.size === 0 : group === expanded;
         const summary = document.createElement('summary');
         summary.tabIndex = 0;
         summary.textContent = group;
@@ -157,13 +157,17 @@
         if (key === 'cargoName' || key === 'vehicleType') section.dataset.ezzCompact = key;
         const block = document.createElement('div');
         block.className = 'vitrine-invoice-party-fields';
+        block.toggleAttribute('data-ezz-party', group === 'Контрагенты');
         summary.append(' ', indicator);
         section.append(summary, block);
         host.append(section);
-        sections.set(group, {block, indicator, summary});
+        sections.set(group, {section, block, indicator});
       }
       const container = document.createElement('div');
       container.className = 'vitrine-invoice-field';
+      if (['uuid','participant'].includes(type) || ['creator','shipperName','carrierName'].includes(key)) {
+        container.toggleAttribute('data-ezz-wide', true);
+      }
       const caption = document.createElement('label');
       caption.className = 'field-label';
       const hint = document.createElement('small');
@@ -183,7 +187,9 @@
         note.textContent = model.sourceNotes[key];
         note.hidden = sourceValue !== value;
       }
-      container.append(caption);
+      const entry = document.createElement('div');
+      entry.className = 'vitrine-ezz-field-entry';
+      container.append(caption, entry);
       let field;
       let read;
       const editable = model.editable && !(model.state && key === 'shipperBox');
@@ -194,7 +200,7 @@
         const select = VitrineSelect.create(choices, value || '', {showLabels:true});
         field = select.field;
         read = select.resolveValue;
-        container.append(select.element);
+        entry.append(select.element);
       } else {
         field = document.createElement('input');
         field.className = 'field-input';
@@ -204,13 +210,14 @@
         field.readOnly = !editable;
         if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
         read = () => field.value;
-        container.append(field);
+        if (field.value.length > 35) field.title = field.value;
+        entry.append(field);
       }
       field.id = id;
       field.setAttribute('aria-describedby', note && !note.hidden ? hint.id + ' ' + note.id : hint.id);
       if (required && editable) field.setAttribute('aria-required', 'true');
-      if (note) container.append(note);
-      container.append(hint);
+      if (note) entry.append(note);
+      entry.append(hint);
       sections.get(group).block.append(container);
       fields.set(key, {field, hint, read, group, required, note, sourceValue});
     }
@@ -263,11 +270,10 @@
     const summary = dialog.querySelector('[data-ezz-summary]');
     summary.textContent = '';
     summary.hidden = true;
-    dialog.querySelector('[data-ezz-checklist]').hidden = true;
     const errorBox = dialog.querySelector('[data-ezz-error]');
     errorBox.hidden = true;
     errorBox.textContent = '';
-    dialog.querySelector('[data-ezz-status]').textContent = 'Загрузка…';
+    setStatus(dialog, 'Загрузка…');
     dialog.querySelector('[data-ezz-provider]').hidden = true;
     dialog.querySelector('[data-ezz-history]').hidden = true;
     dialog.querySelector('[data-ezz-save]').hidden = true;
@@ -277,13 +283,13 @@
       if (dialog.open && controls.get(dialog) === control) {
         render(dialog, model);
         if (document.activeElement?.matches('[data-ezz-close]')) {
-          const first = dialog.querySelector('[data-ezz-incomplete]');
+          const first = dialog.querySelector('[data-ezz-fields] summary');
           first?.focus({preventScroll:true});
         }
         if (model.remoteRefresh) void refresh();
       }
     } catch (error) {
-      if (dialog.open && controls.get(dialog) === control) dialog.querySelector('[data-ezz-status]').textContent = error.message;
+      if (dialog.open && controls.get(dialog) === control) setStatus(dialog, error.message);
     }
   }
 
@@ -332,7 +338,7 @@
     }
     const fields = changed('unloading') ? latest.sourceFields : control.model.fields;
     const errors = Object.fromEntries(fields.filter(field => field.required && !fieldValue(data, field.key))
-      .map(field => [field.key, 'Заполните поле.']));
+      .map(field => [field.key, requiredHint]));
     const reviewFields = Object.fromEntries(fields.filter(field => {
       const key = field.key;
       const pointIndex = key.match(/^points\.(\d+)\./)?.[1];
@@ -342,7 +348,7 @@
           && !(key === 'shipperBox' && latest.state));
     }).map(field => [field.key, reviewHint]));
     render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}}, true);
-    dialog.querySelector('[data-ezz-status]').textContent = 'Данные рейса обновлены. Сверьте поля перед сохранением.';
+    setStatus(dialog, 'Данные рейса обновлены. Сверьте поля перед сохранением.');
     renderErrors(dialog, {...reviewFields,...errors}, true);
     if (!Object.keys(reviewFields).length && !Object.keys(errors).length) dialog.querySelector('[data-ezz-close]').focus();
   }
@@ -515,9 +521,10 @@
       item.note.hidden = input !== item.sourceValue;
       item.field.setAttribute('aria-describedby', item.note.hidden ? item.hint.id : item.hint.id + ' ' + item.note.id);
     }
-    if (item.required && !input) setFieldError(item, 'Заполните поле.');
-    else if (item.hint.textContent === 'Заполните поле.' || item.hint.textContent === reviewHint) setFieldError(item, '');
-    showChecklist(dialog);
+    if (item.field.matches('input:not([role="combobox"])')) item.field.title = input.length > 35 ? input : '';
+    if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
+    else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
+    updateProgress(dialog);
   }
   document.addEventListener('input', updateFieldFeedback);
   document.addEventListener('change', updateFieldFeedback);
