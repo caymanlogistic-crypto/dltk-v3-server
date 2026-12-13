@@ -59,6 +59,17 @@ check_recognition($payee['sellers']===['1234567894'],'An expressly identified ba
 check_recognition(diadoc_original_invoice_text("ИНН 1234567894\nБанк получателя\n".$header
     ."Плательщик: Учебный клиент ИНН 3333333330")['sellers']===[],'Unassigned bank details are ignored');
 
+
+$bankHeader="Банк получателя\nИНН 1234567894\nПолучатель: Учебная компания\n".$header;
+$reordered=diadoc_original_invoice_text($bankHeader
+    ."ИНН 1234567894\nПоставщик: Учебная компания\nИНН 3333333330\nПокупатель: Учебный клиент\n");
+$rawBank=$bankHeader."Поставщик: Учебная компания ИНН 1234567894\nПокупатель: Учебный клиент ИНН 3333333330\n";
+check_recognition($reordered['sellers']===['3333333330'],'The layout reproduction places buyer evidence under the supplier label');
+check_recognition(diadoc_original_invoice_merge_pdf_text($reordered,$rawBank,true)['sellers']===['1234567894'],
+    'An independently matching bank payee confirms the supplier in raw PDF order');
+check_recognition(diadoc_original_invoice_merge_pdf_text($reordered,str_replace("ИНН 1234567894\nПолучатель","ИНН 3333333330\nПолучатель",$rawBank),true)['sellers']
+    ===['3333333330'],'Raw ordering cannot replace layout evidence when the bank payee disagrees');
+
 $xml=diadoc_original_invoice_xml('<СчетНаОплату><Seller Inn="222222222260"/><Buyer Inn="3333333330"/></СчетНаОплату>');
 check_recognition($xml['heading']!==null && $xml['sellers']===['222222222260'],'XML recognizes the original payable-bill form and its seller');
 
