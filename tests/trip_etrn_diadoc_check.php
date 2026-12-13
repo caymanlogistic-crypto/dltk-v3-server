@@ -50,6 +50,14 @@ foreach (['Нет','Да'] as $forwarder) {
 $box='00000000-0000-4000-8000-000000000001';
 $draft='00000000-0000-4000-8000-000000000002';
 $entity='00000000-0000-4000-8000-000000000003';
+$stored=['phase'=>'linked','diadoc_box_id'=>$box,'diadoc_message_id'=>$draft,'diadoc_entity_id'=>$entity,
+    'updated_at'=>'2026-12-13 12:00:00'];
+expect_draft(workspace_trip_etrn_stage($stored,'dltk')['label']==='Создан черновик в Диадоке',
+    'A confirmed Diadoc draft retains its distinct status after reopening');
+expect_draft(!workspace_trip_etrn_diadoc_is_linked(['diadoc_entity_id'=>null]+$stored)
+    && !workspace_trip_etrn_diadoc_is_linked(['phase'=>'pending']+$stored)
+    && !workspace_trip_etrn_diadoc_is_linked(['phase'=>'discarded']+$stored),
+    'A partial, pending or rolled-back binding cannot be shown as a created Diadoc draft');
 $organization=['Inn'=>$f['consignorInn'],'Boxes'=>[['BoxIdGuid'=>$box]]];
 expect_draft(workspace_trip_etrn_diadoc_box([$organization],$f['consignorInn'])===$box,'Select the box of the exact company');
 try {
@@ -74,6 +82,27 @@ $body=workspace_trip_etrn_diadoc_post_body($box,base64_encode($xml),$entity);
 expect_draft($body['FromBoxId']===$box && $body['IsDraft']===true && !isset($body['ToBoxId']) && !isset($body['DelaySend']),
     'Creation has only the draft flag and the exact own box');
 expect_draft(array_keys($body['DocumentAttachments'][0]['SignedContent'])===['Content'],'Signature is absent');
+expect_draft($body['StrictDraftValidation']===true,'Keep full format validation for a complete draft');
+
+$partial=$f;
+foreach (['waybillDate','orderNumber','orderDate','gross','customerInn','loadingArrival','loadingDeparture','loadingTimezone',
+    'driverLicenseSeries','driverLicenseNumber','driverLicenseDate','signer','signerPosition','consignorPhone'] as $name) {
+    unset($partial[$name]);
+}
+$partialDocument=new DOMDocument();
+expect_draft($partialDocument->loadXML(workspace_trip_etrn_diadoc_xml($partial)),'Generate XML for an incomplete draft');
+$partialXPath=new DOMXPath($partialDocument);
+expect_draft($partialXPath->evaluate('count(/*/@Date|/*/@OrderDate|//LoadingInfo/@ActualArrivalDateTime|
+    //LoadingInfo/@StatedArrivalDateTime|//DriverInfo/@LicenseDate|//Signers|//PlannedMass/@GrossWeight|
+    //Client/OrganizationDetails/@OrgType)')===0.0,
+    'Do not manufacture dates, weights, time zones or signers for a draft');
+expect_draft($partialXPath->evaluate('string(//ItemDescription/@Name)')===$f['cargoName']
+    && $partialXPath->evaluate('string(//PlannedMass/@NetWeight)')===$partial['net'],'Keep the available cargo data');
+$partialBody=workspace_trip_etrn_diadoc_post_body($box,base64_encode($partialDocument->saveXML()),$entity,true);
+expect_draft($partialBody['StrictDraftValidation']===false && $partialBody['IsDraft']===true
+    && !isset($partialBody['ToBoxId']) && !isset($partialBody['DelaySend'])
+    && array_keys($partialBody['DocumentAttachments'][0]['SignedContent'])===['Content'],
+    'Skip strict validation only for an unsigned draft in the sender box');
 $manualSources=['loaderInn'=>'current-loader','loadingOwnerName'=>'current-owner'];
 [$inactive, , , $pending]=workspace_trip_etrn_effective_fields(['loaderMode'=>'2','loadingOwnerMode'=>'2','origin'=>'Терминал'],
     $manualSources,[],['pairConfirmation'=>$manualSources],['loaderMode'=>'1','loadingOwnerMode'=>'3']);

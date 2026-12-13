@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/WorkspaceDiadocInvoices.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 
 const CARRIER_INBOX_CUTOFF='2026-12-09';
 const CARRIER_INBOX_ANALYSIS_VERSION=2;
@@ -12,10 +12,6 @@ function carrier_inbox_available(): bool {
 
 function carrier_inbox_require(): void {
     if (!carrier_inbox_available()) throw new ApiError('forbidden','Полученные счета доступны суперадминистратору.',403);
-}
-
-function carrier_inbox_partner_expr(string $alias='d'): string {
-    return "LOWER(REPLACE(SUBSTRING_INDEX($alias.payload->>'$.CounteragentBoxId','@',1),'-',''))";
 }
 
 function carrier_inbox_directory(): array {
@@ -85,14 +81,15 @@ function carrier_inbox_document_sql(bool $invoiceConnection=false,bool $scanByTy
     $filter=$invoiceConnection ? diadoc_invoice_connection_condition()
         : "d.document_direction='Inbound' AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')";
+    $payable=diadoc_invoice_payable_for_exclusion_sql();
     return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,d.type_label,d.document_type,
         d.payload->>'$.Title' AS title,$partner AS partner,m.archive_version,
-        a.document_id AS analyzed,a.seller_inn,a.facts,i.register_id$fields
+        a.document_id AS analyzed,a.seller_inn,a.facts,i.register_id,($payable) AS exclusion_payable$fields
         FROM diadoc_documents d$indexHint LEFT JOIN diadoc_messages m USING (box_id,message_id)
         LEFT JOIN carrier_inbox_document_analysis a ON a.document_id=d.id AND a.archive_version=m.archive_version
             AND a.analysis_version=".CARRIER_INBOX_ANALYSIS_VERSION."
         LEFT JOIN carrier_invoice_diadoc_intake i ON i.document_id=d.id$joins
-        WHERE $filter";
+        WHERE $filter AND ".diadoc_invoice_exclusion_source_sql('a.seller_inn');
 }
 
 function carrier_inbox_document_carriers(array $row,array $directory,array $maps): array {
@@ -106,7 +103,13 @@ function carrier_inbox_document_carriers(array $row,array $directory,array $maps
         if (!$ids && $directory[0][$explicit[0]]['inn']===null) return $explicit;
         return array_values(array_intersect($explicit,$ids));
     }
-    return $explicit ?: ($maps[1][$key]??[]);
+    $ids=$explicit ?: ($maps[1][$key]??[]);
+    if (!$ids || empty($row['exclusion_payable'])) return $ids;
+    static $exclusions;
+    $exclusions??=diadoc_invoice_exclusions();
+    $supplierInns=array_unique(array_map(static fn(int $id): ?string=>$directory[0][$id]['inn']??null,$ids));
+    if (count($supplierInns)===1 && isset($exclusions[DIADOC_INVOICE_EXCLUSION_PREFIX.'inn:'.reset($supplierInns)])) return [];
+    return $ids;
 }
 
 function carrier_inbox_connection_terminal_parties(array $table): array {

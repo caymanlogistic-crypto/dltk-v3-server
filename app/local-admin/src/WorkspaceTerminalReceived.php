@@ -20,12 +20,15 @@ function terminal_received_directory(int $catalog): array {
 
 function terminal_received_query(array $directory,bool $invoiceConnection=false): string {
     $inns=implode(',',array_fill(0,count($directory),'?'));
-    $fields=$invoiceConnection ? ',ci.register_id,ca.seller_inn,'.carrier_inbox_partner_expr().' AS partner' : '';
+    $payable=diadoc_invoice_payable_for_exclusion_sql();
+    $fields=$invoiceConnection ? ',ci.register_id,ca.seller_inn,'.carrier_inbox_partner_expr()
+        ." AS partner,($payable) AS exclusion_payable" : '';
     $joins=$invoiceConnection ? ' LEFT JOIN carrier_invoice_diadoc_intake ci ON ci.document_id=d.id
         LEFT JOIN carrier_inbox_document_analysis ca ON ca.document_id=d.id AND ca.archive_version=m.archive_version
             AND ca.analysis_version='.CARRIER_INBOX_ANALYSIS_VERSION : '';
     $filter=$invoiceConnection ? diadoc_invoice_connection_condition()
         : "d.document_direction='Inbound' AND COALESCE(d.payload->>'$.IsDeleted','false')<>'true'";
+    $eligible=diadoc_invoice_exclusion_source_sql('COALESCE(i.seller_inn,p.inn)');
     return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,d.document_type,d.type_label,
         NULLIF(d.payload->>'$.Title','null') AS provider_title,m.archive_version,e.evidence,i.id AS invoice_id,i.linked_trips AS invoice_trips,
         COALESCE(i.seller_inn,p.inn) AS terminal_inn$fields
@@ -35,7 +38,7 @@ function terminal_received_query(array $directory,bool $invoiceConnection=false)
             GROUP BY partner_box_id HAVING COUNT(*)=1) p ON i.document_id IS NULL AND p.partner_box_id=LOWER(REPLACE(
             SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-',''))
         LEFT JOIN terminal_received_evidence e ON e.document_id=d.id AND e.archive_version=m.archive_version$joins
-        WHERE $filter AND COALESCE(i.seller_inn,p.inn) IN ($inns)";
+        WHERE $filter AND $eligible AND COALESCE(i.seller_inn,p.inn) IN ($inns)";
 }
 
 function terminal_received_connection_allowed(array $row,array $carrierDirectory,array $carrierMaps): bool {

@@ -86,10 +86,12 @@ function workspace_trip_etrn_xml_node(DOMNode $parent,string $name,array $attrib
 function workspace_trip_etrn_xml_party(DOMElement $parent,string $tag,array $fields,string $role): DOMElement {
     $node=workspace_trip_etrn_xml_node($parent,$tag);
     $inn=$fields[$role.'Inn'];
-    $details=workspace_trip_etrn_xml_node($node,'OrganizationDetails',['OrgType'=>strlen($inn)===12 ? '1' : '2',
+    $details=workspace_trip_etrn_xml_node($node,'OrganizationDetails',['OrgType'=>match(strlen($inn)) {12=>'1',10=>'2',default=>''},
         'OrgName'=>$fields[$role]??$fields[$role.'Name'],'Inn'=>$inn,'Kpp'=>$fields[$role.'Kpp']??'',
         'FnsParticipantId'=>$fields[$role.'Edo']??'']);
-    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($details,'Phones'),'Phone',[],$fields[$role.'Phone']);
+    if ($fields[$role.'Phone']!=='') {
+        workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($details,'Phones'),'Phone',[],$fields[$role.'Phone']);
+    }
     return $node;
 }
 
@@ -112,18 +114,21 @@ function workspace_trip_etrn_xml_name(string $text): array {
 }
 
 function workspace_trip_etrn_diadoc_xml(array $f): string {
+    $f+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),'')+['container'=>''];
     foreach ($f as $name=>$value) workspace_trip_etrn_diadoc_validate($name,$value);
-    if ($f['loadingDeparture']<$f['loadingArrival']) {
+    if ($f['loadingArrival']!=='' && $f['loadingDeparture']!=='' && $f['loadingDeparture']<$f['loadingArrival']) {
         throw new ApiError('etrn_field','Убытие с погрузки раньше прибытия.',422,['field'=>'loadingDeparture']);
     }
-    $date=static fn(string $value): string=>(new DateTimeImmutable($value))->format('d.m.Y');
-    $time=static fn(string $value): string=>(new DateTimeImmutable($value,new DateTimeZone($f['loadingTimezone'])))->format('d.m.Y\TH:i:sP');
+    $date=static fn(string $value): string=>$value==='' ? '' : (new DateTimeImmutable($value))->format('d.m.Y');
+    $time=static fn(string $value): string=>$value==='' || $f['loadingTimezone']==='' ? ''
+        : (new DateTimeImmutable($value,new DateTimeZone($f['loadingTimezone'])))->format('d.m.Y\TH:i:sP');
     $mass=static fn(string $value): string=>$value==='' ? '' : str_replace([' ', ','],['','.'],vitrine_grouped_decimal_input($value,3));
     $doc=new DOMDocument('1.0','UTF-8');
     $title=workspace_trip_etrn_xml_node($doc,'LogisticsWaybillConsignorTitle',['Number'=>$f['number'],'Date'=>$date($f['waybillDate']),
         'OrderNumber'=>$f['orderNumber'],'OrderDate'=>$date($f['orderDate'])]);
     $waybill=workspace_trip_etrn_xml_node($title,'WaybillInfo');
-    $shipper=workspace_trip_etrn_xml_node($waybill,'ShipperInfo',['IsFreightForwarder'=>$f['forwarder']==='Да' ? '1' : '0']);
+    $shipper=workspace_trip_etrn_xml_node($waybill,'ShipperInfo',['IsFreightForwarder'=>
+        match($f['forwarder']) {'Да'=>'1','Нет'=>'0',default=>''}]);
     workspace_trip_etrn_xml_party($shipper,'Shipper',$f,'consignor');
     if ($f['forwarder']==='Да') {
         $client=workspace_trip_etrn_xml_node($waybill,'ClientInfo');
@@ -141,27 +146,38 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
     $descriptions=workspace_trip_etrn_xml_node($cargo,'ItemDescriptions');
     $item=workspace_trip_etrn_xml_node($descriptions,'ItemDescription',['Name'=>$f['cargoName'],'Condition'=>$f['cargoCondition'],
         'PackageMethod'=>$f['package'],'ContainerType'=>$f['containerCode'],'CargoSpaceQuantity'=>$f['cargoPlaces']]);
-    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($item,'Marks'),'Mark',[],$f['mark']);
-    if ($f['containerCode']!=='00') {
+    if ($f['mark']!=='') workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($item,'Marks'),'Mark',[],$f['mark']);
+    if ($f['containerCode']!=='00' && $f['container']!=='') {
         $container=workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($item,'TransportContainers'),'TransportContainer',['Quantity'=>'1']);
         workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($container,'ContainerIds'),'ContainerId',[],$f['container']);
     }
     workspace_trip_etrn_xml_node($item,'PlannedMass',['GrossWeight'=>$mass($f['gross']),'NetWeight'=>$mass($f['net']??'')]);
     $directives=workspace_trip_etrn_xml_node($waybill,'ConsignorDirectives',['TransportationDirectives'=>$f['directives'],'SealDetails'=>$f['seal']??'']);
-    $redirect=workspace_trip_etrn_xml_node($directives,'ReaddressDetails',['AccountableSide'=>'Consignor']);
-    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($redirect,'Phones'),'Phone',[],$f['redirectPhone']);
+    if ($f['redirectPhone']!=='') {
+        $redirect=workspace_trip_etrn_xml_node($directives,'ReaddressDetails',['AccountableSide'=>'Consignor']);
+        workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($redirect,'Phones'),'Phone',[],$f['redirectPhone']);
+    }
     workspace_trip_etrn_xml_party($waybill,'Carrier',$f,'carrier');
     $drivers=workspace_trip_etrn_xml_node($waybill,'Drivers');
     $driverIdentity=($f['driverInn']??'')!=='' ? ['Inn'=>$f['driverInn']] : ['LicenseSeries'=>$f['driverLicenseSeries'],
         'LicenseNumber'=>$f['driverLicenseNumber'],'LicenseDate'=>$date($f['driverLicenseDate'])];
     $driver=workspace_trip_etrn_xml_node($drivers,'DriverInfo',workspace_trip_etrn_xml_name($f['driver'])+$driverIdentity);
-    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($driver,'Phones'),'Phone',[],$f['driverPhone']);
+    if ($f['driverPhone']!=='') {
+        workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($driver,'Phones'),'Phone',[],$f['driverPhone']);
+    }
     $vehicle=workspace_trip_etrn_xml_node($waybill,'VehicleInfo');
     workspace_trip_etrn_xml_vehicle($vehicle,'Vehicle',$f,'vehicle');
     if ($f['trailer']!=='') workspace_trip_etrn_xml_vehicle(workspace_trip_etrn_xml_node($vehicle,'Trailers'),'Trailer',$f,'trailer');
-    $loading=workspace_trip_etrn_xml_node($waybill,'LoadingInfo',['StatedArrivalDateTime'=>$time($f['loadingPlan']),
-        'ActualArrivalDateTime'=>$time($f['loadingArrival']),'ActualDepartureDateTime'=>$time($f['loadingDeparture']),
-        'StatedArrivalDateTimeEnablingTimeZone'=>'1','ActualArrivalDateTimeEnablingTimeZone'=>'1','ActualDepartureDateTimeEnablingTimeZone'=>'1',
+    $times=[];
+    foreach (['StatedArrivalDateTime'=>'loadingPlan','ActualArrivalDateTime'=>'loadingArrival',
+        'ActualDepartureDateTime'=>'loadingDeparture'] as $name=>$field) {
+        $value=$time($f[$field]);
+        if ($value!=='') {
+            $times[$name]=$value;
+            $times[$name.'EnablingTimeZone']='1';
+        }
+    }
+    $loading=workspace_trip_etrn_xml_node($waybill,'LoadingInfo',$times+[
         'GrossWeight'=>$mass($f['gross']),'NumberOfPlaces'=>$f['loadingPlaces'],'WeighingMethod'=>$f['weightMethod']]);
     workspace_trip_etrn_xml_address($loading,'ActualLoadingAddress',$f,'origin');
     $party=workspace_trip_etrn_xml_node($loading,'LoadingPartyDetails',['MatchingShipper'=>$f['loaderMode']]);
@@ -171,7 +187,9 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
         if ($mode==='1') workspace_trip_etrn_xml_node($node,'RequisitesShipper',['Inn'=>$f['consignorInn'],'OrgName'=>$f['consignor']]);
         if ($mode==='2') workspace_trip_etrn_xml_party($node,'Requisites',$f,$role);
     }
-    $signer=workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($title,'Signers'),'Signer');
-    workspace_trip_etrn_xml_node($signer,'SignerDetails',workspace_trip_etrn_xml_name($f['signer'])+['Position'=>$f['signerPosition']]);
+    if ($f['signer']!=='') {
+        $signer=workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($title,'Signers'),'Signer');
+        workspace_trip_etrn_xml_node($signer,'SignerDetails',workspace_trip_etrn_xml_name($f['signer'])+['Position'=>$f['signerPosition']]);
+    }
     return $doc->saveXML();
 }
