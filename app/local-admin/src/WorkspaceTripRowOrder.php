@@ -300,6 +300,7 @@ function workspace_trip_row_reorder(): never {
         throw new ApiError('forbidden','Перенос доступен в активной таблице.',403);
     }
     $international=$table['slug']===WORKSPACE_INTERNATIONAL_TABLE;
+    if ($table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) throw new ApiError('forbidden','Запросы идут по порядку создания.',403);
     if ($international) require_once __DIR__.'/WorkspaceInternationalDates.php';
     $dateField=workspace_vitrine_order_date_field($table['slug']);
     workspace_require('table',(string)$table['id'],'edit',$table['id']);

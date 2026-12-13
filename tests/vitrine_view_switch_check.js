@@ -54,7 +54,7 @@ function manifestForScope(window, location, history, document, scope, fieldValue
   ids.forEach((id,index)=>{positions.set(String(id),index);cache.set(id,{id});});
   let rowsReloadGeneration=0,loadedReloadGeneration=0,refreshAgain=false,keepAbsoluteTop=false;
   let keepLiveWindow=false,fullReloadGeneration=0;
-  let manifestVersion=0,generation=0,navigationGeneration=0,navigation,first,last,viewportPlan;
+  let manifestVersion=0,generation=0,navigationGeneration=0,navigation,first,last,viewportPlan,pendingRestoration;
   return eval(rowsSource.slice(start,end)+`\n({
     apply(query){const replacePendingRead=query!==requestedSearch;requestedSearch=query;return refreshManifest({replacePendingRead});},
     refresh: refreshManifest,

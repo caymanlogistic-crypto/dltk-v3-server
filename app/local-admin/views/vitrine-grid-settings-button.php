@@ -2,7 +2,8 @@
 declare(strict_types=1);
 $tripSettings=$isAvtovyvoz??false;
 $invoiceSettings=$invoiceTemplatesView??false;
-$viewSettings=$tripSettings || ($showTerminalViews??false) || ($isOnecData??false) || ($isKonturData??false)
+$viewSettings=$tripSettings || (($isInternational??false) && !empty($currentTable['internationalRegisters']))
+    || ($showTerminalViews??false) || ($isOnecData??false) || ($isKonturData??false)
     || !empty($diadocInvoiceTab) || $invoiceSettings;
 $settingsLabel='Настройки «'.($settingsViewLabel??$currentTable['title']).'»';
 ?>
