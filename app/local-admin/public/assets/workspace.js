@@ -46,7 +46,8 @@
    return;
  }
  if (root.hasAttribute('data-vitrine-ip-reports')) {
-   const period=root.querySelector('[data-ip-rent-period]');
+   const page=root.closest('.analytics-page');
+   const period=page.querySelector('[data-ip-rent-period]');
    period?.addEventListener('submit',event=>{
      const from=period.elements.namedItem('from');
      const to=period.elements.namedItem('to');
@@ -58,7 +59,7 @@
      to.focus();
    });
    const {attachColumns}=window.WorkspaceAnalyticsColumns.create(api,error);
-   const editable=root.closest('.analytics-page').dataset.analyticsWidthScope!=='readonly';
+   const editable=page.dataset.analyticsWidthScope!=='readonly';
    for (const wrap of root.querySelectorAll('[data-ip-column-layout]')) {
      const table=wrap.querySelector('table');
      const columns=Array.from(table.querySelectorAll('col'));
