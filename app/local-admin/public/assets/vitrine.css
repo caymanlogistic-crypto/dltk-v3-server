@@ -4287,6 +4287,16 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-status-dialog::backdrop { background:rgb(0 0 0 / .38); }
 .vitrine .vitrine-status-dialog[open] { display:flex; flex-direction:column; }
 .vitrine .vitrine-status-body { padding:16px; min-height:0; overflow:auto; }
+.vitrine .vitrine-diadoc-services-dialog { width:900px; }
+.vitrine-diadoc-services { margin-block:12px; }
+.vitrine-diadoc-trips-table.registry-ui-data { min-width:0; table-layout:auto; }
+.vitrine-diadoc-services-table.registry-ui-data { min-width:760px; table-layout:auto; }
+.vitrine :is(.vitrine-diadoc-services-table,.vitrine-diadoc-trips-table) thead th { background:var(--tone-e3ded5); }
+.vitrine-diadoc-services-table :is(td:nth-child(2),td:nth-child(3)) { white-space:nowrap; }
+.vitrine-diadoc-services-table td { vertical-align:top; }
+.vitrine .vitrine-diadoc-services .table-scroll:focus-visible {
+  outline:2px solid var(--accent); outline-offset:-2px;
+}
 .vitrine .vitrine-status-dialog .modal-title { margin:0; }
 .vitrine .vitrine-status-dialog .modal-foot-actions { display:flex; align-items:center; gap:7px; }
 .vitrine .vitrine-status-dialog .btn { width:auto; flex:none; margin:0; border-radius:2px; }

@@ -151,8 +151,10 @@
           services.setAttribute('aria-haspopup','dialog');
           status.append(' · ',services);
         }
+        const matches=item.serviceCount && Number.isInteger(item.serviceMatchedCount)
+          ? `${item.serviceMatchedCount} из ${item.serviceCount} услуг` : '—';
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
-          status,item.archive ? packageLink(item) : '—']);
+          status,matches,item.archive ? packageLink(item) : '—'],[],['A','B','C','D','E','F','H','G']);
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);

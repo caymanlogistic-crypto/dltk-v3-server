@@ -332,15 +332,23 @@ function carrier_inbox_archive_batch(bool $apply,int $limit,int $before=PHP_INT_
     return $result;
 }
 
-function carrier_inbox_trip_index(int $tableId,array $directory): array {
+function carrier_inbox_trip_index(int $tableId,array $directory,array $containers=[]): array {
     $byName=[];
     foreach ($directory[0] as $id=>$carrier) $byName[vitrine_catalog_key($carrier['name'])][]=$id;
     $index=[];
+    $args=[$tableId];
+    $restriction='';
+    if ($containers) {
+        $endings=array_values(array_unique(array_map(static fn(string $container): string=>substr($container,-7),$containers)));
+        $restriction=" AND RIGHT(REGEXP_REPLACE(COALESCE(r.values_json->>'$.H',''),'[^0-9]',''),7) IN ("
+            .implode(',',array_fill(0,count($endings),'?')).')';
+        array_push($args,...$endings);
+    }
     foreach (wquery("SELECT r.id,r.row_num,r.archived,r.values_json,ref.entry_id,v.active AS status_edited,v.value AS edited_status,
         status.name AS selected_status FROM records r LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
         LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
         LEFT JOIN catalog_entries status ON status.id=v.status_id AND status.active=TRUE
-        WHERE r.table_id=? AND r.row_num>1 AND ".workspace_archive_row_visible(),[$tableId]) as $row) {
+        WHERE r.table_id=? AND r.row_num>1 AND ".workspace_archive_row_visible().$restriction,$args) as $row) {
         $raw=json_decode($row['values_json'],true,512,JSON_THROW_ON_ERROR);
         $status=$raw['A']??'';
         $row['raw_status']=is_scalar($status) ? (string)$status : '';
