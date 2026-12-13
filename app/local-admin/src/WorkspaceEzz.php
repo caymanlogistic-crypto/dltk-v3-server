@@ -224,6 +224,8 @@ function workspace_ezz_endpoint(string $method): never {
         'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
         'sourceData'=>$canEdit ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
+        'contractChoices'=>$canEdit ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [],
+        'containerPlaceChoices'=>$canEdit ? $sources['containerPlaces'] : [],
         'sourceNotes'=>$canEdit ? (object)$sources['notes'] : (object)[],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,

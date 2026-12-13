@@ -29,6 +29,7 @@
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone']
   };
   const carrierContract = ['contractNumber','contractDate'];
+  const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
   const reviewHint = 'Сверьте обновлённое поле.';
   const requiredHint = 'Заполните поле.';
 
@@ -120,6 +121,7 @@
       if (visibleIssue) first ??= item.field;
     }
     updateProgress(dialog);
+    for (const sync of controls.get(dialog).sourcePickers) sync();
     if (focus && first) {
       first.closest('details').open = true;
       first.focus();
@@ -131,9 +133,58 @@
     return index === undefined ? data[name] : data[name]?.[index]?.[fieldName];
   }
 
+  function appendSourcePicker(control, anchor, title, choices, eligible, clearFields) {
+    if (!choices?.length) return;
+    const {fields} = control;
+    const fieldValue = key => String(fields.get(key)?.read() ?? '').trim();
+    const matches = values => Object.entries(values).every(([key,value]) => fieldValue(key) === value);
+    const options = [{value:'',label:'Выберите'}, ...choices.map(({label},index) => ({value:String(index+1),label}))];
+    const selection = () => {
+      const match = choices.findIndex(({fields:values}) => matches(values));
+      return match < 0 ? '' : String(match+1);
+    };
+    const write = values => {
+      const changed = Object.entries(values).map(([key,value]) => {
+        const input = fields.get(key).field;
+        input.value = value;
+        return input;
+      });
+      for (const input of changed) input.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    let applied = eligible() ? choices[Number(selection())-1]?.fields : null;
+    const picker = VitrineSelect.create(options, selection(), {searchable:false,showLabels:true,floating:true,onSelect(value) {
+      const option = choices[Number(value)-1];
+      if (!option || !eligible()) return;
+      applied = option.fields;
+      write(applied);
+    }});
+    const wrapper = document.createElement('div');
+    wrapper.className = 'vitrine-invoice-field vitrine-ezz-source-picker';
+    const label = document.createElement('label');
+    label.className = 'field-label';
+    label.textContent = title;
+    picker.field.id = 'ezz-source-' + anchor;
+    label.htmlFor = picker.field.id;
+    wrapper.append(label,picker.element);
+    fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
+    control.sourcePickers.push(() => {
+      const active = control.model.editable && eligible();
+      wrapper.hidden = !active;
+      if (!active && control.model.editable && applied) {
+        const toClear = clearFields.filter(key => fieldValue(key) === applied[key]);
+        applied = null;
+        if (toClear.length) write(Object.fromEntries(toClear.map(key => [key,''])));
+      }
+      const value = selection();
+      if (picker.resolveValue() !== value) picker.replaceOptions(options,value);
+    });
+  }
+
   function renderFields(dialog, model) {
     const host = dialog.querySelector('[data-ezz-fields]');
-    const {fields, sections} = controls.get(dialog);
+    const control = controls.get(dialog);
+    const {fields, sections} = control;
+    control.sourcePickers = [];
     const opening = sections.size === 0;
     const expanded = [...sections].find(([, item]) => item.section.open)?.[0];
     fields.clear();
@@ -196,7 +247,7 @@
         const choices = [{value:'', label:'Выберите'}, ...Object.entries(options).map(([code, title]) => ({
           value:code, label:title
         }))];
-        const select = VitrineSelect.create(choices, value || '', {showLabels:true});
+        const select = VitrineSelect.create(choices, value || '', {searchable:false,showLabels:true,floating:true});
         field = select.field;
         read = select.resolveValue;
         entry.append(select.element);
@@ -219,6 +270,13 @@
       entry.append(hint);
       sections.get(group).block.append(container);
       fields.set(key, {field, hint, read, group, required, note, sourceValue});
+    }
+    if (model.editable) {
+      const value = key => String(fields.get(key)?.read() ?? '').trim();
+      appendSourcePicker(control,'contractNumber','Договор перевозки из 1С',model.contractChoices,
+        () => ['shipperInn','carrierInn'].every(key => value(key) === model.sourceData?.[key]),carrierContract);
+      appendSourcePicker(control,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
+        () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN',placeDimensions);
     }
     renderErrors(dialog, model.editable ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
@@ -311,6 +369,9 @@
     const previous = control.sourceStamp;
     const changed = key => current.revision[key] !== previous.revision[key];
     const changeCarrier = changed('carrier') && previous.carrier !== current.carrier;
+    const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
+    const replaceDimensions = (changed('container') || placesChanged) && previous.containerProfiles?.some(profile =>
+      Object.entries(profile).every(([key,value]) => data[key] === value));
     const fieldChanged = (group, key) => {
       if (!changed(group)) return false;
       if (group === 'cargo') return previous.cargo?.[key] !== current.cargo?.[key];
@@ -323,6 +384,7 @@
       }
     }
     if (changeCarrier) for (const key of carrierContract) data[key] = '';
+    if (replaceDimensions) for (const key of placeDimensions) data[key] = '';
     if (changed('loading')) data.points[0] = latest.sourceData.points[0];
     const replacedStops = new Set();
     if (changed('unloading')) {
@@ -524,6 +586,7 @@
     if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
     else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
     updateProgress(dialog);
+    for (const sync of control.sourcePickers) sync();
   }
   document.addEventListener('input', updateFieldFeedback);
   document.addEventListener('change', updateFieldFeedback);

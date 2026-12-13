@@ -1,0 +1,85 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceOnecSync.php';
+
+function workspace_ezz_date_valid(string $value): bool {
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)
+        && checkdate((int)substr($value,5,2),(int)substr($value,8,2),(int)substr($value,0,4));
+}
+
+function workspace_ezz_onec_parties(string $resource,string $inn,string $kpp=''): array {
+    $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=?",[$resource,$inn])->fetchAll();
+    $matches=[];
+    foreach ($rows as $row) {
+        $party=json_decode($row['payload'],true);
+        if (!is_array($party) || !empty($party['DeletionMark']) || !empty($party['IsFolder'])
+            || !empty($party['ВАрхиве']) || !empty($party['dv_Заблокирован'])
+            || ($kpp!=='' && trim((string)($party['КПП']??''))!==$kpp)) continue;
+        $reference=onec_data_guid($row['ref_key']);
+        if ($reference!==null) $matches[$reference]=$party;
+    }
+    return $matches;
+}
+
+function workspace_ezz_onec_contract_option(array $contract,string $organization,string $onDate): ?array {
+    if (($contract['ВидДоговора']??null)!=='СПоставщиком' || !empty($contract['DeletionMark'])
+        || !empty($contract['IsFolder']) || !empty($contract['ДоговорЗакрыт'])
+        || onec_data_guid($contract['Организация_Key']??null)!==$organization) return null;
+    $number=trim((string)($contract['Номер']??''));
+    $date=substr((string)($contract['Дата']??''),0,10);
+    $end=substr((string)($contract['СрокДействия']??''),0,10);
+    if ($number==='' || mb_strlen($number)>1000 || preg_match('/[\x00-\x1F\x7F]/u',$number)
+        || $date<'1000-01-01' || !workspace_ezz_date_valid($date) || $date>$onDate
+        || ($end!=='' && $end!=='0001-01-01' && (!workspace_ezz_date_valid($end) || $end<$onDate))) return null;
+    $label=$number.' от '.implode('.',array_reverse(explode('-',$date)));
+    $name=trim(preg_replace('/\s+/u',' ',(string)($contract['Description']??''))??'');
+    if ($name!=='' && $name!==$number && $name!==$label) $label.=' · '.mb_substr($name,0,120);
+    return ['label'=>$label,'fields'=>['contractNumber'=>$number,'contractDate'=>$date]];
+}
+
+function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields): array {
+    // Limit discovery to the administrator who can already view downloaded 1C data.
+    $carrierId=(int)($trip['carrier_id']??0);
+    $catalogId=vitrine_catalog_links($table)['S']['id']??null;
+    $carrierInn=$fields['carrierInn']??'';
+    $shipperInn=$fields['shipperInn']??'';
+    if (!$carrierId || !$catalogId || !workspace_can('catalog',(string)$catalogId,'view',$table['id'])
+        || !in_array('superadmin',workspace_current_role_codes(),true)
+        || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$carrierInn)
+        || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$shipperInn)) return [];
+    $kpp=strlen($carrierInn)===10 ? workspace_carrier_entry_details($carrierId)['kpp'] : '';
+    $suppliers=workspace_ezz_onec_parties('counterparties',$carrierInn,$kpp);
+    $organizations=workspace_ezz_onec_parties('organizations',$shipperInn);
+    if (count($suppliers)!==1 || count($organizations)!==1) return [];
+    $supplier=array_key_first($suppliers);
+    $organization=array_key_first($organizations);
+    $rows=wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))=? ORDER BY ref_key",[$supplier])->fetchAll();
+    $options=[];
+    foreach ($rows as $row) {
+        $contract=json_decode($row['payload'],true);
+        if (!is_array($contract)) continue;
+        $option=workspace_ezz_onec_contract_option($contract,$organization,$fields['date']);
+        if ($option!==null) $options[wjson($option['fields'])]??=$option;
+    }
+    uasort($options,static fn(array $a,array $b): int=>
+        strcmp($b['fields']['contractDate'],$a['fields']['contractDate'])
+        ?: strnatcasecmp($a['fields']['contractNumber'],$b['fields']['contractNumber']));
+    return array_values($options);
+}
+
+function workspace_ezz_container_place_choices(?string $container,string $type,string $places): array {
+    if (!$container || !in_array($type,['20','40'],true) || !in_array($places,['','1'],true)) return [];
+    // ISO 668, general-purpose container, external dimensions. This is not cargo volume.
+    $typical=['Стандартный · 8′6″'=>'2.591','Высокий · 9′6″'=>'2.896'];
+    $options=[];
+    foreach ($typical as $label=>$height) {
+        $options[]=['label'=>$type.' футов · '.$label,'fields'=>[
+            'cargoPlaces'=>'1','cargoLength'=>$type==='20' ? '6.058' : '12.192',
+            'cargoWidth'=>'2.438','cargoHeight'=>$height,
+        ]];
+    }
+    return $options;
+}

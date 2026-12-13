@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzCarrierReply.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzDiadoc.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzDraft.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripExpenseVat.php';
 
 function check_ezz_reply(bool $condition,string $message): void {
@@ -71,4 +72,43 @@ $draft=workspace_ezz_diadoc_post_body(['shipperBox'=>$sender,'carrierBox'=>$carr
 check_ezz_reply($draft['IsDraft']===true && $draft['FromDraftId']==='v1' && $draft['ToBoxId']===$carrier,'Create a draft version.');
 $content=$draft['DocumentAttachments'][0]['SignedContent'];
 check_ezz_reply(base64_decode($content['Content'],true)==='<Test/>' && !isset($content['Signature']),'Draft is unsigned.');
+
+$organization='a0000000-0000-4000-8000-000000000075';
+$contract=['ВидДоговора'=>'СПоставщиком','Организация_Key'=>$organization,'Номер'=>'У-40/20',
+    'Дата'=>'2026-03-07T00:00:00','СрокДействия'=>'0001-01-01T00:00:00'];
+$option=workspace_ezz_onec_contract_option($contract,$organization,'2026-12-14');
+check_ezz_reply($option['fields']===['contractNumber'=>'У-40/20','contractDate'=>'2026-03-07'],
+    'Use the downloaded contract number and date as one pair.');
+foreach ([
+    ['Номер'=>'','Code'=>'0001'],['ДоговорЗакрыт'=>true],['ВидДоговора'=>'СПокупателем'],
+    ['Организация_Key'=>$sender],['СрокДействия'=>'2026-12-13T00:00:00'],['Дата'=>'2026-02-31T00:00:00'],
+    ['Дата'=>'2027-01-01T00:00:00'],
+] as $unusable) {
+    check_ezz_reply(workspace_ezz_onec_contract_option($unusable+$contract,$organization,'2026-12-14')===null,
+        'Ignore a wrong-organization, expired, missing-number or otherwise ineligible contract.');
+}
+$twenty=workspace_ezz_container_place_choices('ZZXU0945576','20','');
+$forty=workspace_ezz_container_place_choices('ZZXU0945581','40','1');
+check_ezz_reply($twenty[0]['fields']===['cargoPlaces'=>'1','cargoLength'=>'6.058','cargoWidth'=>'2.438','cargoHeight'=>'2.591']
+    && $forty[1]['fields']===['cargoPlaces'=>'1','cargoLength'=>'12.192','cargoWidth'=>'2.438','cargoHeight'=>'2.896'],
+    'Use the exterior dimensions only of the selected ISO container subtype.');
+check_ezz_reply(workspace_ezz_container_place_choices('ZZXU0945581','40','109')===[]
+    && workspace_ezz_container_place_choices(null,'40','1')===[],
+    'Do not offer one-container substitution for several recorded packages or unverified equipment.');
+$previous=['data'=>$twenty[0]['fields'],'source'=>['containerProfiles'=>array_column($twenty,'fields')]];
+$latest=['stamp'=>[],'data'=>[]];
+$issues=workspace_ezz_review_errors($previous['data'],$previous,$latest,['container'=>'changed'],[]);
+check_ezz_reply(array_keys($issues)===WORKSPACE_EZZ_PLACE_DIMENSIONS,
+    'Dimensions explicitly chosen for the previous container require review.');
+check_ezz_reply(workspace_ezz_review_errors($previous['data'],$previous,$latest,['container'=>'changed'],
+    WORKSPACE_EZZ_PLACE_DIMENSIONS)===[],'Accept the dimensions once explicitly checked for the new container.');
+
+
+$previous['source']['cargo']['cargoPlaces']='one-place';
+$latest['stamp']['cargo']['cargoPlaces']='two-places';
+$changedParty=['cargoPlaces'=>'2']+$previous['data'];
+$issues=workspace_ezz_review_errors($changedParty,$previous,$latest,['cargo'=>'changed'],[]);
+check_ezz_reply(array_keys($issues)===WORKSPACE_EZZ_PLACE_DIMENSIONS,
+    'Do not retain one-container dimensions when the source package count changes.');
+
 echo "EZZ carrier reply checks passed\n";
