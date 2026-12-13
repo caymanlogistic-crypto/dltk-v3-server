@@ -3,6 +3,8 @@ declare(strict_types=1);
 $job=$row['crone'];
 $formId='crone-job-'.$job['key'];
 $value=$row['values'][$letter]??'';
+$integrationJob=!empty($job['integration']);
+$stateField=($integrationJob ? ['D'=>'outcome'] : ['C'=>'next','D'=>'outcome','G'=>'last','H'=>'success'])[$letter]??null;
 ?>
 <td data-edit-cell data-column="<?= $escape($letter) ?>" data-label="<?= $escape($column['label']) ?>"
     data-row="<?= (int)$row['rowIndex'] ?>" data-kind="text" data-readonly-cell="" aria-readonly="true"
@@ -22,6 +24,7 @@ $value=$row['values'][$letter]??'';
            data-crone-control data-directory-command-target="configure" form="<?= $escape($formId) ?>"
            value="<?= (int)$job['minutes'] ?>" aria-label="<?= $escape('Интервал, минут · '.$job['title']) ?>"
            aria-keyshortcuts="Alt+Enter">
+    <?php if ($integrationJob): ?><span class="cell-muted" aria-hidden="true">мин.</span><?php endif; ?>
   </div>
   <?php elseif ($letter==='E'): ?>
   <div class="vitrine-cell-controls">
@@ -37,8 +40,10 @@ $value=$row['values'][$letter]??'';
     <button class="btn btn-primary" type="submit" data-crone-control aria-keyshortcuts="Alt+Enter" disabled>Сохранить</button>
     <button class="btn btn-secondary" type="reset" data-crone-control disabled>Отмена</button>
   </form>
-  <?php else: ?>
-  <span data-crone-state="<?= $escape(['C'=>'next','D'=>'outcome','G'=>'last','H'=>'success'][$letter]) ?>"
+  <?php elseif ($stateField!==null): ?>
+  <span data-crone-state="<?= $escape($stateField) ?>"
         <?= $letter==='D' ? ' role="status"' : '' ?>><?= $escape($value) ?></span>
+  <?php else: ?>
+  <span><?= $escape($value==='' ? '—' : $value) ?></span>
   <?php endif; ?>
 </td>
