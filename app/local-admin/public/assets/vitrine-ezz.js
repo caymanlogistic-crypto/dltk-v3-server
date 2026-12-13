@@ -161,6 +161,7 @@
     let options = getOptions();
     const selected = () => {
       const current = control.selectedSources[anchor];
+      if (anchor === 'contractNumber' && current && Object.keys(current.values).length < 2) return '';
       return options.some(option => option.value === current?.id) ? current.id : '';
     };
     const picker = VitrineSelect.create(options, selected(), {searchable:false,showLabels:true,floating:true,onSelect(value) {
@@ -628,7 +629,7 @@
     for (const [name,selection] of Object.entries(control.selectedSources)) {
       if (!Object.hasOwn(selection.values,key) || selection.values[key] === input) continue;
       delete selection.values[key];
-      if (name === 'contractNumber' || Object.keys(selection.values).length === 0) delete control.selectedSources[name];
+      if (Object.keys(selection.values).length === 0) delete control.selectedSources[name];
     }
     if (item.note) {
       item.note.hidden = input !== item.sourceValue;

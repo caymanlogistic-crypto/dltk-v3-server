@@ -116,7 +116,7 @@ function workspace_ezz_source_selections(array $table,array $trip,array $sources
                 }
             }
         }
-        if (!$valid || count($matched)!==count($keys) || ($contract && count(array_unique($matched))!==2)) {
+        if (!$valid || count($matched)!==count($keys)) {
             $errors[$name]=$contract ? 'Сверьте договор с датой заявки и сторонами перевозки.'
                 : 'Сверьте габариты с типом контейнера и количеством мест.';
             continue;
