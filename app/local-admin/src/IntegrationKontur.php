@@ -34,6 +34,17 @@ function integration_kontur_organization(string $key,?callable $transport=null):
     return $data;
 }
 
+function integration_kontur_save_waybill_draft(string $key,string $xml,string $filename): array {
+    if (!integration_key_valid('apiKey',$key)) {
+        throw new IntegrationServiceError('credentials','Проверьте API-ключ Контур.Логистики.');
+    }
+    if (!class_exists(CURLStringFile::class)) {
+        throw new IntegrationServiceError('configuration','На сервере недоступна загрузка черновика Контур.Логистики.');
+    }
+    return integration_http_json(INTEGRATION_KONTUR_TITLE,INTEGRATION_KONTUR_URL.'/v1/transportations/documents/draft?draftAction=SavedDraft',
+        ['draft'=>new CURLStringFile($xml,$filename,'application/xml')],['x-kontur-apikey: '.$key],multipart:true);
+}
+
 function integration_kontur_elapsed(int $started): int {
     return (int)round((hrtime(true)-$started)/1000000);
 }
