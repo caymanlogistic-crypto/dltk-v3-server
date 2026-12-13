@@ -55,6 +55,20 @@ $preview=diadoc_carrier_rate_proposals(['services'=>$rows]);
 check_pdf_carrier_services(array_column($rows,'amountMinor')===[3330000,490000]
     && $preview['carrierRates'][0]['amountMinor']===3820000 && $preview['carrierRates'][0]['date']===null,
     'Read the grouped VAT layout and retain the missing service date');
+$datedVat=str_replace('Организация автотранспортных услуг','Организация автотранспортных услуг дата перевозки 09.12.2026',$vatRows);
+$datedRows=diadoc_carrier_invoice_services($datedVat);
+check_pdf_carrier_services(array_column($datedRows,'date')===['2026-12-09',null]
+    && !isset(diadoc_carrier_rate_proposals(['services'=>$datedRows])['carrierRates']),
+    'An explicit date in the raw VAT layout cannot be paired with an undated surcharge');
+$legacyRows=$datedRows;
+$legacyRows[0]['date']=null;
+check_pdf_carrier_services(!isset(diadoc_carrier_rate_proposals(['services'=>$legacyRows])['carrierRates']),
+    'The text date prevents treating a legacy cached position as undated');
+$sameDateVat=str_replace('Доставка контейнера за МКАД','Доставка контейнера за МКАД дата перевозки 09.12.2026',$datedVat);
+$sameDateRates=diadoc_carrier_rate_proposals(['services'=>diadoc_carrier_invoice_services($sameDateVat)])['carrierRates']??[];
+check_pdf_carrier_services(count($sameDateRates)===1 && $sameDateRates[0]['date']==='2026-12-09'
+    && $sameDateRates[0]['amountMinor']===3820000,'The raw VAT layout combines explicitly matching dates');
+
 check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('114.75','114.70',$vatRows))===[],
     'Reject a unit price beyond rounding tolerance');
 check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('6 888.53','6 988.53',$vatRows))===[],
