@@ -1,6 +1,28 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_ETRN_RELEASE_LABEL='Выпустить ЭТрН';
+
+function workspace_trip_etrn_cell_label(array $stage,bool $canOpen,bool $cancelled): string {
+    if ($stage['label']!=='') return $stage['label'];
+    if ($cancelled) return 'Рейс отменён';
+    return $canOpen ? WORKSPACE_ETRN_RELEASE_LABEL : 'Т1 не создан';
+}
+
+function workspace_trip_etrn_cell_status(string $label,array $entries): array {
+    $entry=$entries[vitrine_catalog_key($label)]??null;
+    if (!$entry && $label===WORKSPACE_ETRN_RELEASE_LABEL) {
+        $entry=$entries[vitrine_catalog_key('СЭТ (сделать ЭТРН)')]??null;
+    }
+    if (!$entry && preg_match('/^(.*) · (Т[1-7])$/uD',$label,$parts)) {
+        $entry=$entries[vitrine_catalog_key($parts[1])]??null;
+        if ($entry) $entry['name'].=' · '.$parts[2];
+    }
+    $fill=(string)($entry['color']??'');
+    return ['label'=>$label===WORKSPACE_ETRN_RELEASE_LABEL ? $label : ($entry['name']??$label),
+        'fill'=>preg_match('/^#[0-9a-f]{6}$/iD',$fill) ? $fill : ''];
+}
+
 function workspace_trip_etrn_status(array $snapshot): array {
     $state=$snapshot['state']??'';
     $titles=$snapshot['titles']??[];

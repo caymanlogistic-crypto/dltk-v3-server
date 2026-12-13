@@ -8,6 +8,8 @@ require_once __DIR__.'/WorkspaceTripEtrnStatus.php';
 require_once __DIR__.'/WorkspaceTripEtrnXml.php';
 require_once __DIR__.'/WorkspaceTripEtrnDiadoc.php';
 
+const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
+
 function workspace_trip_etrn_identity(): array {
     static $identity=null;
     if ($identity!==null) return $identity;
@@ -49,7 +51,10 @@ function workspace_trip_etrn_manifest(array $table,array $ids): array {
 function workspace_trip_etrn_owner(array $table,array $record): string {
     if (!workspace_can('field','AA','view',$table['id'])) return 'unknown';
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
-    if (($values['tripEtrnIssuer']??null)==='client') return 'client';
+    $assigned=$values['tripEtrnIssuer']??null;
+    if (is_string($assigned) && isset(WORKSPACE_ETRN_ISSUERS[$assigned])) {
+        return workspace_can('field','DX','view',$table['id']) ? $assigned : 'unknown';
+    }
     $text=workspace_string($values['AA']??'');
     $catalogId=vitrine_catalog_links($table)['AA']['id']??null;
     $profile=[];
@@ -200,12 +205,26 @@ function workspace_trip_etrn_confirmed_snapshot(array $snapshot,?array $previous
     return $snapshot;
 }
 
-function workspace_trip_etrn_cell_label(string $owner,array $stage,bool $canPrepare,bool $cancelled): string {
+function workspace_trip_etrn_form_label(string $owner,array $stage,bool $canPrepare,bool $cancelled): string {
+    if ($cancelled && $stage['label']==='') return 'Рейс отменён';
     if ($owner==='client') return 'Оформляет клиент'.($stage['label']!=='' ? ' · '.$stage['label'] : '');
-    if ($owner==='unknown') return 'Уточнить оформителя'.($stage['label']!=='' ? ' · '.$stage['label'] : '');
+    if ($owner==='unknown') return 'Оформитель не определён'.($stage['label']!=='' ? ' · '.$stage['label'] : '');
     if ($stage['label']!=='') return $stage['label'];
-    if ($cancelled) return 'Рейс отменён';
-    return $canPrepare ? 'Подготовить черновик' : 'Т1 не создан';
+    return $canPrepare ? 'Оформляет ДЛТК' : 'Оформляет ДЛТК · Нет права на подготовку Т1';
+}
+
+function workspace_trip_etrn_status_entries(array $table): array {
+    static $byTable=[];
+    $tableId=$table['id'];
+    if (isset($byTable[$tableId])) return $byTable[$tableId];
+    $catalog=vitrine_catalog_links($table)['U']['id']??null;
+    if ($catalog===null || !workspace_role_matrix_can('status.etrn')
+        || !workspace_can('catalog',(string)$catalog,'view',$tableId)) return $byTable[$tableId]=[];
+    $entries=[];
+    foreach (wquery('SELECT name,color FROM catalog_entries WHERE catalog_id=? AND active=1',[$catalog])->fetchAll() as $row) {
+        $entries[vitrine_catalog_key($row['name'])]=$row;
+    }
+    return $byTable[$tableId]=$entries;
 }
 
 function workspace_trip_etrn_rows(array $data): array {
@@ -213,7 +232,7 @@ function workspace_trip_etrn_rows(array $data): array {
     $wanted=array_values(array_filter(array_column($data['rows'],'rowIndex'),static fn(int $id): bool=>$id>0));
     $records=array_column(vitrine_requested_records($table,workspace_trip_etrn_manifest($table,$wanted),false),null,'row_num');
     $candidates=workspace_trip_etrn_mirror_candidates($records);
-    $canDraft=workspace_role_matrix_can('trip.etrn.prepare');
+    $statuses=workspace_trip_etrn_status_entries($table);
     foreach ($data['rows'] as $key=>&$row) {
         $id=$row['rowIndex'];
         $record=$records[$id]??null;
@@ -228,10 +247,12 @@ function workspace_trip_etrn_rows(array $data): array {
         if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
         $stage=workspace_trip_etrn_stage($doc,$owner);
         $cancelled=!empty($row['tripCancelled']);
-        $canPrepare=$owner==='dltk' && $canDraft && !$cancelled;
-        $action=!$foreign && (($doc && $doc['phase']!=='discarded') || $canPrepare || $owner!=='dltk');
+        $action=!$foreign && (!$cancelled || $stage['label']!=='');
         $row['values']['DW']=(string)$id;
-        $row['values']['DY']=workspace_trip_etrn_cell_label($owner,$stage,$canPrepare,$cancelled);
+        $label=workspace_trip_etrn_cell_label($stage,$action,$cancelled);
+        $status=workspace_trip_etrn_cell_status($label,$statuses);
+        $row['values']['DY']=$status['label'];
+        $row['catalogFills']['DY']=$status['fill'];
         $row['tripEtrnAction']=$action ? (int)$record['id'] : null;
         $row['rowActions']=false;
     }
@@ -262,31 +283,20 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
     $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $cancelled=workspace_trip_cancelled_name(workspace_string($trip['A']??''));
+    $issuerVisible=workspace_can('field','DX','view',$table['id']) && workspace_can('field','AA','view',$table['id']);
+    $issuer=$trip['tripEtrnIssuer']??'';
+    $issuer=$issuerVisible && is_string($issuer) && isset(WORKSPACE_ETRN_ISSUERS[$issuer]) ? $issuer : '';
+    $issuerEditable=!$cancelled && in_array($doc['phase']??null,[null,'discarded'],true)
+        && workspace_role_matrix_can('trip.etrn.prepare') && $issuerVisible && workspace_can('field','DX','edit',$table['id']);
     $canDraft=$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && !$cancelled;
     $diadoc=workspace_trip_etrn_diadoc_enabled();
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+($diadoc ? WORKSPACE_ETRN_DIADOC_FIELDS : []);
-    $observerDetails=$routeDetails=$operators=$sourceLabels=[];
-    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators) : [];
+    $diadocUnavailable=false;
+    $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
+    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,$diadoc,$sourceLabels,$partyCards) : [];
     if ($canDraft && $diadoc) {
         $sources['waybillDate']='';
         $sources['orderNumber']=$sources['orderDate']='';
-        foreach (['driverPhone'=>'Q','consigneePhone'=>'L'] as $name=>$column) {
-            $raw=workspace_can('field',$column,'view',$table['id']) ? trim(workspace_string($trip[$column]??'')) : '';
-            $sources[$name]=preg_match('/^\+?[0-9 ()-]{7,20}$/D',$raw) ? $raw : '';
-        }
-        $driverCatalog=vitrine_catalog_links($table)['P']['id']??null;
-        if ($driverCatalog && $sources['driver']!=='' && workspace_fleet_trip_documents_can_view((int)$table['id'])
-            && workspace_can('catalog',(string)$driverCatalog,'view',$table['id'])) {
-            $permit=wquery("SELECT d.license_number,d.license_issued FROM record_references r
-                JOIN catalog_entries e ON e.id=r.entry_id AND e.catalog_id=? AND e.active=1
-                JOIN fleet_driver_documents d ON d.driver_id=e.id WHERE r.record_id=? AND r.field_key='P'",
-                [$driverCatalog,$record['id']])->fetch();
-            if ($permit && preg_match('/^\s*(\d{4})[\h-]*(\d{6})\s*$/D',$permit['license_number'],$license)) {
-                $sources['driverLicenseSeries']=$license[1];
-                $sources['driverLicenseNumber']=$license[2];
-                $sources['driverLicenseDate']=$permit['license_issued']??'';
-            }
-        }
         foreach (['origin','destination'] as $name) {
             preg_match('/^\s*(\d{6})(?:\D|$)/u',$sources[$name],$postal);
             $sources[$name.'Zip']=$postal[1]??'';
@@ -314,15 +324,18 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     if ($canDraft && in_array($doc['phase']??null,[null,'local','pending','discarded'],true)) {
         $refresh=$refreshParties && !workspace_trip_etrn_identity()['demo'] && ($doc['phase']??null)!=='pending';
-        $sources=workspace_trip_etrn_enrich_parties($sources,$operators,$refresh,$sourceLabels);
+        $sources=workspace_trip_etrn_enrich_parties($sources,$operators,$refresh,$sourceLabels,$diadocUnavailable);
     }
     $saved=$canDraft && $doc ? json_decode($doc['fields'],true,32,JSON_THROW_ON_ERROR) : [];
     unset($saved['observers']);
     $manualSources=$canDraft ? workspace_trip_etrn_manual_sources($sources,$record,$routeDetails) : [];
     $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
-    $draftSources=[$sources,$manualSources,$observerDetails];
     $columnLabels=array_column($table['columns'],'label','letter');
     [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
+    $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
+    $partyUpdates=$editable ? workspace_trip_etrn_catalog_candidates($partyCards,$sources,$values,$sourceLabels) : [];
+    $draftSources=[$sources,$manualSources,$observerDetails,$partyUpdates];
+    $partySyncKey=$partyUpdates ? hash('sha256',wjson([(int)$record['id'],$partyUpdates])) : null;
     $fields=[];
     foreach ($canDraft ? $definitions : [] as $name=>[$label,$column,$required]) {
         if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
@@ -340,15 +353,18 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         }
     }
     $stage=workspace_trip_etrn_stage($doc,$owner);
+    $label=workspace_trip_etrn_cell_label($stage,true,$cancelled);
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources,$observerDetails,$routeDetails])),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
-        'stage'=>$stage,'statusLabel'=>workspace_trip_etrn_cell_label($owner,$stage,$canDraft,$cancelled),
+        'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
+        'stage'=>$stage,'statusLabel'=>workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
+        'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
         'fields'=>(object)$fields,'observers'=>$observerDetails,'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
-        'editable'=>$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true),
+        'editable'=>$editable,'cancelled'=>$cancelled,'partySyncKey'=>$partySyncKey,
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
-        'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,
+        'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,'diadocUnavailable'=>$diadocUnavailable,
         'diadocDraft'=>!empty($doc['diadoc_message_id'])];
 }
 
@@ -503,6 +519,9 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             $documentInput['diadocXml']=workspace_trip_etrn_diadoc_xml($effective);
         }
         $documentInput=wjson($documentInput);
+        if ($form['issuer']==='' && $form['issuerEditable']) {
+            $fresh=workspace_trip_etrn_store_issuer($table,$fresh,'dltk','');
+        }
         if (!$current) {
             wquery('INSERT INTO trip_etrn_drafts (record_id,operation_id,box_id,phase,fields,document_input,actor_id) VALUES (?,?,?,?,?,?,?)',
                 [$id,workspace_trip_etrn_operation_id(),$identity['box'],$next,wjson($stored),$documentInput,$actor]);
@@ -554,6 +573,59 @@ function workspace_trip_etrn_trial_resolve(array $doc,string $sourceRevision): b
     return true;
 }
 
+function workspace_trip_etrn_store_issuer(array $table,array $record,string $issuer,string $previous): array {
+    $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+    $trip['tripEtrnIssuer']=$issuer;
+    $record['values_json']=wjson($trip);
+    wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[$record['values_json'],$record['id']]);
+    workspace_audit(['tableId'=>$table['id'],'recordId'=>$record['id'],'row'=>$record['row_num'],'column'=>'DX',
+        'label'=>'Оформитель ЭТрН','before'=>WORKSPACE_ETRN_ISSUERS[$previous]??'','after'=>WORKSPACE_ETRN_ISSUERS[$issuer],
+        'action'=>'edit','category'=>'trip-etrn-issuer']);
+    return $record;
+}
+
+function workspace_trip_etrn_set_issuer(array $table,array $record,array $body): array {
+    workspace_role_matrix_require('trip.etrn.prepare');
+    $issuer=$body['issuer']??null;
+    $previous=$body['previous']??null;
+    if (array_diff_key($body,['intent'=>true,'issuer'=>true,'previous'=>true])
+        || !is_string($issuer) || !isset(WORKSPACE_ETRN_ISSUERS[$issuer]) || !is_string($previous)) {
+        throw new ApiError('etrn_issuer','Выберите, кто оформляет ЭТрН.',422);
+    }
+    return workspace_transaction(static function() use ($table,$record,$issuer,$previous): array {
+        $fresh=wquery('SELECT * FROM records WHERE table_id=? AND id=? AND archived=0 FOR UPDATE',
+            [$table['id'],$record['id']])->fetch();
+        if (!$fresh) throw new ApiError('not_found','Рейс не найден.',404);
+        $view=workspace_trip_etrn_view($table,$fresh);
+        if (!$view['issuerEditable']) throw new ApiError('forbidden','Оформителя по этому рейсу нельзя изменить.',403);
+        if ($view['issuer']===$issuer) return ['issuer'=>$issuer];
+        if ($view['issuer']!==$previous) throw new ApiError('etrn_revision','Оформитель уже изменён. Откройте актуальную форму.',409);
+        workspace_trip_etrn_store_issuer($table,$fresh,$issuer,$previous);
+        return ['issuer'=>$issuer];
+    });
+}
+
+function workspace_trip_etrn_sync_parties(array $table,array $record,array $body): array {
+    workspace_role_matrix_require('trip.etrn.prepare');
+    $key=$body['key']??null;
+    if (array_diff_key($body,['intent'=>true,'key'=>true]) || !is_string($key) || !preg_match('/^[a-f0-9]{64}$/D',$key)) {
+        throw new ApiError('etrn_data','Проверьте запрос на заполнение реквизитов ЭДО.',422);
+    }
+    return workspace_transaction(static function() use ($table,$record,$key): array {
+        $fresh=wquery('SELECT * FROM records WHERE table_id=? AND id=? AND archived=0 FOR UPDATE',
+            [$table['id'],$record['id']])->fetch();
+        if (!$fresh) throw new ApiError('not_found','Рейс не найден.',404);
+        $sources=null;
+        $view=workspace_trip_etrn_view($table,$fresh,$sources);
+        if ($view['partySyncKey']===null || !hash_equals($view['partySyncKey'],$key)) {
+            throw new ApiError('etrn_revision','Реквизиты изменились. Откройте актуальную форму.',409);
+        }
+        $saved=0;
+        foreach ($sources[3] as $candidate) $saved+=(int)workspace_trip_etrn_save_catalog_party($candidate);
+        return ['saved'=>$saved,'skipped'=>count($sources[3])-$saved];
+    });
+}
+
 function workspace_trip_etrn_endpoint(): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
@@ -567,7 +639,7 @@ function workspace_trip_etrn_endpoint(): never {
     header('Cache-Control: no-store');
     if ($method==='GET') {
         $draftSources=null;
-        $view=workspace_trip_etrn_view($table,$record,$draftSources,!isset($_GET['title']));
+        $view=workspace_trip_etrn_view($table,$record,$draftSources,!isset($_GET['title']) && !isset($_GET['issuerOnly']));
         if (isset($_GET['title'])) {
             $title=$_GET['title'];
             $events=array_values(array_filter($view['stage']['history'],static fn(array $event): bool=>$event['title']===$title));
@@ -577,5 +649,10 @@ function workspace_trip_etrn_endpoint(): never {
         }
         json_response($view);
     }
-    json_response(workspace_with_access_snapshot(static fn()=>workspace_trip_etrn_save($table,$record,wbody())));
+    $body=wbody();
+    json_response(workspace_with_access_snapshot(static fn()=>match($body['intent']??null) {
+        'syncParties'=>workspace_trip_etrn_sync_parties($table,$record,$body),
+        'setIssuer'=>workspace_trip_etrn_set_issuer($table,$record,$body),
+        default=>workspace_trip_etrn_save($table,$record,$body),
+    }));
 }

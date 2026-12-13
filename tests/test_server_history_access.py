@@ -9,6 +9,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which('php'), 'PHP is required for history policy checks')
 class HistoryPolicyTest(unittest.TestCase):
+    def test_carrier_kpp_uses_the_same_permission_in_history_as_in_the_directory(self):
+        source = """
+function workspace_role_matrix_can($permission): bool {
+    return $permission==='trip.etrn' && $GLOBALS['allow'];
+}
+require $argv[1];
+$details=['carrierDetails'=>['B'=>'7700000001','kpp'=>'770001001']];
+$GLOBALS['allow']=false;
+if (workspace_history_catalog_requisites($details)!==['carrierDetails'=>['B'=>'7700000001']]) exit(1);
+if (workspace_history_catalog_requisites(null)!==null || workspace_history_catalog_requisites('text')!=='text') exit(2);
+$GLOBALS['allow']=true;
+if (workspace_history_catalog_requisites($details)!==$details || $details['carrierDetails']['kpp']!=='770001001') exit(3);
+"""
+        result = subprocess.run(
+            ['php', '-r', source, str(ROOT / 'app/local-admin/src/WorkspaceHistoryAccess.php')],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_trip_placement_is_projected_for_history_without_mutating_the_stored_value(self):
         source = """
 function workspace_table($slug): array {

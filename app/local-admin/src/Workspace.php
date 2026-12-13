@@ -324,7 +324,7 @@ function workspace_trip_view_columns(array $columns,string $view,bool $includeAd
         return $ordered;
     }
     $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
-    if ($view!=='') $omitted[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
+    if ($view!=='') array_push($omitted,WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,'DX');
     $byLetter=array_diff_key($byLetter,array_fill_keys($omitted,true));
     $ordered=[];
     foreach (WORKSPACE_TRIP_VIEW_COLUMNS[$view]??[] as $letter) {
@@ -337,8 +337,10 @@ function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']!=='vyvoz') return $grid;
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
-    if ($view==='etrn') workspace_trip_etrn_require($grid);
-    else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
+    if ($view==='etrn') {
+        require_once __DIR__.'/WorkspaceTripEtrn.php';
+        workspace_trip_etrn_require($grid);
+    } else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
     return workspace_trip_view_layout($grid,$view);
 }
 
@@ -386,6 +388,13 @@ function workspace_table(?string $slug=null): array {
             $column['label']=$labels[$column['letter']]??$column['label'];
         }
         unset($column);
+        $issuerPosition=array_search('AA',array_column($t['columns'],'letter'),true);
+        if ($issuerPosition!==false && !in_array($_GET['archive']??null,['1','all'],true) && workspace_role_matrix_can('trip.etrn')
+            && workspace_can('field','AA','view',$t['id']) && workspace_can('field','U','view',$t['id'])
+            && workspace_can('field','F','view',$t['id']) && workspace_can('field','H','view',$t['id'])) {
+            array_splice($t['columns'],$issuerPosition+1,0,[['letter'=>'DX','label'=>'Оформитель ЭТрН',
+                'tripEtrnIssuer'=>true,'filter'=>false,'export'=>false,'readOnly'=>'Откройте карточку оформителя.']]);
+        }
         $observerPosition=array_search('AG',array_column($t['columns'],'letter'),true);
         if ($observerPosition!==false) {
             require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
@@ -890,6 +899,8 @@ function workspace_api(string $path): never {
         $limit=max(1,min(100,(int)($_GET['limit']??50)));$rows=wquery('SELECT h.*,t.title AS table_title,t.slug AS table_slug FROM change_history h LEFT JOIN table_definitions t ON t.id=h.table_id WHERE '.implode(' AND ',$where).' ORDER BY h.id DESC LIMIT '.($limit+1),$args)->fetchAll();$more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$events=[];
         $fleetDocuments=workspace_fleet_catalog('fleet-drivers')>0;
         foreach($rows as $r){if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))continue;
+            if ($r['category']==='trip-etrn-issuer' && (!workspace_role_matrix_can('trip.etrn')
+                || !workspace_history_field_visible($r,'AA') || !workspace_history_field_visible($r,'DX'))) continue;
             $isInternational=$r['table_slug']===WORKSPACE_INTERNATIONAL_TABLE;
             if ($isInternational && $r['field_key']!==null && !workspace_history_field_visible($r,$r['field_key'])) continue;
             if ($r['table_slug']==='vyvoz') {
@@ -928,8 +939,8 @@ function workspace_api(string $path): never {
                 && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
                 $r['before_value']=$r['after_value']=null;
             }
-            $before=json_decode($r['before_value']??'null',true);
-            $after=json_decode($r['after_value']??'null',true);
+            $before=workspace_history_catalog_requisites(json_decode($r['before_value']??'null',true));
+            $after=workspace_history_catalog_requisites(json_decode($r['after_value']??'null',true));
             if ($isInternational && !workspace_history_catalog_visible($r,$before,$after)) continue;
             if ($isInternational && $r['category']==='catalog-order' && is_array($after['_historySource']??null)) {
                 $after=$after['position'];

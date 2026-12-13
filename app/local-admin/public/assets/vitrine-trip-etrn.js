@@ -38,26 +38,45 @@
       'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','directives','redirectPhone','signer','signerPosition'],true],
-    ['Параметры машины и прицепа',['vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity',
+    ['Тягач и прицеп',['vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity',
       'trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity'],true],
   ];
   const forwarderOptions = [{value:'',label:'Уточнить'},{value:'Да',label:'Да'},{value:'Нет',label:'Нет'}];
   const loaderOptions = [{value:'',label:'Выберите'},{value:'1',label:'Грузоотправитель'},{value:'2',label:'Другая организация'}];
   const ownerOptions = [...loaderOptions,{value:'3',label:'Не установлен'}];
   const fieldLabels = {
-    forwarder:'Грузоотправитель — экспедитор',
+    forwarder:'Экспедитор',
     origin:'Адрес погрузки',
     destination:'Адрес выгрузки',
-    cargoName:'Наименование груза',
-    cargoPlaces:'Мест в строке груза',
+    cargoName:'Наименование',
+    cargoPlaces:'Мест в строке',
+    gross:'Брутто, кг', net:'Нетто, кг',
+    consignorInn:'ИНН отправителя', consignorKpp:'КПП отправителя', consignorEdo:'ID ЭДО отправителя',
+    consignorPhone:'Тел. отправителя', carrierPhone:'Тел. перевозчика',
+    consigneeInn:'ИНН получателя', consigneeKpp:'КПП получателя', consigneeEdo:'ID ЭДО получателя',
+    consigneePhone:'Тел. получателя', customerPhone:'Тел. заказчика',
+    loadingParty:'Кто грузит', weightMethod:'Метод взвешивания',
+    originRegion:'Регион погрузки', originCity:'Город погрузки', originStreet:'Улица погрузки', originBuilding:'Дом погрузки',
+    destinationRegion:'Регион выгрузки', destinationCity:'Город выгрузки', destinationStreet:'Улица выгрузки', destinationBuilding:'Дом выгрузки',
+    driverLicenseSeries:'Серия ВУ', driverLicenseNumber:'Номер ВУ', driverLicenseDate:'Дата выдачи ВУ',
+    containerCode:'Код вида тары', loadingArrival:'Прибытие на погрузку', loadingDeparture:'Убытие с погрузки',
+    loadingPlaces:'Мест при погрузке', loadingTimezone:'Смещение UTC',
+    loaderName:'Орг. погрузки', loaderInn:'ИНН исполнителя', loaderPhone:'Тел. исполнителя',
+    loadingOwnerMode:'Владелец места', loadingOwnerName:'Имя владельца', loadingOwnerInn:'ИНН владельца',
+    loadingOwnerPhone:'Тел. владельца', loadingOwnerReason:'Почему неизвестен',
+    directives:'Указания отправителя', redirectPhone:'Тел. для переадресации', signerPosition:'Должность',
+    vehicleModel:'Марка тягача', vehicleOwnership:'Владение тягачом', vehicleMaxWeight:'Грузоподъёмн. тягача, т',
+    trailerModel:'Марка прицепа', trailerOwnership:'Владение прицепом', trailerMaxWeight:'Грузоподъёмн. прицепа, т',
   };
   const missingHelp = {
     cargoPlaces:'Из колонки «Места».',
     gross:'Из поля «Вес груза (нетто)».',
+    net:'Из поля нетто в колонке AI.',
     carrierEdo:'Из карточки перевозчика.',
     consigneeEdo:'Из справочника «Контрагенты ЭДО».',
     customerContract:'Из действующего договора заказчика.',
   };
+  const issuerOptions = [{value:'dltk',label:'ДЛТК'},{value:'client',label:'Клиент'}];
 
   function node(tag, content, className) {
     const element = document.createElement(tag);
@@ -69,6 +88,7 @@
   async function getResult(state, body) {
     const url = new URL(dialog.dataset.etrnUrl, location.href);
     url.searchParams.set('recordId',state.recordId);
+    if (state.issuerOnly) url.searchParams.set('issuerOnly','1');
     const options = {signal: state.controller.signal};
     if (body) Object.assign(options, {
       method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(body),
@@ -79,6 +99,25 @@
       throw Object.assign(new Error(result.error?.message ?? 'Не удалось прочитать данные ЭТрН.'),
         {status:response.status,field:result.error?.details?.field,reopened:result.error?.details?.reopened,
           reviewSources:result.error?.details?.reviewSources});
+    }
+    return result;
+  }
+
+  async function loadForm(state) {
+    let result = await getResult(state);
+    let skipped = false;
+    if (!state.issuerOnly && result.partySyncKey && active===state) {
+      try {
+        const sync = await getResult(state,{intent:'syncParties',key:result.partySyncKey});
+        skipped = Boolean(sync.skipped);
+        result = await getResult(state);
+      } catch (problem) {
+        if (problem.status===409 && active===state) result = await getResult(state);
+        else skipped = true;
+      }
+    }
+    if (skipped && active===state) {
+      window.PlanexNotifications?.show({tone:'warning',message:'Проверьте связанные карточки. Часть реквизитов не записалась в справочник.'});
     }
     return result;
   }
@@ -129,15 +168,15 @@
   function render(state, result) {
     state.result = result;
     state.inputs = new Map();
+    state.progress = [];
     const date = result.date?.split('-').reverse().join('.');
     summary.textContent = ['Рейс '+result.row,result.container,date,result.trial ? 'Учебный контур' : ''].filter(Boolean).join(' · ');
     summary.hidden = false;
-    status.textContent = result.editable && !result.stage.label ? '' : result.statusLabel;
+    status.textContent = result.statusLabel;
+    state.issuerPicker = null;
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
-    if (result.owner==='unknown') {
-      status.append(node('small',' · Сверьте грузоотправителя в «Основном». Если поле недоступно, передайте номер рейса ответственному.','cell-muted'));
-    }
+    if (result.diadocUnavailable && !state.issuerOnly) status.append(node('small',' · Диадок не отвечает','cell-muted'));
     status.hidden = !status.textContent;
     renderActions(state);
     save.textContent = result.phase==='pending' ? 'Проверить создание' : result.diadoc ? 'Создать черновик в Диадоке' : 'Сохранить черновик';
@@ -161,6 +200,23 @@
       history.append(item);
     }
     renderTitle(state);
+    if (state.issuerOnly || result.owner==='unknown' && result.issuerEditable) {
+      if (result.issuerEditable) {
+        const initial = issuerOptions.some(option=>option.value===result.owner) ? result.owner : '';
+        const picker = window.VitrineSelect.create(issuerOptions,initial,{searchable:false,showLabels:true,floating:true});
+        picker.field.id = 'trip-etrn-issuer';
+        picker.field.setAttribute('aria-required','true');
+        picker.field.setAttribute('aria-label','Оформитель ЭТрН');
+        const wrap = node('div',null,'vitrine-invoice-party');
+        const label = node('label','Оформитель ЭТрН *','field-label');
+        label.htmlFor = picker.field.id;
+        wrap.append(label,picker.element);
+        fields.append(wrap);
+        state.issuerPicker = picker;
+      }
+      renderActions(state);
+      return;
+    }
     if (!result.editable) {
       if (result.phase==='local' && !result.trial) status.textContent += ' · внешний черновик недоступен';
       const cargo = [['Мест в строке груза',result.mirroredCargo?.cargoPlaces],
@@ -173,14 +229,17 @@
       const addresses = result.route.deliveries.map(address=>[address]);
       fields.append(disclosureList('Точки выгрузки ('+addresses.length+')',addresses));
     }
-    if (result.observers.length) {
-      const observerRows = result.observers.map(observer=>[observer.label,observer.operator]);
-      fields.append(disclosureList('Наблюдатели ('+observerRows.length+')',observerRows));
-    }
   }
 
   function renderActions(state) {
     const confirming = Boolean(state.confirmDiscard);
+    if (state.issuerOnly || state.issuerPicker) {
+      close.textContent = state.issuerPicker ? 'Отмена' : 'Закрыть';
+      save.textContent = 'Сохранить оформителя';
+      save.hidden = !state.issuerPicker;
+      discard.hidden = discardConfirm.hidden = true;
+      return;
+    }
     close.textContent = confirming || state.result.editable ? 'Отмена' : 'Закрыть';
     save.hidden = confirming || (!state.result.editable && !state.result.canRetry);
     discard.hidden = confirming || !state.result.canDiscard;
@@ -203,9 +262,9 @@
     (shown ? close : discard.hidden ? close : discard).focus();
   }
 
-  function disclosureList(title, rows) {
+  function disclosureList(title, rows, grouped=true) {
     const disclosure = node('details',null,'vitrine-invoice-party');
-    disclosure.name = 'trip-etrn-details';
+    if (grouped) disclosure.name = 'trip-etrn-details';
     const caption = node('summary',title);
     caption.tabIndex = 0;
     const list = node('ol');
@@ -218,18 +277,66 @@
     for (const [title,names,collapsed] of groups) {
       const section = node(collapsed ? 'details' : 'section',null,'vitrine-invoice-party');
       const heading = node(collapsed ? 'summary' : 'h3',title);
+      const progress = node('strong');
+      progress.dataset.etrnProgress = '';
+      heading.append(' ',progress);
+      if (names.includes('cargoName')) section.dataset.etrnCompact = 'cargo';
+      if (names.includes('loadingPlan')) section.dataset.etrnCompact = 'transport';
       if (collapsed) {
         section.name = 'trip-etrn-details';
         heading.tabIndex = 0;
       }
-      section.toggleAttribute('data-etrn-party-details',names.includes('carrierEdo'));
+      const partyDetails = names.includes('carrierEdo');
+      section.toggleAttribute('data-etrn-party-details',partyDetails);
       const block = node('div',null,'vitrine-invoice-party-fields');
       section.append(heading,block);
-      for (const name of names) {
-        const field = result.fields[name];
-        if (field) block.append(renderField(state,name,field));
+      const visible = names.filter(name=>result.fields[name]);
+      for (const name of visible) block.append(renderField(state,name,result.fields[name]));
+      if (partyDetails && result.fields.observers) {
+        const rows = result.observers.map(({label,inn,operator})=>[label,inn && !label.includes(inn) ? inn : '',operator]);
+        const observers = disclosureList('Наблюдатели ('+rows.length+')',rows,false);
+        observers.dataset.etrnObservers = '';
+        observers.append(node('p','Добавляются в «Основном», столбец AG.'));
+        if (!rows.length) observers.querySelector('ol').remove();
+        section.append(observers);
       }
-      if (block.childElementCount) fields.append(section);
+      if (visible.length) {
+        state.progress.push({names:visible,element:progress});
+        fields.append(section);
+      }
+    }
+    updateProgress(state);
+  }
+
+  function updateProgress(state) {
+    const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    const customer = value('forwarder')==='Да' || Boolean(value('customer') || value('customerInn'));
+    const trailer = Boolean(value('trailer'));
+    const driverInn = Boolean(value('driverInn'));
+    const inactive = new Set([
+      ...(!customer ? ['customer','customerInn','customerKpp','customerContract','customerPhone'] : []),
+      ...(!trailer ? ['trailer','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity'] : []),
+      ...(driverInn ? ['driverLicenseSeries','driverLicenseNumber','driverLicenseDate'] : ['driverInn']),
+      ...(value('loaderMode')!=='2' ? ['loaderName','loaderInn','loaderPhone'] : []),
+      ...(value('loadingOwnerMode')!=='2' ? ['loadingOwnerName','loadingOwnerInn','loadingOwnerPhone'] : []),
+      ...(value('loadingOwnerMode')!=='3' ? ['loadingOwnerReason'] : []),
+    ]);
+    for (const party of ['consignor','carrier','consignee','customer']) {
+      if (/^\d{12}$/.test(value(party+'Inn'))) inactive.add(party+'Kpp');
+    }
+    for (const name of ['loaderName','loaderInn','loaderPhone','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
+      'loadingOwnerReason','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']) {
+      const wrapper = state.inputs.get(name)?.input.closest('.vitrine-invoice-field');
+      if (wrapper) wrapper.hidden = inactive.has(name) && !value(name) && !wrapper.contains(document.activeElement);
+    }
+    for (const {names,element} of state.progress) {
+      const applicable = names.filter(name=>!inactive.has(name));
+      const filled = applicable.filter(name=>Boolean(value(name))).length;
+      const complete = filled===applicable.length;
+      const percent = complete ? 100 : Math.floor(100*filled/applicable.length);
+      element.textContent = `Заполнено ${percent}%`;
+      element.setAttribute('aria-label',`Заполнено ${filled} из ${applicable.length} полей, ${percent}%`);
+      element.classList.toggle('is-complete',complete);
     }
   }
 
@@ -268,6 +375,7 @@
       set = next => { input.value = next; };
     }
     input.id = 'trip-etrn-'+name;
+    input.setAttribute('aria-label',field.label);
     note.hidden = !note.textContent;
     note.id = input.id+'-hint';
     input.setAttribute('aria-describedby',note.id);
@@ -280,7 +388,17 @@
 
   function updateRow(state,result) {
     const button = document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]');
-    if (button && result.statusLabel) button.textContent = result.statusLabel;
+    if (!button) return;
+    if (state.issuerOnly) {
+      button.textContent = issuerOptions.find(option=>option.value===result.issuer)?.label ?? 'Выбрать';
+      return;
+    }
+    if (!result.statusCell) return;
+    button.textContent = result.statusCell.label;
+    const cell = button.closest('td');
+    if (result.statusCell.fill) cell.style.setProperty('--catalog-fill',result.statusCell.fill);
+    else cell.style.removeProperty('--catalog-fill');
+    window.VitrineDisplay?.paintCell(cell);
   }
 
   function reviewSources(state,current,updates) {
@@ -291,13 +409,15 @@
     for (const [name,value] of Object.entries(updates)) {
       if (!state.changedFields.has(name)) state.inputs.get(name)?.set(value);
     }
+    updateProgress(state);
     const changed = Array.from(state.changedFields).map(name=>current.fields[name]?.label).filter(Boolean);
     const target = Array.from(state.changedFields).map(name=>state.inputs.get(name)?.input).find(Boolean);
     return {changed,target};
   }
 
   async function open(button) {
-    const state = {recordId:button.dataset.tripEtrnRecord,button,controller:new AbortController(),busy:false};
+    const state = {recordId:button.dataset.tripEtrnRecord,issuerOnly:button.hasAttribute('data-trip-etrn-issuer'),
+      button,controller:new AbortController(),busy:false};
     active = state;
     status.textContent = 'Загрузка…';
     summary.hidden = false;
@@ -308,27 +428,41 @@
     close.removeAttribute('aria-describedby');
     fields.hidden = false;
     fields.replaceChildren();
-    dialog.querySelector('h2').textContent = 'ЭТрН · Т1';
+    dialog.querySelector('h2').textContent = state.issuerOnly ? 'Оформитель ЭТрН' : 'ЭТрН · Т1';
     dialog.showModal();
     status.focus();
     try {
-      const result = await getResult(state);
+      const result = await loadForm(state);
       if (active!==state) return;
       render(state,result);
-      (state.inputs.values().next().value?.input ?? (status.hidden ? close : status)).focus();
+      (state.issuerPicker?.field ?? state.inputs.values().next().value?.input ?? (status.hidden ? close : status)).focus();
     } catch (problem) {
-      if (active===state) showError(problem.message,state.inputs?.get(problem.field)?.input);
+      if (active===state) {
+        status.hidden = true;
+        showError(problem.message,state.inputs?.get(problem.field)?.input);
+      }
     }
   }
 
   const events = scope?.signal ? {signal:scope.signal} : undefined;
+  function refreshProgress() {
+    if (active?.progress?.length) updateProgress(active);
+  }
+  form.addEventListener('input',refreshProgress);
+  form.addEventListener('change',refreshProgress);
   document.addEventListener('click',event => {
-    const button = event.target.closest('[data-trip-etrn-record]');
-    if (button && !dialog.open) open(button);
-  },events);
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || dialog.open) return;
+    const cell = event.target.closest('[data-edit-cell]:is([data-column="DY"],[data-column="DX"])');
+    const button = cell?.querySelector('[data-trip-etrn-record]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.VitrineGrid?.select(cell);
+    open(button);
+  },{...events,capture:true});
   document.addEventListener('keydown',event => {
     const target = event.target.closest('[data-trip-etrn-record]');
-    const cell = event.target.closest('[data-edit-cell][data-column="DY"]');
+    const cell = event.target.closest('[data-edit-cell]:is([data-column="DY"],[data-column="DX"])');
     const button = target ?? cell?.querySelector('[data-trip-etrn-record]');
     const activate = target ? ['Enter',' '].includes(event.key) : event.key==='Enter';
     if (button && activate && !dialog.open) {
@@ -367,7 +501,7 @@
 
   scope?.repeat(async () => {
     const state = active;
-    if (!state?.result || state.busy || state.confirmDiscard || state.result.editable || state.result.canRetry) return;
+    if (!state?.result || state.busy || state.issuerOnly || state.issuerPicker || state.confirmDiscard || state.result.editable || state.result.canRetry) return;
     try {
       const current = await getResult(state);
       if (active!==state || state.busy || state.confirmDiscard
@@ -387,7 +521,34 @@
   form.addEventListener('submit',async event => {
     event.preventDefault();
     const state = active;
-    if (!state?.result || state.busy || state.confirmDiscard || (!state.result.editable && !state.result.canRetry)) return;
+    if (!state?.result || state.busy || state.confirmDiscard) return;
+    if (state.issuerPicker) {
+      const issuer = state.issuerPicker.resolveValue();
+      if (!issuer) {
+        showError('Выберите, кто оформляет ЭТрН.',state.issuerPicker.field);
+        return;
+      }
+      error.hidden = true;
+      state.busy = save.disabled = close.disabled = true;
+      try {
+        await getResult(state,{intent:'setIssuer',issuer,previous:state.result.issuer});
+        if (active!==state) return;
+        const result = await loadForm(state);
+        if (active!==state) return;
+        updateRow(state,result);
+        if (state.issuerOnly) dialog.close();
+        else {
+          render(state,result);
+          (state.inputs.values().next().value?.input ?? status).focus();
+        }
+      } catch (problem) {
+        if (active===state) showError(problem.message,state.issuerPicker?.field);
+      } finally {
+        state.busy = save.disabled = close.disabled = false;
+      }
+      return;
+    }
+    if (!state.result.editable && !state.result.canRetry) return;
     const updates = {};
     for (const [name,input] of state.inputs) {
       const value = input.value();

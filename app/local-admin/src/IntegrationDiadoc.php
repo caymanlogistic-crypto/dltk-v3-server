@@ -15,6 +15,9 @@ function diadoc_sync_start(): DateTimeImmutable {
 }
 
 function integration_diadoc_http(string $url, array $headers, ?string $post=null, int $limit=16777216): string {
+    if (!function_exists('curl_init')) {
+        throw new IntegrationServiceError('unavailable','На сервере недоступен HTTP-клиент интеграций.');
+    }
     $body='';
     $handle=curl_init($url);
     $options=[
@@ -58,12 +61,13 @@ function integration_diadoc_access(bool $enabled, ?int $version=null, bool $refr
     };
     $current=integrations_read()[$provider];
     $read($current);
-    if (!$refresh && ($current['oidc']['expires']??0)>time()+120) return $current['oidc']['access'];
-    $state=integrations_edit(static function(array $state) use ($provider,$read,$refresh,$current): array {
+    $currentAccess=integration_diadoc_cached_access($current);
+    if (!$refresh && $currentAccess!==null) return $currentAccess;
+    $state=integrations_edit(static function(array $state) use ($provider,$read,$refresh,$currentAccess): array {
         $entry=$state[$provider];
         $read($entry);
-        if (($entry['oidc']['expires']??0)>time()+120
-            && (!$refresh || ($entry['oidc']['access']??null)!==($current['oidc']['access']??null))) return $state;
+        $access=integration_diadoc_cached_access($entry);
+        if ($access!==null && (!$refresh || $access!==$currentAccess)) return $state;
         $keys=$entry['keys'];
         $response=integration_diadoc_json(integration_diadoc_http('https://identity.kontur.ru/connect/token',
             ['Accept: application/json','Content-Type: application/x-www-form-urlencoded'],
@@ -82,6 +86,12 @@ function integration_diadoc_access(bool $enabled, ?int $version=null, bool $refr
         return $state;
     });
     return $state[$provider]['oidc']['access'];
+}
+
+function integration_diadoc_cached_access(array $entry): ?string {
+    $access=$entry['oidc']['access']??null;
+    return ($entry['oidc']['expires']??0)>time()+120 && is_string($access)
+        && preg_match('/^[A-Za-z0-9._~+\/=\-]{8,8192}$/D',$access) ? $access : null;
 }
 
 function integration_diadoc_request(string $access,string $path,array $params=[],?array $post=null,bool $binary=false): array|string {
