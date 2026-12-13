@@ -62,6 +62,37 @@ $read=diadoc_carrier_extended_workbook_services($road,4260000);
 check_workbook_services(array_column($read,'amountMinor')===[4000000,260000]
     && $read[1]['label']==='Пробег за МКАД' && $read[1]['fields']===[] && $read[1]['type']==='review',
     'Use the monetary group total; omit the zero template row, retain the unmapped service');
+$preview=diadoc_carrier_rate_proposals(['services'=>$read]);
+check_workbook_services($preview['carrierRates']===[['container'=>'ABCD1234567','date'=>'2026-12-09',
+    'baseMinor'=>4000000,'extraMinor'=>260000,'amountMinor'=>4260000,'fields'=>['Y','CW','CX'],'sourceRows'=>[0,1]]]
+    && array_column($preview['services'],'amountMinor')===[4000000,260000]
+    && array_column($preview['services'],'fields')===[[],[]], 'Propose one rate and preserve the original amounts');
+$base=$read[0];
+$extra=$read[1];
+$idle=diadoc_carrier_service_item('Простой',90000,$base['container'],$base['date'],'register');
+$preview=diadoc_carrier_rate_proposals(['services'=>[$base,$extra,$idle]]);
+check_workbook_services($preview['carrierRates'][0]['amountMinor']===4260000 && $preview['services'][2]===$idle,
+    'Idle remains a separate charge');
+check_workbook_services(diadoc_carrier_rate_proposals($preview)===$preview,'A second projection has the same result');
+foreach ([
+    [$base,$base,$extra],
+    [$base,array_replace($extra,['date'=>'2026-12-10'])],
+    [$base,array_replace($extra,['container'=>'EFGH1234567'])],
+    [$base,array_replace($extra,['dateTo'=>'2026-12-10'])],
+    [$base,array_replace($extra,['amountMinor'=>null])],
+    [$base,array_replace($extra,['label'=>'Плановый пробег'])],
+    [$base,array_replace($base,['date'=>null]),array_replace($extra,['date'=>null])],
+    [$base,array_replace($base,['date'=>null]),$extra],
+    [$base,array_replace($base,['dateTo'=>'2026-12-10']),$extra],
+] as $unclear) {
+    check_workbook_services(!isset(diadoc_carrier_rate_proposals(['services'=>$unclear])['carrierRates']),
+        'Ambiguous, missing or unrelated positions are never combined');
+}
+check_workbook_services(isset(diadoc_carrier_rate_proposals(['services'=>[
+    $base,array_replace($base,['date'=>'2026-12-11','dateTo'=>'2026-12-12']),$extra,
+]])['carrierRates']),'An unrelated date range does not block the rate');
+$revoked=['services'=>$read,'serviceReview'=>'revoked'];
+check_workbook_services(diadoc_carrier_rate_proposals($revoked)===$revoked,'Revoked history stays unchanged');
 $bad=$road;
 $bad[0]['rows'][2][6]='21';
 check_workbook_services(diadoc_carrier_extended_workbook_services($bad,4260000)===[],'Kilometers times tariff must equal the surcharge');

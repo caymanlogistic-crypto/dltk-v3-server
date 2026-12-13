@@ -40,13 +40,21 @@ function vitrine_apply_trip_view(array $data): array {
             $data['columns']=array_values(array_filter($data['columns'],static fn(array $column): bool=>
                 workspace_vitrine_field_visible($column,$data['table']['id'])));
             $data=workspace_trip_etrn_rows($data);
-        }
+        } elseif (($data['table']['tripView']??null)==='ezz') $data=workspace_ezz_project_grid($data);
     }
     return $data;
 }
 
 function vitrine_rows_endpoint(): never {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new ApiError('method','Доступен только просмотр.',405);
+    if (($_GET['tripView']??null)==='ezz' && ($_GET['table']??null)==='vyvoz') {
+        workspace_ezz_require(workspace_table('vyvoz'),($_GET['archive']??null)==='1');
+        $extras=['statusOptions','quickOptions','tripTransportRow','tripServices','tripCharge','tripDriver',
+            'tripClientCopy','fleetDocuments','expenseVat','tripStorage','excelColumns'];
+        if (array_intersect_key($_GET,array_fill_keys($extras,true))) {
+            throw new ApiError('ezz_grid_only','Запрос относится к другому виду Автовывоза.',404);
+        }
+    }
     if (isset($_GET['statusOptions'])) vitrine_field_status_options_endpoint();
     if (isset($_GET['quickOptions'])) vitrine_quick_catalog_options();
     if (isset($_GET['tripTransportRow'])) {
@@ -109,7 +117,7 @@ function vitrine_rows_endpoint(): never {
         json_response(['value'=>$value]);
     }
     $data = $directory ? workspace_column_filtered_directory($directory,$ids)
-        : vitrine_apply_trip_view(vitrine_data($ids,($_GET['archive']??null)==='1',includeViewOptions:false));
+        : vitrine_workspace_view_data($ids,($_GET['archive']??null)==='1',false);
     if (($_GET['expenseVat']??null)==='1') {
         if ($directory!==null || $data['table']['slug']!=='vyvoz' || count($ids)!==1) {
             throw new ApiError('invalid_rows','Выберите один рейс Автовывоза.');
@@ -193,6 +201,15 @@ function vitrine_rows_endpoint(): never {
     $columnClass='vitrine_column_class';
     ob_start(); require __DIR__.'/../views/vitrine-rows.php'; $html=ob_get_clean();
     json_response(['html'=>$html,'rowIds'=>array_column($rows,'rowIndex')]);
+}
+
+function vitrine_workspace_view_data(?array $ids,bool $archive,bool $includeViewOptions=true): array {
+    $table=workspace_table();
+    if (workspace_ezz_requested($table)) {
+        workspace_ezz_require($table,$archive);
+        if ($ids!==null) $ids=array_keys(workspace_ezz_trips($table,$ids));
+    }
+    return vitrine_apply_trip_view(vitrine_data($ids,$archive,table:$table,includeViewOptions:$includeViewOptions));
 }
 
 function vitrine_validate_single_line(string $value, array $row, string $column): void {
@@ -610,6 +627,9 @@ function vitrine_save_cell_request(): never {
     if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
         throw new ApiError('readonly','Заполняйте Титул 1 в черновике.',403);
     }
+    if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='ezz') {
+        throw new ApiError('readonly','Заполняйте заказ-заявку в карточке ЭЗЗ.',403);
+    }
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
@@ -974,6 +994,11 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         }
         header('Cache-Control: no-store');
     }
+    if (!$terminalInvoiceView && !$carrierRegisterView && !$roleMatrixView && !$analyticsView
+        && !$ipReportsView && $onecView===null && !isset($_GET['catalog']) && !isset($_GET['quickCatalog'])
+        && ($_GET['tripView']??null)==='ezz' && ($_GET['table']??null)==='vyvoz') {
+        workspace_ezz_require(workspace_table('vyvoz'),($_GET['archive']??null)==='1');
+    }
     header('Vary: Accept',false);
     $eventCursor=workspace_realtime_restricted() ? 0
         : (int)wquery('SELECT COALESCE(MAX(id),0) FROM outbox_events')->fetchColumn();
@@ -1049,7 +1074,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
                 header('Location: '.app_url_path('/vitrine?'.http_build_query($query)),true,302);
                 return;
             }
-            $data = vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
+            $data = vitrine_workspace_view_data(null,($_GET['archive']??null)==='1');
         }
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             if (($_GET['storage']??null)==='1') {

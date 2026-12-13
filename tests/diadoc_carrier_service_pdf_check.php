@@ -10,6 +10,78 @@ function check_pdf_carrier_services(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$vatRows=<<<'TEXT'
+№
+Наименование
+товара
+Единица
+изме-
+рения
+Коли-
+чество
+Цена
+Налоговая
+ставка
+Сумма НДС
+Сумма
+1
+Организация автотранспортных услуг
+ABCD1234567
+усл
+1
+27 295.08
+22%
+6 004.92
+33 300.00
+2
+Доставка контейнера за МКАД
+ABCD1234567
+км
+35
+114.75
+22%
+883.61
+4 900.00
+Итого:
+31 311.47
+Сумма НДС:
+6 888.53
+Всего к оплате:
+38 200.00
+Всего наименований 2 на сумму 38200.00
+TEXT;
+$rows=diadoc_carrier_invoice_services($vatRows);
+$preview=diadoc_carrier_rate_proposals(['services'=>$rows]);
+check_pdf_carrier_services(array_column($rows,'amountMinor')===[3330000,490000]
+    && $preview['carrierRates'][0]['amountMinor']===3820000 && $preview['carrierRates'][0]['date']===null,
+    'Read the grouped VAT layout and retain the missing service date');
+$datedVat=str_replace('Организация автотранспортных услуг','Организация автотранспортных услуг дата перевозки 09.12.2026',$vatRows);
+$datedRows=diadoc_carrier_invoice_services($datedVat);
+check_pdf_carrier_services(array_column($datedRows,'date')===['2026-12-09',null]
+    && !isset(diadoc_carrier_rate_proposals(['services'=>$datedRows])['carrierRates']),
+    'An explicit date in the raw VAT layout cannot be paired with an undated surcharge');
+$legacyRows=$datedRows;
+$legacyRows[0]['date']=null;
+check_pdf_carrier_services(!isset(diadoc_carrier_rate_proposals(['services'=>$legacyRows])['carrierRates']),
+    'The text date prevents treating a legacy cached position as undated');
+$wrongDateRows=$datedRows;
+$wrongDateRows[0]['date']=$wrongDateRows[1]['date']='2026-12-10';
+check_pdf_carrier_services(!isset(diadoc_carrier_rate_proposals(['services'=>$wrongDateRows])['carrierRates']),
+    'An explicit date that conflicts with the stored date cannot generate a combined rate');
+$sameDateVat=str_replace('Доставка контейнера за МКАД','Доставка контейнера за МКАД дата перевозки 09.12.2026',$datedVat);
+$sameDateRates=diadoc_carrier_rate_proposals(['services'=>diadoc_carrier_invoice_services($sameDateVat)])['carrierRates']??[];
+check_pdf_carrier_services(count($sameDateRates)===1 && $sameDateRates[0]['date']==='2026-12-09'
+    && $sameDateRates[0]['amountMinor']===3820000,'The raw VAT layout combines explicitly matching dates');
+
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('114.75','114.70',$vatRows))===[],
+    'Reject a unit price beyond rounding tolerance');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('6 888.53','6 988.53',$vatRows))===[],
+    'Reject inconsistent VAT totals');
+$conflict=diadoc_carrier_service_item('Автоперевозка ABCD1234567 дата перевозки 09.12.2026 дата перевозки 10.12.2026',
+    3330000,'ABCD1234567',null,'invoice');
+check_pdf_carrier_services(!isset(diadoc_carrier_rate_proposals(['services'=>[$conflict,$rows[1]]])['carrierRates']),
+    'Conflicting explicit dates are not treated as an undated position');
+
 $wrapped=<<<'TEXT'
 Счёт № 15 от 10 декабря 2026 г.
 № Товары (работы, услуги) Кол-во Ед. Цена Сумма
