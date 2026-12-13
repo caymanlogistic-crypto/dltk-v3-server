@@ -32,7 +32,7 @@
 
 ## Испытательная копия
 
-Применить `deploy/client_invoice_templates.sql`, затем `deploy/trip_client_billing.sql`. Приложению нужны SELECT, INSERT и UPDATE на `trip_client_billing`, SELECT, INSERT и DELETE на `trip_client_billing_sources` и `trip_client_billing_claims` и текущие права на таблицы шаблонов и черновиков.
+Применить `deploy/client_invoice_templates.sql`, затем `deploy/trip_client_billing.sql`. Приложению нужны SELECT, INSERT и UPDATE на `trip_client_billing`, SELECT, INSERT и DELETE на `trip_client_billing_sources` и `trip_client_billing_claims` и текущие права на таблицы шаблонов и черновиков. На контуре, где ещё нет таблицы client_invoice_drafts, сначала примените deploy/client_invoice_templates.sql. Рабочей роли нужны SELECT, INSERT, UPDATE на client_invoice_drafts и trip_client_billing, а также SELECT, INSERT, DELETE на trip_client_billing_sources и trip_client_billing_claims.
 
 В приватном каталоге учебного экземпляра `trip-client-billing-products.json` содержит соответствия ключей начислений UUID услуг 1С. Ключ уровня клиента задаётся ID справочника. Для утверждённых общих соответствий предусмотрен `default`. Сервис проверяет, что позиция активна в номенклатуре и присутствует в применяемом шаблоне.
 
@@ -40,7 +40,7 @@
 
 ## Тестовая 1С и ящик Диадока
 
-Для стенда с реальными испытательными вызовами используйте `TRIP_BILLING_TRANSPORT=onec-demo` и `TRIP_BILLING_DIADOC_BOX_ID` с разрешённым GUID ящика. Требуются действующие подключения `onec-demo` и `diadoc`. HTTPS-маршрут 1С берётся из настроек интеграции. Для HTTPS-сервера дополнительно включите `TRIP_BILLING_SERVER_DEMO=1` в приватном профиле. Этот режим также работает с Демо 1С и создаёт в Диадоке только черновики без получателя. Счета доступны через штатную вкладку и API исключительно суперадмину.
+Для стенда с реальными испытательными вызовами используйте `TRIP_BILLING_TRANSPORT=onec-demo` и `TRIP_BILLING_DIADOC_BOX_ID` с разрешённым GUID ящика. Требуются действующие подключения `onec-demo` и `diadoc`. HTTPS-маршрут 1С берётся из настроек интеграции. Для HTTPS-сервера дополнительно включите `TRIP_BILLING_SERVER_DEMO=1` в приватном профиле. Этот режим также работает с Демо 1С и создаёт в Диадоке только черновики без получателя. На сервере подтверждённая отметка «Акт Пор = Да» нужна в обеих очередях и при подготовке счёта. Счета доступны через штатную вкладку и API исключительно суперадмину.
 
 Чтобы ограничить конкретный прогон выделенными рейсами, укажите их внутренние идентификаторы через запятую в `TRIP_BILLING_DEMO_RECORD_IDS`. Ограничение применяется к очереди, подготовке и доступу к связанным черновикам.
 

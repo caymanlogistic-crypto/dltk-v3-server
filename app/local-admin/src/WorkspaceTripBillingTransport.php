@@ -12,12 +12,18 @@ function trip_billing_fixture_enabled(): bool {
         && str_starts_with($runtime['APP_SESSION_COOKIE'],'dltk_v3_qa_');
 }
 
+function trip_billing_server_demo_enabled(): bool {
+    $runtime=runtime_config();
+    return ($runtime['TRIP_BILLING_TRANSPORT']??'')==='onec-demo'
+        && parse_url($runtime['APP_URL'],PHP_URL_SCHEME)==='https' && ($_SERVER['HTTPS']??null)==='on'
+        && ($runtime['TRIP_BILLING_SERVER_DEMO']??'')==='1';
+}
+
 function trip_billing_demo_enabled(): bool {
     $runtime=runtime_config();
     $app=parse_url($runtime['APP_URL']);
     $local=in_array($app['host']??null,['localhost','127.0.0.1'],true);
-    $server=($app['scheme']??null)==='https' && ($_SERVER['HTTPS']??null)==='on'
-        && ($runtime['TRIP_BILLING_SERVER_DEMO']??'')==='1';
+    $server=trip_billing_server_demo_enabled();
     return ($runtime['TRIP_BILLING_TRANSPORT']??'')==='onec-demo'
         && ($local || $server)
         && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di',$runtime['TRIP_BILLING_DIADOC_BOX_ID']??'')===1;

@@ -82,6 +82,9 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
     $ids=$options['ids']??[];
     $terminal=($options['group']??null)==='terminal';
     $where='r.table_id=? AND r.archived=0';
+    if (trip_billing_server_demo_enabled()) {
+        $where.=" AND LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.AQ'))))='да'";
+    }
     $args=[(int)workspace_client_grid_catalog()['id'],$table['id']];
     $demoScope=trip_billing_demo_record_scope();
     if ($demoScope!==null) {
