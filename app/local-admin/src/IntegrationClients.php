@@ -224,8 +224,10 @@ function integration_dadata_suggest_addresses(string $apiKey, string $address, i
         $result=['address'=>$formatted];
         foreach ([
             'postal_code'=>'postal_code','country'=>'country','region'=>'region_with_type','city'=>'city_with_type',
-            'city_district'=>'city_district_with_type','settlement'=>'settlement_with_type','street'=>'street_with_type',
-            'house'=>'house','block'=>'block','flat'=>'flat','fias_id'=>'fias_id','fias_level'=>'fias_level',
+            'area'=>'area_with_type','city_area'=>'city_area','city_district'=>'city_district_with_type',
+            'settlement'=>'settlement_with_type','street'=>'street_with_type',
+            'house'=>'house','block'=>'block','block_type'=>'block_type','flat'=>'flat','fias_id'=>'fias_id','fias_level'=>'fias_level',
+            'region_kladr_id'=>'region_kladr_id','settlement_area'=>'planning_structure_with_type',
             'latitude'=>'geo_lat','longitude'=>'geo_lon',
         ] as $key=>$field) {
             $result[$key]=$data[$field]??null;

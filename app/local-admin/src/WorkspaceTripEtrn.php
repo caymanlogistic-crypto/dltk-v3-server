@@ -310,11 +310,12 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+($diadoc ? WORKSPACE_ETRN_DIADOC_FIELDS : []);
     $diadocUnavailable=false;
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
+    $observerSources=[];
     $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,$diadoc,
         $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending') : [];
     if ($canDraft && $diadoc) {
-        $sources['waybillDate']='';
-        $sources['orderNumber']=$sources['orderDate']='';
+        $sources['waybillDate']=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
+        $sourceLabels['waybillDate']='Дата подготовки Т1';
         foreach (['origin','destination'] as $name) {
             preg_match('/^\s*(\d{6})(?:\D|$)/u',$sources[$name],$postal);
             $sources[$name.'Zip']=$postal[1]??'';
@@ -342,7 +343,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     if ($canDraft && in_array($doc['phase']??null,[null,'local','pending','discarded'],true)) {
         $refresh=$refreshParties && !workspace_trip_etrn_identity()['demo'] && ($doc['phase']??null)!=='pending';
+        if ($diadoc) $sources=workspace_trip_etrn_enrich_addresses($sources,$refresh,$sourceLabels);
         $sources=workspace_trip_etrn_enrich_parties($sources,$operators,$refresh,$sourceLabels,$diadocUnavailable);
+        $observerSources=workspace_trip_etrn_enrich_observers($observerDetails,$partyCards,$refresh,$sourceLabels,$diadocUnavailable);
     }
     $saved=$canDraft && $doc ? json_decode($doc['fields'],true,32,JSON_THROW_ON_ERROR) : [];
     unset($saved['observers']);
@@ -351,7 +354,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $columnLabels=array_column($table['columns'],'label','letter');
     [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
     $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
-    $partyUpdates=$editable ? workspace_trip_etrn_catalog_candidates($partyCards,$sources,$values,$sourceLabels) : [];
+    $partyUpdates=$editable ? workspace_trip_etrn_catalog_candidates($partyCards,$sources+$observerSources,
+        $values+$observerSources,$sourceLabels) : [];
     $draftSources=[$sources,$manualSources,$observerDetails,$partyUpdates];
     $partySyncKey=$partyUpdates ? hash('sha256',wjson([(int)$record['id'],$partyUpdates])) : null;
     $fields=[];
@@ -372,13 +376,15 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     $stage=workspace_trip_etrn_stage($doc,$owner);
     $label=workspace_trip_etrn_cell_label($stage,true,$cancelled);
+    $publicObserverFields=['label'=>true,'inn'=>true,'operator'=>true,'kpp'=>true];
+    if (workspace_can('field',WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,'view',$table['id'])) $publicObserverFields['participantId']=true;
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources,$observerDetails,$routeDetails])),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
         'stage'=>$stage,'statusLabel'=>workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
         'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
         'fields'=>(object)$fields,'observers'=>array_map(static fn(array $observer): array=>
-            array_intersect_key($observer,['label'=>true,'inn'=>true,'operator'=>true]),$observerDetails),
+            array_intersect_key($observer,$publicObserverFields),$observerDetails),
         'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
         'editable'=>$editable,'cancelled'=>$cancelled,'partySyncKey'=>$partySyncKey,
