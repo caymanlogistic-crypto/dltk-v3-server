@@ -160,12 +160,14 @@
       "colorGroup": "blue"
     },
     {
-      "letter": "AB",
+      "letter": "AC",
+      "displayLetter": "AB",
       "label": "ATA (ETA другим цветом/шрифтом)",
       "help": "календарь"
     },
     {
-      "letter": "AC",
+      "letter": "AB",
+      "displayLetter": "AC",
       "label": "ETA",
       "colorGroup": "blue"
     },

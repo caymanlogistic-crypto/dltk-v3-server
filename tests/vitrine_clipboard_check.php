@@ -604,6 +604,13 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
 
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalRegisters.php';
 $internationalColumns=array_column(workspace_international_register_columns('main'),null,'letter');
+verify($internationalColumns['AC']['displayLetter']==='AB' &&
+    $internationalColumns['AC']['label']==='ATA (ETA другим цветом/шрифтом)' &&
+    !isset($internationalColumns['AC']['colorGroup']) &&
+    $internationalColumns['AB']['displayLetter']==='AC' &&
+    $internationalColumns['AB']['label']==='ETA' && $internationalColumns['AB']['colorGroup']==='blue' &&
+    array_search('AC',array_keys($internationalColumns),true)<array_search('AB',array_keys($internationalColumns),true),
+    'International keeps original actual and estimated arrival keys with the new display order');
 verify($internationalColumns['W']['label']==='SD / авто-вывоз ДЛТК' &&
     $internationalColumns['W']['editor']==='pickup' && $internationalColumns['X']['label']==='маршрут заявки' &&
     !isset($internationalColumns['X']['editor']),
