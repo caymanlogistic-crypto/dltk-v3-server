@@ -6,6 +6,17 @@ require_once __DIR__.'/IntegrationKontur.php';
 require_once __DIR__.'/IntegrationDiadoc.php';
 require_once __DIR__.'/IntegrationIpReports.php';
 
+const INTEGRATION_DATABASE_DUMPS_PROVIDER='database-dump';
+const INTEGRATION_DATABASE_DUMPS_TITLE='Дамп БД';
+const INTEGRATION_DATABASE_DUMPS_OUTCOMES=[
+    'ok'=>'Успешно', 'running'=>'Создаётся архив', 'interrupted'=>'Копирование прервано',
+    'storage'=>'Ошибка резервного копирования',
+];
+
+function integration_connection_dump_outcome(string $outcome): string {
+    return INTEGRATION_DATABASE_DUMPS_OUTCOMES[$outcome]??$outcome;
+}
+
 function integration_connection_outcome(string $outcome,bool $kontur): string {
     $labels=$kontur ? INTEGRATION_KONTUR_OUTCOMES : INTEGRATION_ONEC_OUTCOMES;
     if ($kontur) $labels+=['subscription'=>'Подписка на API недоступна'];
