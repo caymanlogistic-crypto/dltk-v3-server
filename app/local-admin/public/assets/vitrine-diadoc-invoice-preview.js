@@ -8,6 +8,7 @@
   const retry=dialog.querySelector('[data-diadoc-preview-retry]');
   const footer=dialog.querySelector('[data-diadoc-preview-footer]');
   const archive=dialog.querySelector('[data-diadoc-preview-archive]');
+  const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const close=dialog.querySelector('.modal-close');
   const request=scope?.request ?? window.fetch.bind(window);
@@ -28,7 +29,10 @@
     status.textContent='Загружаем документы…';
     retry.hidden=true;
     footer.hidden=true;
+    archive.hidden=true;
     archive.removeAttribute('href');
+    bundle.hidden=true;
+    bundle.removeAttribute('href');
     files.replaceChildren();
     files.hidden=true;
     try {
@@ -43,7 +47,7 @@
         const row=document.createElement('li');
         const preview=document.createElement('a');
         preview.textContent=file.format ? file.name+' · '+file.format : file.name;
-        preview.href=url({preview:file.index,version:item.archiveVersion});
+        preview.href=file.previewUrl??url({preview:file.index,version:item.archiveVersion});
         preview.target='_blank';
         preview.rel='noopener';
         preview.className='vitrine-cell-link';
@@ -52,10 +56,17 @@
         files.append(row);
       }
       files.hidden=!files.children.length;
-      status.textContent=files.hidden
+      status.textContent=item.needsRegister ? 'Нужен реестр.' : (files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
-        : '';
+        : '');
+      if (item.bundleUrl) {
+        bundle.href=item.bundleUrl;
+        bundle.hidden=false;
+        footer.hidden=false;
+      }
       if (item.archive && item.archiveVersion) {
+        archive.hidden=false;
+        archive.textContent=item.bundleUrl ? 'Архив сообщения Диадока' : 'Скачать комплект Диадока';
         archive.href=url({archive:'1',version:item.archiveVersion});
         footer.hidden=false;
       }

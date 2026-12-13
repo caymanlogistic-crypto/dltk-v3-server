@@ -7,6 +7,12 @@ require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocSync.php';
 
 try {
+    if (in_array('--invoice-preview-backfill',$argv,true)) {
+        require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceRecognition.php';
+        $previewIndex=diadoc_original_invoice_preview_backfill();
+        fwrite(STDOUT,wjson(['diadocInvoicePreviewIndex'=>$previewIndex]).PHP_EOL);
+        exit($previewIndex['error']===0 ? 0 : 1);
+    }
     $invoiceDrain=in_array('--invoice-drain',$argv,true);
     $invoiceOffline=in_array('--invoice-offline',$argv,true);
     $invoiceOnly=$invoiceDrain || $invoiceOffline || in_array('--invoice-only',$argv,true);

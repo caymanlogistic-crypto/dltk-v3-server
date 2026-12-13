@@ -31,6 +31,7 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         $labels['C']=$invoiceBucket==='carriers' ? 'Перевозчик' : 'Поставщик';
         $labels['E']='ИНН поставщика';
         $labels['F']='Оригинал';
+        if ($invoiceBucket==='unclassified') $labels['G']='Решение';
     }
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
