@@ -461,6 +461,22 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         if ($value!=='') workspace_expense_vat_gross($value,'gross','none');
         return [];
     }
+    if (!empty($data['table']['internationalRegisters'])) {
+        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+        $value=workspace_international_register_value($data['table']['slug'],$column,$value);
+        if ($data['table']['slug']===WORKSPACE_INTERNATIONAL_TABLE && $column==='W') return [];
+        if ($value!=='' && ($column==='D' || ($data['table']['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && $column==='T')) &&
+            !in_array($value,$target['choices'][$column]??[],true)) {
+            if ($sourceRow!==null && ($source['table']??null)===$data['table']['slug'] &&
+                vitrine_verified_table_copy($data['table'],$column,$value,$source,[$sourceRow])!==null &&
+                vitrine_trip_copy_row_visible($data['table'],$sourceRow)) {
+                return ['legacyCatalogPaste'=>true];
+            }
+            throw new ApiError('invalid_reference','Выберите значение из списка.');
+        }
+        if ($value!=='' && $genericBinding!==null &&
+            workspace_international_catalog_accepts_details($data['table']['slug'],$column,$value,(int)$genericBinding)) return [];
+    }
     $normalized = $compact ? vitrine_compact_input($value,$compactKind) : null;
     if ($compactKind==='documentDate' && $normalized===null && $sourceRow!==null &&
         ($source['table']??null)===$data['table']['slug'] &&
@@ -834,7 +850,10 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     $statusId = null;
     if ($body['column']==='A' && !$body['reset'] && $body['value']!=='') {
         foreach ($data['statuses'] as $status) if (vitrine_status_key($status['name'])===vitrine_status_key($body['value'])) { $statusId=$status['id']; $body['value']=$status['name']; }
-        if ($statusId===null && $body['value']!==$original && $body['value']!==($current['values']['A']??'')) throw new ApiError('unknown_status','Выберите статус из справочника или добавьте новый в «Цвета ячеек → Статусы».');
+        if ($statusId===null && $body['value']!==$original && $body['value']!==($current['values']['A']??'')) {
+            throw new ApiError('unknown_status',workspace_international_table($data['table']['slug'])
+                ? 'Выберите статус из списка.' : 'Выберите статус из справочника или добавьте новый в «Цвета ячеек → Статусы».');
+        }
     }
     $orderEdit=[];
     if (array_key_exists('orderStatus',$body)) {
@@ -1009,9 +1028,18 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
             require_once __DIR__.'/WorkspaceIpReports.php';
             $ipReport=workspace_ip_reports_page($_GET);
+        } elseif ($directory) {
+            $data = workspace_column_filtered_directory($directory);
         } else {
-            $data = $directory ? workspace_column_filtered_directory($directory)
-                : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
+            if (array_key_exists('archive',$_GET) && workspace_international_table(workspace_requested_table_slug())) {
+                $table=workspace_table();
+                $query=$_GET;
+                unset($query['archive']);
+                $query['table']=$table['slug'];
+                header('Location: '.app_url_path('/vitrine?'.http_build_query($query)),true,302);
+                return;
+            }
+            $data = vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
         }
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             if (($_GET['storage']??null)==='1') {

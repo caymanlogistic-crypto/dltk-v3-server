@@ -73,8 +73,8 @@ function workspace_current_role_codes(): array {
     if ($codes!==null) return $codes;
     $assigned=wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
         [workspace_current_user()['id']])->fetchAll(PDO::FETCH_COLUMN);
-    return $codes=in_array(WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,$assigned,true)
-        ? [WORKSPACE_INTERNATIONAL_SENIOR_MANAGER] : $assigned;
+    $international=array_values(array_intersect($assigned,workspace_international_role_codes()));
+    return $codes=$international ?: $assigned;
 }
 function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
@@ -374,12 +374,18 @@ function workspace_trip_view_layout(array $grid,string $view): array {
     return $grid;
 }
 
+function workspace_requested_table_slug(): string {
+    return is_string($_GET['table']??null) ? $_GET['table']
+        : (workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz');
+}
+
 function workspace_table(?string $slug=null): array {
-    $slug=$slug??(is_string($_GET['table']??null) ? $_GET['table']
-        : (workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz'));
+    $slug=$slug??workspace_requested_table_slug();
     $t=wquery('SELECT * FROM table_definitions WHERE slug=?',[$slug])->fetch();if(!$t)throw new ApiError('table_not_found','Таблица не найдена.',404);
     $t['id']=(int)$t['id'];workspace_require('table',(string)$t['id'],'view',$t['id']);$t['columns']=json_decode($t['columns_json'],true);
     $t['title']=workspace_table_display_title($t['slug'],$t['title']);
+    $t['internationalRegisters']=workspace_international_table($t['slug']) &&
+        isset(workspace_international_resources()['tables'][WORKSPACE_INTERNATIONAL_REQUESTS]);
     if ($t['slug']==='vyvoz') {
         $t['defaultHiddenColumns']=['AN'];
         $labels=['J'=>'Вес (брутто)','AI'=>'Вес груза (нетто)','AK'=>'Характеристики',
@@ -483,6 +489,7 @@ function workspace_vyvoz_manifest_index_visible(): bool {
 }
 
 function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,bool $ignoreToolbar=false): array {
+    if ($archive || ($_GET['archive']??null)==='all') workspace_require_table_archive($t['slug']);
     $query='';
     $toolbar=[];
     if ($t['slug']==='vyvoz' && !$ignoreToolbar) {
@@ -512,7 +519,7 @@ function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,
     $baseFilter="WHERE r.table_id=? AND r.archived=? $filter";
     $baseRows="FROM records r $baseFilter";
     $visibleRows="$baseRows ORDER BY row_num DESC".$limit;
-    if (!$ignoreToolbar && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE && ($search=workspace_vyvoz_filter('q'))!=='') {
+    if (!$ignoreToolbar && workspace_international_table($t['slug']) && ($search=workspace_vyvoz_filter('q'))!=='') {
         return workspace_search_visible_grid($t,$baseRows,$args,$search,$archive,$fullPeriod ? null : WORKSPACE_MANIFEST_LIMIT);
     }
     $conditions=[];
@@ -587,10 +594,17 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     if (!$archive && $table['slug']==='international') {
         require_once __DIR__.'/WorkspaceInternationalDates.php';
         $order=workspace_international_date_order($table,$ids);
+        if (!empty($table['internationalRegisters']) && workspace_can('field','B','view',$table['id'])) {
+            require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+            $order['internationalRequestChoices']=workspace_international_request_choices();
+        }
         if (workspace_can('table',(string)$table['id'],'edit',$table['id'])) {
             $order['tripGeneralDrafts']=workspace_vitrine_flat_draft_slots($table);
         }
         return $order+$state;
+    }
+    if (!$archive && $table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && workspace_can('table',(string)$table['id'],'edit',$table['id'])) {
+        $state['tripGeneralDrafts']=workspace_vitrine_flat_draft_slots($table);
     }
     if ($archive || $table['slug']!=='vyvoz') return ['rowIds'=>$ids]+$state;
     $grid=workspace_trip_view_grid($table);
@@ -607,13 +621,13 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
 
 
 function workspace_vitrine_supports_row_selection(string $slug): bool {
-    return in_array($slug,['vyvoz',WORKSPACE_INTERNATIONAL_TABLE],true);
+    return $slug==='vyvoz' || workspace_international_table($slug);
 }
 
 function workspace_vitrine_flat_draft_slots(array $table): array {
     return match ($table['slug']) {
         'vyvoz'=>workspace_trip_general_draft_keys($table['id']),
-        WORKSPACE_INTERNATIONAL_TABLE=>range(-1,-10),
+        WORKSPACE_INTERNATIONAL_TABLE,WORKSPACE_INTERNATIONAL_REQUESTS=>range(-1,-10),
         default=>[],
     };
 }
@@ -631,6 +645,11 @@ function workspace_create_record(array $table,?string $tripDate=null,?string $di
     $current=$displayDay===null ? $values : $values+['tripClipboardDay'=>$displayDay];
     if ($intentionalBlank) $current['tripIntentionalBlank']=true;
     if ($tripStatus!==null) $current['A']=$tripStatus['name'];
+    if ($table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) {
+        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+        $current=workspace_international_new_request($table,$current);
+        $values=$current;
+    }
     wquery('INSERT INTO records(table_id,row_num,values_json,baseline_json) VALUES(?,?,?,?)',[$table['id'],$row,wjson($current),wjson($values)]);
     $recordId=(int)workspace_db()->lastInsertId();
     workspace_audit(['tableId'=>$table['id'],'recordId'=>$recordId,'row'=>$row,'action'=>'create','category'=>'row','after'=>$values]);
@@ -683,7 +702,7 @@ function workspace_event(string $type,array $payload): int {
 const WORKSPACE_RAW_EVENTS_ALLOWED = 'NOT EXISTS (SELECT 1 FROM access_rules)';
 const WORKSPACE_RAW_USER_ALLOWED = "NOT EXISTS (
     SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
-    WHERE ur.user_id=u.id AND r.code='".WORKSPACE_INTERNATIONAL_SENIOR_MANAGER."')";
+    WHERE ur.user_id=u.id AND r.code IN ('".WORKSPACE_INTERNATIONAL_SENIOR_MANAGER."','".WORKSPACE_INTERNATIONAL_LOGIST."','".WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST."'))";
 
 function workspace_raw_event_visibility(): string {
     $sql=file_get_contents(__DIR__.'/../../../config/workspace_raw_event_visibility.sql');
@@ -967,7 +986,9 @@ function workspace_api(string $path): never {
         json_response(workspace_reports(workspace_tables()));
     }
     if($path==='/api/workspace/row'&&$method==='POST'){
-        $b=wbody();$t=workspace_table();workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_begin();try{
+        $b=wbody();$t=workspace_table();workspace_require('table',(string)$t['id'],'edit',$t['id']);
+        if (in_array($b['action']??null,['archive','restore'],true)) workspace_require_table_archive($t['slug']);
+        workspace_begin();try{
             if(($b['action']??'')==='create'){$num=workspace_create_record($t);}
             else {
                 $num=(int)($b['row']??0);

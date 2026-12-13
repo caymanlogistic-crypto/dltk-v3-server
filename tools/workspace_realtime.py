@@ -52,7 +52,7 @@ ACTIVE_ACCOUNT = (
 RAW_EVENTS_ALLOWED = "NOT EXISTS (SELECT 1 FROM access_rules)"
 RAW_USER_ALLOWED = (
     "NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id "
-    "WHERE ur.user_id=u.id AND r.code='directory_intl_senior_manager')"
+    "WHERE ur.user_id=u.id AND r.code IN ('directory_intl_senior_manager','directory_intl_logist','directory_intl_groupage'))"
 )
 RAW_EVENT_VISIBILITY = (Path(__file__).resolve().parents[1]
                         / 'config/workspace_raw_event_visibility.sql').read_text(encoding='utf-8').strip()
@@ -97,7 +97,7 @@ def valid_cell_shape(cell):
 
 
 def validate_target(cell):
-    if not valid_cell_shape(cell) or cell['tableSlug'] == 'international': return False
+    if not valid_cell_shape(cell) or cell['tableSlug'] in ('international','international-requests'): return False
     db = connection()
     try:
         with db.cursor() as cur:
