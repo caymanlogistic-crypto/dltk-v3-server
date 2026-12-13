@@ -52,7 +52,7 @@ function workspace_db(): PDO {
 }
 function wquery(string $sql,array $args=[]): PDOStatement { $q=workspace_db()->prepare($sql);$q->execute($args);return $q; }
 function wjson(mixed $v): string {return json_encode($v,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);}
-function wbody(): array { $raw=file_get_contents('php://input',false,null,0,120000);$body=json_decode((string)$raw,true);if(!is_array($body))throw new ApiError('invalid_body','Некорректный запрос.');return $body; }
+function wbody(int $limit=120000): array { $raw=file_get_contents('php://input',false,null,0,$limit);$body=json_decode((string)$raw,true);if(!is_array($body))throw new ApiError('invalid_body','Некорректный запрос.');return $body; }
 function workspace_user(int $id): ?array {
     $u=wquery('SELECT u.id,u.login,u.name,u.active,u.auth_version,'.WORKSPACE_EMPLOYEE_ACCESS_PAUSED_SQL.
         ' AS access_paused FROM users u WHERE u.id=?',[$id])->fetch();if(!$u)return null;
@@ -770,6 +770,13 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
+        if (($_GET['catalog']??null)==='invoice-templates' && ($_GET['tab']??null)==='base') {
+            require_once __DIR__.'/WorkspaceClientInvoices.php';
+            client_invoice_catalog();
+            header('Cache-Control: no-store');
+            $grid=client_invoice_base_grid();
+            json_response(workspace_preferences($grid,$method==='POST'?wbody():null)+['columns'=>$grid['columns']]);
+        }
         if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'],true)) {
             require_once __DIR__.'/WorkspaceCrone.php';
             crone_require_admin();

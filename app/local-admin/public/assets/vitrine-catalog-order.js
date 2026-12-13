@@ -5,17 +5,22 @@
   const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
   const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   const cancelAnimationFrame = scope?.cancelFrame ?? window.cancelAnimationFrame.bind(window);
-  const body=document.getElementById('vitrine-rows');
+  const invoiceRows=document.querySelector('[data-invoice-base-order] [data-invoice-base-state]');
+  const body=invoiceRows??document.getElementById('vitrine-rows');
   const template=document.getElementById('vitrine-row-drag-template');
   const scroll=body?.closest('.vitrine-table-scroll');
   const tripOrder=scroll?.hasAttribute('data-trip-row-order');
+  const pointerOrder=Boolean(tripOrder || invoiceRows);
   const savedRowsOnly=scroll?.hasAttribute('data-trip-order-saved-only');
   const discountOrder=document.body.dataset.vitrineCatalog==='terminal-discounts';
-  if (!body || (!template && !tripOrder)) return;
+  if (!body || (!template && !pointerOrder)) return;
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   let source=null, marker=null, busy=false;
 
-  const activeRows='tr[data-row-number]:not([data-directory-archived])';
+  const activeRows=invoiceRows ? 'tr[data-invoice-grid-index]' : 'tr[data-row-number]:not([data-directory-archived])';
+  const rowUnit=row=>invoiceRows
+    ? row?.matches(activeRows) ? Number(row.dataset.rowNumber)-1 : undefined
+    : window.VitrineRows.tripDragUnit(row);
   const dragButton='button[data-quick-row-drag]';
   const findRow=id=>(tripOrder ? scroll : body).querySelector('tr[data-row-number="'+id+'"]');
   const ownMoves=new Map();
@@ -131,7 +136,7 @@
     const row=findRow(gesture.source);
     if (!row) return null;
     const rect=row.getBoundingClientRect();
-    const unit=window.VitrineRows.tripDragUnit(row);
+    const unit=rowUnit(row);
     if (unit===undefined || !rect.height) return null;
     const layer=document.createElement('div'), gap=document.createElement('div'), copy=document.createElement('div');
     layer.className='vitrine-trip-drag-preview';
@@ -179,11 +184,11 @@
     const last=preview.target;
     if (preview.dirty || plane.height!==preview.height || target?.boundary!==last?.boundary ||
         target?.slotKey!==last?.slotKey || target?.day!==last?.day) {
-      const layout=grid.tripDragLayout(gesture.source,target);
+      const layout=invoiceRows ? invoiceDragLayout(preview.unit,target) : grid.tripDragLayout(gesture.source,target);
       if (!layout) return;
       const shifts=new Map();
       for (const row of scroll.querySelectorAll('tbody > tr')) {
-        const unit=grid.tripDragUnit(row);
+        const unit=rowUnit(row);
         if (unit===undefined || unit===preview.unit) continue;
         const offset=layout.offset(unit);
         if (offset!==0) shifts.set(row,offset);
@@ -214,6 +219,7 @@
       if (y>=gapTop && y<gapTop+plane.height) return preview.target;
     }
     const target=plane.target;
+    if (invoiceRows) return target;
     if (!target?.day || target.row===Number(gesture.source) || target.slotKey===gesture.source ||
         (target.day!==gesture.date && !canChangeDay && !explainDateRestriction)) return null;
     if (blocksTransitMove(gesture.date,target.day,target.row)) return null;
@@ -222,8 +228,30 @@
         ![gesture.date,target.day].every(day=>/^20\d{2}-\d{2}-\d{2}$/.test(day))) return null;
     return target;
   }
+  function invoiceDragLayout(origin,target) {
+    const destination=target?.destination??origin;
+    return {destination,offset(unit) {
+      if (unit>origin && unit<=destination) return -1;
+      if (unit<origin && unit>=destination) return 1;
+      return 0;
+    }};
+  }
+
   function tripDragPlane(x,y) {
-    return window.VitrineRows.tripDragPlane(x,y,tripPreview?.dirty ? tripPreview.target : null);
+    if (!invoiceRows) return window.VitrineRows.tripDragPlane(x,y,tripPreview?.dirty ? tripPreview.target : null);
+    const top=body.getBoundingClientRect().top;
+    const origin=tripPreview?.unit??rowUnit(findRow(pointer.source));
+    const height=tripPreview?.size??findRow(pointer.source)?.offsetHeight;
+    const rows=[...body.querySelectorAll(activeRows)];
+    const inside=x>=pointer.left && x<pointer.right && y>=pointer.top && y<pointer.bottom;
+    if (!inside || !height || !rows.length || origin===undefined) return {inside,top,height,target:null};
+    const edge=(y-top)/height;
+    const index=Math.max(0,Math.min(rows.length-1,Math.floor(edge)));
+    const after=edge>=index+0.5;
+    const boundary=index+Number(after);
+    const destination=boundary-Number(origin<boundary);
+    const target=destination===origin ? null : {row:Number(rows[index].dataset.rowNumber),after,boundary,destination};
+    return {inside,top,height,target};
   }
   function tripPointerY({y,top,bottom}) {
     if (y<top) return top;
@@ -277,21 +305,24 @@
       return {selectionError:error.message || 'Не удалось прочитать выбранные рейсы.'};
     }
   }
-  if (tripOrder) {
+  if (pointerOrder) {
     scroll.addEventListener('pointerdown',event=>{
       const handle=event.target.closest(dragButton);
-      if (!handle || event.button!==0 || !event.isPrimary || busy || pointer || window.VitrineGrid.editing()) return;
+      if (!handle || event.button!==0 || !event.isPrimary || busy || pointer || gridEditing()) return;
       const row=handle.closest('tr');
-      if (!row.dataset.tripDate) return;
+      if (invoiceRows ? !row.matches(activeRows) : !row.dataset.tripDate) return;
       event.preventDefault();
-      const viewport=window.VitrineRows.rowViewport();
       const bounds=scroll.getBoundingClientRect();
+      const viewport=invoiceRows
+        ? {top:Math.max(bounds.top+scroll.clientTop,body.previousElementSibling.getBoundingClientRect().bottom),
+          bottom:bounds.bottom,right:bounds.right}
+        : window.VitrineRows.rowViewport();
       const left=bounds.left+scroll.clientLeft;
       pointer={...viewport,left,right:Math.min(viewport.right,left+scroll.clientWidth),
         bottom:Math.min(viewport.bottom,bounds.top+scroll.clientTop+scroll.clientHeight),
         id:event.pointerId,source:row.dataset.rowNumber,date:row.dataset.tripDate,
         x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false};
-      const keys=savedRowsOnly ? null : window.VitrineRange?.rowSelection();
+      const keys=invoiceRows || savedRowsOnly ? null : window.VitrineRange?.rowSelection();
       if (keys?.length>1 && keys.includes(pointer.source)) {
         pointer.grouped=true;
         if (canChangeDay) pointer.selected=selectedTrips(keys,pointer.date);
@@ -326,6 +357,7 @@
         previewGeometry(tripPreview.copy,'y',tripPreview.displayedGap);
       }
       stopPointer(Boolean(target));
+      if (target && invoiceRows) { void saveInvoiceMove(findRow(source),target); return; }
       if (target) saveMove(source,{target:target.row,
         ...(target.slotKey ? {draftSlot:Number(target.slotKey)} : {}),
         date:target.day,after:target.after,sourceDate:date},null,tripPreview,selected);
@@ -355,13 +387,13 @@
     departure++;
     busy=false;
     body.removeAttribute('data-quick-order-saving');
-    if (tripOrder) stopPointer();
+    if (pointerOrder) stopPointer();
   });
 
   body.addEventListener('dragstart',event=>{
     const handle=event.target.closest(dragButton);
     if (!handle) return;
-    if (tripOrder || busy || window.VitrineGrid.editing()) {
+    if (pointerOrder || busy || gridEditing()) {
       event.preventDefault();
       return;
     }
@@ -371,7 +403,7 @@
     event.dataTransfer.setData('text/plain',source);
   });
   body.addEventListener('dragover',event=>{
-    if (tripOrder) return;
+    if (pointerOrder) return;
     const target=targetFor(event.target,event.clientY,source);
     if (!target) {clearMarker();return;}
     event.preventDefault();
@@ -383,7 +415,7 @@
   });
   body.addEventListener('dragend',()=>{source=null;clearMarker();});
   body.addEventListener('drop',event=>{
-    if (tripOrder) return;
+    if (pointerOrder) return;
     const target=targetFor(event.target,event.clientY,source);
     if (!target || busy) return;
     event.preventDefault();
@@ -392,11 +424,30 @@
     clearMarker();
     saveMove(moved,{target:Number(target.row.dataset.rowNumber),after:target.after});
   });
-  (tripOrder ? scroll : body).addEventListener('keydown',event=>{
+  function gridEditing() {
+    return window.VitrineGrid.editing() || (invoiceRows && (body.dataset.invoiceBaseEditing==='1' ||
+      body.dataset.invoiceBaseBusy==='1' || document.getElementById('invoice-base-remove-dialog')?.open));
+  }
+
+  async function saveInvoiceMove(row,target) {
+    const targetRow=findRow(target.row);
+    if (!row || !targetRow || !active() || gridEditing()) { clearTripPreview(); return; }
+    busy=true;
+    const detail={row,target:targetRow,after:target.after};
+    try {
+      body.dispatchEvent(new CustomEvent('invoice-base-move',{detail}));
+      await detail.settlement;
+    } finally {
+      clearTripPreview();
+      busy=false;
+    }
+  }
+
+  (pointerOrder ? scroll : body).addEventListener('keydown',event=>{
     const button=event.target.closest(dragButton);
     if (!button || !['ArrowUp','ArrowDown'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
-    if (busy || pointer || window.VitrineGrid.editing()) return;
+    if (busy || pointer || gridEditing()) return;
     const row=button.closest('tr');
     const after=event.key==='ArrowDown';
     if (tripOrder) {
@@ -405,7 +456,9 @@
       return;
     }
     const target=after ? row.nextElementSibling : row.previousElementSibling;
-    if (target?.matches(activeRows)) saveMove(row.dataset.rowNumber,{target:Number(target.dataset.rowNumber),after},button);
+    if (!target?.matches(activeRows)) return;
+    if (invoiceRows) { void saveInvoiceMove(row,{row:Number(target.dataset.rowNumber),after}); return; }
+    saveMove(row.dataset.rowNumber,{target:Number(target.dataset.rowNumber),after},button);
   });
 
   async function saveMove(moved,destination,button,preview,selected) {
@@ -544,6 +597,7 @@
   }
   on(window,'vitrine-rows-updated',animateMoves);
   on(window,'vitrine-rows-updated',decorate);
+  if (invoiceRows) on(window,'vitrine-rows-updated',()=>{ if (pointer) stopPointer(); });
   if (tripOrder) on(window,'vitrine-rows-updated',()=>{
     if (tripPreview?.confirmed) {clearTripPreview();return;}
     if (!pointer) return;

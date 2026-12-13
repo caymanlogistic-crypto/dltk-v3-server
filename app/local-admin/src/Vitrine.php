@@ -929,7 +929,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $terminalInvoiceView=false,bool $carrierRegisterView=false,bool $terminalReceivedView=false,?string $diadocInvoiceTab=null): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $terminalInvoiceView=false,bool $carrierRegisterView=false,bool $terminalReceivedView=false,?string $diadocInvoiceTab=null,bool $invoiceTemplatesView=false): void {
     if (!$roleMatrixView && !$analyticsView && !$ipReportsView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !isset($_GET['catalog'])
         && ($_GET['table']??'vyvoz')==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
         require_once __DIR__.'/WorkspaceTripEtrn.php';
@@ -939,7 +939,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=!$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !$analyticsView && !$ipReportsView
+    $tripViewFragment=!$invoiceTemplatesView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !$analyticsView && !$ipReportsView
         && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
@@ -956,10 +956,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
         $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics', $ipReportsView=>'ip-reports',
-        ($terminalInvoiceView || $carrierRegisterView)=>null,
+        $invoiceTemplatesView=>'invoice-templates', ($terminalInvoiceView || $carrierRegisterView)=>null,
         default=>vitrine_directory_requested(),
     };
-    $embeddedCatalog = !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !$analyticsView && !$ipReportsView && isset($_GET['quickCatalog']);
+    $embeddedCatalog = !$invoiceTemplatesView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !$analyticsView && !$ipReportsView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {
@@ -999,6 +999,15 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
+        } elseif ($invoiceTemplatesView) {
+            $data['invoiceTemplates']=client_invoice_page($_GET);
+            if ($data['invoiceTemplates']['baseState']!==null) {
+                $data['table']=client_invoice_base_grid($data['invoiceTemplates']['editorClient']);
+                $data['columns']=$data['table']['columns'];
+                $data['preferences']=workspace_preferences($data['table']);
+            } else {
+                $data['table']=['id'=>0,'slug'=>'invoice-templates','title'=>'Шаблоны счетов','directoryKey'=>'invoice-templates','columns'=>[]];
+            }
         } elseif ($ipReportsView) {
             $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
             require_once __DIR__.'/WorkspaceIpReports.php';
