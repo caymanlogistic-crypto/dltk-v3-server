@@ -126,10 +126,12 @@
     const data = await response.json();
     if (!response.ok) {
       const error = new Error(data.error?.message || 'Не удалось обработать счёт.');
+      error.code = data.error?.code;
       error.field = data.error?.details?.field;
       error.line = data.error?.details?.line;
       error.row = data.error?.details?.row;
       if (data.error?.code === 'billing_requisites_changed') error.updatedDraft = data.error.details?.draft;
+      if (data.error?.code === 'billing_provider') error.providerDraft = data.error.details?.draft;
       throw error;
     }
     return data;
@@ -174,6 +176,15 @@
 
   function showError(error) {
     setBusy(false);
+    if (error.providerDraft) {
+      const previousStatus = state.onec;
+      state = error.providerDraft;
+      confirming = false;
+      editing = false;
+      markIssued(previousStatus);
+      render();
+      title.focus();
+    }
     if (error.updatedDraft) {
       state = error.updatedDraft;
       confirming = true;
@@ -323,7 +334,8 @@
       rejected:'Ошибка сохранения черновика Диадока.', saved:'Черновик Диадока сохранён.'
     };
     const status = [
-      state.transport ? 'Учебное подключение.' : 'Испытательное подключение для записи не настроено.',
+      state.demoTransport ? '1С ДЛТК (Демо). Черновик Диадока без отправки.'
+        : state.transport ? 'Учебное подключение.' : 'Испытательное подключение для записи не настроено.',
       confirmingRollback ? 'Черновик Диадока и счёт 1С будут отменены. После этого рейсы вернутся в очередь.'
         : state.rollback === 'done' ? 'Счёт отменён. Рейсы вернутся в очередь.'
         : state.rollback === 'onec' ? 'Черновик Диадока уже убран. Осталось отменить счёт в 1С.'
@@ -338,7 +350,7 @@
     close.hidden = editing || confirming || confirmingRollback;
     rollback.hidden = !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
       || state.rollback === 'done' || confirmingRollback;
-    rollback.textContent = state.rollback === 'onec' ? 'Продолжить откат' : 'Откатить счёт';
+    rollback.textContent = state.rollback ? 'Продолжить откат' : 'Откатить счёт';
     primary.hidden = !state.canIssue || !state.transport || (!confirmingRollback && (state.diadoc === 'saved' || state.rollback));
     if (state.onec === 'saved') {
       primary.textContent = state.diadoc === 'pending' ? 'Проверить черновик Диадока' : 'Сохранить черновик Диадока';
@@ -382,8 +394,10 @@
 
   function markIssued(previousStatus) {
     if (['ready','rejected'].includes(state.onec)) return;
+    editing = false;
     if (resume.id === state.id) {
       delete resume.id;
+      delete resume.revision;
       delete resume.request;
     }
     const newIssue = ['ready','rejected'].includes(previousStatus);
@@ -433,7 +447,17 @@
         resume.request = makeRequestId();
         remember();
       }
-      activate(await saveDraft(resume.id,resume.revision,resume.request,[...chosen]),prepare,true);
+      let documentState;
+      try {
+        documentState = await saveDraft(resume.id,resume.revision,resume.request,[...chosen]);
+      } catch (error) {
+        if (error.code !== 'rolled_back_invoice') throw error;
+        resume = {request:makeRequestId()};
+        edits.clear();
+        remember();
+        documentState = await saveDraft(null,null,resume.request,[...chosen]);
+      }
+      activate(documentState,prepare,true);
     } catch (error) {
       showError(error);
     } finally { setBusy(false); }
@@ -540,12 +564,16 @@
       if (confirmingRollback) {
         await runOperation(state.rollback === 'onec' ? 1 : 0,
           state.rollback === 'onec' ? 'Отменяем счёт в 1С' : 'Убираем черновик Диадока',async()=>{
-            if (!state.rollback) state = await request({action:'rollback',step:'diadoc',id:state.id,revision:state.revision,confirmed:true});
+            if (!state.rollback || state.rollback === 'diadoc') {
+              state = await request({action:'rollback',step:'diadoc',id:state.id,revision:state.revision,confirmed:true});
+            }
             if (state.rollback === 'onec') {
               operationStep(1,'Отменяем счёт в 1С');
               state = await request({action:'rollback',step:'onec',id:state.id,revision:state.revision,confirmed:true});
             }
             if (state.rollback === 'done') {
+              editing = false;
+              if (resume.id === state.id) resume = {};
               refreshSelection = true;
               operationStep(2,'Откат завершён');
             }

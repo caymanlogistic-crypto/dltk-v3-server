@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceClientInvoices.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTripBillingTransport.php';
+require_once __DIR__.'/WorkspaceTripBillingDemo.php';
 
 const TRIP_BILLING_VIEW = 'client-billing';
 const TRIP_BILLING_PAGE_SIZE = 50;
@@ -411,6 +412,10 @@ function trip_billing_details(array $record): array {
 
 function trip_billing_present(array $record): array {
     $details=trip_billing_details($record);
+    $demo=trip_billing_demo_enabled()
+        && (isset($details['demoPayload']) || in_array($record['onec_status'],['ready','rejected'],true));
+    $fixture=trip_billing_fixture_enabled() && !isset($details['demoPayload']);
+    unset($details['demoPayload'],$details['demoDraft']);
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
         'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
         'totals'=>client_invoice_totals($details['lines']),'onec'=>$record['onec_status'],
@@ -418,7 +423,7 @@ function trip_billing_present(array $record): array {
         'rollback'=>$details['rollback']??null,
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'canPrepare'=>trip_billing_can_edit($record),
-        'transport'=>trip_billing_transport_enabled()];
+        'transport'=>$demo || $fixture,'demoTransport'=>$demo];
 }
 
 function trip_billing_can_edit(array $record): bool {
@@ -493,6 +498,9 @@ function trip_billing_save(array $table,array $client,array $input): array {
             if (!trip_billing_can_edit($record)) throw new ApiError('forbidden','Черновик может изменить его автор.',403);
             trip_billing_revision($record,$input);
             if (!in_array($record['onec_status'],['ready','rejected'],true)) {
+                if ((trip_billing_details($record)['rollback']??null)==='done') {
+                    throw new ApiError('rolled_back_invoice','Счёт отменён. Подготовьте новый черновик.',409);
+                }
                 throw new ApiError('issued_invoice','Счёт передан на выставление.',409);
             }
             if ($record['busy']) throw new ApiError('billing_pending','Запрос ещё выполняется. Проверьте результат позже.',409);
@@ -575,6 +583,11 @@ function trip_billing_prepare_submission(array $client,int $id,array $input,stri
     return workspace_transaction(static function() use ($client,$id,$input,$provider): array {
         $record=trip_billing_draft($id,$client['id'],true);
         trip_billing_revision($record,$input);
+        $demoPayload=trip_billing_details($record)['demoPayload']??null;
+        if (($demoPayload!==null && !trip_billing_demo_enabled())
+            || ($record['onec_status']==='saved' && $demoPayload===null && trip_billing_demo_enabled())) {
+            throw new ApiError('billing_unavailable','Для счёта требуется исходное подключение.',409);
+        }
         if (isset(trip_billing_details($record)['rollback'])) {
             throw new ApiError('billing_rollback','Для этого счёта начат откат.',409);
         }
@@ -595,15 +608,34 @@ function trip_billing_prepare_submission(array $client,int $id,array $input,stri
     });
 }
 
+function trip_billing_lease_record(array $client,int $id,string $token): array {
+    $record=trip_billing_draft($id,$client['id'],true);
+    if ($record['lease_token']!==$token || !wquery('SELECT lease_until>UTC_TIMESTAMP(6)
+        FROM trip_client_billing WHERE draft_id=?',[$id])->fetchColumn()) {
+        throw new ApiError('billing_pending','Допуск к запросу истёк. Откройте актуальный черновик.',409);
+    }
+    workspace_role_matrix_require('trip.billing.issue');
+    return $record;
+}
+
+function trip_billing_record_result(array $client,int $id,string $provider,array $result,bool $fixture): array {
+    if ($provider==='onec') {
+        wquery('UPDATE trip_client_billing SET onec_status=?,onec_id=?,onec_number=?,lease_token=NULL,lease_until=NULL
+            WHERE draft_id=?',[$result['status'],$result['id']??null,$result['number']??null,$id]);
+        if ($result['status']==='rejected') wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
+    } else {
+        wquery('UPDATE trip_client_billing SET diadoc_status=?,diadoc_id=?,lease_token=NULL,lease_until=NULL
+            WHERE draft_id=?',[$result['status'],$result['id']??null,$id]);
+    }
+    workspace_audit(['row'=>$client['id'],'label'=>'Черновик счёта №'.$id,'category'=>'client_invoice',
+        'action'=>'trip_invoice_'.$provider,'after'=>['result'=>$result['status'],'fixture'=>$fixture]]);
+    return trip_billing_draft($id,$client['id']);
+}
+
 function trip_billing_dispatch(array $table,array $client,int $id,string $provider,string $token): array {
     return workspace_transaction(static function() use ($table,$client,$id,$provider,$token): array {
         if ($provider==='onec') wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$client['id']]);
-        $record=trip_billing_draft($id,$client['id'],true);
-        if ($record['lease_token']!==$token || !wquery('SELECT lease_until>UTC_TIMESTAMP(6)
-            FROM trip_client_billing WHERE draft_id=?',[$id])->fetchColumn()) {
-            throw new ApiError('billing_pending','Допуск к запросу истёк. Откройте актуальный черновик.',409);
-        }
-        workspace_role_matrix_require('trip.billing.issue');
+        $record=trip_billing_lease_record($client,$id,$token);
         $lookup=$record[$provider==='onec' ? 'onec_status' : 'diadoc_status']==='pending';
         if ($provider==='onec' && !$lookup) {
             if (trip_billing_validate_to_issue($table,$client,$record)!==null) {
@@ -618,19 +650,54 @@ function trip_billing_dispatch(array $table,array $client,int $id,string $provid
         $details['onecId']=$record['onec_id'];
         $details['onecNumber']=$record['onec_number'];
         $result=trip_billing_fixture($provider,$id,$record['request_key'],$details,$lookup,$token);
-        if ($provider==='onec') {
-            wquery('UPDATE trip_client_billing SET onec_status=?,onec_id=?,onec_number=?,lease_token=NULL,lease_until=NULL
-                WHERE draft_id=?',[$result['status'],$result['id']??null,$result['number']??null,$id]);
-            if ($result['status']==='rejected') {
-                wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
+        return [trip_billing_record_result($client,$id,$provider,$result,true),false];
+    },true);
+}
+
+function trip_billing_demo_dispatch(array $table,array $client,int $id,string $provider,string $token,?string $pdf): array {
+    [$record,$payload,$lookup,$reconfirm,$box]=workspace_transaction(static function() use ($table,$client,$id,$provider,$token,$pdf): array {
+        if ($provider==='onec') wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$client['id']]);
+        $record=trip_billing_lease_record($client,$id,$token);
+        $details=trip_billing_details($record);
+        $field=$provider==='onec' ? 'onec_status' : 'diadoc_status';
+        $lookup=$record[$field]==='pending';
+        if ($provider==='onec' && !$lookup) {
+            if (trip_billing_validate_to_issue($table,$client,$record)!==null) {
+                wquery('UPDATE trip_client_billing SET lease_token=NULL,lease_until=NULL WHERE draft_id=?',[$id]);
+                return [trip_billing_draft($id,$client['id']),null,false,true,null];
             }
-        } else {
-            wquery('UPDATE trip_client_billing SET diadoc_status=?,diadoc_id=?,lease_token=NULL,lease_until=NULL
-                WHERE draft_id=?',[$result['status'],$result['id']??null,$id]);
+            trip_billing_reserve($record);
+            $date=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d\TH:i:s');
+            $details['demoPayload']=trip_billing_demo_onec_payload($record['request_key'],$date,$details);
+            wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
+            $details=trip_billing_details(trip_billing_draft($id,$client['id']));
         }
-        workspace_audit(['row'=>$client['id'],'label'=>'Черновик счёта №'.$id,'category'=>'client_invoice',
-            'action'=>'trip_invoice_'.$provider,'after'=>['result'=>$result['status'],'fixture'=>true]]);
-        return [trip_billing_draft($id,$client['id']),false];
+        $box=null;
+        if ($provider==='diadoc') {
+            $box=strtolower(runtime_config()['TRIP_BILLING_DIADOC_BOX_ID']);
+            $attachment=['box'=>$box,'sha256'=>hash('sha256',$pdf)];
+            if (($details['demoDraft']??$attachment)!==$attachment) {
+                throw new ApiError('billing_pdf','Ящик или файл изменился. Возобновите сохранение с исходным PDF и ящиком.',409);
+            }
+            if (!isset($details['demoDraft'])) {
+                $details['demoDraft']=$attachment;
+                wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
+            }
+        }
+        $payload=$details['demoPayload']??null;
+        if ($payload===null) throw new ApiError('billing_unavailable','Снимок выставления в тестовой 1С отсутствует.',409);
+        // A later worker may look up this immutable submission even if the request times out.
+        wquery("UPDATE trip_client_billing SET $field='pending' WHERE draft_id=?",[$id]);
+        return [$record,$payload,$lookup,false,$box];
+    },true);
+    if ($reconfirm) return [$record,true];
+
+    $result=$provider==='onec'
+        ? trip_billing_demo_onec($payload,$lookup)
+        : trip_billing_demo_diadoc($record['onec_id'],$record['onec_number'],$pdf,$lookup,$box);
+    return workspace_transaction(static function() use ($client,$id,$provider,$token,$result): array {
+        trip_billing_lease_record($client,$id,$token);
+        return [trip_billing_record_result($client,$id,$provider,$result,false),false];
     },true);
 }
 
@@ -638,7 +705,16 @@ function trip_billing_submit_provider(array $table,array $client,int $id,array $
     [$record,$token]=trip_billing_prepare_submission($client,$id,$input,$provider);
     if ($token===null) return $record;
     try {
-        [$record,$reconfirm]=trip_billing_dispatch($table,$client,$id,$provider,$token);
+        if (trip_billing_demo_enabled()) {
+            $pdf=$provider==='diadoc' ? trip_billing_demo_pdf($record) : null;
+            [$record,$reconfirm]=trip_billing_demo_dispatch($table,$client,$id,$provider,$token,$pdf);
+        } else {
+            [$record,$reconfirm]=trip_billing_dispatch($table,$client,$id,$provider,$token);
+        }
+    } catch (IntegrationServiceError $error) {
+        wquery('UPDATE trip_client_billing SET lease_token=NULL,lease_until=NULL WHERE draft_id=? AND lease_token=?',[$id,$token]);
+        throw new ApiError('billing_provider','Ошибка подключения. Откройте счёт и проверьте результат операции.',503,
+            ['draft'=>trip_billing_present(trip_billing_draft($id,$client['id']))]);
     } catch (Throwable $error) {
         wquery('UPDATE trip_client_billing SET lease_token=NULL,lease_until=NULL WHERE draft_id=? AND lease_token=?',[$id,$token]);
         throw $error;
@@ -672,9 +748,11 @@ function trip_billing_rollback(array $client,int $id,array $input): array {
     if (($input['confirmed']??null)!==true || !in_array($provider,['diadoc','onec'],true)) {
         throw new ApiError('billing_confirmation','Подтвердите полный откат счёта.');
     }
+    if (trip_billing_demo_enabled()) return trip_billing_demo_rollback($client,$id,$input,$provider);
     return workspace_transaction(static function() use ($client,$id,$provider,$input): array {
         $record=trip_billing_draft($id,$client['id'],true);
         $details=trip_billing_details($record);
+        if (isset($details['demoPayload'])) throw new ApiError('billing_unavailable','Для счёта требуется исходное подключение.',409);
         $next=$details['rollback']??'diadoc';
         if ($next==='done' || ($next==='onec' && $provider==='diadoc')) return trip_billing_present($record);
         trip_billing_revision($record,$input);
@@ -690,6 +768,52 @@ function trip_billing_rollback(array $client,int $id,array $input): array {
             'action'=>'rollback_trip_invoice_'.$provider,'after'=>['step'=>$details['rollback'],'fixture'=>true]]);
         return trip_billing_present(trip_billing_draft($id,$client['id']));
     },true);
+}
+
+function trip_billing_demo_rollback(array $client,int $id,array $input,string $provider): array {
+    [$record,$payload,$token,$box]=workspace_transaction(static function() use ($client,$id,$input,$provider): array {
+        $record=trip_billing_draft($id,$client['id'],true);
+        $details=trip_billing_details($record);
+        $next=$details['rollback']??'diadoc';
+        if ($next==='done' || ($next==='onec' && $provider==='diadoc')) return [$record,null,null,null];
+        trip_billing_revision($record,$input);
+        if (!isset($details['demoPayload']) || $record['onec_status']!=='saved' || $record['diadoc_status']==='pending'
+            || $record['busy'] || $provider!==$next) {
+            throw new ApiError('billing_rollback','Проверьте результат выставления перед откатом.',409);
+        }
+        $box=$details['demoDraft']['box']??null;
+        if ($provider==='diadoc' && $record['diadoc_id']!==null
+            && $box!==strtolower(runtime_config()['TRIP_BILLING_DIADOC_BOX_ID'])) {
+            throw new ApiError('billing_rollback','Для отмены нужен исходный ящик Диадока.',409);
+        }
+        $token=bin2hex(random_bytes(16));
+        $details['rollback']=$provider;
+        wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
+        wquery('UPDATE trip_client_billing SET lease_token=?,lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND
+            WHERE draft_id=?',[$token,$id]);
+        return [$record,$details['demoPayload'],$token,$box];
+    },true);
+    if ($token===null) return trip_billing_present($record);
+
+    try {
+        trip_billing_demo_remove($provider,$record[$provider.'_id'],$payload,$box);
+        return workspace_transaction(static function() use ($client,$id,$provider,$token): array {
+            $record=trip_billing_lease_record($client,$id,$token);
+            $details=trip_billing_details($record);
+            $details['rollback']=$provider==='diadoc' ? 'onec' : 'done';
+            if ($provider==='onec') wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
+            wquery('UPDATE client_invoice_drafts SET revision=revision+1,details=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',
+                [wjson($details),$id]);
+            wquery('UPDATE trip_client_billing SET lease_token=NULL,lease_until=NULL WHERE draft_id=?',[$id]);
+            workspace_audit(['row'=>$client['id'],'label'=>'Счёт '.$record['onec_number'],'category'=>'client_invoice',
+                'action'=>'rollback_trip_invoice_'.$provider,'after'=>['step'=>$details['rollback'],'fixture'=>false]]);
+            return trip_billing_present(trip_billing_draft($id,$client['id']));
+        },true);
+    } catch (IntegrationServiceError $error) {
+        throw new ApiError('billing_rollback','Сервис не подтвердил отмену. Продолжите откат из карточки счёта.',503);
+    } finally {
+        wquery('UPDATE trip_client_billing SET lease_token=NULL,lease_until=NULL WHERE draft_id=? AND lease_token=?',[$id,$token]);
+    }
 }
 
 function trip_billing_page(array $query): array {

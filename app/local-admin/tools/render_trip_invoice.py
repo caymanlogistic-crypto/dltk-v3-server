@@ -1,0 +1,156 @@
+import json
+import sys
+from datetime import date
+from decimal import Decimal
+from html import escape
+
+from num2words import num2words
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    BaseDocTemplate, Frame, HRFlowable, KeepTogether, PageTemplate, Paragraph, Spacer, Table,
+)
+
+
+MONTHS = (
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+)
+WIDTH = 170 * mm
+
+
+def money(minor):
+    return f"{Decimal(minor) / 100:,.2f}".replace(",", " ").replace(".", ",")
+
+
+def paragraph(value, size=10, *, bold=False, align=0, leading=None):
+    style = ParagraphStyle(
+        "Invoice", fontName="InvoiceBold" if bold else "InvoiceRegular",
+        fontSize=size, leading=leading or size * 1.1, alignment=align,
+        splitLongWords=True,
+    )
+    return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
+
+
+def table(rows, widths, extra=(), *, repeat=0, padding=0, min_heights=None, split_in_row=0):
+    result = Table(rows, colWidths=widths, minRowHeights=min_heights, hAlign="LEFT", repeatRows=repeat,
+                   splitInRow=split_in_row)
+    result.setStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 1.5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 1.5),
+        ("TOPPADDING", (0, 0), (-1, -1), padding),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), padding),
+        *extra,
+    ])
+    return result
+
+
+def bank_table(seller, bank):
+    bottom = ("VALIGN", (0, 1), (0, 1), "BOTTOM")
+    return table([
+        [paragraph(bank["name"], 9), "", paragraph("БИК", 9), paragraph(bank["bik"], 9)],
+        [paragraph("Банк получателя", 8), "", paragraph("Сч. №", 9), paragraph(bank["correspondent"], 9)],
+        [paragraph(f"ИНН    {seller['inn']}", 9), paragraph(f"КПП    {seller['kpp']}", 9),
+         paragraph("Сч. №", 9), paragraph(bank["account"], 9)],
+        [paragraph(seller["name"], 9), "", "", ""],
+        [paragraph("Получатель", 8), "", "", ""],
+    ], [52 * mm, 46 * mm, 12 * mm, 64 * mm], [
+        ("SPAN", (0, 0), (1, 0)), ("SPAN", (0, 1), (1, 1)),
+        ("SPAN", (0, 3), (1, 3)), ("SPAN", (0, 4), (1, 4)),
+        ("SPAN", (2, 2), (2, 4)), ("SPAN", (3, 2), (3, 4)),
+        ("BOX", (0, 0), (-1, -1), 0.6, colors.black),
+        ("LINEAFTER", (1, 0), (1, -1), 0.5, colors.black),
+        ("LINEAFTER", (2, 0), (2, -1), 0.5, colors.black),
+        ("LINEAFTER", (0, 2), (0, 2), 0.5, colors.black),
+        ("LINEBELOW", (2, 0), (2, 0), 0.5, colors.black),
+        ("LINEBELOW", (0, 1), (-1, 1), 0.5, colors.black),
+        ("LINEBELOW", (0, 2), (1, 2), 0.5, colors.black),
+        bottom,
+    ], padding=1, min_heights=[13, 22, 13, 20, 13])
+
+
+def party_details(party):
+    values = [party["name"], f"ИНН {party['inn']}"]
+    if party["kpp"]:
+        values.append(f"КПП {party['kpp']}")
+    values.extend(value for value in (party["address"], f"тел.: {party['phone']}" if party["phone"] else "") if value)
+    return ", ".join(values)
+
+
+def items_table(lines):
+    header = ["№", "Товары (работы, услуги)", "Кол-во", "Ед.", "Цена", "Сумма"]
+    rows = [[paragraph(label, bold=True, align=TA_CENTER) for label in header]]
+    for index, line in enumerate(lines, start=1):
+        quantity = line["quantity"].replace(".", ",")
+        rows.append([
+            paragraph(index, 8.5, align=TA_CENTER), paragraph(line["text"], 8.5),
+            paragraph(quantity, 8.5, align=TA_RIGHT), paragraph(line["unit"], 8.5),
+            paragraph(money(line["price"]), 8.5, align=TA_RIGHT),
+            paragraph(money(line["net"]), 8.5, align=TA_RIGHT),
+        ])
+    return table(rows, [8 * mm, 86.8 * mm, 14.5 * mm, 8.7 * mm, 25.5 * mm, 26.5 * mm], [
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
+        ("BOX", (0, 0), (-1, -1), 0.9, colors.black),
+    ], repeat=1, padding=0.8, split_in_row=1)
+
+
+def summary(invoice, director, accountant):
+    amounts = [("Итого:", invoice["net"])]
+    for rate, total in invoice["taxes"].items():
+        amounts.append(("Без НДС:" if rate == "none" else f"Сумма НДС {rate}%:", total))
+    amounts.append(("Всего к оплате:", invoice["gross"]))
+    totals = [[paragraph(label, bold=True, align=TA_RIGHT), paragraph(money(total), bold=True, align=TA_RIGHT)]
+              for label, total in amounts]
+    words = num2words(Decimal(invoice["gross"]) / 100, lang="ru", to="currency", currency="RUB", cents=False)
+    names = len(invoice["lines"])
+    return KeepTogether([
+        Spacer(1, 5),
+        table(totals, [144 * mm, 26 * mm], padding=0.6),
+        paragraph(f"Всего наименований {names}, на сумму {money(invoice['gross'])} руб."),
+        Spacer(1, 2),
+        paragraph(words.replace(", ", " ").capitalize(), bold=True),
+        Spacer(1, 7),
+        HRFlowable(width=WIDTH, thickness=1.2, color=colors.black, hAlign="LEFT"),
+        Spacer(1, 20),
+        table([[
+            paragraph("Руководитель", bold=True), paragraph(director, 8.5, align=TA_RIGHT), "",
+            paragraph("Бухгалтер", bold=True), paragraph(accountant, 8.5, align=TA_RIGHT),
+        ]], [29 * mm, 64 * mm, 6 * mm, 23 * mm, 48 * mm], [
+            ("LINEBELOW", (1, 0), (1, 0), 0.6, colors.black),
+            ("LINEBELOW", (4, 0), (4, 0), 0.6, colors.black),
+        ]),
+    ])
+
+
+def render(invoice, output):
+    issue = date.fromisoformat(invoice["date"][:10])
+    title = f"Счет на оплату № {invoice['number']} от {issue.day} {MONTHS[issue.month - 1]} {issue.year} г."
+    frame = Frame(12 * mm, 15 * mm, 174 * mm, A4[1] - 32.5 * mm,
+                  topPadding=0, rightPadding=0, bottomPadding=0, leftPadding=0)
+    document = BaseDocTemplate(output, pagesize=A4, title=title, invariant=True,
+                               pageTemplates=[PageTemplate(frames=[frame])])
+    details = [
+        [paragraph("Поставщик\n(Исполнитель):", 9.5), paragraph(party_details(invoice["seller"]), bold=True)],
+        [paragraph("Покупатель\n(Заказчик):", 9.5), paragraph(party_details(invoice["buyer"]), bold=True)],
+        [paragraph("Основание:", 9.5), paragraph(invoice["contract"], bold=True)],
+    ]
+    document.build([
+        bank_table(invoice["seller"], invoice["bank"]),
+        Spacer(1, 14), paragraph(title, 14, bold=True), Spacer(1, 10),
+        HRFlowable(width=WIDTH, thickness=1.2, color=colors.black, hAlign="LEFT"),
+        Spacer(1, 4), table(details, [26 * mm, 144 * mm], padding=3.5),
+        Spacer(1, 4), items_table(invoice["lines"]),
+        summary(invoice, invoice["director"], invoice["accountant"]),
+    ])
+
+
+if __name__ == "__main__":
+    pdfmetrics.registerFont(TTFont("InvoiceRegular", sys.argv[1]))
+    pdfmetrics.registerFont(TTFont("InvoiceBold", sys.argv[2]))
+    render(json.load(sys.stdin.buffer), sys.stdout.buffer)

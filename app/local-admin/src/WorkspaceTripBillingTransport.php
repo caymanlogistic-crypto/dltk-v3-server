@@ -2,14 +2,25 @@
 declare(strict_types=1);
 
 function trip_billing_transport_enabled(): bool {
+    return trip_billing_fixture_enabled() || trip_billing_demo_enabled();
+}
+
+function trip_billing_fixture_enabled(): bool {
     $runtime=runtime_config();
     return ($runtime['TRIP_BILLING_TRANSPORT']??'')==='fixture'
         && in_array(parse_url($runtime['APP_URL'],PHP_URL_HOST),['localhost','127.0.0.1'],true)
         && str_starts_with($runtime['APP_SESSION_COOKIE'],'dltk_v3_qa_');
 }
 
+function trip_billing_demo_enabled(): bool {
+    $runtime=runtime_config();
+    return ($runtime['TRIP_BILLING_TRANSPORT']??'')==='onec-demo'
+        && in_array(parse_url($runtime['APP_URL'],PHP_URL_HOST),['localhost','127.0.0.1'],true)
+        && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di',$runtime['TRIP_BILLING_DIADOC_BOX_ID']??'')===1;
+}
+
 function trip_billing_fixture(string $provider,int $draftId,string $operation,array $details,bool $lookup,string $token): array {
-    if (!trip_billing_transport_enabled() || !workspace_db()->inTransaction()) {
+    if (!trip_billing_fixture_enabled() || !workspace_db()->inTransaction()) {
         throw new LogicException('Billing fixture requires an isolated workspace transaction.');
     }
     $payloadHash=hash('sha256',wjson($details));
@@ -40,7 +51,7 @@ function trip_billing_fixture(string $provider,int $draftId,string $operation,ar
 }
 
 function trip_billing_fixture_remove(int $draftId,string $provider,?string $expectedId): void {
-    if (!trip_billing_transport_enabled() || !workspace_db()->inTransaction()) {
+    if (!trip_billing_fixture_enabled() || !workspace_db()->inTransaction()) {
         throw new LogicException('Billing fixture requires an isolated workspace transaction.');
     }
     $stored=wquery('SELECT result FROM trip_client_billing_fixture_results WHERE draft_id=? AND provider=? FOR UPDATE',
