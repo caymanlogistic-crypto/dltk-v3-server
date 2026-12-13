@@ -162,6 +162,7 @@ try {
         require_once __DIR__.'/src/WorkspaceDiadocInvoices.php';
         require_once __DIR__.'/src/Vitrine.php';
         crone_require_admin();
+        require_once __DIR__.'/src/WorkspaceDiadocInvoices.php';
         $bucket=$_GET['tab']??'carriers';
         if (!array_key_exists(is_string($bucket) ? $bucket : '',DIADOC_INVOICE_CONNECTION_TABS)) {
             throw new ApiError('not_found','Вкладка счетов Диадока не найдена.',404);
