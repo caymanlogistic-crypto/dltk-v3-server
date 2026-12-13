@@ -50,6 +50,18 @@ if (trip_billing_print_text($transportText,$trip+['F'=>'24.11.26','O'=>'Ð£ 498 Ð
 }
 $claim=['draft_id'=>73];
 $storage=['BC'=>120000,'BE'=>430000];
+
+$stages=WORKSPACE_TRIP_STORAGE_PERIODS;
+$calculation=['segments'=>[
+    ['stage'=>$stages['BC'],'days'=>1,'rate'=>120000,'amount'=>120000],
+    ['stage'=>$stages['BE'],'days'=>2,'rate'=>200000,'amount'=>400000],
+]];
+$overrides=['client:BE'=>[['days'=>2,'rate'=>215000]]];
+[$parts,$days]=workspace_trip_storage_adjusted_parts($calculation,$overrides,'client');
+if ($parts!==$storage || $days!==['BC'=>'1','BE'=>'2']
+    || workspace_trip_storage_adjusted_total($calculation,$overrides,'client')!==[550000,$days]) {
+    throw new RuntimeException('Client storage projection has the same total after edits and exposes both periods.');
+}
 $scope=['BF_SVH'=>'svh','BF_TERMINAL'=>'terminal'];
 [$parts,$coverage]=trip_billing_storage_sources(['BF'=>550000,'BK'=>100000],$storage,$scope,['BF'=>$claim]);
 if ($parts!==['BK'=>100000,'BF_SVH'=>120000,'BF_TERMINAL'=>430000]
