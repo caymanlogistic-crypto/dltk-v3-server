@@ -176,13 +176,15 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     $preview=$_GET['preview']??null;
     $archive=($_GET['archive']??null)==='1';
     $register=$_GET['register']??null;
-    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && !$archive && $register===null) {
+    $bundle=$_GET['bundle']??null;
+    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && !$archive && $register===null && $bundle===null) {
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,$directories));
     }
     $id=filter_var($_GET[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id || ($file!==null && (!is_string($file) || !ctype_digit($file)))
         || ($preview!==null && (!is_string($preview) || !ctype_digit($preview) || $file!==null || $archive))
-        || ($register!==null && ($register!=='1' || $file!==null || $archive || $preview!==null))) {
+        || ($register!==null && ($register!=='1' || $file!==null || $archive || $preview!==null || $bundle!==null))
+        || ($bundle!==null && ($bundle!=='1' || $file!==null || $archive || $preview!==null))) {
         throw new ApiError('not_found','Входящий счёт не найден.',404);
     }
     $row=wquery(diadoc_invoice_catalog_query(true).' AND d.id=?',[$id])->fetch();
@@ -197,18 +199,25 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     if ($preview!==null) diadoc_invoice_presentation_send($row,$bucket,(int)$preview,
         is_string($_GET['version']??null) ? $_GET['version'] : null);
     $related=diadoc_invoice_related_register($row,$inn);
-    if ($register!==null) {
+    if ($register!==null || $bundle!==null) {
         $version=is_string($_GET['version']??null) ? $_GET['version'] : '';
         if (!hash_equals($row['archive_version'],$version)) throw new ApiError('archive_changed','Архив обновился. Откройте карточку заново.',409);
         if (!$related) throw new ApiError('not_found','Связанный реестр не найден.',404);
-        diadoc_invoice_presentation_send($related,$bucket,(int)$related['archive_member'],
-            is_string($_GET['registerVersion']??null) ? $_GET['registerVersion'] : null);
+        $registerVersion=is_string($_GET['registerVersion']??null) ? $_GET['registerVersion'] : '';
+        if (!hash_equals($related['archive_version'],$registerVersion)) {
+            throw new ApiError('archive_changed','Архив реестра обновился. Откройте карточку заново.',409);
+        }
+        if ($bundle!==null) diadoc_invoice_pair_download($row,$related);
+        diadoc_invoice_presentation_send($related,$bucket,(int)$related['archive_member'],$registerVersion);
     }
     $item=diadoc_invoice_catalog_item($row,$inn,$name)+diadoc_invoice_presentation_files($row);
     if ($related) {
-        $item['previews'][]=['name'=>'Реестр к счёту','original'=>false,'previewUrl'=>app_url_path('/api/diadoc-invoices?'.http_build_query([
-            'tab'=>$bucket,$key=>$id,'register'=>1,'version'=>$row['archive_version'],'registerVersion'=>$related['archive_version'],
-        ]))];
+        $parameters=[
+            'tab'=>$bucket,$key=>$id,'version'=>$row['archive_version'],'registerVersion'=>$related['archive_version'],
+        ];
+        $item['previews'][]=['name'=>'Реестр к счёту','original'=>false,'previewUrl'=>app_url_path('/api/diadoc-invoices?'
+            .http_build_query(['register'=>1]+$parameters))];
+        if ($item['archive']) $item['bundleUrl']=app_url_path('/api/diadoc-invoices?'.http_build_query(['bundle'=>1]+$parameters));
     }
     json_response($bucket==='terminals' ? $item : ['document'=>$item]);
 }

@@ -36,6 +36,7 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
   </div>
   <footer class="modal-foot" data-diadoc-preview-footer hidden>
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>
+    <a class="vitrine-cell-link" data-diadoc-preview-bundle hidden>Скачать счёт и реестр</a>
   </footer>
 </dialog>
 <?php endif; ?>
