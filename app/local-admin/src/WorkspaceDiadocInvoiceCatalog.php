@@ -290,10 +290,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $saved=$item['archive'] ? diadoc_invoice_trip_readings([$id]) : [];
         $keyReading=$bucket==='carriers' ? 'tripReading' : 'serviceReading';
         $item[$keyReading]=diadoc_invoice_trip_display($row,$source,$saved[$id]??null);
-        if ($bucket==='carriers') {
-            $reviewed=$item['archive'] ? diadoc_invoice_service_reviews([$id]) : [];
-            $item[$keyReading]=diadoc_invoice_service_display($row,$related ? [$related] : [],$item[$keyReading],$reviewed[$id]??null);
-        }
+        $reviewed=$bucket==='carriers' && $item['archive'] ? diadoc_invoice_service_reviews([$id]) : [];
+        $item[$keyReading]=diadoc_invoice_service_display($row,$related ? [$related] : [],$item[$keyReading],$reviewed[$id]??null);
     }
     if ($related) {
         $parameters=[

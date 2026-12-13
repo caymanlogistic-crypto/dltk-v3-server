@@ -302,5 +302,13 @@ $invoice['revoked']=true;
 $history=diadoc_invoice_service_display($invoice,[$register],[],$serviceReview);
 check_invoice_connection($history['services'][0]['fields']===[] && $history['serviceReview']==='revoked',
     'An accepted revocation retains service history without suggested fields');
+$terminalHistory=diadoc_invoice_service_display($invoice,[],['services'=>[
+    ['label'=>'Хранение','amountMinor'=>150000,'fields'=>['BF'],'fieldLabel'=>'Хранение'],
+]],null);
+check_invoice_connection($terminalHistory['services'][0]['label']==='Хранение'
+    && $terminalHistory['services'][0]['fields']===[]
+    && !isset($terminalHistory['services'][0]['fieldLabel'])
+    && $terminalHistory['serviceReview']==='revoked',
+    'An accepted terminal revocation hides both the suggested field and its label');
 
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";

@@ -177,6 +177,13 @@ function terminal_invoice_recognition_document(int $id,?int $deadline=null,?arra
     unset($line);
     $status=$lines===[] || $ambiguous || ($register!==null && $items===null) || array_filter($lines,static fn(array $line): bool=>$line['issues']!==[])
         ? 'review' : 'recognized';
+    if (!empty($invoice['revoked'])) {
+        $status='revoked';
+        foreach ($lines as &$line) $line['mapping']=null;
+        unset($line);
+        foreach ($main['items'] as &$item) $item['mapping']=null;
+        unset($item);
+    }
     return ['document'=>$id,'status'=>$status,'source'=>$items!==null ? 'registry' : 'invoice',
         'invoiceTitle'=>$invoice['title'],'invoiceTotalMinor'=>$main['totalMinor'],'invoiceItems'=>$completeInvoice ? $main['items'] : [],
         'registryStatus'=>$ambiguous ? 'ambiguous' : ($register===null ? 'absent' : ($items===null ? 'review' : 'verified')),
