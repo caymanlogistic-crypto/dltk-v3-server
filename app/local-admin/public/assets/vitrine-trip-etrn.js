@@ -177,6 +177,9 @@
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
     if (result.diadocUnavailable && !state.issuerOnly) status.append(node('small',' · Диадок не отвечает','cell-muted'));
+    if (result.diadocPartial && !state.issuerOnly) {
+      status.append(node('small',' · Дополните реквизиты в Диадоке перед подписанием.','cell-muted'));
+    }
     status.hidden = !status.textContent;
     renderActions(state);
     save.textContent = result.phase==='pending' ? 'Проверить создание' : result.diadoc ? 'Создать черновик в Диадоке' : 'Сохранить черновик';
@@ -575,13 +578,13 @@
       state.oldEdits = null;
       render(state,result);
       updateRow(state,result);
-      if (result.missing?.length) {
-        const missing = new Set(result.missing);
+      if (result.draftIssue || result.missing?.length) {
+        const missing = new Set(result.missing ?? []);
         const controls = Array.from(state.inputs);
         const target = (controls.find(([name,input])=>result.fields[name].confirmPartyIdentity && missing.has(input.label))
           ?? controls.find(([,input])=>missing.has(input.label)))?.[1].input;
         const prompt = result.diadoc ? 'Черновик сохранён в ЛК. Для создания в Диадоке заполните: ' : 'Черновик сохранён. Заполните: ';
-        showError(prompt+result.missing.join(', ')+'.',target);
+        showError(result.draftIssue ? 'Черновик сохранён в ЛК. '+result.draftIssue : prompt+result.missing.join(', ')+'.',target);
       } else if (result.phase==='pending') {
         save.disabled = false;
         save.focus();

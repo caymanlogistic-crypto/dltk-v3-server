@@ -365,7 +365,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
         'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,'diadocUnavailable'=>$diadocUnavailable,
-        'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc)];
+        'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc),
+        'diadocPartial'=>workspace_trip_etrn_diadoc_is_linked($doc) && !empty($documentInput['diadocPartial'])];
 }
 
 function workspace_trip_etrn_can_discard(?array $doc,bool $lock=false): bool {
@@ -509,16 +510,31 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
                 || ($effective['forwarder']??'')==='Да' && in_array($name,['customer','customerInn','customerContract'],true))
                 && ($effective[$name]??'')==='') $missing[]=$label;
         }
-        $next=($identity['demo'] || $diadoc) && !$missing ? 'pending' : 'local';
+        $unconfirmedParty=array_filter(array_keys($pairConfirmation),
+            static fn(string $field): bool=>workspace_trip_etrn_pair_active($field,$effective));
+        $diadocReady=$diadoc && !$unconfirmedParty && ($effective['consignorInn']??'')!=='' && $identity['inn']!=='';
+        $draftIssue=$diadocXml=null;
+        if ($diadocReady) {
+            try {
+                $diadocXml=workspace_trip_etrn_diadoc_xml($effective+['container'=>$form['container']]);
+            } catch (ApiError $error) {
+                if ($error->publicCode!=='etrn_field') throw $error;
+                $draftIssue=$error->publicMessage;
+                $field=$error->details['field']??null;
+                if (isset($visible[$field])) $unconfirmedParty[]=$field;
+                $diadocReady=false;
+            }
+        }
+        $next=$diadocReady || ($identity['demo'] && !$missing) ? 'pending' : 'local';
         $actor=(int)workspace_current_user()['id'];
         $savedSources=array_replace($previousInput['manualSources']??[],array_intersect_key($manualSources,$manual));
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
             'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
-            'fields'=>$missing ? null : $effective,'observerParties'=>$observerDetails];
-        if ($diadoc && $next==='pending') {
-            $effective['container']=$form['container'];
-            $documentInput['diadocXml']=workspace_trip_etrn_diadoc_xml($effective);
+            'fields'=>($diadocReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails];
+        if ($diadocReady) {
+            $documentInput['diadocPartial']=(bool)$missing;
+            $documentInput['diadocXml']=$diadocXml;
         }
         $documentInput=wjson($documentInput);
         if ($form['issuer']==='' && $form['issuerEditable']) {
@@ -537,7 +553,12 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             return [$doc+['completeDiadoc'=>true,'sourceNow'=>$form['sourceRevision']],$fresh];
         }
         if ($next==='pending') workspace_trip_etrn_trial_resolve($doc,$form['sourceRevision']);
-        return [$doc+['missing'=>$missing],$fresh];
+        if ($diadoc) {
+            $requiredForDraft=$unconfirmedParty;
+            if (($effective['consignorInn']??'')==='' || $identity['inn']==='') $requiredForDraft[]='consignorInn';
+            $missing=array_column(array_intersect_key($definitions,array_fill_keys($requiredForDraft,true)),0);
+        }
+        return [$doc+['missing'=>$missing,'draftIssue'=>$draftIssue],$fresh];
     });
     if (!empty($doc['completeDiadoc'])) {
         workspace_trip_etrn_diadoc_complete($doc,['sourceRevision'=>$doc['sourceNow']??null],$table,$record,$diadocRequest);
@@ -545,7 +566,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
     if (!empty($doc['needsReview'])) {
         throw new ApiError('etrn_revision','Рейс изменился. Сверьте реквизиты перед созданием Т1.',409,['reopened'=>true]);
     }
-    return workspace_trip_etrn_view($table,$record)+['missing'=>$doc['missing']??[]];
+    return workspace_trip_etrn_view($table,$record)+['missing'=>$doc['missing']??[],'draftIssue'=>$doc['draftIssue']??null];
 }
 
 function workspace_trip_etrn_trial_resolve(array $doc,string $sourceRevision): bool {
