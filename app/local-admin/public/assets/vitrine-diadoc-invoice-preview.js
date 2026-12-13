@@ -14,7 +14,16 @@ window.VitrineDiadocRenderServices=(services,reading)=>{
   note.hidden=!note.textContent;
   const mapping={transport:'Y Расход · CW/CX Счёт перевозчика',
     idle:'DL/DM Полученный счёт за простой',overweight:'DL/DM Доплата по сверке'};
-  list.replaceChildren(...rows.map(service=>{
+  const rates=(reading.carrierRates??[]).map(rate=>{
+    const item=document.createElement('li');
+    const amount=document.createElement('strong');
+    amount.textContent='Ставка с выездом за МКАД '+currency.format(rate.amountMinor/100);
+    const date=rate.date?.split('-').reverse().join('.')||'Дата перевозки не указана';
+    item.append(amount, ' · '+[rate.container,date,
+      currency.format(rate.baseMinor/100)+' + '+currency.format(rate.extraMinor/100),mapping.transport].join(' · '));
+    return item;
+  });
+  list.replaceChildren(...rates,...rows.map(service=>{
     const item=document.createElement('li');
     const start=service.date?.split('-').reverse().join('.');
     const end=service.dateTo && service.dateTo!==service.date ? service.dateTo.split('-').reverse().join('.') : '';
