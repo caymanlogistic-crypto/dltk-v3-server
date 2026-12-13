@@ -128,7 +128,8 @@
       if (connectionView) {
         const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
         const title=[number,item.title].filter(Boolean).join(' · ') || 'Счёт без номера';
-        const source=link(title,item.previewUrl??endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
+        const documentLabel=item.hasRegister ? title+' + Реестр' : title;
+        const source=link(documentLabel,item.previewUrl??endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
         source.id='terminal-received-document-'+item.id;
         source.dataset.diadocInvoiceDocument=item.id;
         if (item.previewUrl) {
@@ -138,8 +139,9 @@
         } else {
           source.setAttribute('aria-haspopup','dialog');
         }
-        return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,
-          item.needsRegister ? 'Нужен реестр' : (item.archive ? 'Доступен' : 'Ожидает загрузки'),item.archive ? packageLink(item) : '—'],[],['A','B','C','D','F','G']);
+        const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
+        return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
+          item.needsRegister ? 'Нужен реестр' : (item.archive ? 'Доступен' : 'Ожидает загрузки'),item.archive ? packageLink(item) : '—']);
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);
