@@ -4,11 +4,12 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTerminalInvoices.php';
 require_once __DIR__.'/WorkspaceTerminalTariffs.php';
 require_once __DIR__.'/WorkspaceCarrierRegisters.php';
-require_once __DIR__.'/WorkspaceDiadocInvoices.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 
 function terminal_invoice_import_document(int $id): array {
-    $document=wquery('SELECT d.*,m.archive_version FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
-        WHERE d.id=? AND d.document_direction=\'Inbound\' AND m.archive_version IS NOT NULL',[$id])->fetch();
+    $payable=diadoc_invoice_payable_for_exclusion_sql();
+    $document=wquery("SELECT d.*,m.archive_version,($payable) AS exclusion_payable FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
+        WHERE d.id=? AND d.document_direction='Inbound' AND m.archive_version IS NOT NULL",[$id])->fetch();
     if (!$document) throw new ApiError('terminal_import_document','Нет исходящего из терминала входящего документа с архивом.',404);
     $payload=json_decode($document['payload'],true,128,JSON_THROW_ON_ERROR);
     if (!empty($payload['IsDeleted'])) throw new ApiError('terminal_import_document','Документ в Диадоке удалён.',409);
@@ -212,11 +213,11 @@ function terminal_invoice_prepare_import(array $source): array {
     if (!$catalog || !terminal_invoice_locations($catalog,$terminal,$source['sellerInn'])) {
         throw new ApiError('terminal_import_seller','ИНН поставщика не подтверждён справочником выбранного терминала.',409);
     }
+    $main=terminal_invoice_import_document($id);
     $exclusion=diadoc_invoice_exclusion_state(diadoc_invoice_exclusions(),$id,$source['sellerInn']);
-    if ($exclusion['document'] || $exclusion['inn']) {
+    if ($exclusion['document'] || (!empty($main['exclusion_payable']) && $exclusion['inn'])) {
         throw new ApiError('invoice_excluded','Счёт исключён из обработки в разделе «Контур.Диадок — Счета».',409);
     }
-    $main=terminal_invoice_import_document($id);
     if (!in_array($main['document_type'],TERMINAL_INVOICE_TYPES,true)
         || ($main['document_number']!=='' && $main['document_number']!==$number)) {
         throw new ApiError('terminal_import_header','Реквизиты счёта противоречат архивному документу.',409);
