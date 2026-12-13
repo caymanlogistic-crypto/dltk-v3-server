@@ -420,6 +420,42 @@ function client_invoice_details(array $client,array $input,bool $allowIncomplete
     return $details;
 }
 
+function client_invoice_validate_billing_requisites(array $client,array $details,array $buyers,array $refs): array {
+    $buyer=$details['buyer']??'';
+    if (!isset($buyers[$buyer])) {
+        throw new ApiError('invalid_invoice','Выберите покупателя 1С и КПП в шаблоне счёта клиента.');
+    }
+    if (strlen($client['inn'])===10 && !preg_match('/^\d{9}$/D',(string)$buyers[$buyer]['kpp'])) {
+        throw new ApiError('invalid_invoice','Проверьте КПП выбранного покупателя в карточке 1С.');
+    }
+    foreach (['seller'=>'organizations','contract'=>'contracts','currency'=>'currencies'] as $field=>$catalog) {
+        if (!isset($refs[$catalog][$details[$field]??''])) {
+            throw new ApiError('invalid_invoice','Проверьте договор, поставщика и валюту в шаблоне счёта клиента.');
+        }
+    }
+    $contractRow=wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND ref_key=?
+        AND source_present=1 LIMIT 1",[$details['contract']])->fetch();
+    $contract=$contractRow ? client_invoice_json($contractRow) : [];
+    $contractBuyer=onec_data_guid($contract['Owner_Key']??null) ?? onec_data_guid($contract['Контрагент_Key']??null);
+    $contractSeller=onec_data_guid($contract['Организация_Key']??null);
+    $contractCurrency=onec_data_guid($contract['ВалютаВзаиморасчетов_Key']??$contract['Валюта_Key']??null);
+    if ($contractBuyer!==$buyer || ($contractSeller!==null && $contractSeller!==$details['seller'])
+        || ($contractCurrency!==null && $contractCurrency!==$details['currency'])) {
+        throw new ApiError('invalid_invoice','Договор должен соответствовать покупателю, организации и валюте счёта.');
+    }
+    $currencyRow=wquery("SELECT payload FROM onec_data_records WHERE resource='currencies' AND ref_key=?
+        AND source_present=1 LIMIT 1",[$details['currency']])->fetch();
+    $currency=$currencyRow ? client_invoice_json($currencyRow) : [];
+    if ((string)($currency['Code']??'')!=='643') {
+        throw new ApiError('invalid_invoice','Начисления рейсов в рублях. Выберите рублёвый договор и валюту счёта.');
+    }
+    $details['buyerDetails']=$buyers[$buyer];
+    foreach (['seller'=>'organizations','contract'=>'contracts','currency'=>'currencies'] as $field=>$catalog) {
+        $details[$field.'Label']=$refs[$catalog][$details[$field]];
+    }
+    return $details;
+}
+
 function client_invoice_totals(array $lines): ?array {
     if (!$lines) return null;
     $net=0;
@@ -629,6 +665,12 @@ function client_invoice_delete_individual(array $client,int $expected): array {
 function client_invoice_api(string $method): never {
     if (!in_array($method,['GET','POST'],true)) throw new ApiError('method','Метод не поддерживается.',405);
     $input=$method==='POST' ? wbody(4000000) : $_GET;
+    $billingRead=$method==='GET' && (($input['billingRequisites']??null)==='1' || ($input['billingSource']??null)==='1');
+    $action=$input['action']??null;
+    $billingWrite=$method==='POST' && (in_array($action,['billingRequisites','billingService'],true)
+        || ($action==='tripSource' && ($input['billingRepair']??false)===true));
+    if ($billingRead || $billingWrite) workspace_role_matrix_require('trip.billing.view');
+    if ($billingWrite) workspace_role_matrix_require('trip.billing.prepare');
     if ($method==='GET' && isset($input['companySearch'])) {
         json_response(['companies'=>client_invoice_companies(client_invoice_text($input['companySearch'],100,'Поиск компании'))]);
     }
@@ -654,17 +696,25 @@ function client_invoice_api(string $method): never {
             json_response(['products'=>(object)($search==='' && ($input['browse']??null)!=='1'
                 ? [] : client_invoice_products(null,$search))]);
         }
-        json_response(client_invoice_state($client,$input['buyer']??null));
+        $state=client_invoice_state($client,$input['buyer']??null,tripBilling:$billingRead);
+        if (($input['billingSource']??null)==='1') {
+            $ids=array_values(array_unique(array_column($state['invoiceLines'],'product')));
+            $state['billingProducts']=(object)client_invoice_products($ids);
+            $state['billingSources']=trip_billing_product_sources($id,$state['template']['tripSourceColumns']??[]);
+        }
+        json_response($state);
     }
-    $action=$input['action']??null;
     if ($action==='tripSource') {
         json_response($id===0 ? trip_billing_save_source($input) : trip_billing_save_client_source($client,$input));
     }
     $creatingTemplate=$id!==0 && $action==='createTemplate';
     $deletingTemplate=$id!==0 && $action==='deleteTemplate';
+    $savingBillingRequisites=$id!==0 && $action==='billingRequisites';
+    $savingBillingService=$id!==0 && $action==='billingService';
     $reorderingTemplates=$id===0 && $action==='reorderTemplates';
-    if (!$creatingTemplate && !$reorderingTemplates && (!is_int($input['revision']??null) || (!$deletingTemplate
-        && ($action!=='template' || !is_array($input['details']??null))))) {
+    $savingTemplate=($action==='template' || $savingBillingRequisites) && is_array($input['details']??null);
+    if (!$creatingTemplate && !$reorderingTemplates && (!is_int($input['revision']??null)
+        || !($deletingTemplate || $savingTemplate || $savingBillingService))) {
         throw new ApiError('invalid_invoice','Проверьте данные счёта.');
     }
     $db=workspace_db();
@@ -677,6 +727,8 @@ function client_invoice_api(string $method): never {
             $reorderingTemplates=>client_invoice_reorder_individual($input),
             $creatingTemplate=>client_invoice_create_individual($client),
             $deletingTemplate=>client_invoice_delete_individual($client,$input['revision']),
+            $savingBillingRequisites=>client_invoice_save_billing_requisites($client,$input['revision'],$input['details']),
+            $savingBillingService=>client_invoice_save_billing_service($client,$input),
             default=>client_invoice_save_template($client,$input['revision'],$input['details']),
         };
         $db->commit();
@@ -685,6 +737,57 @@ function client_invoice_api(string $method): never {
         throw $error;
     }
     json_response($result);
+}
+
+function client_invoice_save_billing_requisites(array $client,int $revision,array $input): array {
+    $row=client_invoice_template($client['id']);
+    $details=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
+    $state=client_invoice_state($client,$input['buyer']??'',tripBilling:true);
+    $refs=array_map(static fn(object $items): array=>(array)$items,$state['references']);
+    foreach (['buyer','contract','seller','currency'] as $field) {
+        $details[$field]=onec_data_guid($input[$field]??null)??'';
+    }
+    $details['lines']??=$state['templateKind']==='history' ? $state['invoiceLines'] : [];
+    $details=client_invoice_validate_billing_requisites($client,$details,(array)$state['buyers'],$refs);
+    return ['revision'=>client_invoice_store_template($client,$revision,$details)];
+}
+
+function client_invoice_save_billing_service(array $client,array $input): array {
+    $state=client_invoice_state($client,tripBilling:true);
+    if ($state['revision']!==$input['revision']) {
+        throw new ApiError('stale_invoice','Шаблон уже изменён. Откройте актуальную версию.',409);
+    }
+    $product=onec_data_guid($input['product']??null);
+    $field=match ($input['field']??null) {'C'=>'text','I'=>'vat',default=>null};
+    $line=array_column($state['invoiceLines'],null,'product')[$product]??null;
+    if ($field===null || $line===null || !is_string($input['value']??null) || !client_invoice_products([$product])) {
+        throw new ApiError('invalid_invoice','Выберите доступную услугу 1С и исправьте её настройку.');
+    }
+    $line[$field]=$input['value'];
+    $line=client_invoice_lines([$line],[])[0];
+    if ($field==='vat') {
+        $sources=trip_billing_product_sources($client['id'],$state['template']['tripSourceColumns']??[]);
+        if (isset($sources['products'][$product]['X']) && $line['vat']!=='22') {
+            throw new ApiError('invalid_invoice','Выберите НДС 22% для автодоставки, связанной с графой «Доход».');
+        }
+        if (workspace_expense_vat_rate($line['vat'])===null) throw new ApiError('invalid_invoice','Выберите ставку НДС для услуги.');
+    }
+    $details=$state['revision'] ? $state['template'] : $state['initial'];
+    $lines=$state['revision'] ? ($details['lines']??[]) : ($state['templateKind']==='history' ? $state['invoiceLines'] : []);
+    $details['lines']=client_invoice_replace_billing_service_line($lines,$state['invoiceLines'],$line);
+    return ['revision'=>client_invoice_store_template($client,$input['revision'],$details)];
+}
+
+function client_invoice_replace_billing_service_line(array $lines,array $effective,array $line): array {
+    $matches=static fn(array $candidate): bool=>$candidate['product']===$line['product'];
+    $index=array_key_last(array_filter($lines,$matches));
+    if ($index===null) {
+        $inherited=array_values(array_filter($effective,$matches));
+        $index=count($lines)+count($inherited)-1;
+        $lines=[...$lines,...$inherited];
+    }
+    $lines[$index]=$line;
+    return $lines;
 }
 
 function client_invoice_save_template(array $client,int $revision,array $input): array {

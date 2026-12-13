@@ -46,4 +46,17 @@ if (client_invoice_ordered_lines([...$individualLines,$baseLines[1]],['gone','cr
     !==[$baseLines[1],...$individualLines]) {
     throw new RuntimeException('Individual ordering must include inherited lines and keep unmatched lines.');
 }
+
+$variants=[
+    array_replace($baseLines[0],['text'=>'Первая услуга перевозки']),
+    array_replace($baseLines[0],['text'=>'Вторая услуга перевозки']),
+];
+$changedCrane=array_replace($baseLines[1],['vat'=>'20']);
+$changedLast=array_replace($variants[1],['text'=>'Уточнённая вторая услуга перевозки']);
+$stored=[$variants[0],$baseLines[1],$variants[1]];
+if (client_invoice_replace_billing_service_line($stored,$stored,$changedCrane)!==[$variants[0],$changedCrane,$variants[1]]
+    || client_invoice_replace_billing_service_line($stored,$stored,$changedLast)!==[$variants[0],$baseLines[1],$changedLast]
+    || client_invoice_replace_billing_service_line([$baseLines[1]],$stored,$changedLast)!==[$baseLines[1],$variants[0],$changedLast]) {
+    throw new RuntimeException('Editing a billing service must preserve duplicate rows and use the last effective variant.');
+}
 echo "Client invoice totals, template markup, and sources checks passed.\n";
