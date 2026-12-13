@@ -260,6 +260,7 @@ const WORKSPACE_TRIP_VIEW_LABELS=[
     ''=>'Основное',
     'etrn'=>'ЭТрН',
     'terminal-expenses'=>'Терминальные расходы',
+    'client-billing'=>'Выставление счетов',
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
 ];
 
@@ -846,6 +847,11 @@ function workspace_api(string $path): never {
             $grid=terminal_invoice_grid($_GET['table']==='terminal-invoice-lines',
                 in_array($_GET['table'],['terminal-received-invoices','diadoc-invoice-terminals'],true),$_GET['table']==='diadoc-invoice-terminals');
             json_response(terminal_invoice_preferences($grid,$method==='POST' ? wbody() : null));
+        }
+        if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing' && !isset($_GET['catalog'])) {
+            require_once __DIR__.'/WorkspaceTripBilling.php';
+            $grid=trip_billing_grid(trip_billing_table());
+            json_response(trip_billing_preferences($grid,$method==='POST'?wbody():null)+['columns'=>$grid['columns']]);
         }
         $directory=vitrine_directory_requested();
         $model=$directory ? workspace_directory_grid_model($directory) : workspace_trip_view_grid(workspace_table());

@@ -3,7 +3,7 @@
   const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
   const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
   const fetch = scope?.request ?? window.fetch.bind(window);
-  const form = document.querySelector('.vitrine-catalog-search:not([data-terminal-invoice-search])');
+  const form = document.querySelector('.vitrine-catalog-search:not([data-terminal-invoice-search],[data-trip-billing-filter])');
   const grid = window.VitrineRows;
   const filterDirectory=grid?.filterDirectory?.bind(grid) ?? window.VitrineCarrierRegisterSearch;
   const field = form?.elements.q;

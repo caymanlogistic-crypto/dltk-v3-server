@@ -4281,6 +4281,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine [data-terminal-invoices] :is([data-line],[data-terminal-invoice-approve]):focus-visible,
 .vitrine [data-terminal-invoice-dialog-form] :is(button,input,select,textarea,a[href],[tabindex]):focus-visible,
 .vitrine :is([data-carrier-registers],[data-terminal-invoices]) :is(.ui-checkbox,.vitrine-cell-link):focus-visible,
+.vitrine [data-trip-billing] .ui-checkbox:focus-visible,
 .vitrine [data-carrier-received-inbox] :is(button,input,a):focus-visible {
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
@@ -4544,6 +4545,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-excel-button.btn-icon { display:inline-grid; place-items:center; flex:none; box-sizing:border-box; inline-size:var(--control-h); block-size:var(--control-h); }
 .vitrine :is([data-vitrine-undo],[data-vitrine-redo]):focus-visible { outline:2px solid var(--accent) !important; outline-offset:2px; }
 .vitrine .vitrine-directory-import-form { margin:0; }
+.vitrine .vitrine-billing-progress progress { display:block; width:100%; accent-color:var(--accent); }
 .vitrine [data-terminal-price-link] {
   max-inline-size:100%; vertical-align:middle; text-decoration:none;
 }
