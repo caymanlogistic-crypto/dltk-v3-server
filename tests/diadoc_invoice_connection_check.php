@@ -282,7 +282,8 @@ check_invoice_connection(array_column($serviceRows,'fields')===[['Y','CW','CX'],
     'Use the amount of the full additional service and keep other services for manual mapping');
 check_invoice_connection(diadoc_carrier_invoice_services(str_replace('40 410,00','40 400,00',$charges))===[],
     'Do not suggest column mappings from a position table whose sum is inconsistent');
-foreach (['Автоперевозка и простой','Транспортные услуги, включая платную дорогу','Простой ремонт кузова'] as $mixed) {
+foreach (['Автоперевозка и простой','Транспортные услуги, включая платную дорогу','Простой ремонт кузова',
+    'Автоперевозка и складское хранение','Транспортные услуги и погрузка','Транспортные услуги, включая экспедирование'] as $mixed) {
     check_invoice_connection(diadoc_carrier_service_mapping($mixed)['fields']===[],'A mixed amount or a different service requires review');
 }
 
