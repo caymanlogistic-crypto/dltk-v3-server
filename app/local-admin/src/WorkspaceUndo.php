@@ -122,6 +122,14 @@ function workspace_undo_scope_table_id(int|string $batch): int {
     return !$records && count($tables)===1 ? array_key_first($tables) : 0;
 }
 
+function workspace_undo_exclude(callable $write): mixed {
+    $batch=$GLOBALS['workspaceUndoBatch']??null;
+    if ($batch===null) return $write();
+    wquery('SET @dltk_undo_batch=NULL');
+    try { return $write(); }
+    finally { wquery('SET @dltk_undo_batch=?',[$batch]); }
+}
+
 function workspace_undo_finish(): void {
     $batch = $GLOBALS['workspaceUndoBatch']??null;
     if ($batch===null) return;
@@ -156,9 +164,28 @@ function workspace_undo_finish(): void {
     workspace_event('undo.available',['userId'=>$actor['id'],'scopeTableId'=>$scopeTableId]);
 }
 
+function workspace_undo_active_batches(int $scopeTableId): string {
+    if ($scopeTableId!==0 && !in_array($scopeTableId,workspace_international_resources()['tables'],true)) return '';
+    // Keep undo for soft deletion, which also changes the record's archived flag.
+    return " AND NOT EXISTS (
+        SELECT 1 FROM workspace_undo_changes row_change
+        JOIN table_definitions t ON t.id=JSON_VALUE(row_change.before_row,'$.table_id')
+        WHERE row_change.batch_id=workspace_undo_batches.id AND row_change.table_name='records'
+        AND t.slug IN ('international','international-requests')
+        AND JSON_VALUE(row_change.before_row,'$.archived')<>JSON_VALUE(row_change.after_row,'$.archived')
+        AND NOT EXISTS (
+            SELECT 1 FROM workspace_undo_changes marker
+            WHERE marker.batch_id=row_change.batch_id AND marker.table_name='workspace_meta'
+            AND COALESCE(JSON_VALUE(marker.before_row,'$.key'),JSON_VALUE(marker.after_row,'$.key'))
+                =CONCAT('directory_deleted_record_',JSON_VALUE(row_change.before_row,'$.id'))
+        )
+    )";
+}
+
 function workspace_undo_batch(int $actorId,int $scopeTableId,bool $redo): ?array {
     $order = $redo ? 'ASC' : 'DESC';
-    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND undone=? ORDER BY id $order LIMIT 1",
+    $active=workspace_undo_active_batches($scopeTableId);
+    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND undone=?$active ORDER BY id $order LIMIT 1",
         [$actorId,$scopeTableId,(int)$redo])->fetch();
     return $batch ?: null;
 }
@@ -171,7 +198,8 @@ function workspace_undo_status(array $actor,int $scopeTableId): array {
     $authority = workspace_undo_authority($actor);
     $undo = $redo = null;
     $history = [];
-    $batches = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? ORDER BY id DESC',[$actor['id'],$scopeTableId]);
+    $active=workspace_undo_active_batches($scopeTableId);
+    $batches = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=?$active ORDER BY id DESC",[$actor['id'],$scopeTableId]);
     foreach ($batches as $batch) {
         $history[] = ['id'=>(string)$batch['id'],'undone'=>(bool)$batch['undone']];
         if ((int)$batch['undone']) $redo = $batch;
@@ -224,16 +252,16 @@ function workspace_undo_international_catalog_change(array $change,int $internat
         $row=json_decode($image,true,512,JSON_THROW_ON_ERROR);
         switch ($change['table_name']) {
             case 'catalog_bindings':
-                if ((int)$row['table_id']===$internationalId) return true;
+                if (in_array((int)$row['table_id'],workspace_international_resources()['tables'],true)) return true;
                 break;
             case 'catalogs':
             case 'catalog_entries':
                 $catalog=(int)($change['table_name']==='catalogs' ? $row['id'] : $row['catalog_id']);
-                if (workspace_international_catalog_owner($catalog)===$internationalId) return true;
+                if (workspace_international_catalog_owner($catalog)>0) return true;
                 break;
             case 'workspace_meta':
                 if (preg_match('/^(?:catalog_(?:layout|width)_defaults|catalog_preferences_\d+|directory_excel_order)_(\d+)$/D',
-                    $row['key'],$match) && workspace_international_catalog_owner((int)$match[1])===$internationalId) return true;
+                    $row['key'],$match) && workspace_international_catalog_owner((int)$match[1])>0) return true;
                 break;
         }
     }

@@ -81,13 +81,17 @@ function workspace_is_document_status_catalog(string $kind): bool {
     return in_array($kind,['assignment-statuses','etrn-statuses','etrn-signing-statuses'],true);
 }
 function workspace_catalog_has_palette(string $kind): bool {
-    return in_array($kind,['status','terminals-main'],true) || workspace_is_document_status_catalog($kind);
+    return in_array($kind,['status','terminals-main','international-order-statuses'],true) || workspace_is_document_status_catalog($kind);
 }
-function workspace_status_catalog(array $table): array {
+function workspace_status_catalog(array $table,bool $includeHistorical=false): array {
     $id=wquery("SELECT c.id FROM catalogs c JOIN catalog_bindings b ON b.catalog_id=c.id WHERE b.table_id=? AND b.field_key='A' AND c.kind='status' LIMIT 1",[$table['id']])->fetchColumn();
     $readable=$id && workspace_can('catalog',(string)$id,'view',$table['id']);
     $statuses=$readable ? wquery('SELECT id,name,color,revision FROM catalog_entries WHERE catalog_id=? AND active=TRUE ORDER BY id',[$id])->fetchAll() : [];
-    return ['id'=>(int)$id,'statuses'=>array_values(workspace_directory_order_entries($statuses,(int)$id)),'palette'=>workspace_palette()];
+    $result=['id'=>(int)$id,'statuses'=>array_values(workspace_directory_order_entries($statuses,(int)$id)),'palette'=>workspace_palette()];
+    if ($includeHistorical && $readable) {
+        $result['historicalStatuses']=wquery('SELECT id,name,color,revision FROM catalog_entries WHERE catalog_id=? AND active=FALSE ORDER BY id',[$id])->fetchAll();
+    }
+    return $result;
 }
 function workspace_catalog_validate_name(string $value): string {
     $name=trim(preg_replace('/\s+/u',' ',$value));
@@ -331,8 +335,8 @@ function workspace_catalogs_endpoint(string $method): never {
         if (($b['action'] ?? '') === 'import_client_directory') json_response(workspace_import_client_directory($b));
         if(($b['action']??'')==='create_catalog'){
         $title=trim((string)($b['title']??''));$ids=array_values(array_unique(array_map('intval',$b['tableIds']??[])));$scope=$b['scope']??'local';$tables=array_column(workspace_tables(),'id');
-        $international=workspace_international_resources()['table'];
-        if (in_array($international,$ids,true) && ($scope!=='local' || count($ids)!==1)) {
+        $international=workspace_international_resources()['tables'];
+        if (array_intersect($international,$ids) && ($scope!=='local' || array_diff($ids,$international))) {
             throw new ApiError('forbidden','Для Международки доступны только её собственные справочники.',403);
         }
         if($title===''||mb_strlen($title)>160||!$ids||array_diff($ids,$tables)||!in_array($scope,['local','shared'],true)||($scope==='local'&&count($ids)!==1))throw new ApiError('invalid_catalog','Укажите название и таблицы справочника.');
