@@ -827,7 +827,7 @@ function workspace_api(string $path): never {
                 crone_require_admin();
             }
             $grid=workspace_carrier_register_grid(workspace_carrier_registers_access(),$invoiceBucket);
-            json_response(workspace_preferences($grid,$method==='POST' ? wbody() : null));
+            json_response(workspace_carrier_register_preferences($grid,$method==='POST' ? wbody() : null));
         }
         if (in_array($_GET['table']??null,['terminal-invoices','terminal-invoice-lines','terminal-received-invoices','diadoc-invoice-terminals'],true)) {
             require_once __DIR__.'/WorkspaceCrone.php';
