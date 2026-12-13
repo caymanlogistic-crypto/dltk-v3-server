@@ -29,6 +29,8 @@ function workspace_role_matrix_rows(): array {
             'Автовывоз'=>[
                 'trip.main'=>['Основное',null],
                 'trip.etrn'=>['ЭТрН',$super],
+                'trip.ezz'=>['ЭЗЗ',$super],
+                'trip.ezz.prepare'=>['Подготовка черновика ЭЗЗ',$super],
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.carrier-registers'=>['Реестры перевозчиков',$super],
                 'trip.carrier-invoices'=>['Счета перевозчиков',$super],
@@ -290,6 +292,7 @@ function workspace_role_matrix_catalog(string $kind): ?string {
 function workspace_role_matrix_trip_view(string $view): string {
     return match ($view) {
         'etrn'=>'trip.etrn',
+        'ezz'=>'trip.ezz',
         'terminal-expenses'=>'trip.expenses', 'counterparty-settlements'=>'trip.settlements',
         'client-billing'=>'trip.billing.view', default=>'trip.main',
     };
