@@ -8,6 +8,7 @@ $ipRentViews=['summary'=>'Сводка','invoices'=>'Счета','reconciliation
 $ipRentView='summary';
 $ipRentPeriod=[];
 if ($ipSelected==='monthly-rent-invoices') {
+    if ($ipReport===null) $preferences=workspace_preferences($currentTable);
     $requestedView=$_GET['view']??null;
     if (is_string($requestedView) && isset($ipRentViews[$requestedView])) $ipRentView=$requestedView;
     foreach (['from','to'] as $boundary) {
