@@ -74,8 +74,6 @@
     gross:'Укажите брутто груза в кг.',
     net:'Из поля нетто в колонке AI.',
     carrierEdo:'Из карточки перевозчика.',
-    consigneeEdo:'Из справочника «Контрагенты ЭДО».',
-    customerContract:'Из действующего договора заказчика.',
   };
   const issuerOptions = [{value:'dltk',label:'ДЛТК'},{value:'client',label:'Клиент'}];
 
@@ -379,7 +377,7 @@
       note.append('Ранее введено вручную: '+(field.previousManual || 'пусто')+'. Сверьте с '+(field.source ? '«'+field.source+'»' : 'текущими данными')+'. ');
     }
     if (field.confirmPartyIdentity) note.append(field.confirmPartyIdentity);
-    if (!field.value && missingHelp[name] && (name!=='customerContract' || state.result.fields.forwarder?.value==='Да')) {
+    if (!field.value && missingHelp[name]) {
       if (note.textContent) note.append(' ');
       note.append(missingHelp[name]);
     }
