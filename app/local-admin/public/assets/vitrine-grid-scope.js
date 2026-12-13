@@ -6,7 +6,8 @@
   const pageFilters = new URLSearchParams(scope?.url?.search ?? location.search);
   const searchEnabled=Boolean(document.querySelector('.vitrine-catalog-search input[name="q"]'));
   const tripFilters = ['tripStatus','tripClient'];
-  const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink ?? '';
+  const currentTripView = document.querySelector('[data-trip-view-link][aria-current="page"]')?.dataset.tripViewLink
+    ?? (document.querySelector('[data-trip-billing]') ? 'client-billing' : '');
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false,
     tripClientCopy = false, tripTransportRow, tripStorage = false, expenseVat = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});

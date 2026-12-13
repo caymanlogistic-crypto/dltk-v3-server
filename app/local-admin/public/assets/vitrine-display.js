@@ -192,6 +192,7 @@
   const freezeColumns = table.hasAttribute('data-freeze-columns');
   const layout = window.VitrineGridLayout;
   const initialWidths = initialColumns && layout.finishInitial(table);
+  const billingGrid = region.hasAttribute('data-trip-billing');
   const frozen = freezeColumns ? layout.forTable(table) : null;
   if (frozen) scope?.cleanup(() => layout.release(table));
   const scrollContainer = table.parentElement;
@@ -797,7 +798,8 @@
   }
   window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows,refreshPreferences,tripVatText,
     layoutDefaultsKey:serverPreferences.layoutDefaultsKey});
-  applyWidths(state.widths,initialWidths);applyLines();applyLayoutWidth();applyColumns(initialColumns);paintAll();applyTripVatDisplay();
+  applyWidths(state.widths,initialWidths && !billingGrid);applyLines();applyLayoutWidth();
+  applyColumns(initialColumns && !billingGrid);paintAll();applyTripVatDisplay();
   let dialog,body,foot,title,opener,draft,mode,dragged,columnContext;
   scope?.cleanup(() => dialog?.remove());
   let savingDialog=false;
