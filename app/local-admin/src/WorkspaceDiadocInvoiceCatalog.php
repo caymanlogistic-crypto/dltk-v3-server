@@ -120,6 +120,12 @@ function diadoc_invoice_catalog_update_decision(array $body,array $directories):
     },true);
 }
 
+function diadoc_invoice_catalog_terminal_service_summary(array $invoice,array $reading): array {
+    $services=diadoc_invoice_service_display($invoice,[],$reading,null)['services']??[];
+    return ['serviceCount'=>count($services),'serviceMatchedCount'=>count(array_filter($services,
+        static fn(array $line): bool=>!empty($line['fields']))),'serviceState'=>$reading['state']];
+}
+
 function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): array {
     $lookups=[];
     foreach ($selected as [$row,$inn]) {
@@ -160,10 +166,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
         } elseif ($bucket==='terminals' && $document['archive']) {
             $source=!$hasRegister && isset($reviews[$document['id']]) ? 'awaiting_register' : diadoc_invoice_trip_source($row,$registers);
             $services=diadoc_invoice_trip_display($row,$source,$readingRows[$document['id']]??null);
-            $document['serviceCount']=count($services['services']??[]);
-            $document['serviceMatchedCount']=count(array_filter($services['services']??[],
-                static fn(array $line): bool => !empty($line['fields'])));
-            $document['serviceState']=$services['state'];
+            $document+=diadoc_invoice_catalog_terminal_service_summary($row,$services);
         }
         if ($document['archive'] && !$hasRegister) {
             $preview=diadoc_invoice_presentation_single($row);
