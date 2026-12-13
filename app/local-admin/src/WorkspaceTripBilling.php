@@ -444,12 +444,14 @@ function trip_billing_present(array $record): array {
         && (isset($details['demoPayload']) || in_array($record['onec_status'],['ready','rejected'],true));
     $fixture=trip_billing_fixture_enabled() && !isset($details['demoPayload']);
     $diadocPdf=trip_billing_demo_diadoc_pdf_ready($record,$details);
+    $trainingPdf=trip_billing_training_pdf_ready($record,$details);
     unset($details['demoPayload'],$details['demoDraft']);
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
         'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
         'totals'=>client_invoice_totals($details['lines']),'onec'=>$record['onec_status'],
         'onecNumber'=>$record['onec_number'],'diadoc'=>$record['diadoc_status'],'diadocId'=>$record['diadoc_id'],
         'diadocPdf'=>$diadocPdf,
+        'trainingPdf'=>$trainingPdf,
         'rollback'=>$details['rollback']??null,
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'canPrepare'=>trip_billing_can_edit($record),
@@ -899,10 +901,13 @@ function trip_billing_api(string $method): never {
     $id=filter_var($input['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if ($method==='GET') {
         $record=trip_billing_draft($id?:0,$clientId);
-        if (($_GET['format']??null)==='diadoc-pdf') {
-            [$name,$pdf]=trip_billing_demo_diadoc_pdf($record);
+        $format=$_GET['format']??null;
+        if (in_array($format,['diadoc-pdf','training-pdf'],true)) {
+            $training=$format==='training-pdf';
+            [$name,$pdf]=$training ? trip_billing_training_pdf($record) : trip_billing_demo_diadoc_pdf($record);
             header('Content-Type: application/pdf');
-            header("Content-Disposition: inline; filename=\"invoice.pdf\"; filename*=UTF-8''".rawurlencode($name));
+            $disposition=$training ? 'attachment' : 'inline';
+            header("Content-Disposition: $disposition; filename=\"invoice.pdf\"; filename*=UTF-8''".rawurlencode($name));
             header('Cache-Control: private, no-store');
             header('X-Content-Type-Options: nosniff');
             echo $pdf;

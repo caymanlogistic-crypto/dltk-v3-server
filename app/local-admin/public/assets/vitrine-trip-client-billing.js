@@ -364,9 +364,14 @@
     rollback.hidden = !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
       || state.rollback === 'done' || confirmingRollback;
     rollback.textContent = state.rollback ? 'Продолжить откат' : 'Откатить счёт';
-    diadocPdf.hidden = !state.diadocPdf || confirmingRollback;
+    diadocPdf.hidden = (!state.diadocPdf && !state.trainingPdf) || confirmingRollback;
     if (diadocPdf.hidden) diadocPdf.removeAttribute('href');
-    else diadocPdf.href = endpoint + '?' + new URLSearchParams({client, id:state.id, format:'diadoc-pdf'});
+    else {
+      diadocPdf.textContent = state.trainingPdf ? 'Скачать учебный PDF' : 'Посмотреть счёт в Диадоке';
+      diadocPdf.target = state.trainingPdf ? '_self' : '_blank';
+      const format = state.trainingPdf ? 'training-pdf' : 'diadoc-pdf';
+      diadocPdf.href = endpoint + '?' + new URLSearchParams({client, id:state.id, format});
+    }
     resultActions.hidden = rollback.hidden && diadocPdf.hidden;
     primary.hidden = !state.canIssue || !state.transport || (!confirmingRollback && (state.diadoc === 'saved' || state.rollback));
     primary.classList.toggle('btn-primary',!confirmingRollback);
