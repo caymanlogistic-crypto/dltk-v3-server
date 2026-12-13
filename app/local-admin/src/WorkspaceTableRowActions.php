@@ -203,6 +203,7 @@ function workspace_table_row_action(array $body): array {
     $table=workspace_table();
     workspace_require('table',(string)$table['id'],'edit',$table['id']);
     $action=$body['action'];
+    if (in_array($action,['archive','restore'],true)) workspace_require_table_archive($table['slug']);
     if (workspace_vitrine_supports_row_selection($table['slug'])) {
         $permission=['archive'=>'trip.archive','restore'=>'trip.restore','delete'=>'trip.delete','check_delete'=>'trip.delete'][$action]??null;
         if ($permission!==null) workspace_role_matrix_require($permission);
