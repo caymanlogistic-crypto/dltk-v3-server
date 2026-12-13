@@ -7,6 +7,8 @@
   const status=dialog.querySelector('[data-diadoc-preview-status]');
   const retry=dialog.querySelector('[data-diadoc-preview-retry]');
   const trips=dialog.querySelector('[data-diadoc-preview-trips]');
+  const services=dialog.querySelector('[data-diadoc-preview-services]');
+  const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
   const footer=dialog.querySelector('[data-diadoc-preview-footer]');
   const archive=dialog.querySelector('[data-diadoc-preview-archive]');
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
@@ -43,6 +45,20 @@
     trips.hidden=false;
   }
 
+  function renderServices(rows) {
+    if (!services || !rows?.length) return;
+    const list=services.querySelector('[data-diadoc-preview-service-list]');
+    const mapping={transport:'Y Расход · CW/CX Счёт перевозчика',
+      idle:'DL/DM Полученный счёт за простой',overweight:'DL/DM Доплата по сверке'};
+    list.replaceChildren(...rows.map(service=>{
+      const item=document.createElement('li');
+      item.textContent=[service.label,service.container,service.date?.split('-').reverse().join('.'),
+        currency.format(service.amountMinor/100),mapping[service.type]??'Поле требует проверки'].filter(Boolean).join(' · ');
+      return item;
+    }));
+    services.hidden=false;
+  }
+
   async function load() {
     pending?.abort();
     const controller=new AbortController();
@@ -57,6 +73,7 @@
     files.replaceChildren();
     files.hidden=true;
     if (trips) trips.hidden=true;
+    if (services) services.hidden=true;
     try {
       const response=await request(url(),{signal:controller.signal});
       const data=await response.json().catch(()=>null);
@@ -79,6 +96,7 @@
       }
       files.hidden=!files.children.length;
       renderTrips(item.tripReading);
+      renderServices(item.tripReading?.services);
       status.textContent=item.needsRegister ? 'Нужен реестр.' : (files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : '');

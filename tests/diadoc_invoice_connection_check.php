@@ -247,4 +247,32 @@ $xmlTrips=diadoc_invoice_trip_file($displayXml,false,PHP_INT_MAX);
 check_invoice_connection($xmlTrips['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-12']]
     && in_array('EFGH1234567',$xmlTrips['undated'],true),'Read an explicit XML service date and keep the order container without a date');
 
+$period=diadoc_package_invoice_register_reference("Перевозка по реестру с 09.12.2026 по\n10.12.2026");
+check_invoice_connection($period===['from'=>'2026-12-09','to'=>'2026-12-10'],'Read a unique period wrapped over two lines');
+check_invoice_connection(diadoc_package_invoice_register_reference('По реестру № 42 2026 г. и по реестру № 43 2026 г.')===null,
+    'Two explicit register references require review');
+check_invoice_connection(diadoc_package_register_evaluate([],['bills'=>2,'registers'=>[['id'=>1]],'pending'=>false],PHP_INT_MAX)['reason']==='ambiguous_package',
+    'A register shared by a multi-invoice message is never assigned by the package rule');
+check_invoice_connection(diadoc_package_register_evaluate(['partner'=>'one'],['bills'=>1,'registers'=>[['partner'=>'two']],'pending'=>false],PHP_INT_MAX)['reason']==='package_sender_conflict',
+    'A different sender in the package cannot be linked');
+$registerBook=[['rows'=>[['Реестр №42 2026 г.'],['Дата','Контейнер','Ставка, руб'],['30.11.2026','ABCD1234567','1000'],['','ИТОГО','1000']]]];
+check_invoice_connection(diadoc_package_workbook_register_facts($registerBook)===['number'=>'42','year'=>'2026','totalMinor'=>100000,'rows'=>1],
+    'A registry number, period or year and reconciled monetary total come from the original');
+$registerBook[0]['rows'][3][2]='1001';
+check_invoice_connection(diadoc_package_workbook_register_facts($registerBook)===null,'The printed register total must equal the sum of its charges');
+$charges=<<<'TEXT'
+№ Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1 Автоперевозка ABCD1234567 1 шт 37 460,00 37 460,00
+2 Простой ABCD1234567 1,5 шт 1 500,00 2 250,00
+3 Платная дорога ABCD1234567 1 шт 700,00 700,00
+Итого: 40 410,00
+Всего к оплате: 40 410,00
+TEXT;
+$serviceRows=diadoc_carrier_invoice_services($charges);
+check_invoice_connection(array_column($serviceRows,'fields')===[['Y','CW','CX'],['DL','DM'],[]]
+    && array_column($serviceRows,'amountMinor')===[3746000,225000,70000],
+    'Use the amount of the full additional service and keep other services for manual mapping');
+check_invoice_connection(diadoc_carrier_invoice_services(str_replace('40 410,00','40 400,00',$charges))===[],
+    'Do not suggest column mappings from a position table whose sum is inconsistent');
+
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";

@@ -126,6 +126,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
         }
     }
     $matches=diadoc_invoice_register_matches($lookups);
+    $reviews=diadoc_package_register_reviews(array_column($selected,0));
     $readingRows=$bucket==='carriers' ? diadoc_invoice_trip_readings(array_map(static fn(array $item): int=>(int)$item[0]['id'],$selected)) : [];
     $documents=[];
     $key=$bucket==='terminals' ? 'id' : 'document';
@@ -137,14 +138,18 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
         $registerPath=count($registers)===1 ? diadoc_invoice_connection_archive_path($registers[0]) : null;
         $hasRegister=(bool)($flags & DIADOC_REGISTER_IN_PACKAGE) || ($registerPath!==null && is_file($registerPath));
         $document['hasRegister']=$document['archive'] && $hasRegister;
-        $document['needsRegister']=!$document['hasRegister'] && (($flags & (DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_AMBIGUOUS)) || $registers);
+        $document['needsRegister']=!$document['hasRegister'] && (($flags & (DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_AMBIGUOUS))
+            || $registers || isset($reviews[$document['id']]));
         if ($bucket==='carriers') {
-            $reading=diadoc_invoice_trip_display($row,diadoc_invoice_trip_source($row,$registers),
+            $source=!$hasRegister && isset($reviews[$document['id']]) ? 'awaiting_register' : diadoc_invoice_trip_source($row,$registers);
+            $reading=diadoc_invoice_trip_display($row,$source,
                 $document['archive'] ? ($readingRows[$document['id']]??null) : null);
             $reading['pairCount']=count($reading['pairs']);
             $reading['pairs']=array_slice($reading['pairs'],0,1);
             $reading['undatedCount']=count($reading['undated']??[]);
             $reading['undated']=array_slice($reading['undated']??[],0,1);
+            $reading['serviceCount']=count($reading['services']??[]);
+            unset($reading['services']);
             $document['tripReading']=$reading;
         }
         if ($document['archive'] && !$hasRegister) {
@@ -269,9 +274,10 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         diadoc_invoice_presentation_send($related,$bucket,$index,$registerVersion,$downloadUrl);
     }
     $item=diadoc_invoice_catalog_item($row,$inn,$name)+diadoc_invoice_presentation_files($row);
-    $item['needsRegister']=!$related && ($ambiguous || ((int)$row['register_flags'] & DIADOC_REGISTER_REQUESTED));
+    $review=!$related && isset(diadoc_package_register_reviews([$row])[$id]);
+    $item['needsRegister']=!$related && ($ambiguous || $review || ((int)$row['register_flags'] & DIADOC_REGISTER_REQUESTED));
     if ($bucket==='carriers') {
-        $source=$ambiguous ? 'awaiting_register' : diadoc_invoice_trip_source($row,$related ? [$related] : []);
+        $source=$ambiguous || $review ? 'awaiting_register' : diadoc_invoice_trip_source($row,$related ? [$related] : []);
         $saved=$item['archive'] ? diadoc_invoice_trip_readings([$id]) : [];
         $item['tripReading']=diadoc_invoice_trip_display($row,$source,$saved[$id]??null);
     }

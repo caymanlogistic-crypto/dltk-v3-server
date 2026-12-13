@@ -12,7 +12,7 @@ const DIADOC_REGISTER_AMBIGUOUS=8;
 function diadoc_invoice_mentions_register(string $text): bool {
     return preg_match('~(?:\b(?:согласно|по)\s+(?:прилагаем(?:ого|ому|ым)|приложенн(?:ого|ому|ым))\s+реестр[ауом]*\b'
         .'|\bреестр(?:\s+к\s+(?:настоящему\s+)?сч[её]ту)?\s+прилагается\b'
-        .'|\bсогласно\s+реестр[ау]\s*№)~iu',$text)===1;
+        .'|\b(?:согласно|по)\s+реестр[ау]\s*(?:№|(?:за|с)\s+\d))~iu',$text)===1;
 }
 
 const DIADOC_INVOICE_REFERENCE='(?<number>[\p{L}\d][\p{L}\d./-]{0,79})\h+от\h+'

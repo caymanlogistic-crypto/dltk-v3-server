@@ -1,7 +1,9 @@
 <?php
 declare(strict_types=1);
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=6;
+require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
+
+const DIADOC_INVOICE_TRIP_READING_VERSION=8;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
 
@@ -125,7 +127,7 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline): arr
         $truncated=false;
         $book=$ext==='xlsx' ? diadoc_invoice_presentation_xlsx($bytes,$truncated)
             : (($workbook=diadoc_invoice_presentation_workbook_stream($bytes))===null ? [] : diadoc_invoice_presentation_xls($workbook,$truncated));
-        return diadoc_invoice_trip_workbook($book,$truncated);
+        return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$register && !$truncated ? diadoc_carrier_register_services($book) : []];
     }
     if ($ext==='xml') {
         $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line')['lines']??[];
@@ -146,7 +148,13 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline): arr
                 $text=workspace_carrier_register_pdf_ocr($path,3,$deadline)??'';
             }
         }
-        return diadoc_invoice_trip_text_lines($text,$register,$ocr || substr_count($text,"\f")>10);
+        $incomplete=$ocr || substr_count($text,"\f")>10;
+        $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text) : diadoc_carrier_invoice_services($text));
+        if (!$incomplete && !$register && !$services && hrtime(true)<$deadline) {
+            $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','11','-enc','UTF-8',$path,'-'],$deadline);
+            if (substr_count($raw,"\f")<=10) $services=diadoc_carrier_invoice_services($raw);
+        }
+        return diadoc_invoice_trip_text_lines($text,$register,$incomplete)+['services'=>$services];
     } finally { @unlink($path); }
 }
 
@@ -170,7 +178,7 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
     $undated=array_values($undated);
     $state=$undated || ($reading['pairs'] && !$reading['complete']) ? 'partial' : ($reading['pairs'] ? 'ready' : 'empty');
     return ['state'=>$state,'source'=>$register ? 'register' : 'invoice','pairs'=>$reading['pairs'],'undated'=>$undated,
-        'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null];
+        'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null,'services'=>$reading['services']??[]];
 }
 
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
