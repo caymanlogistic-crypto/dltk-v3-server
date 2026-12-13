@@ -6,7 +6,6 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="Контур.Диадок — Счета">
   <div class="vitrine-catalog-actions">
     <h1>Таблица: <strong>Контур.Диадок — Счета</strong></h1>
-    <span class="cell-muted">Счета в Диадоке с 09.12.2026</span>
   </div>
   <nav class="vitrine-catalog-actions" aria-label="Полученные счета">
     <?php foreach ($invoiceTabs as $kind=>$label): ?>
