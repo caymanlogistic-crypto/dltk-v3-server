@@ -165,7 +165,17 @@ function workspace_undo_finish(): void {
 }
 
 function workspace_undo_active_batches(int $scopeTableId): string {
-    if ($scopeTableId!==0 && !in_array($scopeTableId,workspace_international_resources()['tables'],true)) return '';
+    $internationalTable=$scopeTableId!==0 && in_array($scopeTableId,workspace_international_resources()['tables'],true);
+    if ($scopeTableId!==0 && !$internationalTable) return '';
+    // A one-time layout reset invalidates earlier preference actions, but leaves the undo tape intact.
+    $legacyLayout=$internationalTable ? " AND NOT EXISTS (
+        SELECT 1 FROM workspace_undo_changes preference
+        WHERE preference.batch_id=workspace_undo_batches.id AND preference.table_name='user_view_preferences'
+        AND COALESCE(JSON_VALUE(JSON_UNQUOTE(JSON_EXTRACT(preference.before_row,'$.settings')),
+            '$._columnOrderVersion' RETURNING UNSIGNED),0)<1
+        AND COALESCE(JSON_VALUE(JSON_UNQUOTE(JSON_EXTRACT(preference.after_row,'$.settings')),
+            '$._columnOrderVersion' RETURNING UNSIGNED),0)<1
+    )" : '';
     // Keep undo for soft deletion, which also changes the record's archived flag.
     return " AND NOT EXISTS (
         SELECT 1 FROM workspace_undo_changes row_change
@@ -179,7 +189,7 @@ function workspace_undo_active_batches(int $scopeTableId): string {
             AND COALESCE(JSON_VALUE(marker.before_row,'$.key'),JSON_VALUE(marker.after_row,'$.key'))
                 =CONCAT('directory_deleted_record_',JSON_VALUE(row_change.before_row,'$.id'))
         )
-    )";
+    )".$legacyLayout;
 }
 
 function workspace_undo_batch(int $actorId,int $scopeTableId,bool $redo): ?array {

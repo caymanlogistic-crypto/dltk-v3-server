@@ -64,6 +64,12 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
     $version=$grid['columnOrderVersion']??null;
     if (($saved['columnOrderVersion']??null)===$version) return $saved;
 
+    if (!empty($grid['resetLegacyPersonalLayout'])) {
+        unset($saved['settings']['order'],$saved['settings']['pinned'],$saved['settings']['hidden']);
+        $saved['columnOrderVersion']=$version;
+        return $saved;
+    }
+
     $order=$saved['settings']['order']??null;
     $letters=array_column($grid['columns'],'letter');
     if (isset($grid['columnOrderBlock']) && ($saved['columnOrderVersion']??0)<1 && is_array($order)) {
@@ -127,6 +133,11 @@ function workspace_read_preferences(array $grid, int $userId): array {
     if (!$row) return ['settings'=>null,'version'=>0];
     $settings=json_decode($row['settings'],true);
     $preferences=['settings'=>$settings,'version'=>(int)$row['version']];
+    if (!empty($grid['resetLegacyPersonalLayout']) &&
+        ($settings['_columnOrderVersion']??null)!==$grid['columnOrderVersion']) {
+        $preferences['settings']=null;
+        return $preferences;
+    }
     if (!isset($grid['columnVisibilityVersion'])) return $preferences;
     return workspace_upgrade_grid_preferences($grid,$preferences+[
         'columnVisibilityVersion'=>$settings['_columnVisibilityVersion']??null],true);
@@ -442,6 +453,9 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         ? workspace_trip_settlement_columns_unavailable_to_tab() : [];
     $staleOrder=$orderVersion!==null && ($body['columnOrderVersion']??null)!==$orderVersion
         && !$legacySettlementColumns;
+    if ($staleOrder && !empty($grid['resetLegacyPersonalLayout'])) {
+        throw new ApiError('preference_conflict','Настройки таблицы сброшены. Обновите страницу и повторите изменение.',409);
+    }
     $visibilityVersion=$grid['columnVisibilityVersion']??null;
     workspace_begin();
     try {
@@ -565,6 +579,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)', [workspace_catalog_preferences_key($grid, $userId), wjson($result)]);
         } else {
             $stored=$visibilityVersion===null ? $settings : $settings+['_columnVisibilityVersion'=>$visibilityVersion];
+            if (!empty($grid['resetLegacyPersonalLayout'])) $stored['_columnOrderVersion']=$orderVersion;
             wquery('INSERT INTO user_view_preferences(user_id,table_id,settings,version) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE settings=VALUES(settings),version=VALUES(version)', [$userId, $grid['id'], wjson($stored), $result['version']]);
         }
         $result=workspace_effective_preferences($grid,$result,$defaults,$editsDefaults)+

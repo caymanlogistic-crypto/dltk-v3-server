@@ -48,6 +48,8 @@ function workspace_international_register_layout(array $table): array {
         if (!empty($column['hiddenByDefault'])) $hidden[]=$field;
     }
     $table['columns']=[...$ordered,...array_values($stored)];
+    $table['columnOrderVersion']=1;
+    $table['resetLegacyPersonalLayout']=true;
     if ($hidden) {
         $table['defaultHiddenColumns']=$hidden;
         $table['columnVisibilityNewHidden']=$hidden;
