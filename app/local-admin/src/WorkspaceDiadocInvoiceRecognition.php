@@ -201,7 +201,7 @@ function diadoc_original_invoice_file(string $name,string $bytes,int $depth=0,?i
                 $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','1','-enc','UTF-8',$path,'-'],$deadline);
                 $facts=diadoc_original_invoice_merge_pdf_text($facts,$raw,$bankLayout);
             } elseif (!$facts['readable'] && ($deadline===null || hrtime(true)<$deadline)) {
-                $facts=diadoc_original_invoice_text(workspace_carrier_register_pdf_ocr($path,1,$deadline));
+                $facts=diadoc_original_invoice_text(workspace_carrier_register_pdf_ocr($path,1,$deadline)??'');
             }
             if ($facts['register']!==null && $facts['register']['total']===null && $layout!=='') {
                 // Xpdf can place the total and its caption on different lines in wide transport registers.

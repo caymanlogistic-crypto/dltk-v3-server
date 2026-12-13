@@ -72,10 +72,10 @@ function workspace_carrier_register_tool(string $name,array $args,?int $deadline
     return $output;
 }
 
-function workspace_carrier_register_pdf_ocr(string $path,int $pages,?int $deadline=null): string {
-    if ($deadline!==null && hrtime(true)>=$deadline) return '';
+function workspace_carrier_register_pdf_ocr(string $path,int $pages,?int $deadline=null): ?string {
+    if ($deadline!==null && hrtime(true)>=$deadline) return null;
     $prefix=tempnam(private_dir(),'carrier-scan-');
-    if ($prefix===false) return '';
+    if ($prefix===false) return null;
     $text='';
     try {
         workspace_carrier_register_tool('pdftoppm',['-f','1','-l',(string)$pages,'-scale-to','2000','-png',$path,$prefix],$deadline);
@@ -95,7 +95,7 @@ function workspace_carrier_register_document_text(string $path,string $mime): ar
         $text=workspace_carrier_register_tool('pdftotext',['-layout','-l','10','-enc','UTF-8',$path,'-']);
         if (preg_match('/[\p{L}\d]{4}/u',$text)) return ['text'=>$text,'method'=>'text'];
         $text=workspace_carrier_register_pdf_ocr($path,3);
-        return ['text'=>$text,'method'=>$text==='' ? 'manual' : 'ocr'];
+        return ['text'=>$text??'','method'=>$text===null ? 'manual' : 'ocr'];
     }
     if (str_starts_with($mime,'image/')) {
         return ['text'=>workspace_carrier_register_tool('tesseract',[$path,'stdout','-l','rus+eng','--psm','6']),'method'=>'ocr'];
