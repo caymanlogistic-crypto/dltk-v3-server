@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=2;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=3;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
     .'[\p{L}\d./-]+\h*(?:от\h+\d|$))[^\r\n]{0,135})~miu';
@@ -44,6 +44,16 @@ function diadoc_original_invoice_metadata_sellers(array $payload): array {
     return array_values(array_unique(array_filter($inners)));
 }
 
+function diadoc_original_invoice_inn_checksum(string $inn): bool {
+    $verify=static function(array $weights,int $digit) use ($inn): bool {
+        $sum=0;
+        foreach ($weights as $index=>$weight) $sum+=$weight*(int)$inn[$index];
+        return $sum%11%10===(int)$inn[$digit];
+    };
+    return strlen($inn)===10 ? $verify([2,4,10,3,5,9,4,6,8],9)
+        : $verify([7,2,4,10,3,5,9,4,6,8],10) && $verify([3,7,2,4,10,3,5,9,4,6,8],11);
+}
+
 function diadoc_original_invoice_payee(string $text): array {
     if (!preg_match('/^\h*(?:плательщик|покупатель|заказчик)\b/miu',$text,$payer,PREG_OFFSET_CAPTURE)) return [];
     $header=substr($text,0,$payer[0][1]);
@@ -52,14 +62,7 @@ function diadoc_original_invoice_payee(string $text): array {
     $inns=array_values(array_unique($matches[1]));
     if (count($inns)!==1) return [];
     $inn=$inns[0];
-    $verify=static function(array $weights,int $digit) use ($inn): bool {
-        $sum=0;
-        foreach ($weights as $index=>$weight) $sum+=$weight*(int)$inn[$index];
-        return $sum%11%10===(int)$inn[$digit];
-    };
-    $valid=strlen($inn)===10 ? $verify([2,4,10,3,5,9,4,6,8],9)
-        : $verify([7,2,4,10,3,5,9,4,6,8],10) && $verify([3,7,2,4,10,3,5,9,4,6,8],11);
-    return $valid ? [$inn] : [];
+    return diadoc_original_invoice_inn_checksum($inn) ? [$inn] : [];
 }
 
 function diadoc_original_invoice_text(string $text): array {
@@ -76,7 +79,7 @@ function diadoc_original_invoice_text(string $text): array {
         $block=mb_substr($block,0,1000);
         preg_match_all('~ИНН\h*(?:/\h*КПП)?\h*[:№]?\s*(?:\(\h*'.DIADOC_ORIGINAL_SELLER_LABEL
             .'\h*\)\h*:?\h*)?(\d{12}|\d{10})(?!\d)~iu',$block,$found);
-        array_push($sellers,...$found[1]);
+        array_push($sellers,...array_filter($found[1],'diadoc_original_invoice_inn_checksum'));
     }
     if (!$blocks['block'] && $heading!==null) $sellers=diadoc_original_invoice_payee($text);
     return ['heading'=>$heading,'contrary'=>$contrary,'sellers'=>array_values(array_unique($sellers)),
