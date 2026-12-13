@@ -113,6 +113,16 @@
           <?php endif; endforeach; ?>
         </div>
       </details>
+      <?php if (in_array('superadmin',workspace_current_role_codes(),true)): ?>
+      <?php $terminalReceivedCurrent=($terminalInvoiceView??false) && ($_GET['tab']??null)==='received'; ?>
+      <details class="vitrine-folder">
+        <summary class="nav-item is-parent<?= $terminalReceivedCurrent ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Терминалы</span><?= $navChevron ?></summary>
+        <div class="vitrine-dropdown" aria-label="Терминалы">
+          <a class="nav-sub-item<?= $terminalReceivedCurrent ? ' is-active' : '' ?>"
+             href="<?= $escape($viewUrl('/terminal-invoices?tab=received')) ?>"<?= $terminalReceivedCurrent ? ' aria-current="page"' : '' ?>>Полученные счета</a>
+        </div>
+      </details>
+      <?php endif; ?>
       <?php foreach ($catalogFolders as $folder => $links):
           $links = array_filter($links);
           if (!$links) continue;

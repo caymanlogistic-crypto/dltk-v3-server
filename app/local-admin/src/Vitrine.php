@@ -921,12 +921,12 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $terminalInvoiceView=false): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=$onecView===null && !$analyticsView && !$ipReportsView
+    $tripViewFragment=!$terminalInvoiceView && $onecView===null && !$analyticsView && !$ipReportsView
         && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
@@ -943,9 +943,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
         $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics', $ipReportsView=>'ip-reports',
+        $terminalInvoiceView=>null,
         default=>vitrine_directory_requested(),
     };
-    $embeddedCatalog = $onecView===null && !$analyticsView && !$ipReportsView && isset($_GET['quickCatalog']);
+    $embeddedCatalog = !$terminalInvoiceView && $onecView===null && !$analyticsView && !$ipReportsView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {
@@ -971,7 +972,13 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         }
     }
     try {
-        if ($roleMatrixView) {
+        if ($terminalInvoiceView) {
+            require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
+            $data['table']=terminal_invoice_grid(isset($_GET['id']),($_GET['tab']??null)==='received');
+            $data['preferences']=terminal_invoice_preferences($data['table']);
+            $data['columns']=$data['table']['columns'];
+            $data['palette']=workspace_palette();
+        } elseif ($roleMatrixView) {
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];

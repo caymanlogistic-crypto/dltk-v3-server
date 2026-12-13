@@ -98,6 +98,22 @@ try {
         onec_pages_route($path);
         return;
     }
+    if (in_array($path,['/terminal-invoices','/api/terminal-invoices'],true)) {
+        crone_require_admin();
+        require_once __DIR__.'/src/WorkspaceTerminalInvoices.php';
+        $received=($_GET['tab']??null)==='received';
+        if ($path==='/api/terminal-invoices') {
+            if ($received) {
+                require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
+                terminal_received_api();
+            }
+            terminal_invoices_api();
+        }
+        terminal_invoices_access();
+        require_once __DIR__.'/src/Vitrine.php';
+        render_vitrine(terminalInvoiceView:true);
+        return;
+    }
     if (in_array($path,['/diadoc-data','/diadoc-data/document','/diadoc-data/archive'],true)) {
         require_once __DIR__.'/src/WorkspaceDiadocPages.php';
         diadoc_data_route($path);

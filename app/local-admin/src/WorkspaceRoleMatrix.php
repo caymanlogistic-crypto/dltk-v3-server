@@ -29,6 +29,7 @@ function workspace_role_matrix_rows(): array {
             'Автовывоз'=>[
                 'trip.main'=>['Основное',null],
                 'trip.expenses'=>['Терминальные расходы',null],
+                'trip.terminal-invoices.view'=>['Счета терминалов',$super],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню ячейки'=>[
@@ -119,6 +120,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.restore'=>['Восстанавливать рейс из архива',null],
                 'trip.delete'=>['Удалять рейс или выделенные рейсы',null],
                 'trip.invoices'=>['Вводить счета за перевозку и ТО',null],
+                'trip.terminal-invoices.approve'=>['Связывать рейсы и согласовывать счета терминалов',$super],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],

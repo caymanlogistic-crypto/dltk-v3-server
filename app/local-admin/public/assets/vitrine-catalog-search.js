@@ -3,7 +3,7 @@
   const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
   const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
   const fetch = scope?.request ?? window.fetch.bind(window);
-  const form = document.querySelector('.vitrine-catalog-search');
+  const form = document.querySelector('.vitrine-catalog-search:not([data-terminal-invoice-search])');
   const grid = window.VitrineRows;
   const field = form?.elements.q;
   let timer;
