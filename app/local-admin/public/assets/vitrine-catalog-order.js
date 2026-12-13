@@ -5,7 +5,8 @@
   const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
   const requestAnimationFrame = scope?.frame ?? window.requestAnimationFrame.bind(window);
   const cancelAnimationFrame = scope?.cancelFrame ?? window.cancelAnimationFrame.bind(window);
-  const invoiceRows=document.querySelector('[data-invoice-base-order] [data-invoice-base-state]');
+  const invoiceRows=document.querySelector('[data-invoice-base-order] [data-invoice-register]');
+  const invoiceList=invoiceRows && !invoiceRows.hasAttribute('data-invoice-base-state');
   const body=invoiceRows??document.getElementById('vitrine-rows');
   const template=document.getElementById('vitrine-row-drag-template');
   const scroll=body?.closest('.vitrine-table-scroll');
@@ -17,7 +18,8 @@
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   let source=null, marker=null, busy=false;
 
-  const activeRows=invoiceRows ? 'tr[data-invoice-grid-index]' : 'tr[data-row-number]:not([data-directory-archived])';
+  const activeRows=invoiceRows ? (invoiceList ? 'tr[data-invoice-template-row]' : 'tr[data-invoice-grid-index]')
+    : 'tr[data-row-number]:not([data-directory-archived])';
   const rowUnit=row=>invoiceRows
     ? row?.matches(activeRows) ? Number(row.dataset.rowNumber)-1 : undefined
     : window.VitrineRows.tripDragUnit(row);
@@ -197,7 +199,7 @@
       for (const [row,offset] of shifts) {
         if (preview.shifts.get(row)!==offset || preview.height!==plane.height) shiftTripRow(row,offset,plane.height);
       }
-      Object.assign(preview,{shifts,gapOffset:layout.gapOffset?.(plane.height) ?? layout.destination*plane.height,
+      Object.assign(preview,{shifts,gapOffset:target?.gapOffset ?? layout.gapOffset?.(plane.height) ?? layout.destination*plane.height,
         height:plane.height,dirty:false});
     }
     preview.displayedGap=plane.top-preview.top+preview.gapOffset;
@@ -245,6 +247,18 @@
     const rows=[...body.querySelectorAll(activeRows)];
     const inside=x>=pointer.left && x<pointer.right && y>=pointer.top && y<pointer.bottom;
     if (!inside || !height || !rows.length || origin===undefined) return {inside,top,height,target:null};
+    if (invoiceList) {
+      const start=rows[0].offsetTop;
+      const offset=row=>row.offsetTop-start;
+      const hit=rows.find(row=>y<top+offset(row)+row.offsetHeight)??rows.at(-1);
+      const index=rowUnit(hit);
+      const after=y>=top+offset(hit)+hit.offsetHeight/2;
+      const boundary=index+Number(after);
+      const destination=boundary-Number(origin<boundary);
+      const gapOffset=offset(hit)+(after ? hit.offsetHeight : 0)-(origin<boundary ? height : 0);
+      const target=destination===origin ? null : {row:Number(hit.dataset.rowNumber),after,boundary,destination,gapOffset};
+      return {inside,top,height,target};
+    }
     const edge=(y-top)/height;
     const index=Math.max(0,Math.min(rows.length-1,Math.floor(edge)));
     const after=edge>=index+0.5;
@@ -435,7 +449,7 @@
     busy=true;
     const detail={row,target:targetRow,after:target.after};
     try {
-      body.dispatchEvent(new CustomEvent('invoice-base-move',{detail}));
+      body.dispatchEvent(new CustomEvent('invoice-row-move',{detail}));
       await detail.settlement;
     } finally {
       clearTripPreview();
