@@ -47,6 +47,13 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
+foreach (workspace_international_role_codes() as $role) {
+    foreach (['trip.archive','trip.restore','trip.row-menu.archive','trip.row-menu.restore'] as $permission) {
+        if (workspace_role_matrix_effective($permission,[$role],[])) {
+            throw new RuntimeException('International roles must not enable retired archive actions');
+        }
+    }
+}
 $overrides=['trip.edit'=>['directory_senior_manager'=>false]];
 if (!workspace_role_matrix_effective('trip.edit',$international,[])
     || !workspace_role_matrix_effective('catalog.edit',$international,[])

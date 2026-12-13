@@ -26,6 +26,12 @@ function workspace_international_table(?string $slug): bool {
     return isset(WORKSPACE_INTERNATIONAL_VIEWS[$slug]);
 }
 
+function workspace_require_table_archive(string $slug): void {
+    if (workspace_international_table($slug)) {
+        throw new ApiError('archive_unavailable','В этой таблице архив отключён.',404);
+    }
+}
+
 function workspace_international_role_codes(): array {
     return [WORKSPACE_INTERNATIONAL_SENIOR_MANAGER,WORKSPACE_INTERNATIONAL_LOGIST,
         WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST];
@@ -99,8 +105,7 @@ function workspace_international_audit_scope(array $event): int {
 
 function workspace_international_senior_permission(string $permission): bool {
     return in_array($permission,[
-        'trip.main','trip.edit','trip.archive','trip.restore','trip.delete',
-        'trip.row-menu.archive','trip.row-menu.restore','trip.row-menu.delete','trip.row-menu.grey',
+        'trip.main','trip.edit','trip.delete','trip.row-menu.delete','trip.row-menu.grey',
         'catalog.edit','status.trips','status.edit',
         'display.personal','display.colors','display.lines','display.width','colors.personal',
     ],true);

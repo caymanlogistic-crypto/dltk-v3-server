@@ -327,9 +327,13 @@ function workspace_trip_view_layout(array $grid,string $view): array {
     return $grid;
 }
 
+function workspace_requested_table_slug(): string {
+    return is_string($_GET['table']??null) ? $_GET['table']
+        : (workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz');
+}
+
 function workspace_table(?string $slug=null): array {
-    $slug=$slug??(is_string($_GET['table']??null) ? $_GET['table']
-        : (workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz'));
+    $slug=$slug??workspace_requested_table_slug();
     $t=wquery('SELECT * FROM table_definitions WHERE slug=?',[$slug])->fetch();if(!$t)throw new ApiError('table_not_found','Таблица не найдена.',404);
     $t['id']=(int)$t['id'];workspace_require('table',(string)$t['id'],'view',$t['id']);$t['columns']=json_decode($t['columns_json'],true);
     $t['title']=workspace_table_display_title($t['slug'],$t['title']);
@@ -431,6 +435,7 @@ function workspace_vyvoz_manifest_index_visible(): bool {
 }
 
 function workspace_manifest(array $t,bool $archive=false,bool $fullPeriod=false,bool $ignoreToolbar=false): array {
+    if ($archive || ($_GET['archive']??null)==='all') workspace_require_table_archive($t['slug']);
     $query='';
     $toolbar=[];
     if ($t['slug']==='vyvoz' && !$ignoreToolbar) {
@@ -836,7 +841,9 @@ function workspace_api(string $path): never {
         json_response(workspace_reports(workspace_tables()));
     }
     if($path==='/api/workspace/row'&&$method==='POST'){
-        $b=wbody();$t=workspace_table();workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_begin();try{
+        $b=wbody();$t=workspace_table();workspace_require('table',(string)$t['id'],'edit',$t['id']);
+        if (in_array($b['action']??null,['archive','restore'],true)) workspace_require_table_archive($t['slug']);
+        workspace_begin();try{
             if(($b['action']??'')==='create'){$num=workspace_create_record($t);}
             else {
                 $num=(int)($b['row']??0);

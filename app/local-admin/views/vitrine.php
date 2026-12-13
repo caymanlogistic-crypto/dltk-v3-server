@@ -500,7 +500,6 @@ if ($tripViewFragment) ob_start();
       <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/vitrine')) ?>">
         <input type="hidden" name="table" value="<?= $escape($currentTable['slug']) ?>">
         <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
-        <?php if ($rowArchive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
         <?php $searchValue=workspace_vyvoz_filter('q'); $searchLabel=$currentTable['slug']===WORKSPACE_INTERNATIONAL_REQUESTS ? 'Поиск по запросам' : 'Поиск по заявкам'; $searchProgress=$currentTable['slug']===WORKSPACE_INTERNATIONAL_REQUESTS ? 'Поиск запросов…' : 'Поиск заявок…';
         require __DIR__.'/vitrine-search-field.php'; ?>
         <div class="vitrine-catalog-actions" role="group" aria-label="Действия с заявками">

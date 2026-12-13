@@ -164,9 +164,28 @@ function workspace_undo_finish(): void {
     workspace_event('undo.available',['userId'=>$actor['id'],'scopeTableId'=>$scopeTableId]);
 }
 
+function workspace_undo_active_batches(int $scopeTableId): string {
+    if ($scopeTableId!==0 && !in_array($scopeTableId,workspace_international_resources()['tables'],true)) return '';
+    // Keep undo for soft deletion, which also changes the record's archived flag.
+    return " AND NOT EXISTS (
+        SELECT 1 FROM workspace_undo_changes row_change
+        JOIN table_definitions t ON t.id=JSON_VALUE(row_change.before_row,'$.table_id')
+        WHERE row_change.batch_id=workspace_undo_batches.id AND row_change.table_name='records'
+        AND t.slug IN ('international','international-requests')
+        AND JSON_VALUE(row_change.before_row,'$.archived')<>JSON_VALUE(row_change.after_row,'$.archived')
+        AND NOT EXISTS (
+            SELECT 1 FROM workspace_undo_changes marker
+            WHERE marker.batch_id=row_change.batch_id AND marker.table_name='workspace_meta'
+            AND COALESCE(JSON_VALUE(marker.before_row,'$.key'),JSON_VALUE(marker.after_row,'$.key'))
+                =CONCAT('directory_deleted_record_',JSON_VALUE(row_change.before_row,'$.id'))
+        )
+    )";
+}
+
 function workspace_undo_batch(int $actorId,int $scopeTableId,bool $redo): ?array {
     $order = $redo ? 'ASC' : 'DESC';
-    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND undone=? ORDER BY id $order LIMIT 1",
+    $active=workspace_undo_active_batches($scopeTableId);
+    $batch = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? AND undone=?$active ORDER BY id $order LIMIT 1",
         [$actorId,$scopeTableId,(int)$redo])->fetch();
     return $batch ?: null;
 }
@@ -179,7 +198,8 @@ function workspace_undo_status(array $actor,int $scopeTableId): array {
     $authority = workspace_undo_authority($actor);
     $undo = $redo = null;
     $history = [];
-    $batches = wquery('SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=? ORDER BY id DESC',[$actor['id'],$scopeTableId]);
+    $active=workspace_undo_active_batches($scopeTableId);
+    $batches = wquery("SELECT * FROM workspace_undo_batches WHERE actor_id=? AND scope_table_id=?$active ORDER BY id DESC",[$actor['id'],$scopeTableId]);
     foreach ($batches as $batch) {
         $history[] = ['id'=>(string)$batch['id'],'undone'=>(bool)$batch['undone']];
         if ((int)$batch['undone']) $redo = $batch;

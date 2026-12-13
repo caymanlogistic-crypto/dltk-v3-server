@@ -184,7 +184,9 @@ function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $fil
 
 function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table,
     bool $includeViewOptions,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false): array {
-    $t=$table??workspace_table();$columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
+    $t=$table??workspace_table();
+    if ($archive || ($_GET['archive']??null)==='all') workspace_require_table_archive($t['slug']);
+    $columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
     $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
     $compactInputs=$isAvtovyvoz ? vitrine_trip_compact_inputs($columns)
@@ -356,6 +358,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ? workspace_trip_row_menu($canManageRows,$archive) : null;
     if ($tripRowMenu!==null) {
         if ($isAvtovyvoz) $tripRowMenu['history']=false;
+        if (workspace_international_table($t['slug'])) $tripRowMenu['archiveToggle']=false;
         if (($_GET['archive']??null)==='all') $tripRowMenu['grey']=$tripRowMenu['delete']=false;
     }
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;

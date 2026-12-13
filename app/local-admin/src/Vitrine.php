@@ -993,9 +993,18 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
+        } elseif ($directory) {
+            $data = workspace_column_filtered_directory($directory);
         } else {
-            $data = $directory ? workspace_column_filtered_directory($directory)
-                : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
+            if (array_key_exists('archive',$_GET) && workspace_international_table(workspace_requested_table_slug())) {
+                $table=workspace_table();
+                $query=$_GET;
+                unset($query['archive']);
+                $query['table']=$table['slug'];
+                header('Location: '.app_url_path('/vitrine?'.http_build_query($query)),true,302);
+                return;
+            }
+            $data = vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
         }
         if (($data['table']['catalogKind']??null)==='terminals-main' && ($_GET['tariffs']??null)==='1') {
             if (($_GET['storage']??null)==='1') {

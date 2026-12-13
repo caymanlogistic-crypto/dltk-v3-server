@@ -178,7 +178,7 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
     if ($definition===null) throw new LogicException('Unknown role permission: '.$permission);
     if ($permission==='account.logout') return true;
     if (in_array($role,[WORKSPACE_INTERNATIONAL_LOGIST,WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST],true)) {
-        return in_array($permission,['trip.main','trip.edit','trip.archive','status.trips','display.personal','display.colors',
+        return in_array($permission,['trip.main','trip.edit','status.trips','display.personal','display.colors',
             'display.lines','display.width','colors.personal'],true);
     }
     if ($role===WORKSPACE_INTERNATIONAL_SENIOR_MANAGER) {
