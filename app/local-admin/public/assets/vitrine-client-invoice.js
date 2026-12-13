@@ -29,7 +29,7 @@
       list.dataset.invoiceBaseOptions=incoming.dataset.invoiceBaseOptions;
     }
     list.replaceChildren(...incoming.children);
-    if (list.querySelector('[data-invoice-base-row]')) window.VitrineDisplay?.prepareRows?.(list.rows);
+    window.VitrineDisplay?.prepareRows?.(list.rows);
     document.querySelector('[data-invoice-empty]').replaceWith(page.querySelector('[data-invoice-empty]'));
     window.dispatchEvent(new Event('vitrine-rows-updated'));
   }
@@ -608,10 +608,10 @@
         fieldInput.value=line.text;
         fieldInput.maxLength=1000;
         fieldInput.setAttribute('aria-label',label);
-        const hint=find('trip-text-hint').cloneNode(true);
+        const hint=document.createElement('p');
         hint.id='client-invoice-base-text-hint';
         hint.className='vitrine-editor-help';
-        hint.hidden=false;
+        showInvoiceText(hint,'Данные рейса для подстановки: '+[...invoiceTextTokens].join(', ')+'.');
         fieldInput.setAttribute('aria-describedby',hint.id);
         form.append(invoiceTextField(fieldInput),hint);
         firstInput=fieldInput;

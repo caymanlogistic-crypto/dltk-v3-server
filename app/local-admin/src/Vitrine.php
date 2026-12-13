@@ -1001,13 +1001,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
         } elseif ($invoiceTemplatesView) {
             $data['invoiceTemplates']=client_invoice_page($_GET);
-            if ($data['invoiceTemplates']['baseState']!==null) {
-                $data['table']=client_invoice_base_grid($data['invoiceTemplates']['editorClient']);
-                $data['columns']=$data['table']['columns'];
-                $data['preferences']=workspace_preferences($data['table']);
-            } else {
-                $data['table']=['id'=>0,'slug'=>'invoice-templates','title'=>'Шаблоны счетов','directoryKey'=>'invoice-templates','columns'=>[]];
-            }
+            $data['table']=$data['invoiceTemplates']['baseState']!==null
+                ? client_invoice_base_grid($data['invoiceTemplates']['editorClient']) : client_invoice_list_grid();
+            $data['columns']=$data['table']['columns'];
+            $data['preferences']=workspace_preferences($data['table']);
         } elseif ($ipReportsView) {
             $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
             require_once __DIR__.'/WorkspaceIpReports.php';

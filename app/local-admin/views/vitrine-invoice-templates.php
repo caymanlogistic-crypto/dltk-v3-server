@@ -8,9 +8,8 @@ $invoiceUrl=static fn(array $params): string=>$viewUrl($invoicePath.'?'.http_bui
 $baseGrid=$tab==='base';
 $editorClient=$invoicePage['editorClient'];
 $templateGrid=$baseGrid || $editorClient!==null;
-$hiddenColumns=$templateGrid ? $initialLayout['hidden'] : [];
-$labels=$templateGrid ? array_column($initialLayout['columns'],'label','letter') :
-    ['A'=>'Клиент','B'=>'ИНН','C'=>'Услуг в шаблоне'];
+$hiddenColumns=$initialLayout['hidden'];
+$labels=array_column($initialLayout['columns'],'label','letter');
 $individualList=!$templateGrid;
 $registerLabel=$baseGrid ? 'Базовый шаблон' : $currentTable['title'];
 $returnSearch=$invoicePage['clientSearch']!=='' ? ['q'=>$invoicePage['clientSearch']] : [];
@@ -24,14 +23,17 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
       $url=$mode==='individual' ? $individualUrl : $invoiceUrl(['tab'=>$mode]);
     ?>
       <?php if ($mode!=='base'): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
-      <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($url) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
-        <?= $selected ? '<strong>'.$escape($label).'</strong>' : $escape($label) ?>
-      </a>
+      <span class="vitrine-catalog-actions">
+        <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($url) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
+          <?= $selected ? '<strong>'.$escape($label).'</strong>' : $escape($label) ?>
+        </a>
+        <?php if ($selected): $settingsViewLabel=$registerLabel; require __DIR__.'/vitrine-grid-settings-button.php'; endif; ?>
+      </span>
     <?php endforeach; ?>
   </nav>
     <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($invoicePath)) ?>" data-invoice-search>
       <input type="hidden" name="tab" value="<?= $escape($tab) ?>">
-      <?php if ($templateGrid && $systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
+      <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
       <?php if ($editorClient!==null && $invoicePage['clientSearch']!==''): ?>
         <input type="hidden" name="clientQ" value="<?= $escape($invoicePage['clientSearch']) ?>">
       <?php endif; ?>
@@ -49,33 +51,28 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
       <?php endif; ?>
     </form>
 </section>
-<div class="vitrine-grid-region" data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
+<div class="vitrine-grid-region" data-invoice-templates data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
   <section class="table-card vitrine-table-card" aria-label="<?= $escape($registerLabel) ?>">
     <div class="table-scroll vitrine-table-scroll"<?= $templateGrid && $canEdit ? ' data-quick-row-order data-invoice-base-order' : '' ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
       <table class="table vitrine-table" aria-label="<?= $escape($registerLabel) ?>"
-        <?php if ($templateGrid): ?>data-freeze-columns data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
-          <?php if ($initialLayout['widths']): ?>data-initial-widths="<?= $escape(wjson($initialLayout['widths'])) ?>"<?php endif; ?>
-          <?php if ($initialLayout['visiblePinned']): ?>data-initial-pinned="<?= $escape(implode(',',$initialLayout['visiblePinned'])) ?>"<?php endif; ?>
-        <?php endif; ?>>
-        <?php if ($templateGrid): ?>
+        data-invoice-layout="<?= $templateGrid ? 'base' : 'individual' ?>" data-freeze-columns
+        data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
+        <?php if ($initialLayout['widths']): ?>data-initial-widths="<?= $escape(wjson($initialLayout['widths'])) ?>"<?php endif; ?>
+        <?php if ($initialLayout['visiblePinned']): ?>data-initial-pinned="<?= $escape(implode(',',$initialLayout['visiblePinned'])) ?>"<?php endif; ?>>
         <colgroup><col class="vitrine-row-column">
           <?php foreach ($labels as $letter=>$label): ?>
           <col data-column="<?= $escape($letter) ?>"<?= isset($hiddenColumns[$letter]) ? ' hidden' : '' ?>>
           <?php endforeach; ?>
         </colgroup>
-        <?php endif; ?>
         <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
           <?php foreach ($labels as $letter=>$label): ?>
-            <th scope="col"<?= $templateGrid ? ' data-column="'.$escape($letter).'"' : '' ?><?= isset($hiddenColumns[$letter]) ? ' hidden' : '' ?>>
+            <th scope="col" data-column="<?= $escape($letter) ?>"<?= isset($hiddenColumns[$letter]) ? ' hidden' : '' ?>>
               <span class="vitrine-column-letter"><?= $escape($letter) ?></span>
-              <?php if ($templateGrid): ?>
-              <div class="display-column-controls">
-                <button type="button" class="display-column-drag" data-column-drag
-                  aria-label="<?= $escape('Переместить столбец '.$label) ?>" aria-keyshortcuts="ArrowLeft ArrowRight">
-                  <?php require __DIR__.'/vitrine-drag-grip.php'; ?>
-                </button>
-              </div>
-              <?php endif; ?>
+              <?php
+                $displayLetter=$letter;
+                $column=['letter'=>$letter,'label'=>$label];
+                require __DIR__.'/vitrine-column-controls.php';
+              ?>
               <span class="vitrine-column-label"><?= $escape($label) ?></span>
             </th>
           <?php endforeach; ?>
@@ -126,7 +123,7 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
                 case 'C': ?>
                   <?php if ($hasLine): ?><?= client_invoice_text_markup($entry['text']) ?>
                   <?php elseif ($canEdit): ?>
-                  <button type="button" class="vitrine-client-relations-cell" data-invoice-base-add-row
+                  <button type="button" class="vitrine-client-relations-cell vitrine-cell-link" data-invoice-base-add-row
                     aria-label="<?= $escape('Добавить в шаблон · '.$entry['name']) ?>">Добавить в шаблон</button>
                   <?php else: ?>—<?php endif; ?>
                   <?php break;
@@ -145,14 +142,16 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
             $number=$index+1;
             $name=$entry['name'];
         ?>
-          <tr data-invoice-template-row="<?= $id ?>">
+          <tr data-vitrine-row data-invoice-template-row="<?= $id ?>">
             <th scope="row" class="vitrine-row-number"><?= $number ?>
               <button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu data-directory-row-menu-shortcut
                 aria-keyshortcuts="Shift+F10"
                 aria-label="<?= $escape('Действия со строкой '.$number.' · '.$name) ?>" aria-haspopup="menu"
                 aria-expanded="false" aria-controls="invoice-row-menu">⋯</button>
             </th>
-            <td>
+            <?php foreach ($labels as $letter=>$label): ?>
+            <td data-column="<?= $escape($letter) ?>"<?= $letter==='C' ? ' class="registry-ui-number"' : '' ?><?= isset($hiddenColumns[$letter]) ? ' hidden' : '' ?>>
+              <?php if ($letter==='A'): ?>
               <a class="vitrine-client-relations-cell vitrine-cell-link" data-directory-command-target="open" data-directory-row-menu-shortcut
                 href="<?= $escape($invoiceUrl(['tab'=>'individual','client'=>$id]+($invoicePage['search']!=='' ? ['clientQ'=>$invoicePage['search']] : []))) ?>"
                 aria-keyshortcuts="Shift+F10" aria-label="<?= $escape('Открыть шаблон · '.$name) ?>"><?= $escape($name) ?></a>
@@ -161,17 +160,23 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
                   data-invoice-template-name="<?= $escape($name) ?>"
                   data-invoice-template-revision="<?= (int)$entry['revision'] ?>">Удалить шаблон</button>
               <?php endif; ?>
+              <?php elseif ($letter==='B'): ?><?= $escape($entry['inn']??'—') ?>
+              <?php else: ?><?= (int)$entry['line_count'] ?><?php endif; ?>
             </td>
-            <td><?= $escape($entry['inn']??'—') ?></td>
-            <td class="registry-ui-number"><?= (int)$entry['line_count'] ?></td>
+            <?php endforeach; ?>
           </tr>
         <?php endforeach; ?>
         <?php if ($individualList && $canEdit): ?>
-          <tr data-invoice-add-company-row>
+          <tr data-vitrine-row data-invoice-add-company-row>
             <th scope="row" class="vitrine-row-number"><?= count($entries)+1 ?></th>
-            <td><button type="button" class="vitrine-client-relations-cell vitrine-cell-link" data-invoice-company-open
-              data-invoice-template-url="<?= $escape($invoiceUrl(['tab'=>'individual'])) ?>" aria-haspopup="dialog">Выбрать компанию</button></td>
-            <td></td><td></td>
+            <?php foreach ($labels as $letter=>$label): ?>
+              <td data-column="<?= $escape($letter) ?>"<?= isset($hiddenColumns[$letter]) ? ' hidden' : '' ?>>
+                <?php if ($letter==='A'): ?>
+                  <button type="button" class="vitrine-client-relations-cell vitrine-cell-link" data-invoice-company-open
+                    data-invoice-template-url="<?= $escape($invoiceUrl(['tab'=>'individual'])) ?>" aria-haspopup="dialog">Выбрать компанию</button>
+                <?php endif; ?>
+              </td>
+            <?php endforeach; ?>
           </tr>
         <?php endif; ?>
         <?php if ($templateGrid && $canEdit): ?>
@@ -234,7 +239,8 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
     </div></footer>
   </form>
 </dialog>
-<?php require __DIR__.'/vitrine-hide-column-dialog.php'; endif; ?>
+<?php endif; ?>
+<?php require __DIR__.'/vitrine-hide-column-dialog.php'; ?>
 <?php if ($editorClient!==null): ?>
 <dialog class="vitrine-status-dialog vitrine-catalog-dialog" id="invoice-template-requisites" aria-labelledby="invoice-template-requisites-title">
   <form novalidate>

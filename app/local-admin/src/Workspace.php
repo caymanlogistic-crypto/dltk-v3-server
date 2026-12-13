@@ -779,11 +779,11 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
-        if (($_GET['catalog']??null)==='invoice-templates' && ($_GET['tab']??null)==='base') {
+        if (($_GET['catalog']??null)==='invoice-templates' && in_array($_GET['tab']??null,['base','individual'],true)) {
             require_once __DIR__.'/WorkspaceClientInvoices.php';
             client_invoice_catalog();
             header('Cache-Control: no-store');
-            $grid=client_invoice_base_grid();
+            $grid=$_GET['tab']==='individual' ? client_invoice_list_grid() : client_invoice_base_grid();
             json_response(workspace_preferences($grid,$method==='POST'?wbody():null)+['columns'=>$grid['columns']]);
         }
         if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'],true)) {
