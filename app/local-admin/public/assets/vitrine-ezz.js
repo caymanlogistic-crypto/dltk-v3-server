@@ -164,6 +164,7 @@
       return options.some(option => option.value === current?.id) ? current.id : '';
     };
     const picker = VitrineSelect.create(options, selected(), {searchable:false,showLabels:true,floating:true,onSelect(value) {
+      if (control.sourceChanges) return;
       if (!value) {
         reset();
         return;
@@ -188,8 +189,9 @@
     fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
     control.sourcePickers.push(() => {
       const current = control.selectedSources[anchor];
-      const active = control.model.editable && eligible();
-      if (control.model.editable && current && (!active || !choices.some(option => option.id === current.id && selectable(option)))) {
+      const canChooseSource = control.model.editable && !control.sourceChanges;
+      const active = canChooseSource && eligible();
+      if (canChooseSource && current && (!active || !choices.some(option => option.id === current.id && selectable(option)))) {
         reset();
       }
       const next = getOptions();
@@ -317,6 +319,7 @@
     error.textContent = message + ' Где проверить: ' + Object.values(changes).join('; ') + '.';
     dialog.querySelector('[data-ezz-provider]').hidden = true;
     dialog.querySelector('[data-ezz-save]').textContent = 'Обновить данные рейса';
+    for (const sync of controls.get(dialog).sourcePickers) sync();
     return error.textContent;
   }
 
