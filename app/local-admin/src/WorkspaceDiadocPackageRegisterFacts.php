@@ -5,7 +5,8 @@ function diadoc_package_invoice_register_reference(string $text): ?array {
     $number=DIADOC_TRANSPORT_REGISTER_NUMBER;
     $date='\d{1,2}\.\d{1,2}\.\d{4}(?![\p{L}\p{N}/-]|\.\d)';
     $pattern='~\b(?:по|согласно)\s+(?:прилагаемому\s+)?реестру\s+'
-        .'(?:№\s*(?<number>'.$number.')(?![\p{L}\d./-]|\h*[/–—-])(?:\s+(?<year>20\d{2})\s*г\.)?'
+        .'(?:№\s*(?<number>'.$number.')(?![\p{L}\d/–—-]|\.\d)'
+        .'(?:\s+(?<year>20\d{2})\s*г\.(?!\p{L})|(?=\h*(?:[,;.)]|\n|$)|\h+(?:за|от|по)\b))'
         .'|за\s+(?<day>'.$date.')|с\s+(?<from>'.$date.')\s+(?:по|до)\s+(?<to>'.$date.'))~iu';
     if (preg_match_all('~\bреестр(?:а|у|ом|е)?\b~iu',$text)!==1 || preg_match($pattern,$text,$m,PREG_UNMATCHED_AS_NULL)!==1) return null;
     if ($m['number']!==null) return ['number'=>diadoc_transport_register_number($m['number']),'year'=>$m['year']];

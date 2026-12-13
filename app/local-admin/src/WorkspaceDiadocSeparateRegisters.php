@@ -99,7 +99,8 @@ function diadoc_package_register_evaluate(array $invoice,array $package,int $dea
     if ($truncated || $facts===null || array_intersect_key($facts,$expected)!==$expected || $facts['totalMinor']!==$total) {
         return ['reason'=>'package_register_facts_conflict'];
     }
-    return ['reason'=>'linked','register'=>$register,'archiveMember'=>$original['member'],'facts'=>$facts];
+    return ['reason'=>'linked','register'=>$register,'archiveMember'=>$original['member'],'facts'=>$facts,
+        'registerDigest'=>hash('sha256',$original['bytes'])];
 }
 
 function diadoc_separate_register_candidates(array $invoice): array {
@@ -206,7 +207,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         $candidates=$invoice['has_separate'] ? diadoc_separate_register_candidates($invoice) : [];
         $signatureParts=[DIADOC_SEPARATE_REGISTER_CHECK_VERSION,$invoice['fingerprint'],$invoice['archive_version'],
             $invoice['seller_inn'],$invoice['invoice_title'],$candidates];
-        if ($package!==null) $signatureParts[]=['package',2,$package];
+        if ($package!==null) $signatureParts[]=['package',3,$package];
         $signature=hash('sha256',wjson($signatureParts));
         if ($signature===$invoice['input_signature']) continue;
         $check=diadoc_separate_register_evaluate($invoice,$candidates,$deadline);
@@ -214,7 +215,8 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         if ($package!==null && $check['reason']!=='time_limit') {
             $packageCheck=diadoc_package_register_evaluate($invoice,$package,$deadline);
             if ($packageCheck['reason']==='time_limit') break;
-            if ($check['reason']==='linked' && $packageCheck['reason']==='linked') {
+            if ($check['reason']==='linked' && $packageCheck['reason']==='linked'
+                && !hash_equals($check['registerDigest'],$packageCheck['registerDigest'])) {
                 $check=['reason'=>'competing_registers'];
                 $scope='package';
             } elseif ($check['reason']!=='linked') {

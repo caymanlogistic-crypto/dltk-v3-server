@@ -251,7 +251,7 @@ $period=diadoc_package_invoice_register_reference("Перевозка по ре�
 check_invoice_connection($period===['from'=>'2026-12-09','to'=>'2026-12-10'],'Read a unique period wrapped over two lines');
 check_invoice_connection(diadoc_package_invoice_register_reference('По реестру № 42 2026 г. и по реестру № 43 2026 г.')===null,
     'Two explicit register references require review');
-foreach (['42-А','42/01','42ABC'] as $differentNumber) {
+foreach (['42-А','42/01','42ABC','42 АБ','42 ABC'] as $differentNumber) {
     check_invoice_connection(diadoc_package_invoice_register_reference('По реестру № '.$differentNumber.' 2026 г.')===null,
         'An unsupported register number is not truncated to a different number');
 }
