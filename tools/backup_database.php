@@ -29,37 +29,61 @@ function database_dump_mysqldump(string $archive): void {
         '--skip-lock-tables','--skip-add-locks','--no-tablespaces','--set-gtid-purged=OFF','--hex-blob',
         '--default-character-set=utf8mb4','--triggers',$config['DB_NAME']];
     $null=PHP_OS_FAMILY==='Windows' ? 'NUL' : '/dev/null';
-    $process=proc_open($command,[0=>['file',$null,'r'],1=>['pipe','w'],2=>['file',$null,'w']],$pipes);
+    // Windows anonymous pipes can stall on a large result. Redirect to a private file there.
+    $raw=PHP_OS_FAMILY==='Windows' ? $archive.'.raw' : null;
+    $output=$raw===null ? ['pipe','w'] : ['file',$raw,'wb'];
+    $process=proc_open($command,[0=>['file',$null,'r'],1=>$output,2=>['file',$null,'w']],$pipes);
     if (!is_resource($process)) throw new RuntimeException('Не удалось запустить mysqldump.');
-    $compressed=null;
-    $completed=false;
+    $stream=$pipes[1]??null;
     try {
-        $compressed=gzopen($archive,'wb6');
-        if ($compressed===false) throw new RuntimeException('Не удалось открыть сжатый архив.');
-        $size=0;
-        while (!feof($pipes[1])) {
-            $chunk=fread($pipes[1],262144);
+        if ($raw!==null) {
+            $exit=proc_close($process);
+            $process=null;
+            if ($exit!==0) throw new RuntimeException('mysqldump завершился с ошибкой. Проверьте доступ и состояние MySQL.');
+            $stream=fopen($raw,'rb');
+            if ($stream===false) throw new RuntimeException('Не удалось прочитать вывод mysqldump.');
+        }
+        database_dump_compress($stream,$archive);
+        fclose($stream);
+        $stream=null;
+        if ($process!==null) {
+            $exit=proc_close($process);
+            $process=null;
+            if ($exit!==0) throw new RuntimeException('mysqldump завершился с ошибкой. Проверьте доступ и состояние MySQL.');
+        }
+    } finally {
+        if (is_resource($stream)) fclose($stream);
+        if (is_resource($process)) {
+            proc_terminate($process);
+            proc_close($process);
+        }
+        if ($raw!==null && is_file($raw)) unlink($raw);
+    }
+}
+
+function database_dump_compress($stream,string $archive): void {
+    $compressed=gzopen($archive,'wb6');
+    if ($compressed===false) throw new RuntimeException('Не удалось открыть сжатый архив.');
+    $size=0;
+    try {
+        while (!feof($stream)) {
+            $chunk=fread($stream,262144);
             if ($chunk===false || ($chunk!=='' && gzwrite($compressed,$chunk)!==strlen($chunk))) {
                 throw new RuntimeException('Не удалось записать сжатый архив.');
             }
             $size+=strlen($chunk);
         }
-        $closed=gzclose($compressed);
-        $compressed=null;
-        if (!$closed || $size===0) throw new RuntimeException('Дамп MySQL оказался пустым или не записался.');
-        $completed=true;
     } finally {
-        if (is_resource($compressed)) gzclose($compressed);
-        fclose($pipes[1]);
-        if (!$completed) proc_terminate($process);
-        $exit=proc_close($process);
+        $closed=gzclose($compressed);
     }
-    if ($exit!==0) throw new RuntimeException('mysqldump завершился с ошибкой. Проверьте доступ и состояние MySQL.');
+    if (!$closed || $size===0) throw new RuntimeException('Дамп MySQL оказался пустым или не записался.');
 }
 
 function database_dump_archive(DateTimeImmutable $now): string {
     $hourly=database_dump_directory('hourly');
-    foreach (glob($hourly.'/.dltk-db-*.sql.gz.pending',GLOB_NOSORT) ?: [] as $stale) {
+    $pending=glob($hourly.'/.dltk-db-*.sql.gz.pending',GLOB_NOSORT) ?: [];
+    $raw=glob($hourly.'/.dltk-db-*.sql.gz.pending.raw',GLOB_NOSORT) ?: [];
+    foreach ([...$pending,...$raw] as $stale) {
         if (is_file($stale) && !is_link($stale) && !unlink($stale)) {
             throw new RuntimeException('Не удалось удалить незавершённый временный файл.');
         }
