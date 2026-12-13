@@ -71,11 +71,14 @@ window.VitrineDiadocRenderServices=(services,reading)=>{
   list.replaceChildren(...rates,...rows.map(service=>{
     const fields=service.fieldLabel ? `${service.fields.join(' / ')} ${service.fieldLabel}`
       : (mapping[service.type]??service.fields?.join(' / '));
-    const needsAllocation=/без денежной разбивки|общая сумма[^.]*контейнер|сумм по каждому контейнеру/iu.test(service.label+' '+(service.note??''));
+    const difference=/^доплат[аы] без денежной разбивки$/iu.test(service.label);
+    const sharedAmount=/общая сумма[^.]*контейнер|сумм по каждому контейнеру/iu.test(service.label+' '+(service.note??''));
     const check=reading.serviceReview==='revoked' ? 'Аннулирован'
-      : service.type==='part_of_carrier_rate' ? 'В общей ставке' : needsAllocation ? 'Нужна разбивка'
+      : service.type==='part_of_carrier_rate' ? 'В общей ставке' : difference ? 'Причина не указана'
+      : sharedAmount ? 'Нет сумм по контейнерам'
       : !Number.isFinite(service.amountMinor) ? 'Нет суммы' : !fields ? 'Поле не найдено' : 'Распознано';
-    return diadocPreviewRow([service.label,service.container,service.dateConflict ? 'Даты расходятся' : dateOf(service.date,service.dateTo),
+    return diadocPreviewRow([difference ? 'Разница по рейсу' : service.label,service.container,
+      service.dateConflict ? 'Даты расходятся' : dateOf(service.date,service.dateTo),
       Number.isFinite(service.amountMinor) ? currency.format(service.amountMinor/100) : '',fields,diadocTripLabel(service.tripResult),check],3);
   }));
   if (!rows.length) {
