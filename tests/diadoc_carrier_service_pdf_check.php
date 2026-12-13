@@ -10,6 +10,60 @@ function check_pdf_carrier_services(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$vatRows=<<<'TEXT'
+№
+Наименование
+товара
+Единица
+изме-
+рения
+Коли-
+чество
+Цена
+Налоговая
+ставка
+Сумма НДС
+Сумма
+1
+Организация автотранспортных услуг
+ABCD1234567
+усл
+1
+27 295.08
+22%
+6 004.92
+33 300.00
+2
+Доставка контейнера за МКАД
+ABCD1234567
+км
+35
+114.75
+22%
+883.61
+4 900.00
+Итого:
+31 311.47
+Сумма НДС:
+6 888.53
+Всего к оплате:
+38 200.00
+Всего наименований 2 на сумму 38200.00
+TEXT;
+$rows=diadoc_carrier_invoice_services($vatRows);
+$preview=diadoc_carrier_rate_proposals(['services'=>$rows]);
+check_pdf_carrier_services(array_column($rows,'amountMinor')===[3330000,490000]
+    && $preview['carrierRates'][0]['amountMinor']===3820000 && $preview['carrierRates'][0]['date']===null,
+    'Read the grouped VAT layout and retain the missing service date');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('114.75','114.70',$vatRows))===[],
+    'Reject a unit price beyond rounding tolerance');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('6 888.53','6 988.53',$vatRows))===[],
+    'Reject inconsistent VAT totals');
+$conflict=diadoc_carrier_service_item('Автоперевозка ABCD1234567 дата перевозки 09.12.2026 дата перевозки 10.12.2026',
+    3330000,'ABCD1234567',null,'invoice');
+check_pdf_carrier_services(!isset(diadoc_carrier_rate_proposals(['services'=>[$conflict,$rows[1]]])['carrierRates']),
+    'Conflicting explicit dates are not treated as an undated position');
+
 $wrapped=<<<'TEXT'
 Счёт № 15 от 10 декабря 2026 г.
 № Товары (работы, услуги) Кол-во Ед. Цена Сумма
