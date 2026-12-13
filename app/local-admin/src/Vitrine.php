@@ -1012,6 +1012,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['palette']=workspace_palette();
         } elseif ($carrierRegisterView) {
             $data['table']=workspace_carrier_register_grid(workspace_table('vyvoz'),$diadocInvoiceTab);
+            if ($diadocInvoiceTab==='carriers') $data['preferences']=workspace_carrier_register_preferences($data['table']);
             $data['columns']=$data['table']['columns'];
             $data['palette']=workspace_palette();
         } elseif ($roleMatrixView) {
