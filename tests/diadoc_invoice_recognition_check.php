@@ -17,6 +17,10 @@ check_recognition($facts['is_invoice'] && $facts['seller_inn']==='222222222222' 
 check_recognition(str_contains($facts['invoice_title'],'9685'),'The original heading becomes the invoice title');
 check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222222    Покупатель: ИНН 3333333333\n")['sellers']
     ===['222222222222'],'Requisites in the next column do not become seller evidence');
+check_recognition(diadoc_original_invoice_text($header."Поставщик: Учебная компания Покупатель: Учебный клиент ИНН 3333333333\n")['sellers']===[],
+    'A buyer flattened onto the supplier line does not supply a missing seller INN');
+check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222222 | Покупатель (Заказчик): ИНН 3333333333\n")['sellers']
+    ===['222222222222'],'Explicit buyer labels delimit a seller on the same extracted line');
 check_recognition(diadoc_original_invoice_text($header."Покупатель: Учебный клиент ИНН 3333333333\n")['sellers']===[],
     'The buyer alone cannot establish the seller');
 

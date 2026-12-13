@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=1;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=2;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
     .'[\p{L}\d./-]+\h*(?:от\h+\d|$))[^\r\n]{0,135})~miu';
@@ -71,7 +71,7 @@ function diadoc_original_invoice_text(string $text): array {
     $heading=isset($invoice[1]) && !$contrary ? trim($invoice[1][0]) : null;
     $sellers=[];
     preg_match_all('~^\h*'.DIADOC_ORIGINAL_SELLER_LABEL.'\b(?<block>.*?)'
-        .'(?=(?:^\h*|\h{2,})'.DIADOC_ORIGINAL_NEXT_PARTY.'\b|\z)~msiu',$text,$blocks);
+        .'(?=(?:^\h*|\h{2,})'.DIADOC_ORIGINAL_NEXT_PARTY.'\b|\h+'.DIADOC_ORIGINAL_NEXT_PARTY.'\b\h*[:(]|\z)~msiu',$text,$blocks);
     foreach ($blocks['block'] as $block) {
         $block=mb_substr($block,0,1000);
         preg_match_all('~ИНН\h*(?:/\h*КПП)?\h*[:№]?\s*(?:\(\h*'.DIADOC_ORIGINAL_SELLER_LABEL
