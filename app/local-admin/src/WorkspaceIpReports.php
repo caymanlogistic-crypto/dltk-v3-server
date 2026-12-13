@@ -21,7 +21,7 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'monthly-rent-invoices'=>[
         'months'=>[13,10,11,11,13,11,11,10,10],
         'statuses'=>[15,13,20,13,13,13,13],
-        'invoices'=>[8,11,9,10,19,10,10,12,10,10,10,10,9,8],
+        'invoices'=>[7,10,11,7,13,12,9,10,8,10,8,11,11,7],
         'review'=>[10,12,22,12,44],
     ],
 ];
