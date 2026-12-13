@@ -350,6 +350,8 @@
     for (const party of ['consignor','carrier','consignee','customer']) {
       if (/^\d{12}$/.test(value(party+'Inn'))) inactive.add(party+'Kpp');
     }
+    const carrierKpp = fields.querySelector('#trip-etrn-carrierKpp');
+    if (carrierKpp) carrierKpp.placeholder = inactive.has('carrierKpp') ? 'Не применяется' : '';
     for (const name of ['loaderName','loaderInn','loaderPhone','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']) {
       const wrapper = state.inputs.get(name)?.input.closest('.vitrine-invoice-field');
@@ -394,6 +396,7 @@
       input.type = ['loadingPlan','loadingArrival','loadingDeparture'].includes(name) ? 'datetime-local'
         : ['deliveryDate','orderDate','waybillDate','driverLicenseDate'].includes(name) ? 'date' : 'text';
       input.value = field.value;
+      if (name==='trailer') input.placeholder = 'Не назначен';
       input.maxLength = 1000;
       input.readOnly = field.readOnly;
       control = input;
