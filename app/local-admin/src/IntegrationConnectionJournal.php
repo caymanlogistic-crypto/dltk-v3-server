@@ -6,6 +6,17 @@ require_once __DIR__.'/IntegrationKontur.php';
 require_once __DIR__.'/IntegrationDiadoc.php';
 require_once __DIR__.'/IntegrationIpReports.php';
 
+const INTEGRATION_DATABASE_DUMPS_PROVIDER='database-dump';
+const INTEGRATION_DATABASE_DUMPS_TITLE='Дамп БД';
+const INTEGRATION_DATABASE_DUMPS_OUTCOMES=[
+    'ok'=>'Успешно', 'running'=>'Создаётся архив', 'interrupted'=>'Копирование прервано',
+    'storage'=>'Ошибка резервного копирования',
+];
+
+function integration_connection_dump_outcome(string $outcome): string {
+    return INTEGRATION_DATABASE_DUMPS_OUTCOMES[$outcome]??$outcome;
+}
+
 function integration_connection_outcome(string $outcome,bool $kontur): string {
     $labels=$kontur ? INTEGRATION_KONTUR_OUTCOMES : INTEGRATION_ONEC_OUTCOMES;
     if ($kontur) $labels+=['subscription'=>'Подписка на API недоступна'];
@@ -31,13 +42,19 @@ function integration_connection_journal_page(array $query): array {
         $values[]=$before;
     }
     if ($search!=='') {
+        $provider="COALESCE(parameters_json->>'$.provider',CASE
+            WHEN source LIKE 'Дамп БД · %' OR source LIKE 'CRONE · Резервное копирование базы · %'
+            THEN 'database-dump' ELSE '' END)";
         $where[]="(INSTR(actor_name,?) > 0 OR INSTR(source,?) > 0 OR INSTR(CONVERT(outcome USING utf8mb4),?) > 0
-            OR (CONVERT(outcome USING utf8mb4)=? AND COALESCE(parameters_json->>'$.provider','') NOT IN (?,?))
-            OR (CONVERT(outcome USING utf8mb4)=? AND parameters_json->>'$.provider' IN (?,?)))";
+            OR (CONVERT(outcome USING utf8mb4)=? AND $provider NOT IN (?,?,?))
+            OR (CONVERT(outcome USING utf8mb4)=? AND $provider IN (?,?))
+            OR (CONVERT(outcome USING utf8mb4)=? AND $provider=?))";
         $onec=array_search($search,INTEGRATION_ONEC_OUTCOMES,true) ?: '';
         $kontur=array_search($search,INTEGRATION_KONTUR_OUTCOMES,true) ?: '';
+        $backup=array_search($search,INTEGRATION_DATABASE_DUMPS_OUTCOMES,true) ?: '';
         array_push($values,$search,$search,$search,$onec,INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER,
-            $kontur,INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER);
+            INTEGRATION_DATABASE_DUMPS_PROVIDER,$kontur,INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER,
+            $backup,INTEGRATION_DATABASE_DUMPS_PROVIDER);
     }
     $filter=$where ? ' WHERE '.implode(' AND ',$where) : '';
     $rows=wquery('SELECT * FROM integration_connection_journal'.$filter.' ORDER BY id DESC LIMIT 51',$values)->fetchAll();

@@ -34,6 +34,7 @@
           <?php endif; ?>
           <?php if ($showOnecMenu): ?>
           <a class="nav-sub-item<?= ($isCroneDirectory??false) ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/crone')) ?>"<?= ($isCroneDirectory??false) ? ' aria-current="page"' : '' ?>>CRONE</a>
+          <a class="nav-sub-item<?= ($isDatabaseDumpDirectory??false) ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/database-dumps')) ?>"<?= ($isDatabaseDumpDirectory??false) ? ' aria-current="page"' : '' ?>>Дамп БД</a>
           <?php endif; ?>
           <?php if ($showRoleMatrix): ?><a class="nav-sub-item<?= $roleMatrixView ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/system/role-access')) ?>"<?= $roleMatrixView ? ' aria-current="page"' : '' ?>>Права доступа</a><?php endif; ?>
           <?php if ($showDiagnosticsMenu): ?><a class="nav-sub-item" href="<?= $escape($viewUrl('/system/diagnostics')) ?>">Производительность</a><?php endif; ?>
@@ -61,14 +62,14 @@
               $layoutQuery=$_GET;
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
               if (!$systemLayout) $layoutQuery['layoutScope']='system';
-              if ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) unset($layoutQuery['catalog']);
+              if ($isIntegrationDirectory || !empty($isCroneDirectory) || !empty($isDatabaseDumpDirectory) || $isConnectionData) unset($layoutQuery['catalog']);
               if ($isDiadocInvoiceData) $layoutQuery['tab']=$diadocInvoiceTab;
               $layoutPath=match(true) {
                   $isDiadocInvoiceData=>'/diadoc-invoices',
                   !empty($invoiceTemplatesView)=>'/accounting/invoice-templates',
                   !empty($terminalInvoiceView)=>'/terminal-invoices',
                   !empty($carrierRegisterView)=>'/carrier-invoices',
-                  ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData)=>$directoryUrl,
+                  ($isIntegrationDirectory || !empty($isCroneDirectory) || !empty($isDatabaseDumpDirectory) || $isConnectionData)=>$directoryUrl,
                   default=>'/vitrine',
               };
               $layoutUrl=$layoutPath.($layoutQuery ? '?'.http_build_query($layoutQuery) : '');

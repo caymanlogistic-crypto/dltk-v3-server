@@ -21,6 +21,7 @@ $carrierRegisterView=$carrierRegisterView??false;
 $directory = $directory ?? null;
 $isIntegrationDirectory = $directory==='integrations';
 $isCroneDirectory = $directory==='crone';
+$isDatabaseDumpDirectory = $directory==='database-dumps';
 $isOnecData = $directory==='onec-data';
 $isKonturData = $directory==='kontur-data';
 $isDiadocData = $directory==='diadoc-data';
@@ -50,7 +51,7 @@ $showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
-    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','onec-data'=>'Данные 1С','kontur-data'=>'Контур.Логистика','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
+    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','database-dumps'=>'Дамп БД','onec-data'=>'Данные 1С','kontur-data'=>'Контур.Логистика','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
 $managementTable = $currentTable['sourceTable'] ?? ($directory ? 'vyvoz' : $currentTable['slug']);
 $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory) {
     'entries','terminal-discounts' => '&id='.$catalogGrid['id'],
@@ -59,6 +60,7 @@ $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory)
 } : null;
 if ($isIntegrationDirectory) $directoryUrl='/system/integrations';
 if ($isCroneDirectory) $directoryUrl='/system/crone';
+if ($isDatabaseDumpDirectory) $directoryUrl='/system/database-dumps';
 if ($isOnecData) $directoryUrl='/onec-data';
 if ($isKonturData) $directoryUrl='/kontur-data';
 if ($isDiadocData) $directoryUrl='/diadoc-data';
@@ -159,7 +161,7 @@ $ipReportsView=$ipReportsView??false;
 $showIpReportsMenu=workspace_role_matrix_can('ip.reports.view');
 $showRoleMatrix=workspace_role_matrix_is_admin();
 $showOnecMenu=in_array('superadmin',workspace_current_role_codes(),true);
-$isSystemDirectory = $isCroneDirectory || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
+$isSystemDirectory = $isCroneDirectory || $isDatabaseDumpDirectory || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
 $showActivityMenu = workspace_role_matrix_can('activity.top');
@@ -303,8 +305,9 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1&point-color=1&observers=3&consignees=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=device-profile&coverage=1')) ?>"></script><?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?kontur-tabs=1&onec-grid=3&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&diadoc-tabs=1&invoice-template-layout=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?kontur-tabs=1&onec-grid=3&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&diadoc-tabs=1&invoice-template-layout=2&database-dump-group=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices&feedback-tickets=1'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <?php if ($isDatabaseDumpDirectory && ($_GET['unavailable']??null)==='1'): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-database-dumps.js')) ?>"></script><?php endif; ?>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
   <?php if ($isCroneDirectory || $isIntegrationDirectory): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js?v=invoice-connection')) ?>"></script><?php endif; ?>
   <?php if (!empty($data['onecReceivables'])): ?>
@@ -341,7 +344,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isInternational && !empty($currentTable['internationalRegisters'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-international-editor.js?v=7')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&unload-contacts=2&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&margin-override=1&international-order-date=1&shared-order-draft=1&shared-row-operations=1&international-summary=1&expense-distance-formula=2&time-range=1&cargo-weights=1&trip-formula-copy=1&column-status-catalogs=1&driver-documents=2&two-day-slot=1&margin-rule-tiers=1&expense-vat=11&dropoff-copy-button=1&trip-vat-display=1&virtual-range-copy=1&terminal-pickup-filter=1&ticket-80-copy=1&round-trip-margin=1&observers=2&cancelled-status=3&cargo-value-decimals=1&trip-transit=1&transit-draft-status=1&dropoff-keyboard=1&consignees=2&table-copy=4&terminal-services-copy=3&international-registers=6&international-toolbar=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&unload-contacts=2&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&margin-override=1&international-order-date=1&shared-order-draft=1&shared-row-operations=1&international-summary=1&expense-distance-formula=2&time-range=1&cargo-weights=1&trip-formula-copy=1&column-status-catalogs=1&driver-documents=2&two-day-slot=1&margin-rule-tiers=1&expense-vat=11&dropoff-copy-button=1&trip-vat-display=1&virtual-range-copy=1&terminal-pickup-filter=1&ticket-80-copy=1&round-trip-margin=1&observers=2&cancelled-status=3&cargo-value-decimals=1&trip-transit=1&transit-draft-status=1&dropoff-keyboard=1&consignees=2&table-copy=4&terminal-services-copy=3&international-registers=6&international-toolbar=1&database-dump-link=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-order-structured-2&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=3&transport-statuses=3&inline-expense-hint=1&driver-documents=1&cancelled-transport-clear=1&transport-expense-clear=1&transit-draft-status=1')) ?>"></script>
   <?php if ($isAvtovyvoz && workspace_role_matrix_can('trip.etrn')): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=27')) ?>"></script><?php endif; ?>

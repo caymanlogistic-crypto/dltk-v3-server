@@ -613,6 +613,7 @@ function vitrine_save_cell_request(): never {
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
+    if ($directory==='database-dumps') throw new ApiError('readonly','Дамп БД доступен для просмотра и скачивания.',403);
     if ($directory==='onec-data') throw new ApiError('readonly','Данные 1С доступны для просмотра.',403);
     if ($directory==='kontur-data') throw new ApiError('readonly','Данные Контур.Логистики доступны для просмотра.',403);
     if ($directory==='diadoc-data') throw new ApiError('readonly','Данные Контур.Диадока доступны для просмотра.',403);

@@ -36,16 +36,25 @@ $utc=new DateTimeZone('UTC');
         $detailId='connection-details-'.(int)$entry['id'];
         $transport=$settings['transport']??'vpn';
         $provider=$settings['provider']??null;
+        $backup=$provider===INTEGRATION_DATABASE_DUMPS_PROVIDER || ($provider===null &&
+            (str_starts_with($entry['source'],'Дамп БД · ') ||
+            str_starts_with($entry['source'],'CRONE · Резервное копирование базы · ')));
+        if ($backup) $provider=INTEGRATION_DATABASE_DUMPS_PROVIDER;
+        $download=($settings['operation']??null)==='download';
         $kontur=in_array($provider,[INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER],true);
         $ipReports=$provider===INTEGRATION_IP_REPORTS_PROVIDER;
+        $outcomeLabel=static fn(string $outcome): string=>$backup
+            ? integration_connection_dump_outcome($outcome) : integration_connection_outcome($outcome,$kontur);
         $providerTitle=match ($provider) {
             INTEGRATION_KONTUR_PROVIDER=>INTEGRATION_KONTUR_TITLE,
             INTEGRATION_DIADOC_PROVIDER=>INTEGRATION_DIADOC_TITLE,
             INTEGRATION_IP_REPORTS_PROVIDER=>INTEGRATION_IP_REPORTS_TITLE,
+            INTEGRATION_DATABASE_DUMPS_PROVIDER=>INTEGRATION_DATABASE_DUMPS_TITLE,
             default=>'1С ДЛТК (Демо)',
         };
         $sync=($settings['operation']??null)==='sync';
-        $parameters=$ipReports ? ['API'=>'GET /api/v1/reports','Доступ'=>'Чтение отчётов'] : ($kontur ? ['API'=>trim(($settings['method']??'').' '.($settings['url']??INTEGRATION_DIADOC_API)), 'Подключение'=>'Прямое HTTPS'] : [
+        $parameters=$backup ? ['Операция'=>$download ? 'Скачивание архива' : 'Создание резервной копии']
+            : ($ipReports ? ['API'=>'GET /api/v1/reports','Доступ'=>'Чтение отчётов'] : ($kontur ? ['API'=>trim(($settings['method']??'').' '.($settings['url']??INTEGRATION_DIADOC_API)), 'Подключение'=>'Прямое HTTPS'] : [
             'OData'=>$settings['method'].' '.$settings['url'],
             'Логин 1С'=>$settings['odataLogin']?:'—',
             'Подключение'=>match ($transport) {
@@ -53,8 +62,12 @@ $utc=new DateTimeZone('UTC');
                 'vpn'=>'OpenVPN',
                 default=>'Режим не настроен',
             },
-        ]);
-        if (!$kontur && !$ipReports && $transport==='vpn') $parameters+=[
+        ]));
+        if ($backup && $download) {
+            $parameters+=['Копия'=>($settings['group']??'')==='daily' ? 'Дневная' : 'Почасовая',
+                'Файл'=>$settings['file']??'—'];
+        }
+        if (!$backup && !$kontur && !$ipReports && $transport==='vpn') $parameters+=[
             'Профиль OpenVPN'=>($settings['profile']??'')?:'—',
             'Сервер VPN'=>($settings['remote']??'')?:'—',
             'Логин VPN'=>($settings['vpnLogin']??'')?:'—',
@@ -67,7 +80,7 @@ $utc=new DateTimeZone('UTC');
     <tr>
       <td><time datetime="<?= $escape($timestamp->format(DATE_ATOM)) ?>"><?= $escape($timestamp->format('d.m.Y H:i:s')) ?></time></td>
       <td><?= $escape($providerTitle) ?></td>
-      <td><?= $escape(integration_connection_outcome($entry['outcome'],$kontur)) ?></td>
+      <td><?= $escape($outcomeLabel($entry['outcome'])) ?></td>
       <td><?= $checks ? $checkCount.' из '.count($checks) : '—' ?></td>
       <td><?= (int)$entry['duration_ms'] ?>&nbsp;мс</td>
       <td><?= $escape($entry['actor_name']) ?> <span class="ws-muted">· <?= $escape($entry['source']) ?></span></td>
@@ -76,27 +89,28 @@ $utc=new DateTimeZone('UTC');
     </tr>
     <tr id="<?= $escape($detailId) ?>" class="ws-connection-detail-row" hidden>
       <td colspan="7"><div class="ws-cards"><div class="ws-scroll"><table class="ws-table">
-        <caption>Параметры подключения</caption>
+        <caption><?= $backup ? 'Параметры операции' : 'Параметры подключения' ?></caption>
         <tbody>
           <?php foreach ($parameters as $label=>$value): ?>
           <tr><th scope="row"><?= $escape($label) ?></th><td><?= $escape($value) ?></td></tr>
           <?php endforeach; ?>
         </tbody>
-      </table></div><div class="ws-scroll"><table class="ws-table">
+      </table></div><?php if (!$backup || $checks): ?><div class="ws-scroll"><table class="ws-table">
         <caption>Результат по этапам</caption>
         <thead><tr>
-          <th scope="col">Этап</th><th scope="col">Результат</th><th scope="col">VPN</th>
+          <th scope="col">Этап</th><th scope="col">Результат</th>
+          <?php if (!$backup): ?><th scope="col">VPN</th>
           <th scope="col">TLS</th><th scope="col">HTTP</th><th scope="col">Записей</th>
           <?php if ($sync && $kontur): ?><th scope="col">Сохранено</th>
           <?php elseif ($sync): ?><th scope="col">В 1С</th><th scope="col">Страниц</th><th scope="col">Новых</th><th scope="col">Обновлено</th><th scope="col">Скрыто</th><?php endif; ?>
-          <th scope="col">Длительность</th>
+          <th scope="col">Длительность</th><?php endif; ?>
         </tr></thead>
         <tbody>
           <?php foreach ($checks as $check): ?>
           <tr>
             <td><?= $escape($check['resource']==='metadata' ? 'Описание наборов 1С' : (INTEGRATION_ONEC_RESOURCES[$check['resource']][1]??$check['resource'])) ?></td>
-            <td><?= $escape(integration_connection_outcome($check['outcome'],$kontur)) ?></td>
-            <td><?= $escape($check['proxy']??'—') ?></td>
+            <td><?= $escape($outcomeLabel($check['outcome'])) ?></td>
+            <?php if (!$backup): ?><td><?= $escape($check['proxy']??'—') ?></td>
             <td><?= ($check['tls']??false) ? 'Да' : '—' ?></td>
             <td><?= $escape($check['http']??'—') ?></td>
             <td><?= $escape($check['resource']==='metadata' ? '—' : ($check['rowCount']??'—')) ?></td>
@@ -107,12 +121,12 @@ $utc=new DateTimeZone('UTC');
             <td><?= $escape($check['resource']==='metadata' ? '—' : ($check[$metric]??'—')) ?></td>
             <?php endforeach; ?>
             <?php endif; ?>
-            <td><?= (int)($check['durationMs']??0) ?>&nbsp;мс</td>
+            <td><?= (int)($check['durationMs']??0) ?>&nbsp;мс</td><?php endif; ?>
           </tr>
           <?php endforeach; ?>
           <?php if (!$checks): ?><tr><td colspan="<?= $sync ? ($kontur ? 8 : 12) : 7 ?>">Нет сведений по этапам.</td></tr><?php endif; ?>
         </tbody>
-      </table></div></div></td>
+      </table></div><?php endif; ?></div></td>
     </tr>
     <?php endforeach; ?>
     </tbody>

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the DLTK database dump schedule in CRONE every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
