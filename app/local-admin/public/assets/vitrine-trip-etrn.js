@@ -48,7 +48,7 @@
     forwarder:'Экспедитор',
     origin:'Адрес погрузки',
     destination:'Адрес выгрузки',
-    cargoName:'Наименование груза',
+    cargoName:'Наименование',
     cargoPlaces:'Мест в строке',
     gross:'Брутто, кг', net:'Нетто, кг',
     consignorInn:'ИНН отправителя', consignorKpp:'КПП отправителя', consignorEdo:'ID ЭДО отправителя',
@@ -249,7 +249,7 @@
       const visible = names.filter(name=>result.fields[name]);
       for (const name of visible) block.append(renderField(state,name,result.fields[name]));
       if (partyDetails && result.fields.observers) {
-        const rows = result.observers.map(({label,inn,operator})=>[label,inn!==label ? inn : '',operator]);
+        const rows = result.observers.map(({label,inn,operator})=>[label,inn && !label.includes(inn) ? inn : '',operator]);
         const observers = disclosureList('Наблюдатели ('+rows.length+')',rows,false);
         observers.dataset.etrnObservers = '';
         observers.append(node('p','Добавляются в «Основном», столбец AG.'));
@@ -283,7 +283,7 @@
     for (const name of ['loaderName','loaderInn','loaderPhone','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']) {
       const wrapper = state.inputs.get(name)?.input.closest('.vitrine-invoice-field');
-      if (wrapper) wrapper.hidden = inactive.has(name) && !value(name);
+      if (wrapper) wrapper.hidden = inactive.has(name) && !value(name) && !wrapper.contains(document.activeElement);
     }
     for (const {names,element} of state.progress) {
       const applicable = names.filter(name=>!inactive.has(name));
