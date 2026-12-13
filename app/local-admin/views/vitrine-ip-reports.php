@@ -6,15 +6,10 @@ $ipWidthScope=($_GET['layoutScope']??null)==='system' && workspace_role_matrix_c
     ? 'system' : (workspace_role_matrix_can('display.personal') ? 'personal' : 'readonly');
 $ipRentViews=['summary'=>'Сводка','invoices'=>'Счета','reconciliation'=>'Сверка'];
 $ipRentView='summary';
-$ipRentPeriod=[];
 if ($ipSelected==='monthly-rent-invoices') {
     if ($ipReport===null) $preferences=workspace_preferences($currentTable);
     $requestedView=$_GET['view']??null;
     if (is_string($requestedView) && isset($ipRentViews[$requestedView])) $ipRentView=$requestedView;
-    foreach (['from','to'] as $boundary) {
-        $month=$ipReport[$boundary]??$_GET[$boundary]??null;
-        if (workspace_ip_report_is_month($month)) $ipRentPeriod[$boundary]=$month;
-    }
 }
 $ipUrl=static function(string $report,?string $month=null,bool $calculation=false) use ($viewUrl,$ipWidthScope): string {
     $query=['report'=>$report];
@@ -85,7 +80,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>"></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=8',
-      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=2',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=4',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
@@ -125,7 +120,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
       <nav class="vitrine-catalog-actions" aria-label="Разделы отчёта по аренде" data-analytics-tabs>
         <?php foreach ($ipRentViews as $view=>$label):
             $active=$view===$ipRentView;
-            $query=['report'=>$ipSelected]+$ipRentPeriod;
+            $query=['report'=>$ipSelected];
             if ($view!=='summary') $query['view']=$view;
             if ($ipWidthScope==='system') $query['layoutScope']='system'; ?>
           <span class="vitrine-catalog-actions">
@@ -138,11 +133,6 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
       </nav>
       <?php endif; ?>
     </section>
-    <?php if ($ipSelected==='monthly-rent-invoices'): ?>
-    <div class="analytics-period">
-      <?php require __DIR__.'/vitrine-ip-rent-period.php'; ?>
-    </div>
-    <?php endif; ?>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-ip-reports>
         <div class="analytics-layout">

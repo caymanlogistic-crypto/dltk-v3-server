@@ -1,7 +1,7 @@
 <?php
 $monthLabel=static fn(string $month): string=>substr($month,5).'.'.substr($month,0,4);
 $money=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
-$amountColumns=['issued_amount','paid_amount','erp_without_bank_amount','waiting_amount','overdue_amount','review_amount'];
+$amountColumns=WORKSPACE_IP_RENT_AMOUNTS;
 $amountLabels=['Выставлено','Оплачено по 1С','Погашено в ERP без выписки 1С','Ждёт оплаты','Просрочено','На сверке'];
 $amountCells=static fn(array $row): array=>array_map(static fn(string $key): string=>$money($row[$key]),$amountColumns);
 

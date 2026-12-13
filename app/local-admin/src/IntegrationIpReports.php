@@ -60,7 +60,7 @@ function integration_ip_reports_check(array $keys,?callable $transport): array {
         $started=hrtime(true);
         $failure=null;
         try {
-            $result=workspace_ip_reports_page(['report'=>$report],$read);
+            $result=workspace_ip_reports_page(['report'=>$report],$read,verifyCatalog:true);
             $checks[]=['resource'=>$title,'outcome'=>'ok','http'=>200,'rowCount'=>count($result['data']['rows']),
                 'tls'=>parse_url($keys['apiUrl'],PHP_URL_SCHEME)==='https','durationMs'=>(int)((hrtime(true)-$started)/1000000)];
         } catch (ApiError $error) {
