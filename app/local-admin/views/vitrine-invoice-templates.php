@@ -86,48 +86,39 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
         foreach ($entries as $index=>$entry):
             if ($templateGrid):
                 $saved=$entry['line']!==null;
-                $hasLine=$entry['gridIndex']!==null;
-                $inherited=$hasLine && !$saved;
                 $source=$entry['available'] ? $entry['sources'] : [];
                 $fieldByColumn=['C'=>'text','I'=>'vat'];
         ?>
           <tr data-vitrine-row data-row-number="<?= $index+1 ?>" data-invoice-base-row="<?= $escape($entry['product']) ?>"<?= $saved ? ' data-invoice-base-line="'.(int)$entry['line'].'"' : '' ?>
-            <?= $hasLine ? 'data-invoice-grid-index="'.(int)$entry['gridIndex'].'"' : '' ?>
+            <?= $saved ? 'data-invoice-grid-index="'.(int)$entry['gridIndex'].'"' : '' ?>
             data-invoice-base-fields="<?= $escape(wjson(array_keys($source??[]))) ?>">
             <th scope="row" class="vitrine-row-number cell-mono"><?= $index+1 ?>
-              <?php if ($hasLine && $canEdit): ?>
+              <?php if ($saved && $canEdit): ?>
               <button type="button" class="vitrine-cell-icon" draggable="false" data-quick-row-drag
                 aria-keyshortcuts="ArrowUp ArrowDown" aria-label="<?= $escape('Переместить строку '.($index+1)) ?>"><?php require __DIR__.'/vitrine-drag-grip.php'; ?></button>
-              <?php if ($saved || $entry['available']): ?>
               <button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu data-directory-row-menu-shortcut
                 aria-keyshortcuts="Shift+F10" aria-label="<?= $escape('Действия со строкой '.($index+1)) ?>"
                 aria-haspopup="menu" aria-expanded="false" aria-controls="invoice-row-menu">⋯</button>
-              <?php if ($saved): ?>
                 <button type="button" hidden data-directory-command-target="remove-service"
                   data-invoice-base-remove>Убрать из шаблона</button>
-              <?php else: ?>
-                <button type="button" hidden data-directory-command-target="customize-service"
-                  data-invoice-base-add-row>Настроить для клиента</button>
-              <?php endif; ?>
-              <?php endif; ?>
               <?php endif; ?>
             </th>
             <?php foreach ($labels as $letter=>$label): ?>
-            <?php $editable=$canEdit && $hasLine && ($saved || $entry['available'])
+            <?php $editable=$canEdit && $saved
                 && ($letter==='E' ? $entry['available'] && $source!==null : isset($fieldByColumn[$letter])); ?>
             <td data-column="<?= $escape($letter) ?>"<?= isset($hiddenColumns[$letter]) ? ' hidden' : '' ?>
               <?= $editable ? ' tabindex="0" data-invoice-base-cell="'.$escape($letter==='E' ? 'source' : $fieldByColumn[$letter]).'" aria-keyshortcuts="Enter F2"' : '' ?>>
               <?php switch ($letter):
                 case 'A': ?><?= $escape($entry['code']) ?><?php break;
-                case 'B': ?><?= $escape($entry['name']) ?><?= $inherited ? ' <span class="cell-muted">· По базовому</span>' : '' ?><?php break;
+                case 'B': ?><?= $escape($entry['name']) ?><?php break;
                 case 'C': ?>
-                  <?php if ($hasLine): ?><?= client_invoice_text_markup($entry['text']) ?>
+                  <?php if ($saved): ?><?= client_invoice_text_markup($entry['text']) ?>
                   <?php elseif ($canEdit): ?>
                   <button type="button" class="vitrine-client-relations-cell vitrine-cell-link" data-invoice-base-add-row
                     aria-label="<?= $escape('Добавить в шаблон · '.$entry['name']) ?>">Добавить в шаблон</button>
                   <?php else: ?>—<?php endif; ?>
                   <?php break;
-                case 'E': ?><?= !$hasLine ? '—' : (!$entry['available'] ? 'Недоступна в 1С' : ($source===null ? 'Не определена' :
+                case 'E': ?><?= !$saved ? '—' : (!$entry['available'] ? 'Недоступна в 1С' : ($source===null ? 'Не определена' :
                     ($source ? $escape(implode($entry['sum'] ? ' + ' : ' / ',$source)) : 'Вручную'))) ?><?php break;
                 case 'I': ?><?= $escape(WORKSPACE_EXPENSE_VAT_OPTIONS[$entry['details']['vat']??'']??'—') ?><?php break;
 
@@ -198,7 +189,7 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
         <?php if ($tab==='base'): ?>
           <?= $invoicePage['search']==='' ? 'В выставленных счетах 1С с 01.11.2026 услуги не найдены.' : 'Услуги не найдены.' ?>
         <?php elseif ($editorClient!==null): ?>
-          <?= $invoicePage['search']==='' ? 'В шаблоне пока нет услуг.' : 'Услуги не найдены.' ?>
+          <?= $invoicePage['search']==='' ? 'Для клиента действует базовый шаблон.' : 'Услуги не найдены.' ?>
         <?php elseif ($individualList && $invoicePage['search']===''): ?>
           Нет индивидуальных шаблонов.
         <?php else: ?>
@@ -218,9 +209,6 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
   role="menu" aria-label="Действия со строкой" tabindex="-1" hidden>
   <?php if ($templateGrid): ?>
   <button class="ctx-item" type="button" role="menuitem" data-directory-command="remove-service">Убрать из шаблона</button>
-  <?php if ($editorClient!==null): ?>
-    <button class="ctx-item" type="button" role="menuitem" data-directory-command="customize-service">Настроить для клиента</button>
-  <?php endif; ?>
   <?php else: ?>
   <button class="ctx-item" type="button" role="menuitem" data-directory-command="open">Открыть</button>
   <?php if ($individualList && $canEdit): ?>

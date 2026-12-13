@@ -20,7 +20,8 @@ function client_invoice_text_markup(string $text): string {
 }
 
 function client_invoice_catalog(bool $write=false): int {
-    crone_require_admin();
+    workspace_role_matrix_require('accounting.templates.view');
+    if ($write) crone_require_admin();
     workspace_role_matrix_require('catalog.clients');
     $directory=workspace_client_grid_catalog();
     if (!$directory) throw new ApiError('forbidden','Справочник «Клиенты» недоступен.',403);
@@ -31,7 +32,8 @@ function client_invoice_catalog(bool $write=false): int {
 }
 
 function client_invoice_can_edit(int $catalog): bool {
-    return workspace_role_matrix_can('catalog.edit') && workspace_can('catalog',(string)$catalog,'edit');
+    return in_array('superadmin',workspace_current_role_codes(),true)
+        && workspace_role_matrix_can('catalog.edit') && workspace_can('catalog',(string)$catalog,'edit');
 }
 
 function client_invoice_context(int $clientId,bool $write=false): array {
@@ -78,7 +80,9 @@ function client_invoice_page(array $query): array {
     $baseSources=null;
     $baseState=null;
     if ($view==='base' || $editorClient!==null) {
-        $baseState=client_invoice_state($editorClient??client_invoice_context(0));
+        $baseClient=$editorClient??client_invoice_context(0);
+        $baseState=$editorClient!==null || !$canEdit
+            ? client_invoice_saved_state($baseClient) : client_invoice_state($baseClient);
         if ($editorClient!==null && ($baseState['revision']===0 || $baseState['archived'])) {
             throw new ApiError('not_found','Индивидуальный шаблон не найден.',404);
         }
@@ -122,11 +126,13 @@ function client_invoice_json(array $row): array {
     return json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
 }
 
-function client_invoice_buyers(string $inn): array {
+function client_invoice_buyers(string $inn,?string $ref=null): array {
     if ($inn==='') return [];
     $buyers=[];
+    $byRef=$ref===null ? '' : ' AND ref_key=?';
+    $params=$ref===null ? [$inn] : [$inn,$ref];
     foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='counterparties' AND source_present=1
-        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=? ORDER BY ref_key",[$inn]) as $record) {
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=?$byRef ORDER BY ref_key",$params) as $record) {
         $p=client_invoice_json($record);
         if (!empty($p['IsFolder']) || !empty($p['DeletionMark'])) continue;
         $buyers[$record['ref_key']]=['name'=>$p['НаименованиеПолное']??$p['Description']??'','inn'=>$inn,'kpp'=>$p['КПП']??''];
@@ -228,16 +234,19 @@ function client_invoice_grid_details(array $state): array {
 function client_invoice_base_rows(string $search,array $lines,?array $sourceData,?array $individualLines=null): array {
     $bindingIndex=$sourceData['products']??null;
     $historyProductIds=$individualLines===null ? client_invoice_base_history_products() : [];
-    $products=client_invoice_products(array_values(array_unique([...$historyProductIds,...array_column($lines,'product')])));
     $individualIndexes=[];
     foreach ($individualLines??[] as $index=>$line) $individualIndexes[$line['product']][]=$index;
+    if ($individualLines!==null) {
+        $lines=array_filter($lines,static fn(array $line): bool=>isset($individualIndexes[$line['product']]));
+    }
+    $products=client_invoice_products(array_values(array_unique([...$historyProductIds,...array_column($lines,'product')])));
     $selected=[];
     $rows=[];
     $query=mb_strtolower($search);
     foreach ($lines as $index=>$line) {
         $ref=$line['product'];
         $product=$products[$ref]??$line;
-        $ownIndex=$individualLines===null ? $index : (empty($individualIndexes[$ref]) ? null : array_shift($individualIndexes[$ref]));
+        $ownIndex=$individualLines===null ? $index : array_shift($individualIndexes[$ref]);
         $selected[$ref]=true;
         if ($query!=='' && !str_contains(mb_strtolower($product['name']."\n".$product['code']."\n".$line['text']),$query)) continue;
         $available=isset($products[$ref]);
@@ -407,6 +416,41 @@ function client_invoice_line_order(mixed $order): array {
     return array_keys($refs);
 }
 
+function client_invoice_saved_state(array $client): array {
+    $id=$client['id'];
+    $row=client_invoice_template($id);
+    $template=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
+    $archived=$id!==0 && ($template['archived']??false)===true;
+    $lines=$template['lines']??[];
+    if ($id!==0) {
+        $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
+        $lines=client_invoice_ordered_lines(client_invoice_inherited_lines($lines,$base['lines']??[]),$template['lineOrder']??[]);
+    }
+    $fields=['contract'=>'contracts','seller'=>'organizations','currency'=>'currencies'];
+    $missingLabels=[];
+    foreach ($fields as $field=>$resource) {
+        $ref=onec_data_guid($template[$field]??null);
+        if ($ref!==null && empty($template[$field.'Label'])) $missingLabels[$resource]=[$ref=>true];
+    }
+    $labels=onec_data_catalog_labels($missingLabels);
+    $references=[];
+    foreach ($fields as $field=>$resource) {
+        $value=$template[$field]??'';
+        $label=$template[$field.'Label']??'';
+        if ($label==='') $label=$labels[$resource][$value]??'';
+        $references[$resource]=(object)($value!=='' && $label!=='' ? [$value=>$label] : []);
+    }
+    $buyer=onec_data_guid($template['buyer']??null);
+    $buyers=[];
+    if ($buyer!==null) {
+        $buyerDetails=$template['buyerDetails']??[];
+        $buyers=empty($buyerDetails['inn']) ? client_invoice_buyers($client['inn'],$buyer) : [$buyer=>$buyerDetails];
+    }
+    return ['client'=>$client,'revision'=>(int)$row['revision'],'template'=>$template,'invoiceLines'=>$lines,
+        'archived'=>$archived,'buyers'=>(object)$buyers,
+        'references'=>$references,'initial'=>['lines'=>[]],'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
+}
+
 function client_invoice_state(array $client,mixed $requestedBuyer=null): array {
     $id=$client['id'];
     $row=client_invoice_template($id);
@@ -539,6 +583,16 @@ function client_invoice_api(string $method): never {
         throw new ApiError('not_found','Отдельные черновики счетов недоступны.',404);
     }
     if ($method==='GET') {
+        if (!$client['canEdit']) {
+            if (isset($input['search']) || isset($input['buyer'])) {
+                throw new ApiError('forbidden','Доступен только просмотр сохранённого шаблона.',403);
+            }
+            $state=client_invoice_saved_state($client);
+            if ($id!==0 && ($state['revision']===0 || $state['archived'])) {
+                throw new ApiError('not_found','Индивидуальный шаблон не найден.',404);
+            }
+            json_response($state);
+        }
         if (isset($input['search'])) {
             $search=client_invoice_text($input['search'],100,'Поиск номенклатуры');
             json_response(['products'=>(object)($search==='' && ($input['browse']??null)!=='1'

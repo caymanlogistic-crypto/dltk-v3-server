@@ -47,6 +47,17 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
+$templateView='accounting.templates.view';
+foreach (workspace_role_matrix_roles() as $role=>$label) {
+    $expected=in_array($role,[...WORKSPACE_ROLE_MATRIX_SENIOR,'superadmin'],true);
+    if (workspace_role_matrix_effective($templateView,[$role],[])!==$expected) {
+        throw new RuntimeException('Unexpected invoice template visibility for '.$role);
+    }
+}
+if (workspace_role_matrix_effective($templateView,$international,[])
+    || workspace_role_matrix_effective($templateView,$senior,[$templateView=>['directory_senior_manager'=>false]])) {
+    throw new RuntimeException('Invoice template visibility must honor the scope of the role and explicit denial.');
+}
 foreach (workspace_international_role_codes() as $role) {
     foreach (['trip.archive','trip.restore','trip.row-menu.archive','trip.row-menu.restore'] as $permission) {
         if (workspace_role_matrix_effective($permission,[$role],[])) {

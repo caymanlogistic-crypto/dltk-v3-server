@@ -477,13 +477,15 @@
       const fields=templateRequisites.querySelector('[data-invoice-requisites-fields]');
       const form=templateRequisites.querySelector('form');
       const closeButton=templateRequisites.querySelector('[data-invoice-requisites-close]');
-      let snapshot,details,updating=false;
+      const saveButton=form.querySelector('button[type="submit"]');
+      let snapshot,details,updating=false,ready=false,opening=0;
 
       function render() {
+        if (saveButton) saveButton.disabled=!ready;
         fields.replaceChildren();
         renderPartyFields(fields,snapshot,details,(label,options,value,onSelect,empty)=>{
           const control=picker(label,options,value,onSelect,empty);
-          control.field.disabled=!snapshot.client.canEdit || snapshot.archived;
+          control.field.disabled=!ready;
           return control;
         },changeBuyer);
       }
@@ -508,22 +510,45 @@
 
       on(opener,'click',()=>{
         if (activeEditor || list.dataset.invoiceBaseBusy==='1') return;
+        const view=++opening;
         snapshot=base();
         details=gridDetails(snapshot);
+        ready=false;
         render();
         templateRequisites.showModal();
-        (fields.querySelector('[role="combobox"]:not(:disabled)') ?? closeButton).focus();
+        closeButton.focus();
+        if (!snapshot.client.canEdit || snapshot.archived) return;
+        fields.setAttribute('aria-busy','true');
+        void request({client:templateClient}).then(loaded=>{
+          if (view!==opening || !templateRequisites.open) return;
+          if (loaded.revision!==snapshot.revision) {
+            throw new Error('Шаблон уже изменён. Обновите страницу.');
+          }
+          const restoreFocus=document.activeElement===closeButton;
+          snapshot=loaded;
+          ready=loaded.client.canEdit && !loaded.archived;
+          render();
+          if (restoreFocus && ready) fields.querySelector('[role="combobox"]')?.focus();
+        }).catch(error=>{
+          if (view===opening && templateRequisites.open) errorNotice(error);
+        }).finally(()=>{
+          if (view===opening) fields.removeAttribute('aria-busy');
+        });
       });
       on(templateRequisites,'cancel',event=>{
         if (updating || list.dataset.invoiceBaseBusy==='1') event.preventDefault();
       });
-      on(templateRequisites,'close',()=>opener.focus({preventScroll:true}));
+      on(templateRequisites,'close',()=>{
+        opening++;
+        fields.removeAttribute('aria-busy');
+        opener.focus({preventScroll:true});
+      });
       on(closeButton,'click',()=>{
         if (!updating && list.dataset.invoiceBaseBusy!=='1') templateRequisites.close();
       });
       on(form,'submit',event=>{
         event.preventDefault();
-        if (!snapshot.client.canEdit || snapshot.archived || updating || list.dataset.invoiceBaseBusy==='1') return;
+        if (!ready || updating || list.dataset.invoiceBaseBusy==='1') return;
         void saveBase({action:'template',revision:snapshot.revision,details},
           ()=>templateRequisites.close(),()=>fields.querySelector('[role="combobox"]')?.focus());
       });
@@ -560,7 +585,7 @@
       const column=cell.dataset.column;
       const index=baseLine(row);
       const snapshot=base();
-      const line=templateClient ? snapshot.invoiceLines[Number(row.dataset.invoiceGridIndex)] : gridDetails(snapshot).lines[index];
+      const line=gridDetails(snapshot).lines[index];
       const restore=()=>focusCell(row,'td[data-column="'+column+'"]');
       const panel=document.createElement('section');
       panel.className='vitrine-editor';
@@ -577,10 +602,7 @@
       const failure=()=>firstInput.focus();
       const commit=value=>{
         if (value===(line[field]??'')) { cancelCellEdit(); return; }
-        void saveDetails(details=>{
-          if (Number.isInteger(index)) details.lines[index][field]=value;
-          else details.lines.push({...line,[field]:value});
-        },restore,failure);
+        void saveDetails(details=>{ details.lines[index][field]=value; },restore,failure);
       };
 
       if (field==='source') {
