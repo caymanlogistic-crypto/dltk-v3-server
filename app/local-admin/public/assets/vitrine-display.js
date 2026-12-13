@@ -485,7 +485,7 @@
       const header=button.closest('th');
       hideButton=button;
       hideDialog.querySelector('[data-column-hide-label]').textContent=
-        header.dataset.column+' «'+header.querySelector('.vitrine-column-label').textContent+'»';
+        displayLetterForHeader(header)+' «'+header.querySelector('.vitrine-column-label').textContent+'»';
       hideDialog.showModal();
     });
     hideDialog.addEventListener('close',()=>{
