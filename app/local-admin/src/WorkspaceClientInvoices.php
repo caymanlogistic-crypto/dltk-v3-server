@@ -669,7 +669,7 @@ function client_invoice_api(string $method): never {
     $action=$input['action']??null;
     $billingWrite=$method==='POST' && (in_array($action,['billingRequisites','billingService'],true)
         || ($action==='tripSource' && ($input['billingRepair']??false)===true));
-    if ($billingRead) workspace_role_matrix_require('trip.billing.view');
+    if ($billingRead || $billingWrite) workspace_role_matrix_require('trip.billing.view');
     if ($billingWrite) workspace_role_matrix_require('trip.billing.prepare');
     if ($method==='GET' && isset($input['companySearch'])) {
         json_response(['companies'=>client_invoice_companies(client_invoice_text($input['companySearch'],100,'Поиск компании'))]);

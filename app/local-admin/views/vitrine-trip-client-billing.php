@@ -100,7 +100,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
                   $message=$repair['message'];
                   $canRepair=$billing['canRepairTemplate'];
               ?>
-                <?php if ($action==='trip'):
+                <?php if ($action==='trip' && $billing['canPrepare']):
                     $view=in_array($field,['BL','BO','BR','BM','BN','BP','BQ','BS','BT'],true) ? 'terminal-expenses' : 'main';
                     $query=['table'=>'vyvoz','q'=>$row['row'],'tripView'=>$view];
                     if ($view==='terminal-expenses') $query+=['tripExpensesAllColumns'=>1,'tripServiceColumns'=>1];
