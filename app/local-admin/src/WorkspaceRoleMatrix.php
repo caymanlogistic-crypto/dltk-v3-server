@@ -34,7 +34,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.carrier-invoices'=>['Счета перевозчиков',$super],
                 'trip.terminal-invoices.view'=>['Счета терминалов',$super],
                 'trip.carrier-invoice-adjustments'=>['Согласованные превышения',$super],
-                'trip.billing.view'=>['Выставление клиентам',$super],
+                'trip.billing.view'=>['Выставление счетов',$super],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню ячейки'=>[

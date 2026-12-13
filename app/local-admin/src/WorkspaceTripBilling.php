@@ -7,6 +7,7 @@ require_once __DIR__.'/WorkspaceTripBillingTransport.php';
 
 const TRIP_BILLING_VIEW = 'client-billing';
 const TRIP_BILLING_PAGE_SIZE = 50;
+const TRIP_BILLING_MAX_SELECTED = 50;
 const TRIP_BILLING_COLUMNS = ['A'=>'Рейс','B'=>'Дата загрузки','C'=>'Контейнер','D'=>'Клиент',
     'E'=>'Готовность','F'=>'Сумма клиенту','G'=>'Счёт 1С','H'=>'Черновик Диадока'];
 const TRIP_BILLING_WIDTHS = ['B'=>120,'C'=>143,'D'=>170,'E'=>242,'F'=>125,'G'=>146,'H'=>158];
@@ -36,7 +37,7 @@ function trip_billing_can_view(): bool {
 
 function trip_billing_require_source_access(array $table): void {
     $columns=array_column($table['columns'],null,'letter');
-    $required=['A','B','F','H','X','BL','DC','CU','CV','CY','CZ','DJ','DK','BM','BN','BP','BQ',
+    $required=['A','B','F','H','X','AQ','AW','BL','DC','CU','CV','CY','CZ','DJ','DK','BM','BN','BP','BQ',
         ...array_keys(TRIP_BILLING_TRANSPORT_EXTRAS),...WORKSPACE_TRIP_STORAGE_INPUTS,
         ...WORKSPACE_TRIP_STORAGE_FIELDS,...WORKSPACE_TRIP_SERVICE_FIELDS];
     foreach ($required as $field) {
@@ -76,29 +77,45 @@ function trip_billing_client(int $id): array {
     return ['id'=>$id,'name'=>$entry['name'],'inn'=>$requisites['D']??''];
 }
 
-function trip_billing_records(array $table,array $client,array $options=[]): array {
+function trip_billing_records(array $table,?array $client,array $options=[]): array {
     $ids=$options['ids']??[];
-    $where='r.table_id=? AND r.archived=0 AND (rr.entry_id=? OR
-        (rr.entry_id IS NULL AND JSON_UNQUOTE(JSON_EXTRACT(r.values_json,\'$.B\'))=?))';
-    $args=[$table['id'],$client['id'],$client['name']];
+    $terminal=($options['group']??null)==='terminal';
+    $where='r.table_id=? AND r.archived=0';
+    $args=[(int)workspace_client_grid_catalog()['id'],$table['id']];
+    if ($client!==null) {
+        $where.=' AND e.id=?';
+        $args[]=$client['id'];
+    }
     if ($ids) {
         $where.=' AND r.id IN ('.implode(',',array_fill(0,count($ids),'?')).')';
         array_push($args,...$ids);
+    } elseif (!$terminal) {
+        $where.=" AND LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.AQ'))))='да'";
     }
     $search=$options['search']??'';
     if ($search!=='') {
-        $where.=" AND (CAST(r.row_num AS CHAR)=? OR LOCATE(?,JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.H')))>0)";
-        array_push($args,$search,mb_strtoupper($search));
+        if ($terminal) {
+            $where.=" AND (CAST(r.row_num AS CHAR)=? OR LOCATE(?,UPPER(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.H'))))>0)";
+            array_push($args,$search,mb_strtoupper($search));
+        } else {
+            $where.=' AND (LOCATE(?,LOWER(e.name))=1 OR CAST(r.row_num AS CHAR)=?)';
+            array_push($args,mb_strtolower($search),$search);
+        }
     }
-    if (isset($options['before'])) {
+    if ($terminal && isset($options['before'])) {
         $where.=' AND r.row_num<?';
         $args[]=$options['before'];
     }
-    $order=$ids ? 'r.id' : 'r.row_num DESC LIMIT '.(TRIP_BILLING_PAGE_SIZE+1);
+    $order=$ids ? 'r.id' : ($terminal ? 'r.row_num DESC LIMIT '.(TRIP_BILLING_PAGE_SIZE+1) : 'e.name,e.id,r.row_num');
     $lock=empty($options['lock']) ? '' : ' FOR UPDATE';
-    return wquery("SELECT r.id,r.row_num FROM records r
+    return wquery("SELECT r.id,r.row_num,e.id AS client_id,e.name AS client_name FROM records r
         LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='B'
-        WHERE $where ORDER BY $order$lock",$args)->fetchAll();
+        JOIN catalog_entries e ON e.catalog_id=? AND e.active=1
+            AND e.id=COALESCE(rr.entry_id,(SELECT IF(COUNT(*)=1,MIN(a.id),NULL)
+                FROM catalog_entries a WHERE a.catalog_id=e.catalog_id AND a.active=1
+                AND a.name=JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.B'))))
+        WHERE $where AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
+        ORDER BY $order$lock",$args)->fetchAll();
 }
 
 function trip_billing_template(array $client): array {
@@ -209,16 +226,19 @@ function trip_billing_storage_sources(array $terminal,array $storage,array $scop
     return [$terminal,$covered];
 }
 
-function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null): array {
-    if (!$records) return [];
+function trip_billing_projection(array $table,array $records,bool $includeDrafts): array {
+    if (!$records) return [[],[],[]];
     $numbers=array_map('intval',array_column($records,'row_num'));
-    $fields=array_fill_keys(['A','B','E','F','H','K','O','X','BL','DC','CU','CV','CY','CZ','DJ','DK','BF','BM','BN','BP','BQ',
+    $fields=array_fill_keys(['A','B','E','F','H','K','O','X','AQ','AW','BL','DC','CU','CV','CY','CZ','DJ','DK','BF','BM','BN','BP','BQ',
         ...array_keys(TRIP_BILLING_TRANSPORT_EXTRAS),...WORKSPACE_TRIP_SERVICE_FIELDS],true);
     $projection=vitrine_data($numbers,false,$fields,$table,false,true);
-    $values=array_column($projection['rows'],null,'rowIndex');
     $ids=array_map('intval',array_column($records,'id'));
-    $claims=trip_billing_claims($ids);
-    $saved=$draftId===null ? trip_billing_saved_by_record($ids) : [];
+    return [array_column($projection['rows'],null,'rowIndex'),trip_billing_claims($ids),
+        $includeDrafts ? trip_billing_saved_by_record($ids) : []];
+}
+
+function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null,?array $projection=null): array {
+    [$values,$claims,$saved]=$projection??trip_billing_projection($table,$records,$draftId===null);
     $mapping=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     $templateError='';
     try {
@@ -232,6 +252,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
     $products=client_invoice_products(array_keys($byProduct));
     $columns=array_column($table['columns'],'label','letter');
     $rows=[];
+    $hasValue=static fn(mixed $value): bool=>!in_array(trim((string)$value),['','-','—'],true);
     foreach ($records as $record) {
         $id=(int)$record['id'];
         $number=(int)$record['row_num'];
@@ -242,8 +263,15 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $allClaims=$claims[$id]??[];
         $legacy=[];
         foreach (['transport'=>['CU','CV'],'terminal'=>['CY','CZ'],'idle'=>['DJ','DK']] as $legacyGroup=>[$document,$sum]) {
-            if (($v[$document]??'')!=='' || ($v[$sum]??'')!=='') $legacy[$legacyGroup]=($v[$document]??'') ?: 'Счёт указан во взаиморасчётах';
+            if ($hasValue($v[$document]??'') || $hasValue($v[$sum]??'')) {
+                $legacy[$legacyGroup]=$hasValue($v[$document]??'') ? $v[$document] : 'Счёт указан во взаиморасчётах';
+            }
         }
+        $oldInvoice=trim((string)($v['AW']??''));
+        if ($hasValue($oldInvoice) && !in_array(mb_strtolower($oldInvoice),['нет','0'],true)) {
+            $legacy['transport']??=$oldInvoice;
+        }
+        $hasAct=mb_strtolower(trim((string)($v['AQ']??'')))==='да';
         $gross=workspace_trip_amount_minor($v['X']??null);
         $terminalItems=$data['terminalItems']??[];
         $covered=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
@@ -262,6 +290,9 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $allClaims=array_filter($allClaims,static fn(string $key): bool=>trip_billing_service_group($key)==='terminal',ARRAY_FILTER_USE_KEY);
             $legacy=array_intersect_key($legacy,['terminal'=>true]);
         }
+        $otherClaims=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
+        $issued=(bool)$legacy || in_array('saved',array_column($otherClaims,'onec_status'),true);
+        $pending=in_array('pending',array_column($otherClaims,'onec_status'),true);
         $amounts=array_filter($amounts,static fn(?int $amount,string $key): bool=>
             !isset($covered[$key]) && !isset($legacy[trip_billing_service_group($key)]) && $amount!==null && $amount!==0,
             ARRAY_FILTER_USE_BOTH);
@@ -281,6 +312,11 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             && (array_diff_key($terminalCharges,$covered) || (!$terminalCharges && $unknownTerminalCharges));
         $cancelled=workspace_trip_cancelled_name($v['A']??'');
         if ($cancelled) $reason[]='Рейс отменён';
+        if ($group===null) {
+            if (!$hasAct) $reason[]='Укажите «Да» в столбце «Акт Пор»';
+            if ($issued) $reason[]='Клиентский счёт уже выставлен';
+            if ($pending) $reason[]='Результат выставления счёта ещё проверяется';
+        }
         if ($amounts || $missingTransport || $missingTerminal || $incompleteExtras) {
             if (empty($v['F'])) $reason[]='Укажите дату загрузки';
             if (empty($v['H'])) $reason[]='Укажите контейнер';
@@ -332,14 +368,14 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $state=match (true) {
             $cancelled=>'Отменён',
             $ready=>'Готов',
-            (bool)$reason=>'Нужно заполнить',
-            in_array('pending',array_column($documents,'onec_status'),true)=>'Услуги зарезервированы',
-            in_array('saved',array_column($documents,'onec_status'),true) || (bool)$legacy=>'Счёт выставлен',
-            default=>'Услуги зарезервированы',
+            $pending=>'Услуги зарезервированы',
+            $issued=>'Счёт выставлен',
+            default=>'Нужно заполнить',
         };
         if ($group===null && isset($saved[$id])) $documents[]=$saved[$id];
         $rows[$id]=['id'=>$id,'row'=>$number,'date'=>$v['F']??'','container'=>$v['H']??'','client'=>$client['name'],
-            'ready'=>$ready,'status'=>$state,'reason'=>array_values(array_unique($reason)),
+            'ready'=>$ready,'eligible'=>$hasAct && !$issued && !$cancelled,'status'=>$state,
+            'reason'=>array_values(array_unique($reason)),
             'gross'=>workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
             'documents'=>$documents,'lines'=>$lines];
     }
@@ -347,7 +383,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
 }
 
 function trip_billing_ids(mixed $value): array {
-    if (!is_array($value) || !$value || count($value)>TRIP_BILLING_PAGE_SIZE || !array_is_list($value)) {
+    if (!is_array($value) || !$value || count($value)>TRIP_BILLING_MAX_SELECTED || !array_is_list($value)) {
         throw new ApiError('invalid_billing','Выберите от одного до 50 рейсов одного клиента.');
     }
     if (array_filter($value,static fn($id): bool=>!is_int($id) || $id<1)) {
@@ -627,24 +663,39 @@ function trip_billing_page(array $query): array {
         AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id)) ORDER BY e.name",[$catalog])->fetchAll();
     $clientId=filter_var($query['billingClient']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $search=is_string($query['q']??null) ? mb_substr(trim($query['q']),0,120) : '';
-    $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>2]]);
     $current=filter_var($query['bill']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    $rows=[];
-    $next=null;
     $group=($query['billingGroup']??null)==='terminal' ? 'terminal' : null;
-    if ($clientId!==false) {
-        $client=trip_billing_client($clientId);
-        $records=trip_billing_records($table,$client,['search'=>$search,'before'=>$before?:null]);
-        if (count($records)>TRIP_BILLING_PAGE_SIZE) {
-            array_pop($records);
-            $next=(int)$records[array_key_last($records)]['row_num'];
+    $before=$group ? filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>2]]) : false;
+    $next=null;
+    $draftClient=$clientId ?: filter_var($query['billClient']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $selectedClient=$clientId ? trip_billing_client($clientId) : null;
+    $records=$group && !$selectedClient ? [] : trip_billing_records($table,$selectedClient,
+        ['search'=>$search,'group'=>$group,'before'=>$before?:null]);
+    if ($group && count($records)>TRIP_BILLING_PAGE_SIZE) {
+        array_pop($records);
+        $next=(int)$records[array_key_last($records)]['row_num'];
+    }
+    $projection=trip_billing_projection($table,$records,$group===null);
+    $clientRecords=[];
+    foreach ($records as $record) $clientRecords[(int)$record['client_id']][]=$record;
+    $groups=[];
+    foreach ($clientRecords as $id=>$customerRecords) {
+        $entry=$selectedClient??trip_billing_client($id);
+        [$rows]=trip_billing_rows($table,$entry,$customerRecords,group:$group,projection:$projection);
+        if ($group===null) {
+            $rows=array_filter($rows,static fn(array $row): bool=>$row['eligible']);
+            uasort($rows,static fn(array $a,array $b): int=>
+                [workspace_trip_date_key($a['date'])??'9999-12-31',$a['row']]
+                <=>[workspace_trip_date_key($b['date'])??'9999-12-31',$b['row']]);
         }
-        if ($records) [$rows]=trip_billing_rows($table,$client,$records,group:$group);
+        if (!$rows) continue;
+        $groups[]=['id'=>$id,'name'=>$entry['name'],'rows'=>$rows];
     }
     // The projected rows are handled by this view and never mount the editable Avtovyvoz grid.
     return ['table'=>$grid,'preferences'=>trip_billing_preferences($grid),'billing'=>[
-        'rows'=>$rows,'clients'=>$clients,'client'=>$clientId?:null,'draft'=>$current?:null,
-        'search'=>$search,'next'=>$next,'before'=>$before?:null,'group'=>$group,'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare')]];
+        'groups'=>$groups,'clients'=>$clients,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
+        'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
+        'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare')]];
 }
 
 function trip_billing_api(string $method): never {

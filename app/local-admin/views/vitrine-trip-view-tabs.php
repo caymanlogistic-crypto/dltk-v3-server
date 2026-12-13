@@ -4,6 +4,7 @@ $views=[];
 foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label) {
     $views[$view]=$label;
     if ($view==='terminal-expenses') {
+        $views['client-billing']=WORKSPACE_TRIP_VIEW_LABELS['client-billing'];
         $views['carrier-registers']='Счета перевозчиков';
         $views['terminal-invoices']='Счета терминалов';
     }
@@ -33,6 +34,7 @@ foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label) {
       };
       $switchInPlace=!$carrierRegisterView && !$billingView && !$terminalInvoiceView && !$registry && !$terminal && $view!=='client-billing';
       $query=$tripViewQuery+['tripView'=>$view==='' ? 'main' : $view];
+      if (($view==='client-billing')!==$billingView) unset($query['q']);
       $settingsViewLabel=$label;
       $url=match(true) {
           $registry=>'/carrier-invoices', $terminal=>'/terminal-invoices', default=>'/vitrine?'.http_build_query($query),

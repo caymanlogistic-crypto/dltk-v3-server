@@ -22,13 +22,13 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     <label data-trip-billing-client>
       <span class="vitrine-sr-only">Клиент</span>
       <select class="field-input" name="billingClient" aria-label="Клиент">
-        <option value="">Выберите клиента</option>
+        <option value="">Все клиенты</option>
         <?php foreach ($billing['clients'] as $entry): ?>
         <option value="<?= (int)$entry['id'] ?>"<?= (int)$entry['id']===$billing['client'] ? ' selected' : '' ?>><?= $escape($entry['name']) ?></option>
         <?php endforeach; ?>
       </select>
     </label>
-    <?php $searchValue=$billing['search']; $searchLabel='Рейс или контейнер'; $searchProgress='Обновляем список…';
+    <?php $searchValue=$billing['search']; $searchLabel=$billing['group'] ? 'Рейс или контейнер' : 'Название клиента'; $searchProgress='Обновляем список…';
       require __DIR__.'/vitrine-search-field.php'; ?>
     <?php if ($billing['canPrepare']): ?>
     <button class="btn btn-primary" type="button" data-trip-billing-prepare disabled>Подготовить черновик</button>
@@ -36,14 +36,15 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
   </form>
 </section>
 <?php if (!trip_billing_transport_enabled()): ?>
-<p class="vitrine-message" role="status">Доступна подготовка черновика. Отправка в 1С и Диадок пока недоступна.</p>
+<p class="vitrine-message" role="status">Доступна подготовка счёта. Создание в 1С и сохранение черновика Диадока пока недоступны.</p>
 <?php endif; ?>
 <div class="vitrine-grid-region" data-trip-billing data-client="<?= (int)$billing['client'] ?>"
-  data-draft="<?= (int)$billing['draft'] ?>" data-actor="<?= (int)$currentUser['id'] ?>" data-billing-group="<?= $escape($billing['group']??'') ?>"
+  data-draft="<?= (int)$billing['draft'] ?>" data-draft-client="<?= (int)$billing['draftClient'] ?>" data-actor="<?= (int)$currentUser['id'] ?>"
+  data-billing-group="<?= $escape($billing['group']??'') ?>"
   data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
-  <section class="table-card vitrine-table-card" aria-label="Выставление клиентам">
+  <section class="table-card vitrine-table-card" aria-label="Выставление счетов">
     <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
-      <table class="table vitrine-table" aria-label="Выставление клиентам" data-freeze-columns>
+      <table class="table vitrine-table" aria-label="Выставление счетов" data-freeze-columns>
         <colgroup><col class="vitrine-row-column"><?php foreach (array_slice($labels,1) as $letter=>$label): ?><col data-column="<?= $escape($letter) ?>"><?php endforeach; ?></colgroup>
         <thead><tr>
           <th scope="col" class="vitrine-row-number"><?= $escape($labels['A']) ?></th>
@@ -69,12 +70,16 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
           <?php endforeach; ?>
         </tr></thead>
         <tbody>
-        <?php foreach ($billing['rows'] as $row): ?>
-          <tr data-trip-billing-row="<?= (int)$row['id'] ?>" data-vitrine-row>
+        <?php foreach ($billing['groups'] as $group): ?>
+          <tr data-trip-date-divider data-billing-client-group="<?= (int)$group['id'] ?>">
+            <td colspan="<?= count($labels) ?>"><span role="heading" aria-level="2"><?= $escape($group['name']) ?></span></td>
+          </tr>
+          <?php foreach ($group['rows'] as $row): ?>
+          <tr data-trip-billing-row="<?= (int)$row['id'] ?>" data-billing-client="<?= (int)$group['id'] ?>" data-vitrine-row>
             <th class="vitrine-row-number" scope="row">
               <?php if ($billing['canPrepare'] && $row['ready']): ?>
               <label class="checkbox-inline">
-                <input class="field-input" type="checkbox" data-billing-select value="<?= (int)$row['id'] ?>"
+                <input class="ui-checkbox" type="checkbox" data-billing-select value="<?= (int)$row['id'] ?>"
                   aria-label="<?= $escape('Выбрать рейс '.$row['row']) ?>"><?= (int)$row['row'] ?>
               </label>
               <?php else: ?><?= (int)$row['row'] ?><?php endif; ?>
@@ -103,8 +108,11 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             <td data-column="H"><?php $issued=array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='saved'); ?>
               <?= $escape($issued ? implode(' · ',array_map(static fn(array $item): string=>$diadocLabels[$item['diadoc_status']],$issued)) : '—') ?></td>
           </tr>
+          <?php endforeach; ?>
         <?php endforeach; ?>
-        <?php if (!$billing['rows']): ?><tr><td colspan="8"><?= $billing['client'] ? 'Рейсы не найдены.' : 'Выберите клиента для отбора рейсов.' ?></td></tr><?php endif; ?>
+        <?php if (!$billing['groups']): ?>
+        <tr><td colspan="<?= count($labels) ?>"><?= $billing['group'] ? 'Нет подходящих рейсов.' : 'Нет рейсов без счёта с отметкой «Акт Пор».' ?></td></tr>
+        <?php endif; ?>
         </tbody>
       </table>
     </div>

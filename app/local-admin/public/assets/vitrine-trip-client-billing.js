@@ -1,9 +1,10 @@
-(() => {
+(window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   'use strict';
   const grid = document.querySelector('[data-trip-billing]');
   if (!grid) return;
   const filter = document.querySelector('[data-trip-billing-filter]');
-  const client = Number(grid.dataset.client);
+  const filteredClient = Number(grid.dataset.client);
+  let client = filteredClient;
   const actor = Number(grid.dataset.actor);
   const billingGroup = grid.dataset.billingGroup || null;
   const endpoint = (document.querySelector('meta[name="app-base-path"]')?.content || '') + '/api/workspace/trip-client-billing';
@@ -21,30 +22,66 @@
   const close = dialog.querySelector('[data-billing-close]');
   const primary = dialog.querySelector('[data-billing-primary]');
   const prepare = filter.querySelector('[data-trip-billing-prepare]');
-  const checks = [...grid.querySelectorAll('[data-billing-select]')];
+  const table = grid.querySelector('table');
+  let checks = [...grid.querySelectorAll('[data-billing-select]')];
   const vatOptions = JSON.parse(document.querySelector('#trip-billing-vat-options').textContent);
-  const storageKey = 'vitrine-billing:' + actor + ':' + client + (billingGroup ? ':' + billingGroup : '');
+  const storageKey = id => 'vitrine-billing:' + actor + ':' + id + (billingGroup ? ':' + billingGroup : '');
+  const activeQueueKey = storageKey('queue-client');
   let state = null;
   let source = null;
   let editing = false;
   let confirming = false;
   let busy = false;
   let refreshSelection = false;
+  let scheduleFilteredSearch;
   let resume = {};
+  let chosen = new Set();
   const edits = new Map();
   const notices = (message, tone = 'danger') => window.PlanexNotifications.show({message, tone});
 
-  try { resume = JSON.parse(sessionStorage.getItem(storageKey)) || {}; } catch {}
-  const chosen = new Set((resume.trips || []).map(Number));
-  for (const row of grid.querySelectorAll('[data-trip-billing-row]')) {
-    if (!row.querySelector('[data-billing-select]')) chosen.delete(Number(row.dataset.tripBillingRow));
-  }
-  for (const check of checks) check.checked = chosen.has(Number(check.value));
+  const rowClient = node => Number(node?.closest('[data-billing-client]')?.dataset.billingClient);
   const makeRequestId = () => crypto.randomUUID();
+
+  function syncGroupWidths() {
+    const span = table.querySelectorAll('thead th:not([hidden])').length;
+    for (const cell of table.querySelectorAll('tbody td[colspan]')) cell.colSpan = span;
+  }
+  window.addEventListener('vitrine-columns-updated',syncGroupWidths);
+  scope?.cleanup(() => window.removeEventListener('vitrine-columns-updated',syncGroupWidths));
+  syncGroupWidths();
+
+  function refreshChecks() {
+    for (const check of checks) {
+      const currentClient = rowClient(check) === client;
+      check.checked = currentClient && chosen.has(Number(check.value));
+      check.disabled = busy || (chosen.size > 0 && !currentClient);
+    }
+  }
+
+  function switchClient(id) {
+    client = id;
+    resume = {};
+    try {
+      resume = JSON.parse(sessionStorage.getItem(storageKey(id))) || {};
+    } catch {}
+    const available = new Set(checks.filter(check=>rowClient(check) === id).map(check=>Number(check.value)));
+    chosen = new Set((resume.trips || []).map(Number).filter(recordId=>available.has(recordId)));
+    refreshChecks();
+  }
+
+  let rememberedClient = 0;
+  try { rememberedClient = Number(sessionStorage.getItem(activeQueueKey)); } catch {}
+  switchClient(filteredClient || Number(grid.dataset.draftClient) || rememberedClient);
 
   function remember() {
     resume.trips = [...chosen];
-    try { sessionStorage.setItem(storageKey, JSON.stringify(resume)); } catch {}
+    if (client) {
+      try {
+        sessionStorage.setItem(storageKey(client), JSON.stringify(resume));
+        if (!filteredClient) sessionStorage.setItem(activeQueueKey, String(client));
+      } catch {}
+    }
+    refreshChecks();
     if (prepare) prepare.disabled = busy || chosen.size === 0;
   }
 
@@ -61,8 +98,13 @@
 
   function setPageDraft(id) {
     const url = new URL(location.href);
-    if (id) url.searchParams.set('bill', id);
-    else url.searchParams.delete('bill');
+    if (id) {
+      url.searchParams.set('bill', id);
+      if (!filteredClient) url.searchParams.set('billClient', client);
+    } else {
+      url.searchParams.delete('bill');
+      url.searchParams.delete('billClient');
+    }
     history.replaceState(history.state, '', url);
   }
 
@@ -93,6 +135,7 @@
     close.disabled = value;
     back.disabled = value;
     remember();
+    if (!value && !dialog.open) scheduleFilteredSearch?.();
   }
 
   function showError(error) {
@@ -281,9 +324,9 @@
       resume.revision = state.revision;
     }
     if (editing) {
-      chosen.clear();
-      for (const sourceLine of state.details.tripSources) chosen.add(sourceLine.record);
-      for (const check of checks) check.checked = chosen.has(Number(check.value));
+      const visible = new Set(checks.filter(check=>check.isConnected && rowClient(check)===client)
+        .map(check=>Number(check.value)));
+      chosen = new Set(state.details.tripSources.map(line=>line.record).filter(id=>visible.has(id)));
       remember();
     }
     setPageDraft(state.id);
@@ -299,8 +342,10 @@
       delete resume.request;
     }
     const newIssue = ['ready','rejected'].includes(previousStatus);
+    if (state.onec === 'saved' && previousStatus !== 'saved') refreshSelection = true;
     const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён'};
     for (const id of new Set(state.details.tripSources.map(line => line.record))) {
+      if (newIssue || state.onec === 'saved') chosen.delete(id);
       const row = grid.querySelector('[data-trip-billing-row="' + id + '"]');
       if (!row) continue;
       const button = document.createElement('button');
@@ -328,7 +373,6 @@
         if (check) check.closest('label').replaceWith(document.createTextNode(check.closest('label').textContent.trim()));
         status.textContent = reserved ? 'Услуги зарезервированы' : 'Счёт выставлен';
         row.querySelector('[data-column="F"]').textContent = '—';
-        chosen.delete(id);
       } else if (previousStatus === 'pending' && !reserved && status.textContent.trim() === 'Услуги зарезервированы') {
         status.textContent = 'Счёт выставлен';
       }
@@ -360,13 +404,23 @@
 
   grid.addEventListener('click', event => {
     const button = event.target.closest('[data-billing-open]');
-    if (button) open(button.dataset.billingOpen,button);
+    if (!button || busy) return;
+    const id = rowClient(button);
+    if (id !== client) switchClient(id);
+    open(button.dataset.billingOpen,button);
   });
   grid.addEventListener('change', event => {
     const check = event.target.closest('[data-billing-select]');
     if (!check) return;
+    if (busy) {
+      refreshChecks();
+      return;
+    }
     const id = Number(check.value);
-    if (check.checked) chosen.add(id);
+    const checked = check.checked;
+    const account = rowClient(check);
+    if (account !== client) switchClient(account);
+    if (checked) chosen.add(id);
     else chosen.delete(id);
     remember();
   });
@@ -411,7 +465,7 @@
     }
     if (source?.isConnected && !source.disabled) source.focus();
     else if (source === prepare && chosen.size) prepare.focus();
-    else grid.querySelector('[data-billing-open="' + state.id + '"]')?.focus();
+    else (grid.querySelector('[data-billing-open="' + state.id + '"]') || picker.field).focus();
   });
 
   form.addEventListener('submit',async event=>{
@@ -450,13 +504,77 @@
     finally { setBusy(false); }
   });
 
+  const search = filter.elements.q;
+  if (!billingGroup) {
+    const progress = filter.querySelector('[data-vitrine-search-progress]');
+    const fetchPage = scope?.request ?? window.fetch.bind(window);
+    const schedule = scope?.delay ?? window.setTimeout.bind(window);
+    const cancel = scope?.clearDelay ?? window.clearTimeout.bind(window);
+    let timer, sequence = 0;
+    const setSearching = value => {
+      progress.hidden = !value;
+      if (value) search.setAttribute('aria-busy','true');
+      else search.removeAttribute('aria-busy');
+    };
+    async function applySearch() {
+      cancel(timer);
+      const current = ++sequence;
+      const query = search.value.trim();
+      const url = new URL(location.href);
+      if (query === (url.searchParams.get('q') || '') || dialog.open || busy) {
+        setSearching(false);
+        return;
+      }
+      if (query) url.searchParams.set('q',query);
+      else url.searchParams.delete('q');
+      url.searchParams.delete('bill');
+      url.searchParams.delete('billClient');
+      setSearching(true);
+      try {
+        const response = await fetchPage(url,{headers:{Accept:'text/html'}});
+        if (!response.ok) throw new Error('Не удалось выполнить поиск.');
+        const page = new DOMParser().parseFromString(await response.text(),'text/html');
+        const result = page.querySelector('[data-trip-billing] tbody');
+        if (!result) throw new Error('Не удалось загрузить список рейсов.');
+        if (scope?.inactive || current!==sequence || search.value.trim()!==query || busy || dialog.open) return;
+        const rows = [...result.rows];
+        window.VitrineDisplay?.prepareRows(rows);
+        table.tBodies[0].replaceChildren(...rows);
+        checks = [...grid.querySelectorAll('[data-billing-select]')];
+        const visible = new Set(checks.map(check=>Number(check.value)));
+        chosen = new Set([...chosen].filter(id=>visible.has(id)));
+        remember();
+        syncGroupWidths();
+        history.replaceState(history.state,'',url);
+      } catch (error) {
+        if (!scope?.inactive && sequence === current) notices(error.message || 'Не удалось выполнить поиск.');
+      } finally {
+        if (sequence === current) setSearching(false);
+      }
+    }
+    const scheduleSearch = () => {
+      cancel(timer);
+      timer = schedule(applySearch,220);
+    };
+    scheduleFilteredSearch = () => {
+      if (search.value.trim() !== (new URL(location.href).searchParams.get('q') || '')) scheduleSearch();
+    };
+    search.addEventListener('input',event=>{ if (!event.isComposing) scheduleSearch(); });
+    search.addEventListener('compositionstart',()=>cancel(timer));
+    search.addEventListener('compositionend',scheduleSearch);
+    dialog.addEventListener('close',scheduleFilteredSearch);
+    filter.addEventListener('submit',event=>{
+      event.preventDefault();
+      applySearch();
+    });
+  }
   const nativeClient = filter.querySelector('select[name="billingClient"]');
   const clientOptions = [...nativeClient.options].map(option=>({value:option.value,label:option.textContent}));
   const picker = window.VitrineSelect.create(clientOptions,nativeClient.value,{
     searchable:true, showLabels:true, floating:true, onSelect:value=>{
       nativeClient.value = value;
-      filter.querySelector('input[name="q"]').value = '';
-      filter.requestSubmit();
+      search.value = '';
+      HTMLFormElement.prototype.submit.call(filter);
     }
   });
   picker.field.setAttribute('aria-label','Клиент');
@@ -479,5 +597,5 @@
     }
   }
   remember();
-  if (Number(grid.dataset.draft)) open(grid.dataset.draft,null);
-})();
+  if (Number(grid.dataset.draft) && client) open(grid.dataset.draft,null);
+}, []);

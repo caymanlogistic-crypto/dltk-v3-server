@@ -233,7 +233,7 @@ const WORKSPACE_TRIP_VIEW_LABELS=[
     'etrn'=>'ЭТрН',
     'terminal-expenses'=>'Терминальные расходы',
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
-    'client-billing'=>'Выставление клиентам',
+    'client-billing'=>'Выставление счетов',
 ];
 
 function workspace_trip_settlement_columns_unavailable_to_tab(): array {

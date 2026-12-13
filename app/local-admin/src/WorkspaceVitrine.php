@@ -757,7 +757,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             && workspace_trip_cancelled_name($selectedStatus['name']??'');
         if ($isAvtovyvoz && !$tripCancelled && workspace_trip_cancelled_name($status['name']??'')) $status=null;
         if ($status) $values['A']=$status['name'];
-        $clientTotal=$clientItems=$pendingClientProcessing=null;
+        $clientTotal=$clientItems=$clientStorage=$pendingClientProcessing=null;
         if ($clientCatalog!==null && ($values['BL']??'')!=='' &&
             (!$projecting || isset($filterColumns['BL']) || $terminalTotalsRequested)) {
             $services=$tripServices??workspace_trip_services_legacy($values,$tripChargeOptions);
