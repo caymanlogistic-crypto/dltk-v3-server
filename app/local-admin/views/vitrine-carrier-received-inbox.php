@@ -8,6 +8,7 @@ $inboxTab=$connectionView ? $diadocInvoiceTab : 'incoming';
 $endpoint=$connectionView ? '/api/diadoc-invoices?tab='.$inboxTab : '/api/carrier-received-inbox';
 $filter=!$connectionView && ($_GET['fromTrip']??null)==='1';
 $document=array_key_exists('document',$_GET);
+$connectionDetail=$connectionView && $document;
 $documentId=filter_var($_GET['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 $query=['tab'=>$inboxTab];
 if ($searchValue!=='') $query['q']=$searchValue;
@@ -33,6 +34,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
   </section>
   <?php endif; ?>
+  <?php if (!$connectionView || $connectionDetail): ?>
   <section class="vitrine-catalog-toolbar" aria-label="<?= $escape($inboxLabel) ?>">
     <?php if (!$connectionView): ?>
     <nav class="vitrine-catalog-actions" aria-label="Счета и реестры">
@@ -63,6 +65,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     </form>
     <?php endif; ?>
   </section>
+  <?php endif; ?>
   <?php if ($document): ?>
   <section class="vitrine-catalog-toolbar" aria-label="Входящий документ">
     <h2 tabindex="-1" data-carrier-inbox-title>Входящий документ</h2>

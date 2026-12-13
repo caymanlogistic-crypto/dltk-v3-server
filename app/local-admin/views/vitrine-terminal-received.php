@@ -30,13 +30,13 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
   </section>
   <?php endif; ?>
+  <?php if (!$connectionView || $connectionDetail): ?>
   <section class="vitrine-catalog-toolbar" aria-label="Входящие документы терминалов">
     <?php if ($connectionDetail): ?>
     <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($pagePath.'?'.http_build_query($back))) ?>">К полученным счетам</a>
     <h2 tabindex="-1" data-terminal-invoice-title>Счёт терминала</h2>
     <span data-terminal-invoice-meta></span>
     <?php else: ?>
-    <?php if (!$connectionView): ?>
     <div class="vitrine-catalog-actions">
       <a class="btn btn-secondary" href="<?= $escape($viewUrl($savedList)) ?>">К сверке счетов</a>
       <?php if ($recent): ?><span role="status">Рейсы с 09.12.2026</span><?php endif; ?>
@@ -44,16 +44,15 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
         <?= $recent ? 'Все документы' : 'Показать рейсы с 09.12.2026' ?>
       </a>
     </div>
-    <?php endif; ?>
     <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($pagePath)) ?>" data-terminal-invoice-search>
-      <?php if ($connectionView): ?><input type="hidden" name="tab" value="terminals"><?php endif; ?>
       <?php if ($recent): ?><input type="hidden" name="current" value="1"><?php endif; ?>
       <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
-      <?php $searchLabel=$connectionView ? 'Документ, терминал или ИНН' : 'Номер, терминал или контейнер'; $searchProgress='Поиск документов…'; require __DIR__.'/vitrine-search-field.php'; ?>
+      <?php $searchLabel='Номер, терминал или контейнер'; $searchProgress='Поиск документов…'; require __DIR__.'/vitrine-search-field.php'; ?>
       <?php $settingsViewLabel=$currentTable['title']; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
     </form>
     <?php endif; ?>
   </section>
+  <?php endif; ?>
   <div class="vitrine-message" data-terminal-invoice-error role="alert" hidden>
     <span data-terminal-invoice-error-text></span>
     <button class="btn btn-secondary" type="button" data-terminal-invoice-retry>Повторить загрузку</button>

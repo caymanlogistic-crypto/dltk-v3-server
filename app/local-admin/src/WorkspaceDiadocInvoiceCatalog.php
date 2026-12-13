@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
+require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceCarrierRegisters.php';
 require_once __DIR__.'/WorkspaceTerminalReceived.php';
 
@@ -113,12 +114,14 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     $directories=diadoc_invoice_catalog_directories();
     $key=$bucket==='terminals' ? 'id' : 'document';
     $file=$_GET['file']??null;
+    $preview=$_GET['preview']??null;
     $archive=($_GET['archive']??null)==='1';
-    if (!array_key_exists($key,$_GET) && $file===null && !$archive) {
+    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && !$archive) {
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,$directories));
     }
     $id=filter_var($_GET[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    if (!$id || ($file!==null && (!is_string($file) || !ctype_digit($file)))) {
+    if (!$id || ($file!==null && (!is_string($file) || !ctype_digit($file)))
+        || ($preview!==null && (!is_string($preview) || !ctype_digit($preview) || $file!==null || $archive))) {
         throw new ApiError('not_found','Входящий счёт не найден.',404);
     }
     $row=wquery(diadoc_invoice_catalog_query(true).' AND d.id=?',[$id])->fetch();
@@ -130,6 +133,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         diadoc_invoice_connection_download($row,$file===null ? null : (int)$file,
             is_string($_GET['version']??null) ? $_GET['version'] : null);
     }
-    $item=diadoc_invoice_catalog_item($row,$inn,$name)+['files'=>diadoc_invoice_connection_files($row)];
+    if ($preview!==null) diadoc_invoice_presentation_send($row,$bucket,(int)$preview,
+        is_string($_GET['version']??null) ? $_GET['version'] : null);
+    $item=diadoc_invoice_catalog_item($row,$inn,$name)+diadoc_invoice_presentation_files($row);
     json_response($bucket==='terminals' ? $item : ['document'=>$item]);
 }
