@@ -166,6 +166,11 @@ check_invoice_connection($invoiceFacts===['registerNumber'=>'251П','from'=>'202
     'sellerInn'=>'7721774966','totalMinor'=>1380000], 'Raw PDF verifies the printed reference, suffix, parties, period and exact total');
 check_invoice_connection(diadoc_transport_invoice_facts($transportInvoice."\nРанее согласно реестра № 251")===null,
     'Multiple references require a manual breakdown');
+foreach (['Реестр № 252П','В оплату включен Реестр № 252П','Услуги подтверждены реестром № 252П',
+    'См. реестр перевозок № 252П'] as $extraReference) {
+    check_invoice_connection(diadoc_transport_invoice_facts($transportInvoice."\n".$extraReference)===null,
+        'A differently worded second register reference also requires a manual breakdown');
+}
 check_invoice_connection(diadoc_transport_invoice_period('Услуги согласно реестра № 253 за период с 30 ноября по 06 декабря 2026 года.')===
     ['registerNumber'=>'253','from'=>'2026-11-30','to'=>'2026-12-06'], 'A period may span different months');
 $transportRows=[
