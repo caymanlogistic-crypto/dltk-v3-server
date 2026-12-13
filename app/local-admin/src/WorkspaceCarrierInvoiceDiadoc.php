@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
+
 function workspace_carrier_invoice_diadoc_candidates(array $table,?int $documentId=null): array {
     workspace_role_matrix_require('trip.carrier-invoice-review');
     $carriers=array_filter(workspace_carrier_register_carriers($table),static fn(array $carrier): bool=>
@@ -11,6 +13,7 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
     if ($documentId!==null) $parameters[]=$documentId;
     $titleIdentity='№[[:space:]]*[^[:space:]]{1,40}[[:space:]]+от[[:space:]]+'
         .'([[:digit:]]{1,2}[.][[:digit:]]{1,2}[.][[:digit:]]{4}|[[:digit:]]{1,2}[[:space:]]+[[:alpha:]]+[[:space:]]+[[:digit:]]{4})';
+    $eligible=diadoc_invoice_exclusion_source_sql("REGEXP_REPLACE(carrier_details.value->>'$.B','[[:space:]]+','')");
     return wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.document_date,d.document_number,m.archive_version,
         d.payload->>'$.DocumentDate' AS provider_document_date,d.payload->>'$.Title' AS provider_title,
         b.carrier_id,b.organization_key,i.register_id
@@ -18,7 +21,8 @@ function workspace_carrier_invoice_diadoc_candidates(array $table,?int $document
         AND LOWER(REPLACE(SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-',''))=b.partner_box_id
         JOIN diadoc_messages m ON m.box_id=d.box_id AND m.message_id=d.message_id
         LEFT JOIN carrier_invoice_diadoc_intake i ON i.document_id=d.id
-        WHERE b.carrier_id IN ($placeholders) AND d.document_direction='Inbound'
+        LEFT JOIN workspace_meta carrier_details ON carrier_details.`key`=CONCAT('carrier_details_',b.carrier_id)
+        WHERE b.carrier_id IN ($placeholders) AND d.document_direction='Inbound' AND $eligible
         AND d.document_type IN ('Invoice','UniversalTransferDocument','Nonformalized')
         AND (d.document_type<>'Nonformalized' OR NOT EXISTS(
             SELECT 1 FROM diadoc_documents typed WHERE typed.box_id=d.box_id AND typed.message_id=d.message_id
