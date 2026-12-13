@@ -63,10 +63,12 @@ function database_dump_group(): string {
 
 function database_dump_grid_model(): array {
     crone_require_admin();
+    $group=database_dump_group();
+    $key='database-dumps-'.$group;
     return [
-        'id'=>0,'directoryKey'=>'database-dumps','slug'=>'catalog-database-dumps','title'=>'Дамп БД',
+        'id'=>0,'directoryKey'=>$key,'slug'=>'catalog-'.$key,'title'=>'Дамп БД','personalLayoutForAdmin'=>true,
         'columns'=>[
-            ['letter'=>'A','label'=>database_dump_group()==='daily' ? 'Дата, МСК' : 'Дата и время, МСК'],
+            ['letter'=>'A','label'=>$group==='daily' ? 'Дата, МСК' : 'Дата и время, МСК'],
             ['letter'=>'B','label'=>'Размер','alignRight'=>true],
             ['letter'=>'C','label'=>'Архив','kind'=>'database-dump-download','filter'=>false,'copy'=>false,'export'=>false],
         ],
