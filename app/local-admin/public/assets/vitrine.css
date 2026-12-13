@@ -4305,6 +4305,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-status-body { padding:16px; min-height:0; overflow:auto; }
 .vitrine .vitrine-diadoc-services-dialog { width:900px; }
 .vitrine-diadoc-services { margin-block:12px; }
+.vitrine [data-diadoc-invoices] .vitrine-invoice-recognition-complete { color:var(--p-success); }
 .vitrine-diadoc-trips-table.registry-ui-data { min-width:0; table-layout:auto; }
 .vitrine-diadoc-services-table.registry-ui-data { min-width:760px; table-layout:auto; }
 .vitrine :is(.vitrine-diadoc-services-table,.vitrine-diadoc-trips-table) thead th { background:var(--tone-e3ded5); }

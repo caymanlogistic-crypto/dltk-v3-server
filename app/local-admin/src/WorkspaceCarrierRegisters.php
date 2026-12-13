@@ -32,7 +32,10 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         $labels['E']='ИНН поставщика';
         $labels['F']='Оригинал';
         if ($invoiceBucket==='unclassified') $labels['G']='Решение';
-        if ($invoiceBucket==='carriers') $labels['G']='Дата перевозки · контейнер';
+        if ($invoiceBucket==='carriers') {
+            $labels['G']='Дата перевозки · контейнер';
+            $labels['H']='Услуги по рейсам новой базы';
+        }
     }
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
@@ -40,14 +43,14 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         : match ($tab) {'incoming'=>'carrier-received-inbox','invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
     return ['id'=>$table['id'],'slug'=>$slug,'sourceTable'=>'vyvoz',
         'directoryKey'=>$slug,'title'=>match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
-        'columns'=>$columns];
+        'columns'=>$columns]+($invoiceBucket==='carriers' ? ['columnOrderVersion'=>1,'columnOrderAfter'=>['G'=>['H']]] : []);
 }
 
 function workspace_carrier_register_preferences(array $grid,?array $body=null): array {
     $preferences=workspace_preferences($grid,$body);
     if ($grid['slug']==='diadoc-invoice-carriers') {
         $widths=$preferences['layoutDefaults']['settings']['widths']??[];
-        $preferences['layoutDefaults']['settings']['widths']=$widths+['G'=>312];
+        $preferences['layoutDefaults']['settings']['widths']=$widths+['G'=>312,'H'=>228];
     }
     return $preferences;
 }

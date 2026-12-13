@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 
 const DIADOC_INVOICE_TRIP_READING_VERSION=9;
+const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
 
@@ -28,14 +29,14 @@ function diadoc_invoice_trip_readings(array $invoiceIds): array {
 }
 
 function diadoc_invoice_trip_display(array $invoice,string $source,?array $saved): array {
-    if ($source==='awaiting_register') return ['state'=>'awaiting_register','source'=>'register','pairs'=>[]];
-    if ($saved===null || $saved['invoice_archive_version']!==$invoice['archive_version'] || $saved['source_key']!==$source) {
-        return ['state'=>'pending','source'=>null,'pairs'=>[]];
+    if ($saved!==null && $saved['invoice_archive_version']===$invoice['archive_version'] && $saved['source_key']===$source) {
+        return json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
     }
-    return json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
+    return $source==='awaiting_register' ? ['state'=>'awaiting_register','source'=>'register','pairs'=>[]]
+        : ['state'=>'pending','source'=>null,'pairs'=>[]];
 }
 
-function diadoc_invoice_trip_date_hint(array $invoice,?string $inn): array {
+function diadoc_invoice_trip_date_hint(array $invoice): array {
     $title=$invoice['invoice_title']??'';
     $title=preg_replace('/(\bот\h+\d{1,2}\.\d{1,2}\.)(\d{2})(?!\d)/iu','${1}20${2}',$title)??$title;
     $printed=diadoc_invoice_printed_references($title);
@@ -49,71 +50,65 @@ function diadoc_invoice_trip_date_hint(array $invoice,?string $inn): array {
         $date??=$structured;
     }
     if ($date===null) return [];
-    return ['invoiceDateHint'=>$date,'invoiceDateToleranceDays'=>in_array($inn,['507601715377','2508116471'],true) ? 7 : null];
+    return ['invoiceDateHint'=>$date,'invoiceDateToleranceDays'=>DIADOC_INVOICE_TRIP_TOLERANCE_DAYS];
 }
 
-function diadoc_invoice_trip_period(?string $from,?string $to,bool $estimated,int $days): string {
-    if ($from===null) return 'date_missing';
-    $last=$to??$from;
-    if ($estimated && $days>0) $last=(new DateTimeImmutable($last))->modify('+'.$days.' days')->format('Y-m-d');
-    if ($last<CARRIER_INBOX_CUTOFF) return 'old_period';
-    if ($estimated || $from<CARRIER_INBOX_CUTOFF) return 'date_review';
-    return 'not_found';
-}
-
-function diadoc_invoice_trip_result(array $trips,?string $from,?string $to,bool $estimated,int $days,bool $terminal): array {
-    $period=diadoc_invoice_trip_period($from,$to,$estimated,$days);
-    if ($period!=='not_found' && (!$estimated || $period!=='date_review')) return ['state'=>$period];
-    if ($estimated && $days>0) {
-        $to=(new DateTimeImmutable($to??$from))->modify('+'.$days.' days')->format('Y-m-d');
-        $from=(new DateTimeImmutable($from))->modify('-'.$days.' days')->format('Y-m-d');
-    }
-    $candidates=[];
+function diadoc_invoice_trip_result(array $trips,?string $from,?string $to,bool $estimated): array {
+    if ($from===null) return ['state'=>'date_missing'];
+    $to??=$from;
+    if ($from>$to) return ['state'=>'date_review'];
+    $earliest=(new DateTimeImmutable($from))->modify('-'.DIADOC_INVOICE_TRIP_TOLERANCE_DAYS.' days')->format('Y-m-d');
+    $latest=(new DateTimeImmutable($to))->modify('+'.DIADOC_INVOICE_TRIP_TOLERANCE_DAYS.' days')->format('Y-m-d');
+    if (($estimated ? $latest : $to)<CARRIER_INBOX_CUTOFF) return ['state'=>'old_period'];
+    $exact=$withinTolerance=[];
     foreach ($trips as $trip) {
         if ($trip['archived'] || $trip['date']<CARRIER_INBOX_CUTOFF) continue;
-        if ($trip['date']>=$from && $trip['date']<=($to??$from)) $candidates[$trip['id']]=$trip['row'];
+        if ($trip['date']>=$from && $trip['date']<=$to) $exact[$trip['id']]=$trip['row'];
+        if ($trip['date']>=$earliest && $trip['date']<=$latest) $withinTolerance[$trip['id']]=$trip['row'];
     }
-    if ($estimated) {
-        return ['state'=>count($candidates)>1 ? 'ambiguous' : ($candidates ? 'possible' : 'date_review'),
-            'row'=>count($candidates)===1 ? reset($candidates) : null];
-    }
-    if (!$candidates && $terminal) {
-        // A terminal service can be on another day. Show that as a possible trip, not a date match.
-        foreach ($trips as $trip) {
-            if ($trip['archived'] || $trip['date']<CARRIER_INBOX_CUTOFF) continue;
-            if (terminal_received_matches_days($trip['container'],$trip['date'],[$from,$to??$from])) $candidates[$trip['id']]=$trip['row'];
-        }
-        return ['state'=>count($candidates)>1 ? 'ambiguous' : ($candidates ? 'possible' : 'not_found'),
-            'row'=>count($candidates)===1 ? reset($candidates) : null];
-    }
+    $candidates=!$estimated && $exact ? $exact : $withinTolerance;
     return ['state'=>count($candidates)>1 ? 'ambiguous' : ($candidates ? 'found' : 'not_found'),
         'row'=>count($candidates)===1 ? reset($candidates) : null];
 }
 
-function diadoc_invoice_trip_evidence(array $reading,bool $terminal,?string $inn,array $directories): array {
-    if ($inn===null || ($reading['serviceReview']??'')==='revoked') return $reading;
-    $containers=array_values(array_unique(array_filter([
-        ...array_column($reading['pairs'],'container'),...($reading['undated']??[]),...array_column($reading['services']??[],'container'),
+function diadoc_invoice_trip_containers(array $reading): array {
+    return array_values(array_unique(array_filter([
+        ...array_column($reading['pairs']??[],'container'),...($reading['undated']??[]),...array_column($reading['services']??[],'container'),
     ],static fn($container): bool => is_string($container) && preg_match('/^[A-Z]{4}\d{7}$/D',$container)===1)));
+}
+
+function diadoc_invoice_trip_lookup(array $containers,bool $terminal,array $directories): array {
+    if (!$containers) return [];
+    $table=workspace_table('vyvoz');
+    $all=array_values(array_unique(array_merge(...array_values($containers))));
     $trips=[];
-    if ($containers && ($table=workspace_table('vyvoz'))) {
-        if ($terminal) {
-            foreach (terminal_received_trips($table,$directories[1][$inn]??[],array_fill_keys($containers,[])) as $trip) {
-                $trips[$trip['container']][]=$trip;
+    if ($terminal) {
+        $terminalDirectory=array_intersect_key($directories[1],$containers);
+        $index=terminal_received_trip_index($table,$terminalDirectory,$all);
+        foreach ($containers as $inn=>$values) foreach ($values as $container) {
+            foreach ($index[$inn]['containers'][$container]??[] as $id) {
+                $trip=$index[$inn]['ids'][$id];
+                if (!$trip['cancelled']) $trips[$inn][$container][$id]=$trip;
             }
-        } else {
-            $ids=$directories[0][1][$inn]??[];
-            $index=carrier_inbox_trip_index((int)$table['id'],$directories[0],$containers);
-            foreach ($ids as $id) foreach ($index[$id]??[] as $container=>$rows) {
-                foreach ($rows as $trip) $trips[$container][]=$trip;
+        }
+    } else {
+        $index=carrier_inbox_trip_index((int)$table['id'],$directories[0],$all);
+        foreach ($containers as $inn=>$values) foreach ($directories[0][1][$inn]??[] as $id) {
+            foreach ($values as $container) foreach ($index[$id][$container]??[] as $trip) {
+                $trips[$inn][$container][$trip['id']]=$trip;
             }
         }
     }
+    return $trips;
+}
+
+function diadoc_invoice_trip_evidence(array $reading,bool $terminal,array $trips): array {
+    if (($reading['serviceReview']??'')==='revoked') return $reading;
     $hint=$reading['invoiceDateHint']??null;
-    $days=$reading['invoiceDateToleranceDays']??0;
-    $resolve=static function(?string $container,?string $date,?string $until=null) use ($trips,$hint,$days,$terminal): array {
-        $found=diadoc_invoice_trip_result($trips[$container]??[],$date??$hint,$until,$date===null,$days,$terminal);
-        if ($container===null && !in_array($found['state'],['old_period','date_review'],true)) $found['state']='container_missing';
+    $resolve=static function(?string $container,?string $date,?string $until=null) use ($trips,$hint): array {
+        $candidates=$container===null ? [] : ($trips[$container]??[]);
+        $found=diadoc_invoice_trip_result($candidates,$date??$hint,$until,$date===null);
+        if ($container===null && $found['state']!=='old_period') $found['state']='container_missing';
         return $found;
     };
     foreach ($reading['pairs'] as $index=>$pair) {
@@ -133,6 +128,41 @@ function diadoc_invoice_trip_evidence(array $reading,bool $terminal,?string $inn
         $reading[$group][$index]['tripResult']=$resolve($line['container']??null,$day??$stated,$line['dateTo']??null);
     }
     return $reading;
+}
+
+function diadoc_invoice_service_recognized(array $line): bool {
+    return is_int($line['amountMinor']??null) && ($line['amountMinor']===0 || !empty($line['fields']));
+}
+
+function diadoc_invoice_original_covers_services(array $reading): bool {
+    $services=$reading['services']??[];
+    $total=$reading['serviceInvoiceTotal']??null;
+    if (($reading['source']??null)!=='invoice' || !$services || !is_int($total)) return false;
+    foreach ($services as $line) {
+        if (!diadoc_invoice_service_recognized($line)) return false;
+        if ($line['amountMinor']===0) continue;
+        $date=$line['date']??null;
+        $historicalReference=!empty($line['transportReference']) && $date!==null && $date<CARRIER_INBOX_CUTOFF;
+        if ($historicalReference) continue;
+        $ambiguous=false;
+        if ($date===null) diadoc_carrier_invoice_position_date($line['label']??'',$ambiguous);
+        if ($ambiguous || !preg_match('/^[A-Z]{4}\d{7}$/D',$line['container']??'')
+            || ($date===null && empty($reading['invoiceDateHint']))) return false;
+    }
+    return array_sum(array_column($services,'amountMinor'))===$total;
+}
+
+function diadoc_invoice_trip_matched_services(array $reading): array {
+    $matched=$trips=[];
+    if (($reading['serviceReview']??'')!=='revoked') foreach (['carrierRates','services'] as $group) {
+        foreach ($reading[$group]??[] as $index=>$line) {
+            if (($line['tripResult']['state']??null)!=='found' || !diadoc_invoice_service_recognized($line)) continue;
+            $matched[$group][]=$index;
+            $trips[$line['tripResult']['row']]=true;
+        }
+    }
+    return ['serviceCount'=>count($matched['carrierRates']??[])+count($matched['services']??[]),
+        'tripCount'=>count($trips),'rows'=>$matched];
 }
 
 function diadoc_invoice_trip_pairs(array $lines): array {
@@ -262,10 +292,10 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
 }
 
 function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,int $deadline): array {
-    $register=$source!=='invoice';
+    $register=!in_array($source,['invoice','awaiting_register'],true);
     $file=null;
     if (!$register) $file=diadoc_separate_register_original($invoice,DIADOC_PRESENTATION_WORKBOOK_BYTES);
-    elseif ($source!=='awaiting_register' && $inn!==null) {
+    elseif ($inn!==null) {
         [$record,$ambiguous]=diadoc_invoice_resolve_register($invoice,$inn);
         if (!$ambiguous && $record!==null && ($zip=diadoc_invoice_connection_open_archive($record))!==null) {
             try {
@@ -277,12 +307,14 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
     }
     $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0]
         : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice));
-    $undated=array_unique($reading['undated']??[]);
+    $services=$reading['services']??[];
+    $undated=array_diff(array_unique($reading['undated']??[]),array_column($services,'transportReference'));
     if (empty($reading['structuredRows'])) $undated=array_diff($undated,array_column($reading['pairs'],'container'));
     $undated=array_values($undated);
     $state=$undated || ($reading['pairs'] && !$reading['complete']) ? 'partial' : ($reading['pairs'] ? 'ready' : 'empty');
     return ['state'=>$state,'source'=>$register ? 'register' : 'invoice','pairs'=>$reading['pairs'],'undated'=>$undated,
-        'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null,'services'=>$reading['services']??[]];
+        'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null,'services'=>$services]
+        +(!$register && $services ? ['serviceInvoiceTotal'=>array_sum(array_column($services,'amountMinor'))] : []);
 }
 
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
@@ -301,14 +333,16 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
         }
     }
     $matches=diadoc_invoice_register_matches($requests);
+    $reviews=diadoc_package_register_reviews(array_column($invoices,0));
     $cached=diadoc_invoice_trip_readings(array_keys($invoices));
     $deadline=hrtime(true)+$budget*1_000_000_000;
     $outcome=['processed'=>0,'pairs'=>0];
     foreach ($invoices as $id=>[$row,$inn,$party]) {
         if ($outcome['processed']>=$limit || hrtime(true)>=$deadline) break;
         $source=diadoc_invoice_trip_source($row,$matches[$id]??[]);
+        if ($source==='invoice' && isset($reviews[$id])) $source='awaiting_register';
         $path=diadoc_invoice_connection_archive_path($row);
-        if ($source==='awaiting_register' || $path===null || !is_file($path)) continue;
+        if ($path===null || !is_file($path)) continue;
         if (($cached[$id]['invoice_archive_version']??null)===$row['archive_version'] && $cached[$id]['source_key']===$source) continue;
         $itemDeadline=min($deadline,hrtime(true)+8_000_000_000);
         $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
@@ -345,5 +379,6 @@ function diadoc_terminal_service_reading(int $id,array $directories,int $deadlin
             'container'=>$line['container']??null,'date'=>$line['serviceFrom']??null,'dateTo'=>$line['serviceTo']??null,
             'fields'=>$fields,'fieldLabel'=>$mapping['label']??null,'source'=>$details['source'],'note'=>$note];
     }
-    return ['state'=>$details['status'],'source'=>$details['source'],'pairs'=>[],'undated'=>[],'services'=>$services];
+    return ['state'=>$details['status'],'source'=>$details['source'],'pairs'=>[],'undated'=>[],'services'=>$services,
+        'serviceInvoiceTotal'=>$details['invoiceTotalMinor']??null,'serviceReview'=>$details['status']==='revoked' ? 'revoked' : null];
 }

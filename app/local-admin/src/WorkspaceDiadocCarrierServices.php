@@ -220,6 +220,12 @@ function diadoc_carrier_invoice_position(string $position,string $unit,string $m
             'note'=>'Одна общая сумма за несколько контейнеров; в счёте нет сумм по каждому контейнеру.'];
     }
     $date=diadoc_carrier_invoice_position_date($label);
+    if ($date!==null && count($containers)===1 &&
+        preg_match('~^оказание\h+транспортных\h+услуг\h+на\h+основании\h+реестра\h+№\h*[\p{L}\d./-]+\h+от\h+\d~iu',$label)
+        && preg_match('/\bТРН\h*№\h*([A-ZА-Я]{4}[\h-]*\d{7})$/iuD',$label,$reference)
+        && workspace_carrier_register_container($reference[1])===$containers[0]) {
+        return diadoc_carrier_service_item('Транспортные услуги',$amount,null,$date,'invoice')+['transportReference'=>$containers[0]];
+    }
     $clean=$containers ? trim(preg_replace('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/iu','',$label)??$label," ;,.") : $label;
     $item=diadoc_carrier_service_item($clean==='' ? $label : $clean,$amount,$containers[0]??null,$date,'invoice');
     if (!in_array($item['type'],['idle','overweight'],true) && !diadoc_carrier_mkad_service($clean)) $item['label']=$label;
@@ -249,10 +255,11 @@ function diadoc_carrier_invoice_position_amount_matches(?string $quantity,int $p
 function diadoc_carrier_invoice_position_date(string $label,?bool &$ambiguous=null): ?string {
     $ambiguous=false;
     $date='\d{2}\.\d{2}\.\d{4}';
-    $explicit='/\b(?:дата\h+(?:рейса|перевозки|загрузки|погрузки|вывоза)|(?:за|по)?грузка)\h*[:№]?\h*(?<date>'.$date.')(?!\d)/iu';
+    $explicit='/\b(?:дата\h+(?:рейса|перевозки|загрузки|погрузки|вывоза)|(?:за|по)?грузка)\h*[:№]?\h*(?<date>\d{2}\.\d{2}\.(?:\d{4}|\d{2}))(?!\d)/iu';
     $count=preg_match_all($explicit,$label,$matches);
     if ($count>0) {
-        $explicitDate=count(array_unique($matches['date']))===1 ? workspace_carrier_register_date($matches['date'][0]) : null;
+        $dates=array_unique(array_map('workspace_carrier_register_date',$matches['date']));
+        $explicitDate=count($dates)===1 ? reset($dates) : null;
         $ambiguous=$explicitDate===null;
         return $explicitDate;
     }

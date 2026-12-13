@@ -193,7 +193,18 @@
         if (item.needsRegister) original.append(' · Нужен реестр');
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
         const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
-        if (inboxTab==='carriers') cells.push(tripReadingCell(item,title));
+        if (inboxTab==='carriers') {
+          cells.push(tripReadingCell(item,title));
+          if (item.newServiceCount) {
+            const matched=link(`Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`,
+              local({document:item.id,before:filters.before,services:'matched'}));
+            matched.dataset.diadocInvoiceDocument=item.id;
+            matched.dataset.diadocInvoiceTrips=item.title||title;
+            matched.dataset.diadocInvoiceMatched='';
+            matched.setAttribute('aria-haspopup','dialog');
+            cells.push(matched);
+          } else cells.push('—');
+        }
         if (decisionDialog) cells.push(decisionCell(item));
         return row(index,cells);
       }
@@ -227,9 +238,10 @@
     }
     if (connectionView) {
       const reading=item.tripReading;
-      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading);
+      const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
+      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading,matched);
       if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
-      window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
+      if (!matched) window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
       status(item.archive ? '' : 'Ожидает загрузки оригинала из Диадока.');
       return;
