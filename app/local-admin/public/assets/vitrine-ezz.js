@@ -104,7 +104,9 @@
       total.inputs += count.inputs;
       total.reviews += count.reviews;
       const label = labels(count);
-      indicator.textContent = label ? ' · ' + label : '';
+      indicator.textContent = label;
+      indicator.hidden = !label;
+      indicator.dataset.tone = count.inputs ? 'error' : 'warning';
       summary.toggleAttribute('data-ezz-incomplete', Boolean(label));
     }
     const checklist = dialog.querySelector('[data-ezz-checklist]');
@@ -148,14 +150,14 @@
         section.name = 'ezz-draft-section';
         const summary = document.createElement('summary');
         summary.tabIndex = 0;
-        const title = document.createElement('span');
-        title.className = 'vitrine-tariff-back';
-        title.textContent = group;
-        const indicator = document.createElement('small');
-        indicator.className = 'vitrine-invoice-difference';
+        summary.textContent = group;
+        const indicator = document.createElement('strong');
+        indicator.dataset.ezzProgress = '';
+        indicator.hidden = true;
+        if (key === 'cargoName' || key === 'vehicleType') section.dataset.ezzCompact = key;
         const block = document.createElement('div');
         block.className = 'vitrine-invoice-party-fields';
-        summary.append(title, indicator);
+        summary.append(' ', indicator);
         section.append(summary, block);
         host.append(section);
         sections.set(group, {block, indicator, summary});
@@ -234,7 +236,8 @@
     control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
     control.reviewToken = reviewed ? model.sourceReview?.token : null;
     control.verifiedFields = new Set();
-    const displayed = ['Рейс ' + model.rowNumber, model.planDate, model.container];
+    const date = model.planDate?.split('-').reverse().join('.');
+    const displayed = ['Рейс ' + model.rowNumber, model.container, date];
     if (model.context?.containerType) displayed.push('Тип КТК ' + model.context.containerType);
     if (model.context?.slot) displayed.push('Слот рейса ' + model.context.slot);
     if (model.context?.time) displayed.push('Время рейса ' + model.context.time);

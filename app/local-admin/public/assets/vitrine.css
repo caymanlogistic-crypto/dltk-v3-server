@@ -4568,6 +4568,43 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-trip-history-dialog .ws-table th { overflow-wrap:anywhere; }
 .vitrine .vitrine-trip-history-dialog .modal-foot { flex-wrap:wrap; justify-content:space-between; }
 .vitrine .vitrine-trip-history-dialog [data-cell-history-close] { margin-left:auto; }
+.vitrine #ezz-dialog { width:min(1260px,calc(100vw - 24px)); }
+.vitrine #ezz-dialog .modal-head,
+.vitrine #ezz-dialog .modal-foot { padding-block:8px; }
+.vitrine #ezz-dialog .modal-body { gap:6px; padding-block:6px; }
+#ezz-dialog [data-ezz-fields] { --control-h:28px; }
+#ezz-dialog [data-ezz-fields] > .vitrine-invoice-party + .vitrine-invoice-party { border-block-start:0; }
+#ezz-dialog .vitrine-invoice-party :is(h3,summary) {
+  padding:3px 8px;
+  line-height:1.35;
+}
+#ezz-dialog .vitrine-invoice-party > summary {
+  background:var(--surface-muted); font-weight:700;
+}
+#ezz-dialog .vitrine-invoice-party-fields { gap:5px 10px; padding:5px 8px; }
+#ezz-dialog .vitrine-invoice-party-fields > :not([hidden]) { gap:3px; }
+#ezz-dialog .vitrine-invoice-difference { line-height:1.3; }
+#ezz-dialog details > .vitrine-invoice-party-fields {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+}
+#ezz-dialog [data-ezz-progress] {
+  float:inline-end; margin-inline-start:8px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap;
+  color:var(--p-error);
+}
+#ezz-dialog [data-ezz-progress] { white-space:normal; }
+#ezz-dialog [data-ezz-progress][data-tone="warning"] { color:var(--p-warning); }
+#ezz-dialog .vitrine-invoice-party-fields .field-label { line-height:1.25; overflow-wrap:anywhere; }
+@media(min-width:900px) {
+  #ezz-dialog [data-ezz-fields]:not([hidden]) {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  #ezz-dialog [data-ezz-fields] > :not([data-ezz-compact]) {
+    grid-column:1 / -1;
+  }
+  #ezz-dialog [data-ezz-fields] > [data-ezz-compact="cargoName"] + [data-ezz-compact="vehicleType"] {
+    border-block-start:1px solid var(--line-soft); border-inline-start:0;
+  }
+}
 .vitrine .vitrine-trip-history-dialog :is([tabindex],button):focus-visible {
   outline:2px solid var(--accent) !important; outline-offset:-2px;
 }
