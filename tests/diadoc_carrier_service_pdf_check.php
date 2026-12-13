@@ -1,0 +1,123 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceCarrierRegisters.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceRegisters.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocCarrierServices.php';
+
+function check_pdf_carrier_services(bool $condition,string $message): void {
+    if (!$condition) throw new RuntimeException($message);
+}
+
+$wrapped=<<<'TEXT'
+Счёт № 15 от 10 декабря 2026 г.
+№ Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1   Транспортные услуги от 08.12.2026 по маршруту   1 шт    38 000,00    38 000,00
+    Терминал — место выгрузки — терминал, контейнер
+    ABCD1234567-40 ф
+Итого: 38 000,00
+Всего к оплате: 38 000,00
+Всего наименований 1, на сумму 38 000,00 руб.
+TEXT;
+$rows=diadoc_carrier_invoice_services($wrapped);
+check_pdf_carrier_services(count($rows)===1 && $rows[0]['amountMinor']===3800000 && $rows[0]['container']==='ABCD1234567'
+    && $rows[0]['date']==='2026-12-08' && $rows[0]['fields']===['Y','CW','CX'], 'Wrapped position with explicit service date');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('08.12.2026 по маршруту','08.12.2026 согласно договору',$wrapped))[0]['date']===null,
+    'An arbitrary date is not a departure date');
+
+$rawVat=<<<'TEXT'
+№
+Товары (работы, услуги)
+Кол-во
+Ед.
+Цена
+Ставка НДС Сумма НДС
+Сумма
+1
+Перевозка контейнера: ABCD1234567 [40 фут] по маршруту: Терминал —
+точка выгрузки, 01.12.2026
+1 шт
+36 440,00
+22%
+6 571,15
+36 440,00
+2
+Перевозка контейнера: DEFG7654321 [40 фут] по маршруту: Терминал —
+точка выгрузки, 01.12.2026
+1 шт
+36 440,00
+22%
+6 571,15
+36 440,00
+Итого:
+72 880,00
+Всего к оплате:
+72 880,00
+Всего наименований 2, на сумму 72 880,00 RUB
+TEXT;
+$rows=diadoc_carrier_invoice_services($rawVat);
+check_pdf_carrier_services(array_column($rows,'amountMinor')===[3644000,3644000] && array_column($rows,'date')===['2026-12-01','2026-12-01']
+    && array_column($rows,'container')===['ABCD1234567','DEFG7654321'], 'Do not mistake VAT for price or collapse distinct positions');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace("\n2\nПеревозка","\n3\nПеревозка",$rawVat))===[],
+    'A gap in position numbering is not safe to import');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace("Всего к оплате:\n72 880,00","Всего к оплате:\n72 890,00",$rawVat))===[],
+    'Do not accept a payable total that conflicts with the earlier subtotal');
+
+$origin=<<<'TEXT'
+№ Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1 Транспортные услуги по маршруту: Терминал (27.11.2026) - г.
+Город (02.12.2026); № контейнера: ABCD1234567;
+Прицеп: ЕТ
+1044 77
+1 327 000,00 327 000,00
+Итого: 327 000,00
+Всего к оплате: 327 000,00
+TEXT;
+check_pdf_carrier_services(diadoc_carrier_invoice_services($origin)[0]['date']==='2026-11-27',
+    'Use the explicit route origin date and keep the trailer number out of the amounts');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('27.11.2026','14.12.2026',$origin))[0]['date']===null,
+    'An impossible origin and destination order does not yield a departure date');
+
+$loading=<<<'TEXT'
+№ Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1 Транспортные услуги по маршруту Терминал — город —    Усл. 42 000,00   42 000,00
+  терминал, загрузка
+  09.12.2026, контейнер ABCD1234567
+Итого: 42 000,00
+Всего к оплате: 42 000,00
+TEXT;
+$row=diadoc_carrier_invoice_services($loading)[0];
+check_pdf_carrier_services($row['container']==='ABCD1234567' && $row['date']==='2026-12-09' && $row['amountMinor']===4200000,
+    'The amount of a same-price single service may be extracted when the quantity cell is separate or blank');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('Усл. 42 000,00','Усл. 41 000,00',$loading))===[],
+    'A missing quantity does not justify a differing price and amount');
+
+$mileage=<<<'TEXT'
+Счёт на оплату № 54872 от 25 ноября 2026 г.
+№1 Артикул Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1 ABCD1234567 Каждый километр по плановому маршруту 2 002,17 км 92,00 184 199,64
+2 ABCD1234567 Автоперевозка контейнера 1 шт 29 700,00 29 700,00
+3 ABCD1234567 Простой 1,5 шт 1 500,00 2 250,00
+Итого: 216 149,64
+Всего к оплате: 216 149,64
+TEXT;
+$rows=diadoc_carrier_invoice_services($mileage);
+check_pdf_carrier_services(array_column($rows,'amountMinor')===[18419964,2970000,225000]
+    && array_column($rows,'fields')===[['Y','CW','CX'],['Y','CW','CX'],['DL','DM']]
+    && array_column($rows,'date')===[null,null,null], 'Explicit positions and amounts, without copying the date from the invoice heading');
+check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('2 002,17 км','2 002,18 км',$mileage))===[],
+    'Reject a mismatched quantity even when the overall sum still agrees');
+
+$unbroken=<<<'TEXT'
+№ Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1   Автоперевозка ABCD1234567   1 шт    313 610,00  313 610,00
+DEFG7654321
+Всего: 313 610,00
+TEXT;
+$rows=diadoc_carrier_invoice_services($unbroken);
+check_pdf_carrier_services(count($rows)===1 && $rows[0]['container']===null && $rows[0]['amountMinor']===31361000
+    && $rows[0]['fields']===[] && $rows[0]['type']==='review', 'A combined amount cannot produce a posting per container');
+check_pdf_carrier_services(diadoc_carrier_invoice_services($unbroken."\n".$wrapped)===[], 'Multiple invoice tables are not one invoice');
+
+echo "Carrier PDF service positions, money boundaries, explicit dates, and aggregate protection passed.\n";

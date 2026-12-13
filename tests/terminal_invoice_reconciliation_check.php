@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTerminalInvoiceImport.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTerminalInvoiceServiceRecognition.php';
 
 function check_terminal(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -51,5 +52,34 @@ check_terminal(count($lines)===2 && terminal_invoice_import_position_matches($li
     $line['service'],$line['actualMinor']),'An explicit PDF continuation belongs to its own numbered item');
 check_terminal(!terminal_invoice_import_position_matches($lines[1],$line['container'],$line['serviceDate'],$line['service'],900_000),
     'Another numbered PDF item cannot supply an amount');
+
+$recognition=<<<'TEXT'
+Реестр от 10.12.2026
+Заказчик: ООО Тест ИНН 7700000001 КПП 770001001
+Тип счета: Дополнительные услуги
+Контейнер   Артикул   Оказана   Кол-во   Цена   НДС   Сумма
+TSTU4100001  40  Груженый  18.11.2026  01.12.2026  1.6.1.  Оформление заявки «платный слот»   01.12.2026  1  1 281,00  22  1 281,00
+TSTU4100002  40  Груженый  22.11.2026  02.12.2026  1.6.2.  Дополнительный сбор за неиспользование автовизита  02.12.2026  1  0,00  22  0,00
+Итого 1 281,00
+Артикул услуги   Описание услуги   Кол-во   Цена   НДС   Сумма
+1.6.1.  Оформление заявки «платный слот»  1  1 281,00  22  1 281,00
+1.6.2.  Дополнительный сбор за неиспользование автовизита  1  0,00  22  0,00
+Итого 1 281,00
+TEXT;
+$mapped=terminal_invoice_recognition_registry(str_replace("\n","\r\n",$recognition),'7700000002','7700000001',128_100);
+check_terminal($mapped!==null && count($mapped)===2 && $mapped[0]['article']==='1.6.1' && $mapped[0]['mapping']['field']==='DO'
+    && $mapped[1]['mapping']===null && $mapped[1]['actualMinor']===0,
+    'Known paid slots and unconfirmed no-shows stay separate, including the zero amount and CRLF text');
+check_terminal(terminal_invoice_recognition_registry($recognition,'7700000002','7700000001',128_101)===null
+    && terminal_invoice_recognition_registry($recognition,'7700000002','7700000003',128_100)===null,
+    'A register with a different buyer or total is never the source of a service breakdown');
+$party='Комплекс услуг СВХ за вторую и последующие ТП в одном транспортном средстве';
+check_terminal(terminal_invoice_service_mapping($party,'5030092745','3.4.2')['field']==='BI'
+    && terminal_invoice_service_mapping($party,'5030092746','3.4.2')===null,
+    'Supplier-specific article evidence cannot classify another supplier’s abbreviation');
+$rail='Комплексная услуга по приему груженого универсального контейнера по железной дороге';
+check_terminal(terminal_invoice_service_mapping($rail,'7700000002')['operation']===null
+    && terminal_invoice_service_mapping($rail.' в составе контейнерного поезда','7700000002')['displayField']==='CO',
+    'Generic railway reception and explicitly named container train retain different granularity');
 
 echo "Terminal invoice matching and bounded original evidence checks passed.\n";
