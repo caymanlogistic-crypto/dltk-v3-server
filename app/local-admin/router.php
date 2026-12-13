@@ -102,6 +102,47 @@ try {
         onec_pages_route($path);
         return;
     }
+    if ($path==='/api/carrier-received-inbox') {
+        require_once __DIR__.'/src/WorkspaceCrone.php';
+        crone_require_admin();
+        $GLOBALS['workspaceCarrierInvoicesView']=true;
+        require_once __DIR__.'/src/Vitrine.php';
+        require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
+        carrier_inbox_api(workspace_carrier_registers_access());
+    }
+    if (in_array($path,['/carrier-registers','/api/carrier-registers','/carrier-invoices','/api/carrier-invoices'],true)) {
+        require_once __DIR__.'/src/WorkspaceCrone.php';
+        crone_require_admin();
+        $GLOBALS['workspaceCarrierInvoicesView']=true;
+        require_once __DIR__.'/src/Vitrine.php';
+        require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
+        if (str_starts_with($path,'/api/')) {
+            if (($_SERVER['REQUEST_METHOD']??'')!=='GET') throw new ApiError('method','Счета перевозчиков доступны для просмотра.',405);
+            workspace_carrier_registers_api();
+        }
+        workspace_carrier_registers_access();
+        if (workspace_carrier_register_tab()==='incoming') carrier_inbox_require();
+        if (workspace_carrier_register_tab()==='adjustments') workspace_role_matrix_require('trip.carrier-invoice-adjustments');
+        render_vitrine(carrierRegisterView:true);
+        return;
+    }
+    if (in_array($path,['/terminal-invoices','/api/terminal-invoices'],true)) {
+        require_once __DIR__.'/src/WorkspaceCrone.php';
+        crone_require_admin();
+        require_once __DIR__.'/src/WorkspaceTerminalInvoices.php';
+        $received=($_GET['tab']??null)==='received';
+        if ($path==='/api/terminal-invoices') {
+            if ($received) {
+                require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
+                terminal_received_api();
+            }
+            terminal_invoices_api();
+        }
+        terminal_invoices_access();
+        require_once __DIR__.'/src/Vitrine.php';
+        render_vitrine(terminalInvoiceView:true);
+        return;
+    }
     if (in_array($path,['/diadoc-data','/diadoc-data/document','/diadoc-data/archive'],true)) {
         require_once __DIR__.'/src/WorkspaceDiadocPages.php';
         diadoc_data_route($path);

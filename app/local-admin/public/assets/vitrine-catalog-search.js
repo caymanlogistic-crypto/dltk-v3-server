@@ -3,8 +3,9 @@
   const setTimeout = scope?.delay ?? window.setTimeout.bind(window);
   const clearTimeout = scope?.clearDelay ?? window.clearTimeout.bind(window);
   const fetch = scope?.request ?? window.fetch.bind(window);
-  const form = document.querySelector('.vitrine-catalog-search');
+  const form = document.querySelector('.vitrine-catalog-search:not([data-terminal-invoice-search])');
   const grid = window.VitrineRows;
+  const filterDirectory=grid?.filterDirectory?.bind(grid) ?? window.VitrineCarrierRegisterSearch;
   const field = form?.elements.q;
   let timer;
   const visibility = document.querySelector('[data-directory-visibility]');
@@ -58,7 +59,7 @@
       location.assign(url);
     });
   }
-  if (!field || !grid) return;
+  if (!field || !filterDirectory) return;
   const pickupFilter = form.querySelector('[data-terminal-pickup-filter]');
   if (pickupFilter) {
     const options = [{value:'all',label:'Показать все'},{value:'depot',label:'Показать (Д)'}];
@@ -117,7 +118,7 @@
     const sequence=++updateSequence;
     let showProgress;
     try {
-      const request=grid.filterDirectory(field.value.trim());
+      const request=filterDirectory(field.value.trim());
       if (progress && request) {
         field.setAttribute('aria-busy','true');
         showProgress=setTimeout(()=>{if(sequence===updateSequence)progress.hidden=false;},120);

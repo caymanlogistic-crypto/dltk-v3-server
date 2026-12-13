@@ -211,6 +211,7 @@ function workspace_analytics_trip_cancelled(array $record): bool {
     $status=!empty($record['status_edited'])
         ? ($record['selected_status']??$record['edited_status']??'')
         : ($record['raw_status']??'');
+    if (!is_string($status)) return false;
     return workspace_trip_cancelled_name($status) ||
         in_array(vitrine_status_key($status),['отменен','отменён'],true);
 }

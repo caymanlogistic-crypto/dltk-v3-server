@@ -30,6 +30,10 @@ function workspace_role_matrix_rows(): array {
                 'trip.main'=>['Основное',null],
                 'trip.etrn'=>['ЭТрН',$super],
                 'trip.expenses'=>['Терминальные расходы',null],
+                'trip.carrier-registers'=>['Реестры перевозчиков',$super],
+                'trip.carrier-invoices'=>['Счета перевозчиков',$super],
+                'trip.carrier-invoice-adjustments'=>['Согласованные превышения',$super],
+                'trip.terminal-invoices.view'=>['Счета терминалов',$super],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню ячейки'=>[
@@ -121,6 +125,12 @@ function workspace_role_matrix_rows(): array {
                 'trip.delete'=>['Удалять рейс или выделенные рейсы',null],
                 'trip.invoices'=>['Вводить счета за перевозку и ТО',null],
                 'trip.etrn.prepare'=>['Подготовить черновик Т1 ЭТрН',$super],
+                'trip.carrier-invoice-allocate'=>['Распределять оплаты счетов перевозчиков',[]],
+                'trip.carrier-invoice-accept'=>['Принимать счета перевозчиков с корректировкой',[]],
+                'trip.carrier-invoice-prepare'=>['Формировать реестры перевозчиков и вводить реквизиты счёта',[]],
+                'trip.carrier-invoice-review'=>['Сверять счета закреплённых перевозчиков',$super],
+                'trip.carrier-invoice-payments'=>['Просматривать оплаты счетов перевозчиков',$super],
+                'trip.terminal-invoices.approve'=>['Связывать рейсы и согласовывать счета терминалов',$super],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],
