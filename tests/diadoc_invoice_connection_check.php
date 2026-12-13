@@ -139,4 +139,17 @@ $wrongTitle['Entities'][2]['DocumentInfo']['Title']='Реестр к счёту 
 check_invoice_connection($related($wrongTitle)===[true,null,false],'A different explicit reference blocks matching even with UPD links');
 check_invoice_connection($related($manifest,'3333333330')===[true,null,false],'A different supplier INN blocks UPD linking');
 
-echo "Diadoc bill titles, inclusive start, party scope and archive membership passed.\n";
+$carriers=[];
+foreach (range(70,21) as $id) $carriers[]=[['id'=>$id],null,'Барс',[]];
+$carriers[]=[['id'=>71],null,'Якорь',[]];
+$carriers[]=[['id'=>20],null,'Авангард',[]];
+$carriers[]=[['id'=>19],null,'Грейс',[]];
+[$pageOne,$nextBefore]=diadoc_invoice_catalog_carrier_page($carriers,PHP_INT_MAX);
+[$pageTwo,$last]=diadoc_invoice_catalog_carrier_page($carriers,$nextBefore);
+$id=static fn(array $item): int=>$item[0]['id'];
+check_invoice_connection(array_map($id,$pageOne)===[20,...range(70,22)] && $nextBefore===22,
+    'Carrier name is sorted globally with stable document order within a carrier');
+check_invoice_connection(array_map($id,$pageTwo)===[21,19,71] && $last===null,
+    'The next carrier page includes the remaining rows without gaps or duplicates');
+
+echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";

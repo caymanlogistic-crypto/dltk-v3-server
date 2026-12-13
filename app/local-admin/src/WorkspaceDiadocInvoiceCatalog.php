@@ -131,9 +131,11 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
         $document=diadoc_invoice_catalog_item($row,$inn,$name);
         if ($bucket==='unclassified') $document['exclusion']=$state;
         $flags=(int)$row['register_flags'];
-        $count=count($matches[$document['id']]??[]);
-        $hasRegister=(bool)($flags & DIADOC_REGISTER_IN_PACKAGE) || $count===1;
-        $document['needsRegister']=!$hasRegister && (($flags & (DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_AMBIGUOUS)) || $count>1);
+        $registers=$matches[$document['id']]??[];
+        $registerPath=count($registers)===1 ? diadoc_invoice_connection_archive_path($registers[0]) : null;
+        $hasRegister=(bool)($flags & DIADOC_REGISTER_IN_PACKAGE) || ($registerPath!==null && is_file($registerPath));
+        $document['hasRegister']=$document['archive'] && $hasRegister;
+        $document['needsRegister']=!$document['hasRegister'] && (($flags & (DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_AMBIGUOUS)) || $registers);
         if ($document['archive'] && !$hasRegister) {
             $preview=diadoc_invoice_presentation_single($row);
             if ($preview!==null) {
@@ -147,9 +149,25 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
     return $documents;
 }
 
+function diadoc_invoice_catalog_carrier_page(array $selected,int $before): array {
+    $collator=class_exists(Collator::class) ? Collator::create('ru_RU') : null;
+    if ($collator) $collator->setStrength(Collator::SECONDARY);
+    usort($selected,static function(array $left,array $right) use ($collator): int {
+        $order=$collator?->compare($left[2],$right[2]);
+        if (!is_int($order)) $order=strcmp(diadoc_invoice_catalog_search($left[2]),diadoc_invoice_catalog_search($right[2]));
+        return $order ?: ((int)$right[0]['id']<=>(int)$left[0]['id']);
+    });
+    $ids=array_map(static fn(array $item): int=>(int)$item[0]['id'],$selected);
+    $previous=array_search($before,$ids,true);
+    $offset=$previous===false ? 0 : $previous+1;
+    $nextBefore=count($selected)>$offset+50 ? $ids[$offset+49] : null;
+    return [array_slice($selected,$offset,50),$nextBefore];
+}
+
 function diadoc_invoice_catalog_list(string $bucket,array $query,array $directories): array {
     $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: PHP_INT_MAX;
     $search=is_string($query['q']??null) ? diadoc_invoice_catalog_search(mb_substr(trim($query['q']),0,120)) : '';
+    $byCarrier=$bucket==='carriers';
     $boxes=[];
     $exclusions=diadoc_invoice_exclusions();
     $selected=[];
@@ -164,16 +182,17 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $cursor=(int)$row['id'];
             [$party,$inn,$name,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
             if ($party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
-            if ($bucket!==$party || $cursor>=$before || $nextBefore!==null) continue;
+            if ($bucket!==$party || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
             $haystack=implode(' ',[$row['title'],$row['provider_title'],$row['document_number'],$name,$inn]);
             if ($search!=='' && !str_contains(diadoc_invoice_catalog_search($haystack),$search)) continue;
-            if (count($selected)===50) {
+            if (!$byCarrier && count($selected)===50) {
                 $nextBefore=(int)$selected[49][0]['id'];
                 continue;
             }
             $selected[]=[$row,$inn,$name,$state];
         }
     } while (count($rows)===$chunk);
+    if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
     return ['documents'=>diadoc_invoice_catalog_list_documents($selected,$bucket),
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending];
 }
