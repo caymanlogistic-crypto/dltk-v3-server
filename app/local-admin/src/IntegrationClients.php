@@ -9,8 +9,40 @@ final class IntegrationServiceError extends RuntimeException {
 
 const INTEGRATION_MAX_API='https://platform-api2.max.ru';
 
+function integration_http_bytes(string $service,string $url,array $headers,?string $post=null,int $limit=16777216,
+    int $timeout=60): string {
+    if (!function_exists('curl_init')) {
+        throw new IntegrationServiceError('unavailable','На сервере недоступен HTTP-клиент интеграций.');
+    }
+    $body='';
+    $handle=curl_init($url);
+    $options=[
+        CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+        CURLOPT_CONNECTTIMEOUT=>min(8,$timeout), CURLOPT_TIMEOUT=>$timeout,
+        CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
+        CURLOPT_HTTPHEADER=>$headers,
+        CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk) use (&$body,$limit): int {
+            if (strlen($body)+strlen($chunk)>$limit) return 0;
+            $body.=$chunk;
+            return strlen($chunk);
+        },
+    ];
+    if ($post!==null) $options+=[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$post];
+    if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
+    if ($handle===false || !curl_setopt_array($handle,$options) || !curl_exec($handle)) {
+        throw new IntegrationServiceError('unavailable','Не удалось получить ответ от сервиса «'.$service.'».');
+    }
+    $status=curl_getinfo($handle,CURLINFO_RESPONSE_CODE);
+    if ($status!==200) {
+        $kind=match ($status) {400,401,403=>'credentials',429=>'rate_limit',default=>'upstream'};
+        throw new IntegrationServiceError($kind,$service.' отклонил запрос (HTTP '.$status.').',$status);
+    }
+    return $body;
+}
+
 // Adapted from the isolated DLTK API Tests/check-all.php HTTP transport.
-function integration_http_json(string $service, string $url, ?array $payload, array $headers, bool $allowLoopbackHttp=false): array {
+function integration_http_json(string $service, string $url, ?array $payload, array $headers,
+    bool $allowLoopbackHttp=false, bool $multipart=false): array {
     if (!function_exists('curl_init')) {
         throw new IntegrationServiceError('unavailable','На сервере недоступен HTTP-клиент интеграций.');
     }
@@ -40,9 +72,9 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
     }
     $headers[]='Accept: application/json';
     if ($payload!==null) {
-        $headers[]='Content-Type: application/json; charset=utf-8';
+        if (!$multipart) $headers[]='Content-Type: application/json; charset=utf-8';
         $options[CURLOPT_POST]=true;
-        $options[CURLOPT_POSTFIELDS]=json_encode($payload,JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $options[CURLOPT_POSTFIELDS]=$multipart ? $payload : json_encode($payload,JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }
     $options[CURLOPT_HTTPHEADER]=$headers;
     $connection=curl_init($url);

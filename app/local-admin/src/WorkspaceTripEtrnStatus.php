@@ -42,6 +42,7 @@ function workspace_trip_etrn_status(array $snapshot): array {
         'pd-wait-carrier-readdress-sign', 'pd-on-the-way'=>['Переадресовка · Т7','Т7','Перевозчик'],
         'completed'=>['Завершена','Т4','Перевозчик'],
         'revoked'=>['Аннулирована','',''],
+        'draft-deleted'=>['Черновик удалён в Контур.Логистике','',''],
         default=>['Статус уточняется','',''],
     };
     $draftOnly=$stage[1]==='Т1' && in_array($state,['new','r-wait-storekeeper','r-wait-consignor-sign'],true);
@@ -70,6 +71,11 @@ function workspace_trip_etrn_from_kontur(array $detail,array $link,array $record
     $titles=$detail['docflow']['titles']??[];
     $initial=array_values(array_filter($titles,static fn(array $t): bool=>
         strcasecmp((string)($t['type']??''),'consignorReceptionTitle')===0 && ($t['id']??null)===$link['title_id']));
+    if (!$initial && !empty($link['konturDraftBound'])) {
+        $initial=array_filter($titles,static fn(array $title): bool=>
+            strcasecmp((string)($title['type']??''),'consignorReceptionTitle')===0
+            && strcasecmp((string)($title['status']??''),'signed')===0);
+    }
     $uid=$info['mintransStatus']['id']??null;
     if (($info['id']??null)!==$link['transportation_id'] || $link['document_id']!==$link['transportation_id']
         || !$initial || ($link['etrn_uid']!==null && $link['etrn_uid']!==$uid)) return null;

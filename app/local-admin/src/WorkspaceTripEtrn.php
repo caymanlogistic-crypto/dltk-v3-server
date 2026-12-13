@@ -7,6 +7,7 @@ require_once __DIR__.'/WorkspaceTripEtrnParties.php';
 require_once __DIR__.'/WorkspaceTripEtrnStatus.php';
 require_once __DIR__.'/WorkspaceTripEtrnXml.php';
 require_once __DIR__.'/WorkspaceTripEtrnDiadoc.php';
+require_once __DIR__.'/WorkspaceTripEtrnKontur.php';
 
 const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
 
@@ -93,7 +94,8 @@ function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=fal
     $marks=implode(',',array_fill(0,count($numbers),'?'));
     $candidates=[];
     foreach(wquery("SELECT id,transportation_id,source_modified,detail,summary->>'$.waybillDocument.number' AS number
-        FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL AND summary->>'$.waybillDocument.number' IN ($marks)",
+        FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL
+            AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted' AND summary->>'$.waybillDocument.number' IN ($marks)",
         [$box,...array_keys($numbers)])->fetchAll() as $row) {
         $candidates[$row['number']][]=$row;
     }
@@ -161,11 +163,18 @@ function workspace_trip_etrn_stage(?array $doc,string $owner): array {
     $snapshot=workspace_trip_etrn_snapshot($doc);
     if ($snapshot) {
         $stage=workspace_trip_etrn_status($snapshot);
+        $stage['state']=$snapshot['state']??'';
+        if ($stage['draft'] && workspace_trip_etrn_kontur_saved($doc)) {
+            $stage['label']='Создан черновик в Контур.Логистике';
+        }
         if ($owner==='client' && $stage['draft']) {
             $stage['label']='Черновик клиента · Т1';
             $stage['actor']='Клиент';
         }
         return $stage;
+    }
+    if (workspace_trip_etrn_kontur_saved($doc)) {
+        return ['label'=>'Создан черновик в Контур.Логистике','history'=>[],'draft'=>true,'updatedAt'=>utc_iso($doc['updated_at'])];
     }
     $label=match($doc['phase']) {
         'pending'=>'Ожидает подтверждения · Т1',
@@ -191,10 +200,17 @@ function workspace_trip_etrn_snapshot(array $doc): ?array {
         }
         return $saved;
     }
-    $record=wquery('SELECT id,source_modified,detail FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=?',
+    $record=wquery("SELECT id,source_modified,detail,summary->>'$.status' AS provider_status
+        FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=?",
         [$doc['box_id'],$doc['transportation_id']])->fetch();
-    if (!$record || $record['detail']===null) return $saved;
-    $snapshot=workspace_trip_etrn_from_kontur(json_decode($record['detail'],true,64,JSON_THROW_ON_ERROR),$doc,$record);
+    if (!$record) return $saved;
+    $kontur=workspace_trip_etrn_kontur_saved($doc);
+    if ($kontur && strcasecmp((string)$record['provider_status'],'DraftDeleted')===0) {
+        return ['state'=>'draft-deleted','titles'=>[],'updatedAt'=>utc_iso($record['source_modified'])];
+    }
+    if ($record['detail']===null) return $saved;
+    $snapshot=workspace_trip_etrn_from_kontur(json_decode($record['detail'],true,64,JSON_THROW_ON_ERROR),
+        $doc+['konturDraftBound'=>$kontur],$record);
     return $snapshot===null ? $saved : workspace_trip_etrn_confirmed_snapshot($snapshot,$saved);
 }
 
@@ -289,7 +305,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $issuerEditable=!$cancelled && in_array($doc['phase']??null,[null,'discarded'],true)
         && workspace_role_matrix_can('trip.etrn.prepare') && $issuerVisible && workspace_can('field','DX','edit',$table['id']);
     $canDraft=$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && !$cancelled;
-    $diadoc=workspace_trip_etrn_diadoc_enabled();
+    $kontur=workspace_trip_etrn_kontur_enabled();
+    $diadoc=$kontur || workspace_trip_etrn_diadoc_enabled();
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+($diadoc ? WORKSPACE_ETRN_DIADOC_FIELDS : []);
     $diadocUnavailable=false;
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
@@ -368,8 +385,12 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
         'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,'diadocUnavailable'=>$diadocUnavailable,
+        'draftService'=>$kontur ? 'Контур.Логистика' : ($diadoc ? 'Диадок' : null),
         'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc),
-        'diadocPartial'=>workspace_trip_etrn_diadoc_is_linked($doc) && !empty($documentInput['diadocPartial'])];
+        'konturDraft'=>workspace_trip_etrn_kontur_saved($doc) && $stage['draft'],
+        'konturDraftDeleted'=>($stage['state']??null)==='draft-deleted',
+        'diadocPartial'=>($stage['draft'] && workspace_trip_etrn_kontur_saved($doc) || workspace_trip_etrn_diadoc_is_linked($doc))
+            && !empty($documentInput['diadocPartial'])];
 }
 
 function workspace_trip_etrn_can_discard(?array $doc,bool $lock=false): bool {
@@ -384,13 +405,19 @@ function workspace_trip_etrn_can_discard(?array $doc,bool $lock=false): bool {
     if (!empty($doc['diadoc_message_id'])) {
         return workspace_trip_etrn_diadoc_enabled() && workspace_trip_etrn_diadoc_is_linked($doc);
     }
+    if (workspace_trip_etrn_kontur_saved($doc)) {
+        $status=wquery("SELECT summary->>'$.status' FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=?"
+            .($lock ? ' FOR UPDATE' : ''),
+            [$doc['box_id'],$doc['transportation_id']])->fetchColumn();
+        return is_string($status) && strcasecmp($status,'DraftDeleted')===0;
+    }
     if (!$identity['demo']) return false;
     require_once __DIR__.'/WorkspaceTripEtrnTrial.php';
     return workspace_trip_etrn_trial_discardable($doc,$lock);
 }
 
 function workspace_trip_etrn_discard(array $table,array $record,array $current): void {
-    if ($current['phase']==='linked' && empty($current['diadoc_message_id'])) {
+    if ($current['phase']==='linked' && empty($current['diadoc_message_id']) && workspace_trip_etrn_identity()['demo']) {
         wquery('DELETE FROM trip_etrn_trial_responses WHERE operation_id=? AND box_id=?',
             [$current['operation_id'],$current['box_id']]);
     }
@@ -403,22 +430,23 @@ function workspace_trip_etrn_discard(array $table,array $record,array $current):
         'after'=>'discarded','operationId'=>$current['operation_id']]);
 }
 
-function workspace_trip_etrn_save(array $table,array $record,array $body,?callable $diadocRequest=null): array {
+function workspace_trip_etrn_save(array $table,array $record,array $body,?callable $diadocRequest=null,?callable $konturRequest=null): array {
     workspace_role_matrix_require('trip.etrn.prepare');
     $lock='dltk-etrn-'.substr(hash('sha256',runtime_config()['DB_NAME'].'/'.$record['id']),0,40);
     if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) {
         throw new ApiError('etrn_busy','Запрос по этому черновику ещё выполняется. Повторите проверку.',409);
     }
     try {
-        return workspace_trip_etrn_save_locked($table,$record,$body,$diadocRequest);
+        return workspace_trip_etrn_save_locked($table,$record,$body,$diadocRequest,$konturRequest);
     } finally {
         wquery('SELECT RELEASE_LOCK(?)',[$lock]);
     }
 }
 
-function workspace_trip_etrn_save_locked(array $table,array $record,array $body,?callable $diadocRequest): array {
+function workspace_trip_etrn_save_locked(array $table,array $record,array $body,?callable $diadocRequest,?callable $konturRequest=null): array {
     $identity=workspace_trip_etrn_identity();
-    $diadoc=workspace_trip_etrn_diadoc_enabled();
+    $kontur=workspace_trip_etrn_kontur_enabled();
+    $diadoc=$kontur || workspace_trip_etrn_diadoc_enabled();
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+($diadoc ? WORKSPACE_ETRN_DIADOC_FIELDS : []);
     if (!workspace_trip_etrn_uuid($identity['box'])) {
         throw new ApiError('etrn_box','Для подготовки Т1 нужен ящик ДЛТК.',422);
@@ -432,7 +460,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         throw new ApiError('etrn_data','Проверьте данные черновика.',422);
     }
     $id=(int)$record['id'];
-    [$doc,$record]=workspace_transaction(static function() use($id,$table,$identity,$revision,$edits,$body,$intent,$diadoc,$definitions): array {
+    [$doc,$record]=workspace_transaction(static function() use($id,$table,$identity,$revision,$edits,$body,$intent,$diadoc,$kontur,$definitions): array {
         $fresh=wquery('SELECT * FROM records WHERE id=? AND table_id=? AND archived=0 FOR UPDATE',[$id,$table['id']])->fetch();
         if (!$fresh) {
             throw new ApiError('not_found','Рейс больше не доступен.',404);
@@ -465,8 +493,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             $resolved=workspace_trip_etrn_trial_resolve($current,$form['sourceRevision']);
             return [$current+['needsReview'=>!$resolved],$fresh];
         }
-        if ($intent==='recover' && $phase==='pending' && $currentRevision===$revision && $diadoc) {
-            return [$current+['completeDiadoc'=>true,'sourceNow'=>$form['sourceRevision']],$fresh];
+        if ($intent==='recover' && $phase==='pending' && $currentRevision===$revision) {
+            $submitted=json_decode($current['document_input']??'null',true,32,JSON_THROW_ON_ERROR);
+            $provider=($submitted['draftProvider']??null)==='kontur' ? 'completeKontur' : 'completeDiadoc';
+            return [$current+[$provider=>true,'sourceNow'=>$form['sourceRevision']],$fresh];
         }
         if ($intent==='recover' || in_array($phase,['pending','linked'],true) || $currentRevision!==$revision) {
             throw new ApiError('etrn_revision','Черновик уже изменён. Откройте актуальную версию.',409);
@@ -516,6 +546,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $unconfirmedParty=array_filter(array_keys($pairConfirmation),
             static fn(string $field): bool=>workspace_trip_etrn_pair_active($field,$effective));
         $diadocReady=$diadoc && !$unconfirmedParty && ($effective['consignorInn']??'')!=='' && $identity['inn']!=='';
+        if ($kontur && ($effective['consignorEdo']??'')==='') {
+            $unconfirmedParty[]='consignorEdo';
+            $diadocReady=false;
+        }
         $draftIssue=$diadocXml=null;
         if ($diadocReady) {
             try {
@@ -538,6 +572,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         if ($diadocReady) {
             $documentInput['diadocPartial']=(bool)$missing;
             $documentInput['diadocXml']=$diadocXml;
+            if ($kontur) $documentInput['draftProvider']='kontur';
         }
         $documentInput=wjson($documentInput);
         if ($form['issuer']==='' && $form['issuerEditable']) {
@@ -553,7 +588,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         }
         $doc=workspace_trip_etrn_document($id);
         if ($next==='pending' && $diadoc) {
-            return [$doc+['completeDiadoc'=>true,'sourceNow'=>$form['sourceRevision']],$fresh];
+            return [$doc+[($kontur ? 'completeKontur' : 'completeDiadoc')=>true,'sourceNow'=>$form['sourceRevision']],$fresh];
         }
         if ($next==='pending') workspace_trip_etrn_trial_resolve($doc,$form['sourceRevision']);
         if ($diadoc) {
@@ -565,6 +600,9 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
     });
     if (!empty($doc['completeDiadoc'])) {
         workspace_trip_etrn_diadoc_complete($doc,['sourceRevision'=>$doc['sourceNow']??null],$table,$record,$diadocRequest);
+    }
+    if (!empty($doc['completeKontur'])) {
+        workspace_trip_etrn_kontur_complete($doc,$table,$record,$diadocRequest,$konturRequest);
     }
     if (!empty($doc['needsReview'])) {
         throw new ApiError('etrn_revision','Рейс изменился. Сверьте реквизиты перед созданием Т1.',409,['reopened'=>true]);
