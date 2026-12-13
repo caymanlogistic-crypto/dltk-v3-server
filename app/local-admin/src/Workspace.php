@@ -920,8 +920,8 @@ function workspace_api(string $path): never {
                 && !workspace_fleet_trip_documents_can_view((int)$r['table_id'])) {
                 $r['before_value']=$r['after_value']=null;
             }
-            $before=json_decode($r['before_value']??'null',true);
-            $after=json_decode($r['after_value']??'null',true);
+            $before=workspace_history_catalog_requisites(json_decode($r['before_value']??'null',true));
+            $after=workspace_history_catalog_requisites(json_decode($r['after_value']??'null',true));
             if ($isInternational && !workspace_history_catalog_visible($r,$before,$after)) continue;
             if ($isInternational && $r['category']==='catalog-order' && is_array($after['_historySource']??null)) {
                 $after=$after['position'];

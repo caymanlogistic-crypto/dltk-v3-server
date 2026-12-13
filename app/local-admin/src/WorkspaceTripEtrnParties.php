@@ -9,9 +9,11 @@ function workspace_trip_etrn_dadata_kpp(array $companies,string $inn): string {
     if (count($companies)>=WORKSPACE_ETRN_DADATA_LIMIT) return '';
     $values=[];
     foreach ($companies as $company) {
-        if (($company['inn']??null)!==$inn || ($company['status']??null)!=='ACTIVE') continue;
+        if (($company['inn']??null)!==$inn || ($company['status']??null)==='LIQUIDATED') continue;
+        if (($company['status']??null)!=='ACTIVE') return '';
         $kpp=$company['kpp']??'';
-        if (is_string($kpp) && preg_match('/^[0-9]{9}$/D',$kpp)) $values[$kpp]=true;
+        if (!is_string($kpp) || !preg_match('/^[0-9]{9}$/D',$kpp)) return '';
+        $values[$kpp]=true;
     }
     return count($values)===1 ? (string)array_key_first($values) : '';
 }
@@ -89,7 +91,7 @@ function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool
         if ($kpp==='' && strlen($inn)===10) {
             $kpp=workspace_trip_etrn_party_lookup('dadata',[$inn,WORKSPACE_ETRN_DADATA_LIMIT],$refresh,
                 static fn(array $keys): string=>workspace_trip_etrn_dadata_kpp(
-                    integration_dadata_find_company($keys['apiKey'],$inn,count:WORKSPACE_ETRN_DADATA_LIMIT),$inn));
+                    integration_dadata_find_company($keys['apiKey'],$inn,completeWithin:WORKSPACE_ETRN_DADATA_LIMIT),$inn));
             if ($kpp!=='') {
                 $sources[$role.'Kpp']=$kpp;
                 $sourceLabels[$role.'Kpp']='DaData';

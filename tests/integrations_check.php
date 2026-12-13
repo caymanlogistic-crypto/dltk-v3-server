@@ -235,6 +235,14 @@ try {
         'Mock transport confirms sendMessage without network');
     $companies=integration_dadata_find_company($fakeApiKey,'7707083893','240101001',$mock);
     verify(count($companies)===1 && $companies[0]['name']==='QA company','Optional KPP narrows normalized results');
+    $bounded=integration_dadata_find_company($fakeApiKey,'7707083893',transport:static function ($service,$url,$payload) {
+        verify($payload===['query'=>'7707083893','count'=>2],'DaData branch limit is explicit');
+        return ['suggestions'=>[
+            ['value'=>'QA company','data'=>['inn'=>'7707083893','kpp'=>'240101001']],
+            ['value'=>'Partial branch','data'=>[]],
+        ]];
+    },completeWithin:2);
+    verify($bounded===[],'Reject the full raw page before filtering invalid records');
     $address=integration_dadata_suggest_addresses($fakeApiKey,'Synthetic address',3,$mock);
     verify(count($address)===1 && $address[0]['fias_id']==='qa','Addresses use normalized fields');
     $disabled=integrations_save('telegram',1,false,['token'=>'  ']);
