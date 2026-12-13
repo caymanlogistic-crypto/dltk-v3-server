@@ -7,8 +7,19 @@ require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocSync.php';
 
 try {
-    $result=diadoc_sync_run(in_array('--drain',$argv,true));
-    fwrite(STDOUT,$result.PHP_EOL);
+    $invoiceDrain=in_array('--invoice-drain',$argv,true);
+    $invoiceOffline=in_array('--invoice-offline',$argv,true);
+    $invoiceOnly=$invoiceDrain || $invoiceOffline || in_array('--invoice-only',$argv,true);
+    $result=$invoiceOnly ? 'idle' : diadoc_sync_run(in_array('--drain',$argv,true));
+    if (!$invoiceOnly) fwrite(STDOUT,$result.PHP_EOL);
+    require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceSync.php';
+    try {
+        $invoice=diadoc_invoice_connection_run($invoiceDrain,$invoiceOffline,in_array($result,['ok','partial'],true));
+        fwrite(STDOUT,wjson(['diadocInvoices'=>$invoice]).PHP_EOL);
+    } catch (Throwable) {
+        $invoice=['status'=>'unavailable'];
+        fwrite(STDERR,"Не удалось запустить синхронизацию счетов Диадока.\n");
+    }
     if (in_array($result,['ok','partial'],true)) {
         try {
             require_once __DIR__.'/../app/local-admin/src/WorkspaceTerminalReceivedIndex.php';
@@ -24,7 +35,8 @@ try {
             fwrite(STDERR,"Не удалось обновить входящие документы перевозчиков.\n");
         }
     }
-    exit(in_array($result,['idle','busy','ok','partial'],true) ? 0 : 1);
+    $success=['idle','busy','ok','partial'];
+    exit(in_array($result,$success,true) && in_array($invoice['status'],$success,true) ? 0 : 1);
 } catch (Throwable) {
     fwrite(STDERR,"Не удалось выполнить загрузку Диадока. Проверьте конфигурацию и журнал подключений.\n");
     exit(1);

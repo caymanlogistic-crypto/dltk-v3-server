@@ -150,11 +150,11 @@ function diadoc_sync_registry(string $token,string $box,DateTimeImmutable $begin
     return $updated;
 }
 
-function diadoc_sync_claim(DateTimeImmutable $begin,bool $drain): ?int {
+function diadoc_sync_claim(DateTimeImmutable $begin,bool $drain,string $jobKey=CRONE_DIADOC_JOB): ?int {
     $db=workspace_db();
     $db->beginTransaction();
     try {
-        $schedule=crone_schedule(CRONE_DIADOC_JOB,true);
+        $schedule=crone_schedule($jobKey,true);
         $manual=$schedule['requested_by']!==null;
         if (!$drain && !$manual && (!$schedule['enabled'] || !$schedule['due'])) {
             $db->commit();
@@ -163,12 +163,14 @@ function diadoc_sync_claim(DateTimeImmutable $begin,bool $drain): ?int {
         if ($schedule['last_run_id']!==null) {
             wquery("UPDATE integration_connection_journal SET outcome='interrupted' WHERE id=? AND outcome='running'",[(int)$schedule['last_run_id']]);
         }
-        $source='CRONE · '.($manual || $drain ? 'Ручная загрузка' : 'Автообновление').' · '.INTEGRATION_DIADOC_TITLE;
+        $invoices=$jobKey===CRONE_DIADOC_INVOICES_JOB;
+        $title=$invoices ? CRONE_DIADOC_INVOICES_TITLE : INTEGRATION_DIADOC_TITLE;
+        $source='CRONE · '.($manual || $drain ? 'Ручная загрузка' : 'Автообновление').' · '.$title;
         $id=integration_connection_journal_add((int)$schedule['requested_by'],$schedule['requested_name']??'Система',
-                $source,'running',0,['provider'=>INTEGRATION_DIADOC_PROVIDER,'operation'=>'sync',
+                $source,'running',0,['provider'=>INTEGRATION_DIADOC_PROVIDER,'operation'=>$invoices ? 'invoice-sync' : 'sync',
                     'documentStart'=>$begin->format('Y-m-d'),'url'=>INTEGRATION_DIADOC_API],[]);
         wquery('UPDATE crone_job_schedules SET last_run_id=?,next_run_at=TIMESTAMPADD(MINUTE,interval_minutes,UTC_TIMESTAMP()),
-            requested_by=NULL,requested_name=NULL WHERE job_key=?',[$id,CRONE_DIADOC_JOB]);
+            requested_by=NULL,requested_name=NULL WHERE job_key=?',[$id,$jobKey]);
         $db->commit();
         return $id;
     } catch (Throwable $error) {
@@ -177,9 +179,24 @@ function diadoc_sync_claim(DateTimeImmutable $begin,bool $drain): ?int {
     }
 }
 
+function diadoc_sync_lock_name(): string {
+    return 'dltk.diadoc.'.substr(hash('sha256',(string)workspace_db()->query('SELECT DATABASE()')->fetchColumn()),0,40);
+}
+
+function diadoc_sync_token_boxes(): array {
+    $token=integration_diadoc_access(true);
+    try { $boxes=integration_diadoc_boxes($token); }
+    catch (IntegrationServiceError $error) {
+        if ($error->httpStatus!==401) throw $error;
+        $token=integration_diadoc_access(true,null,true);
+        $boxes=integration_diadoc_boxes($token);
+    }
+    return [$token,$boxes];
+}
+
 function diadoc_sync_run(bool $drain=false): string {
     $begin=diadoc_sync_start();
-    $lock='dltk.diadoc.'.substr(hash('sha256',(string)workspace_db()->query('SELECT DATABASE()')->fetchColumn()),0,40);
+    $lock=diadoc_sync_lock_name();
     if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) return 'busy';
     try {
         $id=diadoc_sync_claim($begin,$drain);
@@ -188,14 +205,7 @@ function diadoc_sync_run(bool $drain=false): string {
         $updated=0;
         $detail='Реестр документов';
         try {
-            $token=integration_diadoc_access(true);
-            try {
-                $boxes=integration_diadoc_boxes($token);
-            } catch (IntegrationServiceError $error) {
-                if ($error->httpStatus!==401) throw $error;
-                $token=integration_diadoc_access(true,null,true);
-                $boxes=integration_diadoc_boxes($token);
-            }
+            [$token,$boxes]=diadoc_sync_token_boxes();
             foreach ($boxes as $box) $updated+=diadoc_sync_registry($token,$box,$begin);
             $detail='Архивы документов';
             if ($drain && PHP_SAPI==='cli') fwrite(STDOUT,"Диадок: реестр обновлён, документов $updated".PHP_EOL);

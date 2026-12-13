@@ -1,24 +1,42 @@
 <?php
 declare(strict_types=1);
 $searchValue=is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,120) : '';
-$recent=($_GET['current']??null)==='1';
+$connectionView=($diadocInvoiceTab??null)==='terminals';
+$connectionDetail=$connectionView && array_key_exists('id',$_GET);
+$recent=!$connectionView && ($_GET['current']??null)==='1';
 $layout=$systemLayout ? ['layoutScope'=>'system'] : [];
+$pagePath=$connectionView ? '/diadoc-invoices' : '/terminal-invoices';
+$pageQuery=$connectionView ? ['tab'=>'terminals'] : [];
+$endpoint=$connectionView ? '/api/diadoc-invoices?tab=terminals' : '/api/terminal-invoices?tab=received';
 $tripViewQuery=['table'=>'vyvoz']+$layout;
 $switchQuery=http_build_query(($searchValue==='' ? [] : ['q'=>$searchValue])+$layout+($recent ? [] : ['current'=>'1']));
 $switch='/terminal-invoices'.($switchQuery==='' ? '' : '?'.$switchQuery);
 $savedList='/terminal-invoices?'.http_build_query(['tab'=>'saved']+$layout);
+$back=$pageQuery+$layout+($searchValue==='' ? [] : ['q'=>$searchValue]);
+$backId=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+if ($backId) $back['from']=$backId;
 require __DIR__.'/vitrine-hide-column-dialog.php';
 ?>
-<section class="vitrine-grid-region" data-terminal-invoices data-terminal-received
-    data-page="<?= $escape($viewUrl('/terminal-invoices')) ?>"
-    data-endpoint="<?= $escape($viewUrl('/api/terminal-invoices?tab=received')) ?>"
+<section class="vitrine-grid-region" data-terminal-invoices data-terminal-received<?= $connectionView ? ' data-diadoc-invoices' : '' ?>
+    data-page="<?= $escape($viewUrl($pagePath.($pageQuery ? '?'.http_build_query($pageQuery) : ''))) ?>"
+    data-endpoint="<?= $escape($viewUrl($endpoint)) ?>"
     data-archive="<?= $escape($viewUrl('/diadoc-data/archive')) ?>"
     data-saved-invoices="<?= $escape($viewUrl($savedList)) ?>" aria-label="Счета терминалов">
+  <?php if ($connectionView): ?>
+  <?php require __DIR__.'/vitrine-diadoc-invoice-navigation.php'; ?>
+  <?php else: ?>
   <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды и настройки Автовывоза">
     <h1>Таблица: <strong>Автовывоз</strong></h1>
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
   </section>
+  <?php endif; ?>
   <section class="vitrine-catalog-toolbar" aria-label="Входящие документы терминалов">
+    <?php if ($connectionDetail): ?>
+    <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($pagePath.'?'.http_build_query($back))) ?>">К полученным счетам</a>
+    <h2 tabindex="-1" data-terminal-invoice-title>Счёт терминала</h2>
+    <span data-terminal-invoice-meta></span>
+    <?php else: ?>
+    <?php if (!$connectionView): ?>
     <div class="vitrine-catalog-actions">
       <a class="btn btn-secondary" href="<?= $escape($viewUrl($savedList)) ?>">К сверке счетов</a>
       <?php if ($recent): ?><span role="status">Рейсы с 09.12.2026</span><?php endif; ?>
@@ -26,21 +44,30 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
         <?= $recent ? 'Все документы' : 'Показать рейсы с 09.12.2026' ?>
       </a>
     </div>
-    <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/terminal-invoices')) ?>" data-terminal-invoice-search>
+    <?php endif; ?>
+    <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($pagePath)) ?>" data-terminal-invoice-search>
+      <?php if ($connectionView): ?><input type="hidden" name="tab" value="terminals"><?php endif; ?>
       <?php if ($recent): ?><input type="hidden" name="current" value="1"><?php endif; ?>
       <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
       <?php $searchLabel='Номер, терминал или контейнер'; $searchProgress='Поиск документов…'; require __DIR__.'/vitrine-search-field.php'; ?>
       <?php $settingsViewLabel=$currentTable['title']; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
     </form>
+    <?php endif; ?>
   </section>
   <div class="vitrine-message" data-terminal-invoice-error role="alert" hidden>
     <span data-terminal-invoice-error-text></span>
     <button class="btn btn-secondary" type="button" data-terminal-invoice-retry>Повторить загрузку</button>
   </div>
+  <?php if ($connectionDetail): ?>
+  <div class="vitrine-catalog-toolbar" data-terminal-invoice-files hidden aria-label="Оригинал и комплект Диадока"></div>
+  <div class="vitrine-message" data-terminal-invoice-file-status role="status" hidden></div>
+  <?php else: ?>
   <?php require __DIR__.'/vitrine-table.php'; ?>
   <div class="vitrine-catalog-toolbar" data-terminal-invoice-pagination hidden>
     <button class="btn btn-secondary" type="button" data-terminal-invoice-more>Показать ещё документы</button>
   </div>
+  <?php endif; ?>
+  <?php if (!$connectionView): ?>
   <dialog class="vitrine-status-dialog" data-terminal-invoice-received-picker aria-labelledby="terminal-received-picker-title">
     <form method="dialog">
       <header class="modal-head">
@@ -59,4 +86,5 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
       </div></footer>
     </form>
   </dialog>
+  <?php endif; ?>
 </section>

@@ -1,13 +1,14 @@
   <?php
   $account=workspace_employee_records((int)$currentUser['id'])[0]??[];
-  $isConnectionData=$isOnecData || $isKonturData || $isDiadocData;
+  $isDiadocInvoiceData=!empty($diadocInvoiceTab);
+  $isConnectionData=$isOnecData || $isKonturData || $isDiadocData || $isDiadocInvoiceData;
   ?>
   <header class="vitrine-topbar">
     <a class="sidebar-brand vitrine-brand" href="<?= htmlspecialchars(app_url_path('/vitrine'),ENT_QUOTES,'UTF-8') ?>"><span class="logo-mark" aria-hidden="true"></span><span class="brand-name">ЛК ДЛТК</span></a>
     <nav class="vitrine-topnav" aria-label="Основная навигация">
       <div class="vitrine-nav-start">
       <?php foreach($workspaceTables as $table): ?>
-        <a class="nav-item <?= $currentTable['id']===$table['id']?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
+        <a class="nav-item <?= !$isDiadocInvoiceData && $currentTable['id']===$table['id']?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
       <?php endforeach; ?>
       <?php if ($showIpReportsMenu??workspace_role_matrix_can('ip.reports.view')): ?>
         <a class="nav-item<?= !empty($ipReportsView) ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/ip-reports')) ?>"<?= !empty($ipReportsView) ? ' aria-current="page"' : '' ?>><span class="nav-label">ИП</span></a>
@@ -44,6 +45,7 @@
           <a class="nav-sub-item<?= $isOnecData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= $isOnecData ? ' aria-current="page"' : '' ?>>1С-ДЕМО</a>
           <a class="nav-sub-item<?= $isKonturData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/kontur-data')) ?>"<?= $isKonturData ? ' aria-current="page"' : '' ?>>Контур.Логистика</a>
           <a class="nav-sub-item<?= $isDiadocData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/diadoc-data')) ?>"<?= $isDiadocData ? ' aria-current="page"' : '' ?>>Контур.Диадок</a>
+          <a class="nav-sub-item<?= $isDiadocInvoiceData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/diadoc-invoices')) ?>"<?= $isDiadocInvoiceData ? ' aria-current="page"' : '' ?>>Контур.Диадок — Счета</a>
         </div>
       </details>
       <?php endif; ?>
@@ -56,7 +58,9 @@
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
               if (!$systemLayout) $layoutQuery['layoutScope']='system';
               if ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) unset($layoutQuery['catalog']);
+              if ($isDiadocInvoiceData) $layoutQuery['tab']=$diadocInvoiceTab;
               $layoutPath=match(true) {
+                  $isDiadocInvoiceData=>'/diadoc-invoices',
                   !empty($terminalInvoiceView)=>'/terminal-invoices',
                   !empty($carrierRegisterView)=>'/carrier-invoices',
                   ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData)=>$directoryUrl,

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTerminalInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocPages.php';
+require_once __DIR__.'/WorkspaceCarrierInbox.php';
 
 const TERMINAL_RECEIVED_FROM='2026-12-09';
 
@@ -17,20 +18,30 @@ function terminal_received_directory(int $catalog): array {
     return $directory;
 }
 
-function terminal_received_query(array $directory): string {
+function terminal_received_query(array $directory,bool $invoiceConnection=false): string {
     $inns=implode(',',array_fill(0,count($directory),'?'));
+    $fields=$invoiceConnection ? ',ci.register_id,ca.seller_inn,'.carrier_inbox_partner_expr().' AS partner' : '';
+    $joins=$invoiceConnection ? ' LEFT JOIN carrier_invoice_diadoc_intake ci ON ci.document_id=d.id
+        LEFT JOIN carrier_inbox_document_analysis ca ON ca.document_id=d.id AND ca.archive_version=m.archive_version
+            AND ca.analysis_version='.CARRIER_INBOX_ANALYSIS_VERSION : '';
+    $filter=$invoiceConnection ? diadoc_invoice_connection_condition()
+        : "d.document_direction='Inbound' AND COALESCE(d.payload->>'$.IsDeleted','false')<>'true'";
     return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,d.document_type,d.type_label,
         NULLIF(d.payload->>'$.Title','null') AS provider_title,m.archive_version,e.evidence,i.id AS invoice_id,i.linked_trips AS invoice_trips,
-        COALESCE(i.seller_inn,p.inn) AS terminal_inn
+        COALESCE(i.seller_inn,p.inn) AS terminal_inn$fields
         FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
         LEFT JOIN terminal_invoice_documents i ON i.document_id=d.id
         LEFT JOIN (SELECT partner_box_id,MIN(inn) AS inn FROM terminal_received_partners
             GROUP BY partner_box_id HAVING COUNT(*)=1) p ON i.document_id IS NULL AND p.partner_box_id=LOWER(REPLACE(
             SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-',''))
-        LEFT JOIN terminal_received_evidence e ON e.document_id=d.id AND e.archive_version=m.archive_version
-        WHERE d.document_direction='Inbound'
-        AND COALESCE(d.payload->>'$.IsDeleted','false')<>'true'
-        AND COALESCE(i.seller_inn,p.inn) IN ($inns)";
+        LEFT JOIN terminal_received_evidence e ON e.document_id=d.id AND e.archive_version=m.archive_version$joins
+        WHERE $filter AND COALESCE(i.seller_inn,p.inn) IN ($inns)";
+}
+
+function terminal_received_connection_allowed(array $row,array $carrierDirectory,array $carrierMaps): bool {
+    $carriers=carrier_inbox_document_carriers($row,$carrierDirectory,$carrierMaps);
+    return diadoc_invoice_connection_party((bool)$carriers,true,$row['register_id']!==null,
+        $row['invoice_id']!==null)==='terminals';
 }
 
 function terminal_received_evidence(string $text): array {
@@ -168,7 +179,7 @@ function terminal_received_record_ids(array $row,?array $editable=null): array {
 }
 
 function terminal_received_row(array $table,array $directory,array $row,string $tripSearch='',
-    ?array $tripIndex=null,?array $editableLinks=null): array {
+    ?array $tripIndex=null,?array $editableLinks=null,bool $invoiceConnection=false): array {
     $title=(string)$row['provider_title'];
     $locations=$directory[$row['terminal_inn']];
     $evidence=json_decode($row['evidence']??'{}',true,32,JSON_THROW_ON_ERROR);
@@ -178,22 +189,32 @@ function terminal_received_row(array $table,array $directory,array $row,string $
         : terminal_received_trips($table,$locations,$evidence,$linked,$tripSearch);
     foreach ($trips as &$trip) $trip['editableLink']=in_array($trip['id'],$editableLinks,true);
     unset($trip);
-    return ['id'=>(int)$row['id'],'date'=>$row['document_date'],'number'=>$row['document_number'],
-        'title'=>$title,'type'=>DIADOC_DOCUMENT_LABELS[$row['document_type']]??$row['type_label'],
+    $archive=$invoiceConnection ? diadoc_invoice_connection_archive_path($row) : null;
+    $result=['id'=>(int)$row['id'],'date'=>$row['document_date'],'number'=>$row['document_number'],
+        'title'=>$title,'type'=>$invoiceConnection ? 'Счёт' : (DIADOC_DOCUMENT_LABELS[$row['document_type']]??$row['type_label']),
         'terminal'=>implode(' / ',array_unique($locations)),'containers'=>array_keys($evidence),
         'trips'=>array_values($trips),'invoiceId'=>$row['invoice_id']===null ? null : (int)$row['invoice_id'],
-        'archivedDocument'=>$row['archive_version']!==null,'recognized'=>$row['evidence']!==null];
+        'archivedDocument'=>$invoiceConnection ? ($archive!==null && is_file($archive)) : $row['archive_version']!==null,
+        'recognized'=>$row['evidence']!==null];
+    if ($invoiceConnection) $result['archiveVersion']=$row['archive_version'];
+    return $result;
 }
 
-function terminal_received_document(array $directory,int $id,bool $lock=false): array {
+function terminal_received_document(array $directory,int $id,bool $lock=false,bool $invoiceConnection=false): array {
     if (!$directory || !$id) throw new ApiError('not_found','Входящий документ терминала не найден.',404);
-    $rows=wquery(terminal_received_query($directory).' AND d.id=?'.($lock ? ' FOR UPDATE OF d' : ''),
+    $rows=wquery(terminal_received_query($directory,$invoiceConnection).' AND d.id=?'.($lock ? ' FOR UPDATE OF d' : ''),
         [...array_keys($directory),$id])->fetchAll();
     if (count($rows)!==1) throw new ApiError('not_found','Входящий документ терминала не найден.',404);
+    if ($invoiceConnection) {
+        $carrierDirectory=carrier_inbox_directory();
+        if (!terminal_received_connection_allowed($rows[0],$carrierDirectory,carrier_inbox_identity_maps($carrierDirectory,true))) {
+            throw new ApiError('not_found','Входящий документ терминала не найден.',404);
+        }
+    }
     return $rows[0];
 }
 
-function terminal_received_list(array $table,array $directory,string $search,int $before,bool $cutoff): array {
+function terminal_received_list(array $table,array $directory,string $search,int $before,bool $cutoff,bool $invoiceConnection=false): array {
     if (!$directory) return ['documents'=>[],'nextBefore'=>null];
     $filter='';
     $args=array_keys($directory);
@@ -209,7 +230,9 @@ function terminal_received_list(array $table,array $directory,string $search,int
         array_push($args,$search,$search,$search,...$inns);
     }
     $documents=[];
-    $tripIndex=$cutoff ? terminal_received_trip_index($table,$directory) : null;
+    $tripIndex=$cutoff || $invoiceConnection ? terminal_received_trip_index($table,$directory) : null;
+    $carrierDirectory=$invoiceConnection ? carrier_inbox_directory() : [];
+    $carrierMaps=$invoiceConnection ? carrier_inbox_identity_maps($carrierDirectory,true) : [];
     if ($cutoff && !$tripIndex) return ['documents'=>[],'nextBefore'=>null];
     if ($cutoff) {
         $filter.=" AND (JSON_LENGTH(e.evidence)>0 OR JSON_LENGTH(i.linked_trips)>0
@@ -221,12 +244,13 @@ function terminal_received_list(array $table,array $directory,string $search,int
         $limit='';
         $range=[];
         if ($before) {
-            $date=wquery('SELECT document_date FROM diadoc_documents WHERE id=?',[$before])->fetchColumn();
+            $date=wquery('SELECT d.document_date FROM diadoc_documents d WHERE d.id=?'.
+                ($invoiceConnection ? ' AND '.diadoc_invoice_connection_condition() : ''),[$before])->fetchColumn();
             if ($date===false) throw new ApiError('not_found','Страница документов не найдена.',404);
             $limit=' AND (d.document_date<? OR (d.document_date=? AND d.id<?))';
             $range=[$date,$date,$before];
         }
-        $records=wquery(terminal_received_query($directory).$filter.$limit.
+        $records=wquery(terminal_received_query($directory,$invoiceConnection).$filter.$limit.
             " ORDER BY d.document_date DESC,d.id DESC LIMIT $chunkSize",[...$args,...$range])->fetchAll();
         $byId=[];
         foreach ($records as $row) $byId[(int)$row['id']][]=$row;
@@ -240,8 +264,9 @@ function terminal_received_list(array $table,array $directory,string $search,int
         foreach ($byId as $id=>$versions) {
             $before=$id;
             if (count($versions)!==1) continue;
+            if ($invoiceConnection && !terminal_received_connection_allowed($versions[0],$carrierDirectory,$carrierMaps)) continue;
             $item=terminal_received_row($table,$directory,$versions[0],'',
-                $cutoff ? ($tripIndex[$versions[0]['terminal_inn']]??[]) : null,$links[$id]??[]);
+                $tripIndex!==null ? ($tripIndex[$versions[0]['terminal_inn']]??[]) : null,$links[$id]??[],$invoiceConnection);
             if ($cutoff && !array_any($item['trips'],static fn(array $trip): bool=>$trip['date']>=TERMINAL_RECEIVED_FROM)) continue;
             $documents[]=$item;
             if (count($documents)===50) return ['documents'=>$documents,'nextBefore'=>$before];
@@ -250,7 +275,7 @@ function terminal_received_list(array $table,array $directory,string $search,int
     return ['documents'=>$documents,'nextBefore'=>null];
 }
 
-function terminal_received_api(): never {
+function terminal_received_api(bool $invoiceConnection=false): never {
     crone_require_admin();
     $table=terminal_invoices_access();
     $directory=terminal_received_directory((int)$table['terminalInvoiceCatalog']);
@@ -258,10 +283,24 @@ function terminal_received_api(): never {
     if ($method==='GET') {
         $id=terminal_invoice_id($_GET['id']??null);
         $q=is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,120) : '';
+        if ($invoiceConnection && (isset($_GET['id']) || isset($_GET['file']) || ($_GET['archive']??null)==='1')) {
+            $source=terminal_received_document($directory,$id,invoiceConnection:true);
+            if (isset($_GET['file']) || ($_GET['archive']??null)==='1') {
+                $index=$_GET['file']??null;
+                if ($index!==null && (!is_string($index) || !ctype_digit($index))) {
+                    throw new ApiError('not_found','Файл не найден.',404);
+                }
+                diadoc_invoice_connection_download($source,$index===null ? null : (int)$index,
+                    is_string($_GET['version']??null) ? $_GET['version'] : null);
+            }
+            json_response(terminal_received_row($table,$directory,$source,$q,invoiceConnection:true)
+                +['files'=>diadoc_invoice_connection_files($source)]);
+        }
         if ($id) json_response(terminal_received_row($table,$directory,terminal_received_document($directory,$id),$q));
-        json_response(terminal_received_list($table,$directory,$q,terminal_invoice_id($_GET['before']??null),($_GET['current']??null)==='1'));
+        json_response(terminal_received_list($table,$directory,$q,terminal_invoice_id($_GET['before']??null),
+            !$invoiceConnection && ($_GET['current']??null)==='1',$invoiceConnection));
     }
-    if ($method!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
+    if ($method!=='POST' || $invoiceConnection) throw new ApiError('method','Метод не поддерживается.',405);
     $input=wbody();
     $document=terminal_invoice_id($input['id']??null);
     $record=terminal_invoice_id($input['trip']??null);

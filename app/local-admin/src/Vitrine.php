@@ -921,7 +921,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $carrierRegisterView=false,bool $terminalInvoiceView=false,bool $terminalReceivedView=false): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $carrierRegisterView=false,bool $terminalInvoiceView=false,bool $terminalReceivedView=false,?string $diadocInvoiceTab=null): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
@@ -977,12 +977,12 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     try {
         if ($terminalInvoiceView) {
             require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
-            $data['table']=terminal_invoice_grid(isset($_GET['id']),$terminalReceivedView);
+            $data['table']=terminal_invoice_grid(isset($_GET['id']),$terminalReceivedView,$diadocInvoiceTab==='terminals');
             $data['preferences']=terminal_invoice_preferences($data['table']);
             $data['columns']=$data['table']['columns'];
             $data['palette']=workspace_palette();
         } elseif ($carrierRegisterView) {
-            $data['table']=workspace_carrier_register_grid(workspace_table('vyvoz'));
+            $data['table']=workspace_carrier_register_grid(workspace_table('vyvoz'),$diadocInvoiceTab==='carriers');
             $data['columns']=$data['table']['columns'];
             $data['palette']=workspace_palette();
         } elseif ($roleMatrixView) {
