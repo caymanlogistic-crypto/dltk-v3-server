@@ -77,10 +77,10 @@ function integration_ip_reports_check(array $keys,?callable $transport): array {
         }
     }
     $message=match ($outcome) {
-        'ok'=>'API ИП подтвердил доступ к обоим отчётам.',
+        'ok'=>'API ИП подтвердил доступ ко всем отчётам.',
         'credentials','forbidden'=>'API ИП отклонил токен или не открыл один из отчётов.',
         'configuration'=>'Проверьте адрес API и токен ИП Яковлева.',
-        'response'=>'API ИП не предоставил данные обоих отчётов в ожидаемом формате.',
+        'response'=>'API ИП вернул неполные или некорректные данные отчётов.',
         default=>'API ИП временно недоступен.',
     };
     return compact('outcome','message','checks');
