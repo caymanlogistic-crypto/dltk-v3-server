@@ -75,11 +75,11 @@ function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
         'rate'=>$rate,'gross'=>$grossMinor,'currency'=>(string)$payment['КодОКВ']];
 }
 
-function workspace_ezz_reply_driver(int $catalog,array $reply): string {
+function workspace_ezz_reply_driver(int $catalog,array $reply): ?array {
     $name=vitrine_catalog_key($reply['name']);
     $options=array_filter(vitrine_trip_driver_options($catalog),
         static fn(array $driver): bool=>vitrine_catalog_key($driver['name'])===$name);
-    if (!$name || !$options) return '';
+    if (!$name || !$options) return null;
     $ids=array_keys($options);
     $documents=workspace_driver_directory_documents($ids);
     $localPhones=workspace_fleet_driver_phone_values($ids);
@@ -89,13 +89,13 @@ function workspace_ezz_reply_driver(int $catalog,array $reply): string {
     foreach ($options as $id=>$option) {
         $license=preg_replace('/\D/u','',(string)($documents[$id]['values']['K']??''));
         if ($reply['license']!=='' && $license!=='') {
-            if ($license===$reply['license']) $matches[$id]=$option['value'];
+            if ($license===$reply['license']) $matches[$id]=$option;
             continue;
         }
         $phones=array_filter(array_map($phoneMatch,explode(', ',$localPhones[$id]??'')));
-        if (array_intersect($replyPhones,$phones)) $matches[$id]=$option['value'];
+        if (array_intersect($replyPhones,$phones)) $matches[$id]=$option;
     }
-    return count($matches)===1 ? reset($matches) : '';
+    return count($matches)===1 ? reset($matches) : null;
 }
 
 function workspace_ezz_reply_apply(array $table,array $trip,array $document,string $titleId,array $reply,
@@ -122,7 +122,7 @@ function workspace_ezz_reply_apply(array $table,array $trip,array $document,stri
         } catch (ApiError $error) {
             $db->exec('ROLLBACK TO SAVEPOINT ezz_apply_reply');
             WorkspaceActivityOperation::$current=$activity;
-            $message=mb_substr('Перенос требует проверки. '.$error->getMessage(),0,500);
+            $message=mb_substr('Перенос требует проверки. '.$error->publicMessage,0,500);
         } finally {
             $db->exec('RELEASE SAVEPOINT ezz_apply_reply');
         }
@@ -137,9 +137,10 @@ function workspace_ezz_reply_apply(array $table,array $trip,array $document,stri
 function workspace_ezz_reply_write(array $table,array $trip,string $titleId,array $reply): void {
     foreach (['O','P','Y'] as $field) workspace_require('field',$field,'edit',$table['id']);
     $links=workspace_trip_transport_links($table);
+    if (!isset($links['P'])) throw new ApiError('ezz_reply_driver','Справочник водителей недоступен.',409);
     foreach (['S','P'] as $field) workspace_require('catalog',(string)$links[$field]['id'],'view',$table['id']);
     $driver=workspace_ezz_reply_driver((int)$links['P']['id'],$reply);
-    if ($driver==='') throw new ApiError('ezz_reply_driver','Сопоставьте водителя со справочником.',409);
+    if ($driver===null) throw new ApiError('ezz_reply_driver','Сопоставьте водителя со справочником.',409);
     $vehicle=workspace_trip_transport_selection([
         'carrierId'=>(int)$trip['carrier_id'],'tractor'=>workspace_fleet_plate_key($reply['tractor']),
         'trailer'=>workspace_fleet_plate_key($reply['trailer']??''),
@@ -151,11 +152,13 @@ function workspace_ezz_reply_write(array $table,array $trip,string $titleId,arra
     $tripValues=$trip['values'];
     $cost=workspace_trip_amount_minor($tripValues['Y']??null);
     $vat=$tripValues['tripExpenseVatRate']??null;
-    foreach (['O'=>$vehicle,'P'=>$driver] as $field=>$value) {
-        $current=workspace_string($tripValues[$field]??'');
-        if ($current!=='' && vitrine_catalog_key($current)!==vitrine_catalog_key($value)) {
-            throw new ApiError('ezz_reply_existing','В рейсе уже сохранено другое назначение.',409);
-        }
+    $currentVehicle=workspace_string($tripValues['O']??'');
+    if ($currentVehicle!=='' && vitrine_catalog_key($currentVehicle)!==vitrine_catalog_key($vehicle)) {
+        throw new ApiError('ezz_reply_existing','В рейсе уже сохранена другая машина.',409);
+    }
+    if (workspace_string($tripValues['P']??'')!=='' && (int)wquery(
+        "SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$trip['id']])->fetchColumn()!==$driver['id']) {
+        throw new ApiError('ezz_reply_existing','Проверьте карточку назначенного водителя в рейсе.',409);
     }
     if (workspace_string($tripValues['Y']??'')!=='' && ($cost!==$reply['gross'] || $vat!==$reply['rate'])) {
         throw new ApiError('ezz_reply_expense','В рейсе уже сохранён другой расход или ставка НДС.',409);
@@ -170,7 +173,7 @@ function workspace_ezz_reply_write(array $table,array $trip,string $titleId,arra
             'editAction'=>'edit','expenseVat'=>['rate'=>$reply['rate'],'side'=>'gross'],
         ],table:$table,verifiedEzzExpenseRate:$reply['rate']);
     }
-    $values=array_filter(['O'=>$vehicle,'P'=>$driver],static fn(string $value,string $field): bool=>
+    $values=array_filter(['O'=>$vehicle,'P'=>$driver['value']],static fn(string $value,string $field): bool=>
         workspace_string($tripValues[$field]??'')==='',ARRAY_FILTER_USE_BOTH);
     if ($values) {
         $revisions=[];
