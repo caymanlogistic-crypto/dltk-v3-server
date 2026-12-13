@@ -19,7 +19,8 @@ const DIADOC_ORIGINAL_NEXT_PARTY='(?:покупатель|заказчик|гр�
 function diadoc_invoice_exclusion_source_sql(string $inn): string {
     $recognized='(SELECT recognized.seller_inn FROM diadoc_invoice_recognition recognized
         WHERE recognized.document_id=d.id AND recognized.archive_version=m.archive_version
-            AND recognized.recognition_version='.DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION.'
+            AND recognized.recognition_version BETWEEN '.DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION.'
+                AND '.DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION.'
             AND recognized.seller_conflict=0)';
     return diadoc_invoice_exclusion_sql("COALESCE($recognized,$inn)");
 }
