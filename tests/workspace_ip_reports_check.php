@@ -88,6 +88,60 @@ if (workspace_ip_report_decimal(null,'₽')!=='—' || workspace_ip_report_decim
     throw new RuntimeException('IP report formatting must preserve decimals and distinguish null from zero');
 }
 
+$rent='monthly-rent-invoices';
+$rentCatalog=['api_version'=>1,'reports'=>[ ['id'=>$rent,'schema_version'=>1,'parameters'=>[
+    'from'=>['default'=>'2026-09','format'=>'YYYY-MM'],'to'=>['default'=>'2027-01','format'=>'YYYY-MM'],
+]] ]];
+$rentAmounts=['issued_amount'=>'200.00','paid_amount'=>'100.00','erp_without_bank_amount'=>'50.00',
+    'waiting_amount'=>'0.00','overdue_amount'=>'30.00','review_amount'=>'20.00'];
+$rentMonth=['service_month'=>'2026-11','issued_count'=>1,'issued_before_month_count'=>1,
+    'settled_count'=>0,'waiting_count'=>0,'overdue_count'=>1,'review_count'=>0,'difference'=>'0.00',...$rentAmounts];
+$rentRow=[...$rentAmounts,'service_month'=>'2026-11','invoice_id'=>'demo-1','invoice_number'=>'ТЕСТ-1',
+    'invoice_date'=>'2026-10-28','contract_number'=>'Т-12','tenant'=>'Учебный арендатор','paid_amount'=>null,
+    'balance'=>null,'due_date'=>null,'status'=>'review','issued_before_month'=>true];
+$rentData=['currency'=>'RUB','as_of'=>'2026-12-13','months'=>[$rentMonth],'rows'=>[$rentRow],
+    'totals'=>['distinct_invoice_count'=>1,'difference'=>'0.00',...$rentAmounts],
+    'coverage'=>['invoices'=>null,'bank'=>['first_date'=>'2026-09-15','last_date'=>'2026-12-13','finished_at'=>null]],
+    'issues'=>[['service_months'=>[],'invoice_number'=>'ТЕСТ-2','tenant'=>null,'reason'=>'Не указан договор','included'=>false]]];
+$rentCalls=[];
+$rentSource=static function(string $suffix='') use (&$rentCalls,$rent,$rentCatalog,$rentData): array {
+    $rentCalls[]=$suffix;
+    if ($suffix==='') return $rentCatalog;
+    [$path,$query]=explode('?',$suffix,2);
+    if ($path!=='/'.$rent) throw new RuntimeException('Unexpected monthly rent endpoint');
+    parse_str($query,$parameters);
+    return ['api_version'=>1,'schema_version'=>1,'report_id'=>$rent,'parameters'=>$parameters,'data'=>$rentData];
+};
+$rentReport=workspace_ip_reports_page(['report'=>$rent],$rentSource);
+$november=workspace_ip_reports_page(['report'=>$rent,'from'=>'2026-11','to'=>'2026-11'],$rentSource);
+$twoYears=workspace_ip_reports_page(['report'=>$rent,'from'=>'2025-01','to'=>'2026-12'],$rentSource);
+if ($rentCalls!==['','/'.$rent.'?from=2026-09&to=2027-01','','/'.$rent.'?from=2026-11&to=2026-11',
+        '','/'.$rent.'?from=2025-01&to=2026-12'] || $rentReport['from']!=='2026-09'
+    || $november['data']['rows'][0]['paid_amount']!==null || $twoYears['data']['rows'][0]['balance']!==null) {
+    throw new RuntimeException('Monthly rent did not apply the inclusive period or preserve unknown amounts');
+}
+foreach ([['from'=>'2027-02'],['from'=>'2026-13'],['from'=>['2026-09']],['to'=>'2028-09']] as $invalidPeriod) {
+    try {
+        workspace_ip_reports_page(['report'=>$rent]+$invalidPeriod,$rentSource);
+        throw new RuntimeException('Invalid rental period accepted');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==422) throw $error;
+    }
+}
+foreach ([['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-10']+$rentRow]],
+    ['coverage'=>['bank'=>'invalid','invoices'=>null]],['issues'=>[['included'=>true,'reason'=>[]]]]] as $invalidRentData) {
+    try {
+        workspace_ip_reports_page(['report'=>$rent],static function(string $suffix='') use ($rentSource,$invalidRentData): array {
+            $response=$rentSource($suffix);
+            if ($suffix!=='') $response['data']=array_replace($response['data'],$invalidRentData);
+            return $response;
+        });
+        throw new RuntimeException('Malformed rent report accepted');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==503 || $error->publicCode!=='ip_report_unavailable') throw $error;
+    }
+}
+
 $ipReport=['month'=>'2026-11','months'=>['2026-11']];
 $ipSelected=$expenses;
 $ipCalculation=false;
