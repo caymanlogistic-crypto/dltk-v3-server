@@ -2,6 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Integrations.php';
+require_once __DIR__.'/WorkspaceCrone.php';
+
+const WORKSPACE_INTEGRATION_DIADOC_INVOICES_ROW=9;
 
 const WORKSPACE_INTEGRATION_ROWS=[
     1=>['provider'=>'telegram','title'=>'Telegram','fields'=>['B'=>['token','Токен бота']]],
@@ -50,6 +53,17 @@ function workspace_integration_grid_data(?array $requestedRows, bool $complete, 
             'rowIndex'=>$id, 'rowLabel'=>count($rowIds), 'values'=>$values, 'rowActions'=>true,
             'integration'=>$rowType+$state,
         ];
+    }
+    $job=crone_status(CRONE_DIADOC_INVOICES_JOB);
+    $id=WORKSPACE_INTEGRATION_DIADOC_INVOICES_ROW;
+    $values=['A'=>CRONE_DIADOC_INVOICES_TITLE,'B'=>(string)$job['minutes'],'C'=>'Реквизиты Контур.Диадока',
+        'D'=>$job['queued'] ? 'В очереди' : $job['outcome']];
+    if ($search==='' || mb_stripos(implode(' ',$values),$search)!==false) {
+        $rowIds[]=$id;
+        if ($complete || $requestedRows===null || in_array($id,$requestedRows,true)) {
+            $rows[]=['rowIndex'=>$id,'rowLabel'=>count($rowIds),'values'=>$values,
+                'crone'=>['key'=>CRONE_DIADOC_INVOICES_JOB,'title'=>CRONE_DIADOC_INVOICES_TITLE,'integration'=>true]+$job];
+        }
     }
     return [
         'table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>[],

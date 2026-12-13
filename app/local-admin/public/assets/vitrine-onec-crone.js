@@ -1,6 +1,6 @@
 'use strict';
 (window.VitrineViewLifecycle?.register ?? (start=>start()))(scope=>{
-  const table=document.querySelector('[data-vitrine-catalog="crone"] .vitrine-table');
+  const table=document.querySelector(':is([data-vitrine-catalog="crone"],[data-vitrine-catalog="integrations"]) .vitrine-table');
   if (!table) return;
 
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
