@@ -5,6 +5,7 @@ require_once __DIR__.'/IntegrationMail.php';
 require_once __DIR__.'/IntegrationOnec.php';
 require_once __DIR__.'/IntegrationKontur.php';
 require_once __DIR__.'/IntegrationDiadoc.php';
+require_once __DIR__.'/IntegrationIpReports.php';
 
 const INTEGRATION_FIELDS=[
     'telegram'=>['token'],
@@ -14,6 +15,7 @@ const INTEGRATION_FIELDS=[
     'onec-demo'=>['login','password'],
     'kontur-logistics'=>['apiKey'],
     'diadoc'=>['clientId','clientSecret','refreshToken'],
+    INTEGRATION_IP_REPORTS_PROVIDER=>['apiUrl','token'],
 ];
 const INTEGRATION_REQUIRED_FIELDS=[
     'telegram'=>['token'],
@@ -23,6 +25,7 @@ const INTEGRATION_REQUIRED_FIELDS=[
     'onec-demo'=>['login','password'],
     'kontur-logistics'=>['apiKey'],
     'diadoc'=>['clientId','clientSecret','refreshToken'],
+    INTEGRATION_IP_REPORTS_PROVIDER=>['apiUrl','token'],
 ];
 
 function integrations_superadmin(): bool {
@@ -71,6 +74,9 @@ function integrations_read(): array {
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max']) $state['onec-demo']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max','onec-demo']) $state['kontur-logistics']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max','onec-demo','kontur-logistics']) $state['diadoc']=$empty;
+    if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max','onec-demo','kontur-logistics','diadoc']) {
+        $state[INTEGRATION_IP_REPORTS_PROVIDER]=$empty;
+    }
     if (!is_array($state) || array_keys($state)!==array_keys(INTEGRATION_FIELDS)) integrations_storage_error();
     return $state;
 }
@@ -134,6 +140,7 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
         $valid=match ($provider) {
             'mail'=>integration_mail_field_valid($field,$value),
             'onec-demo'=>integration_onec_field_valid($field,$value),
+            INTEGRATION_IP_REPORTS_PROVIDER=>integration_ip_reports_field_valid($field,$value),
             default=>integration_key_valid($field,$value,$provider),
         };
         if (!$valid) {
@@ -196,6 +203,9 @@ function integrations_check(string $provider, int $version, ?callable $transport
     }
     if ($provider===INTEGRATION_DIADOC_PROVIDER) {
         return integrations_store_check($provider,$version,integration_diadoc_check($version)+['checkedAt'=>gmdate('c')]);
+    }
+    if ($provider===INTEGRATION_IP_REPORTS_PROVIDER) {
+        return integrations_store_check($provider,$version,integration_ip_reports_check($keys,$transport)+['checkedAt'=>gmdate('c')]);
     }
     $outcome='ok';
     $message=match($provider) {
@@ -287,6 +297,13 @@ function integrations_route(string $path, ?callable $transport=null, ?callable $
                 $check['outcome'],$duration,['provider'=>$provider,'operation'=>'check','url'=>INTEGRATION_DIADOC_API],[
                     ['resource'=>'Ящики организации','outcome'=>$check['outcome'],'tls'=>$check['outcome']==='ok','durationMs'=>$duration],
                 ]);
+        }
+        if ($provider===INTEGRATION_IP_REPORTS_PROVIDER) {
+            require_once __DIR__.'/IntegrationConnectionJournal.php';
+            $actor=workspace_current_user();
+            $check=$settings['lastCheck'];
+            integration_connection_journal_add((int)$actor['id'],$actor['name'],'Интеграции · '.INTEGRATION_IP_REPORTS_TITLE,
+                $check['outcome'],(int)((hrtime(true)-$checkStarted)/1000000),['provider'=>$provider,'operation'=>'check'],$check['checks']);
         }
     } else {
         throw new ApiError('integration_input','Укажите действие интеграции.',422);

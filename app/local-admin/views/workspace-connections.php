@@ -37,13 +37,15 @@ $utc=new DateTimeZone('UTC');
         $transport=$settings['transport']??'vpn';
         $provider=$settings['provider']??null;
         $kontur=in_array($provider,[INTEGRATION_KONTUR_PROVIDER,INTEGRATION_DIADOC_PROVIDER],true);
+        $ipReports=$provider===INTEGRATION_IP_REPORTS_PROVIDER;
         $providerTitle=match ($provider) {
             INTEGRATION_KONTUR_PROVIDER=>INTEGRATION_KONTUR_TITLE,
             INTEGRATION_DIADOC_PROVIDER=>INTEGRATION_DIADOC_TITLE,
+            INTEGRATION_IP_REPORTS_PROVIDER=>INTEGRATION_IP_REPORTS_TITLE,
             default=>'1С ДЛТК (Демо)',
         };
         $sync=($settings['operation']??null)==='sync';
-        $parameters=$kontur ? ['API'=>trim(($settings['method']??'').' '.($settings['url']??INTEGRATION_DIADOC_API)), 'Подключение'=>'Прямое HTTPS'] : [
+        $parameters=$ipReports ? ['API'=>'GET /api/v1/reports','Доступ'=>'Чтение отчётов'] : ($kontur ? ['API'=>trim(($settings['method']??'').' '.($settings['url']??INTEGRATION_DIADOC_API)), 'Подключение'=>'Прямое HTTPS'] : [
             'OData'=>$settings['method'].' '.$settings['url'],
             'Логин 1С'=>$settings['odataLogin']?:'—',
             'Подключение'=>match ($transport) {
@@ -51,8 +53,8 @@ $utc=new DateTimeZone('UTC');
                 'vpn'=>'OpenVPN',
                 default=>'Режим не настроен',
             },
-        ];
-        if (!$kontur && $transport==='vpn') $parameters+=[
+        ]);
+        if (!$kontur && !$ipReports && $transport==='vpn') $parameters+=[
             'Профиль OpenVPN'=>($settings['profile']??'')?:'—',
             'Сервер VPN'=>($settings['remote']??'')?:'—',
             'Логин VPN'=>($settings['vpnLogin']??'')?:'—',

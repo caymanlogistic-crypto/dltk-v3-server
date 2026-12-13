@@ -921,12 +921,13 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false): void {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=$onecView===null && !$analyticsView && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
+    $tripViewFragment=$onecView===null && !$analyticsView && !$ipReportsView
+        && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
         if (($_GET['table']??null)!=='vyvoz' || isset($_GET['catalog']) || isset($_GET['quickCatalog'])
@@ -941,10 +942,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     $error = null;
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
-        $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics',
+        $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics', $ipReportsView=>'ip-reports',
         default=>vitrine_directory_requested(),
     };
-    $embeddedCatalog = $onecView===null && !$analyticsView && isset($_GET['quickCatalog']);
+    $embeddedCatalog = $onecView===null && !$analyticsView && !$ipReportsView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {
@@ -974,6 +975,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'role-access','title'=>'Права доступа','directoryKey'=>'role-access','columns'=>[]];
         } elseif ($analyticsView) {
             $data['table']=['id'=>0,'slug'=>'analytics','title'=>'Сводный отчёт','directoryKey'=>'analytics','columns'=>[]];
+        } elseif ($ipReportsView) {
+            $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
+            require_once __DIR__.'/WorkspaceIpReports.php';
+            $ipReport=workspace_ip_reports_page($_GET);
         } else {
             $data = $directory ? workspace_column_filtered_directory($directory)
                 : vitrine_apply_trip_view(vitrine_data(archive:($_GET['archive']??null)==='1'));
