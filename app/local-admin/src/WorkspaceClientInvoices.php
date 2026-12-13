@@ -665,6 +665,10 @@ function client_invoice_delete_individual(array $client,int $expected): array {
 function client_invoice_api(string $method): never {
     if (!in_array($method,['GET','POST'],true)) throw new ApiError('method','Метод не поддерживается.',405);
     $input=$method==='POST' ? wbody(4000000) : $_GET;
+    $billingRead=$method==='GET' && (($input['billingRequisites']??null)==='1' || ($input['billingSource']??null)==='1');
+    $billingWrite=$method==='POST' && in_array($input['action']??null,['billingRequisites','billingService'],true);
+    if ($billingRead) workspace_role_matrix_require('trip.billing.view');
+    if ($billingWrite) workspace_role_matrix_require('trip.billing.prepare');
     if ($method==='GET' && isset($input['companySearch'])) {
         json_response(['companies'=>client_invoice_companies(client_invoice_text($input['companySearch'],100,'Поиск компании'))]);
     }
@@ -690,8 +694,7 @@ function client_invoice_api(string $method): never {
             json_response(['products'=>(object)($search==='' && ($input['browse']??null)!=='1'
                 ? [] : client_invoice_products(null,$search))]);
         }
-        $billing=($input['billingRequisites']??null)==='1' || ($input['billingSource']??null)==='1';
-        $state=client_invoice_state($client,$input['buyer']??null,tripBilling:$billing);
+        $state=client_invoice_state($client,$input['buyer']??null,tripBilling:$billingRead);
         if (($input['billingSource']??null)==='1') {
             $ids=array_values(array_unique(array_column($state['invoiceLines'],'product')));
             $state['billingProducts']=(object)client_invoice_products($ids);
