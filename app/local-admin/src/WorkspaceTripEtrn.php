@@ -52,7 +52,9 @@ function workspace_trip_etrn_owner(array $table,array $record): string {
     if (!workspace_can('field','AA','view',$table['id'])) return 'unknown';
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $assigned=$values['tripEtrnIssuer']??null;
-    if (is_string($assigned) && isset(WORKSPACE_ETRN_ISSUERS[$assigned])) return $assigned;
+    if (is_string($assigned) && isset(WORKSPACE_ETRN_ISSUERS[$assigned])) {
+        return workspace_can('field','DX','view',$table['id']) ? $assigned : 'unknown';
+    }
     $text=workspace_string($values['AA']??'');
     $catalogId=vitrine_catalog_links($table)['AA']['id']??null;
     $profile=[];
