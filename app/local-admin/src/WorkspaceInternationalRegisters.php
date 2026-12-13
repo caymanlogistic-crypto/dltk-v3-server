@@ -25,8 +25,35 @@ function workspace_international_inline_choices(array $table,string $field,?arra
 
 function workspace_international_register_columns(string $view): array {
     static $schema;
-    $schema??=json_decode(file_get_contents(__DIR__.'/international-registers.json'),true,512,JSON_THROW_ON_ERROR);
+    if ($schema===null) {
+        $schema=json_decode(file_get_contents(__DIR__.'/international-registers.json'),true,512,JSON_THROW_ON_ERROR);
+        foreach ($schema as &$columns) {
+            foreach ($columns as $index=>&$column) $column['displayLetter']=column_letter($index+1);
+            unset($column);
+        }
+        unset($columns);
+    }
     return $schema[$view];
+}
+
+function workspace_international_register_layout(array $table): array {
+    $view=$table['slug']===WORKSPACE_INTERNATIONAL_TABLE ? 'main' : 'req';
+    $stored=array_column($table['columns'],null,'letter');
+    $ordered=$hidden=[];
+    foreach (workspace_international_register_columns($view) as $column) {
+        $field=$column['letter'];
+        if (!isset($stored[$field])) continue;
+        $ordered[]=$column;
+        unset($stored[$field]);
+        if (!empty($column['hiddenByDefault'])) $hidden[]=$field;
+    }
+    $table['columns']=[...$ordered,...array_values($stored)];
+    if ($hidden) {
+        $table['defaultHiddenColumns']=$hidden;
+        $table['columnVisibilityNewHidden']=$hidden;
+        $table['columnVisibilityVersion']=1;
+    }
+    return $table;
 }
 
 function workspace_international_new_request(array $table,array $values): array {
