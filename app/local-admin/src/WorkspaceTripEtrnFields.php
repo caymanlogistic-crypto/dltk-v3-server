@@ -337,7 +337,7 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
 }
 
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
-    ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null): array {
+    ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null,bool $freshObservers=false): array {
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -425,16 +425,29 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $observerDetails=[];
     $observerLabel=$read('AG');
     $observerLink=$links['AG']??null;
-    if ($observerLabel!=='' && $observerLink && workspace_can('catalog',(string)$observerLink['id'],'view',$table['id'])) {
+    if ($observerLink && workspace_can('field','AG','view',$table['id'])
+        && workspace_can('catalog',(string)$observerLink['id'],'view',$table['id'])) {
         $ids=workspace_trip_ordered_party_ids('AG',$values,(int)($references['AG']??0));
-        $profiles=workspace_edo_party_profiles($observerLink['id']);
-        $directory=workspace_trip_ordered_party_directory($observerLink['id']);
+        $profiles=$ids ? workspace_edo_party_profiles($observerLink['id'],$freshObservers) : [];
+        $directory=$ids ? workspace_trip_ordered_party_directory($observerLink['id'],$freshObservers) : [];
         $showOperator=workspace_can('field',WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,'view',$table['id']);
         foreach ($ids as $id) {
             $party=$directory[$id]??null;
-            if (!$party || !workspace_trip_ordered_party_available('AG',$party)) continue;
-            $observerDetails[]=['label'=>$party['label'],'inn'=>$profiles[$id]['B']??'',
+            if (!$party || !workspace_trip_ordered_party_available('AG',$party)) {
+                if ($diadoc) $observerDetails[]=['label'=>$party['label']??'Наблюдатель','inn'=>'','operator'=>'','unavailable'=>true];
+                continue;
+            }
+            $profile=$profiles[$id]??[];
+            $observer=['label'=>$party['label'],'inn'=>$profile['B']??'',
                 'operator'=>$showOperator ? $party['operator'] : ''];
+            if ($diadoc) {
+                $observer+=array_filter([
+                    'kpp'=>$profile['C']??'',
+                    'participantId'=>$profile['F']??'',
+                    'operatorCode'=>$showOperator ? strtoupper($profile['operatorCode']??'') : '',
+                ],static fn(string $value): bool=>$value!=='');
+            }
+            $observerDetails[]=$observer;
         }
         if (!$ids) {
             preg_match_all('/(?<!\d)(?:\d{12}|\d{10})(?!\d)/',$observerLabel,$numbers);
