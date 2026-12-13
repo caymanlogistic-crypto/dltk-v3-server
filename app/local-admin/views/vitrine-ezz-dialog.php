@@ -10,7 +10,7 @@
     <div class="modal-body">
       <p data-ezz-status role="status"></p>
       <p class="vitrine-editor-error" data-ezz-error role="alert" hidden></p>
-      <a class="vitrine-tariff-back" data-ezz-provider target="_blank" rel="noopener" hidden>Открыть учебный черновик</a>
+      <a class="vitrine-tariff-back" data-ezz-provider tabindex="0" target="_blank" rel="noopener" hidden>Открыть учебный черновик</a>
       <section class="vitrine-invoice-party" data-ezz-history aria-labelledby="ezz-history-title" hidden>
         <h3 id="ezz-history-title">История ЭЗЗ</h3>
         <table class="ws-table" aria-labelledby="ezz-history-title">

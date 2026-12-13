@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS trip_ezz_carrier_replies (
   post_attempted BOOLEAN NOT NULL DEFAULT FALSE,
   post_content MEDIUMTEXT NULL,
   review_draft_json JSON NULL,
+  review_kind ENUM('rejected','conflict') NULL,
   original_title_file VARCHAR(255) NULL,
   original_draft_id VARCHAR(128) NULL,
   title_id VARCHAR(128) NULL,

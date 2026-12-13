@@ -16,7 +16,7 @@ function workspace_ezz_capture_reply_snapshot(array $trip): void {
     $snapshot=workspace_ezz_trip_snapshot($trip);
     wquery('INSERT INTO trip_ezz_carrier_replies(record_id,trip_snapshot,pending_trip_snapshot) VALUES (?,?,?)
         ON DUPLICATE KEY UPDATE pending_trip_snapshot=VALUES(pending_trip_snapshot),
-        post_attempted=FALSE,post_content=NULL,review_draft_json=NULL',
+        post_attempted=FALSE,post_content=NULL,review_draft_json=NULL,review_kind=NULL',
         [$trip['id'],$snapshot,$snapshot]);
 }
 

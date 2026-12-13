@@ -194,15 +194,16 @@ function workspace_ezz_endpoint(string $method): never {
     $document=workspace_ezz_document($id);
     $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
     $queue=workspace_ezz_diadoc_enabled()
-        ? wquery('SELECT post_attempted,review_draft_json FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
+        ? wquery('SELECT post_attempted,review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
     $pendingRemote=!empty($document['pending_json']) && !empty($queue['post_attempted']);
     $reviewDraft=workspace_ezz_version($queue['review_draft_json']??null);
-    $canEdit=$canPrepare && workspace_ezz_transport_enabled() && !$pendingRemote && !$reviewDraft
+    $reviewKind=$queue['review_kind']??null;
+    $canEdit=$canPrepare && workspace_ezz_transport_enabled() && !$pendingRemote && $reviewKind!=='conflict'
         && workspace_ezz_restriction($trip)==='' && ($document===null || $document['state']===null || $document['state']==='draft');
     $sources=workspace_ezz_source_snapshot($table,$trip);
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
-        : ($document ? workspace_ezz_document_version($document) : null);
-    $fields=$reviewDraft['data']??$saved['data']??$sources['data'];
+        : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
+    $fields=$saved['data']??$sources['data'];
     $errors=workspace_ezz_validate($fields);
     $stamp=$sources['stamp']??null;
     $changes=$canEdit && $saved ? workspace_ezz_source_changes($saved['source']['revision']??null,$stamp['revision']) : [];
@@ -225,7 +226,11 @@ function workspace_ezz_endpoint(string $method): never {
         'sourceNotes'=>$canEdit ? (object)$sources['notes'] : (object)[],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
-        'sourceMessage'=>$reviewDraft ? 'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.' : ($reply ?: ''),
+        'sourceMessage'=>match ($reviewKind) {
+            'conflict'=>'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.',
+            'rejected'=>'Контур не принял эту версию. Ввод сохранён для исправления.',
+            default=>$reply ?: '',
+        },
         'pendingRemote'=>$canPrepare && $pendingRemote,
         'remoteReview'=>$reviewDraft!==null,
         'remoteRefresh'=>$canPrepare && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
@@ -267,14 +272,16 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
         $initial=$sources['data'];
         $document=workspace_ezz_document($recordId,true);
-        if ($remote && (bool)wquery('SELECT review_draft_json IS NOT NULL FROM trip_ezz_carrier_replies WHERE record_id=?',
-            [$recordId])->fetchColumn()) {
+        $queue=$remote ? wquery('SELECT review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',
+            [$recordId])->fetch() : false;
+        if (($queue['review_kind']??null)==='conflict') {
             throw new ApiError('ezz_external_version','Сверьте актуальный документ в Контуре. Ваш ввод сохранён.',409);
         }
         $state=$document['state']??null;
         $saved=$document ? workspace_ezz_document_version($document) : null;
-        $savedData=$saved['data']??$initial;
-        $changes=$saved ? workspace_ezz_source_changes($saved['source']['revision']??null,$stamp['revision']) : [];
+        $formVersion=workspace_ezz_version($queue['review_draft_json']??null)??$saved;
+        $savedData=$formVersion['data']??$initial;
+        $changes=$formVersion ? workspace_ezz_source_changes($formVersion['source']['revision']??null,$stamp['revision']) : [];
         $sourceCount=count($initial['points']);
         $submittedPoints=$input['data']['points']??null;
         $pointCount=is_array($submittedPoints) && count($submittedPoints)===$sourceCount
@@ -291,7 +298,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             throw new ApiError('ezz_changed','Черновик уже изменился. Откройте его заново.',409);
         }
         if ($changes) {
-            $review=workspace_ezz_review_token($document,$saved['source'],$stamp);
+            $review=workspace_ezz_review_token($document,$formVersion['source'],$stamp);
             if (($input['sourceReview']??null)!==$review) workspace_ezz_check_source_revision($changes);
         }
         $errors=workspace_ezz_validate($payload);
@@ -299,7 +306,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             && $payload['carrierInn']!==$initial['carrierInn']) {
             $errors['carrierBox']='Ящик из архива принадлежит другому ИНН. Укажите ящик перевозчика.';
         }
-        if ($changes) $errors=workspace_ezz_review_errors($payload,$saved,$sources,$changes,$input['verifiedFields']??null)+$errors;
+        if ($changes) $errors=workspace_ezz_review_errors($payload,$formVersion,$sources,$changes,$input['verifiedFields']??null)+$errors;
         if ($state!==null && $payload['shipperBox']!==$savedData['shipperBox']) {
             $errors['shipperBox']='Ящик указан при создании черновика.';
         }

@@ -126,15 +126,15 @@ function workspace_ezz_diadoc_save(int $id,string $operation,int $expected,array
     }
 }
 
-function workspace_ezz_diadoc_discard_pending(int $id,int $expected,array $wanted,bool $keepForReview=false): void {
-    workspace_transaction(static function() use ($id,$expected,$wanted,$keepForReview): void {
+function workspace_ezz_diadoc_discard_pending(int $id,int $expected,array $wanted,string $reviewKind): void {
+    workspace_transaction(static function() use ($id,$expected,$wanted,$reviewKind): void {
         $document=workspace_ezz_document($id,true);
         if ($document && (int)$document['revision']===$expected
             && workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) {
             wquery('UPDATE trip_ezz_documents SET pending_json=NULL WHERE record_id=?',[$id]);
             wquery('UPDATE trip_ezz_carrier_replies SET pending_trip_snapshot=NULL,post_attempted=FALSE,
-                post_content=NULL,review_draft_json=? WHERE record_id=?',
-                [$keepForReview ? workspace_ezz_version_json($wanted) : null,$id]);
+                post_content=NULL,review_draft_json=?,review_kind=? WHERE record_id=?',
+                [workspace_ezz_version_json($wanted),$reviewKind,$id]);
         }
     });
 }
@@ -161,7 +161,7 @@ function workspace_ezz_diadoc_send_pending(int $id,string $operation,int $expect
                 workspace_ezz_diadoc_xml($data),2_000_000);
         }
     } catch (IntegrationServiceError $error) {
-        if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted);
+        if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected');
         throw new ApiError('ezz_diadoc','Контур не сформировал титул. '.$error->getMessage(),502);
     }
     $start=workspace_transaction(static function() use ($id,$expected,$wanted,$xml): bool {
@@ -182,11 +182,11 @@ function workspace_ezz_diadoc_send_pending(int $id,string $operation,int $expect
         }
     } catch (IntegrationServiceError $error) {
         if ($error->httpStatus===409) {
-            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,true);
+            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'conflict');
             throw new ApiError('ezz_external_version','Контур уже преобразовал или заменил черновик. Ваш ввод сохранён для сверки.',409);
         }
         if (in_array($error->httpStatus,[400,422],true) || (!$wasAttempted && in_array($error->httpStatus,[401,403],true))) {
-            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted);
+            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected');
             throw new ApiError('ezz_diadoc','Контур не принял черновик. '.$error->getMessage(),422);
         }
         throw new ApiError('ezz_pending','Контур ещё сохраняет черновик или ответ потерян. Откройте заявку для проверки.',409);
