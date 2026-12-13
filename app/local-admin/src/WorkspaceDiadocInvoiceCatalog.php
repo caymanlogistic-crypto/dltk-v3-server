@@ -134,7 +134,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
         $count=count($matches[$document['id']]??[]);
         $hasRegister=(bool)($flags & DIADOC_REGISTER_IN_PACKAGE) || $count===1;
         $document['needsRegister']=!$hasRegister && (($flags & (DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_AMBIGUOUS)) || $count>1);
-        if ($document['archive'] && !$hasRegister && !$document['needsRegister']) {
+        if ($document['archive'] && !$hasRegister) {
             $preview=diadoc_invoice_presentation_single($row);
             if ($preview!==null) {
                 $document['previewUrl']=app_url_path('/api/diadoc-invoices?'.http_build_query([
