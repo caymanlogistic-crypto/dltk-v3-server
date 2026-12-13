@@ -90,6 +90,16 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             <?php foreach ($columns as $column): ?>
             <?php
               $letter = $column['letter'];
+              if (!empty($column['tripEtrnIssuer'])):
+            ?>
+            <td data-edit-cell data-row="<?= (int)$row['rowIndex'] ?>" data-column="DX" data-kind="text"
+                data-label="Оформитель ЭТрН" aria-readonly="true" data-readonly-cell="" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
+              <?php if (!empty($row['recordId']) && $selectableSavedRows && !$exportTripValues): ?>
+              <button type="button" data-trip-etrn-record="<?= (int)$row['recordId'] ?>" data-trip-etrn-issuer
+                      aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DX']) ?></button>
+              <?php else: ?><?= $escape($row['values']['DX']??'') ?><?php endif; ?>
+            </td>
+            <?php continue; endif;
               if (($data['table']['tripView']??null)==='etrn'):
               $cellStyle=$letter==='DY' && !$exportTripValues && !empty($row['catalogFills']['DY'])
                   ? '--catalog-fill: '.$row['catalogFills']['DY'] : '';

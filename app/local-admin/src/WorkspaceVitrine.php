@@ -203,6 +203,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $terminalTotalsRequested=$terminalTotalColumns && ($projecting
         ? array_intersect_key($terminalTotalColumns,$filterColumns)!==[] : ($_GET['tripView']??null)==='counterparty-settlements');
     $visibleFields=array_fill_keys(array_column($columns,'letter'),true);
+    $readEtrnIssuer=$isAvtovyvoz && !$archive && isset($visibleFields['DX'])
+        && in_array($_GET['tripView']??'',['','main'],true);
     $readTripLogist=$isAvtovyvoz && isset($visibleFields['AM']) && (!$projecting || isset($filterColumns['AM']));
     $editTripLogist=$readTripLogist && !$projecting && !$archive;
     $invoiceMargins=$isAvtovyvoz && ($projecting || ($_GET['tripView']??null)==='counterparty-settlements')
@@ -520,6 +522,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $rows=[];foreach($records as $r){
         $values=json_decode($r['values_json'],true);$baseline=json_decode($r['baseline_json'],true);
+        $etrnIssuer=$values['tripEtrnIssuer']??null;
+        unset($values['tripEtrnIssuer']);
         $tripVehicleBrands=$values['tripVehicleBrands']??null;
         unset($values['tripVehicleBrands']);
         $imported=isset($r['import_display']) ? json_decode($r['import_display'],true,512,JSON_THROW_ON_ERROR) : null;
@@ -737,6 +741,11 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             ? array_fill_keys(array_keys(array_intersect_key($visibleFields,WORKSPACE_TRIP_TERMINAL_FIELDS)),
                 WORKSPACE_TRIP_TERMINAL_FIELDS_PLACEHOLDER) : [];
         $displayValues=array_replace($values,$terminalPlaceholders);
+        if ($readEtrnIssuer) {
+            $displayValues['DX']=(int)$r['id']>0 ? match($etrnIssuer) {
+                'dltk'=>'ДЛТК','client'=>'Клиент',default=>'Выбрать',
+            } : '';
+        }
         if ($projecting) {
             $projection=array_intersect_key($displayValues,$filterColumns,$visibleFields);
             if (!$terminalFieldsBlocked && $clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;

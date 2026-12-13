@@ -180,6 +180,8 @@ function workspace_history_catalog_requisites(mixed $value): mixed {
 
 function workspace_history_event(array $r,bool $fleetDocuments,bool $perService=false): ?array {
     if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))return null;
+    if ($r['category']==='trip-etrn-issuer' && (!workspace_role_matrix_can('trip.etrn')
+        || !workspace_history_field_visible($r,'AA'))) return null;
     if ($r['field_key'] !== null && $r['table_id'] && !workspace_history_field_visible($r,$r['field_key'])) return null;
     if ($r['table_slug']==='vyvoz') {
         if ($r['field_key']==='A' && !workspace_can('field','A','view',(int)$r['table_id'])) return null;

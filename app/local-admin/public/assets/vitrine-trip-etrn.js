@@ -76,6 +76,7 @@
     consigneeEdo:'Из справочника «Контрагенты ЭДО».',
     customerContract:'Из действующего договора заказчика.',
   };
+  const issuerOptions = [{value:'dltk',label:'ДЛТК'},{value:'client',label:'Клиент'}];
 
   function node(tag, content, className) {
     const element = document.createElement(tag);
@@ -87,6 +88,7 @@
   async function getResult(state, body) {
     const url = new URL(dialog.dataset.etrnUrl, location.href);
     url.searchParams.set('recordId',state.recordId);
+    if (state.issuerOnly) url.searchParams.set('issuerOnly','1');
     const options = {signal: state.controller.signal};
     if (body) Object.assign(options, {
       method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(body),
@@ -97,6 +99,25 @@
       throw Object.assign(new Error(result.error?.message ?? 'Не удалось прочитать данные ЭТрН.'),
         {status:response.status,field:result.error?.details?.field,reopened:result.error?.details?.reopened,
           reviewSources:result.error?.details?.reviewSources});
+    }
+    return result;
+  }
+
+  async function loadForm(state) {
+    let result = await getResult(state);
+    let skipped = false;
+    if (!state.issuerOnly && result.partySyncKey && active===state) {
+      try {
+        const sync = await getResult(state,{intent:'syncParties',key:result.partySyncKey});
+        skipped = Boolean(sync.skipped);
+        result = await getResult(state);
+      } catch (problem) {
+        if (problem.status===409 && active===state) result = await getResult(state);
+        else skipped = true;
+      }
+    }
+    if (skipped && active===state) {
+      window.PlanexNotifications?.show({tone:'warning',message:'Проверьте связанные карточки. Часть реквизитов не записалась в справочник.'});
     }
     return result;
   }
@@ -152,11 +173,10 @@
     summary.textContent = ['Рейс '+result.row,result.container,date,result.trial ? 'Учебный контур' : ''].filter(Boolean).join(' · ');
     summary.hidden = false;
     status.textContent = result.statusLabel;
+    state.issuerPicker = null;
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
-    if (result.owner==='unknown' && !result.cancelled) {
-      status.append(node('small',' · Сверьте грузоотправителя в «Основном». Если поле недоступно, передайте номер рейса ответственному.','cell-muted'));
-    }
+    if (result.diadocUnavailable && !state.issuerOnly) status.append(node('small',' · Диадок не отвечает','cell-muted'));
     status.hidden = !status.textContent;
     renderActions(state);
     save.textContent = result.phase==='pending' ? 'Проверить создание' : result.diadoc ? 'Создать черновик в Диадоке' : 'Сохранить черновик';
@@ -180,6 +200,23 @@
       history.append(item);
     }
     renderTitle(state);
+    if (state.issuerOnly || result.owner==='unknown' && result.issuerEditable) {
+      if (result.issuerEditable) {
+        const initial = issuerOptions.some(option=>option.value===result.owner) ? result.owner : '';
+        const picker = window.VitrineSelect.create(issuerOptions,initial,{searchable:false,showLabels:true,floating:true});
+        picker.field.id = 'trip-etrn-issuer';
+        picker.field.setAttribute('aria-required','true');
+        picker.field.setAttribute('aria-label','Оформитель ЭТрН');
+        const wrap = node('div',null,'vitrine-invoice-party');
+        const label = node('label','Оформитель ЭТрН *','field-label');
+        label.htmlFor = picker.field.id;
+        wrap.append(label,picker.element);
+        fields.append(wrap);
+        state.issuerPicker = picker;
+      }
+      renderActions(state);
+      return;
+    }
     if (!result.editable) {
       if (result.phase==='local' && !result.trial) status.textContent += ' · внешний черновик недоступен';
       const cargo = [['Мест в строке груза',result.mirroredCargo?.cargoPlaces],
@@ -196,6 +233,13 @@
 
   function renderActions(state) {
     const confirming = Boolean(state.confirmDiscard);
+    if (state.issuerOnly || state.issuerPicker) {
+      close.textContent = state.issuerPicker ? 'Отмена' : 'Закрыть';
+      save.textContent = 'Сохранить оформителя';
+      save.hidden = !state.issuerPicker;
+      discard.hidden = discardConfirm.hidden = true;
+      return;
+    }
     close.textContent = confirming || state.result.editable ? 'Отмена' : 'Закрыть';
     save.hidden = confirming || (!state.result.editable && !state.result.canRetry);
     discard.hidden = confirming || !state.result.canDiscard;
@@ -344,7 +388,12 @@
 
   function updateRow(state,result) {
     const button = document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]');
-    if (!button || !result.statusCell) return;
+    if (!button) return;
+    if (state.issuerOnly) {
+      button.textContent = issuerOptions.find(option=>option.value===result.issuer)?.label ?? 'Выбрать';
+      return;
+    }
+    if (!result.statusCell) return;
     button.textContent = result.statusCell.label;
     const cell = button.closest('td');
     if (result.statusCell.fill) cell.style.setProperty('--catalog-fill',result.statusCell.fill);
@@ -367,7 +416,8 @@
   }
 
   async function open(button) {
-    const state = {recordId:button.dataset.tripEtrnRecord,button,controller:new AbortController(),busy:false};
+    const state = {recordId:button.dataset.tripEtrnRecord,issuerOnly:button.hasAttribute('data-trip-etrn-issuer'),
+      button,controller:new AbortController(),busy:false};
     active = state;
     status.textContent = 'Загрузка…';
     summary.hidden = false;
@@ -378,28 +428,19 @@
     close.removeAttribute('aria-describedby');
     fields.hidden = false;
     fields.replaceChildren();
-    dialog.querySelector('h2').textContent = 'ЭТрН · Т1';
+    dialog.querySelector('h2').textContent = state.issuerOnly ? 'Оформитель ЭТрН' : 'ЭТрН · Т1';
     dialog.showModal();
     status.focus();
     try {
-      let result = await getResult(state);
-      let partyWarning = false;
-      if (result.partySyncKey && active===state) {
-        try {
-          const sync = await getResult(state,{intent:'syncParties',key:result.partySyncKey});
-          partyWarning = Boolean(sync.skipped);
-          result = await getResult(state);
-        } catch (problem) {
-          if (problem.status===409 && active===state) result = await getResult(state);
-          else partyWarning = true;
-        }
-      }
+      const result = await loadForm(state);
       if (active!==state) return;
       render(state,result);
-      if (partyWarning) window.PlanexNotifications?.show({tone:'warning',message:'Проверьте связанные карточки. Часть реквизитов не записалась в справочник.'});
-      (state.inputs.values().next().value?.input ?? (status.hidden ? close : status)).focus();
+      (state.issuerPicker?.field ?? state.inputs.values().next().value?.input ?? (status.hidden ? close : status)).focus();
     } catch (problem) {
-      if (active===state) showError(problem.message,state.inputs?.get(problem.field)?.input);
+      if (active===state) {
+        status.hidden = true;
+        showError(problem.message,state.inputs?.get(problem.field)?.input);
+      }
     }
   }
 
@@ -411,7 +452,7 @@
   form.addEventListener('change',refreshProgress);
   document.addEventListener('click',event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || dialog.open) return;
-    const cell = event.target.closest('[data-edit-cell][data-column="DY"]');
+    const cell = event.target.closest('[data-edit-cell]:is([data-column="DY"],[data-column="DX"])');
     const button = cell?.querySelector('[data-trip-etrn-record]');
     if (!button) return;
     event.preventDefault();
@@ -421,7 +462,7 @@
   },{...events,capture:true});
   document.addEventListener('keydown',event => {
     const target = event.target.closest('[data-trip-etrn-record]');
-    const cell = event.target.closest('[data-edit-cell][data-column="DY"]');
+    const cell = event.target.closest('[data-edit-cell]:is([data-column="DY"],[data-column="DX"])');
     const button = target ?? cell?.querySelector('[data-trip-etrn-record]');
     const activate = target ? ['Enter',' '].includes(event.key) : event.key==='Enter';
     if (button && activate && !dialog.open) {
@@ -460,7 +501,7 @@
 
   scope?.repeat(async () => {
     const state = active;
-    if (!state?.result || state.busy || state.confirmDiscard || state.result.editable || state.result.canRetry) return;
+    if (!state?.result || state.busy || state.issuerOnly || state.issuerPicker || state.confirmDiscard || state.result.editable || state.result.canRetry) return;
     try {
       const current = await getResult(state);
       if (active!==state || state.busy || state.confirmDiscard
@@ -480,7 +521,34 @@
   form.addEventListener('submit',async event => {
     event.preventDefault();
     const state = active;
-    if (!state?.result || state.busy || state.confirmDiscard || (!state.result.editable && !state.result.canRetry)) return;
+    if (!state?.result || state.busy || state.confirmDiscard) return;
+    if (state.issuerPicker) {
+      const issuer = state.issuerPicker.resolveValue();
+      if (!issuer) {
+        showError('Выберите, кто оформляет ЭТрН.',state.issuerPicker.field);
+        return;
+      }
+      error.hidden = true;
+      state.busy = save.disabled = close.disabled = true;
+      try {
+        await getResult(state,{intent:'setIssuer',issuer,previous:state.result.issuer});
+        if (active!==state) return;
+        const result = await loadForm(state);
+        if (active!==state) return;
+        updateRow(state,result);
+        if (state.issuerOnly) dialog.close();
+        else {
+          render(state,result);
+          (state.inputs.values().next().value?.input ?? status).focus();
+        }
+      } catch (problem) {
+        if (active===state) showError(problem.message,state.issuerPicker?.field);
+      } finally {
+        state.busy = save.disabled = close.disabled = false;
+      }
+      return;
+    }
+    if (!state.result.editable && !state.result.canRetry) return;
     const updates = {};
     for (const [name,input] of state.inputs) {
       const value = input.value();

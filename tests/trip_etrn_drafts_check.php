@@ -11,6 +11,17 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
+    'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
+expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>'demo.access-token','expires'=>time()+600]])==='demo.access-token',
+    'A valid current access token can be reused');
+try {
+    vitrine_require_manual_field(['slug'=>'vyvoz'],'DX');
+    throw new RuntimeException('An issuer edit must use the dedicated route');
+} catch (ApiError $error) {
+    expect_etrn($error->httpStatus===403,'Direct writes to the issuer column are denied');
+}
+
 $draftTitle=['title'=>'Т1','status'=>'draft'];
 expect_etrn(workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[$draftTitle]]),'Only initial T1 can be discarded');
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[$draftTitle],'unconfirmed'=>true]),'Unconfirmed result cannot be discarded');

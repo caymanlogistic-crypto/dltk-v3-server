@@ -58,14 +58,17 @@ function workspace_trip_etrn_diadoc_participant(string $inn,string $kpp,string $
     }
 }
 
-function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool $refresh,callable $query): string {
+function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool $refresh,callable $query,?bool &$unavailable=null): string {
     try {
         $entry=integrations_read()[$provider];
         if (!$entry['enabled'] || !integrations_has_keys($provider,$entry['keys'])) return '';
         $key=hash('sha256',wjson([$provider,$entry['version'],$criteria]));
         $path=private_dir().'/etrn-party-'.$key.'.json';
         $cached=json_decode(is_file($path) ? (string)@file_get_contents($path,false,null,0,2048) : 'null',true);
-        if (is_string($cached['value']??null) && ($cached['until']??0)>time()) return $cached['value'];
+        if (is_string($cached['value']??null) && ($cached['until']??0)>time()) {
+            if (!empty($cached['unavailable'])) $unavailable=true;
+            return $cached['value'];
+        }
         if (!$refresh) return '';
         try {
             $value=$query($entry['keys']);
@@ -73,8 +76,9 @@ function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool 
         } catch (IntegrationServiceError $error) {
             $value='';
             $ttl=60;
+            $unavailable=true;
         }
-        integrations_write_private($path,wjson(['value'=>$value,'until'=>time()+$ttl]));
+        integrations_write_private($path,wjson(['value'=>$value,'until'=>time()+$ttl,'unavailable'=>$ttl===60]));
         return $value;
     } catch (ApiError $error) {
         if ($error->publicCode!=='integration_storage') throw $error;
@@ -82,7 +86,8 @@ function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool 
     }
 }
 
-function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool $refresh,array &$sourceLabels): array {
+function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool $refresh,array &$sourceLabels,
+    ?bool &$diadocUnavailable=null): array {
     foreach (['consignor','carrier','consignee','customer'] as $role) {
         $operator=$operators[$role]??'';
         $inn=$sources[$role.'Inn']??'';
@@ -99,7 +104,7 @@ function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool
         }
         if (!in_array($role,['carrier','consignee'],true) || !array_key_exists($role,$operators) || $sources[$role.'Edo']!=='') continue;
         $id=workspace_trip_etrn_party_lookup('diadoc',[$inn,$kpp,$operator],$refresh,
-            static fn(): string=>workspace_trip_etrn_diadoc_participant($inn,$kpp,$operator));
+            static fn(): string=>workspace_trip_etrn_diadoc_participant($inn,$kpp,$operator),$diadocUnavailable);
         if ($id!=='') {
             $sources[$role.'Edo']=$id;
             $sourceLabels[$role.'Edo']='Контур.Диадок';
