@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-    <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-client-menu-position&role-access=1&trip-transport-add-fleet=1&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&diagnostics-report-header=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=1&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1&ip-reports=4&terminal-invoice-tools=4&carrier-received-inbox=1'),ENT_QUOTES,'UTF-8') ?>">
+    <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=unload-client-menu-position&role-access=1&trip-transport-add-fleet=1&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&diagnostics-report-header=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=1&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1&ip-reports=4&terminal-invoice-tools=4&carrier-received-inbox=1&etrn-diadoc=1'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -162,8 +162,9 @@ $tripClientCopy = $isAvtovyvoz && vitrine_trip_client_copy_allowed();
 $selectableOrderRows = !$directory && !$carrierRegisterView && !$terminalInvoiceView && !in_array($_GET['archive']??null,['1','all'],true)
     && workspace_vitrine_supports_row_selection($currentTable['slug']);
 $tripView = $currentTable['tripView'] ?? '';
+$tripEtrnView=$tripView==='etrn';
 $tripViewFragment = $tripViewFragment ?? false;
-$showTripRowOrder = $selectableOrderRows && empty($error) && ($internationalDates ||
+$showTripRowOrder = !$tripEtrnView && $selectableOrderRows && empty($error) && ($internationalDates ||
     ($isAvtovyvoz && in_array('F',array_column($data['columns']??[],'letter'),true)));
 $orderDateField = workspace_vitrine_order_date_field($currentTable['slug']);
 $canReorderTripRows = $showTripRowOrder && $canManageRows;
@@ -245,7 +246,7 @@ if ($tripViewFragment) ob_start();
   <?php if (!empty($data['containerTypeRules'])): ?>
   <meta id="vitrine-container-type-rules" content="<?= $escape(wjson($data['containerTypeRules'])) ?>">
   <?php endif; ?>
-  <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2&international-position=1&trip-transit=1')) ?>"<?= !$embeddedCatalog ? ' data-await-tab' : '' ?>></script>
+  <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2&international-position=1&trip-transit=1&trip-etrn=1')) ?>"<?= !$embeddedCatalog ? ' data-await-tab' : '' ?>></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2&international-day-band=2')) ?>"<?= !$terminalTariffs && ($initialLayout['widths'] || $initialLayout['visiblePinned']) ? ' data-prepare-grid-layout' : '' ?>></script>
   <meta id="workspace-preferences" name="workspace-preferences" content="<?= $escape(wjson($preferences)) ?>">
   <meta name="workspace-event-cursor" content="<?= (int)$eventCursor ?>">
@@ -317,6 +318,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&unload-contacts=2&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&margin-override=1&international-order-date=1&shared-order-draft=1&shared-row-operations=1&international-summary=1&expense-distance-formula=2&time-range=1&cargo-weights=1&trip-formula-copy=1&column-status-catalogs=1&driver-documents=2&two-day-slot=1&margin-rule-tiers=1&expense-vat=11&dropoff-copy-button=1&trip-vat-display=1&virtual-range-copy=1&terminal-pickup-filter=1&ticket-80-copy=1&round-trip-margin=1&observers=2&cancelled-status=3&cargo-value-decimals=1&trip-transit=1&transit-draft-status=1&dropoff-keyboard=1&consignees=2&table-copy=4&terminal-services-copy=3')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-order-structured-2&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=3&transport-statuses=3&inline-expense-hint=1&driver-documents=1&cancelled-transport-clear=1&transport-expense-clear=1&transit-draft-status=1')) ?>"></script>
+  <?php if ($isAvtovyvoz && workspace_role_matrix_can('trip.etrn')): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=14')) ?>"></script><?php endif; ?>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1&carrier-only=1&ticket-25=1')) ?>"></script>
@@ -494,6 +496,7 @@ if ($tripViewFragment) ob_start();
     require __DIR__.'/vitrine-clear-cell-dialog.php';
     require __DIR__.'/vitrine-trip-delivered-dialog.php';
     if ($isAvtovyvoz) require __DIR__.'/vitrine-trip-order-dialog.php';
+    if ($tripView==='etrn') require __DIR__.'/vitrine-trip-etrn-dialog.php';
     if ($isAvtovyvoz && workspace_role_matrix_can('trip.cell-history')) require __DIR__.'/vitrine-trip-cell-history-dialog.php';
     require __DIR__.'/vitrine-hide-column-dialog.php';
     if (in_array(true,array_column($columns,'tripTransportCard'),true)) require __DIR__.'/vitrine-trip-transport-dialog.php';

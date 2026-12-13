@@ -1,0 +1,87 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
+require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrn.php';
+
+function expect_draft(bool $condition,string $message): void {
+    if (!$condition) throw new RuntimeException($message);
+}
+
+$f=[
+    'number'=>'QA-ETRN-1','container'=>'TEST0000123','waybillDate'=>'2026-12-13','orderNumber'=>'QA-ORDER-1','orderDate'=>'2026-12-13',
+    'consignor'=>'Учебный отправитель','consignorInn'=>'7707083893','consignorKpp'=>'770701001','consignorEdo'=>'2BM-EXAMPLE-001',
+    'carrier'=>'Учебный перевозчик','carrierInn'=>'7721581040','carrierKpp'=>'772101001','carrierEdo'=>'2BM-EXAMPLE-002',
+    'consignee'=>'Учебный получатель','consigneeInn'=>'7707083893','consigneeKpp'=>'770701001','consigneeEdo'=>'2BM-EXAMPLE-003',
+    'consignorPhone'=>'+79990000001','carrierPhone'=>'+79990000002','consigneePhone'=>'+79990000003','customerPhone'=>'+79990000004',
+    'forwarder'=>'Нет','customer'=>'Учебный заказчик','customerInn'=>'7707083893','customerKpp'=>'770701001','customerContract'=>'Учебный договор',
+    'origin'=>'Московская область, Электроугли','originZip'=>'142455','originRegion'=>'50',
+    'originCity'=>'Электроугли','originStreet'=>'Носовихинское шоссе','originBuilding'=>'1',
+    'destination'=>'Московская область, Ногинск','destinationZip'=>'142400','destinationRegion'=>'50',
+    'destinationCity'=>'Ногинск','destinationStreet'=>'Учебная','destinationBuilding'=>'1',
+    'driver'=>'Учебный Водитель Тестович','driverPhone'=>'+79990000005',
+    'driverLicenseSeries'=>'9900','driverLicenseNumber'=>'000001','driverLicenseDate'=>'2020-01-01',
+    'vehicle'=>'Т974ВК997','vehicleOwnership'=>'1','vehicleType'=>'Тягач','vehicleModel'=>'FAW','vehicleMaxWeight'=>'18.5','vehicleCapacity'=>'13.5',
+    'trailer'=>'УА485777','trailerOwnership'=>'1','trailerType'=>'Полуприцеп','trailerModel'=>'Грюнвальд','trailerMaxWeight'=>'34.5','trailerCapacity'=>'23',
+    'loadingPlan'=>'2026-12-13T10:00','loadingArrival'=>'2026-12-13T10:03','loadingDeparture'=>'2026-12-13T10:48','loadingPlaces'=>'1',
+    'loadingTimezone'=>'+03:00','loaderMode'=>'1','loadingOwnerMode'=>'3','loadingOwnerReason'=>'Не установлен в учебном примере',
+    'gross'=>'14530','net'=>'13500','cargoPlaces'=>'227','cargoName'=>'Учебный груз','cargoCondition'=>'Новое','package'=>'Контейнер',
+    'mark'=>'Учебная маркировка','containerCode'=>'1W','directives'=>'Учебная проверка черновика','redirectPhone'=>'+79990000006',
+    'weightMethod'=>'01','signer'=>'Учебный Пользователь Тестович','signerPosition'=>'Менеджер',
+];
+$schema=getenv('DLTK_ETRN_USER_XSD');
+foreach (['Нет','Да'] as $forwarder) {
+    $f['forwarder']=$forwarder;
+    foreach (workspace_trip_etrn_diadoc_required($f) as $name) {
+        expect_draft(($f[$name]??'')!=='','The fixture must cover '.$name);
+    }
+    $xml=workspace_trip_etrn_diadoc_xml($f);
+    $document=new DOMDocument();
+    expect_draft($document->loadXML($xml),'Valid XML');
+    $xpath=new DOMXPath($document);
+    expect_draft($xpath->evaluate('string(//ItemDescription/@CargoSpaceQuantity)')==='227','Cargo line count');
+    expect_draft($xpath->evaluate('string(//LoadingInfo/@NumberOfPlaces)')==='1','Total count at loading');
+    expect_draft($xpath->evaluate('count(//Signers/Signer)')===1.0,'Unsigned title signer details');
+    if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the result');
+}
+
+$box='00000000-0000-4000-8000-000000000001';
+$draft='00000000-0000-4000-8000-000000000002';
+$entity='00000000-0000-4000-8000-000000000003';
+$organization=['Inn'=>$f['consignorInn'],'Boxes'=>[['BoxIdGuid'=>$box]]];
+expect_draft(workspace_trip_etrn_diadoc_box([$organization],$f['consignorInn'])===$box,'Select the box of the exact company');
+try {
+    workspace_trip_etrn_diadoc_box([$organization,['Inn'=>$f['consignorInn'],'Boxes'=>[['BoxIdGuid'=>$draft]]]],$f['consignorInn']);
+    throw new RuntimeException('An ambiguous issuer box was accepted');
+} catch (ApiError $error) {
+    expect_draft($error->publicCode==='etrn_box','Refuse ambiguous issuer box');
+}
+
+$attachment=['EntityType'=>'Attachment','EntityId'=>$entity,
+    'DocumentInfo'=>['TypeNamedId'=>'LogisticsWaybill','Function'=>'reception','Version'=>'kl_trn_mt_05_01']];
+$message=['MessageId'=>$draft,'FromBoxId'=>$box,'MessageType'=>'Draft','Entities'=>[$attachment]];
+expect_draft(workspace_trip_etrn_diadoc_attachment($message,$box,$draft,$entity)===['message'=>$draft,'entity'=>$entity,'removed'=>false],
+    'Verify the draft, its owner and the exact title');
+expect_draft(workspace_trip_etrn_diadoc_attachment($message,$entity,$draft,$entity)===null,'Refuse draft of another box');
+expect_draft(workspace_trip_etrn_diadoc_attachment(['MessageType'=>'Letter']+$message,$box)===null,'Refuse sent title');
+expect_draft(workspace_trip_etrn_diadoc_attachment(['DraftIsTransformedToMessageIdList'=>[$entity]]+$message,$box)===null,
+    'A replaced or sent draft is never treated as deletion');
+expect_draft(workspace_trip_etrn_diadoc_attachment(['DraftIsRecycled'=>true]+$message,$box)['removed'],'Confirm recycling');
+expect_draft(workspace_trip_etrn_diadoc_attachment(['Entities'=>[$attachment,['EntityType'=>2]]]+$message,$box)===null,'Refuse a signature entity');
+$body=workspace_trip_etrn_diadoc_post_body($box,base64_encode($xml),$entity);
+expect_draft($body['FromBoxId']===$box && $body['IsDraft']===true && !isset($body['ToBoxId']) && !isset($body['DelaySend']),
+    'Creation has only the draft flag and the exact own box');
+expect_draft(array_keys($body['DocumentAttachments'][0]['SignedContent'])===['Content'],'Signature is absent');
+$manualSources=['loaderInn'=>'current-loader','loadingOwnerName'=>'current-owner'];
+[$inactive, , , $pending]=workspace_trip_etrn_effective_fields(['loaderMode'=>'2','loadingOwnerMode'=>'2','origin'=>'Терминал'],
+    $manualSources,[],['pairConfirmation'=>$manualSources],['loaderMode'=>'1','loadingOwnerMode'=>'3']);
+expect_draft($pending===$manualSources && !workspace_trip_etrn_pair_active('loaderInn',$inactive)
+    && !workspace_trip_etrn_pair_active('loadingOwnerName',$inactive),'Unselected loading parties keep the pending confirmation without blocking the draft');
+[$active, , , $pending]=workspace_trip_etrn_effective_fields(['loaderMode'=>'1','loadingOwnerMode'=>'3','origin'=>'Терминал'],
+    $manualSources,[],['pairConfirmation'=>$pending],['loaderMode'=>'2','loadingOwnerMode'=>'2']);
+expect_draft(isset($pending['loaderInn'],$pending['loadingOwnerName']) && workspace_trip_etrn_pair_active('loaderInn',$active)
+    && workspace_trip_etrn_pair_active('loadingOwnerName',$active),'Switching back requires the original confirmation again');
+
+echo "Diadoc unsigned T1 checks passed.\n";

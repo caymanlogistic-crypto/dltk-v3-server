@@ -252,11 +252,13 @@ const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COL
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
+    'etrn'=>['DW','F','H','B','S','DY'],
     'terminal-expenses'=>WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,
     'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z','DF','CZ','DB','DH','DG',WORKSPACE_TRIP_IDLE_INVOICE_COLUMN],
 ];
 const WORKSPACE_TRIP_VIEW_LABELS=[
     ''=>'Основное',
+    'etrn'=>'ЭТрН',
     'terminal-expenses'=>'Терминальные расходы',
     'counterparty-settlements'=>'Взаиморасчёты с контрагентами',
 ];
@@ -307,6 +309,20 @@ function workspace_trip_invoice_field_allowed(string $column,string $action,int 
 
 function workspace_trip_view_columns(array $columns,string $view,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
+    if ($view==='etrn') {
+        $ordered=[];
+        foreach (WORKSPACE_TRIP_VIEW_COLUMNS['etrn'] as $letter) {
+            $column=match($letter) {
+                'DW'=>['letter'=>'DW','label'=>'Рейс','filter'=>false],
+                'DY'=>isset($byLetter['U']) ? array_replace($byLetter['U'],
+                    ['letter'=>'DY','displayLetter'=>'U','label'=>'Статус ЭТрН','filter'=>false]) : null,
+                default=>$byLetter[$letter]??null,
+            };
+            if ($column===null) continue;
+            $ordered[]=array_replace($column,['readOnly'=>'Данные рейса','export'=>false]);
+        }
+        return $ordered;
+    }
     $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
     if ($view!=='') $omitted[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
     $byLetter=array_diff_key($byLetter,array_fill_keys($omitted,true));
@@ -321,7 +337,8 @@ function workspace_trip_view_grid(array $grid): array {
     if ($grid['slug']!=='vyvoz') return $grid;
     $requested=$_GET['tripView']??'';
     $view=is_string($requested) && isset(WORKSPACE_TRIP_VIEW_COLUMNS[$requested]) ? $requested : '';
-    workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
+    if ($view==='etrn') workspace_trip_etrn_require($grid);
+    else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
     return workspace_trip_view_layout($grid,$view);
 }
 
@@ -541,6 +558,12 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     $filters=workspace_column_filters($table);
     $terminalPickupFilter=workspace_terminal_pickup_filter($table);
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
+    if ($table['slug']==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
+        require_once __DIR__.'/WorkspaceTripEtrn.php';
+        workspace_role_matrix_require('trip.etrn');
+        if ($filters) $ids=workspace_filter_table_rows($table,$ids,$archive,$filters);
+        return ['rowIds'=>$archive ? [] : workspace_trip_etrn_manifest($table,$ids),'columnFilters'=>(object)$filters];
+    }
     if ($terminalPickupFilter==='depot') {
         $matching=[];
         foreach (workspace_column_filter_table_values($table,$ids,$archive,['E'=>true]) as $id=>$row) {
@@ -572,6 +595,7 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     }
     return $order+$state;
 }
+
 
 function workspace_vitrine_supports_row_selection(string $slug): bool {
     return in_array($slug,['vyvoz',WORKSPACE_INTERNATIONAL_TABLE],true);
@@ -739,6 +763,7 @@ function workspace_api(string $path): never {
         $table=workspace_table();
         $manifest=workspace_manifest_payload($table,($_GET['archive']??null)==='1');
         if (($_SERVER['HTTP_X_DLTK_SCOPED_LIVE']??'')==='1') {
+            if ($table['slug']==='vyvoz' && ($_GET['tripView']??null)==='etrn') $table=workspace_trip_view_grid($table);
             $manifest['viewableColumns']=array_column(array_filter($table['columns'],
                 static fn(array $column): bool=>workspace_vitrine_field_visible($column,$table['id'])),'letter');
         }
