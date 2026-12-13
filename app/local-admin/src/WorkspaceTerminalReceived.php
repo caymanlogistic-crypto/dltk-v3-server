@@ -73,7 +73,7 @@ function terminal_received_trip_index(array $table,array $directory): array {
         AND (rr.entry_id IN ($ids) OR (rr.entry_id IS NULL AND r.values_json->>'$.E' COLLATE utf8mb4_bin IN ($names)))",
         [$table['id'],...array_keys($byId),...array_keys($byName)]);
     foreach ($rows as $record) {
-        $date=terminal_invoice_date(json_decode($record['trip_date']??'null',true,4,JSON_THROW_ON_ERROR));
+        $date=terminal_invoice_date(json_decode($record['trip_date']??'null',true,128,JSON_THROW_ON_ERROR));
         if ($date===null) continue;
         $container=terminal_invoice_container($record['container']);
         if ($container==='') continue;
