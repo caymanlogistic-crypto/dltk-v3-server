@@ -7,6 +7,8 @@ const CRONE_ONEC_JOB='onec-sync';
 const CRONE_KONTUR_JOB='kontur-logistics-sync';
 const CRONE_DIADOC_JOB='diadoc-sync';
 const CRONE_DIADOC_INVOICES_JOB='diadoc-invoices';
+const CRONE_DATABASE_DUMP_JOB='database-dump';
+const CRONE_DATABASE_DUMP_TITLE='Резервное копирование базы';
 const CRONE_DIADOC_INVOICES_TITLE='Контур.Диадок — Счета';
 const CRONE_ONEC_RECEIVABLES_JOB='onec-receivables';
 const WORKSPACE_CRONE_JOBS=[
@@ -15,6 +17,7 @@ const WORKSPACE_CRONE_JOBS=[
     3=>['key'=>CRONE_DIADOC_JOB,'title'=>'Синхронизация с Контур.Диадоком','journal'=>'Контур.Диадок'],
     4=>['key'=>CRONE_ONEC_RECEIVABLES_JOB,'title'=>'Дебиторская задолженность 1С','journal'=>'Дебиторская задолженность 1С'],
     5=>['key'=>CRONE_DIADOC_INVOICES_JOB,'title'=>CRONE_DIADOC_INVOICES_TITLE,'journal'=>CRONE_DIADOC_INVOICES_TITLE],
+    6=>['key'=>CRONE_DATABASE_DUMP_JOB,'title'=>CRONE_DATABASE_DUMP_TITLE,'journal'=>CRONE_DATABASE_DUMP_TITLE],
 ];
 
 function crone_require_admin(): void {
@@ -74,6 +77,17 @@ function crone_moscow_time(?string $value): string {
         ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i:s');
 }
 
+function crone_outcome_label(string $jobKey,string $outcome): string {
+    if ($jobKey===CRONE_DATABASE_DUMP_JOB) {
+        return match ($outcome) {
+            'running'=>'Создаётся архив', 'interrupted'=>'Копирование прервано',
+            'storage'=>'Ошибка резервного копирования',
+            default=>integration_connection_outcome($outcome,true),
+        };
+    }
+    return integration_connection_outcome($outcome,in_array($jobKey,[CRONE_KONTUR_JOB,CRONE_DIADOC_JOB],true));
+}
+
 function crone_status(string $jobKey): array {
     $schedule=crone_schedule($jobKey);
     $entry=$schedule['last_run_id']!==null ? wquery(
@@ -85,8 +99,7 @@ function crone_status(string $jobKey): array {
         'next'=>$schedule['enabled'] ? crone_moscow_time($schedule['next_run_at']) : '—',
         'last'=>crone_moscow_time($entry ? $entry['created_at'] : null),
         'success'=>crone_moscow_time($schedule['last_success_at']),
-        'outcome'=>$entry ? integration_connection_outcome($entry['outcome'],
-            in_array($jobKey,[CRONE_KONTUR_JOB,CRONE_DIADOC_JOB],true)) : '—',
+        'outcome'=>$entry ? crone_outcome_label($jobKey,$entry['outcome']) : '—',
         'queued'=>$schedule['requested_by']!==null,'running'=>$entry && $entry['outcome']==='running',
     ];
 }
