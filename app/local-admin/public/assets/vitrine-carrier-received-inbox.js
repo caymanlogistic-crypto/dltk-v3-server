@@ -68,10 +68,23 @@
   function renderList(data) {
     const tbody=root.querySelector('[data-register-list-rows]');
     const rows=data.documents.map((item,index)=>{
-      const documentLink=link(item.number||item.title||'Документ №'+item.id,local({document:item.id,before:filters.before}));
+      const documentLink=link(item.number||item.title||'Документ №'+item.id,
+        item.previewUrl??local({document:item.id,before:filters.before}));
       documentLink.id='carrier-inbox-document-'+item.id;
-      if (connectionView) return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,
-        item.archive ? 'Доступен' : 'Ожидает загрузки']);
+      if (connectionView) {
+        documentLink.dataset.diadocInvoiceDocument=item.id;
+        if (item.previewUrl) {
+          documentLink.target='_blank';
+          documentLink.rel='noopener';
+          documentLink.setAttribute('aria-label',documentLink.textContent+' — открыть в новой вкладке');
+        } else {
+          documentLink.setAttribute('aria-haspopup','dialog');
+        }
+        const archive=item.archive && item.archiveVersion
+          ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion}))
+          : item.archive ? 'Доступен' : 'Ожидает загрузки';
+        return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,archive]);
+      }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);
     });
     window.VitrineDisplay.prepareRows(rows);
@@ -84,8 +97,9 @@
     more.hidden=!data.nextBefore;
     if (data.nextBefore) more.querySelector('a').href=local({before:data.nextBefore});
     if (/^#carrier-inbox-document-\d+$/.test(location.hash) && document.activeElement===document.body) {
-      const returnTarget=document.getElementById(location.hash.slice(1)) ?? find('search').elements.q;
-      returnTarget.focus();
+      const returnTarget=document.getElementById(location.hash.slice(1)) ?? find('search')?.elements.q
+        ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
+      returnTarget?.focus();
     }
   }
   function renderDetail(item) {

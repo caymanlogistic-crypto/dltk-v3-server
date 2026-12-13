@@ -78,7 +78,7 @@
   if (root.hasAttribute('data-terminal-received')) {
     const connectionView=root.hasAttribute('data-diadoc-invoices');
     const packageLink=item=>link('Скачать комплект Диадока',endpoint({id:item.id,archive:'1',version:item.archiveVersion}));
-    if (connectionView && !search) {
+    if (connectionView && params.has('id')) {
       if (!/^[1-9]\d*$/.test(id||'')) {
         pageError('Входящий счёт терминала не найден.');
         return;
@@ -118,6 +118,7 @@
     const tripOptions=find('trip-options');
     const hint=find('trip-hint');
     const recent=!connectionView && params.get('current')==='1';
+    const receivedSearch=()=>filter?.value.trim()??params.get('q')??'';
     const showMore=find('more');
     let items=[],nextBefore,opened,selected,tripTimer;
     const tripLabel=trip=>`№${trip.row} · ${date(trip.date)} · ${trip.container}`;
@@ -126,8 +127,16 @@
       if (connectionView) {
         const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
         const title=[number,item.title].filter(Boolean).join(' · ') || 'Счёт без номера';
-        const source=link(title,endpoint({id:item.id,q:filter.value.trim(),layoutScope:params.get('layoutScope')},true));
+        const source=link(title,item.previewUrl??endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
         source.id='terminal-received-document-'+item.id;
+        source.dataset.diadocInvoiceDocument=item.id;
+        if (item.previewUrl) {
+          source.target='_blank';
+          source.rel='noopener';
+          source.setAttribute('aria-label',source.textContent+' — открыть в новой вкладке');
+        } else {
+          source.setAttribute('aria-haspopup','dialog');
+        }
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,
           item.archive ? 'Доступен' : 'Ожидает загрузки',item.archive ? packageLink(item) : '—'],[],['A','B','C','D','F','G']);
       }
@@ -167,13 +176,13 @@
 
     async function loadReceived(before=null,restore=null) {
       const key=++request;
-      const q=filter.value.trim();
-      progress.hidden=false;
+      const q=receivedSearch();
+      if (progress) progress.hidden=false;
       showMore.disabled=true;
       pageError();
       try {
         const data=await send({q,before,current:recent ? '1' : null});
-        if (key!==request || q!==filter.value.trim()) return;
+        if (key!==request || q!==receivedSearch()) return;
         items=before ? [...items,...data.documents] : data.documents;
         nextBefore=data.nextBefore;
         const emptyMessage=connectionView ? 'Счета терминалов не найдены.'
@@ -187,12 +196,12 @@
         if (!connectionView) find('cutoff').href=endpoint({q,layoutScope:params.get('layoutScope'),current:recent ? null : '1'},true);
         if (restore && (!connectionView || document.activeElement===document.body)) {
           const target='terminal-received-'+(connectionView ? 'document-' : 'trip-')+restore;
-          (document.getElementById(target)??filter).focus();
+          (document.getElementById(target)??filter??root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
         }
       } catch (error) {
         if (key===request) pageError(error.message);
       } finally {
-        if (key===request) { showMore.disabled=false; progress.hidden=true; }
+        if (key===request) { showMore.disabled=false; if (progress) progress.hidden=true; }
       }
     }
 
@@ -279,8 +288,8 @@
       clearTimeout(tripTimer);
       void reloadTrips();
     });
-    search.addEventListener('submit',event=>{event.preventDefault(); clearTimeout(timer); void loadReceived();});
-    filter.addEventListener('input',()=>{clearTimeout(timer); timer=setTimeout(loadReceived,220);});
+    search?.addEventListener('submit',event=>{event.preventDefault(); clearTimeout(timer); void loadReceived();});
+    filter?.addEventListener('input',()=>{clearTimeout(timer); timer=setTimeout(loadReceived,220);});
     showMore.addEventListener('click',()=>{ if (nextBefore) void loadReceived(nextBefore); });
     find('retry').addEventListener('click',()=>loadReceived());
     scope?.cleanup(()=>{clearTimeout(timer);clearTimeout(tripTimer);});
