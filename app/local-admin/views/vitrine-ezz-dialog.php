@@ -3,14 +3,15 @@
   <form data-trip-services-form data-ezz-form novalidate>
     <header class="modal-head">
       <div class="vitrine-services-heading">
-        <h2 class="modal-title" id="ezz-title">Электронная заказ-заявка</h2>
+        <h2 class="modal-title" id="ezz-title" title="Электронная заказ-заявка">ЭЗЗ · Т1</h2>
         <span class="vitrine-services-terminal" data-ezz-summary hidden></span>
       </div>
     </header>
     <div class="modal-body">
-      <p data-ezz-status role="status"></p>
+      <p data-ezz-status role="status" hidden></p>
       <p class="vitrine-editor-error" data-ezz-error role="alert" hidden></p>
       <a class="vitrine-tariff-back" data-ezz-provider tabindex="0" target="_blank" rel="noopener" hidden>Открыть учебный черновик</a>
+      <div data-ezz-fields></div>
       <section class="vitrine-invoice-party" data-ezz-history aria-labelledby="ezz-history-title" hidden>
         <h3 id="ezz-history-title">История ЭЗЗ</h3>
         <table class="ws-table" aria-labelledby="ezz-history-title">
@@ -18,8 +19,6 @@
           <tbody data-ezz-events></tbody>
         </table>
       </section>
-      <p data-ezz-checklist role="status" hidden></p>
-      <div data-ezz-fields></div>
     </div>
     <footer class="modal-foot">
       <button class="btn btn-secondary" type="button" data-ezz-close data-cell-history-close autofocus>Закрыть</button>
