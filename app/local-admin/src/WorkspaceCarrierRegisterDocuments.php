@@ -42,7 +42,8 @@ function workspace_carrier_register_read_xlsx(string $path,string $name,int $len
     return ['lines'=>$lines,'registerNumber'=>$label,'method'=>'excel'];
 }
 
-function workspace_carrier_register_tool(string $name,array $args): string {
+function workspace_carrier_register_tool(string $name,array $args,?int $deadline=null): string {
+    if ($deadline!==null && hrtime(true)>=$deadline) return '';
     $configured=runtime_config()['CARRIER_REGISTER_'.strtoupper($name)]??null;
     $binary=is_string($configured) && $configured!=='' ? $configured
         : (PHP_OS_FAMILY==='Windows' ? $name.'.exe' : '/usr/bin/'.$name);
@@ -50,7 +51,8 @@ function workspace_carrier_register_tool(string $name,array $args): string {
     $process=@proc_open([$binary,...$args],[0=>['pipe','r'],1=>['pipe','w'],2=>['file',PHP_OS_FAMILY==='Windows' ? 'NUL' : '/dev/null','a']],$pipes);
     if (!is_resource($process)) return '';
     fclose($pipes[0]);
-    $deadline=microtime(true)+8;
+    $toolDeadline=hrtime(true)+8_000_000_000;
+    if ($deadline!==null) $toolDeadline=min($toolDeadline,$deadline);
     $output='';
     if (PHP_OS_FAMILY!=='Windows') stream_set_blocking($pipes[1],false);
     else stream_set_timeout($pipes[1],2);
@@ -58,7 +60,7 @@ function workspace_carrier_register_tool(string $name,array $args): string {
         $status=proc_get_status($process);
         $output.=(string)fread($pipes[1],65536);
         if (!$status['running'] && feof($pipes[1])) break;
-        if (strlen($output)>500_000 || microtime(true)>$deadline) {
+        if (strlen($output)>500_000 || hrtime(true)>=$toolDeadline) {
             proc_terminate($process,9);
             $output='';
             break;
@@ -70,22 +72,30 @@ function workspace_carrier_register_tool(string $name,array $args): string {
     return $output;
 }
 
+function workspace_carrier_register_pdf_ocr(string $path,int $pages,?int $deadline=null): ?string {
+    if ($deadline!==null && hrtime(true)>=$deadline) return null;
+    $prefix=tempnam(private_dir(),'carrier-scan-');
+    if ($prefix===false) return null;
+    $text='';
+    try {
+        workspace_carrier_register_tool('pdftoppm',['-f','1','-l',(string)$pages,'-scale-to','2000','-png',$path,$prefix],$deadline);
+        foreach (glob($prefix.'-*.png') ?: [] as $image) {
+            if ($deadline!==null && hrtime(true)>=$deadline) break;
+            $text.="\n".workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','6'],$deadline);
+        }
+        return $text;
+    } finally {
+        foreach (glob($prefix.'-*.png') ?: [] as $image) @unlink($image);
+        @unlink($prefix);
+    }
+}
+
 function workspace_carrier_register_document_text(string $path,string $mime): array {
     if ($mime==='application/pdf') {
         $text=workspace_carrier_register_tool('pdftotext',['-layout','-l','10','-enc','UTF-8',$path,'-']);
         if (preg_match('/[\p{L}\d]{4}/u',$text)) return ['text'=>$text,'method'=>'text'];
-        $prefix=tempnam(private_dir(),'carrier-scan-');
-        if ($prefix===false) return ['text'=>'','method'=>'manual'];
-        try {
-            workspace_carrier_register_tool('pdftoppm',['-f','1','-l','3','-scale-to','2000','-png',$path,$prefix]);
-            foreach (glob($prefix.'-*.png') ?: [] as $image) {
-                $text.="\n".workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','6']);
-            }
-        } finally {
-            foreach (glob($prefix.'-*.png') ?: [] as $image) @unlink($image);
-            @unlink($prefix);
-        }
-        return ['text'=>$text,'method'=>'ocr'];
+        $text=workspace_carrier_register_pdf_ocr($path,3);
+        return ['text'=>$text??'','method'=>$text===null ? 'manual' : 'ocr'];
     }
     if (str_starts_with($mime,'image/')) {
         return ['text'=>workspace_carrier_register_tool('tesseract',[$path,'stdout','-l','rus+eng','--psm','6']),'method'=>'ocr'];
@@ -373,9 +383,12 @@ function workspace_carrier_register_diadoc_options(int $id): array {
     if (!$boxes) return [];
     $start=(new DateTimeImmutable($register['date_from']))->modify('-14 days')->format('Y-m-d');
     $placeholders=implode(',',array_fill(0,count($boxes),'?'));
+    require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
+    $eligible=diadoc_invoice_exclusion_source_sql("(SELECT REGEXP_REPLACE(value->>'$.B','[[:space:]]+','')
+        FROM workspace_meta WHERE `key`='carrier_details_".(int)$register['carrier_id']."')");
     return wquery("SELECT d.id,d.document_date,d.document_number,d.type_label,m.pending,
         (m.archive_version IS NOT NULL) AS available FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
-        WHERE d.document_direction='Inbound' AND d.document_date>=?
+        WHERE d.document_direction='Inbound' AND d.document_date>=? AND $eligible
             AND LOWER(REPLACE(SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-','')) IN ($placeholders)
         ORDER BY d.document_date DESC,d.id DESC LIMIT 100",[$start,...$boxes])->fetchAll();
 }

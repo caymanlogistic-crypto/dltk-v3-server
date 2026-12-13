@@ -6,6 +6,9 @@ config/runtime.ini
 !deploy/kontur_additional_documents.sql
 !deploy/carrier_received_inbox.sql
 !deploy/diadoc_invoice_connection.sql
+!deploy/diadoc_invoice_registers.sql
+!deploy/diadoc_invoice_register_flags.sql
+!deploy/diadoc_invoice_register_target.sql
 *.sql.gz
 *.sqlite*
 *.pem

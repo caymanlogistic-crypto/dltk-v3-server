@@ -77,6 +77,7 @@
   }
   if (root.hasAttribute('data-terminal-received')) {
     const connectionView=root.hasAttribute('data-diadoc-invoices');
+    const pendingCount=root.querySelector('[data-diadoc-invoice-pending-count]');
     const packageLink=item=>link('Скачать комплект Диадока',endpoint({id:item.id,archive:'1',version:item.archiveVersion}));
     if (connectionView && params.has('id')) {
       if (!/^[1-9]\d*$/.test(id||'')) {
@@ -138,7 +139,7 @@
           source.setAttribute('aria-haspopup','dialog');
         }
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,
-          item.archive ? 'Доступен' : 'Ожидает загрузки',item.archive ? packageLink(item) : '—'],[],['A','B','C','D','F','G']);
+          item.needsRegister ? 'Нужен реестр' : (item.archive ? 'Доступен' : 'Ожидает загрузки'),item.archive ? packageLink(item) : '—'],[],['A','B','C','D','F','G']);
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);
@@ -177,12 +178,14 @@
     async function loadReceived(before=null,restore=null) {
       const key=++request;
       const q=receivedSearch();
-      if (progress) progress.hidden=false;
+      if (progress && !connectionView) progress.hidden=false;
+      root.setAttribute('aria-busy','true');
       showMore.disabled=true;
       pageError();
       try {
         const data=await send({q,before,current:recent ? '1' : null});
         if (key!==request || q!==receivedSearch()) return;
+        if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
         items=before ? [...items,...data.documents] : data.documents;
         nextBefore=data.nextBefore;
         const emptyMessage=connectionView ? 'Счета терминалов не найдены.'
@@ -201,7 +204,11 @@
       } catch (error) {
         if (key===request) pageError(error.message);
       } finally {
-        if (key===request) { showMore.disabled=false; if (progress) progress.hidden=true; }
+        if (key===request) {
+          root.removeAttribute('aria-busy');
+          showMore.disabled=false;
+          if (progress) progress.hidden=true;
+        }
       }
     }
 

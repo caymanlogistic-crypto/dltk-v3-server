@@ -211,6 +211,10 @@ function terminal_invoice_prepare_import(array $source): array {
     if (!$catalog || !terminal_invoice_locations($catalog,$terminal,$source['sellerInn'])) {
         throw new ApiError('terminal_import_seller','ИНН поставщика не подтверждён справочником выбранного терминала.',409);
     }
+    $exclusion=diadoc_invoice_exclusion_state(diadoc_invoice_exclusions(),$id,$source['sellerInn']);
+    if ($exclusion['document'] || $exclusion['inn']) {
+        throw new ApiError('invoice_excluded','Счёт исключён из обработки в разделе «Контур.Диадок — Счета».',409);
+    }
     $main=terminal_invoice_import_document($id);
     if (!in_array($main['document_type'],TERMINAL_INVOICE_TYPES,true)
         || ($main['document_number']!=='' && $main['document_number']!==$number)) {
