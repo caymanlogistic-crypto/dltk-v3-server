@@ -23,7 +23,7 @@ $hasImportedDetails = $directory==='entries' && !empty($catalogGrid['hasDetails'
 $showImportedDetails = $hasImportedDetails && ($currentTable['catalogKind']??null)!=='terminals-main';
 $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']);
 ?>
-<section class="vitrine-catalog-toolbar<?= $showTerminalViews ? ' vitrine-terminal-toolbar' : '' ?>" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
+<section class="vitrine-catalog-toolbar<?= $showTerminalViews ? ' vitrine-terminal-toolbar' : ($isDatabaseDumpDirectory ? ' vitrine-avtovyvoz-toolbar' : '') ?>" aria-label="Управление справочником"<?= isset($catalogGrid['id']) ? ' data-catalog-id="'.(int)$catalogGrid['id'].'"' : '' ?>>
   <?php if ($showTerminalViews): ?>
   <h1>Справочник: <strong><?= $escape(WORKSPACE_TERMINAL_DIRECTORY_TITLE) ?></strong></h1>
   <?php require __DIR__.'/vitrine-terminal-views.php'; ?>
