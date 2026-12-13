@@ -336,9 +336,13 @@
     const status = [
       state.demoTransport ? '1С ДЛТК (Демо). Черновик Диадока без отправки.'
         : state.transport ? 'Учебное подключение.' : 'Испытательное подключение для записи не настроено.',
-      confirmingRollback ? 'Черновик Диадока и счёт 1С будут отменены. После этого рейсы вернутся в очередь.'
+      confirmingRollback ? (state.demoTransport
+        ? 'Черновик Диадока будет убран в корзину, а счёт 1С помечен на удаление. Затем рейсы вернутся в очередь.'
+        : 'Черновик Диадока и счёт 1С будут отменены. После этого рейсы вернутся в очередь.')
         : state.rollback === 'done' ? 'Счёт отменён. Рейсы вернутся в очередь.'
-        : state.rollback === 'onec' ? 'Черновик Диадока уже убран. Осталось отменить счёт в 1С.'
+        : state.rollback === 'onec' ? (state.demoTransport
+          ? 'Черновик Диадока уже в корзине. Осталось пометить счёт 1С на удаление.'
+          : 'Черновик Диадока уже убран. Осталось отменить счёт в 1С.')
         : confirming ? 'Проверьте реквизиты и итог перед выставлением.' : onec[state.onec],
       state.sourcesChanged ? 'Состав и суммы изменённых рейсов пересчитаны.' : '',
       state.onec === 'saved' && !state.rollback && !confirmingRollback ? diadoc[state.diadoc] : ''
@@ -562,13 +566,14 @@
     setBusy(true);
     try {
       if (confirmingRollback) {
+        const onecRollback = state.demoTransport ? 'Помечаем счёт на удаление в 1С' : 'Отменяем счёт в 1С';
         await runOperation(state.rollback === 'onec' ? 1 : 0,
-          state.rollback === 'onec' ? 'Отменяем счёт в 1С' : 'Убираем черновик Диадока',async()=>{
+          state.rollback === 'onec' ? onecRollback : 'Убираем черновик Диадока',async()=>{
             if (!state.rollback || state.rollback === 'diadoc') {
               state = await request({action:'rollback',step:'diadoc',id:state.id,revision:state.revision,confirmed:true});
             }
             if (state.rollback === 'onec') {
-              operationStep(1,'Отменяем счёт в 1С');
+              operationStep(1,onecRollback);
               state = await request({action:'rollback',step:'onec',id:state.id,revision:state.revision,confirmed:true});
             }
             if (state.rollback === 'done') {
