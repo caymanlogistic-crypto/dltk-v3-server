@@ -117,6 +117,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
           <?php if ($ipReport===null): ?>
           <section class="analytics-list">
             <header class="analytics-report-heading"><h2><?= $escape(WORKSPACE_IP_REPORTS[$ipSelected]??'Отчёты ИП') ?></h2></header>
+            <?php if ($ipSelected==='monthly-rent-invoices') require __DIR__.'/vitrine-ip-rent-period.php'; ?>
             <p class="analytics-note" role="alert"><?= $escape($error??'Отчёт временно недоступен.') ?></p>
           </section>
           <?php else:

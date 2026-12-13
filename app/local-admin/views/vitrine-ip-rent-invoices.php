@@ -30,17 +30,7 @@ $totals=$ipData['totals'];
 ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Счета за аренду</h2></header>
-  <form class="ws-toolbar" method="get" action="<?= $escape($viewUrl('/ip-reports')) ?>" data-ip-rent-period>
-    <input type="hidden" name="report" value="monthly-rent-invoices">
-    <?php if ($ipWidthScope==='system'): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
-    <label class="ws-field">Месяц с
-      <input class="ws-input" type="month" name="from" value="<?= $escape($ipReport['from']) ?>" required>
-    </label>
-    <label class="ws-field">Месяц по
-      <input class="ws-input" type="month" name="to" value="<?= $escape($ipReport['to']) ?>" required>
-    </label>
-    <button class="btn" type="submit">Показать</button>
-  </form>
+  <?php require __DIR__.'/vitrine-ip-rent-period.php'; ?>
   <p class="analytics-note">Архив счетов <?= $escape($coverageLabel($ipData['coverage']['invoices'])) ?> · Выписка 1С <?= $escape($coverageLabel($ipData['coverage']['bank'])) ?></p>
   <h3 class="analytics-appendix-title">Отчёт по месяцам услуг</h3>
   <p class="analytics-note">Суммы с НДС по счетам. В итоге указано число уникальных счетов за период.</p>
