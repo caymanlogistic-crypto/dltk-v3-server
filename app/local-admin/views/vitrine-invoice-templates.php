@@ -53,7 +53,7 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
 </section>
 <div class="vitrine-grid-region" data-invoice-templates data-grid-width="<?= $escape($gridWidth) ?>" data-grid-default-width="<?= $escape($defaultGridWidth) ?>">
   <section class="table-card vitrine-table-card" aria-label="<?= $escape($registerLabel) ?>">
-    <div class="table-scroll vitrine-table-scroll"<?= $templateGrid && $canEdit ? ' data-quick-row-order data-invoice-base-order' : '' ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
+    <div class="table-scroll vitrine-table-scroll"<?= $canEdit ? ' data-quick-row-order data-invoice-base-order' : '' ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
       <table class="table vitrine-table" aria-label="<?= $escape($registerLabel) ?>"
         data-invoice-layout="<?= $templateGrid ? 'base' : 'individual' ?>" data-freeze-columns
         data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
@@ -133,8 +133,12 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
             $number=$index+1;
             $name=$entry['name'];
         ?>
-          <tr data-vitrine-row data-invoice-template-row="<?= $id ?>">
-            <th scope="row" class="vitrine-row-number"><?= $number ?>
+          <tr data-vitrine-row data-row-number="<?= $number ?>" data-invoice-template-row="<?= $id ?>">
+            <th scope="row" class="vitrine-row-number cell-mono"><?= $number ?>
+              <?php if ($canEdit): ?>
+              <button type="button" class="vitrine-cell-icon" draggable="false" data-quick-row-drag
+                aria-keyshortcuts="ArrowUp ArrowDown" aria-label="<?= $escape('Переместить строку '.$number) ?>"><?php require __DIR__.'/vitrine-drag-grip.php'; ?></button>
+              <?php endif; ?>
               <button type="button" class="vitrine-row-menu-trigger" data-directory-row-menu data-directory-row-menu-shortcut
                 aria-keyshortcuts="Shift+F10"
                 aria-label="<?= $escape('Действия со строкой '.$number.' · '.$name) ?>" aria-haspopup="menu"

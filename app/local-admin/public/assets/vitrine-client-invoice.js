@@ -342,6 +342,30 @@
     return wrapper;
   }
 
+  if (!list.hasAttribute('data-invoice-base-state')) {
+    on(list,'invoice-row-move',event=>{
+      if (registerBusy()) return;
+      const {row,target,after}=event.detail;
+      const source=Number(row.dataset.invoiceTemplateRow);
+      const destination=Number(target.dataset.invoiceTemplateRow);
+      const url=new URL(location.href);
+      const search=url.searchParams.get('q')??'';
+      list.dataset.invoiceBaseBusy='1';
+      event.detail.settlement=(async()=>{
+        try {
+          const result=await request({},{client:0,action:'reorderTemplates',source,target:destination,after,search});
+          if (result.changed) replaceRegister(await loadRegister(url));
+        } catch (error) {
+          errorNotice(error);
+        } finally {
+          delete list.dataset.invoiceBaseBusy;
+          list.querySelector('[data-invoice-template-row="'+source+'"] [data-quick-row-drag]')?.focus({preventScroll:true});
+          list.dispatchEvent(new Event('invoice-base-edit-end'));
+        }
+      })();
+    });
+  }
+
   if (list.hasAttribute('data-invoice-base-state')) {
     const toolbar=document.querySelector('[data-invoice-base-controls]');
     const templateClient=Number(list.dataset.invoiceTemplateClient);
@@ -652,7 +676,7 @@
       list.dispatchEvent(new Event('invoice-base-edit-end'));
     }
 
-    on(list,'invoice-base-move',event=>{
+    on(list,'invoice-row-move',event=>{
       const {row,target,after}=event.detail;
       if (!target || target===row || activeEditor || !row.isConnected || !target.isConnected) return;
       const from=Number(row.dataset.invoiceGridIndex);

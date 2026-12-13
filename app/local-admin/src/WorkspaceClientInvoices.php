@@ -92,22 +92,60 @@ function client_invoice_page(array $query): array {
         $baseRows=$editorClient===null ? client_invoice_base_rows($search,$lines,$baseSources)
             : client_invoice_base_rows($search,$baseState['invoiceLines'],$baseSources,$lines);
     } elseif ($view==='individual') {
-        $archived="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.details,'$.archived')),'false')='true'";
-        $where="t.client_id IS NOT NULL AND NOT ($archived)";
-        $args=[$catalog];
-        if ($search!=='') {
-            $where.=" AND (LOCATE(?,LOWER(e.name))>0 OR LOCATE(?,JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.D')))>0)";
-            array_push($args,mb_strtolower($search),$search);
-        }
-        $clients=wquery("SELECT e.id,e.name,t.revision,JSON_LENGTH(t.details,'$.lines') AS line_count,($archived) AS archived,
-            JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.D')) AS inn
-            FROM catalog_entries e LEFT JOIN client_invoice_templates t ON t.client_id=e.id
-            LEFT JOIN workspace_meta r ON r.key=CONCAT('client_requisites_',e.id)
-            WHERE e.catalog_id=? AND e.active=1
-            AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
-            AND ($where) ORDER BY t.revision IS NULL,e.name,e.id",$args)->fetchAll();
+        $clients=client_invoice_individual_rows($catalog,$search);
     }
     return compact('view','search','clients','baseRows','baseSources','baseState','editorClient','clientSearch','canEdit');
+}
+
+function client_invoice_individual_rows(int $catalog,string $search=''): array {
+    $where="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.details,'$.archived')),'false')<>'true'";
+    $args=[$catalog];
+    if ($search!=='') {
+        $where.=" AND (LOCATE(?,LOWER(e.name))>0 OR LOCATE(?,JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.D')))>0)";
+        array_push($args,mb_strtolower($search),$search);
+    }
+    $rows=wquery("SELECT e.id,e.name,t.revision,JSON_LENGTH(t.details,'$.lines') AS line_count,
+        JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.D')) AS inn
+        FROM catalog_entries e JOIN client_invoice_templates t ON t.client_id=e.id
+        LEFT JOIN workspace_meta r ON r.key=CONCAT('client_requisites_',e.id)
+        WHERE e.catalog_id=? AND e.active=1
+        AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
+        AND ($where) ORDER BY e.name,e.id",$args)->fetchAll();
+    return array_values(workspace_directory_order_entries($rows,'invoice-templates'));
+}
+
+function client_invoice_reorder_individual(array $input): array {
+    $source=$input['source']??null;
+    $target=$input['target']??null;
+    $after=$input['after']??null;
+    if (!is_int($source) || !is_int($target) || $source===$target || !is_bool($after)) {
+        throw new ApiError('invalid_order','Выберите две разные строки шаблонов.');
+    }
+    $search=client_invoice_text($input['search']??'',100,'Поиск компании');
+    $key=workspace_directory_row_order_key('invoice-templates');
+    // Lock the saved order before this transaction reads the directory snapshot.
+    wquery("INSERT INTO workspace_meta(`key`,value) VALUES(?,'[]') ON DUPLICATE KEY UPDATE value=workspace_meta.value",[$key]);
+    $catalog=client_invoice_catalog(true);
+    $all=array_map('intval',array_column(client_invoice_individual_rows($catalog),'id'));
+    $visible=$search==='' ? $all : array_map('intval',array_column(client_invoice_individual_rows($catalog,$search),'id'));
+    $original=array_search($source,$visible,true);
+    if ($original===false || !in_array($target,$visible,true)) {
+        throw new ApiError('not_found','Шаблон больше не доступен. Обновите список.',404);
+    }
+    $next=$visible;
+    array_splice($next,$original,1);
+    $position=array_search($target,$next,true)+(int)$after;
+    array_splice($next,$position,0,[$source]);
+    if ($next===$visible) return ['changed'=>false];
+    $visibleIds=array_fill_keys($visible,true);
+    $index=0;
+    $order=array_map(static function(int $id) use ($visibleIds,$next,&$index): int {
+        return isset($visibleIds[$id]) ? $next[$index++] : $id;
+    },$all);
+    wquery('UPDATE workspace_meta SET value=? WHERE `key`=?',[wjson($order),$key]);
+    workspace_audit(['label'=>'Порядок индивидуальных шаблонов','before'=>$original+1,'after'=>$position+1,
+        'row'=>$source,'action'=>'reorder','category'=>'catalog-order']);
+    return ['changed'=>true];
 }
 
 function client_invoice_companies(string $search): array {
@@ -606,7 +644,8 @@ function client_invoice_api(string $method): never {
     }
     $creatingTemplate=$id!==0 && $action==='createTemplate';
     $deletingTemplate=$id!==0 && $action==='deleteTemplate';
-    if (!$creatingTemplate && (!is_int($input['revision']??null) || (!$deletingTemplate
+    $reorderingTemplates=$id===0 && $action==='reorderTemplates';
+    if (!$creatingTemplate && !$reorderingTemplates && (!is_int($input['revision']??null) || (!$deletingTemplate
         && ($action!=='template' || !is_array($input['details']??null))))) {
         throw new ApiError('invalid_invoice','Проверьте данные счёта.');
     }
@@ -617,6 +656,7 @@ function client_invoice_api(string $method): never {
             throw new ApiError('not_found','Активный клиент не найден.',404);
         }
         $result=match (true) {
+            $reorderingTemplates=>client_invoice_reorder_individual($input),
             $creatingTemplate=>client_invoice_create_individual($client),
             $deletingTemplate=>client_invoice_delete_individual($client,$input['revision']),
             default=>client_invoice_save_template($client,$input['revision'],$input['details']),
