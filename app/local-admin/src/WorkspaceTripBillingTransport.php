@@ -19,6 +19,18 @@ function trip_billing_demo_enabled(): bool {
         && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di',$runtime['TRIP_BILLING_DIADOC_BOX_ID']??'')===1;
 }
 
+function trip_billing_demo_record_scope(): ?array {
+    if (!trip_billing_demo_enabled()) return null;
+    $configured=runtime_config()['TRIP_BILLING_DEMO_RECORD_IDS']??null;
+    if ($configured===null) return null;
+    if (!is_string($configured) || !preg_match('/^[1-9][0-9]*(?:,[1-9][0-9]*){0,31}$/D',$configured)) {
+        throw new ApiError('billing_configuration','Проверьте список учебных рейсов.',503);
+    }
+    $ids=array_map(static fn(string $id)=>filter_var($id,FILTER_VALIDATE_INT),explode(',',$configured));
+    if (in_array(false,$ids,true)) throw new ApiError('billing_configuration','Проверьте список учебных рейсов.',503);
+    return array_values(array_unique($ids));
+}
+
 function trip_billing_fixture(string $provider,int $draftId,string $operation,array $details,bool $lookup,string $token): array {
     if (!trip_billing_fixture_enabled() || !workspace_db()->inTransaction()) {
         throw new LogicException('Billing fixture requires an isolated workspace transaction.');

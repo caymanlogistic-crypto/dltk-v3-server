@@ -83,6 +83,11 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
     $terminal=($options['group']??null)==='terminal';
     $where='r.table_id=? AND r.archived=0';
     $args=[(int)workspace_client_grid_catalog()['id'],$table['id']];
+    $demoScope=trip_billing_demo_record_scope();
+    if ($demoScope!==null) {
+        $where.=' AND r.id IN ('.implode(',',array_fill(0,count($demoScope),'?')).')';
+        array_push($args,...$demoScope);
+    }
     if ($client!==null) {
         $where.=' AND e.id=?';
         $args[]=$client['id'];
@@ -403,6 +408,13 @@ function trip_billing_draft(int $id,int $clientId,bool $lock=false): array {
         b.lease_until>UTC_TIMESTAMP(6) AS busy FROM trip_client_billing b
         JOIN client_invoice_drafts d ON d.id=b.draft_id WHERE d.id=? AND d.client_id=?'.$suffix,[$id,$clientId])->fetch();
     if (!$record) throw new ApiError('not_found','Черновик этого клиента не найден.',404);
+    $demoScope=trip_billing_demo_record_scope();
+    if ($demoScope!==null) {
+        $sourceIds=array_column(trip_billing_details($record)['tripSources']??[],'record');
+        if (!$sourceIds || array_diff($sourceIds,$demoScope)) {
+            throw new ApiError('not_found','Черновик недоступен в текущем учебном прогоне.',404);
+        }
+    }
     return $record;
 }
 
