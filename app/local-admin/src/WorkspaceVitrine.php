@@ -210,14 +210,15 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $servicesEnabled=workspace_trip_services_enabled($t);
     $terminalTotalColumns=$isAvtovyvoz
         ? array_intersect_key(WORKSPACE_TRIP_TERMINAL_TOTAL_LABELS,array_fill_keys(array_column($columns,'letter'),true)) : [];
+    $readInvoiceTotals=in_array($_GET['tripView']??null,['counterparty-settlements','etrn'],true);
     $terminalTotalsRequested=$terminalTotalColumns && ($projecting
-        ? array_intersect_key($terminalTotalColumns,$filterColumns)!==[] : ($_GET['tripView']??null)==='counterparty-settlements');
+        ? array_intersect_key($terminalTotalColumns,$filterColumns)!==[] : $readInvoiceTotals);
     $visibleFields=array_fill_keys(array_column($columns,'letter'),true);
     $readEtrnIssuer=$isAvtovyvoz && !$archive && isset($visibleFields['DX'])
-        && in_array($_GET['tripView']??'',['','main'],true);
+        && in_array($_GET['tripView']??'',['','main','etrn'],true);
     $readTripLogist=$isAvtovyvoz && isset($visibleFields['AM']) && (!$projecting || isset($filterColumns['AM']));
     $editTripLogist=$readTripLogist && !$projecting && !$archive;
-    $invoiceMargins=$isAvtovyvoz && ($projecting || ($_GET['tripView']??null)==='counterparty-settlements')
+    $invoiceMargins=$isAvtovyvoz && ($projecting || $readInvoiceTotals)
         ? array_intersect_key(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS,$visibleFields,$filterColumns??$visibleFields) : [];
     $invoiceComparisons=$isAvtovyvoz && !$projecting && ($_GET['tripView']??null)==='counterparty-settlements'
         ? array_diff_key(WORKSPACE_TRIP_INVOICE_GROUPS,['idle'=>true]) : [];

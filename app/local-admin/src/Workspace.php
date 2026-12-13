@@ -250,6 +250,10 @@ function workspace_trip_settlement_columns_unavailable_to_tab(): array {
 }
 
 function workspace_project_trip_api_columns(array $columns): array {
+    if (($_GET['tripView']??null)==='etrn') {
+        return ($_GET['tripEtrnAllColumns']??null)==='1' ? $columns : array_values(array_filter($columns,
+            static fn(array $column): bool=>in_array($column['letter'],WORKSPACE_TRIP_VIEW_COLUMNS['etrn'],true)));
+    }
     $services=($_GET['tripServiceColumns']??null)==='1';
     $operations=($_GET['tripOperationColumns']??null)==='1';
     $unsupportedSettlementColumns=workspace_trip_settlement_columns_unavailable_to_tab();
@@ -292,9 +296,13 @@ function workspace_trip_view_columns(array $columns,string $view,bool $includeAd
                 default=>$byLetter[$letter]??null,
             };
             if ($column===null) continue;
-            $ordered[]=array_replace($column,['readOnly'=>'Данные рейса','export'=>false]);
+            $ordered[$letter]=$column;
         }
-        return $ordered;
+        if ($includeAdditional) $ordered+=$byLetter;
+        return array_values(array_map(static function(array $column): array {
+            unset($column['tripEtrnIssuer']);
+            return array_replace($column,['readOnly'=>'Данные рейса','export'=>false]);
+        },$ordered));
     }
     $omitted=$view==='counterparty-settlements' ? WORKSPACE_TRIP_IDLE_INVOICE_FACTS : WORKSPACE_TRIP_SETTLEMENT_COLUMNS;
     if ($view!=='') array_push($omitted,WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,'DX');
@@ -327,6 +335,7 @@ function workspace_trip_view_layout(array $grid,string $view): array {
     $grid['defaultHiddenColumns']=array_values(array_diff(
         array_column($grid['columns'],'letter'),WORKSPACE_TRIP_VIEW_COLUMNS[$view]
     ));
+    if ($view==='etrn') $grid['columnVisibilityVersion']=1;
     if ($view==='terminal-expenses') {
         $grid['columnOrderVersion']=2;
         $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;

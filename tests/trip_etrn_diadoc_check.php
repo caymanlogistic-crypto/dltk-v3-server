@@ -16,13 +16,14 @@ $f=[
     'carrier'=>'Учебный перевозчик','carrierInn'=>'7721581040','carrierKpp'=>'772101001','carrierEdo'=>'2BM-EXAMPLE-002',
     'consignee'=>'Учебный получатель','consigneeInn'=>'7707083893','consigneeKpp'=>'770701001','consigneeEdo'=>'2BM-EXAMPLE-003',
     'consignorPhone'=>'+79990000001','carrierPhone'=>'+79990000002','consigneePhone'=>'+79990000003','customerPhone'=>'+79990000004',
-    'forwarder'=>'Нет','customer'=>'Учебный заказчик','customerInn'=>'7707083893','customerKpp'=>'770701001','customerContract'=>'Учебный договор',
+    'forwarder'=>'Нет','customer'=>'Учебный заказчик','customerInn'=>'7707083893','customerKpp'=>'770701001',
+    'customerEdo'=>'2BM-EXAMPLE-004','customerContract'=>'Учебный договор',
     'origin'=>'Московская область, Электроугли','originZip'=>'142455','originRegion'=>'50',
     'originCity'=>'Электроугли','originStreet'=>'Носовихинское шоссе','originBuilding'=>'1',
     'destination'=>'Московская область, Ногинск','destinationZip'=>'142400','destinationRegion'=>'50',
     'destinationCity'=>'Ногинск','destinationStreet'=>'Учебная','destinationBuilding'=>'1',
     'driver'=>'Учебный Водитель Тестович','driverPhone'=>'+79990000005',
-    'driverLicenseSeries'=>'9900','driverLicenseNumber'=>'000001','driverLicenseDate'=>'2020-01-01',
+    'driverLicenseSeries'=>'АБ','driverLicenseNumber'=>'00000001','driverLicenseDate'=>'2020-01-01',
     'vehicle'=>'Т974ВК997','vehicleOwnership'=>'1','vehicleType'=>'Тягач','vehicleModel'=>'FAW','vehicleMaxWeight'=>'18.5','vehicleCapacity'=>'13.5',
     'trailer'=>'УА485777','trailerOwnership'=>'1','trailerType'=>'Полуприцеп','trailerModel'=>'Грюнвальд','trailerMaxWeight'=>'34.5','trailerCapacity'=>'23',
     'loadingPlan'=>'2026-12-13T10:00','loadingArrival'=>'2026-12-13T10:03','loadingDeparture'=>'2026-12-13T10:48','loadingPlaces'=>'1',
@@ -43,6 +44,9 @@ foreach (['Нет','Да'] as $forwarder) {
     $xpath=new DOMXPath($document);
     expect_draft($xpath->evaluate('string(//ItemDescription/@CargoSpaceQuantity)')==='227','Cargo line count');
     expect_draft($xpath->evaluate('string(//LoadingInfo/@NumberOfPlaces)')==='1','Total count at loading');
+    expect_draft($xpath->evaluate('string(//DriverInfo/@LicenseSeries)')==='АБ','A letter license series is passed without modification');
+    expect_draft($xpath->evaluate('string(//Client/OrganizationDetails/@FnsParticipantId)')===
+        ($forwarder==='Да' ? $f['customerEdo'] : ''),'The customer ID belongs to an active forwarding customer');
     expect_draft($xpath->evaluate('count(//Signers/Signer)')===1.0,'Unsigned title signer details');
     if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the result');
 }
