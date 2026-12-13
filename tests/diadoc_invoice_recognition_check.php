@@ -107,6 +107,13 @@ check_recognition(diadoc_invoice_document_reference(['document_type'=>'Nonformal
     'document_date'=>'2026-12-12','invoice_title'=>'document.pdf'])===null,
     'Unstructured transport metadata alone does not establish a cross-message invoice reference');
 
+check_recognition(diadoc_invoice_mentions_register("Перевозка согласно прилагаемого\nреестра за декабрь"),
+    'An express register reference survives a wrapped invoice line');
+check_recognition(!diadoc_invoice_mentions_register('Пять рейсов за декабрь. Итого 5000.'),
+    'The number of services alone does not demand a register');
+check_recognition(!diadoc_invoice_mentions_register('Реестр не прилагается к счёту.'),
+    'A denial is not an express register reference');
+
 $scope=diadoc_original_invoice_candidate_condition();
 check_recognition(str_contains($scope,"d.document_date>='2026-12-09'"),
     'Only the document date controls the period of the recognition queue');

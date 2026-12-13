@@ -56,9 +56,9 @@
         files.append(row);
       }
       files.hidden=!files.children.length;
-      status.textContent=files.hidden
+      status.textContent=item.needsRegister ? 'Нужен реестр.' : (files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
-        : '';
+        : '');
       if (item.bundleUrl) {
         bundle.href=item.bundleUrl;
         bundle.hidden=false;

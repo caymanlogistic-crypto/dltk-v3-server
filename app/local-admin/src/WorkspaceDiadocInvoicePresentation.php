@@ -664,7 +664,7 @@ function diadoc_invoice_presentation_html(string $name,string $html): string {
         .$html.'</main></body></html>';
 }
 
-function diadoc_invoice_presentation_send(array $row,string $bucket,int $index,?string $version): never {
+function diadoc_invoice_presentation_send(array $row,string $bucket,int $index,?string $version,?string $downloadUrl=null): never {
     if (!is_string($row['archive_version']) || $version===null || !hash_equals($row['archive_version'],$version)) {
         throw new ApiError('archive_changed','Архив обновился. Откройте карточку заново.',409);
     }
@@ -686,7 +686,7 @@ function diadoc_invoice_presentation_send(array $row,string $bucket,int $index,?
                 } else $sheets=diadoc_invoice_presentation_xls($kind['workbook'],$truncated);
                 $html=diadoc_invoice_presentation_sheets($sheets,$truncated);
             }
-            $download='?'.http_build_query(['tab'=>$bucket,($bucket==='terminals'?'id':'document')=>(int)$row['id'],
+            $download=$downloadUrl??'?'.http_build_query(['tab'=>$bucket,($bucket==='terminals'?'id':'document')=>(int)$row['id'],
                 'file'=>$index,'version'=>$version],'','&',PHP_QUERY_RFC3986);
             $link='<a href="'.diadoc_invoice_presentation_escape($download).'">Скачать оригинал</a>';
             if ($html==='') $html='<p>Содержимое файла не удалось показать.</p>';

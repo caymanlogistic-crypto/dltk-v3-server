@@ -4,8 +4,9 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRegisters.php';
+require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=6;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=7;
 const DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
@@ -100,13 +101,14 @@ function diadoc_original_invoice_text(string $text): array {
         $register['seller']=count($sellers)===1 ? $sellers[0] : null;
         $register['total']=diadoc_invoice_register_total($text);
     }
-    return ['heading'=>$heading,'contrary'=>$contrary,'sellers'=>$sellers,'register'=>$register,
+    return ['heading'=>$heading,'contrary'=>$contrary,'sellers'=>$sellers,'register'=>$register,'register_requested'=>diadoc_invoice_mentions_register($text),
         'readable'=>preg_match('/[\p{L}\d]{4}/u',$text)===1];
 }
 
 function diadoc_original_invoice_merge_pdf_text(array $facts,string $raw,bool $bankLayout): array {
     $other=diadoc_original_invoice_text($raw);
     $facts['register']??=$other['register'];
+    $facts['register_requested']=$facts['register_requested'] || $other['register_requested'];
     $needsFallback=!$facts['sellers'] || !$facts['heading'];
     if (!$facts['contrary'] && !$other['contrary']) $facts['heading']??=$other['heading'];
     if ($bankLayout && count($facts['sellers'])<=1 && !$other['contrary'] && $other['sellers']
@@ -131,6 +133,9 @@ function diadoc_original_invoice_xml(string $bytes): array {
     }
     $facts=diadoc_original_invoice_text(implode("\n",$text));
     $facts['readable']=true;
+    foreach ($xpath->query('//@*[local-name()="НаимТов" or local-name()="НазнПл" or local-name()="PaymentPurpose"]') as $description) {
+        if (diadoc_invoice_mentions_register($description->nodeValue)) { $facts['register_requested']=true; break; }
+    }
     $nodes=$xpath->query('//*[local-name()="СвПрод" or local-name()="СвПоставщик" or local-name()="Seller" or local-name()="Supplier" or local-name()="SellerInfo"]'
         .'//@*[local-name()="ИНН" or local-name()="ИННЮЛ" or local-name()="ИННФЛ" or local-name()="Inn" or local-name()="TaxpayerId"]'
         .' | //*[local-name()="СвПрод" or local-name()="СвПоставщик" or local-name()="Seller" or local-name()="Supplier" or local-name()="SellerInfo"]'
@@ -242,6 +247,7 @@ function diadoc_original_invoice_nested(string $path,int $depth,?int $deadline):
             $result['readable']=$result['readable'] || $facts['readable'];
             if ($facts['heading']===null) continue;
             $result['heading']??=$facts['heading'];
+            $result['register_requested']=$result['register_requested'] || $facts['register_requested'];
             $result['sellers']=array_values(array_unique([...$result['sellers'],...$facts['sellers']]));
         }
     } finally { $zip->close(); }
@@ -287,9 +293,21 @@ function diadoc_original_invoice_extract(array $row,?int $deadline=null): ?array
             if (count($sellers)>1) $register=null;
             else $register['seller']=$sellers[0]??null;
         }
-        $facts=diadoc_original_invoice_facts($row['document_type'],$payload,$original)+['register'=>$register];
-        if ($facts['is_invoice']) diadoc_invoice_presentation_prime($row,$zip);
-        return $facts;
+        $facts=diadoc_original_invoice_facts($row['document_type'],$payload,$original);
+        $flags=0;
+        if ($facts['is_invoice']) {
+            diadoc_invoice_presentation_prime($row,$zip);
+            if ($original['register_requested']) $flags|=DIADOC_REGISTER_REQUESTED;
+            if ($facts['seller_inn']!==null) {
+                $source=$row+['initial_documents'=>json_encode($payload['InitialDocumentIds']??[]),'invoice_title'=>$facts['invoice_title']];
+                [$checked,$related,$ambiguous]=diadoc_invoice_package_register($source,$facts['seller_inn'],
+                    diadoc_invoice_metadata_total($payload),$zip);
+                if ($checked) $flags|=DIADOC_REGISTER_PACKAGE_CHECKED;
+                if ($related) $flags|=DIADOC_REGISTER_IN_PACKAGE;
+                if ($ambiguous) $flags|=DIADOC_REGISTER_AMBIGUOUS;
+            }
+        }
+        return $facts+['register'=>$register,'register_flags'=>$flags];
     } finally { $zip->close(); }
 }
 
@@ -300,12 +318,12 @@ function diadoc_original_invoice_store(array $row,array $facts): bool {
         if ($current!==$row['archive_version']) return false;
         $retry=$facts['retry'] ? gmdate('Y-m-d H:i:s',time()+21600) : null;
         wquery('INSERT INTO diadoc_invoice_recognition (document_id,archive_version,recognition_version,is_invoice,seller_inn,
-            seller_conflict,invoice_title,recognized_at,retry_at) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?) AS incoming
+            seller_conflict,invoice_title,recognized_at,retry_at,register_flags) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?,?) AS incoming
             ON DUPLICATE KEY UPDATE archive_version=incoming.archive_version,recognition_version=incoming.recognition_version,
             is_invoice=incoming.is_invoice,seller_inn=incoming.seller_inn,seller_conflict=incoming.seller_conflict,
-            invoice_title=incoming.invoice_title,recognized_at=incoming.recognized_at,retry_at=incoming.retry_at',
+            invoice_title=incoming.invoice_title,recognized_at=incoming.recognized_at,retry_at=incoming.retry_at,register_flags=incoming.register_flags',
             [(int)$row['id'],$row['archive_version'],DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION,(int)$facts['is_invoice'],
-                $facts['seller_inn'],(int)$facts['seller_conflict'],$facts['invoice_title'],$retry]);
+                $facts['seller_inn'],(int)$facts['seller_conflict'],$facts['invoice_title'],$retry,(int)($facts['register_flags']??0)]);
         diadoc_invoice_register_store($row,$facts['register']??null);
         return true;
     });
@@ -313,7 +331,7 @@ function diadoc_original_invoice_store(array $row,array $facts): bool {
 
 function diadoc_original_invoice_batch(int $limit=40,int $timeBudget=25): array {
     $scan=max(1,min(500,$limit*3));
-    $rows=wquery('SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.payload,'.carrier_inbox_partner_expr().' AS partner,candidates.archive_version
+    $rows=wquery('SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.document_number,d.document_date,d.payload,'.carrier_inbox_partner_expr().' AS partner,candidates.archive_version
         FROM (SELECT d.id,m.archive_version
         FROM diadoc_documents d FORCE INDEX (diadoc_document_type_date)
         STRAIGHT_JOIN diadoc_messages m USING (box_id,message_id)

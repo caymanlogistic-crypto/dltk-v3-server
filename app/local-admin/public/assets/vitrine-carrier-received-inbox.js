@@ -165,7 +165,10 @@
         const archive=item.archive && item.archiveVersion
           ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion}))
           : item.archive ? 'Доступен' : 'Ожидает загрузки';
-        const cells=[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,archive];
+        const original=node('span');
+        original.append(archive);
+        if (item.needsRegister) original.append(' · Нужен реестр');
+        const cells=[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,original];
         if (decisionDialog) cells.push(decisionCell(item));
         return row(index,cells);
       }
