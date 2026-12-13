@@ -39,7 +39,9 @@
       params.set('table','vyvoz');
       params.set('quickCatalog','E');
     }
-    if (path === '/api/workspace/preferences' && catalog === 'invoice-templates') params.set('tab','base');
+    if (path === '/api/workspace/preferences' && catalog === 'invoice-templates') {
+      params.set('tab',document.querySelector('[data-invoice-layout]')?.dataset.invoiceLayout ?? 'base');
+    }
     if (path === '/api/workspace/preferences' && catalog === 'entries' && pageFilters.get('tariffs') === '1') params.set('tariffs','1');
     if ((path === '/api/workspace/preferences' || tripLayoutEndpoint) && pageFilters.get('layoutScope') === 'system') {
       params.set('layoutScope','system');
