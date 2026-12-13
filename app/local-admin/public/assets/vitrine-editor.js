@@ -1438,7 +1438,11 @@
     const slotApplicationEditor = !catalog && cell.dataset.column==='N' && document.body.dataset.workspaceTable==='vyvoz';
     const commentEditor = !catalog && ['V','AJ','AK'].includes(cell.dataset.column) && document.body.dataset.workspaceTable==='vyvoz';
     const label = incomeEditor ? 'Доход с НДС' : cell.dataset.label;
-    const dialogName = cell.dataset.column + cell.dataset.row + (label ? ' · ' + label : '');
+    const column=cell.dataset.column;
+    const visibleLetter=['international','international-requests'].includes(document.body.dataset.workspaceTable)
+      ? cell.closest('table')?.querySelector('th[data-column="'+column+'"] .vitrine-column-letter')?.textContent.trim()
+      : null;
+    const dialogName = (visibleLetter || column) + cell.dataset.row + (label ? ' · ' + label : '');
     const compactEditor = mask || isSingleLine || isStatus || catalogEditor || incomeEditor || tripModeEditor || commentEditor || slotApplicationEditor || catalog;
     if (compactEditor && !unloadEditor && !orderedPartyEditor) {
       panel.setAttribute('aria-label', dialogName);

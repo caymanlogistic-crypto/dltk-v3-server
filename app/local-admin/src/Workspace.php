@@ -386,6 +386,10 @@ function workspace_table(?string $slug=null): array {
     $t['title']=workspace_table_display_title($t['slug'],$t['title']);
     $t['internationalRegisters']=workspace_international_table($t['slug']) &&
         isset(workspace_international_resources()['tables'][WORKSPACE_INTERNATIONAL_REQUESTS]);
+    if ($t['internationalRegisters']) {
+        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
+        $t=workspace_international_register_layout($t);
+    }
     if ($t['slug']==='vyvoz') {
         $t['defaultHiddenColumns']=['AN'];
         $labels=['J'=>'Вес (брутто)','AI'=>'Вес груза (нетто)','AK'=>'Характеристики',
