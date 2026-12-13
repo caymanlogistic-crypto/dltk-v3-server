@@ -56,7 +56,7 @@
     empty.textContent=emptyMessage;
     empty.hidden=rows.length!==0 || !emptyMessage;
   }
-  function row(number,values,numeric=[]) {
+  function row(number,values,numeric=[],columns=null) {
     const tr=node('tr');
     tr.dataset.vitrineRow='';
     const header=node('th',String(number),'vitrine-row-number');
@@ -64,7 +64,7 @@
     tr.append(header);
     for (const [index,value] of values.entries()) {
       const cell=node('td','',numeric.includes(index) ? 'registry-ui-number' : '');
-      cell.dataset.column=String.fromCharCode(65+index);
+      cell.dataset.column=columns?.[index] ?? String.fromCharCode(65+index);
       cell.append(value instanceof Node ? value : String(value??'—'));
       tr.append(cell);
     }
@@ -92,11 +92,12 @@
           const item=await send({id});
           const title=find('title');
           title.textContent=item.number ? 'Счёт №'+item.number : item.title||'Счёт терминала';
-          find('meta').textContent=[item.terminal,date(item.date)].join(' · ');
+          find('meta').textContent=[item.partyName,date(item.date),item.sellerInn ? 'ИНН '+item.sellerInn : null]
+            .filter(Boolean).join(' · ');
           const files=find('files');
           files.replaceChildren(...item.files.map(file=>link(file.original ? 'Скачать счёт · '+file.name : file.name,
             endpoint({id:item.id,file:file.index,version:item.archiveVersion}))));
-          if (item.archivedDocument && item.archiveVersion) files.append(packageLink(item));
+          if (item.archive && item.archiveVersion) files.append(packageLink(item));
           files.hidden=!files.childElementCount;
           status.hidden=Boolean(files.childElementCount);
           if (!status.hidden) status.textContent='Ожидает загрузки оригинала из Диадока.';
@@ -122,6 +123,14 @@
     const tripLabel=trip=>`№${trip.row} · ${date(trip.date)} · ${trip.container}`;
 
     function receivedRow(item,index) {
+      if (connectionView) {
+        const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
+        const title=[number,item.title].filter(Boolean).join(' · ') || 'Счёт без номера';
+        const source=link(title,endpoint({id:item.id,q:filter.value.trim(),layoutScope:params.get('layoutScope')},true));
+        source.id='terminal-received-document-'+item.id;
+        return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,
+          item.archive ? 'Доступен' : 'Ожидает загрузки',item.archive ? packageLink(item) : '—'],[],['A','B','C','D','F','G']);
+      }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);
       const candidates=item.trips.filter(trip=>!trip.linked && !trip.archived && (!recent || trip.date>='2026-12-09'));
@@ -129,25 +138,17 @@
         trips.append(node('span',(trip.linked ? 'Привязан ' : 'Подходит ')+tripLabel(trip)));
       }
       if (linked.length+candidates.length>3) trips.append(node('span','Ещё '+(linked.length+candidates.length-3)));
-      if (!connectionView) {
-        const choose=button(linked.length ? 'Привязки' : 'Выбрать рейс',()=>openTripPicker(item,choose));
-        choose.id='terminal-received-trip-'+item.id;
-        trips.append(choose);
-      }
+      const choose=button(linked.length ? 'Привязки' : 'Выбрать рейс',()=>openTripPicker(item,choose));
+      choose.id='terminal-received-trip-'+item.id;
+      trips.append(choose);
       const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
       const description=[number,item.title].filter(Boolean).join(' · ');
-      const label=connectionView ? description||'Счёт без номера' : [item.type,description].filter(Boolean).join(' · ');
-      const source=connectionView ? link(label,endpoint({id:item.id,q:filter.value.trim(),layoutScope:params.get('layoutScope')},true)) : label;
-      if (connectionView) source.id='terminal-received-document-'+item.id;
+      const source=[item.type,description].filter(Boolean).join(' · ');
       const files=node('div','','vitrine-catalog-actions');
       if (item.archivedDocument) {
-        if (connectionView) {
-          if (item.archiveVersion) files.append(packageLink(item));
-        } else {
-          const original=new URL(root.dataset.archive,location.href);
-          original.searchParams.set('id',item.id);
-          files.append(link('Архив',original));
-        }
+        const original=new URL(root.dataset.archive,location.href);
+        original.searchParams.set('id',item.id);
+        files.append(link('Архив',original));
       }
       if (item.invoiceId) {
         const invoice=new URL(root.dataset.savedInvoices,location.href);

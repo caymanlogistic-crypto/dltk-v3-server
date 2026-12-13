@@ -214,20 +214,22 @@ try {
         require_once __DIR__.'/src/Vitrine.php';
         crone_require_admin();
         $bucket=$_GET['tab']??'carriers';
-        if (!in_array($bucket,['carriers','terminals'],true)) {
+        if (!array_key_exists(is_string($bucket) ? $bucket : '',DIADOC_INVOICE_CONNECTION_TABS)) {
             throw new ApiError('not_found','Вкладка счетов Диадока не найдена.',404);
         }
         header('Cache-Control: no-store');
-        if ($bucket==='carriers') {
+        if ($path==='/api/diadoc-invoices') {
+            require_once __DIR__.'/src/WorkspaceDiadocInvoiceCatalog.php';
+            diadoc_invoice_catalog_api($bucket);
+        }
+        if ($bucket!=='terminals') {
             $GLOBALS['workspaceCarrierInvoicesView']=true;
             require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
-            $table=workspace_carrier_registers_access();
-            if ($path==='/api/diadoc-invoices') carrier_inbox_api($table,invoiceConnection:true);
+            workspace_carrier_registers_access();
             $_GET['tab']='incoming';
             render_vitrine(carrierRegisterView:true,diadocInvoiceTab:$bucket);
         } else {
             require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
-            if ($path==='/api/diadoc-invoices') terminal_received_api(invoiceConnection:true);
             render_vitrine(terminalInvoiceView:true,terminalReceivedView:true,diadocInvoiceTab:$bucket);
         }
         return;

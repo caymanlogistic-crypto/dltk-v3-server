@@ -18,7 +18,7 @@ function workspace_carrier_registers_access(): array {
     return $table;
 }
 
-function workspace_carrier_register_grid(array $table,bool $invoiceConnection=false): array {
+function workspace_carrier_register_grid(array $table,?string $invoiceBucket=null): array {
     $tab=workspace_carrier_register_tab();
     $labels=match ($tab) {
         'incoming'=>['A'=>'Документ','B'=>'Дата в Диадоке','C'=>'Перевозчик','D'=>'Вид документа','E'=>'Возможный рейс','F'=>'Распознавание'],
@@ -27,9 +27,14 @@ function workspace_carrier_register_grid(array $table,bool $invoiceConnection=fa
             'E'=>'Новая принятая сумма','F'=>'Принял','G'=>'Дата и время','H'=>'Причина'],
         default=>['A'=>'Реестр','B'=>'Перевозчик','C'=>'Период','D'=>'Рейсов','E'=>'Сумма','F'=>'Статус','G'=>'Счёт'],
     };
+    if ($invoiceBucket!==null) {
+        $labels['C']=$invoiceBucket==='carriers' ? 'Перевозчик' : 'Поставщик';
+        $labels['E']='ИНН поставщика';
+        $labels['F']='Оригинал';
+    }
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
-    $slug=$invoiceConnection ? 'diadoc-invoice-carriers'
+    $slug=$invoiceBucket!==null ? 'diadoc-invoice-'.$invoiceBucket
         : match ($tab) {'incoming'=>'carrier-received-inbox','invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
     return ['id'=>$table['id'],'slug'=>$slug,'sourceTable'=>'vyvoz',
         'directoryKey'=>$slug,'title'=>match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
