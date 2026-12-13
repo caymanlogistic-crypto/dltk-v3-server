@@ -33,18 +33,18 @@ function diadoc_review_validate(array $record): void {
     if ($sum!==$record['totalMinor']) throw new RuntimeException('Service total differs for '.$record['id']);
 }
 
-function diadoc_review_archive_contains(array $invoice,string $hash): bool {
+function diadoc_review_archive_member(array $invoice,string $hash): ?int {
     $zip=diadoc_invoice_connection_open_archive($invoice);
-    if ($zip===null) return false;
+    if ($zip===null) return null;
     try {
         for ($index=0;$index<$zip->numFiles;$index++) {
             $item=$zip->statIndex($index);
             if (!$item || $item['size']<=0 || $item['size']>DIADOC_PRESENTATION_WORKBOOK_BYTES
                 || !preg_match('/\.(?:pdf|xlsx?|xml)$/iD',$item['name'])) continue;
             $bytes=$zip->getFromIndex($index);
-            if (is_string($bytes) && hash_equals($hash,hash('sha256',$bytes))) return true;
+            if (is_string($bytes) && hash_equals($hash,hash('sha256',$bytes))) return $index;
         }
-        return false;
+        return null;
     } finally { $zip->close(); }
 }
 
@@ -71,10 +71,11 @@ function diadoc_review_evidence(array $record,array $directories): array {
             }
             $register=$related;
         } else {
-            if (!diadoc_review_archive_contains($invoice,$record['registerHash'])) {
+            $member=diadoc_review_archive_member($invoice,$record['registerHash']);
+            if ($member===null) {
                 throw new RuntimeException('Registry original unavailable for '.$record['id']);
             }
-            $register=$invoice;
+            $register=['archive_member'=>$member]+$invoice;
         }
     }
     return [$invoice,$register];

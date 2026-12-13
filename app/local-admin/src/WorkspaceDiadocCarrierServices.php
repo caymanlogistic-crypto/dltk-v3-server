@@ -28,7 +28,7 @@ function diadoc_carrier_service_item(string $label,int $amount,?string $containe
 function diadoc_carrier_invoice_services(string $text): array {
     $text=preg_replace('/\R/u',"\n",$text)??$text;
     $headerPattern='/^\h*№(?:\h*1)?\s+(?:артикул\s+)?(?:товары\h*\(работы,\h*услуги\)|наименование(?:\h+услуги)?)\s+'
-        .'(?:кол[-‐‑–]во|количество)\s+(?:ед\.?\s+)?цена\s+(?:(?<vat>ставка\s+ндс\s+сумма\s+ндс)\s+)?сумма\h*$/imu';
+        .'(?:кол[-‐‑–]во|количество)\s+(?:ед\.?(?:\h+изм\.?)?\s+)?цена\s+(?:(?<vat>ставка\s+ндс\s+сумма\s+ндс)\s+)?сумма\h*$/imu';
     if (preg_match_all($headerPattern,$text,$headers,PREG_OFFSET_CAPTURE)!==1) return [];
     [$header,$offset]=$headers[0][0];
     $tail=substr($text,$offset+strlen($header));
@@ -47,8 +47,8 @@ function diadoc_carrier_invoice_services(string $text): array {
     }
     $body=substr($tail,0,$totals[0][0][1]);
     // In a raw PDF the position number may occupy its own line. A quantity or unit never starts a position.
-    $unit='(?:шт\.?|рейс(?:а|ов)?|усл\.?|услуг(?:а|и)?|час(?:а|ов)?|ч\.?|км)';
-    $positionStart='(?=\h*\d{1,3}(?:\h+|\h*\n\h*)(?!'.$unit.'(?:\s|$))\p{L})';
+    $unit='(?:шт\.?|шту(?:ка|ки|к)|рейс(?:а|ов)?|усл\.?|услуг(?:а|и)?|час(?:а|ов)?|ч\.?|км)';
+    $positionStart='(?=\h*\d{1,3}(?:\h+|\h*\n\h*)(?!'.$unit.'\h*(?:\d|\n|$))\p{L})';
     $positions=preg_split('/\n'.$positionStart.'/iu',$body)?:[];
     if (trim(array_shift($positions)??'')!=='' || !$positions || count($positions)>500) return [];
     if (preg_match('/^\h*всего\h+наименований\h+(\d+)\b/imu',$tail,$count) && (int)$count[1]!==count($positions)) return [];
