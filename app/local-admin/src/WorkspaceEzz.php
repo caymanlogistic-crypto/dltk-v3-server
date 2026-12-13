@@ -211,7 +211,8 @@ function workspace_ezz_endpoint(string $method): never {
     $state=$document['state']??null;
     $revision=(int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery('SELECT application_message FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn() : false;
-    $providerUrl=$document && $state && !$pendingRemote && !$changes && ($state!=='draft' || !$errors) && $canPrepare
+    $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
+        && !$changes && ($state!=='draft' || !$errors) && $canPrepare
         ? workspace_ezz_provider_url($document) : null;
     $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика');
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
@@ -228,7 +229,9 @@ function workspace_ezz_endpoint(string $method): never {
         'reference'=>$document ? workspace_ezz_reference($document) : null,
         'sourceMessage'=>match ($reviewKind) {
             'conflict'=>'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.',
-            'rejected'=>'Контур не принял эту версию. Ввод сохранён для исправления.',
+            'rejected'=>in_array($state,['sent','accepted','rejected'],true)
+                ? 'Статус и история относятся к отправленному документу. Ниже показаны правки черновика для сверки.'
+                : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
             default=>$reply ?: '',
         },
         'pendingRemote'=>$canPrepare && $pendingRemote,
