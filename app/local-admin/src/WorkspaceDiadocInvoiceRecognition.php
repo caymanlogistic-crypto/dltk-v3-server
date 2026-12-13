@@ -54,9 +54,10 @@ function diadoc_original_invoice_inn_checksum(string $inn): bool {
         : $verify([7,2,4,10,3,5,9,4,6,8],10) && $verify([3,7,2,4,10,3,5,9,4,6,8],11);
 }
 
-function diadoc_original_invoice_payee(string $text): array {
-    if (!preg_match('/^\h*(?:плательщик|покупатель|заказчик)\b/miu',$text,$payer,PREG_OFFSET_CAPTURE)) return [];
-    $header=substr($text,0,$payer[0][1]);
+function diadoc_original_invoice_payee(string $text,bool $beforeSeller=false): array {
+    $section=$beforeSeller ? DIADOC_ORIGINAL_SELLER_LABEL : '(?:плательщик|покупатель|заказчик)';
+    if (!preg_match('/^\h*'.$section.'\b/miu',$text,$nextParty,PREG_OFFSET_CAPTURE)) return [];
+    $header=substr($text,0,$nextParty[0][1]);
     if (!preg_match('/^\h*получатель\b/miu',$header) || !preg_match('/^\h*банк\h+получателя\b/miu',$header)) return [];
     preg_match_all('/\bИНН\h*[:№]?\h*(\d{12}|\d{10})(?!\d)/iu',$header,$matches);
     $inns=array_values(array_unique($matches[1]));
@@ -90,8 +91,8 @@ function diadoc_original_invoice_merge_pdf_text(array $facts,string $raw,bool $b
     $other=diadoc_original_invoice_text($raw);
     $needsFallback=!$facts['sellers'] || !$facts['heading'];
     if (!$facts['contrary'] && !$other['contrary']) $facts['heading']??=$other['heading'];
-    if ($bankLayout && !$other['contrary'] && $other['sellers']
-        && $other['sellers']===diadoc_original_invoice_payee($raw)) {
+    if ($bankLayout && count($facts['sellers'])<=1 && !$other['contrary'] && $other['sellers']
+        && $other['sellers']===diadoc_original_invoice_payee($raw,beforeSeller:true)) {
         $facts['sellers']=$other['sellers'];
     } elseif ($needsFallback) {
         $facts['sellers']=array_values(array_unique([...$facts['sellers'],...$other['sellers']]));

@@ -70,6 +70,17 @@ check_recognition(diadoc_original_invoice_merge_pdf_text($reordered,$rawBank,tru
 check_recognition(diadoc_original_invoice_merge_pdf_text($reordered,str_replace("ИНН 1234567894\nПолучатель","ИНН 3333333330\nПолучатель",$rawBank),true)['sellers']
     ===['3333333330'],'Raw ordering cannot replace layout evidence when the bank payee disagrees');
 
+
+$missingBankInn=str_replace("ИНН 1234567894\nПолучатель","Получатель",$rawBank);
+check_recognition(diadoc_original_invoice_merge_pdf_text($reordered,$missingBankInn,true)['sellers']===['3333333330'],
+    'An explicit raw supplier cannot corroborate itself when the bank header has no INN');
+$withoutRawSupplier=$bankHeader."Покупатель: Учебный клиент ИНН 3333333330\n";
+check_recognition(diadoc_original_invoice_merge_pdf_text($reordered,$withoutRawSupplier,true)['sellers']===['3333333330'],
+    'The bank payee alone cannot replace a different explicitly extracted supplier');
+$twoSellers=diadoc_original_invoice_text($bankHeader."Поставщик: ИНН 222222222260 и ИНН 3333333330\nПокупатель: Учебный клиент\n");
+check_recognition(diadoc_original_invoice_merge_pdf_text($twoSellers,$rawBank,true)['sellers']===['222222222260','3333333330'],
+    'Two valid supplier INNs in an explicit block stay in conflict');
+
 $xml=diadoc_original_invoice_xml('<СчетНаОплату><Seller Inn="222222222260"/><Buyer Inn="3333333330"/></СчетНаОплату>');
 check_recognition($xml['heading']!==null && $xml['sellers']===['222222222260'],'XML recognizes the original payable-bill form and its seller');
 
