@@ -193,11 +193,16 @@ function workspace_ezz_endpoint(string $method): never {
     if ($method==='GET' && workspace_ezz_fixture_enabled()) workspace_ezz_observe($id);
     $document=workspace_ezz_document($id);
     $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
-    $canEdit=$canPrepare && workspace_ezz_transport_enabled()
+    $queue=workspace_ezz_diadoc_enabled()
+        ? wquery('SELECT post_attempted,review_draft_json FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
+    $pendingRemote=!empty($document['pending_json']) && !empty($queue['post_attempted']);
+    $reviewDraft=workspace_ezz_version($queue['review_draft_json']??null);
+    $canEdit=$canPrepare && workspace_ezz_transport_enabled() && !$pendingRemote && !$reviewDraft
         && workspace_ezz_restriction($trip)==='' && ($document===null || $document['state']===null || $document['state']==='draft');
     $sources=workspace_ezz_source_snapshot($table,$trip);
-    $saved=$document ? workspace_ezz_document_version($document) : null;
-    $fields=$saved['data']??$sources['data'];
+    $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
+        : ($document ? workspace_ezz_document_version($document) : null);
+    $fields=$reviewDraft['data']??$saved['data']??$sources['data'];
     $errors=workspace_ezz_validate($fields);
     $stamp=$sources['stamp']??null;
     $changes=$canEdit && $saved ? workspace_ezz_source_changes($saved['source']['revision']??null,$stamp['revision']) : [];
@@ -205,9 +210,10 @@ function workspace_ezz_endpoint(string $method): never {
     $state=$document['state']??null;
     $revision=(int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery('SELECT application_message FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn() : false;
-    $providerUrl=$document && $state && !$changes && ($state!=='draft' || !$errors) && $canPrepare
+    $providerUrl=$document && $state && !$pendingRemote && !$changes && ($state!=='draft' || !$errors) && $canPrepare
         ? workspace_ezz_provider_url($document) : null;
-    json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика',
+    $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика');
+    json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'context'=>$sources['context'],
@@ -219,8 +225,10 @@ function workspace_ezz_endpoint(string $method): never {
         'sourceNotes'=>$canEdit ? (object)$sources['notes'] : (object)[],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
-        'sourceMessage'=>$reply ?: '',
-        'remoteRefresh'=>$canPrepare && workspace_ezz_diadoc_enabled() && in_array($state,['draft','sent'],true),
+        'sourceMessage'=>$reviewDraft ? 'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.' : ($reply ?: ''),
+        'pendingRemote'=>$canPrepare && $pendingRemote,
+        'remoteReview'=>$reviewDraft!==null,
+        'remoteRefresh'=>$canPrepare && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
         'providerUrl'=>$providerUrl]);
 }
 
@@ -259,6 +267,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
         $initial=$sources['data'];
         $document=workspace_ezz_document($recordId,true);
+        if ($remote && (bool)wquery('SELECT review_draft_json IS NOT NULL FROM trip_ezz_carrier_replies WHERE record_id=?',
+            [$recordId])->fetchColumn()) {
+            throw new ApiError('ezz_external_version','Сверьте актуальный документ в Контуре. Ваш ввод сохранён.',409);
+        }
         $state=$document['state']??null;
         $saved=$document ? workspace_ezz_document_version($document) : null;
         $savedData=$saved['data']??$initial;
@@ -299,8 +311,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         $pending=$document ? workspace_ezz_version($document['pending_json']) : null;
         $replacePending=!workspace_ezz_same_version($pending,$wanted);
         if ($pending!==null && $replacePending) {
-            if ($remote) throw new ApiError('ezz_pending','Повторите сохранение исходной версии черновика.',409);
-            $provider=workspace_ezz_fixture_message($operation,true);
+            if ($remote && (bool)wquery('SELECT post_attempted FROM trip_ezz_carrier_replies WHERE record_id=?',[$recordId])->fetchColumn()) {
+                throw new ApiError('ezz_pending','Контур завершает предыдущее сохранение. Откройте актуальный черновик.',409);
+            }
+            $provider=$remote ? null : workspace_ezz_fixture_message($operation,true);
             if ($provider && (int)$provider['revision']>$expected) {
                 $db->commit();
                 workspace_ezz_observe($recordId);

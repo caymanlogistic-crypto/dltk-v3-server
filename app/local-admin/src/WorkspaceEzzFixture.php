@@ -44,17 +44,18 @@ function workspace_ezz_fixture_draft(int $recordId,string $operationId,int $expe
                 (operation_id,revision,state,payload_json,box_id,message_id,entity_id,title_id,external_uuid)
                 VALUES (?,1,'draft',?,?,?,?,?,?)",[$operationId,workspace_ezz_version_json($wanted),$wanted['data']['shipperBox'],
                 workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
-            $receiptLost=runtime_config()['EZZ_FIXTURE_LOSE_FIRST_RESPONSE']??null;
+            $receiptLost=(runtime_config()['EZZ_FIXTURE_LOSE_FIRST_RESPONSE']??null)==='1';
         } elseif ($message['state']==='draft' && (int)$message['revision']===$expected) {
             wquery('UPDATE trip_ezz_fixture_messages SET revision=revision+1,payload_json=?,message_id=?,entity_id=?,title_id=?
                 WHERE operation_id=?',[workspace_ezz_version_json($wanted),workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
+            $receiptLost=(runtime_config()['EZZ_FIXTURE_LOSE_REVISION']??null)===$recordId.':'.($expected+1);
         }
         $db->commit();
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
         throw $error;
     }
-    if ($receiptLost==='1') throw new ApiError('ezz_timeout','Ответ испытательного контура потерян. Повторите сохранение.',504);
+    if ($receiptLost) throw new ApiError('ezz_timeout','Ответ испытательного контура потерян. Откройте заявку для проверки сохранения.',504);
 }
 
 function workspace_ezz_observe(int $recordId): void {
@@ -80,6 +81,10 @@ function workspace_ezz_record_observation(array $document,array $provider): void
         [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
     wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',
         [$recordId,$provider['revision'],$provider['state'],wjson($reference),$provider['reason']]);
+    if ($provider['state']==='draft') {
+        wquery('UPDATE trip_ezz_carrier_replies SET trip_snapshot=pending_trip_snapshot,pending_trip_snapshot=NULL
+            WHERE record_id=? AND pending_trip_snapshot IS NOT NULL',[$recordId]);
+    }
 }
 
 function workspace_ezz_fixture_stale_version(): never {

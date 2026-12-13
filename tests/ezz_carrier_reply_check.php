@@ -29,12 +29,21 @@ XML;
 $reply=workspace_ezz_reply_parse($xml,$title);
 check_ezz_reply($reply['state']==='accepted' && $reply['name']==='Учебный Рейс Испытатель','Expected one driver.');
 check_ezz_reply($reply['license']==='7700187500' && $reply['phones']===['+79000001875'],'Expected driver identifiers.');
+check_ezz_reply(workspace_ezz_driver_license('аб 123456')==='АБ123456'
+    && workspace_ezz_driver_license('АБ-123456')!==workspace_ezz_driver_license('ВГ 123456'),
+    'Preserve the letters of the driver-license series.');
 check_ezz_reply($reply['tractor']==='А187АА77' && $reply['trailer']==='АА187577','Expected vehicle and trailer.');
 check_ezz_reply($reply['gross']===6_000_000 && $reply['rate']==='20','Expected inclusive amount and VAT.');
 $secondDriver=str_replace('</СвВодит>','</СвВодит><СвВодит><ФИО Фамилия="Тест" Имя="Водитель"/></СвВодит>',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($secondDriver,$title)['name']==='','Do not choose one driver from several.');
 $inconsistent=str_replace('60000.00','62000.00',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($inconsistent,$title)['gross']===null,'Reject inconsistent inclusive VAT.');
+foreach (['-50000.00','50000000','50000.005'] as $invalidNet) {
+    $invalid=str_replace('50000.00',$invalidNet,$xml);
+    check_ezz_reply(workspace_ezz_reply_parse($invalid,$title)['gross']===null,'An invalid supplied net amount blocks the reply.');
+}
+$noNet=str_replace(' СтТовБезНДС="50000.00"','',$xml);
+check_ezz_reply(workspace_ezz_reply_parse($noNet,$title)['gross']===6_000_000,'Net amount can be omitted.');
 $refused=str_replace('СодОпер="1"','СодОпер="2" ПричОтк="Учебный отказ"',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($refused,$title)===['state'=>'rejected','reason'=>'Учебный отказ'],'Expected refusal.');
 try {
@@ -53,6 +62,11 @@ $message=['Entities'=>[
 check_ezz_reply(workspace_ezz_diadoc_reply_entity($message,'t1',$carrier)===null,'Ignore a reply signed from a different box.');
 $message['Entities'][1]['SignerBoxId']=$carrier;
 check_ezz_reply(workspace_ezz_diadoc_reply_entity($message,'t1',$carrier)['EntityId']==='t2','Read the signed carrier title.');
+$epd=workspace_ezz_diadoc_epd_status(['LastOuterDocflows'=>[
+    ['OuterDocflow'=>['DocflowNamedId'=>'AnotherFlow','Status'=>['Type'=>'Error']]],
+    ['OuterDocflow'=>['DocflowNamedId'=>'KlMt','Status'=>['Type'=>'Success','NamedId'=>'4000211050']]],
+]]);
+check_ezz_reply($epd['NamedId']==='4000211050','Use the order request aggregation status.');
 $draft=workspace_ezz_diadoc_post_body(['shipperBox'=>$sender,'carrierBox'=>$carrier],'<Test/>','v1');
 check_ezz_reply($draft['IsDraft']===true && $draft['FromDraftId']==='v1' && $draft['ToBoxId']===$carrier,'Create a draft version.');
 $content=$draft['DocumentAttachments'][0]['SignedContent'];

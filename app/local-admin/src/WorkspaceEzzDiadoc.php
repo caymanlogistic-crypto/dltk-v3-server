@@ -33,6 +33,15 @@ function workspace_ezz_diadoc_check_boxes(string $sender,string $carrier): void 
     }
 }
 
+function workspace_ezz_diadoc_check_organizations(string $access,array $data): void {
+    foreach (['shipper','carrier'] as $side) {
+        $organization=integration_diadoc_request($access,'/GetOrganization',['boxId'=>$data[$side.'Box']]);
+        if (($organization['IsTest']??false)!==true || ($organization['Inn']??'')!==$data[$side.'Inn']) {
+            throw new IntegrationServiceError('configuration','Ящик не подтверждён как испытательный ящик указанной организации.');
+        }
+    }
+}
+
 function workspace_ezz_xml_element(DOMElement $parent,string $tag,array $attributes=[]): DOMElement {
     $child=$parent->appendChild($parent->ownerDocument->createElement($tag));
     foreach ($attributes as $name=>$value) if ($value!=='') $child->setAttribute($name,$value);
@@ -106,33 +115,60 @@ function workspace_ezz_diadoc_attachment(array $message): array {
 }
 
 function workspace_ezz_diadoc_save(int $id,string $operation,int $expected,array $wanted): void {
+    $lock='ezz-post-'.$operation;
+    if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) {
+        throw new ApiError('ezz_pending','Контур завершает предыдущее сохранение.',409);
+    }
+    try {
+        workspace_ezz_diadoc_send_pending($id,$operation,$expected,$wanted);
+    } finally {
+        wquery('SELECT RELEASE_LOCK(?)',[$lock]);
+    }
+}
+
+function workspace_ezz_diadoc_discard_pending(int $id,int $expected,array $wanted,bool $keepForReview=false): void {
+    workspace_transaction(static function() use ($id,$expected,$wanted,$keepForReview): void {
+        $document=workspace_ezz_document($id,true);
+        if ($document && (int)$document['revision']===$expected
+            && workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) {
+            wquery('UPDATE trip_ezz_documents SET pending_json=NULL WHERE record_id=?',[$id]);
+            wquery('UPDATE trip_ezz_carrier_replies SET pending_trip_snapshot=NULL,post_attempted=FALSE,
+                post_content=NULL,review_draft_json=? WHERE record_id=?',
+                [$keepForReview ? workspace_ezz_version_json($wanted) : null,$id]);
+        }
+    });
+}
+
+function workspace_ezz_diadoc_send_pending(int $id,string $operation,int $expected,array $wanted): void {
     $data=$wanted['data'];
     workspace_ezz_diadoc_check_boxes($data['shipperBox'],$data['carrierBox']);
     $document=workspace_ezz_document($id);
-    if ((int)$document['revision']!==$expected) return;
+    if (!$document || (int)$document['revision']!==$expected
+        || !workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) return;
+    $pending=wquery('SELECT post_attempted,post_content FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch();
+    $wasAttempted=!empty($pending['post_attempted']);
     try {
         $access=integration_diadoc_access(true);
-        $query=http_build_query(['boxId'=>$data['shipperBox'],'documentTypeNamedId'=>WORKSPACE_EZZ_DIADOC_TYPE,
-            'documentFunction'=>'default','documentVersion'=>WORKSPACE_EZZ_DIADOC_VERSION,'titleIndex'=>0],'','&',PHP_QUERY_RFC3986);
-        $xml=integration_diadoc_http(INTEGRATION_DIADOC_API.'/GenerateTitleXml?'.$query,
-            ['Authorization: Bearer '.$access,'Content-Type: application/xml; charset=utf-8','Accept: application/xml'],
-            workspace_ezz_diadoc_xml($data),2_000_000);
+        if ($wasAttempted) {
+            $xml=base64_decode((string)($pending['post_content']??''),true);
+            if (!$xml) throw new IntegrationServiceError('response','Восстановите черновик у администратора ЭДО.');
+        } else {
+            workspace_ezz_diadoc_check_organizations($access,$data);
+            $query=http_build_query(['boxId'=>$data['shipperBox'],'documentTypeNamedId'=>WORKSPACE_EZZ_DIADOC_TYPE,
+                'documentFunction'=>'default','documentVersion'=>WORKSPACE_EZZ_DIADOC_VERSION,'titleIndex'=>0],'','&',PHP_QUERY_RFC3986);
+            $xml=integration_diadoc_http(INTEGRATION_DIADOC_API.'/GenerateTitleXml?'.$query,
+                ['Authorization: Bearer '.$access,'Content-Type: application/xml; charset=utf-8','Accept: application/xml'],
+                workspace_ezz_diadoc_xml($data),2_000_000);
+        }
     } catch (IntegrationServiceError $error) {
-        workspace_transaction(static function() use ($id,$expected,$wanted): void {
-            $document=workspace_ezz_document($id,true);
-            $attempted=wquery('SELECT post_attempted FROM trip_ezz_carrier_replies WHERE record_id=? FOR UPDATE',[$id])->fetchColumn();
-            if ($document && (int)$document['revision']===$expected && !$attempted
-                && workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) {
-                wquery('UPDATE trip_ezz_documents SET pending_json=NULL WHERE record_id=?',[$id]);
-            }
-        });
+        if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted);
         throw new ApiError('ezz_diadoc','Контур не сформировал титул. '.$error->getMessage(),502);
     }
-    $start=workspace_transaction(static function() use ($id,$expected,$wanted): bool {
+    $start=workspace_transaction(static function() use ($id,$expected,$wanted,$xml): bool {
         $document=workspace_ezz_document($id,true);
         if (!$document || (int)$document['revision']!==$expected
             || !workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) return false;
-        wquery('UPDATE trip_ezz_carrier_replies SET post_attempted=TRUE WHERE record_id=?',[$id]);
+        wquery('UPDATE trip_ezz_carrier_replies SET post_attempted=TRUE,post_content=? WHERE record_id=?',[base64_encode($xml),$id]);
         return true;
     });
     if (!$start) return;
@@ -145,7 +181,15 @@ function workspace_ezz_diadoc_save(int $id,string $operation,int $expected,array
             throw new IntegrationServiceError('response','Контур.Диадок не подтвердил создание черновика.');
         }
     } catch (IntegrationServiceError $error) {
-        throw new ApiError('ezz_diadoc','Контур не подтвердил сохранение. Повторите тот же черновик. '.$error->getMessage(),502);
+        if ($error->httpStatus===409) {
+            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,true);
+            throw new ApiError('ezz_external_version','Контур уже преобразовал или заменил черновик. Ваш ввод сохранён для сверки.',409);
+        }
+        if (in_array($error->httpStatus,[400,422],true) || (!$wasAttempted && in_array($error->httpStatus,[401,403],true))) {
+            workspace_ezz_diadoc_discard_pending($id,$expected,$wanted);
+            throw new ApiError('ezz_diadoc','Контур не принял черновик. '.$error->getMessage(),422);
+        }
+        throw new ApiError('ezz_pending','Контур ещё сохраняет черновик или ответ потерян. Откройте заявку для проверки.',409);
     }
     workspace_transaction(static function() use ($id,$operation,$expected,$wanted,$result,$attachment): void {
         $document=workspace_ezz_document($id,true);
@@ -153,9 +197,10 @@ function workspace_ezz_diadoc_save(int $id,string $operation,int $expected,array
         workspace_ezz_record_observation($document,['revision'=>$expected+1,'state'=>'draft',
             'payload_json'=>workspace_ezz_version_json($wanted),'box_id'=>$wanted['data']['shipperBox'],
             'message_id'=>$result['MessageId'],'entity_id'=>$attachment['EntityId'],'title_id'=>$attachment['EntityId'],
-            'external_uuid'=>$operation,'reason'=>'']);
-        wquery('UPDATE trip_ezz_carrier_replies SET original_title_file=? WHERE record_id=?',
-            [preg_replace('/\.xml$/i','',$attachment['FileName']),$id]);
+            'external_uuid'=>null,'reason'=>'']);
+        wquery('UPDATE trip_ezz_carrier_replies SET original_title_file=?,original_draft_id=?,
+            post_attempted=FALSE,post_content=NULL WHERE record_id=?',
+            [preg_replace('/\.xml$/i','',$attachment['FileName']),$result['MessageId'],$id]);
     });
 }
 
@@ -202,9 +247,25 @@ function workspace_ezz_diadoc_reply_entity(array $message,string $t1,string $box
     return $replies[0]??null;
 }
 
+function workspace_ezz_diadoc_epd_status(array $document): array {
+    foreach ($document['LastOuterDocflows']??[] as $flow) {
+        $outer=$flow['OuterDocflow']??[];
+        if (($outer['DocflowNamedId']??'')==='KlMt') return $outer['Status']??[];
+    }
+    return [];
+}
+
 function workspace_ezz_diadoc_observe(array $table,int $id): void {
     $document=workspace_ezz_document($id);
-    if (!$document || !in_array($document['state'],['draft','sent'],true) || $document['pending_json']!==null) return;
+    if (!$document) return;
+    if ($document['pending_json']!==null) {
+        $pending=workspace_ezz_version($document['pending_json']);
+        if ($pending && (bool)wquery('SELECT post_attempted FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn()) {
+            workspace_ezz_diadoc_save($id,$document['operation_id'],(int)$document['revision'],$pending);
+        }
+        return;
+    }
+    if (!in_array($document['state'],['draft','sent'],true)) return;
     $saved=workspace_ezz_document_version($document);
     $box=$document['box_id'];
     $carrier=$saved['data']['carrierBox'];
@@ -231,17 +292,23 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
         if (!$sentSignature) return;
         $response=workspace_ezz_diadoc_reply_entity($message,$attachment['EntityId'],$carrier);
         $reply=null;
+        $epd=[];
         if ($response!==null) {
             $xml=integration_diadoc_request($access,'/V4/GetEntityContent',[
                 'boxId'=>$box,'messageId'=>$message['MessageId'],'entityId'=>$response['EntityId']],binary:true);
             $reply=($response['AttachmentType']??'')==='XmlSignatureRejection'
                 ? ['state'=>'rejected','reason'=>workspace_ezz_rejection_reason($xml)]
                 : workspace_ezz_reply_parse($xml,preg_replace('/\.xml$/i','',$attachment['FileName']));
+            if ($reply['state']==='accepted') {
+                $epd=workspace_ezz_diadoc_epd_status(integration_diadoc_request($access,'/V3/GetDocument',[
+                    'boxId'=>$box,'messageId'=>$message['MessageId'],'entityId'=>$attachment['EntityId']]));
+                if (($epd['NamedId']??'')!=='4000211050' || ($epd['Type']??'')!=='Success') $reply=null;
+            }
         }
     } catch (IntegrationServiceError $error) {
         throw new ApiError('ezz_diadoc','Статус Контура не получен. '.$error->getMessage(),502);
     }
-    workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply): void {
+    workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd): void {
         $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
         $current=workspace_ezz_document($id,true);
         if (!$trip || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;
@@ -259,9 +326,14 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
             $provider['state']=$reply['state'];
             $provider['reason']=$reply['reason'];
             $provider['title_id']=$response['EntityId'];
+            foreach ($epd['Details']??[] as $detail) {
+                if (($detail['Code']??'')==='mt-id') {
+                    $provider['external_uuid']=workspace_ezz_archive_guid($detail['Text']??null);
+                }
+            }
             if ($reply['state']==='accepted') {
                 workspace_ezz_reply_apply($table,$trip,$current,$provider['title_id'],$reply,
-                    preg_replace('/\.xml$/i','',$attachment['FileName']));
+                    preg_replace('/\.xml$/i','',$attachment['FileName']),$message['CreatedFromDraftId']??null);
             }
             workspace_ezz_record_observation($current,$provider);
         }

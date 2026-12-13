@@ -13,10 +13,11 @@ function workspace_ezz_trip_snapshot(array $trip): string {
 }
 
 function workspace_ezz_capture_reply_snapshot(array $trip): void {
-    wquery('INSERT INTO trip_ezz_carrier_replies(record_id,trip_snapshot) VALUES (?,?)
-        ON DUPLICATE KEY UPDATE trip_snapshot=IF(title_id IS NULL,VALUES(trip_snapshot),trip_snapshot),
-        post_attempted=FALSE',
-        [$trip['id'],workspace_ezz_trip_snapshot($trip)]);
+    $snapshot=workspace_ezz_trip_snapshot($trip);
+    wquery('INSERT INTO trip_ezz_carrier_replies(record_id,trip_snapshot,pending_trip_snapshot) VALUES (?,?,?)
+        ON DUPLICATE KEY UPDATE pending_trip_snapshot=VALUES(pending_trip_snapshot),
+        post_attempted=FALSE,post_content=NULL,review_draft_json=NULL',
+        [$trip['id'],$snapshot,$snapshot]);
 }
 
 function workspace_ezz_reply_xml(string $xml): SimpleXMLElement {
@@ -26,6 +27,10 @@ function workspace_ezz_reply_xml(string $xml): SimpleXMLElement {
         throw new ApiError('ezz_reply_xml','Контур вернул некорректный XML.',422);
     }
     return $root;
+}
+
+function workspace_ezz_driver_license(string $value): string {
+    return mb_strtoupper(preg_replace('/[\s.\-]+/u','',trim($value)));
 }
 
 function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
@@ -64,11 +69,12 @@ function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
         ? workspace_trip_amount_minor($value) : null;
     $grossMinor=count($payment??[])===1 ? $amount($gross) : null;
     $netMinor=$amount($net);
+    if ($net!=='' && $netMinor===null) $grossMinor=null;
     if ($grossMinor!==null && $netMinor!==null && $rate!==null
         && abs(workspace_expense_vat_amounts($grossMinor,'gross',$rate)['net']-$netMinor)>1) $grossMinor=null;
     return ['state'=>'accepted','reason'=>'',
         'name'=>$fio && count($fio)===1 ? trim(implode(' ',[(string)$fio['Фамилия'],(string)$fio['Имя'],(string)$fio['Отчество']])) : '',
-        'license'=>preg_replace('/\D/u','',(string)$driver['СерВУ'].(string)$driver['НомВУ']),
+        'license'=>workspace_ezz_driver_license((string)$driver['СерВУ'].(string)$driver['НомВУ']),
         'phones'=>$phones,
         'tractor'=>count($vehicles??[])===1 && count($vehicles->ТС??[])===1 ? (string)$vehicles->ТС['РегНомер'] : '',
         'trailer'=>count($vehicles->Прицеп??[])<=1 ? (string)($vehicles->Прицеп['РегНомер']??'') : null,
@@ -83,30 +89,31 @@ function workspace_ezz_reply_driver(int $catalog,array $reply): ?array {
     $ids=array_keys($options);
     $documents=workspace_driver_directory_documents($ids);
     $localPhones=workspace_fleet_driver_phone_values($ids);
-    $phoneMatch=static fn(string $phone): ?string=>workspace_fleet_phone_number($phone);
-    $replyPhones=array_filter(array_map($phoneMatch,$reply['phones']));
+    $replyPhones=array_filter(array_map('workspace_fleet_phone_number',$reply['phones']));
     $matches=[];
     foreach ($options as $id=>$option) {
-        $license=preg_replace('/\D/u','',(string)($documents[$id]['values']['K']??''));
+        $license=workspace_ezz_driver_license((string)($documents[$id]['values']['K']??''));
         if ($reply['license']!=='' && $license!=='') {
             if ($license===$reply['license']) $matches[$id]=$option;
             continue;
         }
-        $phones=array_filter(array_map($phoneMatch,explode(', ',$localPhones[$id]??'')));
+        $phones=array_filter(array_map('workspace_fleet_phone_number',explode(', ',$localPhones[$id]??'')));
         if (array_intersect($replyPhones,$phones)) $matches[$id]=$option;
     }
     return count($matches)===1 ? reset($matches) : null;
 }
 
 function workspace_ezz_reply_apply(array $table,array $trip,array $document,string $titleId,array $reply,
-    ?string $senderTitle=null): void {
+    ?string $senderTitle=null,?string $senderDraftId=null): void {
     $id=(int)$document['record_id'];
     $previous=wquery('SELECT * FROM trip_ezz_carrier_replies WHERE record_id=? FOR UPDATE',[$id])->fetch();
     if (!empty($previous['title_id'])) return;
     $version=workspace_ezz_document_version($document);
     $sources=workspace_ezz_source_snapshot($table,$trip);
     $message='';
-    if ($senderTitle!==null && $senderTitle!==($previous['original_title_file']??null)) {
+    if ($senderTitle!==null && (!empty($previous['review_draft_json'])
+        || $senderTitle!==($previous['original_title_file']??null)
+        || $senderDraftId===null || $senderDraftId!==($previous['original_draft_id']??null))) {
         $message='Перед отправкой заявка изменилась в Контуре. Сверьте её с рейсом.';
     } elseif (!$previous || !hash_equals($previous['trip_snapshot'],workspace_ezz_trip_snapshot($trip))
         || workspace_ezz_source_changes($version['source']['revision']??null,$sources['stamp']['revision'])
@@ -135,12 +142,21 @@ function workspace_ezz_reply_apply(array $table,array $trip,array $document,stri
 }
 
 function workspace_ezz_reply_write(array $table,array $trip,string $titleId,array $reply): void {
-    foreach (['O','P','Y'] as $field) workspace_require('field',$field,'edit',$table['id']);
+    foreach (['O','P','Y'] as $field) {
+        workspace_require('field',$field,'view',$table['id']);
+        workspace_require('field',$field,'edit',$table['id']);
+    }
     $links=workspace_trip_transport_links($table);
     if (!isset($links['P'])) throw new ApiError('ezz_reply_driver','Справочник водителей недоступен.',409);
     foreach (['S','P'] as $field) workspace_require('catalog',(string)$links[$field]['id'],'view',$table['id']);
     $driver=workspace_ezz_reply_driver((int)$links['P']['id'],$reply);
     if ($driver===null) throw new ApiError('ezz_reply_driver','Сопоставьте водителя со справочником.',409);
+    $phoneInTrip=array_filter(array_map('workspace_fleet_phone_number',
+        explode(', ',workspace_fleet_driver_phones($driver['id']))));
+    $phoneInReply=array_filter(array_map('workspace_fleet_phone_number',$reply['phones']));
+    if (!array_intersect($phoneInTrip,$phoneInReply)) {
+        throw new ApiError('ezz_reply_driver_phone','Сверьте телефон водителя из ответа с его карточкой.',409);
+    }
     $vehicle=workspace_trip_transport_selection([
         'carrierId'=>(int)$trip['carrier_id'],'tractor'=>workspace_fleet_plate_key($reply['tractor']),
         'trailer'=>workspace_fleet_plate_key($reply['trailer']??''),
