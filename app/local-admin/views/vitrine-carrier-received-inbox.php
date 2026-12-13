@@ -49,8 +49,6 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     </form>
     <?php endif; ?>
   </section>
-  <?php if ($filter): ?><p class="vitrine-message" role="status">Скрыты документы, которые относятся только к рейсам до 09.12.2026. Сомнительные связи остаются на проверке.</p><?php endif; ?>
-  <div class="vitrine-message" data-carrier-inbox-message role="status" hidden></div>
   <?php if ($document): ?>
   <section class="vitrine-catalog-toolbar" aria-label="Входящий документ">
     <h2 tabindex="-1" data-carrier-inbox-title>Входящий документ</h2>
@@ -59,6 +57,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
       <button class="btn btn-primary" type="button" data-carrier-inbox-recognize hidden>Распознать документ</button>
     </div>
   </section>
+  <div class="vitrine-message" data-carrier-inbox-message role="status" hidden></div>
   <div class="vitrine-catalog-toolbar" data-carrier-inbox-files hidden aria-label="Оригинал и приложения"></div>
   <section class="table-card vitrine-table-card" aria-label="Возможные рейсы">
     <div class="table-scroll vitrine-table-scroll" tabindex="0" role="region" aria-label="Строки документа">
@@ -70,6 +69,8 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     </div>
   </section>
   <?php else: ?>
+  <?php if ($filter): ?><p class="vitrine-message" role="status">Скрыты документы, которые относятся только к рейсам до 09.12.2026. Сомнительные связи остаются на проверке.</p><?php endif; ?>
+  <div class="vitrine-message" data-carrier-inbox-message role="status" hidden></div>
   <?php require __DIR__.'/vitrine-table.php'; ?>
   <nav class="vitrine-catalog-toolbar" data-carrier-inbox-more hidden aria-label="Следующая страница">
     <a class="btn btn-secondary analytics-tab">Следующие документы</a>

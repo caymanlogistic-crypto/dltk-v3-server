@@ -10,6 +10,7 @@
   const cutoff='2026-12-09';
   const date=value=>value?.split('-').reverse().join('.')||'—';
   const message=find('message');
+  let loading=false;
   function url(path,params) {
     const result=new URL(path,location.href);
     for (const [key,value] of Object.entries(params)) if (value!=null && value!=='') result.searchParams.set(key,value);
@@ -99,8 +100,10 @@
     }));
   }
   async function load(recognize=false) {
+    if (loading) return;
+    loading=true;
     const trigger=find('recognize');
-    if (trigger) trigger.disabled=true;
+    trigger?.setAttribute('aria-disabled','true');
     status(recognize ? 'Распознаём оригинал…' : 'Загружаем документы…');
     const options=recognize ? {method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},
       body:JSON.stringify({document:Number(filters.document)})} : {};
@@ -108,9 +111,15 @@
       const response=await fetchPage(url(root.dataset.endpoint,filters),options);
       const data=await response.json();
       if (!response.ok) throw new Error(data.error?.message||'Не удалось открыть входящие документы.');
-      if (data.document) renderDetail(data.document); else {renderList(data);status('');}
+      if (data.document) {
+        renderDetail(data.document);
+        if (!recognize && document.activeElement===document.body) find('title').focus();
+      } else {renderList(data);status('');}
     } catch (error) {status(error.message);}
-    finally {if (trigger) trigger.disabled=false;}
+    finally {
+      loading=false;
+      trigger?.removeAttribute('aria-disabled');
+    }
   }
   find('recognize')?.addEventListener('click',()=>load(true));
   find('cutoff')?.addEventListener('click',event=>{

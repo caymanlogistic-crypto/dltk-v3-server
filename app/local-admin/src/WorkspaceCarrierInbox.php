@@ -286,7 +286,8 @@ function carrier_inbox_trip_index(int $tableId,array $directory): array {
         LEFT JOIN catalog_entries status ON status.id=v.status_id AND status.active=TRUE
         WHERE r.table_id=? AND r.row_num>1 AND ".workspace_archive_row_visible(),[$tableId]) as $row) {
         $raw=json_decode($row['values_json'],true,512,JSON_THROW_ON_ERROR);
-        $row['raw_status']=$raw['A']??'';
+        $status=$raw['A']??'';
+        $row['raw_status']=is_scalar($status) ? (string)$status : '';
         if (workspace_analytics_trip_cancelled($row)) continue;
         $container=workspace_carrier_register_container($raw['H']??null);
         $date=workspace_carrier_register_date($raw['F']??null);
