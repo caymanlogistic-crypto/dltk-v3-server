@@ -30,7 +30,7 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
     <?php endif; ?>
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
       <div class="table-scroll vitrine-table-scroll"<?= $isAvtovyvoz ? ' data-trip-copy-controls' : '' ?><?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?><?= !empty($internationalDates) ? " data-trip-order-saved-only" : "" ?><?= !empty($canReorderTripRows) && workspace_can('field',$orderDateField,'edit',$currentTable['id']) ? " data-trip-row-change-day" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
-        <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns<?= !empty($terminalInvoiceView) ? ' data-column-resize-keyboard' : '' ?>
+        <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns<?= (!empty($terminalInvoiceView) || !empty($carrierInboxView)) ? ' data-column-resize-keyboard' : '' ?>
           <?= !empty($tripClientCopy) ? 'data-trip-client-copy' : '' ?>
           data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
           <?php if ($isAvtovyvoz && isset($preferences['tripVatDisplay'])): ?>
@@ -43,7 +43,7 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
           <?php if (workspace_catalog_shows_terminal_requisites($currentTable['catalogKind']??'')): ?>data-terminal-requisites<?php endif; ?>
           <?php if (!empty($catalogGrid['carrierFleet'])): ?>data-carrier-fleet-columns<?php endif; ?>
           <?= ($currentTable['catalogKind']??null)==='clients' ? ' data-client-requisites' : '' ?><?= $isAvtovyvoz ? ' data-row-page-size="'.WORKSPACE_AVTOVYVOZ_PAGE_SIZE.'"' : '' ?><?= $loginArrival ? ' data-vitrine-login-arrival' : '' ?>>
-          <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif (!empty($terminalInvoiceView)): ?><?= $escape($currentTable['title']) ?><?php elseif ($tripView!==''): ?>Автовывоз. <?= $escape(WORKSPACE_TRIP_VIEW_LABELS[$tripView]) ?>.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
+          <caption class="vitrine-sr-only"><?php if ($directory): ?>Справочник «<?= $escape($currentTable['title']) ?>»<?php elseif (!empty($terminalInvoiceView) || !empty($carrierRegisterView)): ?><?= $escape($currentTable['title']) ?><?php elseif ($tripView!==''): ?>Автовывоз. <?= $escape(WORKSPACE_TRIP_VIEW_LABELS[$tripView]) ?>.<?php else: ?>Последние непустые строки листа <?= $escape($data['sheetTitle'] ?? 'ВЫВОЗ') ?>. Все исходные столбцы.<?php endif; ?></caption>
           <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): ?>
@@ -69,6 +69,8 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
           </tr></thead>
           <?php if (!empty($terminalInvoiceView)): ?>
           <tbody data-terminal-invoice-rows></tbody>
+          <?php elseif (!empty($carrierRegisterView)): ?>
+          <tbody data-register-list-rows></tbody>
           <?php else: ?>
           <tbody id="vitrine-rows">
           <?php $tripRowOrdinals = $isAvtovyvoz ? array_flip($data['rowIds'] ?? []) : []; ?>
@@ -84,6 +86,8 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
         <?php endif; ?>
         <?php if (!empty($terminalInvoiceView)): ?>
         <div class="vitrine-message vitrine-empty" data-terminal-invoice-empty role="status" hidden></div>
+        <?php elseif (!empty($carrierRegisterView)): ?>
+        <div class="vitrine-message vitrine-empty" data-register-list-rows-empty hidden role="status">Реестров пока нет.</div>
         <?php else: ?>
         <div class="vitrine-message vitrine-empty" id="vitrine-empty" <?= $hideEmpty ? 'hidden' : '' ?> role="status"><?= $filtered ? 'По вашему запросу ничего не найдено.' : 'В таблице пока нет строк для отображения.' ?></div>
         <?php endif; ?>

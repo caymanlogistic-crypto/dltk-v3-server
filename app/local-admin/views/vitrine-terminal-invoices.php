@@ -18,16 +18,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     data-endpoint="<?= $escape($viewUrl('/api/terminal-invoices')) ?>" aria-label="Счета терминалов">
   <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды и настройки Автовывоза">
     <h1>Таблица: <strong>Автовывоз</strong></h1>
-    <nav class="vitrine-catalog-actions" aria-label="Виды Автовывоза">
-      <?php foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label):
-          if (!workspace_role_matrix_can(workspace_role_matrix_trip_view($view))) continue;
-          $url='/vitrine?'.http_build_query($tripViewQuery+['tripView'=>$view==='' ? 'main' : $view]);
-      ?>
-        <a class="vitrine-tariff-back analytics-tab" href="<?= $escape($viewUrl($url)) ?>"><?= $escape($label) ?></a>
-        <span class="cell-muted" aria-hidden="true">│</span>
-      <?php endforeach; ?>
-      <a class="vitrine-tariff-back analytics-tab" data-terminal-invoice-link href="<?= $escape($viewUrl('/terminal-invoices')) ?>" aria-current="page"><strong>Счета терминалов</strong></a>
-    </nav>
+    <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
     <?php if (!$terminalDetail): ?>
     <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/terminal-invoices')) ?>" data-terminal-invoice-search data-terminal-invoice-tools>
       <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>

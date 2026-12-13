@@ -4252,7 +4252,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-status-dialog .btn { width:auto; flex:none; margin:0; border-radius:2px; }
 .vitrine [data-terminal-invoices] :is([data-line],[data-terminal-invoice-approve]):focus-visible,
 .vitrine [data-terminal-invoice-dialog-form] :is(button,input,select,textarea,a[href],[tabindex]):focus-visible,
-.vitrine [data-terminal-invoices] :is(.ui-checkbox,.vitrine-cell-link):focus-visible {
+.vitrine :is([data-carrier-registers],[data-terminal-invoices]) :is(.ui-checkbox,.vitrine-cell-link):focus-visible,
+.vitrine [data-carrier-received-inbox] :is(button,input,a):focus-visible {
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
 }
@@ -4518,8 +4519,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine a[data-terminal-price-link][data-terminal-price-open] {
   display:inline-block; color:var(--accent); font-weight:600;
 }
-.vitrine [data-terminal-invoices] .vitrine-table .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
-.vitrine [data-terminal-invoices] .vitrine-table .vitrine-cell-link:hover { color:var(--accent-hover); }
+.vitrine :is([data-carrier-registers],[data-terminal-invoices],[data-carrier-received-inbox]) .vitrine-table .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
+.vitrine :is([data-carrier-registers],[data-terminal-invoices],[data-carrier-received-inbox]) .vitrine-table .vitrine-cell-link:hover { color:var(--accent-hover); }
 .vitrine a[data-terminal-price-link][data-terminal-price-open]:hover { color:var(--accent-hover); }
 .vitrine [data-terminal-price-link] > span {
   display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -4717,7 +4718,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   }
 }
 @media(max-width:1610px) {
-  .vitrine .vitrine-avtovyvoz-toolbar > form[data-terminal-invoice-tools],
+  .vitrine .vitrine-avtovyvoz-toolbar > form:is([data-register-list-actions],[data-terminal-invoice-tools]),
   .vitrine .vitrine-avtovyvoz-toolbar > form:has(> [data-terminal-pickup-filter]):has(> [data-vitrine-column-filter-reset]:not([hidden])) {
     grid-column:1 / -1;
     flex-wrap:wrap;
