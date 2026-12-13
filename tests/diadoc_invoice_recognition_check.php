@@ -32,6 +32,13 @@ check_recognition($bankLayout['sellers']===['222222222260'],
 check_recognition(diadoc_original_invoice_text($header."Поставщик: ИНН 222222222261\n")['sellers']===[],
     'An invalid extracted INN cannot establish a supplier');
 
+
+$layoutWithShipper=diadoc_original_invoice_text($header."Поставщик:\n"
+    ."Учебная компания ИНН 222222222260\nГрузоотправитель:\n"
+    ."Другие реквизиты ИНН 3333333330\nПокупатель:\n");
+check_recognition($layoutWithShipper['sellers']===['222222222260'],
+    'An explicit shipper section ends the supplier block even when both INNs are valid');
+
 $conflict=diadoc_original_invoice_facts('Nonformalized',['Metadata'=>[['Key'=>'SellerInn','Value'=>'4444444444']]],$invoice);
 check_recognition($conflict['is_invoice'] && $conflict['seller_conflict'] && $conflict['seller_inn']===null,
     'Contradictory verified roles are presented as a conflict');

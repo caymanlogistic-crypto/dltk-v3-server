@@ -3,14 +3,14 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=3;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=4;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
     .'[\p{L}\d./-]+\h*(?:от\h+\d|$))[^\r\n]{0,135})~miu';
 const DIADOC_ORIGINAL_OTHER_HEADING='~^\h*(?:акт\b|универсальный передаточный документ\b|УПД\b|сч[её]т[\h-]*фактура\b'
     .'|реестр\b|накладная\b|договор\b|заявк[аи]\b|плат[её]жное поручение\b)~miu';
 const DIADOC_ORIGINAL_SELLER_LABEL='(?:поставщик|продавец|исполнитель)';
-const DIADOC_ORIGINAL_NEXT_PARTY='(?:покупатель|заказчик|грузополучатель|плательщик|поставщик|продавец|исполнитель)';
+const DIADOC_ORIGINAL_NEXT_PARTY='(?:покупатель|заказчик|грузополучатель|грузоотправитель|плательщик|поставщик|продавец|исполнитель)';
 
 function diadoc_original_invoice_candidate_condition(): string {
     $types="'".implode("','",DIADOC_INVOICE_CONNECTION_DOCUMENT_TYPES)."'";
