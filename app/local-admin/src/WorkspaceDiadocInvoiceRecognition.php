@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=4;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
     .'[\p{L}\d./-]+\h*(?:от\h+\d|$))[^\r\n]{0,135})~miu';
@@ -86,6 +86,19 @@ function diadoc_original_invoice_text(string $text): array {
         'readable'=>preg_match('/[\p{L}\d]{4}/u',$text)===1];
 }
 
+function diadoc_original_invoice_merge_pdf_text(array $facts,string $raw,bool $bankLayout): array {
+    $other=diadoc_original_invoice_text($raw);
+    $needsFallback=!$facts['sellers'] || !$facts['heading'];
+    if (!$facts['contrary'] && !$other['contrary']) $facts['heading']??=$other['heading'];
+    if ($bankLayout && !$other['contrary'] && $other['sellers']
+        && $other['sellers']===diadoc_original_invoice_payee($raw)) {
+        $facts['sellers']=$other['sellers'];
+    } elseif ($needsFallback) {
+        $facts['sellers']=array_values(array_unique([...$facts['sellers'],...$other['sellers']]));
+    }
+    return $facts;
+}
+
 function diadoc_original_invoice_xml(string $bytes): array {
     $facts=diadoc_original_invoice_text('');
     $xml=new DOMDocument();
@@ -163,11 +176,11 @@ function diadoc_original_invoice_file(string $name,string $bytes,int $depth=0,?i
         if ($isPdf) {
             $layout=workspace_carrier_register_tool('pdftotext',['-layout','-l','1','-enc','UTF-8',$path,'-']);
             $facts=diadoc_original_invoice_text($layout);
-            if ($facts['readable'] && (!$facts['sellers'] || !$facts['heading']) && ($deadline===null || hrtime(true)<$deadline)) {
+            $bankLayout=preg_match('/^\h*банк\h+получателя\b/miu',$layout)===1;
+            if ($facts['readable'] && ($bankLayout || !$facts['sellers'] || !$facts['heading'])
+                && ($deadline===null || hrtime(true)<$deadline)) {
                 $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','1','-enc','UTF-8',$path,'-']);
-                $other=diadoc_original_invoice_text($raw);
-                if (!$facts['contrary'] && !$other['contrary']) $facts['heading']??=$other['heading'];
-                $facts['sellers']=array_values(array_unique([...$facts['sellers'],...$other['sellers']]));
+                $facts=diadoc_original_invoice_merge_pdf_text($facts,$raw,$bankLayout);
             } elseif (!$facts['readable'] && ($deadline===null || hrtime(true)<$deadline)) {
                 $facts=diadoc_original_invoice_text(workspace_carrier_register_document_text($path,'application/pdf')['text']);
             }
