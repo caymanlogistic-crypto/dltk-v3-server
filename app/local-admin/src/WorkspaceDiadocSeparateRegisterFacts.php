@@ -51,7 +51,7 @@ function diadoc_transport_invoice_facts(string $text): ?array {
     $buyer=diadoc_transport_invoice_party($text,'покупатель');
     if ($facts['contrary'] || count($references)!==1 || count($facts['sellers'])!==1 || $period===null || $total===null || $seller==='' || $buyer==='') return null;
     // A second register reference elsewhere in the invoice requires a breakdown by a person.
-    if (preg_match_all('~\bреестр[ау]\s*№\s*'.DIADOC_TRANSPORT_REGISTER_NUMBER.'~iu',$text)!==1) return null;
+    if (preg_match_all('~\bреестр(?:а|у|ом|е)?(?:\s+перевозок)?\s*№\s*'.DIADOC_TRANSPORT_REGISTER_NUMBER.'~iu',$text)!==1) return null;
     $reference=reset($references);
     return $period+['invoiceNumber'=>$reference['number'],'invoiceDate'=>$reference['date'],'seller'=>$seller,
         'buyer'=>$buyer,'sellerInn'=>$facts['sellers'][0],'totalMinor'=>$total];
