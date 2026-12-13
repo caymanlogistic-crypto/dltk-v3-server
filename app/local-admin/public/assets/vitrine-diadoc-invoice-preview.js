@@ -1,0 +1,90 @@
+'use strict';
+(window.VitrineViewLifecycle?.register ?? (start=>start()))(scope=>{
+  const dialog=document.querySelector('[data-diadoc-invoice-selector]');
+  if (!dialog) return;
+  const root=dialog.closest('.vitrine-grid-region');
+  const files=dialog.querySelector('[data-diadoc-preview-files]');
+  const status=dialog.querySelector('[data-diadoc-preview-status]');
+  const retry=dialog.querySelector('[data-diadoc-preview-retry]');
+  const footer=dialog.querySelector('[data-diadoc-preview-footer]');
+  const archive=dialog.querySelector('[data-diadoc-preview-archive]');
+  const title=dialog.querySelector('#diadoc-invoice-selector-title');
+  const close=dialog.querySelector('.modal-close');
+  const request=scope?.request ?? window.fetch.bind(window);
+  const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
+  let opener, pending;
+
+  function url(parameters={}) {
+    const target=new URL(root.dataset.endpoint,location.href);
+    target.searchParams.set(dialog.dataset.detailKey,opener.dataset.diadocInvoiceDocument);
+    for (const [key,value] of Object.entries(parameters)) target.searchParams.set(key,value);
+    return target;
+  }
+
+  async function load() {
+    pending?.abort();
+    const controller=new AbortController();
+    pending=controller;
+    status.textContent='Загружаем документы…';
+    retry.hidden=true;
+    footer.hidden=true;
+    archive.removeAttribute('href');
+    files.replaceChildren();
+    files.hidden=true;
+    try {
+      const response=await request(url(),{signal:controller.signal});
+      const data=await response.json().catch(()=>null);
+      if (controller.signal.aborted || !dialog.open) return;
+      if (!response.ok || !data) {
+        throw new Error(data?.error?.message || 'Не удалось открыть список документов.');
+      }
+      const item=data.document??data;
+      for (const file of item.previews??[]) {
+        const row=document.createElement('li');
+        const preview=document.createElement('a');
+        preview.textContent=file.format ? file.name+' · '+file.format : file.name;
+        preview.href=url({preview:file.index,version:item.archiveVersion});
+        preview.target='_blank';
+        preview.rel='noopener';
+        preview.className='vitrine-cell-link';
+        preview.setAttribute('aria-label',preview.textContent+' — открыть в новой вкладке');
+        row.append(preview);
+        files.append(row);
+      }
+      files.hidden=!files.children.length;
+      status.textContent=files.hidden
+        ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
+        : '';
+      if (item.archive && item.archiveVersion) {
+        archive.href=url({archive:'1',version:item.archiveVersion});
+        footer.hidden=false;
+      }
+    } catch (error) {
+      if (controller.signal.aborted || !dialog.open) return;
+      status.textContent=error instanceof TypeError ? 'Не удалось открыть список документов.' : error.message;
+      retry.hidden=false;
+    }
+  }
+
+  on(root,'click',event=>{
+    const trigger=event.target.closest('a[data-diadoc-invoice-document]');
+    if (!trigger || event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    opener=trigger;
+    title.textContent=trigger.textContent.trim();
+    dialog.showModal();
+    close.focus();
+    void load();
+  });
+  on(retry,'click',()=>{
+    close.focus();
+    void load();
+  });
+  on(dialog,'close',()=>{
+    if (dialog.open) return;
+    pending?.abort();
+    const target=opener?.isConnected ? opener : root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
+    target?.focus();
+  });
+  scope?.cleanup(()=>pending?.abort());
+});

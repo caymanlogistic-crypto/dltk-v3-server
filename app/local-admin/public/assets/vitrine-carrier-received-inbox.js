@@ -70,8 +70,12 @@
     const rows=data.documents.map((item,index)=>{
       const documentLink=link(item.number||item.title||'Документ №'+item.id,local({document:item.id,before:filters.before}));
       documentLink.id='carrier-inbox-document-'+item.id;
-      if (connectionView) return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,
-        item.archive ? 'Доступен' : 'Ожидает загрузки']);
+      if (connectionView) {
+        documentLink.dataset.diadocInvoiceDocument=item.id;
+        documentLink.setAttribute('aria-haspopup','dialog');
+        return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,
+          item.archive ? 'Доступен' : 'Ожидает загрузки']);
+      }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);
     });
     window.VitrineDisplay.prepareRows(rows);
@@ -84,8 +88,9 @@
     more.hidden=!data.nextBefore;
     if (data.nextBefore) more.querySelector('a').href=local({before:data.nextBefore});
     if (/^#carrier-inbox-document-\d+$/.test(location.hash) && document.activeElement===document.body) {
-      const returnTarget=document.getElementById(location.hash.slice(1)) ?? find('search').elements.q;
-      returnTarget.focus();
+      const returnTarget=document.getElementById(location.hash.slice(1)) ?? find('search')?.elements.q
+        ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
+      returnTarget?.focus();
     }
   }
   function renderDetail(item) {
