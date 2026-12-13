@@ -32,6 +32,12 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
     <div role="status" data-diadoc-preview-status></div>
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
+    <?php if ($diadocInvoiceTab==='carriers'): ?>
+    <section data-diadoc-preview-trips hidden>
+      <h3 data-diadoc-preview-trips-heading></h3>
+      <ul class="vitrine-status-list" data-diadoc-preview-trips-list></ul>
+    </section>
+    <?php endif; ?>
   </div>
   <footer class="modal-foot" data-diadoc-preview-footer hidden>
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>

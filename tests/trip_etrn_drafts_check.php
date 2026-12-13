@@ -73,6 +73,22 @@ expect_etrn(workspace_trip_etrn_weights('4580,400 / 5589')===['4580.4','5589'],'
 expect_etrn(workspace_trip_etrn_weights('4500')===['4500',''],'Standalone net');
 expect_etrn(workspace_trip_etrn_weights('— / 5000')===['','5000'],'Standalone gross');
 expect_etrn(workspace_trip_etrn_weights('— / 18 300')===['','18300'],'The gross-only format must not fill net');
+expect_etrn(workspace_trip_etrn_trip_gross('12 800','9100')==='12800','Use the separate trip gross when AI contains only net');
+expect_etrn(workspace_trip_etrn_trip_gross('12 800,25','9100')==='12800.25','Preserve decimals from the trip gross field');
+expect_etrn(workspace_trip_etrn_trip_gross('9000','9100')==='','A gross smaller than net requires review');
+expect_etrn(workspace_trip_etrn_trip_gross('12 000 / 12 800','9100')==='','The trip gross fallback only accepts one weight');
+$massSources=['gross'=>'12800','net'=>'9100'];
+$massStamps=workspace_trip_etrn_manual_sources($massSources,['values_json'=>wjson(['AI'=>'9100','J'=>'12800'])],['deliveries'=>[]]);
+[$values,$previous]=workspace_trip_etrn_effective_fields($massSources,$massStamps,['gross'=>''],[]);
+expect_etrn($values['gross']==='12800' && $previous['gross']==='','A legacy empty draft field must not mask fallback gross');
+[$values,$previous]=workspace_trip_etrn_effective_fields($massSources,$massStamps,['gross'=>'13500'],[]);
+expect_etrn($values['gross']==='13500' && !isset($previous['gross']),'Keep an explicit legacy weight without a source stamp');
+$updatedMassSources=['gross'=>'15000','net'=>'9100'];
+$updatedMassStamps=workspace_trip_etrn_manual_sources($updatedMassSources,
+    ['values_json'=>wjson(['AI'=>'9100 / 15000','J'=>'12800'])],['deliveries'=>[]]);
+[$values,$previous]=workspace_trip_etrn_effective_fields($updatedMassSources,$updatedMassStamps,
+    ['gross'=>'13500'],['manualSources'=>$massStamps]);
+expect_etrn($values['gross']==='15000' && $previous['gross']==='13500','Changed weights expose the prior manual gross for review');
 expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000001','C'=>''])['kpp']
     ==='770001001','Use explicit trip KPP when the directory field is empty');
 expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000002','C'=>''])['kpp']

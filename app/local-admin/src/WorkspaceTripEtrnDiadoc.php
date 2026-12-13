@@ -151,13 +151,8 @@ function workspace_trip_etrn_diadoc_observers(callable $request,string $xml,arra
     return $dom->saveXML();
 }
 
-function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table,array $record,?callable $request=null): void {
-    $input=json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR);
-    $discard=$doc['phase']==='linked';
-    $partial=!empty($input['diadocPartial']);
-    $attempted=!empty($input['diadocContent']);
-    $firstPost=false;
-    $request??=static function(string $path,array $params=[],?string $body=null,bool $xml=false): array|string {
+function workspace_trip_etrn_diadoc_transport(): callable {
+    return static function(string $path,array $params=[],?string $body=null,bool $xml=false): array|string {
         static $access=null;
         $access??=integration_diadoc_access(true);
         try {
@@ -168,6 +163,25 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
             return workspace_trip_etrn_diadoc_request($access,$path,$params,$body,$xml);
         }
     };
+}
+
+function workspace_trip_etrn_diadoc_generate(callable $request,string $box,string $xml,bool $partial): string {
+    $parameters=['boxId'=>$box,'documentTypeNamedId'=>'LogisticsWaybill','documentFunction'=>'reception',
+        'documentVersion'=>'kl_trn_mt_05_01','titleIndex'=>0];
+    if ($partial) $parameters['disableValidation']='true';
+    $generated=$request('/GenerateTitleXml',$parameters,$xml,true);
+    if (!is_string($generated) || trim($generated)==='') throw new IntegrationServiceError('response','Диадок не вернул XML Т1.');
+    return $generated;
+}
+
+function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table,array $record,?callable $request=null,
+    bool $allowCreation=true): void {
+    $input=json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR);
+    $discard=$doc['phase']==='linked';
+    $partial=!empty($input['diadocPartial']);
+    $attempted=!empty($input['diadocContent']);
+    $firstPost=false;
+    $request??=workspace_trip_etrn_diadoc_transport();
     try {
         if ($discard) {
             $box=$doc['diadoc_box_id'];
@@ -190,6 +204,13 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
             });
             return;
         }
+        if (!$allowCreation || !workspace_trip_etrn_diadoc_enabled()) {
+            if ($attempted && ($link=workspace_trip_etrn_diadoc_find_prior($request,$doc,$input))) {
+                workspace_trip_etrn_diadoc_bind($doc,$input,$link);
+                return;
+            }
+            throw new ApiError('etrn_diadoc_disabled','Создание черновиков в Диадоке отключено.',409);
+        }
         if (($input['sourceRevision']??null)!==$form['sourceRevision']) {
             if (!$attempted) {
                 throw new ApiError('etrn_sources','Данные рейса изменились. Сверьте форму перед созданием.',409,['reviewSources'=>true]);
@@ -204,11 +225,7 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
             workspace_trip_etrn_identity()['inn'],runtime_config()['TRIP_ETRN_DIADOC_BOX_ID']??'');
         if (!$attempted) {
             $xml=workspace_trip_etrn_diadoc_observers($request,$input['diadocXml'],$input['observerParties']??[]);
-            $parameters=['boxId'=>$box,'documentTypeNamedId'=>'LogisticsWaybill','documentFunction'=>'reception',
-                'documentVersion'=>'kl_trn_mt_05_01','titleIndex'=>0];
-            if ($partial) $parameters['disableValidation']='true';
-            $generated=$request('/GenerateTitleXml',$parameters,$xml,true);
-            if (!is_string($generated) || trim($generated)==='') throw new IntegrationServiceError('response','Диадок не вернул XML Т1.');
+            $generated=workspace_trip_etrn_diadoc_generate($request,$box,$xml,$partial);
             $fresh=workspace_trip_etrn_record($table,(int)$record['id'],true);
             $current=workspace_trip_etrn_view($table,$fresh);
             if ($current['owner']!=='dltk' || !$current['canRetry'] || $current['sourceRevision']!==$input['sourceRevision']) {
@@ -245,7 +262,7 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
 }
 
 function workspace_trip_etrn_diadoc_return_to_local(array $doc,array $input): void {
-    unset($input['diadocContent'],$input['diadocXml']);
+    unset($input['diadocContent'],$input['diadocXml'],$input['konturAttempt']);
     wquery("UPDATE trip_etrn_drafts SET phase='local',diadoc_box_id=NULL,operation_id=?,document_input=?,revision=revision+1
         WHERE record_id=? AND operation_id=?", [workspace_trip_etrn_operation_id(),wjson($input),$doc['record_id'],$doc['operation_id']]);
 }

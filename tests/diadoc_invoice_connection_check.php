@@ -192,4 +192,59 @@ check_invoice_connection($sheet($wrongTotal)===null,'Sheet subtotal must match a
 $lateLine=[...$transportRows,['3',3=>'IJKL1234567',20=>'25']];
 check_invoice_connection($sheet($lateLine)===null,'A stray charge beyond the total is not silently discarded');
 
+$datedRegister=[['name'=>'Реестр','rows'=>[
+    ['№ п/п',2=>'Контейнер',3=>'Дата подачи'],
+    ['1',2=>'ABCD1234567',3=>'02.12.2026'],
+    ['2',2=>'EFGH1234567',3=>'03.12.2026'],
+    ['3',2=>'IJKL1234567'],
+]],['name'=>'Счёт','rows'=>[['Счёт от 10.12.2026']]]];
+$trips=diadoc_invoice_trip_workbook($datedRegister);
+check_invoice_connection($trips['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-02'],
+    ['container'=>'EFGH1234567','date'=>'2026-12-03']] && !$trips['complete'] && $trips['missing']===1
+    && $trips['dateField']==='дата подачи' && $trips['undated']===['IJKL1234567'],
+    'Read pairs row by row and retain the container from a row with an unknown date');
+$ambiguousDates=$datedRegister;
+$ambiguousDates[0]['rows'][0][4]='Дата выгрузки';
+check_invoice_connection(diadoc_invoice_trip_workbook($ambiguousDates)['pairs']===[],
+    'Two different date columns need a defined interpretation');
+
+$lastReading=['invoice_archive_version'=>'old','source_key'=>'invoice','reading'=>'{"state":"ready","source":"invoice","pairs":[]}'];
+check_invoice_connection(diadoc_invoice_trip_display(['archive_version'=>'new'],'invoice',$lastReading)['state']==='pending',
+    'A new archive invalidates the reading');
+check_invoice_connection(diadoc_invoice_trip_display(['archive_version'=>'old'],'awaiting_register',$lastReading)['state']==='awaiting_register',
+    'If the source register becomes unavailable, an old reading is not shown');
+
+check_invoice_connection(diadoc_invoice_trip_text_lines('Автотранспортные услуги по заявке от 09.12.2026 по контейнеру ABCD1234567.',false,false)['pairs']===[],
+    'An order date in the same service line must not become the trip date');
+check_invoice_connection(diadoc_invoice_trip_text_lines('Дата доставки: 12.12.2026, контейнер ABCD1234567.',false,false)['pairs']===
+    [['container'=>'ABCD1234567','date'=>'2026-12-12']],'Read an explicit transportation date from the same line');
+
+$wrappedTransport=<<<'TEXT'
+Счет на оплату № 1675 от 09 декабря 2026 г.
+№ Товары (работы, услуги)                                  Цена           Сумма
+1 Транспортные услуги по маршруту Электроугли — Чехов —   42 000,00       42 000,00
+   Селятино, загрузка
+   09.12.2026, контейнер VOLU4311140
+Итого: 42 000,00
+Всего к оплате: 42 000,00
+TEXT;
+$wrappedTrips=diadoc_invoice_trip_text_lines($wrappedTransport,false,false);
+check_invoice_connection($wrappedTrips['pairs']===[['container'=>'VOLU4311140','date'=>'2026-12-09']] && $wrappedTrips['complete'],
+    'A wrapped loading date belongs to the container in the same verified service position');
+$contractDate=str_replace('загрузка','по заявке от',$wrappedTransport);
+check_invoice_connection(diadoc_invoice_trip_text_lines($contractDate,false,false)['pairs']===[],
+    'The same verified service total does not turn an order date into a loading date');
+
+$registerWithTitle=[['name'=>'Реестр','rows'=>[['Контейнер'],['№ п/п','Дата подачи','Номер контейнера'],
+    ['1','03.12.2026','ABCD1234567'],['2','','ABCD1234567']]]];
+$repeated=diadoc_invoice_trip_workbook($registerWithTitle);
+check_invoice_connection($repeated['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-03']]
+    && $repeated['undated']===['ABCD1234567'] && $repeated['structuredRows'],
+    'Read the full header below a title and retain a separate undated workbook row for a repeated container');
+$displayXml=['name'=>'example.xml','bytes'=>'<Документ><Строка Текст="Контейнер ABCD1234567, дата доставки: 12.12.2026"/>'
+    .'<Строка Текст="Заявка от 14.12.2026 по контейнеру EFGH1234567"/></Документ>'];
+$xmlTrips=diadoc_invoice_trip_file($displayXml,false,PHP_INT_MAX);
+check_invoice_connection($xmlTrips['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-12']]
+    && in_array('EFGH1234567',$xmlTrips['undated'],true),'Read an explicit XML service date and keep the order container without a date');
+
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";

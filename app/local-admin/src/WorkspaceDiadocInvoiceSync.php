@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocSync.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
+require_once __DIR__.'/Vitrine.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
 
 function diadoc_invoice_archive_scope(): string {
     return 'EXISTS (SELECT 1 FROM diadoc_documents d WHERE d.box_id=m.box_id AND d.message_id=m.message_id AND '
@@ -85,6 +87,14 @@ function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,boo
                 $review+=$registers['review'];
             } while ($drain && $registers['processed']>0);
             $checks[]=['resource'=>"Отдельные реестры: связано $linked, на проверку $review",'outcome'=>'ok','updated'=>$checked];
+
+            $readings=$pairs=0;
+            do {
+                $reading=diadoc_invoice_trip_reading_batch();
+                $readings+=$reading['processed'];
+                $pairs+=$reading['pairs'];
+            } while ($drain && $reading['processed']>0);
+            $checks[]=['resource'=>"Даты перевозки и контейнеры: распознано пар $pairs",'outcome'=>'ok','updated'=>$readings];
         } catch (Throwable $error) {
             $outcome=$error instanceof IntegrationServiceError ? $error->kind : 'unavailable';
             $checks[]=['resource'=>'Синхронизация счетов','outcome'=>$outcome,
