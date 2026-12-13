@@ -7,6 +7,7 @@ require_once __DIR__.'/WorkspaceTripMargin.php';
 const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
     'variable-expenses-part-one'=>'Переменные расходы · часть 1',
+    'monthly-rent-invoices'=>'Счета за аренду',
 ];
 const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
@@ -16,6 +17,12 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
         'rental-cost'=>[72,28],
         'invoices'=>[12,11,11,10,11,11,11,16,13],
         'checks'=>[72,28],
+    ],
+    'monthly-rent-invoices'=>[
+        'months'=>[13,10,11,11,13,11,11,10,10],
+        'statuses'=>[15,13,20,13,13,13,13],
+        'invoices'=>[8,11,9,10,19,10,10,12,10,10,10,10,9,8],
+        'review'=>[10,12,22,12,44],
     ],
 ];
 
@@ -38,12 +45,18 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
     $read??='workspace_ip_reports_request';
     $report=$query['report']??array_key_first(WORKSPACE_IP_REPORTS);
     $month=$query['month']??null;
+    $from=$query['from']??null;
+    $to=$query['to']??null;
     if (!is_string($report) || !isset(WORKSPACE_IP_REPORTS[$report])) {
         throw new ApiError('ip_report_not_found','Отчёт не найден.',404);
     }
-    if ($month!==null && ($report!=='variable-expenses-part-one' || !is_string($month)
-        || !preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/D',$month))) {
+    if ($month!==null && ($report!=='variable-expenses-part-one' || !workspace_ip_report_is_month($month))) {
         throw new ApiError('ip_report_month','Выберите доступный месяц.',422);
+    }
+    if (($from!==null || $to!==null) && ($report!=='monthly-rent-invoices'
+        || ($from!==null && !workspace_ip_report_is_month($from))
+        || ($to!==null && !workspace_ip_report_is_month($to)))) {
+        throw new ApiError('ip_report_period','Укажите месяцы начала и конца периода.',422);
     }
 
     try {
@@ -63,6 +76,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
             throw new IntegrationServiceError('response','Неподдерживаемая версия отчёта.');
         }
         $months=[];
+        $parameters=[];
         if ($report==='variable-expenses-part-one') {
             $rule=$reports[$report]['parameters']['month']??[];
             $months=$rule['values']??[];
@@ -70,7 +84,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
                 throw new IntegrationServiceError('response','Источник не предоставил расчётные месяцы.');
             }
             foreach ($months as $availableMonth) {
-                if (!is_string($availableMonth) || !preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/D',$availableMonth)) {
+                if (!workspace_ip_report_is_month($availableMonth)) {
                     throw new IntegrationServiceError('response','Некорректный расчётный месяц.');
                 }
             }
@@ -78,16 +92,34 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
             if (!in_array($month,$months,true)) {
                 throw new ApiError('ip_report_month','Отчёт за этот месяц пока недоступен.',422);
             }
+            $parameters=['month'=>$month];
+        } elseif ($report==='monthly-rent-invoices') {
+            $defaults=$reports[$report]['parameters']??[];
+            $defaultFrom=$defaults['from']['default']??null;
+            $defaultTo=$defaults['to']['default']??null;
+            if (!workspace_ip_report_is_month($defaultFrom) || !workspace_ip_report_is_month($defaultTo)
+                || !workspace_ip_report_period_valid($defaultFrom,$defaultTo)) {
+                throw new IntegrationServiceError('response','Некорректный период в каталоге отчётов.');
+            }
+            $from??=$defaultFrom;
+            $to??=$defaultTo;
+            if (!workspace_ip_report_period_valid($from,$to)) {
+                throw new ApiError('ip_report_period','Начало периода должно быть раньше окончания или совпадать с ним. Максимум 24 месяца.',422);
+            }
+            $parameters=['from'=>$from,'to'=>$to];
         }
 
-        $response=$read('/'.$report.($month===null ? '' : '?month='.$month));
+        $response=$read('/'.$report.($parameters ? '?'.http_build_query($parameters) : ''));
         $data=$response['data']??null;
+        $applied=$response['parameters']??[];
         if (($response['api_version']??null)!==1 || ($response['schema_version']??null)!==1
-            || ($response['report_id']??null)!==$report || ($response['parameters']['month']??null)!==$month
+            || ($response['report_id']??null)!==$report || !is_array($applied) || ($applied['month']??null)!==$month
+            || ($report==='monthly-rent-invoices' && (($applied['from']??null)!==$from || ($applied['to']??null)!==$to))
             || !is_array($data) || ($data['currency']??null)!=='RUB' || workspace_ip_report_date($data['as_of']??null)==='—'
             || !is_array($data['rows']??null) || !array_is_list($data['rows']) || !is_array($data['totals']??null)
             || count(array_filter($data['rows'],'is_array'))!==count($data['rows'])
-            || !workspace_ip_report_details_valid($report,$data)) {
+            || !workspace_ip_report_details_valid($report,$data)
+            || ($report==='monthly-rent-invoices' && !workspace_ip_rent_months_in_period($data,$from,$to))) {
             throw new IntegrationServiceError('response','Некорректный ответ отчёта.');
         }
     } catch (IntegrationServiceError $error) {
@@ -99,7 +131,16 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
         throw new ApiError('ip_report_unavailable',$message,503);
     }
 
-    return compact('report','month','months','data');
+    return compact('report','month','months','from','to','data');
+}
+
+function workspace_ip_report_is_month(mixed $value): bool {
+    return is_string($value) && preg_match('/^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$/D',$value)===1;
+}
+
+function workspace_ip_report_period_valid(string $from,string $to): bool {
+    $months=((int)substr($to,0,4)-(int)substr($from,0,4))*12+(int)substr($to,5)-(int)substr($from,5);
+    return $months>=0 && $months<24;
 }
 
 function workspace_ip_report_columns_valid(array $row,array $fields): bool {
@@ -109,7 +150,78 @@ function workspace_ip_report_columns_valid(array $row,array $fields): bool {
     return true;
 }
 
+function workspace_ip_rent_report_valid(array $data): bool {
+    $coverage=$data['coverage']??null;
+    $issues=$data['issues']??null;
+    $months=$data['months']??null;
+    if (!is_array($coverage) || !is_array($issues) || !array_is_list($issues)
+        || !is_array($months) || !array_is_list($months)) return false;
+
+    foreach (['invoices','bank'] as $source) {
+        if (!array_key_exists($source,$coverage)) return false;
+        $window=$coverage[$source];
+        if ($window!==null && (!is_array($window) || !workspace_ip_report_columns_valid($window,['finished_at'])
+            || workspace_ip_report_date($window['first_date']??null)==='—'
+            || workspace_ip_report_date($window['last_date']??null)==='—')) return false;
+    }
+
+    $amounts=['issued_amount','paid_amount','erp_without_bank_amount','waiting_amount','overdue_amount','review_amount'];
+    $counts=['issued_count','issued_before_month_count','settled_count','waiting_count','overdue_count','review_count'];
+    foreach ($months as $month) {
+        if (!is_array($month) || !workspace_ip_report_is_month($month['service_month']??null)
+            || !workspace_ip_rent_amounts_valid($month,[...$amounts,'difference'])) return false;
+        foreach ($counts as $key) {
+            if (!is_int($month[$key]??null) || $month[$key]<0) return false;
+        }
+    }
+    if (!is_int($data['totals']['distinct_invoice_count']??null) || $data['totals']['distinct_invoice_count']<0
+        || !workspace_ip_rent_amounts_valid($data['totals'],[...$amounts,'difference'])) return false;
+
+    foreach ($data['rows'] as $row) {
+        if (!workspace_ip_report_is_month($row['service_month']??null)
+            || !workspace_ip_report_columns_valid($row,['invoice_id','invoice_number','contract_number','tenant'])
+            || !in_array($row['status']??null,['settled','waiting','overdue','review'],true)
+            || !is_bool($row['issued_before_month']??null)
+            || workspace_ip_report_date($row['invoice_date']??null)==='—'
+            || (isset($row['due_date']) && workspace_ip_report_date($row['due_date'])==='—')
+            || !workspace_ip_rent_amounts_valid($row,[...$amounts,'balance'],['paid_amount','balance'])) return false;
+    }
+    foreach ($issues as $issue) {
+        if (!is_array($issue) || !is_bool($issue['included']??null) || !is_string($issue['reason']??null)
+            || !workspace_ip_report_columns_valid($issue,['invoice_number','tenant'])
+            || !is_array($issue['service_months']??null) || !array_is_list($issue['service_months'])) return false;
+        foreach ($issue['service_months'] as $month) {
+            if (!workspace_ip_report_is_month($month)) return false;
+        }
+    }
+    return true;
+}
+
+function workspace_ip_rent_amounts_valid(array $row,array $fields,array $nullable=[]): bool {
+    foreach ($fields as $key) {
+        if (!array_key_exists($key,$row)) return false;
+        $amount=$row[$key];
+        if ($amount===null && in_array($key,$nullable,true)) continue;
+        if (!is_string($amount) || preg_match('/^-?[0-9]+(?:\.[0-9]{1,2})?$/D',$amount)!==1) return false;
+    }
+    return true;
+}
+
+function workspace_ip_rent_months_in_period(array $data,string $from,string $to): bool {
+    $seen=[];
+    foreach ($data['months'] as $month) {
+        $key=$month['service_month'];
+        if ($key<$from || $key>$to || isset($seen[$key])) return false;
+        $seen[$key]=true;
+    }
+    foreach ($data['rows'] as $row) {
+        if (!isset($seen[$row['service_month']])) return false;
+    }
+    return true;
+}
+
 function workspace_ip_report_details_valid(string $report,array $data): bool {
+    if ($report==='monthly-rent-invoices') return workspace_ip_rent_report_valid($data);
     if ($report==='vacant-areas') {
         $subtotals=$data['subtotals']??[];
         if (!is_array($subtotals) || !array_is_list($subtotals)) return false;

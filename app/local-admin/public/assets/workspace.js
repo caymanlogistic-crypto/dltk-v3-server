@@ -46,6 +46,17 @@
    return;
  }
  if (root.hasAttribute('data-vitrine-ip-reports')) {
+   const period=root.querySelector('[data-ip-rent-period]');
+   period?.addEventListener('submit',event=>{
+     const from=period.elements.namedItem('from');
+     const to=period.elements.namedItem('to');
+     const monthIndex=value=>Number(value.slice(0,4))*12+Number(value.slice(5));
+     const months=monthIndex(to.value)-monthIndex(from.value);
+     if (months>=0 && months<24) return;
+     event.preventDefault();
+     error(new Error(months<0 ? 'Последний месяц не может быть раньше первого.' : 'Можно выбрать не более 24 месяцев.'));
+     to.focus();
+   });
    const {attachColumns}=window.WorkspaceAnalyticsColumns.create(api,error);
    const editable=root.closest('.analytics-page').dataset.analyticsWidthScope!=='readonly';
    for (const wrap of root.querySelectorAll('[data-ip-column-layout]')) {
