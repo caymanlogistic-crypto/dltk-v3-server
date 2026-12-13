@@ -22,7 +22,7 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
   </nav>
 </section>
 <?php if (!$connectionDetail): ?>
-<dialog class="vitrine-status-dialog" data-diadoc-invoice-selector data-detail-key="<?= $diadocInvoiceTab==='terminals' ? 'id' : 'document' ?>"
+<dialog class="vitrine-status-dialog<?= $diadocInvoiceTab==='unclassified' ? '' : ' vitrine-diadoc-services-dialog' ?>" data-diadoc-invoice-selector data-detail-key="<?= $diadocInvoiceTab==='terminals' ? 'id' : 'document' ?>"
         aria-labelledby="diadoc-invoice-selector-title">
   <header class="modal-head">
     <h2 class="modal-title" id="diadoc-invoice-selector-title">Документы к счёту</h2>
@@ -32,14 +32,12 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
     <div role="status" data-diadoc-preview-status></div>
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
+    <?php if ($diadocInvoiceTab!=='unclassified') require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
     <?php if ($diadocInvoiceTab==='carriers'): ?>
     <section data-diadoc-preview-trips hidden>
       <h3 data-diadoc-preview-trips-heading></h3>
-      <ul class="vitrine-status-list" data-diadoc-preview-trips-list></ul>
+      <?php require __DIR__.'/vitrine-diadoc-trip-dates.php'; ?>
     </section>
-    <?php endif; ?>
-    <?php if ($diadocInvoiceTab!=='unclassified'): ?>
-    <?php require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
     <?php endif; ?>
   </div>
   <footer class="modal-foot" data-diadoc-preview-footer hidden>

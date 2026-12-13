@@ -35,6 +35,106 @@ function diadoc_invoice_trip_display(array $invoice,string $source,?array $saved
     return json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
 }
 
+function diadoc_invoice_trip_date_hint(array $invoice,?string $inn): array {
+    $title=$invoice['invoice_title']??'';
+    $title=preg_replace('/(\bот\h+\d{1,2}\.\d{1,2}\.)(\d{2})(?!\d)/iu','${1}20${2}',$title)??$title;
+    $printed=diadoc_invoice_printed_references($title);
+    if (count($printed)>1) return [];
+    $date=reset($printed)['date']??null;
+    $provider=$invoice['provider_document_date']??'';
+    if (in_array($invoice['document_type'],['ProformaInvoice','XmlProformaInvoice'],true) &&
+        preg_match('/^(?:\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})$/D',$provider)) {
+        $structured=workspace_carrier_register_date($provider);
+        if ($date!==null && $structured!==null && $date!==$structured) return [];
+        $date??=$structured;
+    }
+    if ($date===null) return [];
+    return ['invoiceDateHint'=>$date,'invoiceDateToleranceDays'=>in_array($inn,['507601715377','2508116471'],true) ? 7 : null];
+}
+
+function diadoc_invoice_trip_period(?string $from,?string $to,bool $estimated,int $days): string {
+    if ($from===null) return 'date_missing';
+    $last=$to??$from;
+    if ($estimated && $days>0) $last=(new DateTimeImmutable($last))->modify('+'.$days.' days')->format('Y-m-d');
+    if ($last<CARRIER_INBOX_CUTOFF) return 'old_period';
+    if ($estimated || $from<CARRIER_INBOX_CUTOFF) return 'date_review';
+    return 'not_found';
+}
+
+function diadoc_invoice_trip_result(array $trips,?string $from,?string $to,bool $estimated,int $days,bool $terminal): array {
+    $period=diadoc_invoice_trip_period($from,$to,$estimated,$days);
+    if ($period!=='not_found' && (!$estimated || $period!=='date_review')) return ['state'=>$period];
+    if ($estimated && $days>0) {
+        $to=(new DateTimeImmutable($to??$from))->modify('+'.$days.' days')->format('Y-m-d');
+        $from=(new DateTimeImmutable($from))->modify('-'.$days.' days')->format('Y-m-d');
+    }
+    $candidates=[];
+    foreach ($trips as $trip) {
+        if ($trip['archived'] || $trip['date']<CARRIER_INBOX_CUTOFF) continue;
+        if ($trip['date']>=$from && $trip['date']<=($to??$from)) $candidates[$trip['id']]=$trip['row'];
+    }
+    if ($estimated) {
+        return ['state'=>count($candidates)>1 ? 'ambiguous' : ($candidates ? 'possible' : 'date_review'),
+            'row'=>count($candidates)===1 ? reset($candidates) : null];
+    }
+    if (!$candidates && $terminal) {
+        // A terminal service can be on another day. Show that as a possible trip, not a date match.
+        foreach ($trips as $trip) {
+            if ($trip['archived'] || $trip['date']<CARRIER_INBOX_CUTOFF) continue;
+            if (terminal_received_matches_days($trip['container'],$trip['date'],[$from,$to??$from])) $candidates[$trip['id']]=$trip['row'];
+        }
+        return ['state'=>count($candidates)>1 ? 'ambiguous' : ($candidates ? 'possible' : 'not_found'),
+            'row'=>count($candidates)===1 ? reset($candidates) : null];
+    }
+    return ['state'=>count($candidates)>1 ? 'ambiguous' : ($candidates ? 'found' : 'not_found'),
+        'row'=>count($candidates)===1 ? reset($candidates) : null];
+}
+
+function diadoc_invoice_trip_evidence(array $reading,bool $terminal,?string $inn,array $directories): array {
+    if ($inn===null || ($reading['serviceReview']??'')==='revoked') return $reading;
+    $containers=array_values(array_unique(array_filter([
+        ...array_column($reading['pairs'],'container'),...($reading['undated']??[]),...array_column($reading['services']??[],'container'),
+    ],static fn($container): bool => is_string($container) && preg_match('/^[A-Z]{4}\d{7}$/D',$container)===1)));
+    $trips=[];
+    if ($containers && ($table=workspace_table('vyvoz'))) {
+        if ($terminal) {
+            foreach (terminal_received_trips($table,$directories[1][$inn]??[],array_fill_keys($containers,[])) as $trip) {
+                $trips[$trip['container']][]=$trip;
+            }
+        } else {
+            $ids=$directories[0][1][$inn]??[];
+            $index=carrier_inbox_trip_index((int)$table['id'],$directories[0],$containers);
+            foreach ($ids as $id) foreach ($index[$id]??[] as $container=>$rows) {
+                foreach ($rows as $trip) $trips[$container][]=$trip;
+            }
+        }
+    }
+    $hint=$reading['invoiceDateHint']??null;
+    $days=$reading['invoiceDateToleranceDays']??0;
+    $resolve=static function(?string $container,?string $date,?string $until=null) use ($trips,$hint,$days,$terminal): array {
+        $found=diadoc_invoice_trip_result($trips[$container]??[],$date??$hint,$until,$date===null,$days,$terminal);
+        if ($container===null && !in_array($found['state'],['old_period','date_review'],true)) $found['state']='container_missing';
+        return $found;
+    };
+    foreach ($reading['pairs'] as $index=>$pair) {
+        $reading['pairResults'][$index]=$resolve($pair['container'],$pair['date']);
+    }
+    foreach ($reading['undated']??[] as $container) $reading['undatedResults'][$container]=$resolve($container,null);
+    foreach (['services','carrierRates'] as $group) foreach ($reading[$group]??[] as $index=>$line) {
+        $day=$line['date']??null;
+        $ambiguous=false;
+        $stated=$terminal ? null : diadoc_carrier_invoice_position_date($line['label']??'',$ambiguous);
+        if ($ambiguous || ($day!==null && $stated!==null && $day!==$stated)) {
+            $reading[$group][$index]['tripResult']=['state'=>'date_review'];
+            $reading[$group][$index]['dateConflict']=true;
+            continue;
+        }
+        if ($day===null && $stated!==null) $reading[$group][$index]['date']=$stated;
+        $reading[$group][$index]['tripResult']=$resolve($line['container']??null,$day??$stated,$line['dateTo']??null);
+    }
+    return $reading;
+}
+
 function diadoc_invoice_trip_pairs(array $lines): array {
     return array_values(array_filter(carrier_inbox_trip_lines($lines),static fn(array $pair): bool=>$pair['date']!==null));
 }
