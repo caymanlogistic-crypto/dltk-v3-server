@@ -18,7 +18,7 @@ function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceC
         $labels['E']='Вид документа';
         $original=$labels['G'];
         unset($labels['G']);
-        $labels+=['H'=>'Найдены соответствия','G'=>$original];
+        $labels+=['H'=>'Найдены соответствия','I'=>'Услуги по рейсам новой базы','G'=>$original];
     }
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
@@ -26,7 +26,7 @@ function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceC
         : ($received ? 'terminal-received-invoices' : ($details ? 'terminal-invoice-lines' : 'terminal-invoices'));
     return ['id'=>$table['id'],'slug'=>$key,'sourceTable'=>'vyvoz','directoryKey'=>$key,
         'title'=>$received ? 'Полученные счета терминалов' : ($details ? 'Позиции счёта терминала' : 'Счета терминалов'),'columns'=>$columns]
-        +($invoiceConnection ? ['columnOrderVersion'=>1,'columnOrderAfter'=>['F'=>['H']]] : []);
+        +($invoiceConnection ? ['columnOrderVersion'=>2,'columnOrderAfter'=>['F'=>['H'],'H'=>['I']]] : []);
 }
 
 function terminal_invoice_preferences(array $grid,?array $body=null): array {
@@ -36,7 +36,7 @@ function terminal_invoice_preferences(array $grid,?array $body=null): array {
         ? ['A'=>180,'B'=>120,'C'=>118,'D'=>210,'E'=>107,'F'=>125,'G'=>98,'H'=>122,'I'=>130,'J'=>150]
         : ['A'=>146,'B'=>114,'C'=>245,'D'=>88,'E'=>128,'F'=>150]);
     $stored=$settings['layoutDefaults']['settings']['widths']??[];
-    if ($grid['slug']==='diadoc-invoice-terminals') $widths['H']=174;
+    if ($grid['slug']==='diadoc-invoice-terminals') $widths+=['H'=>174,'I'=>228];
     $settings['layoutDefaults']['settings']['widths']=$stored+$widths;
     return $settings;
 }

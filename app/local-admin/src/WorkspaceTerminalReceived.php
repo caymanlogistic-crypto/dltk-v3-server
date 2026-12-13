@@ -66,7 +66,7 @@ function terminal_received_evidence(string $text): array {
     return array_map('array_keys',$containers);
 }
 
-function terminal_received_trip_index(array $table,array $directory): array {
+function terminal_received_trip_index(array $table,array $directory,array $containers=[]): array {
     $byId=$byName=[];
     foreach ($directory as $inn=>$locations) {
         foreach ($locations as $id=>$name) {
@@ -74,8 +74,17 @@ function terminal_received_trip_index(array $table,array $directory): array {
             $byName[rtrim($name,' ')][]=$inn;
         }
     }
+    if (!$byId) return [];
     $ids=implode(',',array_fill(0,count($byId),'?'));
     $names=implode(',',array_fill(0,count($byName),'?'));
+    $args=[$table['id'],...array_keys($byId),...array_keys($byName)];
+    $restrict='';
+    if ($containers) {
+        $digits=array_values(array_unique(array_map(static fn(string $container): string=>substr($container,-7),$containers)));
+        $restrict=" AND RIGHT(REGEXP_REPLACE(COALESCE(r.values_json->>'$.H',''),'[^0-9]',''),7) IN ("
+            .implode(',',array_fill(0,count($digits),'?')).')';
+        array_push($args,...$digits);
+    }
     $index=[];
     $rows=wquery("SELECT r.id,r.row_num,r.archived,rr.entry_id,r.values_json->>'$.E' AS location,
         r.values_json->'$.F' AS trip_date,r.values_json->>'$.H' AS container,r.values_json->>'$.A' AS raw_status,
@@ -84,8 +93,7 @@ function terminal_received_trip_index(array $table,array $directory): array {
         LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
         LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
         WHERE r.table_id=? AND r.row_num>1 AND ".workspace_archive_row_visible()."
-        AND (rr.entry_id IN ($ids) OR (rr.entry_id IS NULL AND r.values_json->>'$.E' COLLATE utf8mb4_bin IN ($names)))",
-        [$table['id'],...array_keys($byId),...array_keys($byName)]);
+        AND (rr.entry_id IN ($ids) OR (rr.entry_id IS NULL AND r.values_json->>'$.E' COLLATE utf8mb4_bin IN ($names)))".$restrict,$args);
     foreach ($rows as $record) {
         $date=terminal_invoice_date(json_decode($record['trip_date']??'null',true,128,JSON_THROW_ON_ERROR));
         if ($date===null) continue;
