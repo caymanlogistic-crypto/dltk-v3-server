@@ -409,7 +409,8 @@ if ($tripViewFragment) ob_start();
   <?php if ($invoiceTemplatesView || $billingView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=3')) ?>"></script>
   <?php endif; ?>
-  <?php if ($isAvtovyvoz && !$billingView && !$directory && workspace_role_matrix_can('trip.billing.view')): ?>
+  <?php if ($isAvtovyvoz && !$billingView && !$directory && workspace_role_matrix_can('trip.billing.view')
+      && workspace_role_matrix_can('trip.billing.prepare')): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-billing-repair-route.js?v=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($billingView): ?>

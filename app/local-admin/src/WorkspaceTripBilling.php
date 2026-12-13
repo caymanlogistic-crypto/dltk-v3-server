@@ -885,7 +885,8 @@ function trip_billing_page(array $query): array {
         'groups'=>$groups,'clients'=>$clients,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
         'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
         'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare'),
-        'canRepairTemplate'=>workspace_role_matrix_can('accounting.templates.view') && client_invoice_can_edit($catalog)]];
+        'canRepairTemplate'=>workspace_role_matrix_can('trip.billing.prepare')
+            && workspace_role_matrix_can('accounting.templates.view') && client_invoice_can_edit($catalog)]];
 }
 
 function trip_billing_api(string $method): never {
