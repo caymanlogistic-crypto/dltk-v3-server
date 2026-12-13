@@ -185,6 +185,8 @@ function vitrine_save_range(?string $directory, array $body): array {
             }
         }
         $data = $directory === null ? vitrine_data(array_values($ids)) : null;
+        $displayLetters=workspace_international_table($data['table']['slug']??null)
+            ? array_column($data['columns'],'displayLetter','letter') : [];
         if (($data['table']['slug']??null)==='vyvoz') {
             $protectedTargets=[];
             $byRow=array_column($data['rows'],null,'rowIndex');
@@ -320,9 +322,10 @@ function vitrine_save_range(?string $directory, array $body): array {
             } catch (ApiError $error) {
                 $day=workspace_trip_day_draft_date($row);
                 $draftNumber=$flatInsert ? array_search($row,$wholeRows,true)+1 : abs($row);
+                $displayLetter=$displayLetters[$column]??$column;
                 $label = $row<0
-                    ? 'Новая строка '.($day===null || $flatInsert ? $draftNumber : 'на '.vitrine_compact_display($day,'date')).', столбец '.$column
-                    : $column.($directoryRows[$row]['rowLabel']??$row);
+                    ? 'Новая строка '.($day===null || $flatInsert ? $draftNumber : 'на '.vitrine_compact_display($day,'date')).', столбец '.$displayLetter
+                    : $displayLetter.($directoryRows[$row]['rowLabel']??$row);
                 $message = $clearing && $error->publicCode==='revision_conflict'
                     ? 'Ячейку изменил коллега. Закройте подтверждение и выделите диапазон заново.'
                     : $error->publicMessage;

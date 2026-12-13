@@ -150,7 +150,9 @@
     if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
     const tbody=root.querySelector('[data-register-list-rows]');
     const rows=data.documents.map((item,index)=>{
-      const documentLink=link(item.number||item.title||'Документ №'+item.id,
+      const title=item.number||item.title||'Документ №'+item.id;
+      const documentLabel=connectionView && item.hasRegister ? title+' + Реестр' : title;
+      const documentLink=link(documentLabel,
         item.previewUrl??local({document:item.id,before:filters.before}));
       documentLink.id='carrier-inbox-document-'+item.id;
       if (connectionView) {
@@ -168,7 +170,8 @@
         const original=node('span');
         original.append(archive);
         if (item.needsRegister) original.append(' · Нужен реестр');
-        const cells=[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,original];
+        const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
+        const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
         if (decisionDialog) cells.push(decisionCell(item));
         return row(index,cells);
       }

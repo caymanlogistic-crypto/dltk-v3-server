@@ -87,9 +87,9 @@ function workspace_edo_party_label(string $name,array $profile): string {
     return $name.' · ИНН '.$profile['B'].(empty($profile['C'])?'':' / КПП '.$profile['C']);
 }
 
-function workspace_edo_party_profiles(int $catalogId): array {
+function workspace_edo_party_profiles(int $catalogId,bool $fresh=false): array {
     static $cache=[];
-    if (isset($cache[$catalogId])) return $cache[$catalogId];
+    if (!$fresh && isset($cache[$catalogId])) return $cache[$catalogId];
     $profiles=[];
     foreach (wquery("SELECT e.id,m.value FROM catalog_entries e
         JOIN workspace_meta m ON m.`key`=CONCAT('edo_party_',e.id) WHERE e.catalog_id=?",[$catalogId])->fetchAll() as $row) {

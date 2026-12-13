@@ -67,6 +67,55 @@ try {
     expect_draft($error->publicCode==='etrn_box','Refuse ambiguous issuer box');
 }
 
+$observer=['inn'=>'7700000017','kpp'=>'770001001','participantId'=>'2ab-qaobserver','operatorCode'=>'2AB'];
+$observerOrg=['Inn'=>$observer['inn'],'Kpp'=>$observer['kpp'],'FnsParticipantId'=>strtoupper($observer['participantId']),
+    'IsActive'=>true,'IsTest'=>false,'Boxes'=>[['BoxIdGuid'=>$box]]];
+$otherObserverOrg=['FnsParticipantId'=>'2AB-ANOTHER-OBSERVER','Boxes'=>[['BoxIdGuid'=>$draft]]]+$observerOrg;
+$observerLookup=static fn(array $organizations,array $params): callable=>
+    static function(string $path,array $query) use ($organizations,$params): array {
+        expect_draft($path==='/GetOrganizationsByInnKpp' && $query===$params,'Use read-only lookup with exact tax details');
+        return ['Organizations'=>$organizations];
+    };
+$tax=['inn'=>$observer['inn'],'kpp'=>$observer['kpp']];
+$withObservers=workspace_trip_etrn_diadoc_observers($observerLookup([$otherObserverOrg,$observerOrg],$tax),$xml,[$observer,$observer]);
+expect_draft($document->loadXML($withObservers),'Valid draft XML with observers');
+$xpath=new DOMXPath($document);
+expect_draft($xpath->evaluate('count(/*/OtherRecipientIds/OtherRecipientId)')===1.0
+    && $xpath->evaluate('string(/*/OtherRecipientIds/OtherRecipientId)')===$observerOrg['FnsParticipantId'],
+    'Pick the exact recipient among duplicate INN, KPP and operator; serialize the canonical FNS participant ID once');
+if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the result with observers');
+foreach ([
+    [[$otherObserverOrg],$observer],
+    [[$otherObserverOrg,$observerOrg],['operatorCode'=>'2BM']+$observer],
+    [[['Kpp'=>'770009001']+$observerOrg,$otherObserverOrg],$observer],
+    [[['Inn'=>'7700000099']+$observerOrg,$otherObserverOrg],$observer],
+    [[['IsActive'=>false]+$observerOrg,$otherObserverOrg],$observer],
+    [[['IsTest'=>true]+$observerOrg,$otherObserverOrg],$observer],
+    [[['Boxes'=>[['BoxIdGuid'=>$box],['BoxIdGuid'=>$draft]]]+$observerOrg],$observer],
+    [[['FnsParticipantId'=>'2AB-'.str_repeat('A',43)]+$observerOrg],array_diff_key($observer,['participantId'=>true])],
+    [[$otherObserverOrg,$observerOrg],array_diff_key($observer,['participantId'=>true])],
+    [[['Boxes'=>$observerOrg['Boxes']]+$otherObserverOrg,$observerOrg],array_diff_key($observer,['participantId'=>true])],
+] as [$candidates,$details]) {
+    try {
+        workspace_trip_etrn_diadoc_observers($observerLookup($candidates,$tax),$xml,[$details]);
+        throw new RuntimeException('An unverified observer box was accepted');
+    } catch (ApiError $error) {
+        expect_draft($error->publicCode==='etrn_observer','Refuse uncertain or conflicting observer identities');
+    }
+}
+try {
+    workspace_trip_etrn_diadoc_observers(
+        static fn(): never=>throw new RuntimeException('An unavailable directory entry must not query Diadoc'),
+        $xml,[['unavailable'=>true]]);
+    throw new RuntimeException('An unavailable directory entry was silently dropped');
+} catch (ApiError $error) {
+    expect_draft($error->publicCode==='etrn_observer','Refuse to silently omit the observer from an unavailable entry');
+}
+$legacyObserver=['inn'=>$observer['inn'],'operator'=>''];
+expect_draft(str_contains(workspace_trip_etrn_diadoc_observers(
+    $observerLookup([$observerOrg],['inn'=>$observer['inn']]),$xml,[$legacyObserver]),$observerOrg['FnsParticipantId']),
+    'An INN-only observer with a single box is still supported');
+
 $attachment=['EntityType'=>'Attachment','EntityId'=>$entity,
     'DocumentInfo'=>['TypeNamedId'=>'LogisticsWaybill','Function'=>'reception','Version'=>'kl_trn_mt_05_01']];
 $message=['MessageId'=>$draft,'FromBoxId'=>$box,'MessageType'=>'Draft','Entities'=>[$attachment]];

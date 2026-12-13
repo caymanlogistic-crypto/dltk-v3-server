@@ -155,21 +155,9 @@
       "help": "календарь"
     },
     {
-      "letter": "Z",
-      "label": "ETD",
-      "colorGroup": "blue"
-    },
-    {
       "letter": "AC",
-      "displayLetter": "AB",
       "label": "ATA (ETA другим цветом/шрифтом)",
       "help": "календарь"
-    },
-    {
-      "letter": "AB",
-      "displayLetter": "AC",
-      "label": "ETA",
-      "colorGroup": "blue"
     },
     {
       "letter": "AD",
@@ -266,6 +254,18 @@
       "label": "Номер УПД НДС0%",
       "help": "вносят руками (или подтягивается из 1С",
       "colorGroup": "green"
+    },
+    {
+      "letter": "Z",
+      "label": "ETD",
+      "colorGroup": "blue",
+      "hiddenByDefault": true
+    },
+    {
+      "letter": "AB",
+      "label": "ETA",
+      "colorGroup": "blue",
+      "hiddenByDefault": true
     }
   ],
   "req": [
