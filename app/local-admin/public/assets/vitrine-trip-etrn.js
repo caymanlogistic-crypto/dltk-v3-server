@@ -59,14 +59,14 @@
     originRegion:'Регион погрузки', originCity:'Город погрузки', originStreet:'Улица погрузки', originBuilding:'Дом погрузки',
     destinationRegion:'Регион выгрузки', destinationCity:'Город выгрузки', destinationStreet:'Улица выгрузки', destinationBuilding:'Дом выгрузки',
     driverLicenseSeries:'Серия ВУ', driverLicenseNumber:'Номер ВУ', driverLicenseDate:'Дата выдачи ВУ',
-    containerCode:'Код контейнера', loadingArrival:'Прибытие на погрузку', loadingDeparture:'Убытие с погрузки',
+    containerCode:'Код вида тары', loadingArrival:'Прибытие на погрузку', loadingDeparture:'Убытие с погрузки',
     loadingPlaces:'Мест при погрузке', loadingTimezone:'Смещение UTC',
     loaderName:'Орг. погрузки', loaderInn:'ИНН исполнителя', loaderPhone:'Тел. исполнителя',
     loadingOwnerMode:'Владелец места', loadingOwnerName:'Имя владельца', loadingOwnerInn:'ИНН владельца',
     loadingOwnerPhone:'Тел. владельца', loadingOwnerReason:'Почему неизвестен',
     directives:'Указания отправителя', redirectPhone:'Тел. для переадресации', signerPosition:'Должность',
-    vehicleModel:'Модель тягача', vehicleOwnership:'Владение тягачом', vehicleCapacity:'Грузоподъёмн. тягача, т',
-    trailerModel:'Модель прицепа', trailerOwnership:'Владение прицепом', trailerCapacity:'Грузоподъёмн. прицепа, т',
+    vehicleModel:'Марка тягача', vehicleOwnership:'Владение тягачом', vehicleMaxWeight:'Грузоподъёмн. тягача, т',
+    trailerModel:'Марка прицепа', trailerOwnership:'Владение прицепом', trailerMaxWeight:'Грузоподъёмн. прицепа, т',
   };
   const missingHelp = {
     cargoPlaces:'Из колонки «Места».',
@@ -290,7 +290,7 @@
       const filled = applicable.filter(name=>Boolean(value(name))).length;
       const complete = filled===applicable.length;
       const percent = complete ? 100 : Math.floor(100*filled/applicable.length);
-      element.textContent = percent+'%';
+      element.textContent = `Заполнено ${percent}%`;
       element.setAttribute('aria-label',`Заполнено ${filled} из ${applicable.length} полей, ${percent}%`);
       element.classList.toggle('is-complete',complete);
     }

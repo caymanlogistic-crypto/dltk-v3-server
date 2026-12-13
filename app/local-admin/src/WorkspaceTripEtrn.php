@@ -284,27 +284,10 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $diadoc=workspace_trip_etrn_diadoc_enabled();
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+($diadoc ? WORKSPACE_ETRN_DIADOC_FIELDS : []);
     $observerDetails=$routeDetails=$operators=$sourceLabels=[];
-    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators) : [];
+    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,$diadoc,$sourceLabels) : [];
     if ($canDraft && $diadoc) {
         $sources['waybillDate']='';
         $sources['orderNumber']=$sources['orderDate']='';
-        foreach (['driverPhone'=>'Q','consigneePhone'=>'L'] as $name=>$column) {
-            $raw=workspace_can('field',$column,'view',$table['id']) ? trim(workspace_string($trip[$column]??'')) : '';
-            $sources[$name]=preg_match('/^\+?[0-9 ()-]{7,20}$/D',$raw) ? $raw : '';
-        }
-        $driverCatalog=vitrine_catalog_links($table)['P']['id']??null;
-        if ($driverCatalog && $sources['driver']!=='' && workspace_fleet_trip_documents_can_view((int)$table['id'])
-            && workspace_can('catalog',(string)$driverCatalog,'view',$table['id'])) {
-            $permit=wquery("SELECT d.license_number,d.license_issued FROM record_references r
-                JOIN catalog_entries e ON e.id=r.entry_id AND e.catalog_id=? AND e.active=1
-                JOIN fleet_driver_documents d ON d.driver_id=e.id WHERE r.record_id=? AND r.field_key='P'",
-                [$driverCatalog,$record['id']])->fetch();
-            if ($permit && preg_match('/^\s*(\d{4})[\h-]*(\d{6})\s*$/D',$permit['license_number'],$license)) {
-                $sources['driverLicenseSeries']=$license[1];
-                $sources['driverLicenseNumber']=$license[2];
-                $sources['driverLicenseDate']=$permit['license_issued']??'';
-            }
-        }
         foreach (['origin','destination'] as $name) {
             preg_match('/^\s*(\d{6})(?:\D|$)/u',$sources[$name],$postal);
             $sources[$name.'Zip']=$postal[1]??'';

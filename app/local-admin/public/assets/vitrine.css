@@ -4591,6 +4591,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   padding:3px 8px;
   line-height:1.35;
 }
+#trip-etrn-dialog .vitrine-invoice-party > summary {
+  background:var(--surface-muted); font-weight:700;
+}
 #trip-etrn-dialog .vitrine-invoice-party-fields { gap:5px 10px; padding:5px 8px; }
 #trip-etrn-dialog .vitrine-invoice-party-fields > :not([hidden]) { gap:3px; }
 #trip-etrn-dialog .vitrine-invoice-party-fields .field-label {
@@ -4604,7 +4607,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));
 }
 #trip-etrn-dialog [data-etrn-progress] {
-  float:inline-end; margin-inline-start:8px; font-weight:700; font-variant-numeric:tabular-nums;
+  float:inline-end; margin-inline-start:8px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap;
   color:var(--p-error);
 }
 #trip-etrn-dialog [data-etrn-progress].is-complete { color:var(--p-success); }
