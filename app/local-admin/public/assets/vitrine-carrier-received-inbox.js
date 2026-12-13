@@ -5,6 +5,9 @@
   const find=name=>root.querySelector('[data-carrier-inbox-'+name+']');
   const page=new URL(location.href);
   const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope'].map(key=>[key,page.searchParams.get(key)]));
+  const inboxTab=root.dataset.inboxTab||'incoming';
+  const connectionView=inboxTab==='carriers';
+  if (connectionView) filters.fromTrip=null;
   const fetchPage=scope?.request ?? window.fetch.bind(window);
   const csrf=document.querySelector('meta[name=csrf-token]').content;
   const cutoff='2026-12-09';
@@ -24,7 +27,7 @@
   }
   function link(label,href) { const result=node('a',label,'vitrine-cell-link'); result.href=href; return result; }
   function status(text) { message.textContent=text;message.hidden=!text; }
-  function local(params) { return url(root.dataset.page,{tab:'incoming',q:filters.q,fromTrip:filters.fromTrip,layoutScope:filters.layoutScope,...params}); }
+  function local(params) { return url(root.dataset.page,{tab:inboxTab,q:filters.q,fromTrip:filters.fromTrip,layoutScope:filters.layoutScope,...params}); }
   function row(index,values,detail=false) {
     const tr=node('tr');
     tr.dataset.vitrineRow='';
@@ -73,7 +76,8 @@
     tbody.replaceChildren(...rows);
     const empty=root.querySelector('[data-register-list-rows-empty]');
     empty.hidden=rows.length!==0;
-    empty.textContent=filters.q ? 'По вашему запросу документы не найдены.' : 'Полученных документов перевозчиков пока нет.';
+    empty.textContent=connectionView ? 'Счета перевозчиков не найдены.'
+      : filters.q ? 'По вашему запросу документы не найдены.' : 'Полученных документов перевозчиков пока нет.';
     const more=find('more');
     more.hidden=!data.nextBefore;
     if (data.nextBefore) more.querySelector('a').href=local({before:data.nextBefore});
@@ -86,8 +90,13 @@
     find('title').textContent=item.number ? 'Документ №'+item.number : item.title||'Входящий документ';
     find('meta').textContent=`${item.carrier} · ${item.type} · ${date(item.date)}`;
     const original=find('files');
-    original.replaceChildren(...item.files.map(file=>link(file.name,url(root.dataset.endpoint,{document:item.id,file:file.index,version:item.archiveVersion}))));
-    if (item.registerId) original.append(link('Открыть связанную сверку',local({tab:'invoices',id:item.registerId,document:null,fromTrip:null})));
+    original.replaceChildren(...item.files.map(file=>link(connectionView && file.original ? 'Скачать счёт · '+file.name : file.name,
+      url(root.dataset.endpoint,{document:item.id,file:file.index,version:item.archiveVersion}))));
+    if (connectionView && item.archive && item.archiveVersion) {
+      original.append(link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion})));
+    }
+    if (item.registerId) original.append(link('Открыть связанную сверку',url(root.dataset.reconciliationPage||root.dataset.page,
+      {tab:'invoices',id:item.registerId,q:filters.q,layoutScope:filters.layoutScope})));
     original.hidden=!original.childElementCount;
     find('recognize').hidden=!item.archive;
     find('recognize').textContent=item.analyzed ? 'Повторить распознавание' : 'Распознать документ';
@@ -130,5 +139,9 @@
     if (field.value.trim()) target.searchParams.set('q',field.value.trim()); else target.searchParams.delete('q');
     event.currentTarget.href=target.href;
   });
+  if (connectionView && find('title') && !/^[1-9]\d*$/.test(filters.document||'')) {
+    status('Входящий счёт перевозчика не найден.');
+    return;
+  }
   load();
 });

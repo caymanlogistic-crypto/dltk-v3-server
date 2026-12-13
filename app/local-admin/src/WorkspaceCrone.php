@@ -6,12 +6,15 @@ require_once __DIR__.'/IntegrationConnectionJournal.php';
 const CRONE_ONEC_JOB='onec-sync';
 const CRONE_KONTUR_JOB='kontur-logistics-sync';
 const CRONE_DIADOC_JOB='diadoc-sync';
+const CRONE_DIADOC_INVOICES_JOB='diadoc-invoices';
+const CRONE_DIADOC_INVOICES_TITLE='Контур.Диадок — Счета';
 const CRONE_ONEC_RECEIVABLES_JOB='onec-receivables';
 const WORKSPACE_CRONE_JOBS=[
     1=>['key'=>CRONE_ONEC_JOB,'title'=>'Синхронизация с 1С'],
     2=>['key'=>CRONE_KONTUR_JOB,'title'=>'Синхронизация с Контур.Логистикой','journal'=>INTEGRATION_KONTUR_TITLE],
     3=>['key'=>CRONE_DIADOC_JOB,'title'=>'Синхронизация с Контур.Диадоком','journal'=>'Контур.Диадок'],
     4=>['key'=>CRONE_ONEC_RECEIVABLES_JOB,'title'=>'Дебиторская задолженность 1С','journal'=>'Дебиторская задолженность 1С'],
+    5=>['key'=>CRONE_DIADOC_INVOICES_JOB,'title'=>CRONE_DIADOC_INVOICES_TITLE,'journal'=>CRONE_DIADOC_INVOICES_TITLE],
 ];
 
 function crone_require_admin(): void {

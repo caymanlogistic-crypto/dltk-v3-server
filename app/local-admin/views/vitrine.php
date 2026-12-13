@@ -283,7 +283,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?kontur-tabs=1&onec-grid=3&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&diadoc-tabs=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=deduplicate-notices&feedback-tickets=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
-  <?php if ($isCroneDirectory): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js?v=job-grid')) ?>"></script><?php endif; ?>
+  <?php if ($isCroneDirectory || $isIntegrationDirectory): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js?v=invoice-connection')) ?>"></script><?php endif; ?>
   <?php if (!empty($data['onecReceivables'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-receivables.js?v=1')) ?>"></script>
   <?php endif; ?>
@@ -351,12 +351,12 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&terminal-invoices=1&carrier-registers=1')) ?>"></script>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=5')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=7')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=9')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=10')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalTariffs !== null): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog&discounts=1&undo-scopes=1')) ?>"></script>

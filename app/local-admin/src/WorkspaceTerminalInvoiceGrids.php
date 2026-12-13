@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTerminalInvoices.php';
 
-function terminal_invoice_grid(bool $details,bool $received=false): array {
+function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceConnection=false): array {
     if ($received) {
         require_once __DIR__.'/WorkspaceTerminalReceived.php';
         crone_require_admin();
@@ -14,14 +14,15 @@ function terminal_invoice_grid(bool $details,bool $received=false): array {
         : ['A'=>'Счёт','B'=>'Дата счёта','C'=>'Терминал','D'=>'Рейсов','E'=>'Сумма, ₽','F'=>'Статус']);
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
-    $key=$received ? 'terminal-received-invoices' : ($details ? 'terminal-invoice-lines' : 'terminal-invoices');
+    $key=$invoiceConnection ? 'diadoc-invoice-terminals'
+        : ($received ? 'terminal-received-invoices' : ($details ? 'terminal-invoice-lines' : 'terminal-invoices'));
     return ['id'=>$table['id'],'slug'=>$key,'sourceTable'=>'vyvoz','directoryKey'=>$key,
         'title'=>$received ? 'Полученные счета терминалов' : ($details ? 'Позиции счёта терминала' : 'Счета терминалов'),'columns'=>$columns];
 }
 
 function terminal_invoice_preferences(array $grid,?array $body=null): array {
     $settings=workspace_preferences($grid,$body);
-    $widths=$grid['slug']==='terminal-received-invoices'
+    $widths=in_array($grid['slug'],['terminal-received-invoices','diadoc-invoice-terminals'],true)
         ? ['A'=>125,'B'=>240,'C'=>180,'D'=>160,'E'=>276,'F'=>145,'G'=>125] : ($grid['slug']==='terminal-invoice-lines'
         ? ['A'=>180,'B'=>120,'C'=>118,'D'=>210,'E'=>107,'F'=>125,'G'=>98,'H'=>122,'I'=>130,'J'=>150]
         : ['A'=>146,'B'=>114,'C'=>245,'D'=>88,'E'=>128,'F'=>150]);

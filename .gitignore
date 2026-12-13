@@ -5,6 +5,7 @@ config/runtime.ini
 !deploy/kontur_logistics.sql
 !deploy/kontur_additional_documents.sql
 !deploy/trip_etrn_drafts.sql
+!deploy/diadoc_invoice_connection.sql
 *.sql.gz
 *.sqlite*
 *.pem

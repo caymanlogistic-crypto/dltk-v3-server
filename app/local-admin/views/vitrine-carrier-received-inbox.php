@@ -1,10 +1,14 @@
 <?php
 declare(strict_types=1);
 $searchValue=workspace_carrier_register_search_query();
-$filter=($_GET['fromTrip']??null)==='1';
+$connectionView=($diadocInvoiceTab??null)==='carriers';
+$inboxPath=$connectionView ? '/diadoc-invoices' : '/carrier-invoices';
+$inboxTab=$connectionView ? 'carriers' : 'incoming';
+$endpoint=$connectionView ? '/api/diadoc-invoices?tab=carriers' : '/api/carrier-received-inbox';
+$filter=!$connectionView && ($_GET['fromTrip']??null)==='1';
 $document=array_key_exists('document',$_GET);
 $documentId=filter_var($_GET['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-$query=['tab'=>'incoming'];
+$query=['tab'=>$inboxTab];
 if ($searchValue!=='') $query['q']=$searchValue;
 if ($filter) $query['fromTrip']='1';
 if ($systemLayout) $query['layoutScope']='system';
@@ -17,13 +21,19 @@ $carrierInboxView=true;
 require __DIR__.'/vitrine-hide-column-dialog.php';
 ?>
 <section class="vitrine-grid-region" data-carrier-received-inbox
-    data-endpoint="<?= $escape($viewUrl('/api/carrier-received-inbox')) ?>"
-    data-page="<?= $escape($viewUrl('/carrier-invoices')) ?>" data-trip-page="<?= $escape($viewUrl('/vitrine')) ?>" aria-label="Полученные счета перевозчиков">
+    data-endpoint="<?= $escape($viewUrl($endpoint)) ?>" data-inbox-tab="<?= $escape($inboxTab) ?>"
+    data-page="<?= $escape($viewUrl($inboxPath)) ?>" data-reconciliation-page="<?= $escape($viewUrl('/carrier-invoices')) ?>"
+    data-trip-page="<?= $escape($viewUrl('/vitrine')) ?>" aria-label="Полученные счета перевозчиков">
+  <?php if ($connectionView): ?>
+  <?php require __DIR__.'/vitrine-diadoc-invoice-navigation.php'; ?>
+  <?php else: ?>
   <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды Автовывоза">
     <h1>Таблица: <strong>Автовывоз</strong></h1>
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
   </section>
+  <?php endif; ?>
   <section class="vitrine-catalog-toolbar" aria-label="Счета перевозчиков">
+    <?php if (!$connectionView): ?>
     <nav class="vitrine-catalog-actions" aria-label="Счета и реестры">
       <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?tab=incoming')) ?>" aria-current="page"><strong>Полученные счета</strong></a>
       <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?tab=invoices')) ?>">Счета</a>
@@ -32,20 +42,23 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
       <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?tab=adjustments')) ?>">Согласованные превышения</a>
       <?php endif; ?>
     </nav>
+    <?php endif; ?>
     <?php if ($document): ?>
-    <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/carrier-invoices?'.http_build_query($back)).($documentId ? '#carrier-inbox-document-'.$documentId : '')) ?>">К полученным счетам</a>
+    <a class="vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($inboxPath.'?'.http_build_query($back)).($documentId ? '#carrier-inbox-document-'.$documentId : '')) ?>">К полученным счетам</a>
     <?php else: ?>
-    <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/carrier-invoices')) ?>" data-carrier-inbox-search>
-      <input type="hidden" name="tab" value="incoming">
+    <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl($inboxPath)) ?>" data-carrier-inbox-search>
+      <input type="hidden" name="tab" value="<?= $escape($inboxTab) ?>">
       <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
       <?php if ($filter): ?><input type="hidden" name="fromTrip" value="1"><?php endif; ?>
       <?php $searchLabel='Документ, перевозчик или контейнер'; $searchProgress='Поиск…'; require __DIR__.'/vitrine-search-field.php'; ?>
       <button class="btn btn-secondary" type="submit">Найти</button>
+      <?php if (!$connectionView): ?>
       <a class="btn <?= $filter ? 'btn-primary' : 'btn-secondary' ?> analytics-tab" data-carrier-inbox-cutoff
          href="<?= $escape($viewUrl('/carrier-invoices?'.http_build_query($toggle))) ?>">
         <?= $filter ? 'Показать все даты' : 'Рейсы с 09.12.2026' ?>
       </a>
-      <?php $settingsViewLabel='Полученные счета'; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
+      <?php endif; ?>
+      <?php $settingsViewLabel=$connectionView ? 'Счета перевозчиков' : 'Полученные счета'; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
     </form>
     <?php endif; ?>
   </section>

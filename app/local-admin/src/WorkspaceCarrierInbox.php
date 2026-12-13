@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocInvoices.php';
+
 const CARRIER_INBOX_CUTOFF='2026-12-09';
 const CARRIER_INBOX_ANALYSIS_VERSION=2;
 
@@ -35,7 +37,7 @@ function carrier_inbox_directory(): array {
     return [$entries,$byInn];
 }
 
-function carrier_inbox_identity_maps(array $directory): array {
+function carrier_inbox_identity_maps(array $directory,bool $invoiceConnection=false): array {
     [$entries,$byInn]=$directory;
     $confirmed=[];
     foreach (wquery('SELECT b.box_id,b.partner_box_id,b.carrier_id FROM carrier_invoice_diadoc_boxes b
@@ -53,10 +55,12 @@ function carrier_inbox_identity_maps(array $directory): array {
             $evidence[$row['box_id'].'/'.$row['partner']][$row['seller_inn']]=true;
         }
     }
+    $types=$invoiceConnection ? "'Invoice','UniversalTransferDocument','ProformaInvoice','XmlProformaInvoice'"
+        : "'Invoice','UniversalTransferDocument','XmlProformaInvoice'";
     foreach (wquery("SELECT DISTINCT d.box_id,$partner AS partner,meta.meta_value AS seller_inn
         FROM diadoc_documents d CROSS JOIN JSON_TABLE(d.payload, '$.Metadata[*]' COLUMNS (
             meta_key VARCHAR(64) PATH '$.Key', meta_value VARCHAR(160) PATH '$.Value')) meta
-        WHERE d.document_direction='Inbound' AND d.document_type IN ('Invoice','UniversalTransferDocument','XmlProformaInvoice')
+        WHERE d.document_direction='Inbound' AND d.document_type IN ($types)
         AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
         AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1') AND meta.meta_key='SellerInn'
         AND REGEXP_LIKE(meta.meta_value,'^([0-9]{10}|[0-9]{12})$')") as $row) {
@@ -73,17 +77,22 @@ function carrier_inbox_identity_maps(array $directory): array {
     return [$confirmed,$verified];
 }
 
-function carrier_inbox_document_sql(): string {
+function carrier_inbox_document_sql(bool $invoiceConnection=false,bool $scanByType=false): string {
     $partner=carrier_inbox_partner_expr();
+    $indexHint=$invoiceConnection && $scanByType ? ' FORCE INDEX (diadoc_document_type_date)' : '';
+    $fields=$invoiceConnection ? ',ti.document_id AS terminal_document_id,ti.seller_inn AS terminal_seller_inn' : '';
+    $joins=$invoiceConnection ? ' LEFT JOIN terminal_invoice_documents ti ON ti.document_id=d.id' : '';
+    $filter=$invoiceConnection ? diadoc_invoice_connection_condition()
+        : "d.document_direction='Inbound' AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+            AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')";
     return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,d.type_label,d.document_type,
         d.payload->>'$.Title' AS title,$partner AS partner,m.archive_version,
-        a.document_id AS analyzed,a.seller_inn,a.facts,i.register_id
-        FROM diadoc_documents d LEFT JOIN diadoc_messages m USING (box_id,message_id)
+        a.document_id AS analyzed,a.seller_inn,a.facts,i.register_id$fields
+        FROM diadoc_documents d$indexHint LEFT JOIN diadoc_messages m USING (box_id,message_id)
         LEFT JOIN carrier_inbox_document_analysis a ON a.document_id=d.id AND a.archive_version=m.archive_version
             AND a.analysis_version=".CARRIER_INBOX_ANALYSIS_VERSION."
-        LEFT JOIN carrier_invoice_diadoc_intake i ON i.document_id=d.id
-        WHERE d.document_direction='Inbound' AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
-            AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')";
+        LEFT JOIN carrier_invoice_diadoc_intake i ON i.document_id=d.id$joins
+        WHERE $filter";
 }
 
 function carrier_inbox_document_carriers(array $row,array $directory,array $maps): array {
@@ -100,25 +109,33 @@ function carrier_inbox_document_carriers(array $row,array $directory,array $maps
     return $explicit ?: ($maps[1][$key]??[]);
 }
 
-function carrier_inbox_members(array $row,ZipArchive $zip): array {
-    [$members,$parents]=workspace_carrier_register_diadoc_members($zip);
-    $files=[];
-    foreach ($members as $index=>[$size,$name,$entity]) {
-        $seen=[];
-        while ($entity!==$row['entity_id'] && isset($parents[$entity]) && !isset($seen[$entity])) {
-            $seen[$entity]=true;
-            $entity=$parents[$entity];
-        }
-        if ($entity===$row['entity_id']) $files[$index]=[$size,$name];
+function carrier_inbox_connection_terminal_parties(array $table): array {
+    require_once __DIR__.'/WorkspaceTerminalReceived.php';
+    $catalog=vitrine_catalog_links($table)['E']['id']??null;
+    $directory=$catalog===null ? [] : terminal_received_directory((int)$catalog);
+    $partners=[];
+    foreach (wquery('SELECT partner_box_id,MIN(inn) AS inn FROM terminal_received_partners
+        GROUP BY partner_box_id HAVING COUNT(*)=1') as $row) {
+        if (isset($directory[$row['inn']])) $partners[$row['partner_box_id']]=$row['inn'];
     }
-    return $files;
+    return [$directory,$partners];
+}
+
+function carrier_inbox_connection_carriers(array $row,array $directory,array $maps,array $terminalParties): array {
+    $carriers=carrier_inbox_document_carriers($row,$directory,$maps);
+    [$terminalDirectory,$terminalPartners]=$terminalParties;
+    $terminalInn=$row['terminal_seller_inn']??($terminalPartners[$row['partner']]??null);
+    $party=diadoc_invoice_connection_party((bool)$carriers,$terminalInn!==null && isset($terminalDirectory[$terminalInn]),
+        $row['register_id']!==null,$row['terminal_document_id']!==null);
+    return $party==='carriers' ? $carriers : [];
+}
+
+function carrier_inbox_members(array $row,ZipArchive $zip): array {
+    return diadoc_invoice_connection_members($row,$zip,WORKSPACE_CARRIER_REGISTER_FILE_LIMIT);
 }
 
 function carrier_inbox_open_archive(array $row): ?ZipArchive {
-    if (!$row['archive_version']) return null;
-    $zip=new ZipArchive();
-    $path=diadoc_archive_path($row['box_id'],$row['message_id'],$row['archive_version']);
-    return is_file($path) && $zip->open($path,ZipArchive::RDONLY)===true ? $zip : null;
+    return diadoc_invoice_connection_open_archive($row);
 }
 
 function carrier_inbox_trip_lines(array $lines): array {
@@ -278,10 +295,12 @@ function carrier_inbox_store(array $row,array $result): bool {
     });
 }
 
-function carrier_inbox_archive_batch(bool $apply,int $limit,int $before=PHP_INT_MAX,int $document=0,int $timeBudget=0): array {
+function carrier_inbox_archive_batch(bool $apply,int $limit,int $before=PHP_INT_MAX,int $document=0,int $timeBudget=0,
+    bool $invoiceConnection=false): array {
     $scope=$document ? ' AND d.id=?' : " AND d.id<? AND (a.document_id IS NULL
         OR CAST(a.facts->>'$.retryAt' AS UNSIGNED)<=UNIX_TIMESTAMP())";
-    $documents=wquery(carrier_inbox_document_sql().$scope.' AND m.archive_version IS NOT NULL ORDER BY d.id DESC LIMIT '.$limit,
+    $documents=wquery(carrier_inbox_document_sql($invoiceConnection,$document===0).$scope.
+        ' AND m.archive_version IS NOT NULL ORDER BY d.id DESC LIMIT '.$limit,
         [$document ?: $before])->fetchAll();
     $result=['mode'=>$apply ? 'apply' : 'check','considered'=>0,'analyzed'=>0,'withSellerEvidence'=>0,
         'missingArchive'=>0,'rotatedArchive'=>0,'deferred'=>0,'nextBefore'=>null];
@@ -346,12 +365,12 @@ function carrier_inbox_matches(array $lines,array $carrierIds,array $index): arr
     return ['lines'=>$matches,'allOld'=>$allOld];
 }
 
-function carrier_inbox_page_item(array $row,array $ids,array $directory,array $index): array {
+function carrier_inbox_page_item(array $row,array $ids,array $directory,array $index,bool $invoiceConnection=false): array {
     $facts=$row['facts']!==null ? json_decode($row['facts'],true,64,JSON_THROW_ON_ERROR) : [];
     $match=carrier_inbox_matches(empty($facts['conflictingHeader']) ? ($facts['lines']??[]) : [],$ids,$index);
     $match['allOld']=$match['allOld'] && !empty($facts['complete']);
     return $match+['id'=>(int)$row['id'],'number'=>($facts['header']['number']??null)?:$row['document_number'],
-        'title'=>$row['title']??'', 'date'=>$row['document_date'],'type'=>$row['type_label'],
+        'title'=>$row['title']??'', 'date'=>$row['document_date'],'type'=>$invoiceConnection ? 'Счёт' : $row['type_label'],
         'carrier'=>implode(' / ',array_unique(array_map(static fn(int $id): string=>$directory[0][$id]['name'],$ids))),
         'archive'=>$row['archive_version']!==null && is_file(diadoc_archive_path($row['box_id'],$row['message_id'],$row['archive_version'])),
         'analyzed'=>$row['analyzed']!==null && empty($facts['retryAt']),'complete'=>!empty($facts['complete']),'archiveVersion'=>$row['archive_version'],
@@ -359,21 +378,27 @@ function carrier_inbox_page_item(array $row,array $ids,array $directory,array $i
         'conflictingHeader'=>!empty($facts['conflictingHeader'])];
 }
 
-function carrier_inbox_page(array $table,array $query): array {
+function carrier_inbox_page(array $table,array $query,bool $invoiceConnection=false): array {
     carrier_inbox_require();
     $id=filter_var($query['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id && array_key_exists('document',$query)) {
         throw new ApiError('not_found','Входящий документ перевозчика не найден.',404);
     }
     $directory=carrier_inbox_directory();
-    $maps=carrier_inbox_identity_maps($directory);
+    $maps=carrier_inbox_identity_maps($directory,$invoiceConnection);
     $index=carrier_inbox_trip_index($table['id'],$directory);
+    $terminalParties=$invoiceConnection ? carrier_inbox_connection_terminal_parties($table) : [];
+    $findCarriers=static fn(array $row): array=>$invoiceConnection
+        ? carrier_inbox_connection_carriers($row,$directory,$maps,$terminalParties)
+        : carrier_inbox_document_carriers($row,$directory,$maps);
     if ($id) {
-        $row=wquery(carrier_inbox_document_sql().' AND d.id=?',[$id])->fetch();
-        $ids=$row ? carrier_inbox_document_carriers($row,$directory,$maps) : [];
+        $row=wquery(carrier_inbox_document_sql($invoiceConnection).' AND d.id=?',[$id])->fetch();
+        $ids=$row ? $findCarriers($row) : [];
         if (!$ids) throw new ApiError('not_found','Входящий документ перевозчика не найден.',404);
-        $item=carrier_inbox_page_item($row,$ids,$directory,$index);
-        if (!$item['files'] && ($zip=carrier_inbox_open_archive($row))) {
+        $item=carrier_inbox_page_item($row,$ids,$directory,$index,$invoiceConnection);
+        if ($invoiceConnection) {
+            $item['files']=diadoc_invoice_connection_files($row);
+        } elseif (!$item['files'] && ($zip=carrier_inbox_open_archive($row))) {
             try {
                 foreach (carrier_inbox_members($row,$zip) as $fileIndex=>[$size,$name]) $item['files'][]=['index'=>$fileIndex,'name'=>$name];
             } finally { $zip->close(); }
@@ -382,27 +407,45 @@ function carrier_inbox_page(array $table,array $query): array {
     }
     $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: PHP_INT_MAX;
     $search=is_string($query['q']??null) ? mb_strtolower(mb_substr(trim($query['q']),0,120)) : '';
-    $filter=($query['fromTrip']??null)==='1';
+    $filter=!$invoiceConnection && ($query['fromTrip']??null)==='1';
+    if ($invoiceConnection) $search=str_replace('ё','е',$search);
     $rows=[];
     $cursor=null;
-    foreach (wquery(carrier_inbox_document_sql().' AND d.id<? ORDER BY d.id DESC',[$before]) as $row) {
-        $ids=carrier_inbox_document_carriers($row,$directory,$maps);
-        if (!$ids) continue;
-        $item=carrier_inbox_page_item($row,$ids,$directory,$index);
-        if ($filter && $item['allOld']) continue;
-        if ($search!=='' && !str_contains(mb_strtolower(implode(' ',[$item['carrier'],$item['number'],$item['title'],$item['type'],
-            ...array_column($item['lines'],'container')])),$search)) continue;
-        if (count($rows)===50) { $cursor=$rows[49]['id']; break; }
-        $rows[]=$item;
-    }
-    return ['documents'=>$rows,'nextBefore'=>$cursor,'cutoff'=>CARRIER_INBOX_CUTOFF];
+    $scope=carrier_inbox_document_sql($invoiceConnection,$invoiceConnection).' AND d.id<? ORDER BY d.id DESC';
+    $scanSize=120;
+    do {
+        $statement=wquery($scope.($invoiceConnection ? ' LIMIT '.$scanSize : ''),[$before]);
+        $batch=$invoiceConnection ? $statement->fetchAll() : $statement;
+        foreach ($batch as $row) {
+            $before=(int)$row['id'];
+            $ids=$findCarriers($row);
+            if (!$ids) continue;
+            $item=carrier_inbox_page_item($row,$ids,$directory,$index,$invoiceConnection);
+            if ($filter && $item['allOld']) continue;
+            if ($search!=='') {
+                $fields=[$item['carrier'],$item['number'],$item['title'],$item['type'],...array_column($item['lines'],'container')];
+                $value=mb_strtolower(implode(' ',$fields));
+                if ($invoiceConnection) $value=str_replace('ё','е',$value);
+                if (!str_contains($value,$search)) continue;
+            }
+            if (count($rows)===50) { $cursor=$rows[49]['id']; break 2; }
+            $rows[]=$item;
+        }
+    } while ($invoiceConnection && count($batch)===$scanSize);
+    return ['documents'=>$rows,'nextBefore'=>$cursor,'cutoff'=>$invoiceConnection ? DIADOC_INVOICE_CONNECTION_FROM : CARRIER_INBOX_CUTOFF];
 }
 
-function carrier_inbox_source(int $id): array {
+function carrier_inbox_source(int $id,bool $invoiceConnection=false): array {
     carrier_inbox_require();
     $directory=carrier_inbox_directory();
-    $row=wquery(carrier_inbox_document_sql().' AND d.id=?',[$id])->fetch();
-    if (!$row || !carrier_inbox_document_carriers($row,$directory,carrier_inbox_identity_maps($directory))) {
+    $row=wquery(carrier_inbox_document_sql($invoiceConnection).' AND d.id=?',[$id])->fetch();
+    if ($row) {
+        $maps=carrier_inbox_identity_maps($directory,$invoiceConnection);
+        $carriers=$invoiceConnection
+            ? carrier_inbox_connection_carriers($row,$directory,$maps,carrier_inbox_connection_terminal_parties(workspace_table('vyvoz')))
+            : carrier_inbox_document_carriers($row,$directory,$maps);
+    }
+    if (empty($carriers)) {
         throw new ApiError('not_found','Входящий документ перевозчика не найден.',404);
     }
     return $row;
@@ -428,22 +471,31 @@ function carrier_inbox_download(int $id,int $index,?string $version): never {
     exit;
 }
 
-function carrier_inbox_api(array $table): never {
+function carrier_inbox_api(array $table,bool $invoiceConnection=false): never {
     carrier_inbox_require();
     header('Cache-Control: no-store');
     if ($_SERVER['REQUEST_METHOD']==='GET') {
+        if ($invoiceConnection && (isset($_GET['file']) || ($_GET['archive']??null)==='1')) {
+            $id=filter_var($_GET['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $index=$_GET['file']??null;
+            if (!$id || ($index!==null && (!is_string($index) || !ctype_digit($index)))) {
+                throw new ApiError('not_found','Входящий документ перевозчика не найден.',404);
+            }
+            diadoc_invoice_connection_download(carrier_inbox_source($id,true),$index===null ? null : (int)$index,
+                is_string($_GET['version']??null) ? $_GET['version'] : null);
+        }
         if (isset($_GET['file']) && is_string($_GET['file']) && ctype_digit($_GET['file'])) {
             $id=filter_var($_GET['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if (!$id) throw new ApiError('not_found','Входящий документ перевозчика не найден.',404);
             carrier_inbox_download($id,(int)$_GET['file'],is_string($_GET['version']??null) ? $_GET['version'] : null);
         }
-        json_response(carrier_inbox_page($table,$_GET));
+        json_response(carrier_inbox_page($table,$_GET,$invoiceConnection));
     }
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         $body=wbody();
         $id=filter_var($body['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if (!$id) throw new ApiError('not_found','Входящий документ не найден.',404);
-        $row=carrier_inbox_source($id);
+        $row=carrier_inbox_source($id,$invoiceConnection);
         $result=carrier_inbox_extract($row,true);
         if ($result===null) throw new ApiError('archive','Оригинал пока недоступен в архиве Диадока.',409);
         if (!carrier_inbox_store($row,$result)) throw new ApiError('archive_changed','Архив обновился. Повторите распознавание.',409);
@@ -451,7 +503,7 @@ function carrier_inbox_api(array $table): never {
         if (!carrier_inbox_document_carriers(array_replace($row,['seller_inn'=>$result['inn']]),$directory,carrier_inbox_identity_maps($directory))) {
             throw new ApiError('carrier_mismatch','Реквизиты продавца в оригинале требуют проверки.',409);
         }
-        json_response(carrier_inbox_page($table,['document'=>$id]));
+        json_response(carrier_inbox_page($table,['document'=>$id],$invoiceConnection));
     }
     header('Allow: GET, POST');
     throw new ApiError('method_not_allowed','Метод не поддерживается.',405);

@@ -1,0 +1,90 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceDiadocSync.php';
+require_once __DIR__.'/WorkspaceDiadocInvoices.php';
+require_once __DIR__.'/WorkspaceTerminalReceivedIndex.php';
+require_once __DIR__.'/Vitrine.php';
+require_once __DIR__.'/WorkspaceCarrierRegisters.php';
+
+function diadoc_invoice_archive_scope(): string {
+    return 'EXISTS (SELECT 1 FROM diadoc_documents d WHERE d.box_id=m.box_id AND d.message_id=m.message_id AND '
+        .diadoc_invoice_connection_condition().')';
+}
+
+function diadoc_invoice_archive_status(string $scope,bool $requeue): array {
+    $available=0;
+    $pending=0;
+    foreach (wquery('SELECT m.box_id,m.message_id,m.archive_version,m.pending FROM diadoc_messages m WHERE '.$scope) as $row) {
+        $path=diadoc_invoice_connection_archive_path($row);
+        if ($path!==null && is_file($path)) {
+            $available++;
+            if ($row['pending']) $pending++;
+            continue;
+        }
+        $pending++;
+        if ($requeue && !$row['pending'] && $path!==null) {
+            wquery('UPDATE diadoc_messages SET pending=1,retry_at=NULL WHERE box_id=? AND message_id=? AND archive_version=? AND pending=0',
+                [$row['box_id'],$row['message_id'],$row['archive_version']]);
+        }
+    }
+    return [$available,$pending];
+}
+
+function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,bool $mirrorRefreshed=false): array {
+    $timezone=new DateTimeZone('Europe/Moscow');
+    $begin=new DateTimeImmutable(DIADOC_INVOICE_CONNECTION_FROM,$timezone);
+    $lock=diadoc_sync_lock_name();
+    if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) return ['status'=>'busy'];
+    try {
+        $journal=diadoc_sync_claim($begin,$drain,CRONE_DIADOC_INVOICES_JOB);
+        if ($journal===null) return ['status'=>'idle'];
+        $started=hrtime(true);
+        $outcome='ok';
+        $checks=[];
+        try {
+            $token=null;
+            $updated=0;
+            $recentMirror=$mirrorRefreshed || (bool)wquery('SELECT last_success_at>=UTC_TIMESTAMP(6)-INTERVAL 4 MINUTE
+                FROM crone_job_schedules WHERE job_key=?',[CRONE_DIADOC_JOB])->fetchColumn();
+            if (!$offline && !$recentMirror) {
+                [$token,$boxes]=diadoc_sync_token_boxes();
+                $starts=array_column(wquery('SELECT box_id,document_start FROM diadoc_sync_state')->fetchAll(),'document_start','box_id');
+                $firstStart=min(diadoc_sync_start(),$begin);
+                foreach ($boxes as $box) {
+                    $sourceBegin=isset($starts[$box]) ? new DateTimeImmutable($starts[$box],$timezone) : $firstStart;
+                    $updated+=diadoc_sync_registry($token,$box,$sourceBegin);
+                }
+            }
+            $checks[]=['resource'=>'Реестр Диадока','outcome'=>'ok','updated'=>$updated];
+
+            $scope=diadoc_invoice_archive_scope();
+            [$available,$pending]=diadoc_invoice_archive_status($scope,!$offline);
+            $archived=$errors=0;
+            if (!$offline && $pending>0) {
+                $token??=integration_diadoc_access(true);
+                [$archived,$errors]=diadoc_archive_queue($token,$drain,$scope);
+                [$available,$pending]=diadoc_invoice_archive_status($scope,false);
+            }
+            if ($pending>0) $outcome='partial';
+            $checks[]=['resource'=>"Комплекты счетов: сохранено $available, ожидают $pending, ошибок $errors",
+                'outcome'=>$outcome,'updated'=>$archived];
+
+            $carrier=carrier_inbox_archive_batch(true,24,timeBudget:6,invoiceConnection:true);
+            $terminal=terminal_received_tick(12,offline:$offline,invoiceConnection:true);
+            if ($terminal['status']!=='ok') $outcome='partial';
+            $checks[]=['resource'=>'Распознавание счетов перевозчиков','outcome'=>'ok','updated'=>$carrier['analyzed']];
+            $checks[]=['resource'=>'Распознавание счетов терминалов','outcome'=>$terminal['status'],'updated'=>$terminal['indexed']??0];
+        } catch (Throwable $error) {
+            $outcome=$error instanceof IntegrationServiceError ? $error->kind : 'unavailable';
+            $checks[]=['resource'=>'Синхронизация счетов','outcome'=>$outcome,
+                'http'=>$error instanceof IntegrationServiceError ? $error->httpStatus : null];
+        }
+        if (in_array($outcome,['ok','partial'],true)) {
+            wquery('UPDATE crone_job_schedules SET last_success_at=UTC_TIMESTAMP(6) WHERE job_key=?',[CRONE_DIADOC_INVOICES_JOB]);
+        }
+        wquery('UPDATE integration_connection_journal SET outcome=?,duration_ms=?,checks_json=? WHERE id=?',
+            [$outcome,(int)((hrtime(true)-$started)/1000000),wjson($checks),$journal]);
+        return ['status'=>$outcome,'checks'=>$checks];
+    } finally { wquery('SELECT RELEASE_LOCK(?)',[$lock]); }
+}

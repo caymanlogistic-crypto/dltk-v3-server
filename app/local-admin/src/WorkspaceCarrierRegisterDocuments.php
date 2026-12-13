@@ -393,7 +393,7 @@ function workspace_carrier_register_attach_diadoc(array $table,array $body): arr
     return workspace_carrier_register_save_files($table,$body,$files);
 }
 
-function workspace_carrier_register_diadoc_members(ZipArchive $zip): array {
+function workspace_carrier_register_diadoc_members(ZipArchive $zip,int $fileLimit=WORKSPACE_CARRIER_REGISTER_FILE_LIMIT): array {
     $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
     $entities=$manifest ? (json_decode($manifest,true)['Entities']??[]) : [];
     $parents=[];
@@ -410,7 +410,7 @@ function workspace_carrier_register_diadoc_members(ZipArchive $zip): array {
     $members=[];
     for ($index=0;$index<$zip->numFiles;$index++) {
         $entry=$zip->statIndex($index);
-        if (!$entry || $entry['size']<=0 || $entry['size']>WORKSPACE_CARRIER_REGISTER_FILE_LIMIT
+        if (!$entry || $entry['size']<=0 || $entry['size']>$fileLimit
             || !preg_match('/^(\d{3})-(.+)$/D',$entry['name'],$filename)) continue;
         $entity=$entities[(int)$filename[1]-1]??[];
         $entityId=integration_diadoc_id($entity['EntityId']??null);

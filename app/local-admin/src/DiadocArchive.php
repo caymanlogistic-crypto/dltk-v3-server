@@ -112,17 +112,19 @@ function diadoc_archive_batch(CurlMultiHandle $multi,string $token,array $rows):
     return [$success,$failed];
 }
 
-function diadoc_archive_queue(string $token,bool $drain): array {
+function diadoc_archive_queue(string $token,bool $drain,?string $invoiceScope=null): array {
     $archived=$errors=0;
     $remaining=$drain ? PHP_INT_MAX : 64;
     $retryCutoff=wquery('SELECT UTC_TIMESTAMP(6)')->fetchColumn();
-    $begin=diadoc_sync_start()->format('Y-m-d');
+    $scope=$invoiceScope??DIADOC_ARCHIVE_IN_PERIOD;
+    $parameters=$invoiceScope===null ? [$retryCutoff,diadoc_sync_start()->format('Y-m-d')] : [$retryCutoff];
+    $pending=$invoiceScope===null ? 'pending=1' : '(pending=1 OR archive_version IS NULL)';
     $multi=curl_multi_init();
     try {
         do {
-            $rows=wquery('SELECT box_id,message_id FROM diadoc_messages m WHERE pending=1
-                AND (retry_at IS NULL OR retry_at<=?) AND '.DIADOC_ARCHIVE_IN_PERIOD.
-                ' ORDER BY retry_at,box_id,message_id LIMIT '.($drain ? '8' : '4'),[$retryCutoff,$begin])->fetchAll();
+            $rows=wquery("SELECT box_id,message_id FROM diadoc_messages m WHERE $pending
+                AND (retry_at IS NULL OR retry_at<=?) AND ".$scope.
+                ' ORDER BY retry_at,box_id,message_id LIMIT '.($drain ? '8' : '4'),$parameters)->fetchAll();
             if (!$rows) break;
             [$ok,$failed]=diadoc_archive_batch($multi,$token,$rows);
             $archived+=$ok;
