@@ -4509,7 +4509,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   display:flex; align-items:center; flex-wrap:wrap; gap:6px;
 }
 .vitrine .vitrine-catalog-search, .vitrine .vitrine-grid-tools { margin-inline-start:auto; }
-.vitrine .vitrine-diadoc-toolbar { border-block-end:0; }
+.vitrine .vitrine-diadoc-toolbar.vitrine-avtovyvoz-toolbar { border-block-end:0; }
+.vitrine .vitrine-diadoc-toolbar:not(.vitrine-avtovyvoz-toolbar) > nav { flex-basis:100%; min-inline-size:0; }
+.vitrine .vitrine-diadoc-toolbar:not(.vitrine-avtovyvoz-toolbar) > nav > .vitrine-catalog-actions { flex-wrap:nowrap; }
 .vitrine [data-diadoc-invoice-selector] :is(button,a[href]):focus-visible {
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
