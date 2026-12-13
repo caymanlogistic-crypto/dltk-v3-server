@@ -2186,6 +2186,16 @@
     }
     const cell = eventCell(event);
     if (!cell) return;
+    if (event.key==='Enter' && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      const link=cell.querySelector('a[data-vitrine-cell-link]');
+      if (link) {
+        if (event.target!==link) {
+          event.preventDefault();
+          link.click();
+        }
+        return;
+      }
+    }
     if (event.key.length===1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
         && window.VitrineTripDelivered?.blocked(cell)) {
       event.preventDefault();

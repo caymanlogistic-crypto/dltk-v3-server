@@ -61,9 +61,43 @@ function database_dump_group(): string {
     return $group==='daily' ? 'daily' : 'hourly';
 }
 
-function database_dump_page(string $group): array {
+function database_dump_grid_model(): array {
+    crone_require_admin();
+    return [
+        'id'=>0,'directoryKey'=>'database-dumps','slug'=>'catalog-database-dumps','title'=>'Дамп БД',
+        'columns'=>[
+            ['letter'=>'A','label'=>database_dump_group()==='daily' ? 'Дата, МСК' : 'Дата и время, МСК'],
+            ['letter'=>'B','label'=>'Размер','alignRight'=>true],
+            ['letter'=>'C','label'=>'Архив','kind'=>'database-dump-download','filter'=>false,'copy'=>false,'export'=>false],
+        ],
+    ];
+}
+
+function database_dump_grid_data(?array $requestedRows,bool $complete,bool $ignoreToolbar): array {
+    $model=database_dump_grid_model();
+    $group=database_dump_group();
     $cutoff=database_dump_cutoff($group,database_dump_now());
-    return array_filter(database_dump_files($group),static fn(array $file): bool=>$file['date']>=$cutoff);
+    $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
+    $requested=$requestedRows===null ? null : array_fill_keys($requestedRows,true);
+    $rows=$rowIds=[];
+    foreach (database_dump_files($group) as $name=>$file) {
+        if ($file['date']<$cutoff) continue;
+        $date=$file['date']->format($group==='daily' ? 'd.m.Y' : 'd.m.Y H:i:s');
+        $size=$file['size']>=1048576
+            ? number_format($file['size']/1048576,1,',',' ').' МБ'
+            : number_format($file['size']/1024,1,',',' ').' КБ';
+        if ($search!=='' && mb_stripos($date.' '.$size.' '.$name,$search)===false) continue;
+        // The name remains unique when newer files are added or old ones rotate out of the list.
+        $id=(int)hexdec(substr(hash('sha256',$name),0,13))+1;
+        $rowIds[]=$id;
+        if (!$complete && ($requested===null ? count($rows)>=100 : !isset($requested[$id]))) continue;
+        $rows[]=[
+            'rowIndex'=>$id,'rowLabel'=>count($rowIds),'values'=>['A'=>$date,'B'=>$size,'C'=>'Скачать'],
+            'dumpDownload'=>'/system/database-dumps/download?'.http_build_query(['group'=>$group,'file'=>$name]),
+        ];
+    }
+    return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>[],
+        'catalogGrid'=>['archive'=>false,'canEdit'=>false,'search'=>$search,'dumpGroup'=>$group]];
 }
 
 function database_dump_unavailable(string $group): never {
