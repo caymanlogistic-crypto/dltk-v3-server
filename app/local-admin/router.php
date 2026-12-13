@@ -130,9 +130,9 @@ try {
         require_once __DIR__.'/src/WorkspaceCrone.php';
         crone_require_admin();
         require_once __DIR__.'/src/WorkspaceTerminalInvoices.php';
-        $received=($_GET['tab']??null)==='received';
+        $tab=$_GET['tab']??null;
         if ($path==='/api/terminal-invoices') {
-            if ($received) {
+            if ($tab==='received') {
                 require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
                 terminal_received_api();
             }
@@ -140,7 +140,8 @@ try {
         }
         terminal_invoices_access();
         require_once __DIR__.'/src/Vitrine.php';
-        render_vitrine(terminalInvoiceView:true);
+        $received=$tab==='received' || ($tab===null && !isset($_GET['id']));
+        render_vitrine(terminalInvoiceView:true,terminalReceivedView:$received);
         return;
     }
     if (in_array($path,['/diadoc-data','/diadoc-data/document','/diadoc-data/archive'],true)) {
