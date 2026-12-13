@@ -297,11 +297,19 @@ function workspace_trip_etrn_contact_phone(string $value): string {
 function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $links,array $fields,int $carrierId): array {
     if ($fields['vehicle']==='') return [];
     $rawVehicle=trim(workspace_string($values['O']??''));
-    $brands=$fields['carrier']==='' ? [] : workspace_trip_transport_brands($table,[
-        'values'=>['O'=>$rawVehicle,'S'=>trim(workspace_string($values['S']??''))],
-        'tripVehicleBrands'=>$values['tripVehicleBrands']??null,
-        'references'=>$carrierId ? ['S'=>['id'=>$carrierId,'catalogId'=>$links['S']['id']]] : [],
-    ],null);
+    $carrierCatalog=$links['S']['id']??null;
+    $brands=[];
+    if ($carrierCatalog && $fields['carrier']!=='' && workspace_can('catalog',(string)$carrierCatalog,'view',$table['id'])) {
+        $carrierName=trim(workspace_string($values['S']??''));
+        if (!$carrierId) $carrierId=(int)(vitrine_find_catalog_entry($carrierCatalog,$carrierName)['id']??0);
+        if ($carrierId) {
+            $brands=workspace_trip_transport_brands($table,[
+                'values'=>['O'=>$rawVehicle,'S'=>$carrierName],
+                'tripVehicleBrands'=>$values['tripVehicleBrands']??null,
+                'references'=>['S'=>['id'=>$carrierId,'catalogId'=>$carrierCatalog]],
+            ],null);
+        }
+    }
     $model=$brands['Марка тягача']??'';
     $trailer=$brands['Марка полуприцепа']??'';
     $type='';
