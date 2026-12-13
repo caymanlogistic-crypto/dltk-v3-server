@@ -209,7 +209,7 @@ function carrier_inbox_xml(string $bytes): array {
     return $facts;
 }
 
-function carrier_inbox_extract(array $row,bool $ocr=false): ?array {
+function carrier_inbox_extract(array $row,bool $ocr=false,?int $deadline=null): ?array {
     $zip=carrier_inbox_open_archive($row);
     if (!$zip) return null;
     $items=[];
@@ -221,6 +221,7 @@ function carrier_inbox_extract(array $row,bool $ocr=false): ?array {
     $complete=true;
     try {
         foreach (carrier_inbox_members($row,$zip) as $index=>[$size,$name]) {
+            if ($deadline!==null && hrtime(true)>=$deadline) return ['deferred'=>true];
             $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));
             if (!in_array($ext,['pdf','xml','xlsx','xls','png','jpg','jpeg','webp','tif','tiff','sig','sgn'],true)) continue;
             $files[]=['index'=>$index,'name'=>$name];
@@ -266,7 +267,8 @@ function carrier_inbox_store(array $row,array $result): bool {
             VALUES(?,?,?,?,?) AS proposed ON DUPLICATE KEY UPDATE
             facts=IF(carrier_inbox_document_analysis.archive_version=proposed.archive_version
                 AND carrier_inbox_document_analysis.analysis_version=proposed.analysis_version
-                AND carrier_inbox_document_analysis.facts->>'$.ocr'='true' AND proposed.facts->>'$.ocr'='false',
+                AND ((proposed.facts->>'$.retryAt' IS NOT NULL AND carrier_inbox_document_analysis.facts->>'$.retryAt' IS NULL)
+                    OR (carrier_inbox_document_analysis.facts->>'$.ocr'='true' AND proposed.facts->>'$.ocr'='false')),
                 carrier_inbox_document_analysis.facts,proposed.facts),
             seller_inn=COALESCE(proposed.seller_inn,IF(carrier_inbox_document_analysis.archive_version=proposed.archive_version,
                 carrier_inbox_document_analysis.seller_inn,NULL)),
@@ -274,6 +276,34 @@ function carrier_inbox_store(array $row,array $result): bool {
             [$row['id'],$row['archive_version'],CARRIER_INBOX_ANALYSIS_VERSION,$result['inn'],wjson($result['facts'])]);
         return true;
     });
+}
+
+function carrier_inbox_archive_batch(bool $apply,int $limit,int $before=PHP_INT_MAX,int $document=0,int $timeBudget=0): array {
+    $scope=$document ? ' AND d.id=?' : " AND d.id<? AND (a.document_id IS NULL
+        OR CAST(a.facts->>'$.retryAt' AS UNSIGNED)<=UNIX_TIMESTAMP())";
+    $documents=wquery(carrier_inbox_document_sql().$scope.' AND m.archive_version IS NOT NULL ORDER BY d.id DESC LIMIT '.$limit,
+        [$document ?: $before])->fetchAll();
+    $result=['mode'=>$apply ? 'apply' : 'check','considered'=>0,'analyzed'=>0,'withSellerEvidence'=>0,
+        'missingArchive'=>0,'rotatedArchive'=>0,'deferred'=>0,'nextBefore'=>null];
+    $deadline=$timeBudget ? hrtime(true)+$timeBudget*1_000_000_000 : null;
+    foreach ($documents as $row) {
+        if ($deadline!==null && hrtime(true)>=$deadline) break;
+        $result['considered']++;
+        $result['nextBefore']=(int)$row['id'];
+        $extracted=carrier_inbox_extract($row,deadline:$deadline);
+        if ($extracted===null || !empty($extracted['deferred'])) {
+            $result[$extracted===null ? 'missingArchive' : 'deferred']++;
+            if ($apply && $deadline!==null) {
+                carrier_inbox_store($row,['inn'=>null,'facts'=>['ocr'=>false,'retryAt'=>time()+3600]]);
+            }
+            continue;
+        }
+        if ($apply && !carrier_inbox_store($row,$extracted)) { $result['rotatedArchive']++; continue; }
+        if ($extracted['inn'] && $extracted['inn']!=='!') $result['withSellerEvidence']++;
+        $result['analyzed']++;
+    }
+    if ($result['considered']===count($documents) && count($documents)<$limit) $result['nextBefore']=null;
+    return $result;
 }
 
 function carrier_inbox_trip_index(int $tableId,array $directory): array {
@@ -324,7 +354,7 @@ function carrier_inbox_page_item(array $row,array $ids,array $directory,array $i
         'title'=>$row['title']??'', 'date'=>$row['document_date'],'type'=>$row['type_label'],
         'carrier'=>implode(' / ',array_unique(array_map(static fn(int $id): string=>$directory[0][$id]['name'],$ids))),
         'archive'=>$row['archive_version']!==null && is_file(diadoc_archive_path($row['box_id'],$row['message_id'],$row['archive_version'])),
-        'analyzed'=>$row['analyzed']!==null,'complete'=>!empty($facts['complete']),'archiveVersion'=>$row['archive_version'],
+        'analyzed'=>$row['analyzed']!==null && empty($facts['retryAt']),'complete'=>!empty($facts['complete']),'archiveVersion'=>$row['archive_version'],
         'files'=>$facts['files']??[],'registerId'=>$row['register_id'] ? (int)$row['register_id'] : null,
         'conflictingHeader'=>!empty($facts['conflictingHeader'])];
 }

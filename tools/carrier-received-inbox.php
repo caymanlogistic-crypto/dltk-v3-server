@@ -12,22 +12,7 @@ $limit=max(1,min(2500,(int)($options['limit']??250)));
 $before=max(1,(int)($options['before']??PHP_INT_MAX));
 $document=max(0,(int)($options['document']??0));
 try {
-    $scope=$document ? ' AND d.id=?' : ' AND d.id<? AND a.document_id IS NULL';
-    $documents=wquery(carrier_inbox_document_sql().$scope.' AND m.archive_version IS NOT NULL ORDER BY d.id DESC LIMIT '.(int)$limit,[$document?:$before])->fetchAll();
-    $processed=0;
-    $missing=0;
-    $identified=0;
-    $rotated=0;
-    foreach ($documents as $row) {
-        $result=carrier_inbox_extract($row);
-        if ($result===null) { $missing++; continue; }
-        if ($apply && !carrier_inbox_store($row,$result)) { $rotated++; continue; }
-        if ($result['inn'] && $result['inn']!=='!') $identified++;
-        $processed++;
-    }
-    echo wjson(['mode'=>$apply?'apply':'check','considered'=>count($documents),'analyzed'=>$processed,
-        'withSellerEvidence'=>$identified,'missingArchive'=>$missing,'rotatedArchive'=>$rotated,
-        'nextBefore'=>count($documents)===$limit ? (int)$documents[array_key_last($documents)]['id'] : null]).PHP_EOL;
+    echo wjson(carrier_inbox_archive_batch($apply,$limit,$before,$document)).PHP_EOL;
 } catch (Throwable $e) {
     fwrite(STDERR,"carrier_inbox_failed\n");
     exit(1);
