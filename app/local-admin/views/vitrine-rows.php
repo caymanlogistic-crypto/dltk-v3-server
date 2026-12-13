@@ -92,6 +92,17 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             <?php foreach ($columns as $column): ?>
             <?php
               $letter = $column['letter'];
+              if (($data['table']['tripView']??null)==='etrn'):
+            ?>
+            <td data-edit-cell data-row="<?= (int)$row['rowIndex'] ?>" data-column="<?= $escape($letter) ?>"
+                data-kind="text" data-label="<?= $escape($column['label']) ?>" aria-readonly="true" data-readonly-cell=""
+                class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
+              <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
+              <button type="button" class="btn btn-secondary" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
+                      aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DY']) ?></button>
+              <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
+            </td>
+            <?php continue; endif;
               $discountEdit = in_array($letter,['E','F'],true) ? ($row['discountEdit']??null) : null;
               $kind = $row['kinds'][$letter] ?? $column['kind'] ?? 'text';
               if (isset($row['integration'])) {

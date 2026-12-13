@@ -1,0 +1,177 @@
+<?php
+declare(strict_types=1);
+
+const WORKSPACE_ETRN_DIADOC_FIELDS=[
+    'waybillDate'=>['Дата накладной','F',true],
+    'originZip'=>['Индекс погрузки','E',true], 'originRegion'=>['Код региона погрузки','E',true],
+    'originCity'=>['Населённый пункт погрузки','E',true], 'originStreet'=>['Улица или территория погрузки','E',true],
+    'originBuilding'=>['Дом или строение погрузки','E',true],
+    'destinationZip'=>['Индекс выгрузки','K',true], 'destinationRegion'=>['Код региона выгрузки','K',true],
+    'destinationCity'=>['Населённый пункт выгрузки','K',true], 'destinationStreet'=>['Улица или территория выгрузки','K',true],
+    'destinationBuilding'=>['Дом или строение выгрузки','K',true],
+    'consignorPhone'=>['Телефон грузоотправителя','AA',true], 'carrierPhone'=>['Телефон перевозчика','S',true],
+    'consigneePhone'=>['Телефон грузополучателя','L',true], 'customerPhone'=>['Телефон заказчика','AC',false],
+    'driverPhone'=>['Телефон водителя','Q',true],
+    'driverInn'=>['ИНН водителя','R',false], 'driverLicenseSeries'=>['Серия водительского удостоверения','R',false],
+    'driverLicenseNumber'=>['Номер водительского удостоверения','R',false], 'driverLicenseDate'=>['Дата выдачи удостоверения','R',false],
+    'vehicleModel'=>['Марка и модель тягача','O',true], 'vehicleType'=>['Тип тягача','O',true],
+    'vehicleOwnership'=>['Код владения тягачом','O',true], 'vehicleMaxWeight'=>['Макс. масса тягача, т','O',true],
+    'vehicleCapacity'=>['Грузоподъёмность тягача, т','O',true],
+    'trailerModel'=>['Марка и модель прицепа','O',false], 'trailerType'=>['Тип прицепа','O',false],
+    'trailerOwnership'=>['Код владения прицепом','O',false], 'trailerMaxWeight'=>['Макс. масса прицепа, т','O',false],
+    'trailerCapacity'=>['Грузоподъёмность прицепа, т','O',false],
+    'loadingArrival'=>['Фактическое прибытие на погрузку','F',true],
+    'loadingDeparture'=>['Фактическое убытие с погрузки','F',true], 'loadingPlaces'=>['Итого мест при погрузке','AJ',true],
+    'loadingTimezone'=>['Смещение времени погрузки','E',true],
+    'loaderMode'=>['Погрузку выполнил','E',true], 'loaderName'=>['Погрузившая организация','E',false],
+    'loaderInn'=>['ИНН погрузившей организации','E',false], 'loaderPhone'=>['Телефон погрузившей организации','E',false],
+    'loadingOwnerMode'=>['Владелец места погрузки','E',true], 'loadingOwnerName'=>['Организация-владелец','E',false],
+    'loadingOwnerInn'=>['ИНН владельца места погрузки','E',false], 'loadingOwnerPhone'=>['Телефон владельца места погрузки','E',false],
+    'loadingOwnerReason'=>['Причина отсутствия сведений о владельце','E',false],
+    'mark'=>['Маркировка груза','AK',true], 'containerCode'=>['Код типа контейнера','I',true],
+    'directives'=>['Указания грузоотправителя','AA',true], 'redirectPhone'=>['Телефон для переадресовки','AA',true],
+    'signer'=>['ФИО подписанта','AA',true], 'signerPosition'=>['Должность подписанта','AA',true],
+];
+
+function workspace_trip_etrn_diadoc_required(array $fields): array {
+    $required=['forwarder'];
+    foreach (WORKSPACE_ETRN_DIADOC_FIELDS as $name=>[,, $always]) {
+        if ($always || str_starts_with($name,'trailer') && ($fields['trailer']??'')!==''
+            || $name==='customerPhone' && ($fields['forwarder']??'')==='Да') $required[]=$name;
+    }
+    if (($fields['loaderMode']??'')==='2') $required=[...$required,'loaderName','loaderInn','loaderPhone'];
+    if (($fields['loadingOwnerMode']??'')==='2') $required=[...$required,'loadingOwnerName','loadingOwnerInn','loadingOwnerPhone'];
+    if (($fields['loadingOwnerMode']??'')==='3') $required[]='loadingOwnerReason';
+    if (($fields['driverInn']??'')==='') $required=[...$required,'driverLicenseSeries','driverLicenseNumber','driverLicenseDate'];
+    return $required;
+}
+
+function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
+    if ($value==='') return;
+    $ok=match ($name) {
+        'originZip','destinationZip'=>preg_match('/^[0-9]{6}$/D',$value)===1,
+        'originRegion','destinationRegion'=>preg_match('/^[0-9]{2}$/D',$value)===1,
+        'containerCode'=>preg_match('/^[0-9A-Z]{2}$/D',$value)===1,
+        'vehicleOwnership','trailerOwnership'=>preg_match('/^[1-5]$/D',$value)===1,
+        'loaderMode'=>in_array($value,['1','2'],true),
+        'loadingOwnerMode'=>in_array($value,['1','2','3'],true),
+        'loadingTimezone'=>preg_match('/^\+(?:0[2-9]|1[0-2]):00$/D',$value)===1,
+        'loaderInn','loadingOwnerInn'=>preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$value)===1,
+        'driverInn'=>preg_match('/^[0-9]{12}$/D',$value)===1,
+        'driverLicenseSeries'=>preg_match('/^[0-9]{4}$/D',$value)===1,
+        'driverLicenseNumber'=>preg_match('/^[0-9]{6}$/D',$value)===1,
+        'vehicleMaxWeight','vehicleCapacity','trailerMaxWeight','trailerCapacity'=>preg_match('/^[0-9]{1,3}(?:[.,][0-9]{1,2})?$/D',$value)===1,
+        'loadingPlaces','cargoPlaces'=>preg_match('/^[1-9][0-9]{0,3}$/D',$value)===1,
+        'driverPhone','redirectPhone','consignorPhone','carrierPhone','consigneePhone','customerPhone','loaderPhone','loadingOwnerPhone'
+            =>preg_match('/^\+?[0-9 ()-]{7,20}$/D',$value)===1,
+        'signer','driver'=>preg_match('/^\S{1,60}\h+\S{1,60}(?:\h+\S{1,60})?$/uD',$value)===1,
+        'consignorEdo','carrierEdo','consigneeEdo'=>preg_match('/^2[A-Z0-9]{2}-?[A-Z0-9][A-Z0-9@.\-]{0,155}$/iD',$value)===1,
+        default=>true,
+    };
+    if (!$ok) {
+        $label=(WORKSPACE_ETRN_DIADOC_FIELDS+WORKSPACE_TRIP_ETRN_FIELDS)[$name][0];
+        throw new ApiError('etrn_field','Проверьте поле «'.$label.'».',422,['field'=>$name]);
+    }
+}
+
+function workspace_trip_etrn_xml_node(DOMNode $parent,string $name,array $attributes=[],?string $text=null): DOMElement {
+    $document=$parent instanceof DOMDocument ? $parent : $parent->ownerDocument;
+    $node=$document->createElement($name);
+    foreach ($attributes as $key=>$value) if ($value!=='') $node->setAttribute($key,$value);
+    if ($text!==null) $node->appendChild($document->createTextNode($text));
+    $parent->appendChild($node);
+    return $node;
+}
+
+function workspace_trip_etrn_xml_party(DOMElement $parent,string $tag,array $fields,string $role): DOMElement {
+    $node=workspace_trip_etrn_xml_node($parent,$tag);
+    $inn=$fields[$role.'Inn'];
+    $details=workspace_trip_etrn_xml_node($node,'OrganizationDetails',['OrgType'=>strlen($inn)===12 ? '1' : '2',
+        'OrgName'=>$fields[$role]??$fields[$role.'Name'],'Inn'=>$inn,'Kpp'=>$fields[$role.'Kpp']??'',
+        'FnsParticipantId'=>$fields[$role.'Edo']??'']);
+    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($details,'Phones'),'Phone',[],$fields[$role.'Phone']);
+    return $node;
+}
+
+function workspace_trip_etrn_xml_address(DOMElement $parent,string $tag,array $fields,string $name): void {
+    $node=workspace_trip_etrn_xml_node($parent,$tag,['Comment'=>$fields[$name]]);
+    $node=workspace_trip_etrn_xml_node($node,'AddressLogisticsWaybill');
+    workspace_trip_etrn_xml_node($node,'RussianAddress',['ZipCode'=>$fields[$name.'Zip'],'Region'=>$fields[$name.'Region'],
+        'City'=>$fields[$name.'City'],'Street'=>$fields[$name.'Street'],'Building'=>$fields[$name.'Building']]);
+}
+
+function workspace_trip_etrn_xml_vehicle(DOMElement $parent,string $tag,array $fields,string $name): void {
+    workspace_trip_etrn_xml_node($parent,$tag,['Number'=>workspace_fleet_plate_compact($fields[$name]),
+        'Ownership'=>$fields[$name.'Ownership'],'Type'=>$fields[$name.'Type'],'Model'=>$fields[$name.'Model'],
+        'MaxWeight'=>str_replace(',','.',$fields[$name.'MaxWeight']),'Capacity'=>str_replace(',','.',$fields[$name.'Capacity'])]);
+}
+
+function workspace_trip_etrn_xml_name(string $text): array {
+    [$surname,$name,$middle]=array_pad(preg_split('/\h+/u',$text,3),3,'');
+    return ['LastName'=>$surname,'FirstName'=>$name,'MiddleName'=>$middle];
+}
+
+function workspace_trip_etrn_diadoc_xml(array $f): string {
+    foreach ($f as $name=>$value) workspace_trip_etrn_diadoc_validate($name,$value);
+    if ($f['loadingDeparture']<$f['loadingArrival']) {
+        throw new ApiError('etrn_field','Убытие с погрузки раньше прибытия.',422,['field'=>'loadingDeparture']);
+    }
+    $date=static fn(string $value): string=>(new DateTimeImmutable($value))->format('d.m.Y');
+    $time=static fn(string $value): string=>(new DateTimeImmutable($value,new DateTimeZone($f['loadingTimezone'])))->format('d.m.Y\TH:i:sP');
+    $mass=static fn(string $value): string=>$value==='' ? '' : str_replace([' ', ','],['','.'],vitrine_grouped_decimal_input($value,3));
+    $doc=new DOMDocument('1.0','UTF-8');
+    $title=workspace_trip_etrn_xml_node($doc,'LogisticsWaybillConsignorTitle',['Number'=>$f['number'],'Date'=>$date($f['waybillDate']),
+        'OrderNumber'=>$f['orderNumber'],'OrderDate'=>$date($f['orderDate'])]);
+    $waybill=workspace_trip_etrn_xml_node($title,'WaybillInfo');
+    $shipper=workspace_trip_etrn_xml_node($waybill,'ShipperInfo',['IsFreightForwarder'=>$f['forwarder']==='Да' ? '1' : '0']);
+    workspace_trip_etrn_xml_party($shipper,'Shipper',$f,'consignor');
+    if ($f['forwarder']==='Да') {
+        $client=workspace_trip_etrn_xml_node($waybill,'ClientInfo');
+        workspace_trip_etrn_xml_party($client,'Client',$f,'customer');
+        $contract=workspace_trip_etrn_xml_node($client,'ForwardingContract',['DocumentName'=>$f['customerContract']]);
+        $parties=workspace_trip_etrn_xml_node($contract,'PartiesRequisites');
+        foreach (['consignor','customer'] as $role) {
+            workspace_trip_etrn_xml_node($parties,'PartiesRequisite',['Inn'=>$f[$role.'Inn'],'OrgName'=>$f[$role]]);
+        }
+    }
+    $consignee=workspace_trip_etrn_xml_node($waybill,'ConsigneeInfo');
+    workspace_trip_etrn_xml_party($consignee,'Consignee',$f,'consignee');
+    workspace_trip_etrn_xml_address($consignee,'DeliveryAddres',$f,'destination');
+    $cargo=workspace_trip_etrn_xml_node($waybill,'CargoInfo');
+    $descriptions=workspace_trip_etrn_xml_node($cargo,'ItemDescriptions');
+    $item=workspace_trip_etrn_xml_node($descriptions,'ItemDescription',['Name'=>$f['cargoName'],'Condition'=>$f['cargoCondition'],
+        'PackageMethod'=>$f['package'],'ContainerType'=>$f['containerCode'],'CargoSpaceQuantity'=>$f['cargoPlaces']]);
+    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($item,'Marks'),'Mark',[],$f['mark']);
+    if ($f['containerCode']!=='00') {
+        $container=workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($item,'TransportContainers'),'TransportContainer',['Quantity'=>'1']);
+        workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($container,'ContainerIds'),'ContainerId',[],$f['container']);
+    }
+    workspace_trip_etrn_xml_node($item,'PlannedMass',['GrossWeight'=>$mass($f['gross']),'NetWeight'=>$mass($f['net']??'')]);
+    $directives=workspace_trip_etrn_xml_node($waybill,'ConsignorDirectives',['TransportationDirectives'=>$f['directives'],'SealDetails'=>$f['seal']??'']);
+    $redirect=workspace_trip_etrn_xml_node($directives,'ReaddressDetails',['AccountableSide'=>'Consignor']);
+    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($redirect,'Phones'),'Phone',[],$f['redirectPhone']);
+    workspace_trip_etrn_xml_party($waybill,'Carrier',$f,'carrier');
+    $drivers=workspace_trip_etrn_xml_node($waybill,'Drivers');
+    $driverIdentity=($f['driverInn']??'')!=='' ? ['Inn'=>$f['driverInn']] : ['LicenseSeries'=>$f['driverLicenseSeries'],
+        'LicenseNumber'=>$f['driverLicenseNumber'],'LicenseDate'=>$date($f['driverLicenseDate'])];
+    $driver=workspace_trip_etrn_xml_node($drivers,'DriverInfo',workspace_trip_etrn_xml_name($f['driver'])+$driverIdentity);
+    workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($driver,'Phones'),'Phone',[],$f['driverPhone']);
+    $vehicle=workspace_trip_etrn_xml_node($waybill,'VehicleInfo');
+    workspace_trip_etrn_xml_vehicle($vehicle,'Vehicle',$f,'vehicle');
+    if ($f['trailer']!=='') workspace_trip_etrn_xml_vehicle(workspace_trip_etrn_xml_node($vehicle,'Trailers'),'Trailer',$f,'trailer');
+    $loading=workspace_trip_etrn_xml_node($waybill,'LoadingInfo',['StatedArrivalDateTime'=>$time($f['loadingPlan']),
+        'ActualArrivalDateTime'=>$time($f['loadingArrival']),'ActualDepartureDateTime'=>$time($f['loadingDeparture']),
+        'StatedArrivalDateTimeEnablingTimeZone'=>'1','ActualArrivalDateTimeEnablingTimeZone'=>'1','ActualDepartureDateTimeEnablingTimeZone'=>'1',
+        'GrossWeight'=>$mass($f['gross']),'NumberOfPlaces'=>$f['loadingPlaces'],'WeighingMethod'=>$f['weightMethod']]);
+    workspace_trip_etrn_xml_address($loading,'ActualLoadingAddress',$f,'origin');
+    $party=workspace_trip_etrn_xml_node($loading,'LoadingPartyDetails',['MatchingShipper'=>$f['loaderMode']]);
+    $owner=workspace_trip_etrn_xml_node($loading,'LoadingOwnerDetails',['Type'=>$f['loadingOwnerMode'],
+        'OwnerInfoAbsenceReason'=>$f['loadingOwnerMode']==='3' ? $f['loadingOwnerReason'] : '']);
+    foreach ([[$party,$f['loaderMode'],'loader'],[$owner,$f['loadingOwnerMode'],'loadingOwner']] as [$node,$mode,$role]) {
+        if ($mode==='1') workspace_trip_etrn_xml_node($node,'RequisitesShipper',['Inn'=>$f['consignorInn'],'OrgName'=>$f['consignor']]);
+        if ($mode==='2') workspace_trip_etrn_xml_party($node,'Requisites',$f,$role);
+    }
+    $signer=workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($title,'Signers'),'Signer');
+    workspace_trip_etrn_xml_node($signer,'SignerDetails',workspace_trip_etrn_xml_name($f['signer'])+['Position'=>$f['signerPosition']]);
+    return $doc->saveXML();
+}

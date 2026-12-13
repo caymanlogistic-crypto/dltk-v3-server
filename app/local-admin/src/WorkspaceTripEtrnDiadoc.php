@@ -1,0 +1,231 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/IntegrationDiadoc.php';
+
+function workspace_trip_etrn_diadoc_enabled(): bool {
+    return !workspace_trip_etrn_identity()['demo'] && (runtime_config()['TRIP_ETRN_DIADOC_ENABLED']??'')==='1';
+}
+
+function workspace_trip_etrn_diadoc_guid(mixed $id): ?string {
+    $hex=integration_diadoc_id($id);
+    if ($hex===null) return null;
+    return substr($hex,0,8).'-'.substr($hex,8,4).'-'.substr($hex,12,4).'-'.substr($hex,16,4).'-'.substr($hex,20);
+}
+
+function workspace_trip_etrn_diadoc_box(array $organizations,string $inn,string $configured=''): string {
+    $expected=workspace_trip_etrn_diadoc_guid($configured);
+    $boxes=[];
+    foreach ($organizations as $organization) {
+        if (($organization['Inn']??null)!==$inn || ($organization['IsTest']??false) || ($organization['IsRoaming']??false)) continue;
+        foreach ($organization['Boxes']??[] as $box) {
+            $id=workspace_trip_etrn_diadoc_guid($box['BoxIdGuid']??$box['BoxId']??null);
+            if ($id!==null && ($configured==='' || $id===$expected)) $boxes[$id]=true;
+        }
+    }
+    if (count($boxes)!==1) throw new ApiError('etrn_box','Укажите однозначный основной ящик Диадока для ИНН ДЛТК.',422);
+    return array_key_first($boxes);
+}
+
+function workspace_trip_etrn_diadoc_request(string $access,string $path,array $params=[],?string $body=null,bool $xml=false): array|string {
+    $url=INTEGRATION_DIADOC_API.$path.($params ? '?'.http_build_query($params,'','&',PHP_QUERY_RFC3986) : '');
+    $headers=['Authorization: Bearer '.$access,'Accept: '.($xml ? 'application/xml' : 'application/json')];
+    if ($body!==null) $headers[]='Content-Type: '.($xml ? 'application/xml' : 'application/json').'; charset=utf-8';
+    $result=integration_diadoc_http($url,$headers,$body,4194304);
+    if ($xml || $path==='/RecycleDraft') return $result;
+    return integration_diadoc_json($result);
+}
+
+function workspace_trip_etrn_diadoc_attachment(array $message,string $box,?string $expectedMessage=null,?string $expectedEntity=null,
+    ?string $expectedOperation=null): ?array {
+    $messageId=workspace_trip_etrn_diadoc_guid($message['MessageId']??null);
+    if (!$messageId || workspace_trip_etrn_diadoc_guid($message['FromBoxId']??null)!==$box
+        || ($expectedMessage!==null && $expectedMessage!==$messageId)
+        || !in_array($message['MessageType']??(!empty($message['IsDraft']) ? 'Draft' : null),['Draft',2],true)
+        || !empty($message['DraftIsTransformedToMessageIdList'])) return null;
+    $titles=[];
+    foreach ($message['Entities']??[] as $entity) {
+        if (in_array($entity['EntityType']??null,['Signature',2],true)) return null;
+        $document=$entity['DocumentInfo']??[];
+        $type=$document['TypeNamedId']??$document['DocumentType']??'';
+        if ($type==='') continue;
+        if ($type!=='LogisticsWaybill' || ($document['Function']??null)!=='reception'
+            || ($document['Version']??null)!=='kl_trn_mt_05_01') return null;
+        if (isset($document['SenderSignatureStatus'])
+            && !in_array($document['SenderSignatureStatus'],['WaitingForSenderSignature',1],true)) return null;
+        $entityId=workspace_trip_etrn_diadoc_guid($entity['EntityId']??null);
+        if (!$entityId || ($expectedEntity!==null && $entityId!==$expectedEntity)
+            || ($expectedOperation!==null && ($document['CustomDocumentId']??null)!==$expectedOperation)) return null;
+        $titles[]=$entityId;
+    }
+    return count($titles)===1 ? ['message'=>$messageId,'entity'=>$titles[0],
+        'removed'=>!empty($message['DraftIsRecycled']) || !empty($message['IsDeleted'])] : null;
+}
+
+function workspace_trip_etrn_diadoc_post_body(string $box,string $content,string $operation): array {
+    return ['FromBoxId'=>$box,'IsDraft'=>true,'DocumentAttachments'=>[[
+        'TypeNamedId'=>'LogisticsWaybill','Function'=>'reception','Version'=>'kl_trn_mt_05_01',
+        'SignedContent'=>['Content'=>$content],'CustomDocumentId'=>$operation,
+    ]]];
+}
+
+function workspace_trip_etrn_diadoc_find_prior(callable $request,array $doc,array $input): ?array {
+    $box=$doc['diadoc_box_id'];
+    $params=['boxId'=>$box,'messageType'=>'Draft','typeNamedId'=>'LogisticsWaybill','limit'=>40,
+        'timestampFromTicks'=>$input['diadocAttemptTicks']];
+    $matches=[];
+    for ($page=0;$page<3;$page++) {
+        $events=$request('/V8/GetNewEvents',$params)['Events']??[];
+        foreach ($events as $event) {
+            $eventMessage=$event['Message']??[];
+            $id=workspace_trip_etrn_diadoc_guid($eventMessage['MessageId']??null);
+            if (!$id || isset($matches[$id])) continue;
+            foreach ($eventMessage['Entities']??[] as $item) {
+                if (($item['DocumentInfo']['CustomDocumentId']??null)!==$doc['operation_id']) continue;
+                $entity=workspace_trip_etrn_diadoc_guid($item['EntityId']??null);
+                if (!$entity) continue;
+                $message=$request('/V6/GetMessage',['boxId'=>$box,'messageId'=>$id]);
+                $link=workspace_trip_etrn_diadoc_attachment($message,$box,$id,$entity,$doc['operation_id']);
+                if ($link && !$link['removed']) $matches[$id]=$link;
+            }
+        }
+        if (count($events)<$params['limit']) return count($matches)===1 ? reset($matches) : null;
+        $next=$events[array_key_last($events)]['IndexKey']??null;
+        if (!$next || $next===($params['afterIndexKey']??null)) return null;
+        $params['afterIndexKey']=$next;
+    }
+    return null;
+}
+
+function workspace_trip_etrn_diadoc_bind(array $doc,array $input,array $link): void {
+    unset($input['diadocContent'],$input['diadocXml']);
+    wquery("UPDATE trip_etrn_drafts SET phase='linked',diadoc_message_id=?,diadoc_entity_id=?,document_input=?,revision=revision+1
+        WHERE record_id=? AND operation_id=? AND phase='pending'",[$link['message'],$link['entity'],wjson($input),$doc['record_id'],$doc['operation_id']]);
+}
+
+function workspace_trip_etrn_diadoc_observers(callable $request,string $xml,array $observers): string {
+    if (!$observers) return $xml;
+    $dom=new DOMDocument();
+    if (!$dom->loadXML($xml,LIBXML_NONET)) throw new ApiError('etrn_xml','Проверьте реквизиты Т1.',422);
+    $title=$dom->documentElement;
+    $list=$dom->createElement('OtherRecipientIds');
+    $title->insertBefore($list,$title->firstChild);
+    $boxes=[];
+    foreach ($observers as $observer) {
+        $inn=$observer['inn']??'';
+        if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) {
+            throw new ApiError('etrn_observer','В карточке наблюдателя отсутствует ИНН.',422);
+        }
+        $operator=array_search($observer['operator']??'',workspace_edo_operator_names(),true);
+        $response=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]);
+        $candidates=[];
+        foreach ($response['Organizations']??[] as $org) {
+            if (!workspace_trip_etrn_participant_ids([$org],$inn,'',$operator===false ? '' : strtoupper($operator))) continue;
+            foreach ($org['Boxes']??[] as $box) {
+                $id=workspace_trip_etrn_diadoc_guid($box['BoxIdGuid']??$box['BoxId']??null);
+                if ($id!==null) $candidates[$id]=true;
+            }
+        }
+        if (count($candidates)!==1) throw new ApiError('etrn_observer','В Диадоке не определён однозначный ящик наблюдателя.',422);
+        $boxes+= $candidates;
+    }
+    foreach (array_keys($boxes) as $box) workspace_trip_etrn_xml_node($list,'OtherRecipientId',[],$box);
+    if (!$list->hasChildNodes()) $title->removeChild($list);
+    return $dom->saveXML();
+}
+
+function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table,array $record,?callable $request=null): void {
+    $input=json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR);
+    $discard=$doc['phase']==='linked';
+    $attempted=!empty($input['diadocContent']);
+    $firstPost=false;
+    $request??=static function(string $path,array $params=[],?string $body=null,bool $xml=false): array|string {
+        static $access=null;
+        $access??=integration_diadoc_access(true);
+        try {
+            return workspace_trip_etrn_diadoc_request($access,$path,$params,$body,$xml);
+        } catch (IntegrationServiceError $error) {
+            if ($error->httpStatus!==401) throw $error;
+            $access=integration_diadoc_access(true,refresh:true);
+            return workspace_trip_etrn_diadoc_request($access,$path,$params,$body,$xml);
+        }
+    };
+    try {
+        if ($discard) {
+            $box=$doc['diadoc_box_id'];
+            $message=$doc['diadoc_message_id'];
+            $entity=$doc['diadoc_entity_id'];
+            $params=['boxId'=>$box,'messageId'=>$message];
+            $state=workspace_trip_etrn_diadoc_attachment($request('/V6/GetMessage',$params),$box,$message,$entity);
+            if (!$state) throw new ApiError('etrn_diadoc_state','Черновик изменился в Диадоке. Сверьте его состояние в ящике ДЛТК.',409);
+            if (!$state['removed']) {
+                try {
+                    $request('/RecycleDraft',['boxId'=>$box,'draftId'=>$message],'');
+                } catch (IntegrationServiceError $error) {
+                    if ($error->httpStatus!==409) throw $error;
+                }
+                $state=workspace_trip_etrn_diadoc_attachment($request('/V6/GetMessage',$params),$box,$message,$entity);
+            }
+            if (!$state || !$state['removed']) throw new ApiError('etrn_diadoc_pending','Удаление ещё не подтверждено Диадоком. Повторите проверку.',409);
+            workspace_transaction(static function() use ($table,$record,$doc): void {
+                workspace_trip_etrn_discard($table,$record,$doc);
+            });
+            return;
+        }
+        if (($input['sourceRevision']??null)!==$form['sourceRevision']) {
+            if (!$attempted) {
+                throw new ApiError('etrn_sources','Данные рейса изменились. Сверьте форму перед созданием.',409,['reviewSources'=>true]);
+            }
+            if ($link=workspace_trip_etrn_diadoc_find_prior($request,$doc,$input)) {
+                workspace_trip_etrn_diadoc_bind($doc,$input,$link);
+                return;
+            }
+            throw new ApiError('etrn_sources','Данные рейса изменились после запроса в Диадок. Проверьте прежний черновик в ящике ДЛТК.',409);
+        }
+        $box=$doc['diadoc_box_id'] ?: workspace_trip_etrn_diadoc_box($request('/GetMyOrganizations')['Organizations']??[],
+            workspace_trip_etrn_identity()['inn'],runtime_config()['TRIP_ETRN_DIADOC_BOX_ID']??'');
+        if (!$attempted) {
+            $xml=workspace_trip_etrn_diadoc_observers($request,$input['diadocXml'],$input['observerParties']??[]);
+            $generated=$request('/GenerateTitleXml',['boxId'=>$box,
+                'documentTypeNamedId'=>'LogisticsWaybill','documentFunction'=>'reception','documentVersion'=>'kl_trn_mt_05_01','titleIndex'=>0],$xml,true);
+            if (!is_string($generated) || trim($generated)==='') throw new IntegrationServiceError('response','Диадок не вернул XML Т1.');
+            $fresh=workspace_trip_etrn_record($table,(int)$record['id'],true);
+            $current=workspace_trip_etrn_view($table,$fresh);
+            if ($current['owner']!=='dltk' || !$current['canRetry'] || $current['sourceRevision']!==$input['sourceRevision']) {
+                throw new ApiError('etrn_sources','Данные рейса изменились. Сверьте форму перед созданием.',409,['reviewSources'=>true]);
+            }
+            $input['diadocContent']=base64_encode($generated);
+            $input['diadocAttemptTicks']=621355968000000000+(time()-60)*10000000;
+            wquery('UPDATE trip_etrn_drafts SET diadoc_box_id=?,document_input=? WHERE record_id=? AND operation_id=?',
+                [$box,wjson($input),$doc['record_id'],$doc['operation_id']]);
+            $attempted=true;
+            $firstPost=true;
+        }
+        $message=$request('/V3/PostMessage',['operationId'=>$doc['operation_id']],
+            wjson(workspace_trip_etrn_diadoc_post_body($box,$input['diadocContent'],$doc['operation_id'])));
+        $link=workspace_trip_etrn_diadoc_attachment($message,$box);
+        if (!$link || $link['removed']) throw new ApiError('etrn_diadoc_state','Диадок не подтвердил неподписанный черновик Т1.',409);
+        workspace_trip_etrn_diadoc_bind($doc,$input,$link);
+    } catch (IntegrationServiceError $error) {
+        if (!$discard && (!$attempted || $firstPost && $error->httpStatus===400)) {
+            workspace_trip_etrn_diadoc_return_to_local($doc,$input);
+            throw new ApiError('etrn_diadoc_fields',$error->httpStatus===400
+                ? 'Диадок отклонил реквизиты Т1. Сверьте поля черновика.'
+                : 'Диадок недоступен. Черновик сохранён в ЛК.',$error->httpStatus===400 ? 422 : 503,['reopened'=>true]);
+        }
+        throw new ApiError('etrn_diadoc_pending','Диадок не подтвердил операцию. Проверьте состояние черновика повторно.',503,
+            ['reopened'=>!$discard]);
+    } catch (ApiError $error) {
+        if (!$discard && !$attempted) {
+            workspace_trip_etrn_diadoc_return_to_local($doc,$input);
+            throw new ApiError($error->publicCode,$error->publicMessage,$error->httpStatus,$error->details+['reopened'=>true]);
+        }
+        throw $error;
+    }
+}
+
+function workspace_trip_etrn_diadoc_return_to_local(array $doc,array $input): void {
+    unset($input['diadocContent'],$input['diadocXml']);
+    wquery("UPDATE trip_etrn_drafts SET phase='local',diadoc_box_id=NULL,operation_id=?,document_input=?,revision=revision+1
+        WHERE record_id=? AND operation_id=?", [workspace_trip_etrn_operation_id(),wjson($input),$doc['record_id'],$doc['operation_id']]);
+}
