@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTripMargin.php';
+require_once __DIR__.'/WorkspaceDiadocSeparateRegisters.php';
 
 const DIADOC_REGISTER_REQUESTED=1;
 const DIADOC_REGISTER_IN_PACKAGE=2;
@@ -282,7 +283,8 @@ function diadoc_invoice_register_lookup(array $invoice,?string $inn): ?array {
     $partner=integration_diadoc_id($invoice['partner']??null);
     if ($reference===null || $partner===null || $inn===null || $invoice['seller_conflict']) return null;
     return ['id'=>(int)$invoice['id'],'box'=>$invoice['box_id'],'partner'=>$partner,'inn'=>$inn,
-        'total'=>diadoc_invoice_register_meta_total($invoice),'message'=>$invoice['message_id'],'entity'=>$invoice['entity_id']]+$reference;
+        'total'=>diadoc_invoice_register_meta_total($invoice),'message'=>$invoice['message_id'],'entity'=>$invoice['entity_id'],
+        'version'=>$invoice['archive_version']]+$reference;
 }
 
 function diadoc_invoice_register_matches(array $requests): array {
@@ -307,6 +309,8 @@ function diadoc_invoice_register_matches(array $requests): array {
               AND d.message_id=CONVERT(q.message_id USING ascii) COLLATE ascii_bin))",
         [json_encode(array_values($requests),JSON_THROW_ON_ERROR)]);
     foreach ($rows as $row) $related[(int)$row['invoice_id']][]=$row;
+    $unmatched=array_filter($requests,static fn(array $request): bool=>!isset($related[$request['id']]));
+    foreach (diadoc_separate_register_matches($unmatched) as $id=>$row) $related[$id]=[$row];
     return $related;
 }
 
