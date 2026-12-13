@@ -15,6 +15,7 @@
   const back = dialog.querySelector('[data-etrn-back]');
   const error = dialog.querySelector('[data-etrn-error]');
   const save = dialog.querySelector('[data-etrn-save]');
+  const konturPlaceholder = dialog.querySelector('[data-etrn-kontur-placeholder]');
   const discard = dialog.querySelector('[data-etrn-discard]');
   const discardQuestion = dialog.querySelector('[data-etrn-discard-question]');
   const discardConfirm = dialog.querySelector('[data-etrn-discard-confirm]');
@@ -190,9 +191,9 @@
     }
     status.hidden = !status.textContent;
     renderActions(state);
-    const service = result.draftService==='Контур.Логистика' ? 'Контур.Логистике' : 'Диадоке';
     save.textContent = result.phase==='pending' ? 'Проверить создание'
-      : result.draftService ? 'Создать черновик в '+service : 'Сохранить черновик';
+      : result.draftService==='Контур.Логистика' ? 'Передать в Контур.Логистику'
+      : result.draftService==='Диадок' ? 'Создать черновик в Диадоке' : 'Сохранить черновик';
     fields.replaceChildren();
     history.replaceChildren();
     for (const event of result.stage.history) {
@@ -246,6 +247,7 @@
 
   function renderActions(state) {
     const confirming = Boolean(state.confirmDiscard);
+    konturPlaceholder.hidden = true;
     if (state.issuerOnly || state.issuerPicker) {
       close.textContent = state.issuerPicker ? 'Отмена' : 'Закрыть';
       save.textContent = 'Сохранить оформителя';
@@ -255,6 +257,7 @@
     }
     close.textContent = confirming || state.result.editable ? 'Отмена' : 'Закрыть';
     save.hidden = confirming || (!state.result.editable && !state.result.canRetry);
+    konturPlaceholder.hidden = confirming || !state.result.editable || state.result.draftService==='Контур.Логистика';
     const externalDraft = state.result.diadocDraft;
     discard.textContent = externalDraft ? 'Откатить создание'
       : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Удалить черновик';
@@ -449,7 +452,7 @@
     summary.textContent = 'Рейс '+button.closest('td').dataset.row;
     status.hidden = false;
     error.hidden = true;
-    save.hidden = history.hidden = detail.hidden = back.hidden = discard.hidden = discardConfirm.hidden = discardQuestion.hidden = true;
+    save.hidden = konturPlaceholder.hidden = history.hidden = detail.hidden = back.hidden = discard.hidden = discardConfirm.hidden = discardQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
     fields.hidden = false;
     fields.replaceChildren();
