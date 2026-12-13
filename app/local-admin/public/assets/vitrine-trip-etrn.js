@@ -425,6 +425,7 @@
   }
 
   async function open(button) {
+    active?.controller.abort();
     const state = {recordId:button.dataset.tripEtrnRecord,issuerOnly:button.hasAttribute('data-trip-etrn-issuer'),
       button,controller:new AbortController(),busy:false};
     active = state;
@@ -671,6 +672,7 @@
     }
   });
   dialog.addEventListener('close',()=>{
+    if (dialog.open) return;
     const state = active;
     active = null;
     if (!state) return;
