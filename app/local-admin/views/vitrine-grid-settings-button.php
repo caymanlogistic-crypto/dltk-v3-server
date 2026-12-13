@@ -7,7 +7,7 @@ $viewSettings=$tripSettings || (($isInternational??false) && !empty($currentTabl
     || !empty($diadocInvoiceTab) || !empty($isDatabaseDumpDirectory) || $invoiceSettings;
 $settingsLabel='Настройки «'.($settingsViewLabel??$currentTable['title']).'»';
 ?>
-<button type="button" class="btn btn-icon <?= $viewSettings ? 'vitrine-tariff-back' : 'btn-secondary vitrine-excel-button' ?>"
+<button type="button" class="btn btn-icon <?= $viewSettings ? 'vitrine-tariff-back' : 'btn-secondary vitrine-excel-button' ?><?= !empty($isDatabaseDumpDirectory) ? ' analytics-tab' : '' ?>"
         data-display-open="columns" data-display-title="<?= $escape($settingsLabel) ?>"
         <?php if ($tripSettings || $invoiceSettings): ?>data-display-column-widths <?php endif; ?>
         <?php if ($tripSettings): ?>data-display-trip-settings="<?= $escape($view) ?>"<?php endif; ?>
