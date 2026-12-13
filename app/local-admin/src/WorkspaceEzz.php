@@ -231,6 +231,7 @@ function workspace_ezz_endpoint(string $method): never {
             'conflict'=>'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.',
             'rejected'=>in_array($state,['sent','accepted','rejected'],true)
                 ? 'Статус и история относятся к отправленному документу. Ниже показаны правки черновика для сверки.'
+                    .($state==='accepted' && $reply ? ' '.$reply : '')
                 : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
             default=>$reply ?: '',
         },
