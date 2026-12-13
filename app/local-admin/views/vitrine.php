@@ -74,8 +74,9 @@ $catalogFolders = [
         'edo-counterparties' => null,
     ],
 ];
-if (in_array('superadmin',workspace_current_role_codes(),true) && workspace_role_matrix_can('catalog.clients')
-    && workspace_client_grid_catalog()) {
+$invoiceCatalog=workspace_role_matrix_can('accounting.templates.view') && workspace_role_matrix_can('catalog.clients')
+    ? workspace_client_grid_catalog() : null;
+if ($invoiceCatalog && workspace_can('catalog',(string)$invoiceCatalog['id'],'view')) {
     $catalogFolders['Бухгалтерия']=[
         'invoice-templates'=>['title'=>'Шаблоны счетов','url'=>'/accounting/invoice-templates',
             'current'=>$invoiceTemplatesView],
@@ -400,7 +401,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1&cancelled-status=3&static-rows=2&transit-draft-status=1&invoice-template-menu=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=10&invoice-tokens=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=12&invoice-tokens=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($billingView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=11')) ?>"></script>

@@ -54,6 +54,17 @@ foreach (workspace_international_role_codes() as $role) {
         }
     }
 }
+$templateView='accounting.templates.view';
+foreach (workspace_role_matrix_roles() as $role=>$label) {
+    $expected=in_array($role,[...WORKSPACE_ROLE_MATRIX_SENIOR,'superadmin'],true);
+    if (workspace_role_matrix_effective($templateView,[$role],[])!==$expected) {
+        throw new RuntimeException('Unexpected invoice template visibility for '.$role);
+    }
+}
+if (workspace_role_matrix_effective($templateView,$international,[])
+    || workspace_role_matrix_effective($templateView,$senior,[$templateView=>['directory_senior_manager'=>false]])) {
+    throw new RuntimeException('Invoice template visibility must honor the scope of the role and explicit denial.');
+}
 $overrides=['trip.edit'=>['directory_senior_manager'=>false]];
 if (!workspace_role_matrix_effective('trip.edit',$international,[])
     || !workspace_role_matrix_effective('catalog.edit',$international,[])

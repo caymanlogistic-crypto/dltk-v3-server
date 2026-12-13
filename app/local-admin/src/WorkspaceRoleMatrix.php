@@ -102,6 +102,9 @@ function workspace_role_matrix_rows(): array {
                 'catalog.carriers'=>['Перевозчики',null],
                 'catalog.edo-parties'=>['Контрагенты ЭДО',null],
             ],
+            'Бухгалтерия'=>[
+                'accounting.templates.view'=>['Шаблоны счетов',[...$senior,...$super]],
+            ],
             'Тех. справочники'=>[
                 'catalog.edo'=>['Операторы ЭДО',$technical],
                 'catalog.container'=>['Типы контейнеров',$technical],
