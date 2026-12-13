@@ -81,7 +81,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
   <?php if ($connectionView && $inboxTab==='carriers'): ?>
   <section class="vitrine-status-body" data-carrier-inbox-trip-reading hidden>
     <h3 data-carrier-inbox-trip-heading></h3>
-    <ul class="vitrine-status-list" data-carrier-inbox-trip-pairs></ul>
+    <?php require __DIR__.'/vitrine-diadoc-trip-dates.php'; ?>
   </section>
   <?php require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
   <?php endif; ?>
