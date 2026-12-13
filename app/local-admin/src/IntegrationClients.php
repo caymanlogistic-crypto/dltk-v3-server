@@ -10,14 +10,16 @@ final class IntegrationServiceError extends RuntimeException {
 const INTEGRATION_MAX_API='https://platform-api2.max.ru';
 
 // Adapted from the isolated DLTK API Tests/check-all.php HTTP transport.
-function integration_http_json(string $service, string $url, ?array $payload, array $headers): array {
+function integration_http_json(string $service, string $url, ?array $payload, array $headers, bool $allowLoopbackHttp=false): array {
     if (!function_exists('curl_init')) {
         throw new IntegrationServiceError('unavailable','На сервере недоступен HTTP-клиент интеграций.');
     }
     $body = '';
+    $loopbackHttp=$allowLoopbackHttp && parse_url($url,PHP_URL_SCHEME)==='http'
+        && in_array(parse_url($url,PHP_URL_HOST),['127.0.0.1','[::1]'],true);
     $options = [
         CURLOPT_FOLLOWLOCATION=>false,
-        CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+        CURLOPT_PROTOCOLS=>$loopbackHttp ? CURLPROTO_HTTP : CURLPROTO_HTTPS,
         CURLOPT_CONNECTTIMEOUT=>5,
         CURLOPT_TIMEOUT=>10,
         CURLOPT_SSL_VERIFYPEER=>true,
@@ -28,6 +30,7 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
             return strlen($chunk);
         },
     ];
+    if ($loopbackHttp) $options[CURLOPT_PROXY]='';
     if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
         $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
     }
