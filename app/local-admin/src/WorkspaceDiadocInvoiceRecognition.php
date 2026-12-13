@@ -3,14 +3,14 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=2;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
     .'[\p{L}\d./-]+\h*(?:от\h+\d|$))[^\r\n]{0,135})~miu';
 const DIADOC_ORIGINAL_OTHER_HEADING='~^\h*(?:акт\b|универсальный передаточный документ\b|УПД\b|сч[её]т[\h-]*фактура\b'
     .'|реестр\b|накладная\b|договор\b|заявк[аи]\b|плат[её]жное поручение\b)~miu';
 const DIADOC_ORIGINAL_SELLER_LABEL='(?:поставщик|продавец|исполнитель)';
-const DIADOC_ORIGINAL_NEXT_PARTY='(?:покупатель|заказчик|грузополучатель|плательщик|поставщик|продавец|исполнитель)';
+const DIADOC_ORIGINAL_NEXT_PARTY='(?:покупатель|заказчик|грузополучатель|грузоотправитель|плательщик|поставщик|продавец|исполнитель)';
 
 function diadoc_original_invoice_candidate_condition(): string {
     $types="'".implode("','",DIADOC_INVOICE_CONNECTION_DOCUMENT_TYPES)."'";
@@ -44,22 +44,26 @@ function diadoc_original_invoice_metadata_sellers(array $payload): array {
     return array_values(array_unique(array_filter($inners)));
 }
 
-function diadoc_original_invoice_payee(string $text): array {
-    if (!preg_match('/^\h*(?:плательщик|покупатель|заказчик)\b/miu',$text,$payer,PREG_OFFSET_CAPTURE)) return [];
-    $header=substr($text,0,$payer[0][1]);
-    if (!preg_match('/^\h*получатель\b/miu',$header) || !preg_match('/^\h*банк\h+получателя\b/miu',$header)) return [];
-    preg_match_all('/\bИНН\h*[:№]?\h*(\d{12}|\d{10})(?!\d)/iu',$header,$matches);
-    $inns=array_values(array_unique($matches[1]));
-    if (count($inns)!==1) return [];
-    $inn=$inns[0];
+function diadoc_original_invoice_inn_checksum(string $inn): bool {
     $verify=static function(array $weights,int $digit) use ($inn): bool {
         $sum=0;
         foreach ($weights as $index=>$weight) $sum+=$weight*(int)$inn[$index];
         return $sum%11%10===(int)$inn[$digit];
     };
-    $valid=strlen($inn)===10 ? $verify([2,4,10,3,5,9,4,6,8],9)
+    return strlen($inn)===10 ? $verify([2,4,10,3,5,9,4,6,8],9)
         : $verify([7,2,4,10,3,5,9,4,6,8],10) && $verify([3,7,2,4,10,3,5,9,4,6,8],11);
-    return $valid ? [$inn] : [];
+}
+
+function diadoc_original_invoice_payee(string $text,bool $beforeSeller=false): array {
+    $section=$beforeSeller ? DIADOC_ORIGINAL_SELLER_LABEL : '(?:плательщик|покупатель|заказчик)';
+    if (!preg_match('/^\h*'.$section.'\b/miu',$text,$nextParty,PREG_OFFSET_CAPTURE)) return [];
+    $header=substr($text,0,$nextParty[0][1]);
+    if (!preg_match('/^\h*получатель\b/miu',$header) || !preg_match('/^\h*банк\h+получателя\b/miu',$header)) return [];
+    preg_match_all('/\bИНН\h*[:№]?\h*(\d{12}|\d{10})(?!\d)/iu',$header,$matches);
+    $inns=array_values(array_unique($matches[1]));
+    if (count($inns)!==1) return [];
+    $inn=$inns[0];
+    return diadoc_original_invoice_inn_checksum($inn) ? [$inn] : [];
 }
 
 function diadoc_original_invoice_text(string $text): array {
@@ -76,11 +80,24 @@ function diadoc_original_invoice_text(string $text): array {
         $block=mb_substr($block,0,1000);
         preg_match_all('~ИНН\h*(?:/\h*КПП)?\h*[:№]?\s*(?:\(\h*'.DIADOC_ORIGINAL_SELLER_LABEL
             .'\h*\)\h*:?\h*)?(\d{12}|\d{10})(?!\d)~iu',$block,$found);
-        array_push($sellers,...$found[1]);
+        array_push($sellers,...array_filter($found[1],'diadoc_original_invoice_inn_checksum'));
     }
     if (!$blocks['block'] && $heading!==null) $sellers=diadoc_original_invoice_payee($text);
     return ['heading'=>$heading,'contrary'=>$contrary,'sellers'=>array_values(array_unique($sellers)),
         'readable'=>preg_match('/[\p{L}\d]{4}/u',$text)===1];
+}
+
+function diadoc_original_invoice_merge_pdf_text(array $facts,string $raw,bool $bankLayout): array {
+    $other=diadoc_original_invoice_text($raw);
+    $needsFallback=!$facts['sellers'] || !$facts['heading'];
+    if (!$facts['contrary'] && !$other['contrary']) $facts['heading']??=$other['heading'];
+    if ($bankLayout && count($facts['sellers'])<=1 && !$other['contrary'] && $other['sellers']
+        && $other['sellers']===diadoc_original_invoice_payee($raw,beforeSeller:true)) {
+        $facts['sellers']=$other['sellers'];
+    } elseif ($needsFallback) {
+        $facts['sellers']=array_values(array_unique([...$facts['sellers'],...$other['sellers']]));
+    }
+    return $facts;
 }
 
 function diadoc_original_invoice_xml(string $bytes): array {
@@ -160,11 +177,11 @@ function diadoc_original_invoice_file(string $name,string $bytes,int $depth=0,?i
         if ($isPdf) {
             $layout=workspace_carrier_register_tool('pdftotext',['-layout','-l','1','-enc','UTF-8',$path,'-']);
             $facts=diadoc_original_invoice_text($layout);
-            if ($facts['readable'] && (!$facts['sellers'] || !$facts['heading']) && ($deadline===null || hrtime(true)<$deadline)) {
+            $bankLayout=preg_match('/^\h*банк\h+получателя\b/miu',$layout)===1;
+            if ($facts['readable'] && ($bankLayout || !$facts['sellers'] || !$facts['heading'])
+                && ($deadline===null || hrtime(true)<$deadline)) {
                 $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','1','-enc','UTF-8',$path,'-']);
-                $other=diadoc_original_invoice_text($raw);
-                if (!$facts['contrary'] && !$other['contrary']) $facts['heading']??=$other['heading'];
-                $facts['sellers']=array_values(array_unique([...$facts['sellers'],...$other['sellers']]));
+                $facts=diadoc_original_invoice_merge_pdf_text($facts,$raw,$bankLayout);
             } elseif (!$facts['readable'] && ($deadline===null || hrtime(true)<$deadline)) {
                 $facts=diadoc_original_invoice_text(workspace_carrier_register_document_text($path,'application/pdf')['text']);
             }
