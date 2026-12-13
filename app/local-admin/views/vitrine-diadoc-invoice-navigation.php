@@ -37,8 +37,10 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
       <h3 data-diadoc-preview-trips-heading></h3>
       <ul class="vitrine-status-list" data-diadoc-preview-trips-list></ul>
     </section>
+    <?php endif; ?>
+    <?php if ($diadocInvoiceTab!=='unclassified'): ?>
     <section data-diadoc-preview-services hidden>
-      <h3>Услуги перевозчика</h3>
+      <h3><?= $diadocInvoiceTab==='terminals' ? 'Услуги терминала' : 'Услуги перевозчика' ?></h3>
       <ul class="vitrine-status-list" data-diadoc-preview-service-list></ul>
     </section>
     <?php endif; ?>

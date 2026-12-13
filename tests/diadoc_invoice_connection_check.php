@@ -251,6 +251,14 @@ $period=diadoc_package_invoice_register_reference("Перевозка по ре�
 check_invoice_connection($period===['from'=>'2026-12-09','to'=>'2026-12-10'],'Read a unique period wrapped over two lines');
 check_invoice_connection(diadoc_package_invoice_register_reference('По реестру № 42 2026 г. и по реестру № 43 2026 г.')===null,
     'Two explicit register references require review');
+foreach (['42-А','42/01','42ABC'] as $differentNumber) {
+    check_invoice_connection(diadoc_package_invoice_register_reference('По реестру № '.$differentNumber.' 2026 г.')===null,
+        'An unsupported register number is not truncated to a different number');
+}
+check_invoice_connection(diadoc_package_invoice_register_reference('По реестру № 0042П 2026 г.')===['number'=>'0042П','year'=>'2026'],
+    'Preserve leading zeroes and an explicit suffix');
+check_invoice_connection(diadoc_package_invoice_register_reference('По реестру с 09.12.2026 по 10.12.20260')===null,
+    'A malformed period end must not be truncated to a valid date');
 check_invoice_connection(diadoc_package_register_evaluate([],['bills'=>2,'registers'=>[['id'=>1]],'pending'=>false],PHP_INT_MAX)['reason']==='ambiguous_package',
     'A register shared by a multi-invoice message is never assigned by the package rule');
 check_invoice_connection(diadoc_package_register_evaluate(['partner'=>'one'],['bills'=>1,'registers'=>[['partner'=>'two']],'pending'=>false],PHP_INT_MAX)['reason']==='package_sender_conflict',
@@ -274,5 +282,8 @@ check_invoice_connection(array_column($serviceRows,'fields')===[['Y','CW','CX'],
     'Use the amount of the full additional service and keep other services for manual mapping');
 check_invoice_connection(diadoc_carrier_invoice_services(str_replace('40 410,00','40 400,00',$charges))===[],
     'Do not suggest column mappings from a position table whose sum is inconsistent');
+foreach (['Автоперевозка и простой','Транспортные услуги, включая платную дорогу','Простой ремонт кузова'] as $mixed) {
+    check_invoice_connection(diadoc_carrier_service_mapping($mixed)['fields']===[],'A mixed amount or a different service requires review');
+}
 
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";

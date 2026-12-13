@@ -3,14 +3,15 @@ declare(strict_types=1);
 
 function diadoc_carrier_service_mapping(string $label): array {
     $name=mb_strtolower(trim($label));
-    if (preg_match('/^простой\b(?!\s*(?:\+|и)\s*перевес)/u',$name)) {
+    if (preg_match('/^(?:сверхнормативный\s+)?простой(?:\s+(?:контейнера|автомобиля|транспортного средства))?$/uD',$name)) {
         return ['type'=>'idle','fields'=>['DL','DM']];
     }
-    if (preg_match('/^перевес\b|^простой\s*(?:\+|и)\s*перевес\b/u',$name)) {
+    if (preg_match('/^(?:перевес(?:\s+контейнера)?|простой\s*(?:\+|и)\s*перевес)$/uD',$name)) {
         return ['type'=>'overweight','fields'=>['DL','DM']];
     }
-    if (preg_match('/^(?:автоперевозка|автодоставка|(?:авто)?транспортные услуги|услуги по перевозке|ставка(?:,\s*руб)? за рейс|ставка,\s*руб)\b/u',$name)
-        && !preg_match('/\bреестр\p{L}*\b/u',$name)) {
+    if (preg_match('/^(?:автоперевозка|автодоставка|доставка в пределах мкад|(?:авто)?транспортные услуги|услуги по перевозке|ставка(?:,\s*руб)? за рейс|ставка,\s*руб)\b/u',$name)
+        && !preg_match('/\b(?:реестр\p{L}*|просто[йя]|перевес\p{L}*|перепробег\p{L}*|тоннаж\p{L}*|доплат\p{L}*|'
+            .'дополнительн\p{L}*\s+услуг\p{L}*|платн\p{L}*\s+дорог\p{L}*|переадресаци\p{L}*)\b/u',$name)) {
         return ['type'=>'transport','fields'=>['Y','CW','CX']];
     }
     return ['type'=>'review','fields'=>[]];
@@ -77,14 +78,16 @@ function diadoc_carrier_register_services(array $book): array {
 }
 
 function diadoc_carrier_pdf_register_services(string $text): array {
-    if (diadoc_package_pdf_register_facts($text)===null) return [];
+    if (diadoc_package_pdf_register_facts($text)===null) return diadoc_carrier_city_register_services($text);
     $baseColumn=$totalColumn=$idleHeading=$idleColumn=null;
     $services=[];
     foreach (preg_split('/\R/u',$text)?:[] as $line) {
-        foreach (['Ставка за'=>'baseColumn','Сумма за рейс'=>'totalColumn','Сверхнорм.прос'=>'idleHeading'] as $label=>$column) {
-            $position=mb_stripos($line,$label);
-            if ($position!==false && $$column===null) $$column=$position;
-        }
+        $base=mb_stripos($line,'Ставка за');
+        $total=mb_stripos($line,'Сумма за рейс');
+        $idle=mb_stripos($line,'Сверхнорм.прос');
+        if ($base!==false && $baseColumn===null) $baseColumn=$base;
+        if ($total!==false && $totalColumn===null) $totalColumn=$total;
+        if ($idle!==false && $idleHeading===null) $idleHeading=$idle;
         if ($idleHeading!==null && $idleColumn===null && ($rub=mb_stripos($line,'руб.',$idleHeading))!==false
             && $rub-$idleHeading<=12 && $rub>=1) $idleColumn=$rub-1;
         if ($baseColumn===null || $totalColumn===null || !preg_match('/^\h*\d{1,2}\.\d{1,2}\.\d{4}\h+/u',$line)) continue;
@@ -103,4 +106,40 @@ function diadoc_carrier_pdf_register_services(string $text): array {
         }
     }
     return $services;
+}
+
+function diadoc_carrier_city_register_services(string $text): array {
+    $total=diadoc_invoice_register_total($text);
+    if ($total===null || !preg_match('/^\h*реестр\h+к\h+сч[её]ту\b/imu',$text) || !preg_match('/^\h*пределах\h*$/imu',$text)) return [];
+    $labels=['Доставка в'=>'Доставка в пределах МКАД','простоя (руб)'=>'Простой','пробега за'=>'Пробег за МКАД',
+        'адресов (руб)'=>'Дополнительные адреса'];
+    $columns=[];
+    $services=[];
+    $summed=0;
+    foreach (preg_split('/\R/u',$text)?:[] as $line) {
+        foreach ($labels as $label=>$service) {
+            if (mb_strtolower(trim($line))===mb_strtolower($label)) $columns[$service]=mb_stripos($line,$label);
+        }
+        $row=carrier_inbox_trip_lines(carrier_inbox_text_trip_lines($line));
+        if (!preg_match('/^\h*\d{1,2}\.\d{1,2}\.\d{2,4}\h+/u',$line)) continue;
+        if (count($columns)!==count($labels) || count($row)!==1 || $row[0]['date']===null) return [];
+        if (!preg_match('/(\d+[,.]\d{1,2})\h*$/uD',$line,$lineEnd)) return [];
+        $rowTotal=diadoc_invoice_register_minor($lineEnd[1]);
+        if ($rowTotal===null || $rowTotal===0) return [];
+        ['container'=>$id,'date'=>$date]=$row[0];
+        $mapped=0;
+        foreach ($columns as $label=>$column) {
+            $cellText=trim(mb_substr($line,max(0,$column-3),13));
+            if (!preg_match('/^(?:0|\d+[,.]\d{1,2})$/D',$cellText)) return [];
+            $amount=diadoc_invoice_register_minor($cellText);
+            if ($amount===null) return [];
+            if ($amount===0) continue;
+            $services[]=diadoc_carrier_service_item($label,$amount,$id,$date,'register');
+            $mapped+=$amount;
+        }
+        if ($mapped>$rowTotal) return [];
+        if ($mapped<$rowTotal) $services[]=diadoc_carrier_service_item('Доплаты без денежной разбивки',$rowTotal-$mapped,$id,$date,'register');
+        $summed+=$rowTotal;
+    }
+    return $total===$summed ? $services : [];
 }

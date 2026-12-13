@@ -45,17 +45,27 @@
     trips.hidden=false;
   }
 
-  function renderServices(rows) {
-    if (!services || !rows?.length) return;
+  function renderServices(reading) {
+    if (!services || !reading) return;
+    const rows=reading.services??[];
+    if (!rows.length && reading.state!=='review') return;
     const list=services.querySelector('[data-diadoc-preview-service-list]');
     const mapping={transport:'Y Расход · CW/CX Счёт перевозчика',
       idle:'DL/DM Полученный счёт за простой',overweight:'DL/DM Доплата по сверке'};
     list.replaceChildren(...rows.map(service=>{
       const item=document.createElement('li');
-      item.textContent=[service.label,service.container,service.date?.split('-').reverse().join('.'),
-        currency.format(service.amountMinor/100),mapping[service.type]??'Поле требует проверки'].filter(Boolean).join(' · ');
+      const start=service.date?.split('-').reverse().join('.');
+      const end=service.dateTo && service.dateTo!==service.date ? service.dateTo.split('-').reverse().join('.') : '';
+      const fields=service.fieldLabel ? `${service.fields.join(' / ')} ${service.fieldLabel}` : mapping[service.type];
+      item.textContent=[service.label,service.container,[start,end].filter(Boolean).join('–'),
+        currency.format(service.amountMinor/100),fields,service.note||(!fields ? 'Поле требует проверки' : '')].filter(Boolean).join(' · ');
       return item;
     }));
+    if (!rows.length) {
+      const item=document.createElement('li');
+      item.textContent='Разбивка услуг требует проверки по оригиналу';
+      list.append(item);
+    }
     services.hidden=false;
   }
 
@@ -96,7 +106,7 @@
       }
       files.hidden=!files.children.length;
       renderTrips(item.tripReading);
-      renderServices(item.tripReading?.services);
+      renderServices(item.serviceReading??item.tripReading);
       status.textContent=item.needsRegister ? 'Нужен реестр.' : (files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : '');

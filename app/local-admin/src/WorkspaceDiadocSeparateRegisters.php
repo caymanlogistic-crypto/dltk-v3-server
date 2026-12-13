@@ -174,6 +174,7 @@ function diadoc_separate_register_evaluate(array $invoice,array $candidates,int 
 function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array {
     $partner=carrier_inbox_partner_expr();
     $resolved=DIADOC_REGISTER_IN_PACKAGE|DIADOC_REGISTER_PACKAGE_CHECKED|DIADOC_REGISTER_AMBIGUOUS;
+    $separate="(TRIM(d.document_number)<>'' AND (r.register_flags & ".DIADOC_REGISTER_REQUESTED.")<>0)";
     $hasPackage="EXISTS (SELECT 1 FROM diadoc_documents part WHERE part.box_id=d.box_id AND part.message_id=d.message_id
             AND part.id<>d.id AND part.document_direction='Inbound' AND part.document_type='Nonformalized'
             AND (LOWER(part.payload->>'$.Title') LIKE 'реестр%' OR LOWER(part.payload->>'$.FileName') LIKE 'реестр%')
@@ -182,7 +183,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
             AND COALESCE(part.payload->>'$.IsTest','false') NOT IN ('true','1'))";
     $rows=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.fingerprint,d.document_number,d.document_date,d.document_type,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
-        $partner AS partner,m.archive_version,r.seller_inn,r.invoice_title,s.input_signature,$hasPackage AS has_package,
+        $partner AS partner,m.archive_version,r.seller_inn,r.invoice_title,s.input_signature,$hasPackage AS has_package,$separate AS has_separate,
         s.register_id AS previous_register,s.register_archive_version AS previous_register_version
         FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
         JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version
@@ -190,7 +191,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         LEFT JOIN diadoc_invoice_separate_registers s ON s.invoice_id=d.id
         WHERE r.is_invoice=1 AND r.seller_conflict=0 AND r.seller_inn IS NOT NULL AND m.pending=0
             AND (r.register_flags & $resolved)=0
-            AND ((TRIM(d.document_number)<>'' AND (r.register_flags & ".DIADOC_REGISTER_REQUESTED.")<>0) OR $hasPackage)"
+            AND ($separate OR $hasPackage)"
             ." AND ".diadoc_original_invoice_candidate_condition()."
         ORDER BY d.id")->fetchAll();
     $exclusions=diadoc_invoice_exclusions();
@@ -202,18 +203,30 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         $path=diadoc_invoice_connection_archive_path($invoice);
         if ($path===null || !is_file($path)) continue;
         $package=$invoice['has_package'] ? diadoc_package_register_candidates($invoice) : null;
-        $candidates=$package===null ? diadoc_separate_register_candidates($invoice) : $package['registers'];
+        $candidates=$invoice['has_separate'] ? diadoc_separate_register_candidates($invoice) : [];
         $signatureParts=[DIADOC_SEPARATE_REGISTER_CHECK_VERSION,$invoice['fingerprint'],$invoice['archive_version'],
             $invoice['seller_inn'],$invoice['invoice_title'],$candidates];
-        if ($package!==null) $signatureParts[]=['package',1,$package];
+        if ($package!==null) $signatureParts[]=['package',2,$package];
         $signature=hash('sha256',wjson($signatureParts));
         if ($signature===$invoice['input_signature']) continue;
-        $check=$package===null ? diadoc_separate_register_evaluate($invoice,$candidates,$deadline)
-            : diadoc_package_register_evaluate($invoice,$package,$deadline);
+        $check=diadoc_separate_register_evaluate($invoice,$candidates,$deadline);
+        $scope=null;
+        if ($package!==null && $check['reason']!=='time_limit') {
+            $packageCheck=diadoc_package_register_evaluate($invoice,$package,$deadline);
+            if ($packageCheck['reason']==='time_limit') break;
+            if ($check['reason']==='linked' && $packageCheck['reason']==='linked') {
+                $check=['reason'=>'competing_registers'];
+                $scope='package';
+            } elseif ($check['reason']!=='linked') {
+                $check=$packageCheck;
+                $scope='package';
+            }
+        }
         if ($check['reason']==='time_limit') break;
         $register=$check['register']??null;
-        $evidence=['reason'=>$check['reason'],'candidates'=>array_map('intval',array_column($candidates,'id'))];
-        if ($package!==null) $evidence['scope']='package';
+        $allCandidates=[...$candidates,...($package['registers']??[])];
+        $evidence=['reason'=>$check['reason'],'candidates'=>array_map('intval',array_column($allCandidates,'id'))];
+        if ($scope!==null) $evidence['scope']=$scope;
         if ($register!==null) $evidence['facts']=$check['facts'];
         wquery('INSERT INTO diadoc_invoice_separate_registers (invoice_id,invoice_archive_version,input_signature,seller_inn,
             register_id,register_archive_version,archive_member,evidence,checked_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6)) AS incoming
