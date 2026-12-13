@@ -585,7 +585,7 @@
       const column=cell.dataset.column;
       const index=baseLine(row);
       const snapshot=base();
-      const line=templateClient ? snapshot.invoiceLines[Number(row.dataset.invoiceGridIndex)] : gridDetails(snapshot).lines[index];
+      const line=gridDetails(snapshot).lines[index];
       const restore=()=>focusCell(row,'td[data-column="'+column+'"]');
       const panel=document.createElement('section');
       panel.className='vitrine-editor';
@@ -602,10 +602,7 @@
       const failure=()=>firstInput.focus();
       const commit=value=>{
         if (value===(line[field]??'')) { cancelCellEdit(); return; }
-        void saveDetails(details=>{
-          if (Number.isInteger(index)) details.lines[index][field]=value;
-          else details.lines.push({...line,[field]:value});
-        },restore,failure);
+        void saveDetails(details=>{ details.lines[index][field]=value; },restore,failure);
       };
 
       if (field==='source') {

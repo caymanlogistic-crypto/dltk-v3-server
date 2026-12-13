@@ -234,16 +234,19 @@ function client_invoice_grid_details(array $state): array {
 function client_invoice_base_rows(string $search,array $lines,?array $sourceData,?array $individualLines=null): array {
     $bindingIndex=$sourceData['products']??null;
     $historyProductIds=$individualLines===null ? client_invoice_base_history_products() : [];
-    $products=client_invoice_products(array_values(array_unique([...$historyProductIds,...array_column($lines,'product')])));
     $individualIndexes=[];
     foreach ($individualLines??[] as $index=>$line) $individualIndexes[$line['product']][]=$index;
+    if ($individualLines!==null) {
+        $lines=array_filter($lines,static fn(array $line): bool=>isset($individualIndexes[$line['product']]));
+    }
+    $products=client_invoice_products(array_values(array_unique([...$historyProductIds,...array_column($lines,'product')])));
     $selected=[];
     $rows=[];
     $query=mb_strtolower($search);
     foreach ($lines as $index=>$line) {
         $ref=$line['product'];
         $product=$products[$ref]??$line;
-        $ownIndex=$individualLines===null ? $index : (empty($individualIndexes[$ref]) ? null : array_shift($individualIndexes[$ref]));
+        $ownIndex=$individualLines===null ? $index : array_shift($individualIndexes[$ref]);
         $selected[$ref]=true;
         if ($query!=='' && !str_contains(mb_strtolower($product['name']."\n".$product['code']."\n".$line['text']),$query)) continue;
         $available=isset($products[$ref]);
