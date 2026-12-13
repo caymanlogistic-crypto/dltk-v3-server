@@ -167,6 +167,10 @@ try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
         && (in_array($path, ['/vitrine', '/vitrine/', '/diadoc-invoices'], true)
             || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
+        if ($path === '/diadoc-invoices') {
+            require_once __DIR__.'/src/WorkspaceCrone.php';
+            crone_require_admin();
+        }
         $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
         if ($tabMessageEmbedded) {
             require_once __DIR__.'/src/Vitrine.php';
