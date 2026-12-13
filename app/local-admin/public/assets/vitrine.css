@@ -4591,10 +4591,21 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   float:inline-end; margin-inline-start:8px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap;
   color:var(--p-error);
 }
-#ezz-dialog [data-ezz-progress] { white-space:normal; }
-#ezz-dialog [data-ezz-progress][data-tone="warning"] { color:var(--p-warning); }
+#ezz-dialog [data-ezz-progress].is-complete { color:var(--p-success); }
+#ezz-dialog details > .vitrine-invoice-party-fields {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));
+}
+#ezz-dialog details > [data-ezz-party] {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));
+}
+#ezz-dialog .vitrine-invoice-party-fields > .vitrine-invoice-field {
+  grid-row:span 2; grid-template-rows:subgrid;
+}
 #ezz-dialog .vitrine-invoice-party-fields .field-label { line-height:1.25; overflow-wrap:anywhere; }
+#ezz-dialog .vitrine-ezz-field-entry { display:grid; align-content:start; gap:3px; min-inline-size:0; }
 @media(min-width:900px) {
+  #ezz-dialog details > [data-ezz-party] { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  #ezz-dialog [data-ezz-party] > [data-ezz-wide] { grid-column:span 2; }
   #ezz-dialog [data-ezz-fields]:not([hidden]) {
     display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   }
