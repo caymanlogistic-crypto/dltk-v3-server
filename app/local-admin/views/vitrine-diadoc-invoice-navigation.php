@@ -13,7 +13,7 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
       <?php if ($kind!=='carriers'): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
       <span class="vitrine-catalog-actions">
         <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/diadoc-invoices?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
-          <?php if ($diadocInvoiceTab===$kind): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
+          <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
         </a>
         <?php if ($diadocInvoiceTab===$kind && !$connectionDetail): ?>
           <?php $settingsViewLabel=$label; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
@@ -37,5 +37,25 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
   <footer class="modal-foot" data-diadoc-preview-footer hidden>
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>
   </footer>
+</dialog>
+<?php endif; ?>
+<?php if ($diadocInvoiceTab==='unclassified' && !$connectionDetail): ?>
+<dialog class="vitrine-status-dialog" data-diadoc-invoice-decision aria-labelledby="diadoc-invoice-decision-title">
+  <form>
+    <header class="modal-head">
+      <h2 class="modal-title" id="diadoc-invoice-decision-title">Решение по счёту</h2>
+    </header>
+    <div class="modal-body vitrine-status-body">
+      <p data-decision-document></p>
+      <span id="diadoc-invoice-decision-scope">Применить к</span>
+      <div data-decision-options></div>
+      <p data-decision-description></p>
+      <p data-decision-error role="alert" hidden></p>
+    </div>
+    <footer class="modal-foot"><div class="modal-foot-actions">
+      <button class="btn btn-secondary" type="button" data-decision-cancel>Отмена</button>
+      <button class="btn btn-primary" type="submit" data-decision-save>Применить</button>
+    </div></footer>
+  </form>
 </dialog>
 <?php endif; ?>

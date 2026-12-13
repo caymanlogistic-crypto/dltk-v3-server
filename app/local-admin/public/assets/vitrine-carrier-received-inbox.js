@@ -13,7 +13,12 @@
   const cutoff='2026-12-09';
   const date=value=>value?.split('-').reverse().join('.')||'—';
   const message=find('message');
+  const decisionDialog=root.querySelector('[data-diadoc-invoice-decision]');
+  const decisionField=name=>decisionDialog?.querySelector('[data-decision-'+name+']');
+  const pendingCount=root.querySelector('[data-diadoc-invoice-pending-count]');
   let loading=false;
+  let savingDecision=false;
+  let decision=null;
   function url(path,params) {
     const result=new URL(path,location.href);
     for (const [key,value] of Object.entries(params)) if (value!=null && value!=='') result.searchParams.set(key,value);
@@ -65,7 +70,84 @@
     if (item.lines.every(line=>line.unique)) return 'Есть предложения';
     return item.lines.some(line=>line.trips.length) ? 'Требуется проверка связей' : 'Рейсы не найдены';
   }
+  function decisionCell(item) {
+    const excluded=item.exclusion.document || item.exclusion.inn;
+    const label=item.exclusion.inn ? 'ИНН исключён · Вернуть'
+      : excluded ? 'Счёт исключён · Вернуть' : 'Исключить…';
+    const button=node('button',label,'vitrine-client-relations-cell vitrine-cell-link');
+    button.type='button';
+    button.id='diadoc-invoice-decision-'+item.id;
+    button.setAttribute('aria-haspopup','dialog');
+    button.addEventListener('click',()=>openDecision(item,button,excluded));
+    return button;
+  }
+  function openDecision(item,button,restore) {
+    const scopes=[];
+    if (!restore || item.exclusion.document) scopes.push({value:'document',label:'Только этот счёт'});
+    if (item.sellerInn && (!restore || item.exclusion.inn)) {
+      scopes.push({value:'inn',label:'Все счета по ИНН '+item.sellerInn});
+    }
+    decision={item,button,restore,scope:scopes[0].value};
+    const updateDescription=()=>{
+      const wholeSupplier=decision.scope==='inn';
+      const target=wholeSupplier ? 'Все полученные и будущие счета по этому ИНН' : 'Этот счёт';
+      const action=restore ? (wholeSupplier ? 'снова попадут' : 'снова попадёт') : (wholeSupplier ? 'не попадут' : 'не попадёт');
+      decisionField('description').textContent=`${target} ${action} в обработку автодоставки и терминальных услуг.`;
+    };
+    const control=window.VitrineSelect.create(scopes,decision.scope,{showLabels:true,floating:true,onSelect:value=>{
+      decision.scope=value;
+      updateDescription();
+    }});
+    control.field.setAttribute('aria-labelledby','diadoc-invoice-decision-scope');
+    decisionField('options').replaceChildren(control.element);
+    decisionField('document').textContent=[item.number || item.title,item.partyName].filter(Boolean).join(' · ');
+    decisionDialog.querySelector('h2').textContent=restore ? 'Вернуть в обработку' : 'Исключить из обработки';
+    decisionField('error').hidden=true;
+    decisionField('save').textContent=restore ? 'Вернуть' : 'Исключить';
+    updateDescription();
+    decisionDialog.showModal();
+    decisionField('cancel').focus();
+  }
+  decisionField('cancel')?.addEventListener('click',()=>decisionDialog.close());
+  decisionDialog?.addEventListener('cancel',event=>{ if (savingDecision) event.preventDefault(); });
+  decisionDialog?.addEventListener('close',()=>decision?.button.focus());
+  decisionDialog?.querySelector('form')?.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (savingDecision || !decision) return;
+    savingDecision=true;
+    const {item,button,restore,scope}=decision;
+    const save=decisionField('save');
+    const cancel=decisionField('cancel');
+    const errorField=decisionField('error');
+    save.disabled=true;
+    cancel.disabled=true;
+    decisionField('options').inert=true;
+    errorField.hidden=true;
+    try {
+      const response=await fetchPage(url(root.dataset.endpoint,{}),{method:'POST',
+        headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},
+        body:JSON.stringify({document:item.id,scope,inn:item.sellerInn,excluded:!restore})});
+      const data=await response.json();
+      if (!response.ok) throw new Error(data.error?.message||'Не удалось сохранить решение.');
+      decisionDialog.close();
+      window.PlanexNotifications?.show({tone:'success',message:restore ? 'Решение отменено.' : 'Решение сохранено.'});
+      await load();
+      if (!button.isConnected && document.activeElement===document.body) {
+        (document.getElementById(button.id) ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
+      }
+    } catch (error) {
+      errorField.textContent=error.message;
+      errorField.hidden=false;
+    } finally {
+      savingDecision=false;
+      save.disabled=false;
+      cancel.disabled=false;
+      decisionField('options').inert=false;
+      if (decisionDialog.open && document.activeElement===document.body) save.focus();
+    }
+  });
   function renderList(data) {
+    if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
     const tbody=root.querySelector('[data-register-list-rows]');
     const rows=data.documents.map((item,index)=>{
       const documentLink=link(item.number||item.title||'Документ №'+item.id,
@@ -83,7 +165,9 @@
         const archive=item.archive && item.archiveVersion
           ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion}))
           : item.archive ? 'Доступен' : 'Ожидает загрузки';
-        return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,archive]);
+        const cells=[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,archive];
+        if (decisionDialog) cells.push(decisionCell(item));
+        return row(index,cells);
       }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);
     });
@@ -136,7 +220,8 @@
     loading=true;
     const trigger=find('recognize');
     trigger?.setAttribute('aria-disabled','true');
-    status(recognize ? 'Распознаём оригинал…' : 'Загружаем документы…');
+    root.setAttribute('aria-busy','true');
+    if (!connectionView) status(recognize ? 'Распознаём оригинал…' : 'Загружаем документы…');
     const options=recognize ? {method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},
       body:JSON.stringify({document:Number(filters.document)})} : {};
     try {
@@ -150,6 +235,7 @@
     } catch (error) {status(error.message);}
     finally {
       loading=false;
+      root.removeAttribute('aria-busy');
       trigger?.removeAttribute('aria-disabled');
     }
   }

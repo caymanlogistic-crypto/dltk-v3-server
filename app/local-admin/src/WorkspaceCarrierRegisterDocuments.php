@@ -373,9 +373,12 @@ function workspace_carrier_register_diadoc_options(int $id): array {
     if (!$boxes) return [];
     $start=(new DateTimeImmutable($register['date_from']))->modify('-14 days')->format('Y-m-d');
     $placeholders=implode(',',array_fill(0,count($boxes),'?'));
+    require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
+    $eligible=diadoc_invoice_exclusion_source_sql("(SELECT REGEXP_REPLACE(value->>'$.B','[[:space:]]+','')
+        FROM workspace_meta WHERE `key`='carrier_details_".(int)$register['carrier_id']."')");
     return wquery("SELECT d.id,d.document_date,d.document_number,d.type_label,m.pending,
         (m.archive_version IS NOT NULL) AS available FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
-        WHERE d.document_direction='Inbound' AND d.document_date>=?
+        WHERE d.document_direction='Inbound' AND d.document_date>=? AND $eligible
             AND LOWER(REPLACE(SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-','')) IN ($placeholders)
         ORDER BY d.document_date DESC,d.id DESC LIMIT 100",[$start,...$boxes])->fetchAll();
 }

@@ -12,6 +12,14 @@ const DIADOC_ORIGINAL_OTHER_HEADING='~^\h*(?:акт\b|универсальный
 const DIADOC_ORIGINAL_SELLER_LABEL='(?:поставщик|продавец|исполнитель)';
 const DIADOC_ORIGINAL_NEXT_PARTY='(?:покупатель|заказчик|грузополучатель|грузоотправитель|плательщик|поставщик|продавец|исполнитель)';
 
+function diadoc_invoice_exclusion_source_sql(string $inn): string {
+    $recognized='(SELECT recognized.seller_inn FROM diadoc_invoice_recognition recognized
+        WHERE recognized.document_id=d.id AND recognized.archive_version=m.archive_version
+            AND recognized.recognition_version='.DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION.'
+            AND recognized.seller_conflict=0)';
+    return diadoc_invoice_exclusion_sql("COALESCE($recognized,$inn)");
+}
+
 function diadoc_original_invoice_candidate_condition(): string {
     $types="'".implode("','",DIADOC_INVOICE_CONNECTION_DOCUMENT_TYPES)."'";
     return "d.document_direction='Inbound' AND d.document_date>='".DIADOC_INVOICE_CONNECTION_FROM."'

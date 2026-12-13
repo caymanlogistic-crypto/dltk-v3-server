@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/WorkspaceDiadocInvoices.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 
 const CARRIER_INBOX_CUTOFF='2026-12-09';
 const CARRIER_INBOX_ANALYSIS_VERSION=2;
@@ -92,7 +92,7 @@ function carrier_inbox_document_sql(bool $invoiceConnection=false,bool $scanByTy
         LEFT JOIN carrier_inbox_document_analysis a ON a.document_id=d.id AND a.archive_version=m.archive_version
             AND a.analysis_version=".CARRIER_INBOX_ANALYSIS_VERSION."
         LEFT JOIN carrier_invoice_diadoc_intake i ON i.document_id=d.id$joins
-        WHERE $filter";
+        WHERE $filter AND ".diadoc_invoice_exclusion_source_sql('a.seller_inn');
 }
 
 function carrier_inbox_document_carriers(array $row,array $directory,array $maps): array {
@@ -106,7 +106,13 @@ function carrier_inbox_document_carriers(array $row,array $directory,array $maps
         if (!$ids && $directory[0][$explicit[0]]['inn']===null) return $explicit;
         return array_values(array_intersect($explicit,$ids));
     }
-    return $explicit ?: ($maps[1][$key]??[]);
+    $ids=$explicit ?: ($maps[1][$key]??[]);
+    if (!$ids) return [];
+    static $exclusions;
+    $exclusions??=diadoc_invoice_exclusions();
+    $supplierInns=array_unique(array_map(static fn(int $id): ?string=>$directory[0][$id]['inn']??null,$ids));
+    if (count($supplierInns)===1 && isset($exclusions[DIADOC_INVOICE_EXCLUSION_PREFIX.'inn:'.reset($supplierInns)])) return [];
+    return $ids;
 }
 
 function carrier_inbox_connection_terminal_parties(array $table): array {

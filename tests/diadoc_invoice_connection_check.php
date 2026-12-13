@@ -59,6 +59,21 @@ check_invoice_connection(!str_contains(diadoc_invoice_catalog_query(),'records')
     && !str_contains(diadoc_invoice_catalog_query(),'carrier_invoice_diadoc_intake'),
     'Invoice catalogue must not use trip matches or reconciliations');
 
+$row['seller_inn']=$terminal;
+$row['id']=71;
+$exclusions=[DIADOC_INVOICE_EXCLUSION_PREFIX.'document:71'=>true];
+check_invoice_connection(diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions)
+    ===['unclassified',$terminal,'Терминал',['document'=>true,'inn'=>false]],'A single excluded invoice must remain accessible for review');
+$row['id']=72;
+check_invoice_connection(diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions)[0]==='terminals',
+    'A single exclusion must not exclude another bill from the same supplier');
+$exclusions[DIADOC_INVOICE_EXCLUSION_PREFIX.'inn:'.$terminal]=true;
+check_invoice_connection(diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions)[3]===['document'=>false,'inn'=>true],
+    'An excluded INN must cover another current or future bill');
+$row['id']=71;
+check_invoice_connection(diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions)[3]===['document'=>true,'inn'=>true],
+    'Independent document and supplier decisions must be preserved');
+
 $root=str_repeat('1',32);
 $attachment=str_repeat('2',32);
 $other=str_repeat('3',32);

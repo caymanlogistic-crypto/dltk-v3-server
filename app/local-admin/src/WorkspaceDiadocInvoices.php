@@ -11,6 +11,26 @@ const DIADOC_INVOICE_CONNECTION_DOCUMENT_TYPES=['ProformaInvoice','XmlProformaIn
 const DIADOC_INVOICE_CONNECTION_TITLE='^[[:space:]]*Сч[её]т([[:space:]_.-]+на[[:space:]_.-]+оплату([[:space:]_.-]|№|$)'
     .'|[[:space:]_.-]*№|[[:space:]_.-]+[[:digit:]]|([.]pdf)?[[:space:]]*$)';
 
+const DIADOC_INVOICE_EXCLUSION_PREFIX='diadoc-invoice-ignore:';
+
+function diadoc_invoice_exclusions(): array {
+    return array_fill_keys(wquery('SELECT `key` FROM workspace_meta WHERE `key` LIKE ?',
+        [DIADOC_INVOICE_EXCLUSION_PREFIX.'%'])->fetchAll(PDO::FETCH_COLUMN),true);
+}
+
+function diadoc_invoice_exclusion_state(array $exclusions,int $document,?string $inn): array {
+    return [
+        'document'=>isset($exclusions[DIADOC_INVOICE_EXCLUSION_PREFIX.'document:'.$document]),
+        'inn'=>$inn!==null && isset($exclusions[DIADOC_INVOICE_EXCLUSION_PREFIX.'inn:'.$inn]),
+    ];
+}
+
+function diadoc_invoice_exclusion_sql(string $inn): string {
+    return "NOT EXISTS (SELECT 1 FROM workspace_meta exclusion WHERE exclusion.`key` IN (
+        CONCAT('".DIADOC_INVOICE_EXCLUSION_PREFIX."document:',d.id),
+        CONCAT('".DIADOC_INVOICE_EXCLUSION_PREFIX."inn:', $inn)))";
+}
+
 function diadoc_invoice_connection_condition(): string {
     $types="'".implode("','",DIADOC_INVOICE_CONNECTION_DOCUMENT_TYPES)."'";
     return "d.document_direction='Inbound' AND d.document_date>='".DIADOC_INVOICE_CONNECTION_FROM."'
