@@ -92,6 +92,21 @@ check_recognition($book['heading']==='СЧЕТ №' && $book['sellers']===[],
 $register=diadoc_original_invoice_xls($compound.$cell('Реестр к счёту № 9').$cell('Всего к оплате:'));
 check_recognition($register['heading']===null,'The bill reference in a register is not a standalone title');
 
+$register=diadoc_invoice_register_reference("ООО Поставщик\n   Реестр к счёту № 000352 от 11 декабря 2026г.\nКонтейнер");
+check_recognition($register===['number'=>'000352','date'=>'2026-12-11'],'The real register heading format preserves the invoice identifier and date');
+check_recognition(diadoc_invoice_register_reference("Реестр к счёту № 000352 от 31.02.2026")===null,
+    'Invalid register dates do not become attachment references');
+check_recognition(diadoc_invoice_register_reference("Реестр к счёту № 352 от 11.12.2026\nРеестр к счёту № 353 от 11.12.2026")===null,
+    'A register with more than one explicit reference is ambiguous');
+check_recognition(diadoc_invoice_register_reference("Автотранспорт согласно прилагаемого реестра")===null,
+    'A generic mention of an attachment is not a matching reference');
+check_recognition(diadoc_invoice_document_reference(['document_type'=>'Nonformalized','document_number'=>'352',
+    'document_date'=>'2026-12-12','invoice_title'=>'Счет на оплату № 352 от 11.12.2026'])===['number'=>'352','date'=>'2026-12-11'],
+    'The printed invoice date is independent of the delivery date');
+check_recognition(diadoc_invoice_document_reference(['document_type'=>'Nonformalized','document_number'=>'352',
+    'document_date'=>'2026-12-12','invoice_title'=>'document.pdf'])===null,
+    'Unstructured transport metadata alone does not establish a cross-message invoice reference');
+
 $scope=diadoc_original_invoice_candidate_condition();
 check_recognition(str_contains($scope,"d.document_date>='2026-12-09'"),
     'Only the document date controls the period of the recognition queue');

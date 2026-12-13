@@ -43,7 +43,7 @@
         const row=document.createElement('li');
         const preview=document.createElement('a');
         preview.textContent=file.format ? file.name+' · '+file.format : file.name;
-        preview.href=url({preview:file.index,version:item.archiveVersion});
+        preview.href=file.previewUrl??url({preview:file.index,version:item.archiveVersion});
         preview.target='_blank';
         preview.rel='noopener';
         preview.className='vitrine-cell-link';

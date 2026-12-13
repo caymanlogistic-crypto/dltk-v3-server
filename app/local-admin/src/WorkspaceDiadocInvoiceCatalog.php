@@ -14,11 +14,13 @@ function diadoc_invoice_catalog_query(bool $point=false): string {
         COALESCE(NULLIF(r.invoice_title,''),NULLIF(d.payload->>'$.Title','null'),'') AS title,
         NULLIF(d.payload->>'$.Title','null') AS provider_title,
         NULLIF(d.payload->>'$.CounteragentName','null') AS sender_name,
-        $partner AS partner,m.archive_version,r.seller_inn,r.seller_conflict
+        $partner AS partner,m.archive_version,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
+        d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata
         FROM diadoc_documents d$index
         JOIN diadoc_messages m USING (box_id,message_id)
         JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version
-          AND r.recognition_version=".DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION." AND r.is_invoice=1
+          AND r.recognition_version BETWEEN ".DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION." AND ".DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION."
+          AND r.is_invoice=1
         WHERE ".diadoc_original_invoice_candidate_condition();
 }
 
@@ -140,7 +142,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $document=diadoc_invoice_catalog_item($row,$inn,$name);
             if ($bucket==='unclassified') $document['exclusion']=$state;
             $preview=$document['archive'] ? diadoc_invoice_presentation_single($row) : null;
-            if ($preview!==null) {
+            if ($preview!==null && diadoc_invoice_related_register($row,$inn)===null) {
                 $key=$bucket==='terminals' ? 'id' : 'document';
                 $document['previewUrl']=app_url_path('/api/diadoc-invoices?'.http_build_query([
                     'tab'=>$bucket,$key=>$document['id'],'preview'=>$preview,'version'=>$document['archiveVersion'],
@@ -172,12 +174,14 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     $file=$_GET['file']??null;
     $preview=$_GET['preview']??null;
     $archive=($_GET['archive']??null)==='1';
-    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && !$archive) {
+    $register=$_GET['register']??null;
+    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && !$archive && $register===null) {
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,$directories));
     }
     $id=filter_var($_GET[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id || ($file!==null && (!is_string($file) || !ctype_digit($file)))
-        || ($preview!==null && (!is_string($preview) || !ctype_digit($preview) || $file!==null || $archive))) {
+        || ($preview!==null && (!is_string($preview) || !ctype_digit($preview) || $file!==null || $archive))
+        || ($register!==null && ($register!=='1' || $file!==null || $archive || $preview!==null))) {
         throw new ApiError('not_found','Входящий счёт не найден.',404);
     }
     $row=wquery(diadoc_invoice_catalog_query(true).' AND d.id=?',[$id])->fetch();
@@ -191,6 +195,19 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     }
     if ($preview!==null) diadoc_invoice_presentation_send($row,$bucket,(int)$preview,
         is_string($_GET['version']??null) ? $_GET['version'] : null);
+    $related=diadoc_invoice_related_register($row,$inn);
+    if ($register!==null) {
+        $version=is_string($_GET['version']??null) ? $_GET['version'] : '';
+        if (!hash_equals($row['archive_version'],$version)) throw new ApiError('archive_changed','Архив обновился. Откройте карточку заново.',409);
+        if (!$related) throw new ApiError('not_found','Связанный реестр не найден.',404);
+        diadoc_invoice_presentation_send($related,$bucket,(int)$related['archive_member'],
+            is_string($_GET['registerVersion']??null) ? $_GET['registerVersion'] : null);
+    }
     $item=diadoc_invoice_catalog_item($row,$inn,$name)+diadoc_invoice_presentation_files($row);
+    if ($related) {
+        $item['previews'][]=['name'=>'Реестр к счёту','original'=>false,'previewUrl'=>app_url_path('/api/diadoc-invoices?'.http_build_query([
+            'tab'=>$bucket,$key=>$id,'register'=>1,'version'=>$row['archive_version'],'registerVersion'=>$related['archive_version'],
+        ]))];
+    }
     json_response($bucket==='terminals' ? $item : ['document'=>$item]);
 }
