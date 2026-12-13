@@ -718,6 +718,13 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
+        if (($_GET['catalog']??null)==='invoice-templates' && ($_GET['tab']??null)==='base') {
+            require_once __DIR__.'/WorkspaceClientInvoices.php';
+            client_invoice_catalog();
+            header('Cache-Control: no-store');
+            $grid=client_invoice_base_grid();
+            json_response(workspace_preferences($grid,$method==='POST'?wbody():null)+['columns'=>$grid['columns']]);
+        }
         if (in_array($_GET['table']??null,['terminal-invoices','terminal-invoice-lines','terminal-received-invoices','diadoc-invoice-terminals'],true)) {
             require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
             header('Cache-Control: no-store');

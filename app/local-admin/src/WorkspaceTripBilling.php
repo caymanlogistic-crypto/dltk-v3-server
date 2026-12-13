@@ -7,7 +7,6 @@ require_once __DIR__.'/WorkspaceTripBillingTransport.php';
 
 const TRIP_BILLING_VIEW = 'client-billing';
 const TRIP_BILLING_PAGE_SIZE = 50;
-const TRIP_BILLING_TRANSPORT_EXTRAS = ['BO'=>'Простой','BR'=>'Тоннаж','BS'=>'Переадресация','BT'=>'Ставка переадресации'];
 const TRIP_BILLING_COLUMNS = ['A'=>'Рейс','B'=>'Дата загрузки','C'=>'Контейнер','D'=>'Клиент',
     'E'=>'Готовность','F'=>'Сумма клиенту','G'=>'Счёт 1С','H'=>'Черновик Диадока'];
 const TRIP_BILLING_WIDTHS = ['B'=>120,'C'=>143,'D'=>170,'E'=>242,'F'=>125,'G'=>146,'H'=>158];
@@ -102,26 +101,12 @@ function trip_billing_records(array $table,array $client,array $options=[]): arr
         WHERE $where ORDER BY $order$lock",$args)->fetchAll();
 }
 
-function trip_billing_mapping(): array {
-    $path=private_dir().'/trip-client-billing-products.json';
-    if (!is_file($path)) return [];
-    $raw=file_get_contents($path,false,null,0,65536);
-    $mapping=is_string($raw) ? json_decode($raw,true) : null;
-    if (!is_array($mapping)) {
-        throw new ApiError('billing_configuration','Проверьте настройку соответствий услуг и номенклатуры 1С.',503);
-    }
-    return $mapping;
-}
-
 function trip_billing_template(array $client): array {
     $state=client_invoice_state($client);
-    $details=$state['revision'] ? $state['template'] : $state['initial'];
-    if ($state['revision']) {
-        $details['templateKind']='individual';
-    } else {
-        $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
-        $details['templateKind']=isset($base['lines']) ? 'base' : 'history';
-    }
+    $individual=$state['templateKind']==='individual';
+    $details=$individual ? $state['template'] : $state['initial'];
+    $details['lines']=$state['invoiceLines'];
+    $details['templateKind']=$state['templateKind'];
     $buyers=(array)$state['buyers'];
     $buyer=$details['buyer']??'';
     if (!isset($buyers[$buyer])) {
@@ -131,7 +116,7 @@ function trip_billing_template(array $client): array {
         throw new ApiError('invalid_invoice','Проверьте КПП выбранного покупателя в карточке 1С.');
     }
     $refs=array_map(static fn(object $items): array=>(array)$items,$state['references']);
-    if (!$state['revision'] && empty($details['contract']) && count($refs['contracts'])===1) {
+    if (!$individual && empty($details['contract']) && count($refs['contracts'])===1) {
         $details['contract']=array_key_first($refs['contracts']);
     }
     foreach (['seller'=>'organizations','contract'=>'contracts','currency'=>'currencies'] as $field=>$catalog) {
@@ -184,17 +169,57 @@ function trip_billing_saved_by_record(array $ids): array {
     return $result;
 }
 
+function trip_billing_print_text(string $text,array $values): array {
+    $labels=['H'=>'H «Контейнер»','E'=>'E «Постановка»','K'=>'K «Адрес выгрузки»','F'=>'F «Дата рейса»','O'=>'O «АМ»'];
+    $prepared=[];
+    $missing=[];
+    foreach (TRIP_BILLING_TEXT_FIELDS as $token=>$fields) {
+        if (!str_contains($text,$token)) continue;
+        $parts=[];
+        foreach ($fields as $field) {
+            $raw=$values[$field]??'';
+            $value=trim((string)$raw);
+            if ($field==='F') {
+                $date=workspace_trip_date_key($raw);
+                $value=$date===null ? '' : (new DateTimeImmutable($date))->format('d.m.Y');
+            } elseif ($field==='O') {
+                $tractor=explode('/',$value,2)[0];
+                $plate=workspace_fleet_plate_format($tractor);
+                $value=$plate===null ? '' : (preg_replace('/\s+/u','',$plate)??$plate);
+            }
+            if (in_array($value,['','—','-'],true)) $missing[$field]=$labels[$field];
+            $parts[]=preg_replace('/\\R/u',' / ',$value)??$value;
+        }
+        $prepared[$token]=implode(' - ',$parts);
+    }
+    return ['text'=>strtr($text,$prepared),'missing'=>array_values($missing)];
+}
+
+function trip_billing_storage_sources(array $terminal,array $storage,array $scope,array $covered): array {
+    $split=(!isset($scope['BF']) && array_intersect_key($scope,TRIP_BILLING_STORAGE_PARTS))
+        || array_intersect_key($covered,TRIP_BILLING_STORAGE_PARTS);
+    if (!$split || !isset($terminal['BF']) || !$storage || array_sum($storage)!==$terminal['BF']) {
+        return [$terminal,$covered];
+    }
+    unset($terminal['BF']);
+    foreach (TRIP_BILLING_STORAGE_PARTS as $key=>[$column]) {
+        $terminal[$key]=$storage[$column];
+        if (isset($covered['BF'])) $covered[$key]=$covered['BF'];
+    }
+    return [$terminal,$covered];
+}
+
 function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null): array {
     if (!$records) return [];
     $numbers=array_map('intval',array_column($records,'row_num'));
-    $fields=array_fill_keys(['A','B','E','F','H','X','BL','DC','CU','CV','CY','CZ','DJ','DK','BF','BM','BN','BP','BQ',
+    $fields=array_fill_keys(['A','B','E','F','H','K','O','X','BL','DC','CU','CV','CY','CZ','DJ','DK','BF','BM','BN','BP','BQ',
         ...array_keys(TRIP_BILLING_TRANSPORT_EXTRAS),...WORKSPACE_TRIP_SERVICE_FIELDS],true);
     $projection=vitrine_data($numbers,false,$fields,$table,false,true);
     $values=array_column($projection['rows'],null,'rowIndex');
     $ids=array_map('intval',array_column($records,'id'));
     $claims=trip_billing_claims($ids);
     $saved=$draftId===null ? trip_billing_saved_by_record($ids) : [];
-    $mapping=trip_billing_mapping();
+    $mapping=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     $templateError='';
     try {
         $template=trip_billing_template($client);
@@ -202,6 +227,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $template=null;
         $templateError=$error->publicMessage;
     }
+    $fieldsByProduct=trip_billing_client_scope($mapping,$client['id'],$template['details']['tripSourceColumns']??[]);
     $byProduct=array_column($template['details']['lines']??[],null,'product');
     $products=client_invoice_products(array_keys($byProduct));
     $columns=array_column($table['columns'],'label','letter');
@@ -220,7 +246,13 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         }
         $gross=workspace_trip_amount_minor($v['X']??null);
         $terminalItems=$data['terminalItems']??[];
-        $terminal=$terminalItems['client']??[];
+        $covered=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
+        [$terminal,$covered]=trip_billing_storage_sources($terminalItems['client']??[],
+            $terminalItems['clientStorage']??[],$fieldsByProduct,$covered);
+        if (isset($terminal['BF']) && array_intersect_key($covered,TRIP_BILLING_STORAGE_PARTS)) {
+            $reason[]='Уточните раздельные суммы хранения по рейсу';
+            unset($terminal['BF']);
+        }
         $amounts=['X'=>$gross,...$terminal];
         foreach (TRIP_BILLING_TRANSPORT_EXTRAS as $key=>$label) {
             $amounts[$key]=workspace_trip_amount_minor($v[$key]??null);
@@ -230,7 +262,6 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $allClaims=array_filter($allClaims,static fn(string $key): bool=>trip_billing_service_group($key)==='terminal',ARRAY_FILTER_USE_KEY);
             $legacy=array_intersect_key($legacy,['terminal'=>true]);
         }
-        $covered=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
         $amounts=array_filter($amounts,static fn(?int $amount,string $key): bool=>
             !isset($covered[$key]) && !isset($legacy[trip_billing_service_group($key)]) && $amount!==null && $amount!==0,
             ARRAY_FILTER_USE_BOTH);
@@ -259,12 +290,16 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             if ($templateError!=='') $reason[]=$templateError;
         }
         $lines=[];
+        $printValues=$v;
+        if (!empty($data['tripUnloadPoints'])) {
+            $printValues['K']=implode(' / ',array_column($data['tripUnloadPoints'],'address'));
+        }
         foreach ($template===null ? [] : $amounts as $key=>$amount) {
             $label=match ($key) {
                 'X'=>'Перевозка', 'BF'=>'Хранение',
-                default=>TRIP_BILLING_TRANSPORT_EXTRAS[$key]??$columns[$key]??$key,
+                default=>TRIP_BILLING_STORAGE_PARTS[$key][1]??TRIP_BILLING_TRANSPORT_EXTRAS[$key]??$columns[$key]??$key,
             };
-            $product=$mapping[(string)$client['id']][$key]??$mapping['default'][$key]??null;
+            $product=$fieldsByProduct[$key]??null;
             $line=is_string($product) && isset($products[$product]) ? ($byProduct[$product]??null) : null;
             if ($line===null || $amount<0) {
                 $reason[]='Проверьте начисление и номенклатуру для «'.$label.'»';
@@ -276,7 +311,16 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
                 continue;
             }
             $price=workspace_trip_amount_label(workspace_trip_gross_to_net_minor($amount,(int)$vat));
-            $preset=['product'=>$product,'text'=>$line['text'],'quantity'=>'1','unit'=>$line['unit'],
+            $printed=trip_billing_print_text($line['text'],$printValues);
+            if ($printed['missing']) {
+                $reason[]='Для текста счёта заполните '.implode(', ',$printed['missing']);
+                continue;
+            }
+            if (mb_strlen($printed['text'])>1000) {
+                $reason[]='Сократите текст счёта до 1 000 знаков';
+                continue;
+            }
+            $preset=['product'=>$product,'text'=>$printed['text'],'quantity'=>'1','unit'=>$line['unit'],
                 'price'=>$price,'vat'=>$vat,'included'=>true];
             $lines[$id.':'.$key]=['record'=>$id,'row'=>$number,'service'=>$key,'original'=>$amount,
                 'basis'=>hash('sha256',wjson([$preset,$amount])),'line'=>$preset];

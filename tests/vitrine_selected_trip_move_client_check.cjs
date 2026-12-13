@@ -26,7 +26,7 @@ async function drop({selected,sourceDay=firstDay,selectedDay=firstDay,targetDay=
   const document={
     body:{dataset:{}},addEventListener(){},
     getElementById:name=>name==='vitrine-rows' ? rows : null,
-    querySelector:()=>({content:'test-csrf'}),
+    querySelector:selector=>selector==='meta[name="csrf-token"]' ? {content:'test-csrf'} : null,
   };
   const source={dataset:{rowNumber:'10',tripDate:sourceDay,rowToken:'first'}},
     second={dataset:{rowNumber:'11',tripDate:selectedDay,rowToken:'second'}};

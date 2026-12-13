@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceClientInvoices.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
 $first=['price'=>'1 250,50','quantity'=>'2','vat'=>'22'];
 $second=['price'=>'500','quantity'=>'1','vat'=>'22'];
@@ -19,13 +19,70 @@ $cases=[
 foreach ($cases as [$lines,$expected]) {
     if (client_invoice_totals($lines)!==$expected) throw new RuntimeException('Unexpected client invoice totals.');
 }
-$row=['id'=>1,'revision'=>2,'created_at'=>'2026-12-01 10:00:00',
-    'details'=>json_encode(['buyer'=>'buyer','seller'=>'seller','currency'=>'currency','lines'=>[
-        ['price'=>'','quantity'=>'1','vat'=>'22'],
-        ['price'=>'10','quantity'=>'1','vat'=>''],
-    ]],JSON_THROW_ON_ERROR)];
-$draft=client_invoice_draft_projection($row);
-if ($draft['totals']!==null || $draft['missing']!==['Цена в строке 1','НДС в строке 2']) {
-    throw new RuntimeException('Draft readiness must match the missing amounts and taxes.');
+$text='Организация автодоставки контейнера {контейнер} по маршруту {маршрут}';
+$marked=client_invoice_text_markup('<контейнер> {контейнер} (примечание) {неизвестно} {дата рейса}');
+if ($marked!=='&lt;контейнер&gt; <strong class="vitrine-invoice-token">{контейнер}</strong> (примечание) {неизвестно} <strong class="vitrine-invoice-token">{дата рейса}</strong>') {
+    throw new RuntimeException('Template display must escape literal text and mark only supported substitutions.');
 }
-echo "Client invoice totals checks passed.\n";
+$literal="{дата  рейса} {дата\nрейса}";
+if (client_invoice_text_markup($literal)!==$literal || trip_billing_print_text($literal,[])!==['text'=>$literal,'missing'=>[]]) {
+    throw new RuntimeException('Template display and billing must agree on exact placeholder spelling.');
+}
+$trip=['H'=>'RBGU4278585','E'=>'Электроугли','K'=>"Набережные Челны\nКазань"];
+if (trip_billing_print_text($text,$trip)!==[
+    'text'=>'Организация автодоставки контейнера RBGU4278585 по маршруту Электроугли - Набережные Челны / Казань',
+    'missing'=>[],
+]) throw new RuntimeException('Unexpected trip wording for an invoice.');
+if (trip_billing_print_text($text,['H'=>'RBGU4278585','E'=>'Электроугли','K'=>'—'])['missing']!==['K «Адрес выгрузки»']) {
+    throw new RuntimeException('A missing route endpoint must block preparation of the invoice.');
+}
+if (trip_billing_print_text('Терминальная обработка контейнера {контейнер}',$trip)!==
+    ['text'=>'Терминальная обработка контейнера RBGU4278585','missing'=>[]]
+    || trip_billing_print_text('Текст вручную',[])!==['text'=>'Текст вручную','missing'=>[]]) {
+    throw new RuntimeException('Unreferenced trip fields must remain optional.');
+}
+$transportText=$text.', {дата рейса}, {госномер}';
+if (trip_billing_print_text($transportText,$trip+['F'=>'24.11.26','O'=>'У 498 ОЕ 48 / АА1234 77'])!==[
+    'text'=>'Организация автодоставки контейнера RBGU4278585 по маршруту Электроугли - Набережные Челны / Казань, 24.11.2026, У498ОЕ48',
+    'missing'=>[],
+] || trip_billing_print_text($transportText,$trip+['F'=>'—','O'=>'АА1234 77'])['missing']!==['F «Дата рейса»','O «АМ»']) {
+    throw new RuntimeException('An invoice must use the trip date and the tractor plate from their standard fields.');
+}
+$claim=['draft_id'=>73];
+$storage=['BC'=>120000,'BE'=>430000];
+$scope=['BF_SVH'=>'svh','BF_TERMINAL'=>'terminal'];
+[$parts,$coverage]=trip_billing_storage_sources(['BF'=>550000,'BK'=>100000],$storage,$scope,['BF'=>$claim]);
+if ($parts!==['BK'=>100000,'BF_SVH'=>120000,'BF_TERMINAL'=>430000]
+    || $coverage!==['BF'=>$claim,'BF_SVH'=>$claim,'BF_TERMINAL'=>$claim]) {
+    throw new RuntimeException('An old combined storage claim must cover both new billing sources.');
+}
+[$parts,$coverage]=trip_billing_storage_sources(['BF'=>550000],$storage,['BF'=>'old'],['BF_SVH'=>$claim]);
+if ($parts!==['BF_SVH'=>120000,'BF_TERMINAL'=>430000] || $coverage!==['BF_SVH'=>$claim]) {
+    throw new RuntimeException('Do not recombine storage after a period has been billed.');
+}
+[$parts]=trip_billing_storage_sources(['BF'=>550000],$storage,['BF'=>'old'],[]);
+if ($parts!==['BF'=>550000]) throw new RuntimeException('The old combined source must remain available.');
+$mappings=['default'=>['X'=>'transport','BO'=>'delay','BS'=>'reroute','BT'=>'reroute'],'38'=>['BK'=>'handling']];
+$clientFields=['delay'=>[],'reroute'=>['BT'],'seal'=>['DN']];
+if (trip_billing_client_scope($mappings,38,$clientFields)!==['BK'=>'handling','X'=>'transport','BT'=>'reroute','DN'=>'seal']
+    || trip_billing_client_scope($mappings,39,[])!==$mappings['default']) {
+    throw new RuntimeException('An individual source override must only affect that client and keep unrelated charges.');
+}
+$baseLines=[
+    ['product'=>'transport','text'=>'Текст из базового','vat'=>'22','included'=>true],
+    ['product'=>'crane','text'=>'Кран из базового','vat'=>'22','included'=>false],
+];
+$individualLines=[
+    ['product'=>'transport','text'=>'Текст клиента','vat'=>'20','included'=>false],
+    ['product'=>'seal','text'=>'Пломба для клиента','vat'=>'22','included'=>true],
+];
+if (client_invoice_inherited_lines($individualLines,$baseLines)!==[...$individualLines,$baseLines[1]]
+    || client_invoice_inherited_lines([],$baseLines)!==$baseLines
+    || client_invoice_inherited_lines($individualLines,[])!==$individualLines) {
+    throw new RuntimeException('Invoice services use the whole individual line or fall back to the base line by product.');
+}
+if (client_invoice_ordered_lines([...$individualLines,$baseLines[1]],['gone','crane','transport'])
+    !==[$baseLines[1],...$individualLines]) {
+    throw new RuntimeException('Individual ordering must include inherited lines and keep unmatched lines.');
+}
+echo "Client invoice totals, wording, and billing sources checks passed.\n";
