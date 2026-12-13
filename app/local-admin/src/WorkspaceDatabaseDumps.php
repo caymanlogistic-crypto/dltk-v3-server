@@ -49,7 +49,7 @@ function database_dump_date(string $group,string $name): ?DateTimeImmutable {
 }
 
 function database_dump_cutoff(string $group,DateTimeImmutable $now): DateTimeImmutable {
-    if ($group==='hourly') return $now->sub(new DateInterval('P7D'));
+    if ($group==='hourly') return $now->sub(new DateInterval('P4D'));
     $month=$now->modify('first day of this month')->modify('-3 months');
     return $month->setDate((int)$month->format('Y'),(int)$month->format('m'),
         min((int)$now->format('j'),(int)$month->format('t')))->setTime(0,0);
