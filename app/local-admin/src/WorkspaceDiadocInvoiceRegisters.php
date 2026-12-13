@@ -86,14 +86,83 @@ function diadoc_invoice_register_store(array $row,?array $register): void {
             $register['seller'],$register['total'],$register['index']]);
 }
 
+function diadoc_invoice_package_document_ids(array $documents,string $message): ?array {
+    $entities=[];
+    foreach ($documents as $document) {
+        if (!is_array($document) || integration_diadoc_id($document['MessageId']??null)!==$message) return null;
+        $id=integration_diadoc_id($document['EntityId']??null);
+        if ($id===null || isset($entities[$id])) return null;
+        $entities[$id]=true;
+    }
+    return array_keys($entities);
+}
+
+function diadoc_invoice_package_upd_register(array $invoice,array $manifest,string $inn,?int $total): array {
+    if (integration_diadoc_id($manifest['MessageId']??null)!==$invoice['message_id']) return [false,null];
+    $byId=[];
+    foreach ($manifest['Entities']??[] as $entity) {
+        $id=integration_diadoc_id($entity['EntityId']??null);
+        if ($id===null || isset($byId[$id])) return [true,null];
+        $byId[$id]=$entity;
+    }
+    $bill=$byId[$invoice['entity_id']]??[];
+    $links=$bill['DocumentInfo']['InitialDocumentIds']??[];
+    if (!is_array($links)) return [true,null];
+    $initial=diadoc_invoice_package_document_ids($links,$invoice['message_id']);
+    if (!$initial) return [false,null];
+    if (count($initial)!==1) return [true,null];
+    $upd=$byId[$initial[0]]??[];
+    if (($upd['AttachmentType']??null)!=='UniversalTransferDocument') return [false,null];
+    $subordinates=$upd['DocumentInfo']['SubordinateDocumentIds']??[];
+    if (!is_array($subordinates)) return [true,null];
+    $source=diadoc_invoice_package_document_ids($subordinates,$invoice['message_id']);
+    if ($source===null || count($source)!==2 || !in_array($invoice['entity_id'],$source,true)) return [true,null];
+    $id=($source[0]===$invoice['entity_id'] ? $source[1] : $source[0]);
+    $register=$byId[$id]??[];
+    $registerLinks=$register['DocumentInfo']['InitialDocumentIds']??[];
+    if (($register['EntityType']??null)!=='Attachment' || ($register['AttachmentType']??null)!=='Nonformalized'
+        || !empty($register['ParentEntityId']) || !is_array($registerLinks)
+        || diadoc_invoice_package_document_ids($registerLinks,$invoice['message_id'])!==$initial) return [true,null];
+    $name=trim($register['FileName']??'');
+    $title=trim($register['DocumentInfo']['Title']??'');
+    if (!preg_match('~^реестр(?:[^\p{L}\d]|$)~iu',$name) && !preg_match('~^реестр(?:[^\p{L}\d]|$)~iu',$title)) return [true,null];
+    $explicit=diadoc_invoice_register_reference($title);
+    if ($explicit!==null && $explicit!==diadoc_invoice_document_reference($invoice)) return [true,null];
+    $sellers=diadoc_original_invoice_metadata_sellers($upd['DocumentInfo']);
+    $updTotal=diadoc_invoice_metadata_total($upd['DocumentInfo']);
+    if (($sellers && $sellers!==[$inn]) || ($total!==null && $updTotal!==null && $total!==$updTotal)) return [true,null];
+    return [true,$id];
+}
+
+function diadoc_invoice_package_register(array $invoice,string $inn,?int $total): array {
+    $initial=json_decode($invoice['initial_documents']??'[]',true);
+    if (!$initial || !($zip=diadoc_invoice_connection_open_archive($invoice))) return [false,null];
+    try {
+        $data=$zip->getFromName('diadoc-message.json',2_000_000);
+        $manifest=is_string($data) ? json_decode($data,true) : null;
+        if (!is_array($manifest)) return [false,null];
+        [$found,$id]=diadoc_invoice_package_upd_register($invoice,$manifest,$inn,$total);
+        if ($id===null) return [$found,null];
+        $register=['entity_id'=>$id]+$invoice;
+        foreach (diadoc_invoice_connection_members($register,$zip) as $index=>$member) {
+            if ($member[2] && diadoc_invoice_presentation_kind($zip,$index,$member)!==null) {
+                return [true,['archive_member'=>$index]+$register];
+            }
+        }
+        return [true,null];
+    } finally { $zip->close(); }
+}
+
 function diadoc_invoice_related_register(array $invoice,?string $inn): ?array {
     $reference=diadoc_invoice_document_reference($invoice);
     $partner=integration_diadoc_id($invoice['partner']??null);
-    if ($reference===null || $partner===null || $inn===null || $invoice['seller_conflict']) return null;
+    if ($partner===null || $inn===null || $invoice['seller_conflict']) return null;
     $total=diadoc_invoice_metadata_total([
         'Metadata'=>json_decode($invoice['document_metadata']??'[]',true)??[],
         'ProformaInvoiceMetadata'=>json_decode($invoice['proforma_metadata']??'{}',true)??[],
     ]);
+    [$structured,$register]=diadoc_invoice_package_register($invoice,$inn,$total);
+    if ($structured || $reference===null) return $register;
     $rows=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,r.archive_version,r.archive_member
         FROM diadoc_invoice_registers r JOIN diadoc_documents d ON d.id=r.document_id AND d.box_id=r.box_id
         JOIN diadoc_messages m ON m.box_id=d.box_id AND m.message_id=d.message_id AND m.archive_version=r.archive_version

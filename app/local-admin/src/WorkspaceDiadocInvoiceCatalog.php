@@ -15,7 +15,8 @@ function diadoc_invoice_catalog_query(bool $point=false): string {
         NULLIF(d.payload->>'$.Title','null') AS provider_title,
         NULLIF(d.payload->>'$.CounteragentName','null') AS sender_name,
         $partner AS partner,m.archive_version,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
-        d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata
+        d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
+        d.payload->'$.InitialDocumentIds' AS initial_documents
         FROM diadoc_documents d$index
         JOIN diadoc_messages m USING (box_id,message_id)
         JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version

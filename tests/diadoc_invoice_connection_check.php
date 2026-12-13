@@ -102,4 +102,41 @@ try {
     unlink($path);
 }
 
+$message=str_repeat('a',32);
+$billId=str_repeat('b',32);
+$registerId=str_repeat('c',32);
+$updId=str_repeat('d',32);
+$otherId=str_repeat('e',32);
+$basis=static fn(string $id): array=>['EntityId'=>$id,'MessageId'=>$message];
+$invoice=['message_id'=>$message,'entity_id'=>$billId,'document_type'=>'ProformaInvoice','document_number'=>'93',
+    'document_date'=>'2026-12-10','invoice_title'=>'Счёт №93 от 10.12.2026'];
+$manifest=['MessageId'=>$message,'Entities'=>[
+    ['EntityId'=>$updId,'EntityType'=>'Attachment','AttachmentType'=>'UniversalTransferDocument',
+        'DocumentInfo'=>['SubordinateDocumentIds'=>[$basis($billId),$basis($registerId)],'Metadata'=>[['Key'=>'SellerInn','Value'=>'1234567894']]]],
+    ['EntityId'=>$billId,'EntityType'=>'Attachment','AttachmentType'=>'ProformaInvoice',
+        'DocumentInfo'=>['InitialDocumentIds'=>[$basis($updId)]]],
+    ['EntityId'=>$registerId,'EntityType'=>'Attachment','AttachmentType'=>'Nonformalized','FileName'=>'Реестр.pdf',
+        'DocumentInfo'=>['InitialDocumentIds'=>[$basis($updId)]]],
+    ['EntityId'=>$otherId,'EntityType'=>'Attachment','AttachmentType'=>'Nonformalized','FileName'=>'Реестр.pdf'],
+]];
+$related=static fn(array $source,string $inn='1234567894'): array=>diadoc_invoice_package_upd_register($invoice,$source,$inn,null);
+check_invoice_connection($related($manifest)===[true,$registerId],
+    'Mutual links to exactly one common UPD select the related register regardless of other matching filenames');
+$ambiguous=$manifest;
+$ambiguous['Entities'][0]['DocumentInfo']['SubordinateDocumentIds'][]=$basis($otherId);
+$ambiguous['Entities'][3]['DocumentInfo']['InitialDocumentIds']=[$basis($updId)];
+check_invoice_connection($related($ambiguous)===[true,null],'A single UPD with two potential registers is not assigned automatically');
+$ambiguous['Entities'][3]['AttachmentType']='ProformaInvoice';
+check_invoice_connection($related($ambiguous)===[true,null],'A single UPD with two payable invoices is not assigned automatically');
+$oneWay=$manifest;
+$oneWay['Entities'][2]['DocumentInfo']['InitialDocumentIds']=[];
+check_invoice_connection($related($oneWay)===[true,null],'An unreciprocated link does not establish a register');
+$otherMessage=$manifest;
+$otherMessage['Entities'][0]['DocumentInfo']['SubordinateDocumentIds'][1]['MessageId']=str_repeat('f',32);
+check_invoice_connection($related($otherMessage)===[true,null],'Only entities of the selected message can satisfy the UPD relationship');
+$wrongTitle=$manifest;
+$wrongTitle['Entities'][2]['DocumentInfo']['Title']='Реестр к счёту №94 от 10.12.2026';
+check_invoice_connection($related($wrongTitle)===[true,null],'A different explicit reference blocks matching even with UPD links');
+check_invoice_connection($related($manifest,'3333333330')===[true,null],'A different supplier INN blocks UPD linking');
+
 echo "Diadoc bill titles, inclusive start, party scope and archive membership passed.\n";
