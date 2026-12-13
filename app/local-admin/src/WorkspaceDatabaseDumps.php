@@ -12,6 +12,27 @@ function database_dump_now(): DateTimeImmutable {
 
 function database_dump_directory(?string $group=null): string {
     $root=private_dir().'/'.DATABASE_DUMP_STORAGE;
+    $configured=trim(runtime_config()['DATABASE_DUMP_DIR']??'');
+    if ($configured!=='') {
+        $path=str_replace('\\','/',$configured);
+        $absolute=PHP_OS_FAMILY==='Windows' ? preg_match('~^[A-Za-z]:/~',$path) : str_starts_with($path,'/');
+        $resolved=$absolute && !is_link($path) && is_dir($path) ? realpath($path) : false;
+        $public=realpath(__DIR__.'/../public');
+        if ($resolved===false || $public===false) {
+            throw new ApiError('dump_storage','Хранилище резервных копий недоступно.',503);
+        }
+        $canonical=static fn(string $directory): string=>rtrim(str_replace('\\','/',$directory),'/').'/';
+        $target=$canonical($resolved);
+        $webRoot=$canonical($public);
+        if (PHP_OS_FAMILY==='Windows') {
+            $target=strtolower($target);
+            $webRoot=strtolower($webRoot);
+        }
+        if (str_starts_with($target,$webRoot)) {
+            throw new ApiError('dump_storage','Хранилище резервных копий недоступно.',503);
+        }
+        $root=$resolved;
+    }
     return $group===null ? $root : $root.'/'.$group;
 }
 
