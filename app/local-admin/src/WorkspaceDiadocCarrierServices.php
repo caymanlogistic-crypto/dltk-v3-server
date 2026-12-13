@@ -47,9 +47,9 @@ function diadoc_carrier_rate_proposals(array $reading): array {
         $amount=$service['amountMinor']??null;
         if (!preg_match('/^[A-Z]{4}[0-9]{7}$/D',$container)) continue;
         $ambiguous=false;
-        if ($date===null) diadoc_carrier_invoice_position_date($service['label']??'',$ambiguous);
-        if ($ambiguous || $dateTo!==$date) {
-            $uncertainDates[$container][]=$dateTo<$date ? [null,null] : [$date,$dateTo];
+        $labelDate=$date===null ? diadoc_carrier_invoice_position_date($service['label']??'',$ambiguous) : null;
+        if ($ambiguous || $labelDate!==null || $dateTo!==$date) {
+            $uncertainDates[$container][]=$dateTo<$date ? [null,null] : [$date??$labelDate,$dateTo??$labelDate];
             continue;
         }
         if ($date===null) $undatedContainers[$container]=true;
@@ -88,7 +88,8 @@ function diadoc_carrier_rate_proposals(array $reading): array {
 }
 
 function diadoc_carrier_mkad_service(string $label): bool {
-    return preg_match('/^(?:пробег|перепробег|выезд|доставка(?:\h+контейнера)?)\h+за\h+мкад(?:\h*,?\h*руб\.?)?$/iuD',
+    return preg_match('/^(?:пробег|перепробег|выезд|доставка(?:\h+контейнера)?)\h+за\h+мкад(?:\h*,?\h*руб\.?)?'
+        .'(?:[\h,;]+дата\h+(?:рейса|перевозки|загрузки|погрузки|вывоза)\h*[:№]?\h*\d{2}\.\d{2}\.\d{4})*$/iuD',
         trim($label))===1;
 }
 
@@ -160,7 +161,8 @@ function diadoc_carrier_raw_vat_services(string $text): array {
         // The printed unit price can be rounded to cents before multiplication.
         if (abs($quantity*$price-$net)>intdiv($quantity,2)
             || $tax!==intdiv($net*(int)$match['vat']+50,100)) return [];
-        $services[]=diadoc_carrier_service_item(trim($match['label']),$gross,$match['container'],null,'invoice');
+        $label=trim($match['label']);
+        $services[]=diadoc_carrier_service_item($label,$gross,$match['container'],diadoc_carrier_invoice_position_date($label),'invoice');
         $netTotal+=$net;
         $taxTotal+=$tax;
         $offset+=strlen($match[0]);
