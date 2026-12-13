@@ -16,6 +16,7 @@ function workspace_column_filter_columns(array $grid): array {
 
 function workspace_column_filter_prefix(array $grid): string {
     $scope=$grid['id'] ? 'table-'.$grid['id'] : (isset($grid['catalogId']) ? 'catalog-'.$grid['catalogId'] : $grid['slug']);
+    if (($grid['tripView']??null)==='ezz') $scope.='-ezz';
     return 'column-filter:'.workspace_current_user()['id'].':'.$scope.':';
 }
 
@@ -241,6 +242,12 @@ function workspace_column_filters_endpoint(string $method): never {
     require_once __DIR__.'/Vitrine.php';
     $directory=vitrine_directory_requested();
     $grid=$directory===null ? workspace_table() : workspace_directory_grid_model($directory);
+    $archive=($_GET['archive']??null)==='1';
+    $ezz=$directory===null && workspace_ezz_requested($grid);
+    if ($ezz) {
+        workspace_ezz_require($grid,$archive);
+        $grid=workspace_trip_view_layout($grid,'ezz');
+    }
     $body=$method==='POST' ? wbody() : [];
     $field=$method==='POST' ? ($body['column']??null) : ($_GET['column']??null);
     header('Cache-Control: no-store');
@@ -253,10 +260,10 @@ function workspace_column_filters_endpoint(string $method): never {
         throw new ApiError('invalid_column','Для этого столбца фильтр недоступен.',403);
     }
     if ($method==='GET') {
-        $archive=($_GET['archive']??null)==='1';
         $options=[];
         if ($directory===null) {
-            $ids=workspace_manifest($grid,$archive,fullPeriod:true,ignoreToolbar:true);
+            $ids=$ezz ? workspace_ezz_allowed_rows($grid,true)
+                : workspace_manifest($grid,$archive,fullPeriod:true,ignoreToolbar:true);
             $values=workspace_column_filter_table_values($grid,$ids,$archive,[$field=>true]);
         } else {
             $data=workspace_directory_grid_data($directory,complete:true,ignoreToolbar:true);
