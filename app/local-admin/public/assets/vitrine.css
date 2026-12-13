@@ -5390,19 +5390,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   .analytics-page .ws-main { padding-inline:10px; }
 }
 
-.vitrine .vitrine-table th[data-international-legend="green"] .vitrine-column-label {
-  background:var(--vitrine-preset-green);
-  color:var(--vitrine-preset-green-ink,var(--text-main));
-}
 .vitrine .vitrine-table th[data-international-legend="blue"] .vitrine-column-label {
   background:var(--vitrine-preset-blue);
   color:var(--vitrine-preset-blue-ink,var(--text-main));
 }
-.vitrine .vitrine-table th[data-international-legend="yellow"] .vitrine-column-label {
-  background:var(--vitrine-preset-yellow);
-  color:var(--vitrine-preset-yellow-ink,var(--text-main));
-}
-
 .vitrine .vitrine-editor:has([data-international-components]) {
   max-block-size:calc(100dvh - 20px);
   overflow:auto;

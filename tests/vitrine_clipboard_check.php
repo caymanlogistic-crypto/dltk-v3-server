@@ -604,6 +604,14 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
 
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalRegisters.php';
 $internationalColumns=array_column(workspace_international_register_columns('main'),null,'letter');
+$internationalColors=[];
+foreach ($internationalColumns as $column) {
+    if (isset($column['colorGroup'])) $internationalColors[$column['colorGroup']][]=$column['displayLetter'];
+}
+verify($internationalColors['yellow']===['AF','AG','AH'] &&
+    $internationalColors['green']===['AI','AJ','AK','AL','AM','AN','AO','AP','AQ','AR','AS'] &&
+    array_column(workspace_international_register_columns('req'),'colorGroup')===[],
+    'Only the approved International main columns carry the green and yellow fills');
 verify($internationalColumns['AC']['displayLetter']==='AB' &&
     $internationalColumns['AC']['label']==='ATA (ETA другим цветом/шрифтом)' &&
     !isset($internationalColumns['AC']['colorGroup']) &&
