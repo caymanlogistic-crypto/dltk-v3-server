@@ -29,7 +29,7 @@
     ['Груз',['cargoName','cargoPlaces','gross','net']],
     ['Транспорт и время',['driver','vehicle','trailer','loadingPlan']],
     ['Реквизиты сторон',['consignorInn','consignorKpp','consignorEdo','carrierInn','carrierKpp','carrierEdo',
-      'consigneeInn','consigneeKpp','consigneeEdo','customer','customerInn','customerKpp','customerContract',
+      'consigneeInn','consigneeKpp','consigneeEdo','customer','customerInn','customerKpp','customerEdo','customerContract',
       'consignorPhone','carrierPhone','consigneePhone','customerPhone'],true],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
       'cargoCondition','package','seal','weightMethod'],true],
@@ -55,7 +55,7 @@
     consignorInn:'ИНН отправителя', consignorKpp:'КПП отправителя', consignorEdo:'ID ЭДО отправителя',
     consignorPhone:'Тел. отправителя', carrierPhone:'Тел. перевозчика',
     consigneeInn:'ИНН получателя', consigneeKpp:'КПП получателя', consigneeEdo:'ID ЭДО получателя',
-    consigneePhone:'Тел. получателя', customerPhone:'Тел. заказчика',
+    consigneePhone:'Тел. получателя', customerPhone:'Тел. заказчика', customerEdo:'ID ЭДО заказчика',
     loadingParty:'Кто грузит', weightMethod:'Метод взвешивания',
     originRegion:'Регион погрузки', originCity:'Город погрузки', originStreet:'Улица погрузки', originBuilding:'Дом погрузки',
     destinationRegion:'Регион выгрузки', destinationCity:'Город выгрузки', destinationStreet:'Улица выгрузки', destinationBuilding:'Дом выгрузки',
@@ -320,7 +320,8 @@
       const visible = names.filter(name=>result.fields[name]);
       for (const name of visible) block.append(renderField(state,name,result.fields[name]));
       if (names.includes('forwarder') && result.fields.observers) {
-        const rows = result.observers.map(({label,inn,operator})=>[label,inn && !label.includes(inn) ? inn : '',operator]);
+        const rows = result.observers.map(({label,inn,kpp,operator,participantId})=>[label,
+          inn && !label.includes(inn) ? 'ИНН '+inn : '',kpp && !label.includes(kpp) ? 'КПП '+kpp : '',operator,participantId]);
         const observers = disclosureList('Наблюдатели ('+rows.length+')',rows,false);
         observers.dataset.etrnObservers = '';
         observers.append(node('p','Добавляются в «Основном», столбец AG.'));
@@ -341,7 +342,7 @@
     const trailer = Boolean(value('trailer'));
     const driverInn = Boolean(value('driverInn'));
     const inactive = new Set([
-      ...(!customer ? ['customer','customerInn','customerKpp','customerContract','customerPhone'] : []),
+      ...(!customer ? ['customer','customerInn','customerKpp','customerEdo','customerContract','customerPhone'] : []),
       ...(!trailer ? ['trailer','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity'] : []),
       ...(driverInn ? ['driverLicenseSeries','driverLicenseNumber','driverLicenseDate'] : ['driverInn']),
       ...(value('loaderMode')!=='2' ? ['loaderName','loaderInn','loaderPhone'] : []),

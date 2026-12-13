@@ -107,6 +107,60 @@ $loading=['vehicles'=>['currentVehicle'=>['vehicle'=>['registrationNumber'=>'Т9
 expect_etrn(workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 13.12.26','T 974 BK 997'),'Loading day in Moscow and normalized vehicle');
 expect_etrn(!workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 12.12.26','T 974 BK 997'),'Different loading day');
 expect_etrn(!workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 13.12.26','T 111 BK 997'),'Different assigned vehicle');
+expect_etrn(workspace_trip_etrn_license_fields('10 20 № 000123','01.06.2022')===['driverLicenseSeries'=>'1020',
+    'driverLicenseNumber'=>'000123','driverLicenseDate'=>'2022-06-01'],'Keep a numerical license and leading zero');
+expect_etrn(workspace_trip_etrn_license_fields('АБ 00001234','01.06.2022')===['driverLicenseSeries'=>'АБ',
+    'driverLicenseNumber'=>'00001234','driverLicenseDate'=>'2022-06-01'],'Keep a letter series and the entire number');
+expect_etrn(workspace_trip_etrn_license_fields('неоднозначный номер','01.06.2022')===['driverLicenseDate'=>'2022-06-01'],
+    'A known license issue date is independent of parsing the number');
+$address='127000, Москва, ул. Учебная, д. 7, стр. 2';
+$building=['address'=>'127000, г Москва, ул Учебная, д 7 стр 2','fias_level'=>'8','fias_id'=>'qa-house',
+    'house'=>'7','block'=>'2','block_type'=>'стр','postal_code'=>'127000','region_kladr_id'=>'7700000000000',
+    'city'=>'г Москва','settlement'=>null,'street'=>'ул Учебная'];
+expect_etrn(workspace_trip_etrn_address_details($address,[$building])===['Zip'=>'127000','Region'=>'77',
+    'City'=>'г Москва','Street'=>'ул Учебная','Building'=>'7 стр 2'],'Resolve an exact normalized address');
+$withDistrict=['address'=>'127000, город Москва, Учебный район, улица Учебная, дом 7 строение 2',
+    'city_district'=>'Учебный район']+$building;
+expect_etrn(workspace_trip_etrn_address_details($address,[$withDistrict])===workspace_trip_etrn_address_details($address,[$building]),
+    'DaData may add a separately identified administrative district');
+expect_etrn(workspace_trip_etrn_address_details(str_replace('Москва,','Москва, Другой район,',$address),[$withDistrict])===[],
+    'An explicit different district is not an address match');
+expect_etrn(workspace_trip_etrn_address_details($address,[['address'=>str_replace('д 7','д 8',$building['address'])]+$building])===[],
+    'A different house is not an address match');
+expect_etrn(workspace_trip_etrn_address_details($address,[$building,['fias_id'=>'qa-other-house']+$building])===[],
+    'Different building identities are ambiguous');
+$tripRow=['values_json'=>wjson(['F'=>'12.12.26','H'=>'TSTU0000001','E'=>'Учебный терминал','K'=>'Учебная выгрузка'])];
+$route=['deliveries'=>['Учебная выгрузка']];
+$earlier=['number'=>'TSTU0000001','orderNumber'=>'','orderDate'=>'','origin'=>$address,'destination'=>'Учебная выгрузка','waybillDate'=>'',
+    'originZip'=>'127000','destinationZip'=>''];
+$manual=['number'=>'ТН-123','orderNumber'=>'ЗАКАЗ-456','waybillDate'=>'2026-12-12','origin'=>'Уточнённый адрес'];
+$stamps=workspace_trip_etrn_manual_sources($earlier,$tripRow,$route);
+$later=array_replace($earlier,['waybillDate'=>'2026-12-14','orderNumber'=>'TSTU0000001','orderDate'=>'2026-12-12',
+    'originRegion'=>'77','originCity'=>'г Москва','originStreet'=>'ул Учебная','originBuilding'=>'7 стр 2',
+    'loadingTimezone'=>'+03:00','loaderMode'=>'1']);
+[$values,$prior]=workspace_trip_etrn_effective_fields($later,workspace_trip_etrn_manual_sources($later,$tripRow,$route),
+    $manual,['manualSources'=>$stamps]);
+expect_etrn(array_diff_assoc($manual,$values)===[] && $prior===[],
+    'Date and address enrichment must preserve manual fields for the same trip and terminal');
+
+$columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],['P','R','U','U2','F','H','B','S','DX','DP','DC']);
+$layout=workspace_trip_view_layout(['slug'=>'vyvoz','columns'=>$columns],'etrn');
+$keys=array_column($layout['columns'],'letter');
+expect_etrn(array_slice($keys,0,6)===WORKSPACE_TRIP_VIEW_COLUMNS['etrn'] && count($keys)===13,
+    'All source columns may be selected in the ETrN layout');
+expect_etrn($layout['defaultHiddenColumns']===['P','R','U','U2','DX','DP','DC'],'The original ETrN defaults are kept');
+expect_etrn(count(array_filter($layout['columns'],static fn(array $column): bool=>$column['readOnly'] && !$column['export']))===13,
+    'The ETrN projection is read-only');
+$old=workspace_upgrade_grid_preferences($layout,['settings'=>['order'=>['F','DW','H','B','S','DY'],'hidden'=>['B']]],true);
+expect_etrn($old['settings']['hidden']===['B',...$layout['defaultHiddenColumns']],'Older personal layouts hide newly offered columns');
+
+$query=$_GET;
+$_GET=['tripView'=>'etrn'];
+expect_etrn(array_column(workspace_project_trip_api_columns($layout['columns']),'letter')===WORKSPACE_TRIP_VIEW_COLUMNS['etrn'],
+    'An open tab with previous assets retains the six-column API response');
+$_GET['tripEtrnAllColumns']='1';
+expect_etrn(workspace_project_trip_api_columns($layout['columns'])===$layout['columns'],'New tabs can connect every offered column');
+$_GET=$query;
 
 $inn='7700000001';
 $kpp='770001001';
@@ -137,6 +191,25 @@ $request=static function(string $path,array $params,?array $body=null) use ($inn
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2BM',$request,static fn()=>[])==='2BM-EXAMPLE','Direct Diadoc lookup');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['training-box'])==='2SB-EXAMPLE','Roaming lookup');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['box1','box2'])==='','Ambiguous own box');
+expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'',$request,static fn()=>['training-box'])==='','A second operator across both searches is ambiguous');
+expect_etrn(workspace_trip_etrn_diadoc_search($inn,'','2BM',$request,static fn()=>[])==='','A company requires an exact branch before lookup');
+$sameParticipant=static fn(string $path): array=>$path==='/GetOrganizationsByInnKpp'
+    ? ['Organizations'=>[['FnsParticipantId'=>'2SB-example']+$party]]
+    : ['Status'=>'OkFnsParticipantSearchStatus','Participants'=>[['FnsParticipantId'=>'2SB-EXAMPLE']+$party]];
+expect_etrn(strtoupper(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$sameParticipant,static fn()=>['training-box']))==='2SB-EXAMPLE',
+    'Case differences across searches describe the same participant');
+$denied=static fn(string $path): array=>$path==='/GetOrganizationsByInnKpp'
+    ? ['Organizations'=>[$party]] : ['Status'=>'NotAllowedFnsParticipantSearchStatus','Participants'=>[]];
+expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'',$denied,static fn()=>['training-box'])==='','A restricted FNS result cannot prove uniqueness');
+$observerId=['FnsParticipantId'=>'2SB-EXAMPLE']+$party;
+$oneBox=[['BoxIdGuid'=>'00000000-0000-4000-8000-000000000001']];
+expect_etrn(workspace_trip_etrn_diadoc_observer_id([$observerId+['Boxes'=>$oneBox]],$inn,$kpp,'2SB')==='2SB-EXAMPLE',
+    'The observer lookup and T1 use the same verified box');
+expect_etrn(workspace_trip_etrn_diadoc_observer_id([$observerId],$inn,$kpp,'2SB')==='',
+    'A participant without a confirmed box is insufficient for an observer');
+expect_etrn(workspace_trip_etrn_diadoc_observer_id([$observerId+['Boxes'=>[...$oneBox,
+    ['BoxIdGuid'=>'00000000-0000-4000-8000-000000000002']]]],$inn,$kpp,'2SB')==='',
+    'One participant with two boxes is not a unique observer destination');
 $profile=['inn'=>$inn,'kpp'=>$kpp,'edo'=>''];
 $carrierValues=['carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
 $providerLabels=['carrierKpp'=>'DaData','carrierEdo'=>'Контур.Диадок'];

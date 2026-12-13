@@ -32,24 +32,28 @@ function workspace_trip_etrn_participant_ids(array $participants,string $inn,str
 }
 
 function workspace_trip_etrn_diadoc_search(string $inn,string $kpp,string $operator,callable $request,callable $findBoxes): string {
+    if (strlen($inn)===10 && !preg_match('/^[0-9]{9}$/D',$kpp)) return '';
     $organizations=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]+($kpp==='' ? [] : ['kpp'=>$kpp]));
     $ids=workspace_trip_etrn_participant_ids($organizations['Organizations']??[],$inn,$kpp,$operator);
-    if ($ids) return count($ids)===1 ? $ids[0] : '';
-    if ($operator!=='' && $operator!=='2BM' && (strlen($inn)===12 || $kpp!=='')) {
-        $boxes=$findBoxes();
-        if (count($boxes)!==1) return '';
-        $response=$request('/SearchFnsParticipants',['myBoxId'=>$boxes[0]],['Inn'=>$inn]+($kpp==='' ? [] : ['Kpp'=>$kpp]));
-        if (($response['Status']??null)!=='OkFnsParticipantSearchStatus') return '';
-        $roaming=workspace_trip_etrn_participant_ids($response['Participants']??[],$inn,$kpp,$operator);
-        return count($roaming)===1 ? $roaming[0] : '';
-    }
-    return '';
+    if (count($ids)>1 || $operator==='2BM') return count($ids)===1 ? $ids[0] : '';
+    $boxes=$findBoxes();
+    if (count($boxes)!==1) return '';
+    $response=$request('/SearchFnsParticipants',['myBoxId'=>$boxes[0]],['Inn'=>$inn]+($kpp==='' ? [] : ['Kpp'=>$kpp]));
+    $status=$response['Status']??null;
+    if ($status==='NotFoundFnsParticipantSearchStatus') return $ids[0]??'';
+    if ($status!=='OkFnsParticipantSearchStatus' || empty($response['Participants'])) return '';
+    return count($ids=workspace_trip_etrn_participant_ids(
+        [...($organizations['Organizations']??[]),...$response['Participants']],$inn,$kpp,$operator))===1 ? $ids[0] : '';
 }
 
-function workspace_trip_etrn_diadoc_participant(string $inn,string $kpp,string $operator): string {
-    $lookup=static fn(string $access): string=>workspace_trip_etrn_diadoc_search($inn,$kpp,$operator,
-        static fn(string $path,array $params,?array $body=null): array=>integration_diadoc_request($access,$path,$params,$body),
-        static fn(): array=>integration_diadoc_boxes($access));
+function workspace_trip_etrn_diadoc_participant(string $inn,string $kpp,string $operator,bool $observer=false): string {
+    $lookup=static function(string $access) use($inn,$kpp,$operator,$observer): string {
+        $request=static fn(string $path,array $params,?array $body=null): array=>integration_diadoc_request($access,$path,$params,$body);
+        if (!$observer) return workspace_trip_etrn_diadoc_search($inn,$kpp,$operator,$request,
+            static fn(): array=>integration_diadoc_boxes($access));
+        $response=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]+($kpp==='' ? [] : ['kpp'=>$kpp]));
+        return workspace_trip_etrn_diadoc_observer_id($response['Organizations']??[],$inn,$kpp,$operator);
+    };
     try {
         return $lookup(integration_diadoc_access(true));
     } catch (IntegrationServiceError $error) {
@@ -87,28 +91,118 @@ function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool 
 }
 
 function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool $refresh,array &$sourceLabels,
-    ?bool &$diadocUnavailable=null): array {
-    foreach (['consignor','carrier','consignee','customer'] as $role) {
+    ?bool &$diadocUnavailable=null,array $roles=['consignor','carrier','consignee','customer'],bool $observers=false): array {
+    foreach ($roles as $role) {
         $operator=$operators[$role]??'';
         $inn=$sources[$role.'Inn']??'';
         if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) continue;
         $kpp=$sources[$role.'Kpp']??'';
+        $storedId=$sources[$role.'Edo']??'';
         if ($kpp==='' && strlen($inn)===10) {
             $kpp=workspace_trip_etrn_party_lookup('dadata',[$inn,WORKSPACE_ETRN_DADATA_LIMIT],$refresh,
                 static fn(array $keys): string=>workspace_trip_etrn_dadata_kpp(
                     integration_dadata_find_company($keys['apiKey'],$inn,completeWithin:WORKSPACE_ETRN_DADATA_LIMIT),$inn));
+            if ($kpp!=='' && $storedId!=='') {
+                $chosenOperator=$operator ?: strtoupper(substr($storedId,0,3));
+                $verified=workspace_trip_etrn_lookup_edo($inn,$kpp,$chosenOperator,$refresh,$diadocUnavailable,$observers);
+                if (strcasecmp($verified,$storedId)!==0) $kpp='';
+            }
             if ($kpp!=='') {
                 $sources[$role.'Kpp']=$kpp;
                 $sourceLabels[$role.'Kpp']='DaData';
             }
         }
-        if (!in_array($role,['carrier','consignee'],true) || !array_key_exists($role,$operators) || $sources[$role.'Edo']!=='') continue;
-        $id=workspace_trip_etrn_party_lookup('diadoc',[$inn,$kpp,$operator],$refresh,
-            static fn(): string=>workspace_trip_etrn_diadoc_participant($inn,$kpp,$operator),$diadocUnavailable);
+        if (!array_key_exists($role,$operators) || $storedId!=='' || strlen($inn)===10 && $kpp===''
+            || $observers && $operator==='') continue;
+        $id=workspace_trip_etrn_lookup_edo($inn,$kpp,$operator,$refresh,$diadocUnavailable,$observers);
         if ($id!=='') {
             $sources[$role.'Edo']=$id;
             $sourceLabels[$role.'Edo']='Контур.Диадок';
         }
+    }
+    return $sources;
+}
+
+function workspace_trip_etrn_lookup_edo(string $inn,string $kpp,string $operator,bool $refresh,?bool &$unavailable,bool $observer): string {
+    $rule=$observer ? 'unique-observer-box-v1' : 'unique-participant-v2';
+    return workspace_trip_etrn_party_lookup('diadoc',[$rule,$inn,$kpp,$operator],$refresh,
+        static fn(): string=>workspace_trip_etrn_diadoc_participant($inn,$kpp,$operator,$observer),$unavailable);
+}
+
+function workspace_trip_etrn_enrich_observers(array &$observers,array $cards,bool $refresh,array &$sourceLabels,?bool &$unavailable): array {
+    $sources=$operators=[];
+    foreach ($observers as $index=>$observer) {
+        $role='observer'.$index;
+        if (!isset($cards[$role])) continue;
+        $operators[$role]=workspace_trip_etrn_observer_operator($observer);
+        $sources+=[$role.'Inn'=>$observer['inn'],$role.'Kpp'=>$observer['kpp']??'',
+            $role.'Edo'=>$observer['participantId']??''];
+    }
+    $sources=workspace_trip_etrn_enrich_parties($sources,$operators,$refresh,$sourceLabels,$unavailable,array_keys($operators),true);
+    foreach ($observers as $index=>&$observer) {
+        foreach (['Kpp'=>'kpp','Edo'=>'participantId'] as $field=>$target) {
+            $value=$sources['observer'.$index.$field]??'';
+            if ($value!=='') $observer[$target]=$value;
+        }
+    }
+    unset($observer);
+    return $sources;
+}
+
+function workspace_trip_etrn_address_key(string $value): string {
+    $value=mb_strtolower(trim($value));
+    $value=preg_replace('/^\d{6}[\s,]+/u','',$value);
+    $value=preg_replace('/^(?:россия|рф)\s*,\s*/u','',$value);
+    $value=preg_replace('/^(?:ооо|ао|пао|зао|оао)\s+(?:«[^»]+»|"[^"]+")[\s,]*/u','',$value);
+    $value=preg_replace('/\b(?:город|г\.?)\s+(?=москва\b)/u','',$value);
+    $value=preg_replace_callback('/\b(город|область|строение|корпус|улица|дом|здание|район|деревня|село)\b/u',
+        static fn(array $word): string=>['город'=>'г','область'=>'обл','строение'=>'стр','корпус'=>'корп',
+            'улица'=>'ул','дом'=>'д','здание'=>'зд','район'=>'р-н','деревня'=>'д','село'=>'с'][$word[0]],$value);
+    return preg_replace('/[^\p{L}0-9\/\-]+/u','',str_replace('ё','е',$value));
+}
+
+function workspace_trip_etrn_address_details(string $address,array $suggestions): array {
+    $key=workspace_trip_etrn_address_key($address);
+    preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip);
+    $matches=[];
+    foreach ($suggestions as $item) {
+        if ((string)$item['fias_level']!=='8'
+            || empty($item['fias_id']) || empty($item['house']) || (isset($zip[1]) && $zip[1]!==$item['postal_code'])
+            || !preg_match('/^([0-9]{2})[0-9]+$/D',(string)$item['region_kladr_id'],$region)) continue;
+        $extra=[];
+        foreach (['area','city_area','city_district'] as $field) {
+            $part=workspace_trip_etrn_address_key($item[$field]??'');
+            if ($part!=='' && !str_contains($key,$part)) $extra[$part]=true;
+        }
+        $elements=array_filter(explode(',',$item['address']),static fn(string $part): bool=>
+            !isset($extra[workspace_trip_etrn_address_key($part)]));
+        if ($key!==workspace_trip_etrn_address_key(implode(',',$elements))) continue;
+        $city=implode(', ',array_values(array_unique(array_filter([$item['city'],$item['settlement']]))));
+        $block=empty($item['block']) ? '' : ' '.trim(($item['block_type']??'').' '.$item['block']);
+        $parts=array_filter(['Zip'=>(string)$item['postal_code'],'Region'=>$region[1],
+            'City'=>$city,'Street'=>$item['street']??$item['settlement_area']??'', 'Building'=>$item['house'].$block]);
+        $matches[wjson([$item['fias_id'],$parts])]=$parts;
+    }
+    return count($matches)===1 ? reset($matches) : [];
+}
+
+function workspace_trip_etrn_enrich_addresses(array $sources,bool $refresh,array &$sourceLabels): array {
+    foreach (['origin','destination'] as $name) {
+        $address=$sources[$name];
+        if ($address==='' || mb_strlen($address)>300) continue;
+        $cached=workspace_trip_etrn_party_lookup('dadata',['address-v1',$address],$refresh,
+            static function(array $keys) use($address): string {
+                $fields=workspace_trip_etrn_address_details($address,integration_dadata_suggest_addresses($keys['apiKey'],$address));
+                return $fields ? wjson($fields) : '';
+            });
+        foreach (json_decode($cached,true)??[] as $field=>$value) {
+            $sources[$name.$field]=$value;
+            $sourceLabels[$name.$field]='ДаДата · подтверждённый адрес';
+        }
+    }
+    if (in_array($sources['originRegion']??null,['50','77'],true) || workspace_trip_etrn_local_destination($sources['origin'])) {
+        $sources['loadingTimezone']='+03:00';
+        $sourceLabels['loadingTimezone']='Московское время · адрес погрузки';
     }
     return $sources;
 }
