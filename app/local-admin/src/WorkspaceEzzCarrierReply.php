@@ -111,11 +111,11 @@ function workspace_ezz_reply_apply(array $table,array $trip,array $document,stri
     $version=workspace_ezz_document_version($document);
     $sources=workspace_ezz_source_snapshot($table,$trip);
     $message='';
-    if ($senderTitle!==null && !empty($previous['review_draft_json'])) {
-        $message='Остались несогласованные правки черновика. Сверьте ответ перевозчика с рейсом.';
-    } elseif ($senderTitle!==null && ($senderTitle!==($previous['original_title_file']??null)
+    if ($senderTitle!==null && ($senderTitle!==($previous['original_title_file']??null)
         || $senderDraftId===null || $senderDraftId!==($previous['original_draft_id']??null))) {
         $message='Перед отправкой заявка изменилась в Контуре. Сверьте её с рейсом.';
+    } elseif ($senderTitle!==null && !empty($previous['review_draft_json'])) {
+        $message='Остались несогласованные правки черновика. Сверьте ответ перевозчика с рейсом.';
     } elseif (!$previous || !hash_equals($previous['trip_snapshot'],workspace_ezz_trip_snapshot($trip))
         || workspace_ezz_source_changes($version['source']['revision']??null,$sources['stamp']['revision'])
         || workspace_ezz_restriction($trip)!=='' || workspace_trip_delivered_name($trip['status_name']??'')) {
