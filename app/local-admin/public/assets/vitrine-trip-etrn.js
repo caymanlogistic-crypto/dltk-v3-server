@@ -71,7 +71,7 @@
   };
   const missingHelp = {
     cargoPlaces:'Из колонки «Места».',
-    gross:'Из поля «Вес груза (нетто)».',
+    gross:'Укажите брутто груза в кг.',
     net:'Из поля нетто в колонке AI.',
     carrierEdo:'Из карточки перевозчика.',
     consigneeEdo:'Из справочника «Контрагенты ЭДО».',
@@ -192,8 +192,7 @@
     status.hidden = !status.textContent;
     renderActions(state);
     save.textContent = result.phase==='pending' ? 'Проверить создание'
-      : result.draftService==='Контур.Логистика' ? 'Передать в Контур.Логистику'
-      : result.draftService==='Диадок' ? 'Создать черновик в Диадоке' : 'Сохранить черновик';
+      : 'Сохранить черновик';
     fields.replaceChildren();
     history.replaceChildren();
     for (const event of result.stage.history) {
@@ -256,8 +255,9 @@
       return;
     }
     close.textContent = confirming || state.result.editable ? 'Отмена' : 'Закрыть';
-    save.hidden = confirming || (!state.result.editable && !state.result.canRetry);
-    konturPlaceholder.hidden = confirming || !state.result.editable || state.result.draftService==='Контур.Логистика';
+    const showTransfer = !confirming && state.result.editable && !state.result.trial;
+    save.hidden = confirming || (!state.result.canRetry && !(state.result.editable && state.result.trial));
+    konturPlaceholder.hidden = !showTransfer;
     const externalDraft = state.result.diadocDraft;
     discard.textContent = externalDraft ? 'Откатить создание'
       : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Удалить черновик';
@@ -319,7 +319,7 @@
       section.append(heading,block);
       const visible = names.filter(name=>result.fields[name]);
       for (const name of visible) block.append(renderField(state,name,result.fields[name]));
-      if (partyDetails && result.fields.observers) {
+      if (names.includes('forwarder') && result.fields.observers) {
         const rows = result.observers.map(({label,inn,operator})=>[label,inn && !label.includes(inn) ? inn : '',operator]);
         const observers = disclosureList('Наблюдатели ('+rows.length+')',rows,false);
         observers.dataset.etrnObservers = '';
@@ -549,7 +549,7 @@
   form.addEventListener('submit',async event => {
     event.preventDefault();
     const state = active;
-    if (!state?.result || state.busy || state.confirmDiscard) return;
+    if (!state?.result || state.busy || state.confirmDiscard || save.hidden) return;
     if (state.issuerPicker) {
       const issuer = state.issuerPicker.resolveValue();
       if (!issuer) {

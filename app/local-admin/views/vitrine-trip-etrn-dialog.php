@@ -22,9 +22,9 @@
     <footer class="modal-foot">
       <button type="button" class="btn btn-secondary" data-etrn-back hidden>К истории</button>
       <button type="button" class="btn btn-secondary" data-etrn-discard hidden>Удалить черновик</button>
-      <button type="button" class="btn btn-secondary" data-etrn-kontur-placeholder disabled hidden>Передать в Контур.Логистику</button>
       <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
       <button type="submit" class="btn btn-primary" data-etrn-save hidden>Сохранить черновик</button>
+      <button type="button" class="btn btn-primary" data-etrn-kontur-placeholder disabled hidden>Передать в Контур.Логистику</button>
       <button type="button" class="btn btn-danger" data-etrn-discard-confirm aria-describedby="trip-etrn-discard-question" hidden>Удалить</button>
     </footer>
   </form>

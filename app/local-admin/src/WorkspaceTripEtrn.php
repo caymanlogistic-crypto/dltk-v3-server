@@ -545,13 +545,13 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         }
         $unconfirmedParty=array_filter(array_keys($pairConfirmation),
             static fn(string $field): bool=>workspace_trip_etrn_pair_active($field,$effective));
-        $diadocReady=$diadoc && !$unconfirmedParty && ($effective['consignorInn']??'')!=='' && $identity['inn']!=='';
+        $konturReady=$kontur && !$unconfirmedParty && ($effective['consignorInn']??'')!=='' && $identity['inn']!=='';
         if ($kontur && ($effective['consignorEdo']??'')==='') {
             $unconfirmedParty[]='consignorEdo';
-            $diadocReady=false;
+            $konturReady=false;
         }
         $draftIssue=$diadocXml=null;
-        if ($diadocReady) {
+        if ($konturReady) {
             try {
                 $diadocXml=workspace_trip_etrn_diadoc_xml($effective+['container'=>$form['container']]);
             } catch (ApiError $error) {
@@ -559,20 +559,20 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
                 $draftIssue=$error->publicMessage;
                 $field=$error->details['field']??null;
                 if (isset($visible[$field])) $unconfirmedParty[]=$field;
-                $diadocReady=false;
+                $konturReady=false;
             }
         }
-        $next=$diadocReady || ($identity['demo'] && !$missing) ? 'pending' : 'local';
+        $next=$konturReady || ($identity['demo'] && !$missing) ? 'pending' : 'local';
         $actor=(int)workspace_current_user()['id'];
         $savedSources=array_replace($previousInput['manualSources']??[],array_intersect_key($manualSources,$manual));
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
             'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
-            'fields'=>($diadocReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails];
-        if ($diadocReady) {
+            'fields'=>($konturReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails];
+        if ($konturReady) {
             $documentInput['diadocPartial']=(bool)$missing;
             $documentInput['diadocXml']=$diadocXml;
-            if ($kontur) $documentInput['draftProvider']='kontur';
+            $documentInput['draftProvider']='kontur';
         }
         $documentInput=wjson($documentInput);
         if ($form['issuer']==='' && $form['issuerEditable']) {
@@ -599,7 +599,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         return [$doc+['missing'=>$missing,'draftIssue'=>$draftIssue],$fresh];
     });
     if (!empty($doc['completeDiadoc'])) {
-        workspace_trip_etrn_diadoc_complete($doc,['sourceRevision'=>$doc['sourceNow']??null],$table,$record,$diadocRequest);
+        workspace_trip_etrn_diadoc_complete($doc,['sourceRevision'=>$doc['sourceNow']??null],$table,$record,$diadocRequest,allowCreation:false);
     }
     if (!empty($doc['completeKontur'])) {
         workspace_trip_etrn_kontur_complete($doc,$table,$record,$diadocRequest,$konturRequest);
