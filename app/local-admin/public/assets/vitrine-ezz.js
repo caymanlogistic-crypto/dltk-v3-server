@@ -161,9 +161,11 @@
     let options = getOptions();
     const selected = () => {
       const current = control.selectedSources[anchor];
+      if (anchor === 'contractNumber' && current && Object.keys(current.values).length < 2) return '';
       return options.some(option => option.value === current?.id) ? current.id : '';
     };
     const picker = VitrineSelect.create(options, selected(), {searchable:false,showLabels:true,floating:true,onSelect(value) {
+      if (control.sourceChanges) return;
       if (!value) {
         reset();
         return;
@@ -188,8 +190,9 @@
     fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
     control.sourcePickers.push(() => {
       const current = control.selectedSources[anchor];
-      const active = control.model.editable && eligible();
-      if (control.model.editable && current && (!active || !choices.some(option => option.id === current.id && selectable(option)))) {
+      const canChooseSource = control.model.editable && !control.sourceChanges;
+      const active = canChooseSource && eligible();
+      if (canChooseSource && current && (!active || !choices.some(option => option.id === current.id && selectable(option)))) {
         reset();
       }
       const next = getOptions();
@@ -317,6 +320,7 @@
     error.textContent = message + ' Где проверить: ' + Object.values(changes).join('; ') + '.';
     dialog.querySelector('[data-ezz-provider]').hidden = true;
     dialog.querySelector('[data-ezz-save]').textContent = 'Обновить данные рейса';
+    for (const sync of controls.get(dialog).sourcePickers) sync();
     return error.textContent;
   }
 
@@ -625,7 +629,7 @@
     for (const [name,selection] of Object.entries(control.selectedSources)) {
       if (!Object.hasOwn(selection.values,key) || selection.values[key] === input) continue;
       delete selection.values[key];
-      if (name === 'contractNumber' || Object.keys(selection.values).length === 0) delete control.selectedSources[name];
+      if (Object.keys(selection.values).length === 0) delete control.selectedSources[name];
     }
     if (item.note) {
       item.note.hidden = input !== item.sourceValue;
