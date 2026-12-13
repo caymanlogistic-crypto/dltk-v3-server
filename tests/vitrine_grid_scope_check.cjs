@@ -4,11 +4,14 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('app/local-admin/public/assets/vitrine-grid-scope.js', 'utf8');
 
-function grid(catalog, search) {
+function grid(catalog, search, invoiceLayout) {
   const window = {};
   vm.runInNewContext(source, {
     window,
-    document: {body: {dataset: {vitrineCatalog: catalog}}, querySelector: () => null},
+    document: {
+      body: {dataset: {vitrineCatalog: catalog}},
+      querySelector: selector => selector === '[data-invoice-layout]' && invoiceLayout ? {dataset: {invoiceLayout}} : null,
+    },
     location: {search, href: 'http://localhost/diadoc-data' + search},
     URL,
     URLSearchParams,
@@ -28,4 +31,12 @@ const all = new URL(grid('diadoc-data', '').url('/api/vitrine/rows'), 'http://lo
 assert.equal(all.searchParams.get('tab'), 'all');
 const logistics = new URL(grid('kontur-data', '').url('/api/vitrine/rows'), 'http://localhost');
 assert.equal(logistics.searchParams.get('tab'), 'etrn');
-console.log('Connection grids retain their tab and selected document.');
+const invoiceList = new URL(grid('invoice-templates', '?tab=individual&layoutScope=system', 'individual')
+  .url('/api/workspace/preferences'), 'http://localhost');
+assert.equal(invoiceList.searchParams.get('tab'), 'individual');
+assert.equal(invoiceList.searchParams.get('layoutScope'), 'system');
+const invoiceEditor = new URL(grid('invoice-templates', '?tab=individual&client=38', 'base')
+  .url('/api/workspace/preferences'), 'http://localhost');
+assert.equal(invoiceEditor.searchParams.get('tab'), 'base');
+assert.equal(invoiceEditor.searchParams.has('client'), false);
+console.log('Connection and invoice template grids retain their display scope.');

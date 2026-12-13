@@ -55,6 +55,15 @@ function client_invoice_base_grid(?array $client=null): array {
         'directoryKey'=>'invoice-templates-base','defaultHiddenColumns'=>[],'columns'=>$columns];
 }
 
+function client_invoice_list_grid(): array {
+    return ['id'=>0,'slug'=>'invoice-templates','title'=>'Шаблоны счетов','directoryKey'=>'invoice-templates',
+        'defaultHiddenColumns'=>[],'columns'=>[
+            ['letter'=>'A','label'=>'Клиент'],
+            ['letter'=>'B','label'=>'ИНН'],
+            ['letter'=>'C','label'=>'Услуг в шаблоне'],
+        ]];
+}
+
 function client_invoice_page(array $query): array {
     $catalog=client_invoice_catalog();
     $view=($query['tab']??null)==='individual' || (!isset($query['tab']) && isset($query['client'])) ? 'individual' : 'base';
