@@ -179,7 +179,15 @@
   const headersByColumn = new Map([...table.querySelectorAll('thead th[data-column]')].map(header=>[header.dataset.column,header]));
   const initialColumns = table.hasAttribute('data-original-columns');
   const originalOrder = initialColumns ? table.dataset.originalColumns.split(',').filter(letter=>headersByColumn.has(letter)) : [...headersByColumn.keys()];
-  const columns = originalOrder.map(letter=>({letter,label:headersByColumn.get(letter).querySelector('.vitrine-column-label').textContent}));
+  function displayLetterForHeader(header) {
+    const displayed=tableSlug==='international' ? header.querySelector('.vitrine-column-letter')?.textContent.trim() : '';
+    return displayed || header.dataset.column;
+  }
+  const columns = originalOrder.map(letter=>{
+    const header=headersByColumn.get(letter);
+    return {letter,displayLetter:displayLetterForHeader(header),
+      label:header.querySelector('.vitrine-column-label').textContent};
+  });
   const freezeColumns = table.hasAttribute('data-freeze-columns');
   const layout = window.VitrineGridLayout;
   const initialWidths = initialColumns && layout.finishInitial(table);
@@ -758,7 +766,7 @@
   for (const header of table.querySelectorAll('thead th[data-column]')) {
     const letter=header.dataset.column;
     window.VitrineColumnResize.attach(header,{
-      label:letter,
+      label:displayLetterForHeader(header),
       read:()=>header.getBoundingClientRect().width,
       tabIndex:document.body.dataset.vitrineCatalog || tableSlug==='carrier-registers' || table.hasAttribute('data-column-resize-keyboard') ? 0 : -1,
       canDrag:()=> {
@@ -822,6 +830,7 @@
     }
     draft.order.forEach((letter,index)=>{
       const column=columnContext.columns.find(item=>item.letter===letter);
+      const displayLetter=column.displayLetter??letter;
       const row=el('div','display-order-row'); row.dataset.letter=letter; row.setAttribute('role','listitem');
       const handle=el('span','display-drag-handle','⠿'); handle.setAttribute('aria-hidden','true');
       handle.addEventListener('pointerdown',event=>{
@@ -842,12 +851,12 @@
         if(from>=0&&to>=0)move(from,to);
       });
       handle.addEventListener('pointercancel',()=>{dragged=null;list.querySelectorAll('.is-dragging,.is-drop-target').forEach(node=>node.classList.remove('is-dragging','is-drop-target'));});
-      const label=el('span','display-column-name',letter+' · '+(column.label||'Без названия'));
-      const visible=el('input','display-column-visible');visible.type='checkbox';visible.checked=!draft.hidden.includes(letter);visible.setAttribute('aria-label','Показывать столбец '+letter);
+      const label=el('span','display-column-name',displayLetter+' · '+(column.label||'Без названия'));
+      const visible=el('input','display-column-visible');visible.type='checkbox';visible.checked=!draft.hidden.includes(letter);visible.setAttribute('aria-label','Показывать столбец '+displayLetter);
       row.classList.toggle('is-column-hidden',!visible.checked);
       visible.addEventListener('change',()=>{draft.hidden=visible.checked?draft.hidden.filter(item=>item!==letter):[...draft.hidden,letter];row.classList.toggle('is-column-hidden',!visible.checked);});
-      const up=button('↑',()=>move(index,index-1,'up')); up.dataset.direction='up'; up.disabled=index===0; up.setAttribute('aria-label','Переместить '+letter+' вверх');
-      const down=button('↓',()=>move(index,index+1,'down')); down.dataset.direction='down'; down.disabled=index===draft.order.length-1; down.setAttribute('aria-label','Переместить '+letter+' вниз');
+      const up=button('↑',()=>move(index,index-1,'up')); up.dataset.direction='up'; up.disabled=index===0; up.setAttribute('aria-label','Переместить '+displayLetter+' вверх');
+      const down=button('↓',()=>move(index,index+1,'down')); down.dataset.direction='down'; down.disabled=index===draft.order.length-1; down.setAttribute('aria-label','Переместить '+displayLetter+' вниз');
       row.append(handle,visible,label);
       if (editWidths) {
         const wrapper=el('span');
@@ -859,7 +868,7 @@
         width.value=draft.widths[letter]??'';
         width.placeholder='пкс';
         width.dataset.columnWidth=letter;
-        width.setAttribute('aria-label','Ширина '+letter+', пиксели');
+        width.setAttribute('aria-label','Ширина '+displayLetter+', пиксели');
         width.addEventListener('input',()=>{
           if (width.value==='') delete draft.widths[letter];
           else draft.widths[letter]=/^[0-9]{1,4}$/.test(width.value) ? Number(width.value) : width.value;
