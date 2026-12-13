@@ -132,6 +132,7 @@ function page(locks, settings = {}) {
   if (settings.initialLive) window.WorkspaceLive = {stop:() => state.stopped++};
   const context = {
     window, document, navigator:{locks}, URL, AbortController,
+    Event:class { constructor(type) { this.type = type; } },
     location:{href:settings.legacy ? 'https://example.test/dltk-v3/workspace?section=catalogs'
       : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH' + (settings.login ? '&from=login' : ''),
     reload:() => state.reloads++, replace:url => { state.replacement = url.toString(); }},
@@ -456,11 +457,14 @@ async function check() {
   await checkPassiveChrome();
   const locks = lockManager();
   const primary = page(locks);
+  let interactiveOnReady = false;
+  primary.window.addEventListener('vitrine-tab-ready', () => { interactiveOnReady = !primary.shell.inert; });
   const duplicate = page(locks);
   const otherAccount = page(locks, {key:'b'.repeat(64)});
   await flush();
   assert.deepEqual(primary.state.loaded, ['/assets/editor.js', '/assets/workspace-live.js']);
   assert.deepEqual(primary.state.marks, ['vitrine-tab-acquired', 'vitrine-tab-ready']);
+  assert.equal(interactiveOnReady,true);
   assert.equal(primary.shell.inert, false);
   assert.match(duplicate.heading.textContent, /другой вкладке/);
   assert.deepEqual([duplicate.shell.hidden, duplicate.state.loaded.length, duplicate.state.requests], [true,0,0]);
