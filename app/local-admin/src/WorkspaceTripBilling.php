@@ -707,8 +707,15 @@ function trip_billing_demo_dispatch(array $table,array $client,int $id,string $p
     },true);
     if ($reconfirm) return [$record,true];
 
+    $beforeCreate=trip_billing_server_demo_enabled() ? static function () use ($table,$client,$record): void {
+        $sources=trip_billing_details($record)['tripSources']??[];
+        $ids=array_values(array_unique(array_map('intval',array_column($sources,'record'))));
+        if (!$ids || count(trip_billing_records($table,$client,['ids'=>$ids]))!==count($ids)) {
+            throw new ApiError('billing_act_required','Для записи в 1С подтвердите «Акт Пор = Да» во всех рейсах счёта.',409);
+        }
+    } : null;
     $result=$provider==='onec'
-        ? trip_billing_demo_onec($payload,$lookup)
+        ? trip_billing_demo_onec($payload,$lookup,$beforeCreate)
         : trip_billing_demo_diadoc($record['onec_id'],$record['onec_number'],$pdf,$lookup,$box);
     return workspace_transaction(static function() use ($client,$id,$provider,$token,$result): array {
         trip_billing_lease_record($client,$id,$token);

@@ -100,11 +100,12 @@ function trip_billing_demo_onec_matches(array $data,array $payload): bool {
     return true;
 }
 
-function trip_billing_demo_onec(array $payload,bool $lookup): array {
+function trip_billing_demo_onec(array $payload,bool $lookup,?callable $beforeCreate=null): array {
     $ref=$payload['Ref_Key'];
     $url=trip_billing_demo_onec_url($ref);
     $read=trip_billing_demo_onec_request('GET',$url);
     if ($read['http']===404) {
+        if ($beforeCreate!==null) $beforeCreate();
         $created=trip_billing_demo_onec_request('POST',trip_billing_demo_onec_url(),$payload);
         $read=trip_billing_demo_onec_request('GET',$url);
         if (!$lookup && $read['http']===404 && in_array($created['http'],[400,401,403,405,415,422],true)) {
