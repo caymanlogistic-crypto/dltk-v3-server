@@ -1,9 +1,11 @@
 <?php
 declare(strict_types=1);
 $views=WORKSPACE_TRIP_VIEW_LABELS;
+$billingView=$billingView??false;
 if (in_array('superadmin',workspace_current_role_codes(),true)) {
     $views=[''=>'Основное','etrn'=>WORKSPACE_TRIP_VIEW_LABELS['etrn'],'terminal-expenses'=>WORKSPACE_TRIP_VIEW_LABELS['terminal-expenses'],
-        'carrier-registers'=>'Счета перевозчиков','terminal-invoices'=>'Счета терминалов']+$views;
+        'client-billing'=>WORKSPACE_TRIP_VIEW_LABELS['client-billing'],'carrier-registers'=>'Счета перевозчиков',
+        'terminal-invoices'=>'Счета терминалов']+$views;
 }
 $firstView=true;
 ?>
@@ -11,6 +13,7 @@ $firstView=true;
   <?php foreach ($views as $view=>$label):
       $carrier=$view==='carrier-registers';
       $terminal=$view==='terminal-invoices';
+      $billingTab=$view==='client-billing';
       $permission=match(true) {
           $carrier=>'trip.carrier-invoices', $terminal=>'trip.terminal-invoices.view',
           default=>workspace_role_matrix_trip_view($view),
@@ -20,11 +23,16 @@ $firstView=true;
           require_once __DIR__.'/../src/WorkspaceTerminalInvoices.php';
           if (!$tripTable || !terminal_invoices_can_view(workspace_table('vyvoz'))) continue;
       }
+      if ($billingTab && !$billingView) {
+          require_once __DIR__.'/../src/WorkspaceTripBilling.php';
+          if (!$tripTable || !trip_billing_can_view()) continue;
+      }
       $selected=match(true) {
-          $terminalInvoiceView=>$terminal, $carrierRegisterView=>$carrier, default=>$tripView===$view,
+          $terminalInvoiceView=>$terminal, $carrierRegisterView=>$carrier, $billingView=>$billingTab, default=>$tripView===$view,
       };
-      $switchInPlace=!$carrierRegisterView && !$terminalInvoiceView && !$carrier && !$terminal;
+      $switchInPlace=!$carrierRegisterView && !$terminalInvoiceView && !$billingView && !$carrier && !$terminal && !$billingTab;
       $query=$tripViewQuery+['tripView'=>$view==='' ? 'main' : $view];
+      if ($billingTab!==$billingView) unset($query['q']);
       $url=match(true) {
           $carrier=>'/carrier-invoices', $terminal=>'/terminal-invoices',
           default=>'/vitrine?'.http_build_query($query),

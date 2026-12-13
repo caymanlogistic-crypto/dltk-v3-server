@@ -99,6 +99,8 @@
           files.replaceChildren(...item.files.map(file=>link(file.original ? 'Скачать счёт · '+file.name : file.name,
             endpoint({id:item.id,file:file.index,version:item.archiveVersion}))));
           if (item.archive && item.archiveVersion) files.append(packageLink(item));
+          if (item.bundleUrl) files.append(link('Скачать счёт и реестр',item.bundleUrl));
+          window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),item.serviceReading);
           files.hidden=!files.childElementCount;
           status.hidden=Boolean(files.childElementCount);
           if (!status.hidden) status.textContent='Ожидает загрузки оригинала из Диадока.';
@@ -140,8 +142,17 @@
           source.setAttribute('aria-haspopup','dialog');
         }
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
+        const status=node('span',item.needsRegister ? 'Нужен реестр' : (item.archive ? 'Доступен' : 'Ожидает загрузки'));
+        if (item.serviceCount || item.serviceState==='review') {
+          const services=link(item.serviceCount ? `Услуги (${item.serviceCount})` : 'Проверить услуги',
+            endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
+          services.dataset.diadocInvoiceDocument=item.id;
+          services.dataset.diadocInvoiceTrips=title;
+          services.setAttribute('aria-haspopup','dialog');
+          status.append(' · ',services);
+        }
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
-          item.needsRegister ? 'Нужен реестр' : (item.archive ? 'Доступен' : 'Ожидает загрузки'),item.archive ? packageLink(item) : '—']);
+          status,item.archive ? packageLink(item) : '—']);
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);

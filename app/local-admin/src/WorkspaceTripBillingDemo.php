@@ -1,0 +1,217 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/Integrations.php';
+require_once __DIR__.'/IntegrationOnec.php';
+require_once __DIR__.'/IntegrationDiadoc.php';
+require_once __DIR__.'/WorkspaceTripBillingPrint.php';
+
+function trip_billing_demo_onec_request(string $method,string $url,?array $payload=null,?string $version=null): array {
+    $keys=integrations_enabled_keys('onec-demo');
+    $mode=integration_onec_parameters();
+    $proxy=$mode['proxyPort']??null;
+    $direct=$mode['transport']==='direct';
+    if (!$direct && ($mode['transport']!=='vpn' || $proxy===null)) {
+        throw new IntegrationServiceError('configuration','Маршрут к тестовой 1С не настроен.');
+    }
+    $body='';
+    $headers=['Accept: application/json'];
+    if ($version!==null) {
+        if (!preg_match('~^[A-Za-z0-9+/=]{4,128}$~D',$version)) throw new LogicException('Invalid 1C data version');
+        $headers[]='If-Match: '.$version;
+    }
+    $options=[
+        CURLOPT_CUSTOMREQUEST=>$method, CURLOPT_HTTPAUTH=>CURLAUTH_BASIC,
+        CURLOPT_USERNAME=>$keys['login'], CURLOPT_PASSWORD=>$keys['password'],
+        CURLOPT_PROXY=>$direct ? '' : 'http://127.0.0.1:'.$proxy, CURLOPT_NOPROXY=>$direct ? '*' : '',
+        CURLOPT_HTTPPROXYTUNNEL=>!$direct, CURLOPT_CONNECTTIMEOUT=>8, CURLOPT_TIMEOUT=>22,
+        CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+        CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
+        CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk) use (&$body): int {
+            if (strlen($body)+strlen($chunk)>2000000) return 0;
+            $body.=$chunk;
+            return strlen($chunk);
+        },
+    ];
+    if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
+    if ($payload!==null) {
+        $headers[]='Content-Type: application/json; charset=utf-8';
+        $options[CURLOPT_POSTFIELDS]=json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    }
+    $options[CURLOPT_HTTPHEADER]=$headers;
+    $handle=curl_init($url);
+    if ($handle===false || !curl_setopt_array($handle,$options) || !curl_exec($handle)) {
+        throw new IntegrationServiceError('unavailable','Тестовая 1С не подтвердила результат запроса.');
+    }
+    $data=json_decode($body,true);
+    return ['http'=>curl_getinfo($handle,CURLINFO_RESPONSE_CODE),'data'=>is_array($data) ? $data : []];
+}
+
+function trip_billing_demo_onec_url(?string $ref=null): string {
+    $collection=INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES['outgoing'][0]);
+    if ($ref!==null) {
+        if (onec_data_guid($ref)!==$ref) throw new LogicException('Invalid 1C reference');
+        $collection.="(guid'$ref')";
+    }
+    return $collection.'?$format=json';
+}
+
+function trip_billing_demo_onec_payload(string $ref,string $date,array $details): array {
+    $items=[];
+    foreach ($details['lines'] as $index=>$line) {
+        $totals=client_invoice_totals([$line]);
+        if ($totals===null) throw new LogicException('Unpriced invoice line');
+        $items[]=['LineNumber'=>(string)($index+1),'Номенклатура'=>$line['product'],
+            'Номенклатура_Type'=>'StandardODATA.Catalog_Номенклатура','Содержание'=>$line['text'],
+            'Количество'=>(float)$line['quantity'],'Цена'=>workspace_trip_amount_minor($line['price'])/100,
+            'Сумма'=>workspace_trip_amount_minor($totals['net'])/100,
+            'СуммаНДС'=>workspace_trip_amount_minor($totals['vat'])/100,
+            'СтавкаНДС'=>$line['vat']==='none' ? 'БезНДС' : 'НДС'.$line['vat']];
+    }
+    $total=client_invoice_totals($details['lines']);
+    return ['Ref_Key'=>$ref,'Date'=>$date,'Комментарий'=>'ЛК ДЛТК · ТЕСТ · '.$ref,'Posted'=>false,
+        'Организация_Key'=>$details['seller'],'Контрагент_Key'=>$details['buyer'],
+        'ДоговорКонтрагента_Key'=>$details['contract'],'ВалютаДокумента_Key'=>$details['currency'],
+        'СуммаВключаетНДС'=>false,'КурсВзаиморасчетов'=>1,'КратностьВзаиморасчетов'=>1,
+        'ВидОперации'=>'ТоварыИУслуги','СуммаДокумента'=>workspace_trip_amount_minor($total['gross'])/100,
+        'Товары'=>$items];
+}
+
+function trip_billing_demo_onec_matches(array $data,array $payload): bool {
+    foreach (['Ref_Key','Date','Комментарий','Организация_Key','Контрагент_Key','ДоговорКонтрагента_Key',
+        'ВалютаДокумента_Key','СуммаВключаетНДС'] as $key) {
+        if (($data[$key]??null)!==$payload[$key]) return false;
+    }
+    if (workspace_trip_amount_minor($data['СуммаДокумента']??null)!==workspace_trip_amount_minor($payload['СуммаДокумента'])) {
+        return false;
+    }
+    $items=$data['Товары']??[];
+    if (!is_array($items) || !array_is_list($items) || count($items)!==count($payload['Товары'])) return false;
+    foreach ($payload['Товары'] as $index=>$line) {
+        $actual=$items[$index];
+        if (!is_array($actual)) return false;
+        foreach (['Содержание','СтавкаНДС','Номенклатура'] as $field) {
+            if (($actual[$field]??null)!==$line[$field]) return false;
+        }
+        foreach (['Количество','Цена','Сумма','СуммаНДС'] as $field) {
+            if ((float)($actual[$field]??NAN)!==(float)$line[$field]) return false;
+        }
+    }
+    return true;
+}
+
+function trip_billing_demo_onec(array $payload,bool $lookup,?callable $beforeCreate=null): array {
+    $ref=$payload['Ref_Key'];
+    $url=trip_billing_demo_onec_url($ref);
+    $read=trip_billing_demo_onec_request('GET',$url);
+    if ($read['http']===404) {
+        if ($beforeCreate!==null) $beforeCreate();
+        $created=trip_billing_demo_onec_request('POST',trip_billing_demo_onec_url(),$payload);
+        $read=trip_billing_demo_onec_request('GET',$url);
+        if (!$lookup && $read['http']===404 && in_array($created['http'],[400,401,403,405,415,422],true)) {
+            return ['status'=>'rejected'];
+        }
+    }
+    $invoice=$read['data']??[];
+    if ($read['http']!==200 || !trip_billing_demo_onec_matches($invoice,$payload)
+        || ($invoice['Posted']??null)!==false || ($invoice['DeletionMark']??null)!==false
+        || !is_string($invoice['Number']??null) || $invoice['Number']==='') {
+        return ['status'=>'pending'];
+    }
+    return ['status'=>'saved','id'=>$ref,'number'=>$invoice['Number']];
+}
+
+function trip_billing_demo_pdf(array $record): string {
+    $ref=$record['onec_id'];
+    if (onec_data_guid($ref)!==$ref) throw new LogicException('Invalid printable reference');
+    $file=private_dir().'/trip-billing-demo-'.$ref.'.pdf';
+    $lock=fopen($file.'.lock','c+b');
+    if ($lock===false || !flock($lock,LOCK_EX)) throw new RuntimeException('Cannot lock invoice PDF');
+    try {
+        $exists=is_file($file);
+        if (!$exists && isset(trip_billing_details($record)['demoDraft'])) {
+            throw new ApiError('billing_pdf','Для повтора нужен исходный PDF этого счёта.',409);
+        }
+        $pdf=$exists ? file_get_contents($file,false,null,0,8000001) : trip_billing_print_render(trip_billing_print_data($record));
+        if (!is_string($pdf) || !str_starts_with($pdf,'%PDF-') || strlen($pdf)>8000000
+            || !str_contains(substr($pdf,-1024),'%%EOF')) {
+            throw new ApiError('billing_pdf','Не удалось получить PDF этого счёта.',409);
+        }
+        if (!$exists) integrations_write_private($file,$pdf);
+        return $pdf;
+    } finally { fclose($lock); }
+}
+
+function trip_billing_demo_diadoc(string $ref,string $number,string $pdf,bool $lookup,string $box): array {
+    $access=integration_diadoc_access(true);
+    $file='Счёт '.preg_replace('/[^\p{L}\d.-]+/u','-',trim($number)).'.pdf';
+    $payload=['FromBoxId'=>$box,'IsDraft'=>true,'DocumentAttachments'=>[[
+        'TypeNamedId'=>'Nonformalized','SignedContent'=>['Content'=>base64_encode($pdf)],
+        'Metadata'=>[['Key'=>'FileName','Value'=>$file]],
+    ]]];
+    try {
+        $draft=integration_diadoc_request($access,'/V3/PostMessage',['operationId'=>'dltk-billing-demo-'.$ref],$payload);
+    } catch (IntegrationServiceError $error) {
+        if (!$lookup && in_array($error->httpStatus,[400,401,403,405,415,422],true)) {
+            return ['status'=>'rejected'];
+        }
+        throw $error;
+    }
+    $id=onec_data_guid($draft['MessageId']??null);
+    if ($id===null) return ['status'=>'pending'];
+    $query=['boxId'=>$box,'messageId'=>$id];
+    $stored=integration_diadoc_request($access,'/V6/GetMessage',$query);
+    if (!trip_billing_demo_diadoc_clean_draft($stored,$box) || !empty($stored['DraftIsRecycled'])) {
+        return ['status'=>'pending'];
+    }
+    $entities=array_values(array_filter($stored['Entities']??[],static fn(array $entity): bool=>
+        ($entity['EntityType']??'')==='Attachment' && ($entity['FileName']??'')===$file));
+    $entityId=$entities[0]['EntityId']??null;
+    if (count($entities)!==1 || !is_string($entityId) || $entityId==='') return ['status'=>'pending'];
+    $content=integration_diadoc_request($access,'/V4/GetEntityContent',$query+['entityId'=>$entityId],null,true);
+    if ($content!==$pdf) return ['status'=>'pending'];
+    return ['status'=>'saved','id'=>$id];
+}
+
+function trip_billing_demo_diadoc_clean_draft(array $draft,string $box): bool {
+    return ($draft['IsDraft']??false)===true && empty($draft['DraftIsTransformedToMessageIdList'])
+        && empty($draft['DraftIsTransformedToMessageId']) && empty($draft['ToBoxId'])
+        && integration_diadoc_id($draft['FromBoxId']??null)===integration_diadoc_id($box);
+}
+
+function trip_billing_demo_remove(string $provider,?string $ref,array $payload,?string $box=null): void {
+    if ($provider==='diadoc') {
+        if ($ref===null) return;
+        if ($box===null) throw new LogicException('Missing saved draft box');
+        $access=integration_diadoc_access(true);
+        $query=['boxId'=>$box,'messageId'=>$ref];
+        $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
+        if (trip_billing_demo_diadoc_clean_draft($draft,$box)) {
+            if (empty($draft['DraftIsRecycled'])) {
+                $url=INTEGRATION_DIADOC_API.'/RecycleDraft?'.http_build_query(['boxId'=>$box,'draftId'=>$ref]);
+                integration_diadoc_http($url,['Authorization: Bearer '.$access,'Accept: application/json'],'');
+                $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
+            }
+            if (trip_billing_demo_diadoc_clean_draft($draft,$box) && ($draft['DraftIsRecycled']??false)===true) return;
+        }
+        throw new ApiError('billing_rollback','Диадок не подтвердил удаление исходного неотправленного черновика.',409);
+    }
+    if ($ref===null || $ref!==$payload['Ref_Key']) throw new LogicException('Unexpected rollback reference');
+    $url=trip_billing_demo_onec_url($ref);
+    $first=trip_billing_demo_onec_request('GET',$url);
+    if ($first['http']===200 && ($first['data']['Posted']??null)===false
+        && trip_billing_demo_onec_matches($first['data']??[],$payload)) {
+        if (empty($first['data']['DeletionMark'])) {
+            $version=$first['data']['DataVersion']??null;
+            if (!is_string($version) || $version==='') {
+                throw new ApiError('billing_rollback','1С не выдала версию счёта для отмены.',409);
+            }
+            trip_billing_demo_onec_request('PATCH',$url,['DeletionMark'=>true],$version);
+            $first=trip_billing_demo_onec_request('GET',$url);
+        }
+        if ($first['http']===200 && ($first['data']['Ref_Key']??null)===$ref
+            && ($first['data']['Комментарий']??null)===$payload['Комментарий']
+            && ($first['data']['DeletionMark']??false)===true && ($first['data']['Posted']??null)===false) return;
+    }
+    throw new ApiError('billing_rollback','Тестовая 1С не подтвердила отмену именно этого счёта.',409);
+}

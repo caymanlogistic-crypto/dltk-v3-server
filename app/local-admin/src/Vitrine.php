@@ -959,7 +959,12 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $tripViewFragment=!$invoiceTemplatesView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !$analyticsView && !$ipReportsView
+    $billingView=!$invoiceTemplatesView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null
+        && !$roleMatrixView && !$analyticsView && !$ipReportsView
+        && ($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing'
+        && !isset($_GET['catalog']) && !isset($_GET['quickCatalog']);
+    if ($billingView) workspace_role_matrix_require('trip.billing.view');
+    $tripViewFragment=!$invoiceTemplatesView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !$analyticsView && !$ipReportsView && !$billingView
         && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
@@ -976,7 +981,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
         $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics', $ipReportsView=>'ip-reports',
-        $invoiceTemplatesView=>'invoice-templates', ($terminalInvoiceView || $carrierRegisterView)=>null,
+        $invoiceTemplatesView=>'invoice-templates', ($terminalInvoiceView || $carrierRegisterView || $billingView)=>null,
         default=>vitrine_directory_requested(),
     };
     $embeddedCatalog = !$invoiceTemplatesView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !$analyticsView && !$ipReportsView && isset($_GET['quickCatalog']);
@@ -1030,6 +1035,9 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
             require_once __DIR__.'/WorkspaceIpReports.php';
             $ipReport=workspace_ip_reports_page($_GET);
+        } elseif ($billingView) {
+            require_once __DIR__.'/WorkspaceTripBilling.php';
+            $data=trip_billing_page($_GET);
         } elseif ($directory) {
             $data = workspace_column_filtered_directory($directory);
         } else {

@@ -1,7 +1,10 @@
 <?php
 declare(strict_types=1);
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=6;
+require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
+require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
+
+const DIADOC_INVOICE_TRIP_READING_VERSION=9;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
 
@@ -118,14 +121,16 @@ function diadoc_invoice_trip_text_lines(string $text,bool $register,bool $ocr): 
     return ['pairs'=>$pairs,'complete'=>!$ocr && $explicit,'missing'=>0,'undated'=>$identified];
 }
 
-function diadoc_invoice_trip_file(array $file,bool $register,int $deadline): array {
+function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int $expectedTotal=null): array {
     $bytes=$file['bytes'];
     $ext=strtolower(pathinfo($file['name'],PATHINFO_EXTENSION));
     if (in_array($ext,['xls','xlsx'],true)) {
         $truncated=false;
         $book=$ext==='xlsx' ? diadoc_invoice_presentation_xlsx($bytes,$truncated)
             : (($workbook=diadoc_invoice_presentation_workbook_stream($bytes))===null ? [] : diadoc_invoice_presentation_xls($workbook,$truncated));
-        return diadoc_invoice_trip_workbook($book,$truncated);
+        $services=$register && !$truncated ? diadoc_carrier_extended_workbook_services($book,$expectedTotal) : [];
+        if ($register && !$truncated && !$services && $expectedTotal===null) $services=diadoc_carrier_register_services($book);
+        return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$services];
     }
     if ($ext==='xml') {
         $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line')['lines']??[];
@@ -146,7 +151,13 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline): arr
                 $text=workspace_carrier_register_pdf_ocr($path,3,$deadline)??'';
             }
         }
-        return diadoc_invoice_trip_text_lines($text,$register,$ocr || substr_count($text,"\f")>10);
+        $incomplete=$ocr || substr_count($text,"\f")>10;
+        $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text) : diadoc_carrier_invoice_services($text));
+        if (!$incomplete && !$register && !$services && hrtime(true)<$deadline) {
+            $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','11','-enc','UTF-8',$path,'-'],$deadline);
+            if (substr_count($raw,"\f")<=10) $services=diadoc_carrier_invoice_services($raw);
+        }
+        return diadoc_invoice_trip_text_lines($text,$register,$incomplete)+['services'=>$services];
     } finally { @unlink($path); }
 }
 
@@ -164,13 +175,14 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
             } finally { $zip->close(); }
         }
     }
-    $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0] : diadoc_invoice_trip_file($file,$register,$deadline);
+    $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0]
+        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice));
     $undated=array_unique($reading['undated']??[]);
     if (empty($reading['structuredRows'])) $undated=array_diff($undated,array_column($reading['pairs'],'container'));
     $undated=array_values($undated);
     $state=$undated || ($reading['pairs'] && !$reading['complete']) ? 'partial' : ($reading['pairs'] ? 'ready' : 'empty');
     return ['state'=>$state,'source'=>$register ? 'register' : 'invoice','pairs'=>$reading['pairs'],'undated'=>$undated,
-        'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null];
+        'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null,'services'=>$reading['services']??[]];
 }
 
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
@@ -179,27 +191,29 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
     if (!$table) return ['processed'=>0,'pairs'=>0];
     $table['id']=(int)$table['id'];
     $directories=diadoc_invoice_catalog_directories($table);
-    $boxes=[]; $exclusions=diadoc_invoice_exclusions(); $carriers=[]; $requests=[];
+    $boxes=[]; $exclusions=diadoc_invoice_exclusions(); $invoices=[]; $requests=[];
     foreach ($all as $row) {
         [$party,$inn]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
-        if ($party!=='carriers') continue;
-        $carriers[(int)$row['id']]=[$row,$inn];
+        if (!in_array($party,['carriers','terminals'],true)) continue;
+        $invoices[(int)$row['id']]=[$row,$inn,$party];
         if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0 && ($lookup=diadoc_invoice_register_lookup($row,$inn))!==null) {
             $requests[]=$lookup;
         }
     }
     $matches=diadoc_invoice_register_matches($requests);
-    $cached=diadoc_invoice_trip_readings(array_keys($carriers));
+    $cached=diadoc_invoice_trip_readings(array_keys($invoices));
     $deadline=hrtime(true)+$budget*1_000_000_000;
     $outcome=['processed'=>0,'pairs'=>0];
-    foreach ($carriers as $id=>[$row,$inn]) {
+    foreach ($invoices as $id=>[$row,$inn,$party]) {
         if ($outcome['processed']>=$limit || hrtime(true)>=$deadline) break;
         $source=diadoc_invoice_trip_source($row,$matches[$id]??[]);
         $path=diadoc_invoice_connection_archive_path($row);
         if ($source==='awaiting_register' || $path===null || !is_file($path)) continue;
         if (($cached[$id]['invoice_archive_version']??null)===$row['archive_version'] && $cached[$id]['source_key']===$source) continue;
         $itemDeadline=min($deadline,hrtime(true)+8_000_000_000);
-        $reading=diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+        $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
+            : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+        if ($reading===null) continue;
         if (hrtime(true)>=$itemDeadline && !$reading['pairs'] && !$reading['undated']) continue;
         wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
             VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
@@ -209,4 +223,27 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
         $outcome['pairs']+=count($reading['pairs']);
     }
     return $outcome;
+}
+
+function diadoc_terminal_service_reading(int $id,array $directories,int $deadline): ?array {
+    require_once __DIR__.'/WorkspaceTerminalInvoiceServiceRecognition.php';
+    try {
+        $details=terminal_invoice_recognition_document($id,$deadline,$directories);
+    } catch (ApiError $error) {
+        if ($error->httpStatus>=500) return null;
+        $details=['status'=>'review','source'=>null,'lines'=>[]];
+    }
+    $services=[];
+    $notes=['service_unmapped'=>'Поле требует проверки','container_missing'=>'Контейнер не указан',
+        'service_date_missing'=>'Дата услуги не указана','operation_unspecified'=>'Подвид ТО требует проверки'];
+    foreach ($details['lines'] as $line) {
+        $mapping=$line['mapping'];
+        $field=$mapping['field']??null;
+        $fields=$field===null ? [] : array_values(array_unique(array_filter([$field,$mapping['displayField']??null])));
+        $note=implode(' · ',array_values(array_intersect_key($notes,array_fill_keys($line['issues']??[],true))));
+        $services[]=['label'=>$line['service']??'Наименование требует проверки','amountMinor'=>$line['actualMinor'],
+            'container'=>$line['container']??null,'date'=>$line['serviceFrom']??null,'dateTo'=>$line['serviceTo']??null,
+            'fields'=>$fields,'fieldLabel'=>$mapping['label']??null,'source'=>$details['source'],'note'=>$note];
+    }
+    return ['state'=>$details['status'],'source'=>$details['source'],'pairs'=>[],'undated'=>[],'services'=>$services];
 }
