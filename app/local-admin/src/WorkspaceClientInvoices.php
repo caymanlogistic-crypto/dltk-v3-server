@@ -126,11 +126,13 @@ function client_invoice_json(array $row): array {
     return json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
 }
 
-function client_invoice_buyers(string $inn): array {
+function client_invoice_buyers(string $inn,?string $ref=null): array {
     if ($inn==='') return [];
     $buyers=[];
+    $byRef=$ref===null ? '' : ' AND ref_key=?';
+    $params=$ref===null ? [$inn] : [$inn,$ref];
     foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='counterparties' AND source_present=1
-        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=? ORDER BY ref_key",[$inn]) as $record) {
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=?$byRef ORDER BY ref_key",$params) as $record) {
         $p=client_invoice_json($record);
         if (!empty($p['IsFolder']) || !empty($p['DeletionMark'])) continue;
         $buyers[$record['ref_key']]=['name'=>$p['НаименованиеПолное']??$p['Description']??'','inn'=>$inn,'kpp'=>$p['КПП']??''];
@@ -421,14 +423,28 @@ function client_invoice_saved_state(array $client): array {
         $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
         $lines=client_invoice_ordered_lines(client_invoice_inherited_lines($lines,$base['lines']??[]),$template['lineOrder']??[]);
     }
-    $references=[];
-    foreach (['contract'=>'contracts','seller'=>'organizations','currency'=>'currencies'] as $field=>$resource) {
-        $value=$template[$field]??'';
-        $references[$resource]=(object)($value!=='' ? [$value=>$template[$field.'Label']??''] : []);
+    $fields=['contract'=>'contracts','seller'=>'organizations','currency'=>'currencies'];
+    $missingLabels=[];
+    foreach ($fields as $field=>$resource) {
+        $ref=onec_data_guid($template[$field]??null);
+        if ($ref!==null && empty($template[$field.'Label'])) $missingLabels[$resource]=[$ref=>true];
     }
-    $buyer=$template['buyer']??'';
+    $labels=onec_data_catalog_labels($missingLabels);
+    $references=[];
+    foreach ($fields as $field=>$resource) {
+        $value=$template[$field]??'';
+        $label=$template[$field.'Label']??'';
+        if ($label==='') $label=$labels[$resource][$value]??'';
+        $references[$resource]=(object)($value!=='' && $label!=='' ? [$value=>$label] : []);
+    }
+    $buyer=onec_data_guid($template['buyer']??null);
+    $buyers=[];
+    if ($buyer!==null) {
+        $buyerDetails=$template['buyerDetails']??[];
+        $buyers=empty($buyerDetails['inn']) ? client_invoice_buyers($client['inn'],$buyer) : [$buyer=>$buyerDetails];
+    }
     return ['client'=>$client,'revision'=>(int)$row['revision'],'template'=>$template,'invoiceLines'=>$lines,
-        'archived'=>$archived,'buyers'=>(object)($buyer!=='' ? [$buyer=>$template['buyerDetails']??[]] : []),
+        'archived'=>$archived,'buyers'=>(object)$buyers,
         'references'=>$references,'initial'=>['lines'=>[]],'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
 }
 
