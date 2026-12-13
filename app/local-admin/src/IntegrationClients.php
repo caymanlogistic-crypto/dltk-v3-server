@@ -146,12 +146,12 @@ function integration_dadata_suggestions(string $apiKey, string $method, array $q
     return $suggestions;
 }
 
-function integration_dadata_find_company(string $apiKey, string $inn, ?string $kpp=null, ?callable $transport=null): array {
+function integration_dadata_find_company(string $apiKey, string $inn, ?string $kpp=null, ?callable $transport=null, ?int $count=null): array {
     if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)
-        || ($kpp!==null && !preg_match('/^[0-9]{9}$/D',$kpp))) {
+        || ($kpp!==null && !preg_match('/^[0-9]{9}$/D',$kpp)) || ($count!==null && ($count<1 || $count>300))) {
         throw new IntegrationServiceError('input','Проверьте формат ИНН и КПП.');
     }
-    $query=['query'=>$inn]+($kpp===null ? [] : ['kpp'=>$kpp]);
+    $query=['query'=>$inn]+($kpp===null ? [] : ['kpp'=>$kpp])+($count===null ? [] : ['count'=>$count]);
     $companies=[];
     foreach (integration_dadata_suggestions($apiKey,'findById/party',$query,$transport) as $entry) {
         $data=$entry['data']??null;

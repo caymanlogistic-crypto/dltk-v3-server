@@ -382,9 +382,21 @@
     dialog.showModal();
     status.focus();
     try {
-      const result = await getResult(state);
+      let result = await getResult(state);
+      let kppWarning = false;
+      if (result.kppSyncKey && active===state) {
+        try {
+          const sync = await getResult(state,{intent:'syncKpp',key:result.kppSyncKey});
+          kppWarning = Boolean(sync.skipped);
+          if (sync.saved) result = await getResult(state);
+        } catch (problem) {
+          if (problem.status===409 && active===state) result = await getResult(state);
+          else kppWarning = true;
+        }
+      }
       if (active!==state) return;
       render(state,result);
+      if (kppWarning) window.PlanexNotifications?.show({tone:'warning',message:'КПП найден через DaData. Проверьте запись в справочнике.'});
       (state.inputs.values().next().value?.input ?? (status.hidden ? close : status)).focus();
     } catch (problem) {
       if (active===state) showError(problem.message,state.inputs?.get(problem.field)?.input);

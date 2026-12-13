@@ -283,8 +283,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $canDraft=$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && !$cancelled;
     $diadoc=workspace_trip_etrn_diadoc_enabled();
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+($diadoc ? WORKSPACE_ETRN_DIADOC_FIELDS : []);
-    $observerDetails=$routeDetails=$operators=$sourceLabels=[];
-    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,$diadoc,$sourceLabels) : [];
+    $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
+    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,$diadoc,$sourceLabels,$partyCards) : [];
     if ($canDraft && $diadoc) {
         $sources['waybillDate']='';
         $sources['orderNumber']=$sources['orderDate']='';
@@ -321,9 +321,12 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     unset($saved['observers']);
     $manualSources=$canDraft ? workspace_trip_etrn_manual_sources($sources,$record,$routeDetails) : [];
     $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
-    $draftSources=[$sources,$manualSources,$observerDetails];
     $columnLabels=array_column($table['columns'],'label','letter');
     [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
+    $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
+    $kppCandidates=$editable ? workspace_trip_etrn_kpp_candidates($partyCards,$sources,$values,$sourceLabels) : [];
+    $draftSources=[$sources,$manualSources,$observerDetails,$kppCandidates];
+    $kppSyncKey=$kppCandidates ? hash('sha256',wjson([(int)$record['id'],$kppCandidates])) : null;
     $fields=[];
     foreach ($canDraft ? $definitions : [] as $name=>[$label,$column,$required]) {
         if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
@@ -347,7 +350,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'stage'=>$stage,'statusLabel'=>$label,'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
         'fields'=>(object)$fields,'observers'=>$observerDetails,'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
-        'editable'=>$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true),
+        'editable'=>$editable,'kppSyncKey'=>$kppSyncKey,
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>$owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
         'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,
@@ -556,6 +559,27 @@ function workspace_trip_etrn_trial_resolve(array $doc,string $sourceRevision): b
     return true;
 }
 
+function workspace_trip_etrn_sync_kpp(array $table,array $record,array $body): array {
+    workspace_role_matrix_require('trip.etrn.prepare');
+    $key=$body['key']??null;
+    if (array_diff_key($body,['intent'=>true,'key'=>true]) || !is_string($key) || !preg_match('/^[a-f0-9]{64}$/D',$key)) {
+        throw new ApiError('etrn_data','Проверьте запрос на заполнение КПП.',422);
+    }
+    return workspace_transaction(static function() use ($table,$record,$key): array {
+        $fresh=wquery('SELECT * FROM records WHERE table_id=? AND id=? AND archived=0 FOR UPDATE',
+            [$table['id'],$record['id']])->fetch();
+        if (!$fresh) throw new ApiError('not_found','Рейс не найден.',404);
+        $sources=null;
+        $view=workspace_trip_etrn_view($table,$fresh,$sources);
+        if ($view['kppSyncKey']===null || !hash_equals($view['kppSyncKey'],$key)) {
+            throw new ApiError('etrn_revision','Реквизиты изменились. Откройте актуальную форму.',409);
+        }
+        $saved=0;
+        foreach ($sources[3] as $candidate) $saved+=(int)workspace_trip_etrn_save_catalog_kpp($candidate);
+        return ['saved'=>$saved,'skipped'=>count($sources[3])-$saved];
+    });
+}
+
 function workspace_trip_etrn_endpoint(): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
@@ -579,5 +603,7 @@ function workspace_trip_etrn_endpoint(): never {
         }
         json_response($view);
     }
-    json_response(workspace_with_access_snapshot(static fn()=>workspace_trip_etrn_save($table,$record,wbody())));
+    $body=wbody();
+    json_response(workspace_with_access_snapshot(static fn()=>($body['intent']??null)==='syncKpp'
+        ? workspace_trip_etrn_sync_kpp($table,$record,$body) : workspace_trip_etrn_save($table,$record,$body)));
 }

@@ -337,7 +337,7 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
 }
 
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
-    ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null): array {
+    ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null): array {
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -345,6 +345,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         ? trim(workspace_string($values[$field]??'')) : '';
     $recipientIds=workspace_trip_ordered_party_ids('AE',$values,(int)($references['AE']??0));
     $operators=[];
+    $partyCards=[];
     $parties=[];
     foreach (['AA'=>'consignor','AC'=>'customer','AE'=>'consignee'] as $field=>$role) {
         $isConsignee=$role==='consignee';
@@ -362,6 +363,10 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
                 $profile=workspace_edo_party_profiles($link['id'])[$entryId]??[];
                 $parties[$role]=workspace_trip_etrn_party($changedRecipient ? '' : $label,$profile,(string)$entry);
                 $operators[$role]=strtoupper((string)($profile['operatorCode']??''));
+                if (!empty($profile['B']) && empty($profile['C']) && ($profile[$link['role']]??'')==='Да') {
+                    $partyCards[$role]=['id'=>$entryId,'catalogId'=>$link['id'],'kind'=>$link['kind'],
+                        'inn'=>$profile['B'],'cardRole'=>$link['role']];
+                }
             }
         }
     }
@@ -375,8 +380,12 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $carrierId=$candidateId;
             $entry=workspace_carrier_entry_details($carrierId);
             $carrier['inn']=$entry['B'] ?: $carrier['inn'];
+            $carrier['kpp']=$entry['kpp'] ?: $carrier['kpp'];
             $carrier['edo']=$entry['edoId'];
             $operators['carrier']=$carrier['edo']==='' ? workspace_trip_etrn_carrier_operator($carrierCatalog,$carrierId,$entry['C']) : '';
+            if ($entry['B']!=='' && $entry['kpp']==='') {
+                $partyCards['carrier']=['id'=>$carrierId,'catalogId'=>$carrierCatalog,'kind'=>'carriers','inn'=>$entry['B']];
+            }
         }
     }
     $parties['carrier']=$carrier;

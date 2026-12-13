@@ -67,6 +67,7 @@ function workspace_catalog_directory_model(): array {
         'managers'=>['A'=>'Фамилия','B'=>'Имя','C'=>'Отчество','D'=>'Роль','E'=>'Телефон','F'=>'Email'],
         default=>['A'=>'Название'],
     };
+    if ($catalog['kind']==='carriers' && !workspace_role_matrix_can('trip.etrn')) unset($labels['J']);
     $driverFields=$catalog['kind']==='fleet-drivers' ? workspace_driver_directory_fields() : [];
     $columns = [];
     foreach ($labels as $letter=>$label) {

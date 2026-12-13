@@ -76,6 +76,8 @@ $company=['inn'=>$inn,'kpp'=>$kpp,'status'=>'ACTIVE'];
 expect_etrn(workspace_trip_etrn_dadata_kpp([$company,['status'=>'LIQUIDATED','kpp'=>'770002001']+$company],$inn)===$kpp,
     'Only active DaData branches');
 expect_etrn(workspace_trip_etrn_dadata_kpp([$company,['kpp'=>'770002001']+$company],$inn)==='','Ambiguous DaData branches');
+expect_etrn(workspace_trip_etrn_dadata_kpp(array_fill(0,WORKSPACE_ETRN_DADATA_LIMIT,$company),$inn)==='',
+    'A full response can omit more branches and must not fill a catalogue record');
 $party=['Inn'=>$inn,'Kpp'=>$kpp,'FnsParticipantId'=>'2BM-EXAMPLE','IsActive'=>true];
 $participants=[$party,['FnsParticipantId'=>'2SB-EXAMPLE']+$party,['FnsParticipantId'=>'2BM-TEST','IsTest'=>true]+$party,
     ['FnsParticipantId'=>'2BM-BRANCH','Kpp'=>'770002001']+$party,['FnsParticipantId'=>'2BM-INACTIVE','IsActive'=>false]+$party];

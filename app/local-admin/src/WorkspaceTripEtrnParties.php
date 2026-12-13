@@ -3,7 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__.'/Integrations.php';
 
+const WORKSPACE_ETRN_DADATA_LIMIT=20;
+
 function workspace_trip_etrn_dadata_kpp(array $companies,string $inn): string {
+    if (count($companies)>=WORKSPACE_ETRN_DADATA_LIMIT) return '';
     $values=[];
     foreach ($companies as $company) {
         if (($company['inn']??null)!==$inn || ($company['status']??null)!=='ACTIVE') continue;
@@ -78,19 +81,21 @@ function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool 
 }
 
 function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool $refresh,array &$sourceLabels): array {
-    foreach ($operators as $role=>$operator) {
+    foreach (['consignor','carrier','consignee','customer'] as $role) {
+        $operator=$operators[$role]??'';
         $inn=$sources[$role.'Inn']??'';
         if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) continue;
         $kpp=$sources[$role.'Kpp']??'';
         if ($kpp==='' && strlen($inn)===10) {
-            $kpp=workspace_trip_etrn_party_lookup('dadata',[$inn],$refresh,
-                static fn(array $keys): string=>workspace_trip_etrn_dadata_kpp(integration_dadata_find_company($keys['apiKey'],$inn),$inn));
+            $kpp=workspace_trip_etrn_party_lookup('dadata',[$inn,WORKSPACE_ETRN_DADATA_LIMIT],$refresh,
+                static fn(array $keys): string=>workspace_trip_etrn_dadata_kpp(
+                    integration_dadata_find_company($keys['apiKey'],$inn,count:WORKSPACE_ETRN_DADATA_LIMIT),$inn));
             if ($kpp!=='') {
                 $sources[$role.'Kpp']=$kpp;
                 $sourceLabels[$role.'Kpp']='DaData';
             }
         }
-        if (!in_array($role,['carrier','consignee'],true) || $sources[$role.'Edo']!=='') continue;
+        if (!in_array($role,['carrier','consignee'],true) || !array_key_exists($role,$operators) || $sources[$role.'Edo']!=='') continue;
         $id=workspace_trip_etrn_party_lookup('diadoc',[$inn,$kpp,$operator],$refresh,
             static fn(): string=>workspace_trip_etrn_diadoc_participant($inn,$kpp,$operator));
         if ($id!=='') {
@@ -99,4 +104,39 @@ function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool
         }
     }
     return $sources;
+}
+
+function workspace_trip_etrn_kpp_candidates(array $cards,array $sources,array $values,array $labels): array {
+    $candidates=[];
+    foreach ($cards as $role=>$card) {
+        $field=$role.'Kpp';
+        $catalog=(string)$card['catalogId'];
+        if (($labels[$field]??null)!=='DaData' || ($values[$role.'Inn']??null)!==$card['inn']
+            || ($values[$field]??null)!==$sources[$field]
+            || !workspace_catalog_matrix_can_edit($card['kind']) || !workspace_can('catalog',$catalog,'edit')) continue;
+        $candidates[$card['id']]=$card+['kpp'=>$sources[$field]];
+    }
+    ksort($candidates,SORT_NUMERIC);
+    return $candidates;
+}
+
+function workspace_trip_etrn_save_catalog_kpp(array $candidate): bool {
+    ['id'=>$id,'catalogId'=>$catalog,'kind'=>$kind,'inn'=>$inn,'kpp'=>$kpp]=$candidate;
+    $entry=wquery("SELECT e.name,e.revision,e.active FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
+        WHERE e.id=? AND e.catalog_id=? AND c.kind=? FOR UPDATE",[$id,$catalog,$kind])->fetch();
+    if (!$entry || !$entry['active'] || workspace_row_deleted('catalog_deleted_client_',$id)) return false;
+    $payload=['catalogId'=>$catalog,'id'=>$id,'revision'=>(int)$entry['revision'],'name'=>$entry['name']];
+    if ($kind==='carriers') {
+        $details=workspace_carrier_entry_details($id);
+        if ($details['B']!==$inn || $details['kpp']!=='') return false;
+        workspace_catalog_write($payload+['carrierDetails'=>$details],confirmedCarrierKpp:$kpp);
+    } else {
+        $profile=workspace_client_catalog_metadata('edo_party_'.$id);
+        if (($profile['B']??'')!==$inn || !empty($profile['C']) || ($profile[$candidate['cardRole']]??null)!=='Да') return false;
+        $profile['C']=$kpp;
+        if (wquery('SELECT 1 FROM catalog_entries WHERE catalog_id=? AND normalized=? AND id<>?',
+            [$catalog,workspace_edo_party_key($entry['name'],$profile),$id])->fetchColumn()) return false;
+        workspace_catalog_write($payload+['edoParty'=>$profile]);
+    }
+    return true;
 }
