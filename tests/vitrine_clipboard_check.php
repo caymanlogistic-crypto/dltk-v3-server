@@ -604,6 +604,14 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
 
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalRegisters.php';
 $internationalColumns=array_column(workspace_international_register_columns('main'),null,'letter');
+$internationalColors=[];
+foreach ($internationalColumns as $column) {
+    if (isset($column['colorGroup'])) $internationalColors[$column['colorGroup']][]=$column['displayLetter'];
+}
+verify($internationalColors['yellow']===['AF','AG','AH'] &&
+    $internationalColors['green']===['AI','AJ','AK','AL','AM','AN','AO','AP','AQ','AR','AS'] &&
+    array_column(workspace_international_register_columns('req'),'colorGroup')===[],
+    'Only the approved International main columns carry the green and yellow fills');
 verify($internationalColumns['AC']['displayLetter']==='AB' &&
     $internationalColumns['AC']['label']==='ATA (ETA другим цветом/шрифтом)' &&
     !isset($internationalColumns['AC']['colorGroup']) &&
@@ -624,7 +632,26 @@ verify(array_column(array_slice($requestLayout['columns'],0,6),'letter')===['F',
     array_column(array_slice($requestLayout['columns'],0,6),'displayLetter')===['A','B','C','D','E','F'] &&
     !isset($requestLayout['defaultHiddenColumns']),
     'International requests retain original storage keys behind the sheet order');
-verify($internationalColumns['W']['label']==='SD / авто-вывоз ДЛТК' &&
+require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceGridPreferences.php';
+foreach ([$layout,$requestLayout] as $register) {
+    $currentVersion=$register['columnOrderVersion'];
+    $letters=array_column($register['columns'],'letter');
+    $legacyDefaults=['settings'=>['order'=>array_reverse($letters),'pinned'=>[$letters[1]],
+        'hidden'=>[$letters[0]],'widths'=>[$letters[0]=>211]],'version'=>4];
+    $defaults=workspace_upgrade_grid_order($register,$legacyDefaults);
+    $defaults['settings']+=['hidden'=>$register['defaultHiddenColumns']??[]];
+    $personal=['settings'=>null,'version'=>0];
+    $rendered=workspace_grid_initial_columns($register['columns'],
+        workspace_effective_preferences($register,$personal,$defaults,false));
+    verify(array_column($rendered['columns'],'letter')===$letters && !$rendered['pinned'] &&
+        array_keys($rendered['hidden'])===($register['defaultHiddenColumns']??[]) &&
+        $rendered['widths'][$letters[0]]===211,
+        'International restores the sheet layout and retains system widths');
+    $newDefaults=$legacyDefaults+['columnOrderVersion'=>$currentVersion];
+    verify(workspace_upgrade_grid_order($register,$newDefaults)===$newDefaults,
+        'International accepts system changes made after the reset');
+}
+verify($internationalColumns['W']['label']==='SD  / можно еще назвать - авто-вывоз ДЛТК' &&
     $internationalColumns['W']['editor']==='pickup' && $internationalColumns['X']['label']==='маршрут заявки' &&
     !isset($internationalColumns['X']['editor']),
     'International route and pickup occupy separate fields and keep their original keys');
