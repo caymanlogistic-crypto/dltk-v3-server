@@ -77,8 +77,9 @@
     const more=find('more');
     more.hidden=!data.nextBefore;
     if (data.nextBefore) more.querySelector('a').href=local({before:data.nextBefore});
-    if (/^#carrier-inbox-document-\d+$/.test(location.hash)) {
-      document.getElementById(location.hash.slice(1))?.focus();
+    if (/^#carrier-inbox-document-\d+$/.test(location.hash) && document.activeElement===document.body) {
+      const returnTarget=document.getElementById(location.hash.slice(1)) ?? find('search').elements.q;
+      returnTarget.focus();
     }
   }
   function renderDetail(item) {
