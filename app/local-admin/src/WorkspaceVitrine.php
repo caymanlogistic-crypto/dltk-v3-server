@@ -947,7 +947,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
 
 function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=null,?array $deliveryRequest=null,
     bool $rangeDeliveryChecked=false,bool $batchTripDateEvents=false,bool $clearCarrierAssignment=false,
-    bool $replaceTripExpense=false,?int $documentBotRecordId=null,bool $resetTripAssignment=false): array {
+    bool $replaceTripExpense=false,?int $documentBotRecordId=null,bool $resetTripAssignment=false,
+    ?string $verifiedEzzExpenseRate=null): array {
     $t=$table??workspace_table();
     if($body['action']==='statuses_list')return workspace_status_catalog($t);
     if($body['action']==='status_save'){
@@ -962,7 +963,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
     if (!$fromTripTransport || !in_array($body['column'],['P','S'],true)) vitrine_require_manual_field($t,$body['column']);
     workspace_require('table',(string)$t['id'],'edit',$t['id']);workspace_require('field',$body['column'],'edit',$t['id']);$u=workspace_current_user();$request=$body['requestId']??bin2hex(random_bytes(16));
     if(!is_string($request)||!preg_match('/^[a-zA-Z0-9_.:-]{8,100}$/D',$request))throw new ApiError('invalid_request','Некорректный идентификатор сохранения.');
-    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$clearCarrierAssignment,$replaceTripExpense,$documentBotRecordId,$resetTripAssignment) {
+    return workspace_transaction(static function() use ($body,$t,$u,$request,$fromTripTransport,$deliveryRequest,$rangeDeliveryChecked,$batchTripDateEvents,$clearCarrierAssignment,$replaceTripExpense,$documentBotRecordId,$resetTripAssignment,$verifiedEzzExpenseRate) {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$u['id'],$request])->fetchColumn();if($cached){return json_decode($cached,true);}
         $activity = !$fromTripTransport && empty($body['tripMove']) ? WorkspaceActivityOperation::$current : null;
         if ($activity !== null) $activity->directTable = true;
@@ -1132,7 +1133,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     throw new ApiError('expense_vat_confirmation_required',
                         'Откройте «Расход» и подтвердите сумму в редакторе.',409);
                 }
-                $nextVat=workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null,$sameCarrierCopy,$completeLegacy);
+                $nextVat=workspace_expense_vat_rate($verifiedEzzExpenseRate)
+                    ?? workspace_expense_vat_select($previousCarrier,$previousVat,$vat['rate']??null,$sameCarrierCopy,$completeLegacy);
                 $value=workspace_expense_vat_gross($value,$vat['side']??'gross',$nextVat);
             }
             $expenseVatChanged=$previousVat!==$nextVat;
