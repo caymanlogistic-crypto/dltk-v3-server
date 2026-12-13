@@ -41,7 +41,7 @@ function terminal_invoice_import_file(array $document,array $selection): array {
     return reset($files);
 }
 
-function terminal_invoice_import_text(string $bytes,string $mime): string {
+function terminal_invoice_import_text(string $bytes,string $mime,?int $deadline=null): string {
     if ($mime==='application/xml') {
         $xml=new DOMDocument();
         if (!@$xml->loadXML($bytes,LIBXML_NONET) || $xml->doctype) return '';
@@ -59,10 +59,10 @@ function terminal_invoice_import_text(string $bytes,string $mime): string {
         }
         // Xpdf preserves this invoice family's price and subtotal columns in table mode.
         // Poppler does not expose that switch, so keep its normal layout as the portable fallback.
-        $table=workspace_carrier_register_tool('pdftotext',['-table','-l','25','-enc','UTF-8',$temp,'-']);
+        $table=workspace_carrier_register_tool('pdftotext',['-table','-l','25','-enc','UTF-8',$temp,'-'],$deadline);
         return preg_match('/[\p{L}\d]{4}/u',$table) && !preg_match('/^\s*(?:Usage:|pdftotext version)/i',$table)
             ? $table
-            : workspace_carrier_register_tool('pdftotext',['-layout','-l','25','-enc','UTF-8',$temp,'-']);
+            : workspace_carrier_register_tool('pdftotext',['-layout','-l','25','-enc','UTF-8',$temp,'-'],$deadline);
     } finally {
         unlink($temp);
     }

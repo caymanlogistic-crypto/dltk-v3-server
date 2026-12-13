@@ -38,6 +38,9 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
       <ul class="vitrine-status-list" data-diadoc-preview-trips-list></ul>
     </section>
     <?php endif; ?>
+    <?php if ($diadocInvoiceTab!=='unclassified'): ?>
+    <?php require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
+    <?php endif; ?>
   </div>
   <footer class="modal-foot" data-diadoc-preview-footer hidden>
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>

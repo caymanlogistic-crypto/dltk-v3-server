@@ -148,15 +148,16 @@
   });
   function tripReadingCell(item,title) {
     const reading=item.tripReading;
-    if (!reading || reading.state==='pending') return 'Ожидает распознавания';
-    if (reading.state==='awaiting_register') return 'Ожидает реестра';
+    if (!reading || (reading.state==='pending' && !reading.serviceCount)) return 'Ожидает распознавания';
+    if (reading.state==='awaiting_register' && !reading.serviceCount) return 'Ожидает реестра';
     const first=reading.pairs[0];
     const undated=reading.undated?.[0];
-    if (!first && !undated) return 'Нет распознанных данных';
-    const label=first ? date(first.date)+' · '+first.container : undated;
+    const services=reading.serviceCount ? `${reading.serviceReview==='revoked' ? 'Аннулирован · ' : ''}Услуги (${reading.serviceCount})` : '';
+    if (!first && !undated && !services) return 'Нет распознанных данных';
+    const label=first ? date(first.date)+' · '+first.container : (undated??'');
     const more=reading.pairCount+reading.undatedCount-1;
-    const note=first ? (reading.state==='partial' ? ' · частично' : '') : ' · дата не найдена';
-    const text=label+(more>0 ? ` · ещё ${more}` : '')+note;
+    const note=first ? (reading.state==='partial' ? ' · частично' : '') : (undated ? ' · дата не найдена' : '');
+    const text=[label+(more>0 ? ` · ещё ${more}` : '')+note,services].filter(Boolean).join(' · ');
     const result=link(text,local({document:item.id,before:filters.before}));
     result.dataset.diadocInvoiceDocument=item.id;
     result.dataset.diadocInvoiceTrips=title;
@@ -223,6 +224,8 @@
     }
     if (connectionView) {
       const reading=item.tripReading;
+      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading);
+      if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
       if ((reading?.pairs?.length || reading?.undated?.length) && find('trip-reading')) {
         const source=reading.source==='register' ? 'из реестра' : 'из счёта';
         find('trip-heading').textContent='Даты и контейнеры '+source+(reading.state==='partial' ? ' · частично' : '');

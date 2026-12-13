@@ -83,6 +83,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     <h3 data-carrier-inbox-trip-heading></h3>
     <ul class="vitrine-status-list" data-carrier-inbox-trip-pairs></ul>
   </section>
+  <?php require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
   <?php endif; ?>
   <?php if (!$connectionView): ?>
   <section class="table-card vitrine-table-card" aria-label="Возможные рейсы">
