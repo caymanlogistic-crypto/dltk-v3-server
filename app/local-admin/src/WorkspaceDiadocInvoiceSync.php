@@ -76,6 +76,15 @@ function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,boo
             } while ($drain && $recognition['processed']>0);
             $checks[]=['resource'=>"Распознавание оригиналов: счетов $invoices, конфликтов продавца $conflicts",
                 'outcome'=>'ok','updated'=>$processed];
+
+            $checked=$linked=$review=0;
+            do {
+                $registers=diadoc_separate_register_batch();
+                $checked+=$registers['processed'];
+                $linked+=$registers['linked'];
+                $review+=$registers['review'];
+            } while ($drain && $registers['processed']>0);
+            $checks[]=['resource'=>"Отдельные реестры: связано $linked, на проверку $review",'outcome'=>'ok','updated'=>$checked];
         } catch (Throwable $error) {
             $outcome=$error instanceof IntegrationServiceError ? $error->kind : 'unavailable';
             $checks[]=['resource'=>'Синхронизация счетов','outcome'=>$outcome,
