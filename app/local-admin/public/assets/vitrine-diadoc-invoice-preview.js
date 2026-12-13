@@ -50,6 +50,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
   const heading=services.querySelector('h3');
   heading.dataset.originalTitle??=heading.textContent;
   heading.textContent=matched===null ? heading.dataset.originalTitle : 'Услуги по рейсам новой базы';
+  services.querySelector('[data-diadoc-preview-service-container]').textContent=rows.some(row=>row.transportReference)
+    ? 'Контейнер / ТРН' : 'Контейнер';
   const list=services.querySelector('[data-diadoc-preview-service-list]');
   const note=services.querySelector('[data-diadoc-preview-service-note]');
   const showTotal=matched===null && Number.isFinite(reading.serviceInvoiceTotal) &&
