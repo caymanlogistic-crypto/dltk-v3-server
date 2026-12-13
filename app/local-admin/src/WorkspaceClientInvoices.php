@@ -122,9 +122,10 @@ function client_invoice_reorder_individual(array $input): array {
         throw new ApiError('invalid_order','Выберите две разные строки шаблонов.');
     }
     $search=client_invoice_text($input['search']??'',100,'Поиск компании');
-    $catalog=client_invoice_catalog(true);
     $key=workspace_directory_row_order_key('invoice-templates');
+    // Lock the saved order before this transaction reads the directory snapshot.
     wquery("INSERT INTO workspace_meta(`key`,value) VALUES(?,'[]') ON DUPLICATE KEY UPDATE value=workspace_meta.value",[$key]);
+    $catalog=client_invoice_catalog(true);
     $all=array_map('intval',array_column(client_invoice_individual_rows($catalog),'id'));
     $visible=$search==='' ? $all : array_map('intval',array_column(client_invoice_individual_rows($catalog,$search),'id'));
     $original=array_search($source,$visible,true);
