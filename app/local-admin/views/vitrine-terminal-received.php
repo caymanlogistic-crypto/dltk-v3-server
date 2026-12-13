@@ -60,6 +60,7 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
   <?php if ($connectionDetail): ?>
   <div class="vitrine-catalog-toolbar" data-terminal-invoice-files hidden aria-label="Оригинал и комплект Диадока"></div>
   <div class="vitrine-message" data-terminal-invoice-file-status role="status" hidden></div>
+  <?php require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
   <?php else: ?>
   <?php require __DIR__.'/vitrine-table.php'; ?>
   <div class="vitrine-catalog-toolbar" data-terminal-invoice-pagination hidden>

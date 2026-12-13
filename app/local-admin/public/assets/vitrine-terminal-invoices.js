@@ -99,6 +99,8 @@
           files.replaceChildren(...item.files.map(file=>link(file.original ? 'Скачать счёт · '+file.name : file.name,
             endpoint({id:item.id,file:file.index,version:item.archiveVersion}))));
           if (item.archive && item.archiveVersion) files.append(packageLink(item));
+          if (item.bundleUrl) files.append(link('Скачать счёт и реестр',item.bundleUrl));
+          window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),item.serviceReading);
           files.hidden=!files.childElementCount;
           status.hidden=Boolean(files.childElementCount);
           if (!status.hidden) status.textContent='Ожидает загрузки оригинала из Диадока.';
