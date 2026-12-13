@@ -110,25 +110,28 @@ $rentSource=static function(string $suffix='') use (&$rentCalls,$rent,$rentCatal
     [$path,$query]=explode('?',$suffix,2);
     if ($path!=='/'.$rent) throw new RuntimeException('Unexpected monthly rent endpoint');
     parse_str($query,$parameters);
+    $rentData['months'][0]['service_month']=$parameters['from'];
+    $rentData['rows'][0]['service_month']=$parameters['from'];
+    $rentData['issues'][0]['included']=$parameters['from']!=='2026-10';
     return ['api_version'=>1,'schema_version'=>1,'report_id'=>$rent,'parameters'=>$parameters,'data'=>$rentData];
 };
 $rentReport=workspace_ip_reports_page(['report'=>$rent],$rentSource);
-$november=workspace_ip_reports_page(['report'=>$rent,'from'=>'2026-11','to'=>'2026-11'],$rentSource);
-$twoYears=workspace_ip_reports_page(['report'=>$rent,'from'=>'2025-01','to'=>'2026-12'],$rentSource);
-if ($rentCalls!==['','/'.$rent.'?from=2026-09&to=2027-01','','/'.$rent.'?from=2026-11&to=2026-11',
-        '','/'.$rent.'?from=2025-01&to=2026-12'] || $rentReport['from']!=='2026-09'
-    || $november['data']['rows'][0]['paid_amount']!==null || $twoYears['data']['rows'][0]['balance']!==null) {
-    throw new RuntimeException('Monthly rent did not apply the inclusive period or preserve unknown amounts');
+$legacy=workspace_ip_reports_page(['report'=>$rent,'month'=>'2026-12','from'=>'2026-09','to'=>'2027-01'],$rentSource);
+$end=max('2026-10',(new DateTimeImmutable('first day of next month',new DateTimeZone('Europe/Moscow')))->format('Y-m'));
+if ($end<='2028-09' && $rentCalls!==array_fill(0,2,'/'.$rent.'?from=2026-10&to='.$end)) {
+    throw new RuntimeException('Monthly rent must load all months directly even from an old filtered URL');
 }
-foreach ([['from'=>'2027-02'],['from'=>'2026-13'],['from'=>['2026-09']],['to'=>'2028-09']] as $invalidPeriod) {
-    try {
-        workspace_ip_reports_page(['report'=>$rent]+$invalidPeriod,$rentSource);
-        throw new RuntimeException('Invalid rental period accepted');
-    } catch (ApiError $error) {
-        if ($error->httpStatus!==422) throw $error;
-    }
+if ($rentReport!==$legacy || $rentReport['data']['rows'][0]['paid_amount']!==null) {
+    throw new RuntimeException('Monthly rent must preserve unknown amounts and ignore obsolete filters');
 }
-foreach ([['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-10']+$rentRow]],
+$rentCalls=[];
+$combined=workspace_ip_rent_all_months($rentSource,new DateTimeImmutable('2028-09-10 12:00:00+03:00'));
+if ($rentCalls!==['/'.$rent.'?from=2026-10&to=2028-09','/'.$rent.'?from=2028-10&to=2028-10']
+    || $combined['totals']['issued_amount']!=='400.00' || $combined['totals']['distinct_invoice_count']!==1
+    || array_column($combined['months'],'service_month')!==['2026-10','2028-10'] || array_column($combined['issues'],'included')!==[true]) {
+    throw new RuntimeException('Monthly rent must merge consecutive API windows without counting an invoice or issue twice');
+}
+foreach ([['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-09']+$rentRow]],
     ['coverage'=>['bank'=>'invalid','invoices'=>null]],['issues'=>[['included'=>true,'reason'=>[]]]]] as $invalidRentData) {
     try {
         workspace_ip_reports_page(['report'=>$rent],static function(string $suffix='') use ($rentSource,$invalidRentData): array {

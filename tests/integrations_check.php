@@ -333,6 +333,7 @@ try {
     $status=integrations_status('ip-reports',$ip);
     verify($status['canCheck'] && !str_contains(json_encode($status),$ipToken),'IP connection status redacts credentials');
     $calls=[];
+    $rentEnd=max('2026-10',(new DateTimeImmutable('first day of next month',new DateTimeZone('Europe/Moscow')))->format('Y-m'));
     $transport=static function(string $service,string $url,?array $payload,array $headers) use (&$calls,$ipToken,$ipUrl): array {
         verify($service===INTEGRATION_IP_REPORTS_TITLE && $payload===null && $headers===['Authorization: Bearer '.$ipToken],
             'IP checking only uses GET with scoped bearer credentials');
@@ -345,8 +346,9 @@ try {
             ]],
         ]];
         if (str_contains($url,'monthly-rent-invoices')) {
+            parse_str(parse_url($url,PHP_URL_QUERY),$parameters);
             return ['api_version'=>1,'schema_version'=>1,'report_id'=>'monthly-rent-invoices',
-                'parameters'=>['from'=>'2026-09','to'=>'2027-01'],'data'=>[
+                'parameters'=>$parameters,'data'=>[
                     'currency'=>'RUB','as_of'=>'2026-12-13','rows'=>[],'months'=>[],'issues'=>[],
                     'coverage'=>['invoices'=>null,'bank'=>null],
                     'totals'=>['distinct_invoice_count'=>0,'issued_amount'=>'0.00','paid_amount'=>'0.00',
@@ -360,8 +362,9 @@ try {
     };
     $ipCheck=integrations_check('ip-reports',1,$transport)['lastCheck'];
     verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===3
-        && $calls===[$ipUrl,$ipUrl.'/vacant-areas',$ipUrl.'/variable-expenses-part-one?month=2026-11',
-            $ipUrl.'/monthly-rent-invoices?from=2026-09&to=2027-01'],
+        && array_slice($calls,0,3)===[$ipUrl,$ipUrl.'/vacant-areas',$ipUrl.'/variable-expenses-part-one?month=2026-11']
+        && str_starts_with($calls[3],$ipUrl.'/monthly-rent-invoices?from=2026-10&to=')
+        && str_ends_with($calls[array_key_last($calls)],'&to='.$rentEnd),
         'IP checks the catalogue once and all report scopes');
     $singleScope=static function(string $service,string $url,?array $payload,array $headers) use ($transport,$ipUrl): array {
         $result=$transport($service,$url,$payload,$headers);
