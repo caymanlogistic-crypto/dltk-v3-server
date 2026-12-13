@@ -195,9 +195,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $singleLine=array_fill_keys(array_column(array_filter($columns,
         static fn(array $column): bool=>mb_strtolower(trim($column['label']))==='релиз'),'letter'),true);
     $links=vitrine_catalog_links($t);
+    if (!empty($t['internationalRegisters'])) require_once __DIR__.'/WorkspaceInternationalRegisters.php';
     $customerEmails=[];
     if (!$projecting && !empty($t['internationalRegisters']) && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE) {
-        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
         $customerEmails=workspace_international_customer_emails($t);
     }
     $genericBindings=array_diff_key(vitrine_generic_catalog_bindings($t),$links);
@@ -415,7 +415,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ($calculateProjection || $analyticsClientLink!==null ? ['B'=>true] : [])) : $links;
     [$boundChoices,$boundCatalogs,$entriesByName]=$projecting && !$optionLinks ? [[],[],[]] : vitrine_catalog_options($t,$optionLinks);
     if (!$projecting && !empty($t['internationalRegisters'])) {
-        require_once __DIR__.'/WorkspaceInternationalRegisters.php';
         foreach (array_intersect(['D','W','T'],array_keys($visibleFields)) as $field) {
             $options=workspace_international_inline_choices($t,$field,$boundChoices);
             if ($options!==null) $boundChoices[$field]=$options;

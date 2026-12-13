@@ -55,7 +55,6 @@
   const draftCount=()=>deferredDraftKeys?.length ?? drafts.length;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'));
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
-  const monthSummaryColumns=tripDateMeta?.dataset.monthSummaryColumns?.split(' ')??[];
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
@@ -1503,11 +1502,6 @@
     localDateEdits.add(Number(cell.dataset.row));
     queueTripManifestRefresh();
   }
-  function refreshMonthSummary(column) {
-    if (!monthSummaryColumns.includes(column)) return false;
-    queueTripManifestRefresh();
-    return true;
-  }
   function queueTripManifestRefresh() {
     manifestWriteEpoch++;
     if (tripDateFrame) return;
@@ -1715,7 +1709,7 @@
     moveRow,
     visibleRowRect,
     flashInsertedTrips,
-    refreshTripDates,refreshMonthSummary,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
+    refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>activeTrips ? dateLayout?.pasteRows(anchor,count,insertBefore) : undefined,

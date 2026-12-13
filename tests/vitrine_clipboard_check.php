@@ -555,6 +555,20 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
     verify(array_column(array_column($monthWindow['entries'],'divider'),'label')===['НОЯБРЬ 26','ДЕКАБРЬ 26']
         && array_column($monthWindow['entries'],'row')===$monthly['rowIds'] && $monthWindow['top']===100,
         'Initial month view keeps each exact date, adds only one header per month and restores the row offset');
+    $initialTripRows=[['divider'=>$monthly['tripDateGroups'][3]+['summary'=>'Устаревшие итоги']]];
+    $monthData=$data;
+    $data['tripDateToday']=$monthly['tripDateToday'];
+    $visibleColspan=5;
+    ob_start();
+    require dirname(__DIR__).'/app/local-admin/views/vitrine-rows.php';
+    $monthHtml=ob_get_clean();
+    unset($initialTripRows);
+    $data=$monthData;
+    $document->loadHTML('<meta charset="utf-8"><table>'.$monthHtml.'</table>',LIBXML_NOERROR|LIBXML_NOWARNING);
+    $xpath=new DOMXPath($document);
+    verify($xpath->evaluate('string(//tr[@data-trip-today and not(@aria-hidden)]/td/span)')==='ДЕКАБРЬ 26'
+        && (int)$xpath->evaluate('count(//span[@title] | //small)')===0,
+        'The month divider renders only the accessible month and year, without a tooltip or stale summary');
     $vacatedDay=['rowIds'=>[],'tripDateToday'=>'2026-12-07','tripDateGroups'=>[
         ['key'=>'2026-12-07','label'=>'7 декабря','rowId'=>null,'count'=>0,'slots'=>['before'=>[[0,10000]],'next'=>1]],
     ]];
@@ -587,17 +601,6 @@ verify(!workspace_column_filter_matches($demoGrid,['A'=>'Омск','B'=>'40'],$a
         && (int)$xpath->evaluate('count(//tbody[@data-trip-drafts]/@data-initial-draft-keys)')===0,
         'View fragments retain all draft rows for older open tabs');
 })();
-$activity=[];
-workspace_international_add_month_activity($activity,['M'=>'2','L'=>'40','R'=>'RAIL','W'=>'Да']);
-workspace_international_add_month_activity($activity,['M'=>3,'L'=>'20','R'=>'rail','W'=>'Нет']);
-workspace_international_add_month_activity($activity,['M'=>'1/2','L'=>'40','R'=>'SEA','W'=>'']);
-workspace_international_add_month_activity($activity,['M'=>1,'L'=>'','R'=>'','W'=>'']);
-verify($activity['containers']===6 && $activity['containerTypes']===['40′'=>2,'20′'=>3,'Тип не указан'=>1] &&
-    $activity['transport']===['ЖД'=>2,'Море'=>1,'Тип не указан'=>1] && $activity['pickup']===1,
-    'International totals count valid quantities, transport types and explicit pickup marks');
-verify(workspace_international_month_summary(2,[],[])=== 'Заявок 2' &&
-    workspace_international_month_summary(2,[],['M','W'])=== 'Заявок 2 · Контейнеров — · Автовывоз ДЛТК —',
-    'International totals omit inaccessible fields and distinguish missing data from zero');
 
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceInternationalRegisters.php';
 $internationalColumns=array_column(workspace_international_register_columns('main'),null,'letter');

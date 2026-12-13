@@ -801,8 +801,7 @@
     if (typeof result.fleetDocumentValue==='string') {
       window.VitrineRows?.applyFleetDocuments(result.createdRow ?? cell.dataset.row,result.fleetDocumentValue,editAction==='clear');
     }
-    if (!result.createdRow && cell.dataset.column!==dateColumn &&
-        !window.VitrineRows?.refreshMonthSummary(cell.dataset.column)) {
+    if (!result.createdRow && cell.dataset.column!==dateColumn) {
       window.VitrineRows?.refreshActiveColumnFilters({pickupChanged:cell.dataset.column==='E'});
     }
     if (result.reauthenticate) location.assign(window.DltkPaths?.path('/login') ?? '/login');

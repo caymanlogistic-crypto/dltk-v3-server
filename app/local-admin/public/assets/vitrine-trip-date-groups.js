@@ -284,20 +284,13 @@
           divider.dataset.tripDateDivider=entry.key;
           const label=document.createElement('span');
           label.append(document.createTextNode(''));
-          if (entry.summary!==undefined) label.append(document.createElement('small'));
-          else divider.setAttribute('aria-hidden','true');
+          if (!groupByMonth) divider.setAttribute('aria-hidden','true');
           divider.insertCell().append(label);
         }
         divider.firstElementChild.colSpan=colspan;
         divider.dataset.tripDateKey=entry.key;
         divider.dataset.tripDateLabel=entry.label;
         paintToday(divider);
-        if (entry.summary!==undefined) {
-          divider.dataset.tripMonthSummary=entry.summary;
-          const label=divider.firstElementChild.firstElementChild;
-          label.lastElementChild.textContent=' · '+entry.summary;
-          label.title=label.textContent;
-        }
         return divider;
       });
     }
@@ -357,8 +350,7 @@
       matchesMounted(unit,row) {
         const entry=entries[unit];
         if (typeof entry==='string') return row.dataset.rowNumber===entry;
-        return Boolean(entry && row.dataset.tripDateDivider===entry.key && row.dataset.tripDateLabel===entry.label &&
-          row.dataset.tripMonthSummary===entry.summary);
+        return Boolean(entry && row.dataset.tripDateDivider===entry.key && row.dataset.tripDateLabel===entry.label);
       },
       dayEndUnits(key) {
         const index=markers.findIndex(marker=>marker.key===key);

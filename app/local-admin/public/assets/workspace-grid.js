@@ -62,7 +62,7 @@
       if (!moveRefreshesManifest && Number(patch.actorId)!==Number(document.body.dataset.workspaceUser)) {
         const orderDate=slug==='international' && patch.column===document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn;
         if (orderDate) window.VitrineRows?.refreshTripDates({dataset:{row:patch.row}});
-        else if (!window.VitrineRows?.refreshMonthSummary(patch.column)) {
+        else {
           window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true,pickupChanged:patch.column==='E'});
         }
       }
@@ -109,13 +109,11 @@
         window.VitrineRows?.refreshManifest({keepViewport:true,reloadRows:true}).catch(e=>error(e.message));
         return;
       }
-      const refreshed=patch.bindings?.some(binding=>binding.tableSlug===slug &&
-        window.VitrineRows?.refreshMonthSummary(binding.fieldKey));
       if (slug==='vyvoz' && patch.bindings?.some(binding=>binding.tableSlug===slug && binding.fieldKey==='A')
           && document.getElementById('vitrine-trip-date-groups')) {
         window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true}).catch(e=>error(e.message));
       }
-      if (!refreshed) window.VitrineRows?.refreshActiveColumnFilters({
+      window.VitrineRows?.refreshActiveColumnFilters({
         pickupChanged:patch.kind==='terminals-main' || patch.bindings?.some(binding=>binding.tableSlug===slug && binding.fieldKey==='E')
       });
       if(patch.tableSlug&&patch.tableSlug!==slug)return;
