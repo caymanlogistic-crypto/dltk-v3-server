@@ -19,7 +19,8 @@ function terminal_received_directory(int $catalog): array {
 
 function terminal_received_query(array $directory): string {
     $inns=implode(',',array_fill(0,count($directory),'?'));
-    return "SELECT d.*,m.archive_version,e.evidence,i.id AS invoice_id,i.linked_trips AS invoice_trips,
+    return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,d.document_type,d.type_label,
+        NULLIF(d.payload->>'$.Title','null') AS provider_title,m.archive_version,e.evidence,i.id AS invoice_id,i.linked_trips AS invoice_trips,
         COALESCE(i.seller_inn,p.inn) AS terminal_inn
         FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
         LEFT JOIN terminal_invoice_documents i ON i.document_id=d.id
@@ -49,6 +50,66 @@ function terminal_received_evidence(string $text): array {
         }
     }
     return array_map('array_keys',$containers);
+}
+
+function terminal_received_recent_index(array $table,array $directory): array {
+    $byId=$byName=[];
+    foreach ($directory as $inn=>$locations) {
+        foreach ($locations as $id=>$name) {
+            $byId[$id][]=$inn;
+            $byName[$name][]=$inn;
+        }
+    }
+    $ids=implode(',',array_fill(0,count($byId),'?'));
+    $names=implode(',',array_fill(0,count($byName),'?'));
+    $index=[];
+    $rows=wquery("SELECT r.id,r.row_num,r.archived,rr.entry_id,r.values_json->>'$.E' AS location,
+        r.values_json->>'$.F' AS trip_date,r.values_json->>'$.H' AS container,r.values_json->>'$.A' AS raw_status,
+        v.value AS edited_status,v.active AS status_edited,status_entry.name AS selected_status
+        FROM records r LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='E'
+        LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
+        LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
+        WHERE r.table_id=? AND r.row_num>1 AND ".workspace_archive_row_visible()."
+        AND (rr.entry_id IN ($ids) OR (rr.entry_id IS NULL AND r.values_json->>'$.E' COLLATE utf8mb4_bin IN ($names)))",
+        [$table['id'],...array_keys($byId),...array_keys($byName)]);
+    foreach ($rows as $record) {
+        $date=terminal_invoice_date($record['trip_date']);
+        if ($date===null || $date<TERMINAL_RECEIVED_FROM) continue;
+        $container=terminal_invoice_container($record['container']);
+        if ($container==='') continue;
+        $inns=$record['entry_id']===null ? ($byName[$record['location']]??[]) : ($byId[(int)$record['entry_id']]??[]);
+        $id=(int)$record['id'];
+        $trip=['id'=>$id,'row'=>(int)$record['row_num'],'date'=>$date,'container'=>$container,
+            'archived'=>(bool)$record['archived'],'cancelled'=>workspace_analytics_trip_cancelled($record)];
+        foreach ($inns as $inn) {
+            $index[$inn]['ids'][$id]=$trip;
+            $index[$inn]['containers'][$container][]=$id;
+        }
+    }
+    return $index;
+}
+
+function terminal_received_matches_days(string $container,string $date,?array $dates): bool {
+    return $dates!==null && (!$dates || array_any($dates,static fn(string $serviceDate): bool=>
+        terminal_invoice_trip_matches(['container'=>$container,'tripDate'=>$date],['container'=>$container,'serviceDate'=>$serviceDate],true)));
+}
+
+function terminal_received_recent_trips(array $index,array $evidence,array $linked): array {
+    $links=array_fill_keys($linked,true);
+    $picked=array_intersect_key($index['ids']??[],$links);
+    foreach ($evidence as $container=>$dates) {
+        foreach ($index['containers'][$container]??[] as $id) {
+            $trip=$index['ids'][$id];
+            if (!$trip['cancelled'] && terminal_received_matches_days($container,$trip['date'],$dates)) $picked[$id]=$trip;
+        }
+    }
+    uasort($picked,static fn(array $a,array $b): int=>[$a['row'],$a['id']]<=>[$b['row'],$b['id']]);
+    foreach ($picked as $id=>&$trip) {
+        unset($trip['cancelled']);
+        $trip['linked']=isset($links[$id]);
+    }
+    unset($trip);
+    return $picked;
 }
 
 function terminal_received_trips(array $table,array $locations,array $evidence, array $linked=[],string $search=''): array {
@@ -91,9 +152,7 @@ function terminal_received_trips(array $table,array $locations,array $evidence, 
         $container=terminal_invoice_container($values['H']??null);
         $date=terminal_invoice_date($values['F']??null);
         if (!$date || $container==='') continue;
-        $dates=$evidence[$container]??null;
-        $matches=$dates!==null && (!$dates || array_any($dates,static fn(string $serviceDate): bool=>
-            terminal_invoice_trip_matches(['container'=>$container,'tripDate'=>$date],['container'=>$container,'serviceDate'=>$serviceDate],true)));
+        $matches=terminal_received_matches_days($container,$date,$evidence[$container]??null);
         $manual=!$evidence && $search!=='' && ($search===(string)$record['row_num'] || terminal_invoice_container($search)===$container);
         if (!$isLinked && !$matches && !$manual) continue;
         $result[$id]=['id'=>$id,'row'=>(int)$record['row_num'],'date'=>$date,'container'=>$container,
@@ -102,23 +161,25 @@ function terminal_received_trips(array $table,array $locations,array $evidence, 
     return $result;
 }
 
-function terminal_received_record_ids(array $row): array {
+function terminal_received_record_ids(array $row,?array $editable=null): array {
     $legacy=json_decode($row['invoice_trips']??'[]',true,32,JSON_THROW_ON_ERROR);
-    $links=wquery('SELECT record_id FROM terminal_received_trips WHERE document_id=?',[(int)$row['id']])->fetchAll(PDO::FETCH_COLUMN);
+    $links=$editable??wquery('SELECT record_id FROM terminal_received_trips WHERE document_id=?',[(int)$row['id']])->fetchAll(PDO::FETCH_COLUMN);
     return [array_values(array_unique(array_map('intval',[...array_values($legacy),...$links]))),array_map('intval',$links)];
 }
 
-function terminal_received_row(array $table,array $directory,array $row,string $tripSearch=''): array {
-    $payload=json_decode($row['payload'],true,128,JSON_THROW_ON_ERROR);
+function terminal_received_row(array $table,array $directory,array $row,string $tripSearch='',
+    ?array $recentIndex=null,?array $editableLinks=null): array {
+    $title=(string)$row['provider_title'];
     $locations=$directory[$row['terminal_inn']];
     $evidence=json_decode($row['evidence']??'{}',true,32,JSON_THROW_ON_ERROR);
-    $evidence+=terminal_received_evidence((string)($payload['Title']??''));
-    [$linked,$editableLinks]=terminal_received_record_ids($row);
-    $trips=terminal_received_trips($table,$locations,$evidence,$linked,$tripSearch);
+    $evidence+=terminal_received_evidence($title);
+    [$linked,$editableLinks]=terminal_received_record_ids($row,$editableLinks);
+    $trips=$recentIndex!==null ? terminal_received_recent_trips($recentIndex,$evidence,$linked)
+        : terminal_received_trips($table,$locations,$evidence,$linked,$tripSearch);
     foreach ($trips as &$trip) $trip['editableLink']=in_array($trip['id'],$editableLinks,true);
     unset($trip);
     return ['id'=>(int)$row['id'],'date'=>$row['document_date'],'number'=>$row['document_number'],
-        'title'=>(string)($payload['Title']??''),'type'=>DIADOC_DOCUMENT_LABELS[$row['document_type']]??$row['type_label'],
+        'title'=>$title,'type'=>DIADOC_DOCUMENT_LABELS[$row['document_type']]??$row['type_label'],
         'terminal'=>implode(' / ',array_unique($locations)),'containers'=>array_keys($evidence),
         'trips'=>array_values($trips),'invoiceId'=>$row['invoice_id']===null ? null : (int)$row['invoice_id'],
         'archivedDocument'=>$row['archive_version']!==null,'recognized'=>$row['evidence']!==null];
@@ -148,6 +209,13 @@ function terminal_received_list(array $table,array $directory,string $search,int
         array_push($args,$search,$search,$search,...$inns);
     }
     $documents=[];
+    $recent=$cutoff ? terminal_received_recent_index($table,$directory) : null;
+    if ($cutoff && !$recent) return ['documents'=>[],'nextBefore'=>null];
+    if ($cutoff) {
+        $filter.=" AND (JSON_LENGTH(e.evidence)>0 OR JSON_LENGTH(i.linked_trips)>0
+            OR EXISTS (SELECT 1 FROM terminal_received_trips l WHERE l.document_id=d.id)
+            OR REGEXP_LIKE(COALESCE(d.payload->>'$.Title',''),'[[:alpha:]]{4}[[:space:]-]*[[:digit:]]{7}'))";
+    }
     do {
         $limit='';
         $range=[];
@@ -161,11 +229,19 @@ function terminal_received_list(array $table,array $directory,string $search,int
             ' ORDER BY d.document_date DESC,d.id DESC LIMIT 100',[...$args,...$range])->fetchAll();
         $byId=[];
         foreach ($records as $row) $byId[(int)$row['id']][]=$row;
+        $links=[];
+        if ($byId) {
+            $slots=implode(',',array_fill(0,count($byId),'?'));
+            foreach (wquery("SELECT document_id,record_id FROM terminal_received_trips WHERE document_id IN ($slots)",array_keys($byId)) as $row) {
+                $links[(int)$row['document_id']][]=(int)$row['record_id'];
+            }
+        }
         foreach ($byId as $id=>$versions) {
             $before=$id;
             if (count($versions)!==1) continue;
-            $item=terminal_received_row($table,$directory,$versions[0]);
-            if ($cutoff && !array_any($item['trips'],static fn(array $trip): bool=>$trip['date']>=TERMINAL_RECEIVED_FROM)) continue;
+            $item=terminal_received_row($table,$directory,$versions[0],'',
+                $cutoff ? ($recent[$versions[0]['terminal_inn']]??[]) : null,$links[$id]??[]);
+            if ($cutoff && !$item['trips']) continue;
             $documents[]=$item;
             if (count($documents)===50) return ['documents'=>$documents,'nextBefore'=>$before];
         }
