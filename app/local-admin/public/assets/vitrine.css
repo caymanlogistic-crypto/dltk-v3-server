@@ -4194,6 +4194,18 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   margin-inline-start:auto;
 }
 .vitrine-trip-services-dialog .vitrine-services-footer-actions .btn { min-block-size:30px; }
+#trip-client-billing-dialog [data-billing-result-actions] {
+  margin-inline-start:0;
+  flex-wrap:wrap;
+}
+#trip-client-billing-dialog [data-billing-diadoc-pdf] {
+  padding-inline:13px;
+  text-decoration:none;
+}
+#trip-client-billing-dialog .modal-foot .btn:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
 .vitrine-trip-services-dialog [data-services-cancel] { min-inline-size:73px; }
 .vitrine-trip-services-dialog [data-services-save] { min-inline-size:97px; }
 
@@ -4530,6 +4542,23 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-catalog-toolbar :is([data-trip-view-link],[data-international-view],[data-terminal-view-link],[data-onec-view-link],.analytics-tab)[aria-current="page"] { line-height:24px; transform:translateY(-1px); }
 .vitrine .vitrine-avtovyvoz-toolbar > form {
   justify-self:end; margin-inline-start:0; min-inline-size:0; flex-wrap:nowrap;
+}
+.vitrine [data-billing-toolbar] > [data-trip-billing-filter] { flex-wrap:wrap; justify-content:flex-end; }
+.vitrine [data-billing-toolbar] :is(button,input,select,a,[tabindex]):focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
+@media(min-width:901px) {
+  .vitrine [data-billing-toolbar] { grid-template-columns:max-content minmax(0,1fr) max-content; }
+}
+@media(min-width:901px) and (max-width:1780px) {
+  .vitrine [data-billing-toolbar] { grid-template-columns:max-content minmax(0,1fr); }
+  .vitrine [data-billing-toolbar] > [data-trip-billing-filter] { grid-column:1 / -1; }
+}
+@media(max-width:900px) {
+  .vitrine [data-billing-toolbar] > nav,
+  .vitrine [data-billing-toolbar] > [data-trip-billing-filter] { justify-content:flex-start; }
+  .vitrine [data-billing-toolbar] > [data-trip-billing-filter] { justify-self:start; }
 }
 .vitrine .vitrine-avtovyvoz-toolbar .vitrine-search-field { min-inline-size:0; }
 .vitrine .vitrine-avtovyvoz-toolbar > form:has(> [data-terminal-pickup-filter]) {
