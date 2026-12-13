@@ -68,7 +68,8 @@
 
   on(root,'click',event=>{
     const trigger=event.target.closest('a[data-diadoc-invoice-document]');
-    if (!trigger || event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (!trigger || trigger.target==='_blank' || event.defaultPrevented || event.button!==0
+        || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener=trigger;
     title.textContent=trigger.textContent.trim();

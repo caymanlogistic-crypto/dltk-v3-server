@@ -68,11 +68,18 @@
   function renderList(data) {
     const tbody=root.querySelector('[data-register-list-rows]');
     const rows=data.documents.map((item,index)=>{
-      const documentLink=link(item.number||item.title||'Документ №'+item.id,local({document:item.id,before:filters.before}));
+      const documentLink=link(item.number||item.title||'Документ №'+item.id,
+        item.previewUrl??local({document:item.id,before:filters.before}));
       documentLink.id='carrier-inbox-document-'+item.id;
       if (connectionView) {
         documentLink.dataset.diadocInvoiceDocument=item.id;
-        documentLink.setAttribute('aria-haspopup','dialog');
+        if (item.previewUrl) {
+          documentLink.target='_blank';
+          documentLink.rel='noopener';
+          documentLink.setAttribute('aria-label',documentLink.textContent+' — открыть в новой вкладке');
+        } else {
+          documentLink.setAttribute('aria-haspopup','dialog');
+        }
         return row(index,[documentLink,date(item.date),item.partyName,item.type,item.sellerInn,
           item.archive ? 'Доступен' : 'Ожидает загрузки']);
       }

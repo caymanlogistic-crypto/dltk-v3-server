@@ -4553,6 +4553,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine :is([data-carrier-registers],[data-terminal-invoices],[data-carrier-received-inbox]) .vitrine-table .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
 .vitrine :is([data-carrier-registers],[data-terminal-invoices],[data-carrier-received-inbox]) .vitrine-table .vitrine-cell-link:hover { color:var(--accent-hover); }
+.vitrine [data-diadoc-invoice-selector] .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
+.vitrine [data-diadoc-invoice-selector] .vitrine-cell-link:hover { color:var(--accent-hover); }
 .vitrine a[data-terminal-price-link][data-terminal-price-open]:hover { color:var(--accent-hover); }
 .vitrine [data-terminal-price-link] > span {
   display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;

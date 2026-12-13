@@ -95,7 +95,15 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $haystack=implode(' ',[$row['title'],$row['provider_title'],$row['document_number'],$name,$inn]);
             if ($search!=='' && !str_contains(diadoc_invoice_catalog_search($haystack),$search)) continue;
             if (count($documents)===50) return ['documents'=>$documents,'nextBefore'=>$documents[49]['id']];
-            $documents[]=diadoc_invoice_catalog_item($row,$inn,$name);
+            $document=diadoc_invoice_catalog_item($row,$inn,$name);
+            $preview=$document['archive'] ? diadoc_invoice_presentation_single($row) : null;
+            if ($preview!==null) {
+                $key=$bucket==='terminals' ? 'id' : 'document';
+                $document['previewUrl']=app_url_path('/api/diadoc-invoices?'.http_build_query([
+                    'tab'=>$bucket,$key=>$document['id'],'preview'=>$preview,'version'=>$document['archiveVersion'],
+                ]));
+            }
+            $documents[]=$document;
         }
     } while (count($rows)===$chunk);
     return ['documents'=>$documents,'nextBefore'=>null];
