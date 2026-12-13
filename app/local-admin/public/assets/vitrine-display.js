@@ -180,7 +180,8 @@
   const initialColumns = table.hasAttribute('data-original-columns');
   const originalOrder = initialColumns ? table.dataset.originalColumns.split(',').filter(letter=>headersByColumn.has(letter)) : [...headersByColumn.keys()];
   function displayLetterForHeader(header) {
-    const displayed=tableSlug==='international' ? header.querySelector('.vitrine-column-letter')?.textContent.trim() : '';
+    const displayed=['international','international-requests'].includes(tableSlug)
+      ? header.querySelector('.vitrine-column-letter')?.textContent.trim() : '';
     return displayed || header.dataset.column;
   }
   const columns = originalOrder.map(letter=>{
