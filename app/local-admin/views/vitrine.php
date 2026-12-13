@@ -24,7 +24,6 @@ $isOnecData = $directory==='onec-data';
 $isKonturData = $directory==='kontur-data';
 $isDiadocData = $directory==='diadoc-data';
 $clientCatalog = $directory === 'clients';
-$invoiceTemplatesView = $invoiceTemplatesView ?? false;
 $billingView = $billingView ?? false;
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
@@ -74,17 +73,8 @@ $catalogFolders = [
         'edo-counterparties' => null,
     ],
 ];
-if (in_array('superadmin',workspace_current_role_codes(),true) && workspace_role_matrix_can('catalog.clients')
-    && workspace_client_grid_catalog()) {
-    $catalogFolders['Бухгалтерия']=[
-        'invoice-drafts'=>['title'=>'Черновики счетов','url'=>'/accounting/invoice-templates?tab=drafts',
-            'current'=>$invoiceTemplatesView && ($data['invoiceTemplates']['view']??null)==='drafts'],
-        'invoice-templates'=>['title'=>'Шаблоны счетов','url'=>'/accounting/invoice-templates',
-            'current'=>$invoiceTemplatesView && ($data['invoiceTemplates']['view']??null)!=='drafts'],
-    ];
-}
 $boundCatalogMenu = $documentColorMenu = [];
-$isGroupedCatalog = $clientCatalog || $invoiceTemplatesView;
+$isGroupedCatalog = $clientCatalog;
 $currentCatalogId = in_array($directory,['entries','terminal-discounts'],true) ? (int)($catalogGrid['id'] ?? 0) : 0;
 $previewTable = vitrine_login_preview_table();
 if ($previewTable && !in_array($previewTable['id'],array_column($workspaceTables,'id'),true)) $workspaceTables[] = $previewTable;
@@ -373,11 +363,8 @@ if ($tripViewFragment) ob_start();
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
-  <?php if ($invoiceTemplatesView || $showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
+  <?php if ($showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1&cancelled-status=3&static-rows=2&transit-draft-status=1')) ?>"></script>
-  <?php endif; ?>
-  <?php if ($invoiceTemplatesView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=directory-workflow&checkbox=2&row-label=1&draft-actions=3&row-shortcut=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($billingView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=11')) ?>"></script>
@@ -429,8 +416,6 @@ if ($tripViewFragment) ob_start();
     <?php require __DIR__.'/vitrine-terminal-invoices.php'; ?>
     <?php elseif ($carrierRegisterView): ?>
     <?php require __DIR__.'/vitrine-carrier-registers.php'; ?>
-    <?php elseif ($invoiceTemplatesView): ?>
-    <?php require __DIR__.'/vitrine-invoice-templates.php'; ?>
     <?php elseif ($billingView): ?>
     <?php require __DIR__.'/vitrine-trip-client-billing.php'; ?>
     <?php else: ?>
