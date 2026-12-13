@@ -1,0 +1,150 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
+require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrn.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrnTrial.php';
+
+function expect_etrn(bool $condition,string $message): void {
+    if (!$condition) throw new RuntimeException($message);
+}
+
+$draftTitle=['title'=>'Т1','status'=>'draft'];
+expect_etrn(workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[$draftTitle]]),'Only initial T1 can be discarded');
+expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[$draftTitle],'unconfirmed'=>true]),'Unconfirmed result cannot be discarded');
+expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[['title'=>'Т1','status'=>'sent'],$draftTitle]]),'Sent title with a later draft cannot be discarded');
+expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'on-the-way','titles'=>[$draftTitle]]),'Transport in progress cannot be discarded');
+
+$date='2026-12-15';
+$destination='г. Новосибирск, ул. Учебная, д. 2';
+foreach ([
+    ['г. Москва, ул. Учебная',20,'2026-12-15T00:00'],
+    ['г. Химки, Московская область',70,'2026-12-15T00:00'],
+    ['ООО "Учебный получатель" Московская обл., г. Ногинск',90,'2026-12-15T00:00'],
+    ['ООО «Московская область», г. Тверь',120,'2026-12-14T00:00'],
+    [$destination,1000,'2026-12-14T00:00'],
+    [$destination,1001,'2026-12-13T00:00'],
+    [$destination,2000,'2026-12-13T00:00'],
+    [$destination,2001,'2026-12-12T00:00'],
+    [$destination,3000,'2026-12-12T00:00'],
+    [$destination,3001,''],
+    [$destination,'',''],
+] as [$address,$distance,$expected]) {
+    expect_etrn(workspace_trip_etrn_plan($date,$distance,$address)===$expected,'Incorrect loading date at '.$distance);
+}
+expect_etrn(workspace_trip_etrn_weights('5 589 / 4580.4')===['4580.4','5589'],'Legacy pair order');
+expect_etrn(workspace_trip_etrn_weights('4580,400 / 5589')===['4580.4','5589'],'Typed pair order');
+expect_etrn(workspace_trip_etrn_weights('4500')===['4500',''],'Standalone net');
+expect_etrn(workspace_trip_etrn_weights('— / 5000')===['','5000'],'Standalone gross');
+expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000001','C'=>''])['kpp']
+    ==='770001001','Use explicit trip KPP when the directory field is empty');
+expect_etrn(workspace_trip_etrn_party('Организация ИНН 7700000001 КПП 770001001',['B'=>'7700000002','C'=>''])['kpp']
+    ==='','Never carry over KPP from a label with a different INN');
+foreach (['25'=>'25','1 место'=>'1','4 места'=>'4','1 234 мест'=>'1234','2+5 мест'=>'','по 10 мест'=>'','0'=>'','100 000 000 мест'=>''] as $raw=>$count) {
+    expect_etrn(workspace_trip_etrn_cargo_places((string)$raw)===$count,'Incorrect cargo count for '.$raw);
+}
+expect_etrn(workspace_trip_etrn_validate_field('loadingPlan','2026-12-14T00:00')!=='','Valid loading datetime');
+expect_etrn(workspace_trip_etrn_weight_number('9 450,125')===9450.125,'Decimal weight within bounds');
+expect_etrn(workspace_trip_etrn_weight_number('50 000,001')===null,'Decimal weight above upper bound');
+$cargo=['cargoInfo'=>['cargoItems'=>[['numberOfCargoSpaces'=>227,
+    'plannedWeight'=>['gross'=>['unit'=>'kilograms','value'=>14530]]]],'declaredCargo'=>['totalNumberCargoSpaces'=>1]]];
+expect_etrn(workspace_trip_etrn_kontur_cargo($cargo)===['cargoPlaces'=>'227','gross'=>'14530'],'Cargo line count and weight without invented net');
+$loading=['vehicles'=>['currentVehicle'=>['vehicle'=>['registrationNumber'=>'Т974ВК997']]],
+    'routePoints'=>[['type'=>'loading','actionStartedAt'=>'2026-12-12T21:15:00Z']]];
+expect_etrn(workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 13.12.26','T 974 BK 997'),'Loading day in Moscow and normalized vehicle');
+expect_etrn(!workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 12.12.26','T 974 BK 997'),'Different loading day');
+expect_etrn(!workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 13.12.26','T 111 BK 997'),'Different assigned vehicle');
+
+$inn='7700000001';
+$kpp='770001001';
+$company=['inn'=>$inn,'kpp'=>$kpp,'status'=>'ACTIVE'];
+expect_etrn(workspace_trip_etrn_dadata_kpp([$company,['status'=>'LIQUIDATED','kpp'=>'770002001']+$company],$inn)===$kpp,
+    'Only active DaData branches');
+expect_etrn(workspace_trip_etrn_dadata_kpp([$company,['kpp'=>'770002001']+$company],$inn)==='','Ambiguous DaData branches');
+$party=['Inn'=>$inn,'Kpp'=>$kpp,'FnsParticipantId'=>'2BM-EXAMPLE','IsActive'=>true];
+$participants=[$party,['FnsParticipantId'=>'2SB-EXAMPLE']+$party,['FnsParticipantId'=>'2BM-TEST','IsTest'=>true]+$party,
+    ['FnsParticipantId'=>'2BM-BRANCH','Kpp'=>'770002001']+$party,['FnsParticipantId'=>'2BM-INACTIVE','IsActive'=>false]+$party];
+expect_etrn(workspace_trip_etrn_participant_ids($participants,$inn,$kpp,'2BM')===['2BM-EXAMPLE'],
+    'Diadoc participant by exact tax identity and operator');
+expect_etrn(count(workspace_trip_etrn_participant_ids($participants,$inn,'',''))===3,
+    'Without operator and KPP the result stays ambiguous');
+$request=static function(string $path,array $params,?array $body=null) use ($inn,$kpp,$participants,$party): array {
+    if ($path==='/GetOrganizationsByInnKpp') {
+        expect_etrn($params===['inn'=>$inn,'kpp'=>$kpp] && $body===null,'Organization lookup criteria');
+        return ['Organizations'=>[$participants[0]]];
+    }
+    expect_etrn($path==='/SearchFnsParticipants' && $params===['myBoxId'=>'training-box']
+        && $body===['Inn'=>$inn,'Kpp'=>$kpp],'Read-only FNS lookup by the selected organization and box');
+    return ['Status'=>'OkFnsParticipantSearchStatus','Participants'=>[['FnsParticipantId'=>'2SB-EXAMPLE']+$party]];
+};
+expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2BM',$request,static fn()=>[])==='2BM-EXAMPLE','Direct Diadoc lookup');
+expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['training-box'])==='2SB-EXAMPLE','Roaming lookup');
+expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['box1','box2'])==='','Ambiguous own box');
+$branchSource=['carrier'=>'Компания','carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
+[$mixed]=workspace_trip_etrn_effective_fields($branchSource,[],[],[],['carrierKpp'=>'770002001']);
+expect_etrn($mixed['carrierEdo']==='','A changed branch cannot keep its previous auto-resolved Diadoc ID');
+[$mixed,$previous]=workspace_trip_etrn_effective_fields($branchSource,['carrierEdo'=>'new'],
+    ['carrierEdo'=>'2BM-OLD'],['manualSources'=>['carrierEdo'=>'old']],['carrierKpp'=>'770002001']);
+expect_etrn($mixed['carrierEdo']==='' && $previous['carrierEdo']==='2BM-OLD','A stale manual ID cannot restore the source branch ID');
+[$new,,$confirmed]=workspace_trip_etrn_effective_fields($branchSource,[],[],[],['carrierKpp'=>'770002001','carrierEdo'=>'2BM-BRANCH']);
+expect_etrn($new['carrierEdo']==='2BM-BRANCH','Save the credentials for the reviewed branch');
+[$mixed]=workspace_trip_etrn_effective_fields($branchSource,[],['carrierKpp'=>'770002001','carrierEdo'=>'2BM-BRANCH'],
+    ['partyIdentities'=>$confirmed],['carrierKpp'=>'770003001']);
+expect_etrn($mixed['carrierEdo']==='','A manually confirmed ID cannot carry over to another branch');
+
+try {
+    workspace_trip_etrn_validate_field('loadingPlan','2026-12-14T99:00');
+    throw new RuntimeException('Invalid loading datetime accepted');
+} catch (ApiError $error) {
+    expect_etrn($error->details['field']==='loadingPlan','Missing field context');
+}
+
+$sources=['carrier'=>'Исходный перевозчик','carrierInn'=>'7700000001','carrierEdo'=>'directory-edo'];
+$fingerprints=['carrier'=>'original-source','carrierInn'=>'original-source','carrierEdo'=>'original-source'];
+$saved=['carrierEdo'=>'existing-edo','cargoPlaces'=>'3'];
+$input=['manualSources'=>$fingerprints,'partyIdentities'=>['carrierEdo'=>hash('sha256',wjson(['Исходный перевозчик','7700000001']))]];
+[$effective,$previous]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,['carrierInn'=>'7700000002']);
+expect_etrn($effective['carrierEdo']==='' && $previous['carrierEdo']==='existing-edo'
+    && $effective['cargoPlaces']==='3','Party replacement must invalidate old credentials but keep cargo');
+[$effective]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,
+    ['carrierInn'=>'7700000002','carrierEdo'=>'verified-new-edo']);
+expect_etrn($effective['carrierEdo']==='verified-new-edo','Explicit credentials must bind to the new party');
+[$effective,,,$confirmation]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,
+    ['carrier'=>'Новый перевозчик','carrierEdo'=>'different-edo']);
+expect_etrn($effective['carrierInn']==='' && isset($confirmation['carrierInn']),
+    'A new party name and EDI ID require an explicitly confirmed taxpayer ID');
+[$effective]=workspace_trip_etrn_effective_fields($sources,$fingerprints,$saved,$input,
+    ['carrier'=>'Уточнённое наименование','carrierInn'=>'7700000001','carrierEdo'=>'verified-edo']);
+expect_etrn($effective['carrierInn']==='7700000001','A corrected name can use the same explicitly confirmed taxpayer ID');
+[$effective,,,$confirmation]=workspace_trip_etrn_effective_fields($sources,$fingerprints,
+    $saved,$input,['carrierInn'=>'7700000002','carrierEdo'=>'different-edo']);
+expect_etrn($effective['carrier']==='' && isset($confirmation['carrier']),
+    'A new taxpayer ID and EDI ID require an explicitly confirmed party name');
+$customerSources=['customer'=>'Исходный заказчик','customerInn'=>'7700000003'];
+$customerContext=['customer'=>'current-source','customerInn'=>'current-source'];
+[, , , $confirmation]=workspace_trip_etrn_effective_fields($customerSources,$customerContext,[],[],
+    ['customer'=>'Новый заказчик','customerInn'=>'']);
+expect_etrn(isset($confirmation['customerInn']),'Empty taxpayer ID cannot confirm a partially supplied optional party');
+[, , , $confirmation]=workspace_trip_etrn_effective_fields($customerSources,$customerContext,[],[],
+    ['customer'=>'','customerInn'=>'']);
+expect_etrn($confirmation===[],'The optional party can be cleared as a whole');
+
+foreach ([
+    'new'=>'Черновик ДЛТК · Т1','r-consignor-signed'=>'На проверке · Т1',
+    'r-wait-driver-approve'=>'Ждём водителя · Т2','r-wait-carrier-sign'=>'Ждём перевозчика · Т2',
+    'd-wait-storekeeper'=>'Ждём получателя · Т3','d-wait-carrier-sign'=>'Ждём перевозчика · Т4',
+    'completed'=>'Завершена','pd-wait-carrier-readdress-sign'=>'Переадресовка · Т7',
+] as $state=>$label) expect_etrn(workspace_trip_etrn_status(['state'=>$state])['label']===$label,'Unexpected stage '.$state);
+$initial=['title'=>'Т1','actor'=>'ДЛТК','at'=>'2026-12-12T12:00:00Z','status'=>'sent','label'=>'Отправлен'];
+$recipient=['title'=>'Т3','actor'=>'Грузополучатель','at'=>'2026-12-12T15:00:00Z','status'=>'draft','label'=>'Черновик'];
+$history=workspace_trip_etrn_status(['state'=>'d-wait-storekeeper','titles'=>[$initial,$recipient]]);
+expect_etrn($history['label']==='Ждём получателя · Т3' && $history['history'][0]===$initial && !$history['draft'],'T3 draft erased T1');
+expect_etrn(workspace_trip_etrn_status(['state'=>'new','titles'=>[$initial]])['label']==='На проверке · Т1','A stale tag erased a submitted T1');
+expect_etrn(workspace_trip_etrn_status(['state'=>'pd-carrier-signed','acceptance'=>'rejected'])['label']==='Отказ в приёмке · Т3','Refusal');
+expect_etrn(workspace_trip_etrn_status(['state'=>'pd-carrier-signed','acceptance'=>'partial'])['label']==='Частичная приёмка · Т3','Partial acceptance');
+expect_etrn(workspace_trip_etrn_status(['state'=>'pd-carrier-signed'])['label']==='На проверке · Т4','Cannot infer partial acceptance from a tag');
+$rejected=['title'=>'Т2','actor'=>'Перевозчик','status'=>'signature-error'];
+expect_etrn(workspace_trip_etrn_status(['state'=>'completed','titles'=>[$initial,$rejected]])['label']==='Ошибка подписи · Т2','Signature failure');
+echo "ЭТрН · календарь, массы, валидация и состояния Т1–Т7 проверены.\n";
