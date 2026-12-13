@@ -4,7 +4,7 @@ $tripSettings=$isAvtovyvoz??false;
 $invoiceSettings=$invoiceTemplatesView??false;
 $viewSettings=$tripSettings || (($isInternational??false) && !empty($currentTable['internationalRegisters']))
     || ($showTerminalViews??false) || ($isOnecData??false) || ($isKonturData??false)
-    || !empty($diadocInvoiceTab) || $invoiceSettings;
+    || !empty($diadocInvoiceTab) || !empty($isDatabaseDumpDirectory) || $invoiceSettings;
 $settingsLabel='Настройки «'.($settingsViewLabel??$currentTable['title']).'»';
 ?>
 <button type="button" class="btn btn-icon <?= $viewSettings ? 'vitrine-tariff-back' : 'btn-secondary vitrine-excel-button' ?>"

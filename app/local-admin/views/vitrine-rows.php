@@ -124,6 +124,15 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                   require __DIR__.'/vitrine-crone-cell.php';
                   continue;
               }
+              if ($kind==='database-dump-download' && isset($row['dumpDownload'])):
+            ?>
+            <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= (int)$row['rowIndex'] ?>"
+                data-kind="text" data-label="<?= $escape($column['label']) ?>" data-no-copy data-no-export
+                data-readonly-cell aria-readonly="true" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
+              <a class="vitrine-cell-link vitrine-client-relations-cell" data-vitrine-cell-link href="<?= $escape(app_url_path($row['dumpDownload'])) ?>"
+                 aria-label="<?= $escape('Скачать архив за '.$row['values']['A']) ?>"><?= $escape($row['values'][$letter]) ?></a>
+            </td>
+            <?php continue; endif;
               if ($kind==='terminal-price-action'):
             ?>
             <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= $escape($row['rowIndex']) ?>"

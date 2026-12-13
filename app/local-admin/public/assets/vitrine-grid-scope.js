@@ -11,6 +11,7 @@
   function url(path, {rowFilters = false, ids, search = pageFilters.get('q'), fleetDocuments = false, tripDriver = false,
     tripClientCopy = false, tripTransportRow, tripStorage = false, expenseVat = false, tripView = currentTripView, column} = {}) {
     const params = new URLSearchParams(catalog ? {catalog} : {table:tableSlug});
+    if (catalog==='database-dumps') params.set('group',pageFilters.get('group')==='daily' ? 'daily' : 'hourly');
     if (catalog==='onec-data') {
       params.set('tab',pageFilters.get('tab')||'clients');
     }

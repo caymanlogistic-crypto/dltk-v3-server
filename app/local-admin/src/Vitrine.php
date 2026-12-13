@@ -613,6 +613,7 @@ function vitrine_save_cell_request(): never {
     $directory = vitrine_directory_requested();
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
+    if ($directory==='database-dumps') throw new ApiError('readonly','Дамп БД доступен для просмотра и скачивания.',403);
     if ($directory==='onec-data') throw new ApiError('readonly','Данные 1С доступны для просмотра.',403);
     if ($directory==='kontur-data') throw new ApiError('readonly','Данные Контур.Логистики доступны для просмотра.',403);
     if ($directory==='diadoc-data') throw new ApiError('readonly','Данные Контур.Диадока доступны для просмотра.',403);
@@ -1032,10 +1033,6 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
             require_once __DIR__.'/WorkspaceIpReports.php';
             $ipReport=workspace_ip_reports_page($_GET);
-        } elseif ($directory==='database-dumps') {
-            $data['table']=['id'=>0,'slug'=>'database-dumps','title'=>'Дамп БД','directoryKey'=>'database-dumps','columns'=>[]];
-            $data['dumpGroup']=database_dump_group();
-            $data['dumps']=database_dump_page($data['dumpGroup']);
         } elseif ($billingView) {
             require_once __DIR__.'/WorkspaceTripBilling.php';
             $data=trip_billing_page($_GET);

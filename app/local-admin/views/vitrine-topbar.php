@@ -54,7 +54,7 @@
         </div>
       </details>
       <?php endif; ?>
-      <?php if (!$analyticsView && empty($ipReportsView) && empty($isDatabaseDumpDirectory)): ?>
+      <?php if (!$analyticsView && empty($ipReportsView)): ?>
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">
@@ -62,14 +62,14 @@
               $layoutQuery=$_GET;
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
               if (!$systemLayout) $layoutQuery['layoutScope']='system';
-              if ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData) unset($layoutQuery['catalog']);
+              if ($isIntegrationDirectory || !empty($isCroneDirectory) || !empty($isDatabaseDumpDirectory) || $isConnectionData) unset($layoutQuery['catalog']);
               if ($isDiadocInvoiceData) $layoutQuery['tab']=$diadocInvoiceTab;
               $layoutPath=match(true) {
                   $isDiadocInvoiceData=>'/diadoc-invoices',
                   !empty($invoiceTemplatesView)=>'/accounting/invoice-templates',
                   !empty($terminalInvoiceView)=>'/terminal-invoices',
                   !empty($carrierRegisterView)=>'/carrier-invoices',
-                  ($isIntegrationDirectory || !empty($isCroneDirectory) || $isConnectionData)=>$directoryUrl,
+                  ($isIntegrationDirectory || !empty($isCroneDirectory) || !empty($isDatabaseDumpDirectory) || $isConnectionData)=>$directoryUrl,
                   default=>'/vitrine',
               };
               $layoutUrl=$layoutPath.($layoutQuery ? '?'.http_build_query($layoutQuery) : '');
