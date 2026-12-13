@@ -75,8 +75,13 @@ expect_draft($body['FromBoxId']===$box && $body['IsDraft']===true && !isset($bod
     'Creation has only the draft flag and the exact own box');
 expect_draft(array_keys($body['DocumentAttachments'][0]['SignedContent'])===['Content'],'Signature is absent');
 $manualSources=['loaderInn'=>'current-loader','loadingOwnerName'=>'current-owner'];
-[, , , $missing]=workspace_trip_etrn_effective_fields(['loaderMode'=>'2','loadingOwnerMode'=>'2','origin'=>'Терминал'],
+[$inactive, , , $pending]=workspace_trip_etrn_effective_fields(['loaderMode'=>'2','loadingOwnerMode'=>'2','origin'=>'Терминал'],
     $manualSources,[],['pairConfirmation'=>$manualSources],['loaderMode'=>'1','loadingOwnerMode'=>'3']);
-expect_draft($missing===[],'Unselected loading parties do not prevent preparing the draft');
+expect_draft($pending===$manualSources && !workspace_trip_etrn_pair_active('loaderInn',$inactive)
+    && !workspace_trip_etrn_pair_active('loadingOwnerName',$inactive),'Unselected loading parties keep the pending confirmation without blocking the draft');
+[$active, , , $pending]=workspace_trip_etrn_effective_fields(['loaderMode'=>'1','loadingOwnerMode'=>'3','origin'=>'Терминал'],
+    $manualSources,[],['pairConfirmation'=>$pending],['loaderMode'=>'2','loadingOwnerMode'=>'2']);
+expect_draft(isset($pending['loaderInn'],$pending['loadingOwnerName']) && workspace_trip_etrn_pair_active('loaderInn',$active)
+    && workspace_trip_etrn_pair_active('loadingOwnerName',$active),'Switching back requires the original confirmation again');
 
 echo "Diadoc unsigned T1 checks passed.\n";

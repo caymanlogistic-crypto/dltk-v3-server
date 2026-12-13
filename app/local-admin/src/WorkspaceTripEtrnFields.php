@@ -78,7 +78,6 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
     foreach ($partyFields as $party=>$credentials) {
         $role=match($party) {'loaderName'=>'loader', 'loadingOwnerName'=>'loadingOwner', default=>$party};
         $usesLoadingAddress=$role!==$party;
-        if ($usesLoadingAddress && ($values[$role.'Mode']??'')!=='2') continue;
         $inn=$role.'Inn';
         $original=[$sources[$party]??'',$sources[$inn]??''];
         $needsName=isset($manualSources[$party]) && ($input['pairConfirmation'][$party]??null)===$manualSources[$party];
@@ -150,6 +149,14 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
         }
     }
     return [$values,$previous,$identities,$requiredConfirmation];
+}
+
+function workspace_trip_etrn_pair_active(string $field,array $values): bool {
+    return match ($field) {
+        'loaderName','loaderInn'=>($values['loaderMode']??'')==='2',
+        'loadingOwnerName','loadingOwnerInn'=>($values['loadingOwnerMode']??'')==='2',
+        default=>true,
+    };
 }
 
 function workspace_trip_etrn_validate_field(string $name,string $value): string {

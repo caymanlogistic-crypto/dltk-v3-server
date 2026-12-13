@@ -334,7 +334,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             'manual'=>array_key_exists($name,$saved) && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
                 && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true))];
         if ($stale) $fields[$name]['previousManual']=$previous[$name];
-        if (isset($requiredConfirmation[$name])) {
+        if (isset($requiredConfirmation[$name]) && workspace_trip_etrn_pair_active($name,$values)) {
             $fields[$name]['confirmPartyIdentity']=str_ends_with($name,'Inn')
                 ? 'Проверьте и укажите ИНН для нового наименования.' : 'Проверьте и укажите наименование для нового ИНН.';
         }
@@ -486,7 +486,8 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $missing=[];
         $requiredDiadoc=$diadoc ? workspace_trip_etrn_diadoc_required($effective) : [];
         foreach ($definitions as $name=>[$label,,$required]) {
-            if (($required || in_array($name,$requiredDiadoc,true) || isset($pairConfirmation[$name])
+            if (($required || in_array($name,$requiredDiadoc,true)
+                || isset($pairConfirmation[$name]) && workspace_trip_etrn_pair_active($name,$effective)
                 || ($effective['forwarder']??'')==='Да' && in_array($name,['customer','customerInn','customerContract'],true))
                 && ($effective[$name]??'')==='') $missing[]=$label;
         }
