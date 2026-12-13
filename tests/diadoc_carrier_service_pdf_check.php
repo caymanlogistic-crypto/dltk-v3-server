@@ -64,6 +64,10 @@ $legacyRows=$datedRows;
 $legacyRows[0]['date']=null;
 check_pdf_carrier_services(!isset(diadoc_carrier_rate_proposals(['services'=>$legacyRows])['carrierRates']),
     'The text date prevents treating a legacy cached position as undated');
+$wrongDateRows=$datedRows;
+$wrongDateRows[0]['date']=$wrongDateRows[1]['date']='2026-12-10';
+check_pdf_carrier_services(!isset(diadoc_carrier_rate_proposals(['services'=>$wrongDateRows])['carrierRates']),
+    'An explicit date that conflicts with the stored date cannot generate a combined rate');
 $sameDateVat=str_replace('Доставка контейнера за МКАД','Доставка контейнера за МКАД дата перевозки 09.12.2026',$datedVat);
 $sameDateRates=diadoc_carrier_rate_proposals(['services'=>diadoc_carrier_invoice_services($sameDateVat)])['carrierRates']??[];
 check_pdf_carrier_services(count($sameDateRates)===1 && $sameDateRates[0]['date']==='2026-12-09'
