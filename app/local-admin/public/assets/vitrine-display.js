@@ -235,6 +235,10 @@
   const green = palette.find(item=>item.name==='Зелёный')?.fill;
   const yellow = palette.find(item=>item.name==='Жёлтый')?.fill;
   const internationalColumnFills = {green,yellow};
+  const internationalAlertStatus = !document.body.hasAttribute('data-vitrine-catalog') && {
+    international:/^жд[её]м место$/iu,
+    'international-requests':/^не прошли$/iu
+  }[tableSlug];
   const gray = palette.find(item=>item.name==='Серый')?.fill;
   const presets = window.VitrineTheme.palettePresets(base);
   const validPreset = value => presets.some(p=>p.id===value);
@@ -312,6 +316,9 @@
   }
   function paintCell(cell) {
     describeTripVat(cell);
+    if (internationalAlertStatus && cell.dataset.column==='A') {
+      cell.toggleAttribute('data-international-alert-status',internationalAlertStatus.test(cell.textContent.trim()));
+    }
     const globalRuleLabel = document.body.dataset.marginGlobalLabel;
     if (globalRuleLabel && cell.dataset.column==='D') {
       cell.toggleAttribute('data-global-margin-rule',cell.textContent===globalRuleLabel);
@@ -354,6 +361,7 @@
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     const paletteScope=table.closest('[data-carrier-registers]')??table;
     paletteScope.querySelectorAll('td.has-status-color,td[data-international-fill],td[style*="--catalog-fill"],td[style*="--order-status-fill"],td[style*="--multiple-consignees-fill"]').forEach(paintCell);
+    if (internationalAlertStatus) paletteScope.querySelectorAll('td[data-column="A"]:not(.has-status-color)').forEach(paintCell);
     document.querySelectorAll('[data-display-color]').forEach(node => paint(node,node.dataset.displayColor));
   }
   function applyOrder(order) {

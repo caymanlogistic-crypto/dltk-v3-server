@@ -4412,6 +4412,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-display-vat-field .field-label { font-size:12px; line-height:1.3; }
 .vitrine .vitrine-display-vat-field .vitrine-select-field { height:34px; }
 .vitrine td.has-status-color { color:var(--status-display-text,var(--text-main)) !important; }
+.vitrine .vitrine-table td[data-international-alert-status] { color:var(--p-error) !important; }
 .vitrine .vitrine-table tbody tr[data-trip-row-grey] > :is(td,th) {
   background:var(--vitrine-preset-gray,var(--p-border)) !important;
   color:var(--vitrine-preset-gray-ink,var(--text-main)) !important;

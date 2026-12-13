@@ -651,7 +651,7 @@ foreach ([$layout,$requestLayout] as $register) {
     verify(workspace_upgrade_grid_order($register,$newDefaults)===$newDefaults,
         'International accepts system changes made after the reset');
 }
-verify($internationalColumns['W']['label']==='SD / авто-вывоз ДЛТК' &&
+verify($internationalColumns['W']['label']==='SD  / можно еще назвать - авто-вывоз ДЛТК' &&
     $internationalColumns['W']['editor']==='pickup' && $internationalColumns['X']['label']==='маршрут заявки' &&
     !isset($internationalColumns['X']['editor']),
     'International route and pickup occupy separate fields and keep their original keys');
