@@ -117,27 +117,37 @@ function workspace_trip_etrn_diadoc_observers(callable $request,string $xml,arra
     $title=$dom->documentElement;
     $list=$dom->createElement('OtherRecipientIds');
     $title->insertBefore($list,$title->firstChild);
-    $boxes=[];
+    $recipients=[];
     foreach ($observers as $observer) {
+        if (!empty($observer['unavailable'])) {
+            throw new ApiError('etrn_observer','Проверьте карточку выбранного наблюдателя в «Контрагентах ЭДО».',422);
+        }
         $inn=$observer['inn']??'';
         if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) {
             throw new ApiError('etrn_observer','В карточке наблюдателя отсутствует ИНН.',422);
         }
-        $operator=array_search($observer['operator']??'',workspace_edo_operator_names(),true);
-        $response=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]);
+        $kpp=$observer['kpp']??'';
+        $participantId=strtoupper($observer['participantId']??'');
+        $operator=$observer['operatorCode']??'';
+        if ($operator==='' && ($observer['operator']??'')!=='') {
+            $operator=strtoupper((string)array_search($observer['operator'],workspace_edo_operator_names(),true));
+        }
+        $response=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]+($kpp==='' ? [] : ['kpp'=>$kpp]));
         $candidates=[];
         foreach ($response['Organizations']??[] as $org) {
-            if (!workspace_trip_etrn_participant_ids([$org],$inn,'',$operator===false ? '' : strtoupper($operator))) continue;
+            $ids=workspace_trip_etrn_participant_ids([$org],$inn,$kpp,$operator);
+            if (!$ids || strlen($ids[0])>46 || ($participantId!=='' && strtoupper($ids[0])!==$participantId)) continue;
+            $id=$ids[0];
             foreach ($org['Boxes']??[] as $box) {
-                $id=workspace_trip_etrn_diadoc_guid($box['BoxIdGuid']??$box['BoxId']??null);
-                if ($id!==null) $candidates[$id]=true;
+                $boxId=workspace_trip_etrn_diadoc_guid($box['BoxIdGuid']??$box['BoxId']??null);
+                if ($boxId!==null) $candidates[$boxId.':'.strtoupper($id)]=$id;
             }
         }
         if (count($candidates)!==1) throw new ApiError('etrn_observer','В Диадоке не определён однозначный ящик наблюдателя.',422);
-        $boxes+= $candidates;
+        $id=reset($candidates);
+        $recipients[strtoupper($id)]=$id;
     }
-    foreach (array_keys($boxes) as $box) workspace_trip_etrn_xml_node($list,'OtherRecipientId',[],$box);
-    if (!$list->hasChildNodes()) $title->removeChild($list);
+    foreach ($recipients as $id) workspace_trip_etrn_xml_node($list,'OtherRecipientId',[],$id);
     return $dom->saveXML();
 }
 

@@ -293,7 +293,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+($diadoc ? WORKSPACE_ETRN_DIADOC_FIELDS : []);
     $diadocUnavailable=false;
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
-    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,$diadoc,$sourceLabels,$partyCards) : [];
+    $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,$diadoc,
+        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending') : [];
     if ($canDraft && $diadoc) {
         $sources['waybillDate']='';
         $sources['orderNumber']=$sources['orderDate']='';
@@ -359,7 +360,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
         'stage'=>$stage,'statusLabel'=>workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
         'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
-        'fields'=>(object)$fields,'observers'=>$observerDetails,'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
+        'fields'=>(object)$fields,'observers'=>array_map(static fn(array $observer): array=>
+            array_intersect_key($observer,['label'=>true,'inn'=>true,'operator'=>true]),$observerDetails),
+        'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
         'editable'=>$editable,'cancelled'=>$cancelled,'partySyncKey'=>$partySyncKey,
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
