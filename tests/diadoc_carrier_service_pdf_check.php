@@ -56,6 +56,7 @@ $rawVat=<<<'TEXT'
 72 880,00
 Всего наименований 2, на сумму 72 880,00 RUB
 TEXT;
+$rawVat=str_replace("\r\n","\n",$rawVat);
 $rows=diadoc_carrier_invoice_services($rawVat);
 check_pdf_carrier_services(array_column($rows,'amountMinor')===[3644000,3644000] && array_column($rows,'date')===['2026-12-01','2026-12-01']
     && array_column($rows,'container')===['ABCD1234567','DEFG7654321'], 'Do not mistake VAT for price or collapse distinct positions');
