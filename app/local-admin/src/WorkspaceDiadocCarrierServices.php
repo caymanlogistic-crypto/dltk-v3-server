@@ -9,7 +9,8 @@ function diadoc_carrier_service_mapping(string $label): array {
     if (preg_match('/^(?:перевес(?:\s+контейнера)?|простой\s*(?:\+|и)\s*перевес)$/uD',$name)) {
         return ['type'=>'overweight','fields'=>['DL','DM']];
     }
-    if (preg_match('/^(?:автоперевозка|автодоставка|доставка в пределах мкад|(?:авто)?транспортные услуги|услуги по перевозке|ставка(?:,\s*руб)? за рейс|ставка,\s*руб)\b/u',$name)
+    if ($name==='каждый километр по плановому маршруту') return ['type'=>'transport','fields'=>['Y','CW','CX']];
+    if (preg_match('/^(?:автоперевозка|автодоставка|перевозка контейнера|доставка в пределах мкад|(?:авто)?транспортные услуги|услуги по перевозке|ставка(?:,\s*руб)? за рейс|ставка,\s*руб)\b/u',$name)
         && !preg_match('/\b(?:реестр\p{L}*|просто[йя]|перевес\p{L}*|перепробег\p{L}*|тоннаж\p{L}*|доплат\p{L}*|'
             .'дополнительн\p{L}*\s+услуг\p{L}*|платн\p{L}*\s+дорог\p{L}*|переадресаци\p{L}*|'
             .'хранени\p{L}*|погрузк\p{L}*|разгрузк\p{L}*|экспедировани\p{L}*|комисси\p{L}*)\b/u',$name)
@@ -26,31 +27,129 @@ function diadoc_carrier_service_item(string $label,int $amount,?string $containe
 
 function diadoc_carrier_invoice_services(string $text): array {
     $text=preg_replace('/\R/u',"\n",$text)??$text;
-    if (preg_match_all('/^\h*№\h+(?:товары|наименование)[^\n]*\bцена\b[^\n]*\bсумма\b[^\n]*$/imu',
-        $text,$headers,PREG_OFFSET_CAPTURE)!==1) return [];
+    $headerPattern='/^\h*№(?:\h*1)?\s+(?:артикул\s+)?(?:товары\h*\(работы,\h*услуги\)|наименование(?:\h+услуги)?)\s+'
+        .'(?:кол[-‐‑–]во|количество)\s+(?:ед\.?\s+)?цена\s+(?:(?<vat>ставка\s+ндс\s+сумма\s+ндс)\s+)?сумма\h*$/imu';
+    if (preg_match_all($headerPattern,$text,$headers,PREG_OFFSET_CAPTURE)!==1) return [];
     [$header,$offset]=$headers[0][0];
     $tail=substr($text,$offset+strlen($header));
-    $body=preg_split('/^\h*итого\h*:/imu',$tail,2);
-    $total=diadoc_invoice_payable_total($tail);
-    if (count($body)!==2 || $total===null || $total===0) return [];
-    $positions=preg_split('/\n(?=\h*\d{1,3}\h+\p{L})/u',$body[0])?:[];
-    array_shift($positions);
-    $money='\d+(?:\h\d{3})*[,.]\d{2}';
+    $money='(?:\d{1,9}|\d{1,3}(?:\h\d{3}){1,2})[,.]\d{2}';
+    $totalPattern='/^\h*(?<kind>итого(?:\h+к\h+оплате)?|всего(?:\h+к\h+оплате)?)\h*:?'
+        .'\h*(?:\n\h*)?(?<amount>'.$money.')\h*(?:руб\.?|р\.?|RUB|₽)?\h*$/imu';
+    if (!preg_match_all($totalPattern,$tail,$totals,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)) return [];
+    $total=null;
+    $kinds=[];
+    foreach ($totals as $footer) {
+        $kind=preg_replace('/\h+/u',' ',mb_strtolower($footer['kind'][0]));
+        $amount=diadoc_invoice_register_minor($footer['amount'][0]);
+        if ($amount===null || $amount===0 || isset($kinds[$kind]) || ($total!==null && $total!==$amount)) return [];
+        $kinds[$kind]=true;
+        $total=$amount;
+    }
+    $body=substr($tail,0,$totals[0][0][1]);
+    // In a raw PDF the position number may occupy its own line. A quantity or unit never starts a position.
+    $unit='(?:шт\.?|рейс(?:а|ов)?|усл\.?|услуг(?:а|и)?|час(?:а|ов)?|ч\.?|км)';
+    $positionStart='(?=\h*\d{1,3}(?:\h+|\h*\n\h*)(?!'.$unit.'(?:\s|$))\p{L})';
+    $positions=preg_split('/\n'.$positionStart.'/iu',$body)?:[];
+    if (trim(array_shift($positions)??'')!=='' || !$positions || count($positions)>500) return [];
+    if (preg_match('/^\h*всего\h+наименований\h+(\d+)\b/imu',$tail,$count) && (int)$count[1]!==count($positions)) return [];
+    $hasVat=($headers['vat'][0][0]??'')!=='';
     $services=[];
     $sum=0;
     foreach ($positions as $index=>$position) {
-        $line=trim(preg_replace('/\s+/u',' ',$position)??$position);
-        if (!preg_match('/^(\d+) (?<label>.+?) \d+(?:[,.]\d{1,3})? (?:шт\.?|рейс|услуга|час|ч\.?) '
-            .$money.' (?<amount>'.$money.')$/iuD',$line,$m) || (int)$m[1]!==$index+1) return [];
-        $amount=diadoc_invoice_register_minor($m['amount']);
-        if ($amount===null) return [];
-        $containers=carrier_inbox_trip_lines(carrier_inbox_text_trip_lines($m['label']));
-        $container=count($containers)===1 ? $containers[0]['container'] : null;
-        $label=$container===null ? $m['label'] : trim(str_ireplace($container,'',$m['label'])," ;,.");
-        $services[]=diadoc_carrier_service_item($label,$amount,$container,null,'invoice');
-        $sum+=$amount;
+        if (!preg_match('/^\h*(\d{1,3})\s+/u',$position,$ordinal) || (int)$ordinal[1]!==$index+1) return [];
+        $row=diadoc_carrier_invoice_position(substr($position,strlen($ordinal[0])),$unit,$money,$hasVat);
+        if ($row===null) return [];
+        $services[]=$row;
+        $sum+=$row['amountMinor'];
     }
     return $sum===$total ? $services : [];
+}
+
+function diadoc_carrier_invoice_position(string $position,string $unit,string $money,bool $hasVat): ?array {
+    $qty='(?:\d{1,6}|\d{1,3}\h\d{3})(?:[,.]\d{1,3})?';
+    $vat=$hasVat ? '\h+(?:\d{1,2}(?:[,.]\d{1,2})?\h*%|без\h+ндс)\h+(?<vat>'.$money.')' : '';
+    // A unit without a quantity is possible when text extraction misses the single-unit cell.
+    $columns='/(?<!\S)(?:(?<qty>'.$qty.')(?:\h+'.$unit.')?|'.$unit.')\h+(?<price>'.$money.')'.$vat
+        .'\h+(?<amount>'.$money.')\h*$/iuD';
+    $parts=explode("\n",$position);
+    $matches=[];
+    foreach ($parts as $index=>$part) {
+        if (preg_match($columns,$part,$match,PREG_OFFSET_CAPTURE|PREG_UNMATCHED_AS_NULL)) $matches[$index]=$match;
+    }
+    if (count($matches)>1) return null;
+    if ($matches) {
+        $index=array_key_first($matches);
+        $match=$matches[$index];
+        $parts[$index]=substr($parts[$index],0,$match[0][1]);
+        $label=implode(' ',$parts);
+    } else {
+        $parts=array_values(array_filter(array_map('trim',$parts),static fn(string $part): bool=>$part!==''));
+        $tails=[];
+        // Join only whole cells at the end of a raw position. A trailer or a street number cannot be part of an amount.
+        for ($count=2; $count<=min(6,count($parts)-1); $count++) {
+            $tail=implode(' ',array_slice($parts,-$count));
+            if (preg_match($columns,$tail,$candidate,PREG_OFFSET_CAPTURE|PREG_UNMATCHED_AS_NULL) && $candidate[0][1]===0
+                && diadoc_carrier_invoice_position_amount($candidate)!==null) $tails[$count]=$candidate;
+        }
+        if (count($tails)!==1) return null;
+        $count=array_key_first($tails);
+        $match=$tails[$count];
+        $label=implode(' ',array_slice($parts,0,-$count));
+    }
+    $amount=diadoc_carrier_invoice_position_amount($match);
+    if ($amount===null) return null;
+    $label=trim(preg_replace('/\s+/u',' ',$label)??$label);
+    if (!preg_match('/\p{L}/u',$label)) return null;
+    preg_match_all('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/iu',$label,$codes);
+    $containers=array_values(array_unique(array_filter(array_map('workspace_carrier_register_container',$codes[0]),
+        static fn(string $code): bool=>preg_match('/^[A-Z]{4}\d{7}$/D',$code)===1)));
+    if (count($containers)>1) {
+        return ['label'=>$label,'amountMinor'=>$amount,'container'=>null,'date'=>null,'source'=>'invoice','type'=>'review','fields'=>[],
+            'note'=>'Одна общая сумма за несколько контейнеров; в счёте нет сумм по каждому контейнеру.'];
+    }
+    $date=diadoc_carrier_invoice_position_date($label);
+    $clean=$containers ? trim(preg_replace('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/iu','',$label)??$label," ;,.") : $label;
+    $item=diadoc_carrier_service_item($clean==='' ? $label : $clean,$amount,$containers[0]??null,$date,'invoice');
+    if ($item['type']!=='idle' && $item['type']!=='overweight') $item['label']=$label;
+    return $item;
+}
+
+function diadoc_carrier_invoice_position_amount(array $match): ?int {
+    $amount=diadoc_invoice_register_minor($match['amount'][0]);
+    $price=diadoc_invoice_register_minor($match['price'][0]);
+    $tax=isset($match['vat'][0]) ? diadoc_invoice_register_minor($match['vat'][0]) : 0;
+    return $amount!==null && $price!==null && $tax!==null
+        && diadoc_carrier_invoice_position_amount_matches($match['qty'][0],$price,$amount,$tax) ? $amount : null;
+}
+
+function diadoc_carrier_invoice_position_amount_matches(?string $quantity,int $price,int $amount,int $tax): bool {
+    $quantity=preg_replace('/\h+/u','',$quantity??'1');
+    if (!preg_match('/^(\d{1,6})(?:[,.](\d{1,3}))?$/D',$quantity??'',$decimal)) return false;
+    $fraction=$decimal[2]??'';
+    $scale=10**strlen($fraction);
+    $units=(int)$decimal[1]*$scale+(int)$fraction;
+    $round=intdiv($scale,2);
+    if ($units===0 || ($price>0 && $units>intdiv(PHP_INT_MAX-$round,$price))) return false;
+    $value=intdiv($units*$price+$round,$scale);
+    return $value===$amount || ($tax<=$amount && $value===$amount-$tax);
+}
+
+function diadoc_carrier_invoice_position_date(string $label): ?string {
+    $date='\d{2}\.\d{2}\.\d{4}';
+    $explicit='/\b(?:дата\h+(?:рейса|перевозки|загрузки|погрузки|вывоза)|(?:за|по)?грузка)\h*[:№]?\h*(?<date>'.$date.')(?!\d)/iu';
+    $count=preg_match_all($explicit,$label,$matches);
+    if ($count>0) return count(array_unique($matches['date']))===1 ? workspace_carrier_register_date($matches['date'][0]) : null;
+    if (preg_match('/^транспортные\h+услуги\h+от\h+('.$date.')\h+по\h+маршруту\b/iu',$label,$m)) {
+        return workspace_carrier_register_date($m[1]);
+    }
+    if (preg_match('/\bпо\h+маршруту\h*:\h*[^();]{1,200}\(('.$date.')\)\h*[-–—]\h*[^();]{1,200}\(('.$date.')\)\h*;/iu',$label,$m)) {
+        $from=workspace_carrier_register_date($m[1]);
+        $to=workspace_carrier_register_date($m[2]);
+        return $from!==null && $to!==null && $from<=$to ? $from : null;
+    }
+    if (preg_match('/^перевозка\h+контейнера\h*:\h*.+?\bпо\h+маршруту\h*:\h*[^;]+,\h*('.$date.')$/iuD',$label,$m)
+        && preg_match_all('/(?<!\d)'.$date.'(?!\d)/u',$label)===1) return workspace_carrier_register_date($m[1]);
+    return null;
 }
 
 function diadoc_carrier_register_services(array $book): array {

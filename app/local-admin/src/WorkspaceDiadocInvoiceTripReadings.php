@@ -2,8 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
+require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=8;
+const DIADOC_INVOICE_TRIP_READING_VERSION=9;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
 
@@ -120,14 +121,16 @@ function diadoc_invoice_trip_text_lines(string $text,bool $register,bool $ocr): 
     return ['pairs'=>$pairs,'complete'=>!$ocr && $explicit,'missing'=>0,'undated'=>$identified];
 }
 
-function diadoc_invoice_trip_file(array $file,bool $register,int $deadline): array {
+function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int $expectedTotal=null): array {
     $bytes=$file['bytes'];
     $ext=strtolower(pathinfo($file['name'],PATHINFO_EXTENSION));
     if (in_array($ext,['xls','xlsx'],true)) {
         $truncated=false;
         $book=$ext==='xlsx' ? diadoc_invoice_presentation_xlsx($bytes,$truncated)
             : (($workbook=diadoc_invoice_presentation_workbook_stream($bytes))===null ? [] : diadoc_invoice_presentation_xls($workbook,$truncated));
-        return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$register && !$truncated ? diadoc_carrier_register_services($book) : []];
+        $services=$register && !$truncated ? diadoc_carrier_extended_workbook_services($book,$expectedTotal) : [];
+        if ($register && !$truncated && !$services && $expectedTotal===null) $services=diadoc_carrier_register_services($book);
+        return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$services];
     }
     if ($ext==='xml') {
         $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line')['lines']??[];
@@ -172,7 +175,8 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
             } finally { $zip->close(); }
         }
     }
-    $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0] : diadoc_invoice_trip_file($file,$register,$deadline);
+    $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0]
+        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice));
     $undated=array_unique($reading['undated']??[]);
     if (empty($reading['structuredRows'])) $undated=array_diff($undated,array_column($reading['pairs'],'container'));
     $undated=array_values($undated);
