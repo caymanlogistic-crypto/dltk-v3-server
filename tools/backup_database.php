@@ -112,7 +112,7 @@ function database_dump_claim(): ?int {
         }
         $source='CRONE · '.CRONE_DATABASE_DUMP_TITLE.' · '.($manual ? 'Ручной запуск' : 'По расписанию');
         $id=integration_connection_journal_add((int)$schedule['requested_by'],$schedule['requested_name']??'Система',
-            $source,'running',0,['operation'=>'backup'],[]);
+            $source,'running',0,['provider'=>INTEGRATION_DATABASE_DUMPS_PROVIDER,'operation'=>'backup'],[]);
         wquery('UPDATE crone_job_schedules SET last_run_id=?,
             next_run_at=IF(enabled=1 AND next_run_at<=UTC_TIMESTAMP(6),
                 TIMESTAMPADD(MINUTE,interval_minutes,UTC_TIMESTAMP()),next_run_at),

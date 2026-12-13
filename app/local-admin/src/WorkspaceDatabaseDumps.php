@@ -88,7 +88,7 @@ function database_dump_download(): never {
     try {
         $actor=workspace_current_user();
         integration_connection_journal_add((int)$actor['id'],$actor['name'],'Дамп БД · Скачивание','ok',0,
-            ['operation'=>'download','group'=>$group,'file'=>$name],[]);
+            ['provider'=>INTEGRATION_DATABASE_DUMPS_PROVIDER,'operation'=>'download','group'=>$group,'file'=>$name],[]);
         header('Cache-Control: private, no-store');
         header('X-Content-Type-Options: nosniff');
         header('Content-Type: application/gzip');

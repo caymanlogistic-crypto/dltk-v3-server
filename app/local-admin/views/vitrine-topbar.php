@@ -54,7 +54,7 @@
         </div>
       </details>
       <?php endif; ?>
-      <?php if (!$analyticsView && empty($ipReportsView)): ?>
+      <?php if (!$analyticsView && empty($ipReportsView) && empty($isDatabaseDumpDirectory)): ?>
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">

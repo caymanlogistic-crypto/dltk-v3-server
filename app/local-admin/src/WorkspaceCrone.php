@@ -76,13 +76,7 @@ function crone_moscow_time(?string $value): string {
 }
 
 function crone_outcome_label(string $jobKey,string $outcome): string {
-    if ($jobKey===CRONE_DATABASE_DUMP_JOB) {
-        return match ($outcome) {
-            'running'=>'Создаётся архив', 'interrupted'=>'Копирование прервано',
-            'storage'=>'Ошибка резервного копирования',
-            default=>integration_connection_outcome($outcome,true),
-        };
-    }
+    if ($jobKey===CRONE_DATABASE_DUMP_JOB) return integration_connection_dump_outcome($outcome);
     return integration_connection_outcome($outcome,$jobKey!==CRONE_ONEC_JOB);
 }
 
