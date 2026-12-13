@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/Integrations.php';
 require_once __DIR__.'/WorkspaceTerminalReceived.php';
 require_once __DIR__.'/WorkspaceTerminalInvoiceImport.php';
 
