@@ -23,7 +23,7 @@ function workspace_ezz_onec_parties(string $resource,string $inn,string $kpp='')
     return $matches;
 }
 
-function workspace_ezz_onec_contract_option(array $contract,string $organization,string $onDate): ?array {
+function workspace_ezz_onec_contract_option(array $contract,string $organization): ?array {
     if (($contract['ВидДоговора']??null)!=='СПоставщиком' || !empty($contract['DeletionMark'])
         || !empty($contract['IsFolder']) || !empty($contract['ДоговорЗакрыт'])
         || onec_data_guid($contract['Организация_Key']??null)!==$organization) return null;
@@ -31,22 +31,22 @@ function workspace_ezz_onec_contract_option(array $contract,string $organization
     $date=substr((string)($contract['Дата']??''),0,10);
     $end=substr((string)($contract['СрокДействия']??''),0,10);
     if ($number==='' || mb_strlen($number)>1000 || preg_match('/[\x00-\x1F\x7F]/u',$number)
-        || $date<'1000-01-01' || !workspace_ezz_date_valid($date) || $date>$onDate
-        || ($end!=='' && $end!=='0001-01-01' && (!workspace_ezz_date_valid($end) || $end<$onDate))) return null;
+        || $date<'1000-01-01' || !workspace_ezz_date_valid($date)) return null;
+    $end=$end==='0001-01-01' ? '' : $end;
+    if ($end!=='' && (!workspace_ezz_date_valid($end) || $end<$date)) return null;
     $label=$number.' от '.implode('.',array_reverse(explode('-',$date)));
     $name=trim(preg_replace('/\s+/u',' ',(string)($contract['Description']??''))??'');
     if ($name!=='' && $name!==$number && $name!==$label) $label.=' · '.mb_substr($name,0,120);
-    return ['label'=>$label,'fields'=>['contractNumber'=>$number,'contractDate'=>$date]];
+    if ($end!=='') $label.=' · до '.implode('.',array_reverse(explode('-',$end)));
+    return ['label'=>$label,'expires'=>$end,'fields'=>['contractNumber'=>$number,'contractDate'=>$date]];
 }
 
 function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields): array {
-    // Limit discovery to the administrator who can already view downloaded 1C data.
     $carrierId=(int)($trip['carrier_id']??0);
     $catalogId=vitrine_catalog_links($table)['S']['id']??null;
     $carrierInn=$fields['carrierInn']??'';
     $shipperInn=$fields['shipperInn']??'';
     if (!$carrierId || !$catalogId || !workspace_can('catalog',(string)$catalogId,'view',$table['id'])
-        || !in_array('superadmin',workspace_current_role_codes(),true)
         || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$carrierInn)
         || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$shipperInn)) return [];
     $kpp=strlen($carrierInn)===10 ? workspace_carrier_entry_details($carrierId)['kpp'] : '';
@@ -55,14 +55,16 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
     if (count($suppliers)!==1 || count($organizations)!==1) return [];
     $supplier=array_key_first($suppliers);
     $organization=array_key_first($organizations);
-    $rows=wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
+    $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))=? ORDER BY ref_key",[$supplier])->fetchAll();
     $options=[];
     foreach ($rows as $row) {
         $contract=json_decode($row['payload'],true);
         if (!is_array($contract)) continue;
-        $option=workspace_ezz_onec_contract_option($contract,$organization,$fields['date']);
-        if ($option!==null) $options[wjson($option['fields'])]??=$option;
+        $option=workspace_ezz_onec_contract_option($contract,$organization);
+        if ($option!==null && ($reference=onec_data_guid($row['ref_key']))!==null) {
+            $options[wjson([$option['fields'],$option['expires']])]??=['id'=>hash('sha256',$reference)]+$option;
+        }
     }
     uasort($options,static fn(array $a,array $b): int=>
         strcmp($b['fields']['contractDate'],$a['fields']['contractDate'])
@@ -76,10 +78,50 @@ function workspace_ezz_container_place_choices(?string $container,string $type,s
     $typical=['Стандартный · 8′6″'=>'2.591','Высокий · 9′6″'=>'2.896'];
     $options=[];
     foreach ($typical as $label=>$height) {
-        $options[]=['label'=>$type.' футов · '.$label,'fields'=>[
+        $options[]=['id'=>$type.'-'.$height,'label'=>$type.' футов · '.$label,'fields'=>[
             'cargoPlaces'=>'1','cargoLength'=>$type==='20' ? '6.058' : '12.192',
             'cargoWidth'=>'2.438','cargoHeight'=>$height,
         ]];
     }
     return $options;
+}
+
+function workspace_ezz_contract_covers(array $option,string $date): bool {
+    return workspace_ezz_date_valid($date) && $option['fields']['contractDate']<=$date
+        && ($option['expires']==='' || $option['expires']>=$date);
+}
+
+function workspace_ezz_source_selections(array $table,array $trip,array $sources,array $payload,mixed $submitted): array {
+    $selected=[];
+    $errors=[];
+    if (!is_array($submitted)) return [$selected,$errors];
+    $initial=$sources['data'];
+    foreach (['contractNumber','cargoLength'] as $name) {
+        $choice=$submitted[$name]??null;
+        $id=is_array($choice) ? ($choice['id']??null) : null;
+        $keys=is_array($choice) ? ($choice['keys']??null) : null;
+        if (!is_string($id) || !is_array($keys) || $keys===[]) continue;
+        $contract=$name==='contractNumber';
+        $options=$contract ? workspace_ezz_onec_contract_choices($table,$trip,$initial) : $sources['containerPlaces'];
+        $option=array_column($options,null,'id')[$id]??null;
+        $valid=$option && ($contract
+            ? ($payload['shipperInn']===$initial['shipperInn'] && $payload['carrierInn']===$initial['carrierInn']
+                && workspace_ezz_contract_covers($option,$payload['date']))
+            : ($payload['cargoPlaces']==='1' && $payload['cargoPackaging']==='CN'));
+        $matched=[];
+        if ($valid) {
+            foreach ($keys as $key) {
+                if (is_string($key) && isset($option['fields'][$key]) && ($payload[$key]??null)===$option['fields'][$key]) {
+                    $matched[]=$key;
+                }
+            }
+        }
+        if (!$valid || count($matched)!==count($keys) || ($contract && count(array_unique($matched))!==2)) {
+            $errors[$name]=$contract ? 'Сверьте договор с датой заявки и сторонами перевозки.'
+                : 'Сверьте габариты с типом контейнера и количеством мест.';
+            continue;
+        }
+        $selected[$name]=['id'=>$id,'keys'=>array_values(array_unique($matched))];
+    }
+    return [$selected,$errors];
 }

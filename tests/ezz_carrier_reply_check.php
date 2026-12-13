@@ -76,17 +76,21 @@ check_ezz_reply(base64_decode($content['Content'],true)==='<Test/>' && !isset($c
 $organization='a0000000-0000-4000-8000-000000000075';
 $contract=['ВидДоговора'=>'СПоставщиком','Организация_Key'=>$organization,'Номер'=>'У-40/20',
     'Дата'=>'2026-03-07T00:00:00','СрокДействия'=>'0001-01-01T00:00:00'];
-$option=workspace_ezz_onec_contract_option($contract,$organization,'2026-12-14');
+$option=workspace_ezz_onec_contract_option($contract,$organization);
 check_ezz_reply($option['fields']===['contractNumber'=>'У-40/20','contractDate'=>'2026-03-07'],
     'Use the downloaded contract number and date as one pair.');
 foreach ([
     ['Номер'=>'','Code'=>'0001'],['ДоговорЗакрыт'=>true],['ВидДоговора'=>'СПокупателем'],
-    ['Организация_Key'=>$sender],['СрокДействия'=>'2026-12-13T00:00:00'],['Дата'=>'2026-02-31T00:00:00'],
-    ['Дата'=>'2027-01-01T00:00:00'],
+    ['Организация_Key'=>$sender],['СрокДействия'=>'2026-02-31T00:00:00'],['Дата'=>'2026-02-31T00:00:00'],
 ] as $unusable) {
-    check_ezz_reply(workspace_ezz_onec_contract_option($unusable+$contract,$organization,'2026-12-14')===null,
+    check_ezz_reply(workspace_ezz_onec_contract_option($unusable+$contract,$organization)===null,
         'Ignore a wrong-organization, expired, missing-number or otherwise ineligible contract.');
 }
+$closedPeriod=workspace_ezz_onec_contract_option(['СрокДействия'=>'2026-12-13T00:00:00']+$contract,$organization);
+check_ezz_reply(!workspace_ezz_contract_covers($option,'2026-02-01')
+    && !workspace_ezz_contract_covers($closedPeriod,'2026-12-14')
+    && workspace_ezz_contract_covers($closedPeriod,'2026-12-13'),
+    'Use the actual request date and treat the end of the period as inclusive.');
 $twenty=workspace_ezz_container_place_choices('ZZXU0945576','20','');
 $forty=workspace_ezz_container_place_choices('ZZXU0945581','40','1');
 check_ezz_reply($twenty[0]['fields']===['cargoPlaces'=>'1','cargoLength'=>'6.058','cargoWidth'=>'2.438','cargoHeight'=>'2.591']
@@ -110,5 +114,17 @@ $changedParty=['cargoPlaces'=>'2']+$previous['data'];
 $issues=workspace_ezz_review_errors($changedParty,$previous,$latest,['cargo'=>'changed'],[]);
 check_ezz_reply(array_keys($issues)===WORKSPACE_EZZ_PLACE_DIMENSIONS,
     'Do not retain one-container dimensions when the source package count changes.');
+
+
+$touched=$previous;
+$touched['data']['cargoLength']='7';
+$touched['source']['selections']['cargoLength']=['id'=>'20-2.591','keys'=>['cargoWidth','cargoHeight']];
+$issues=workspace_ezz_review_errors($touched['data'],$touched,$latest,['container'=>'changed'],[]);
+check_ezz_reply(array_keys($issues)===['cargoWidth','cargoHeight'],
+    'Keep the manually changed dimension and reject remaining source dimensions on a new container.');
+$draftContract=['data'=>$option['fields'],'source'=>['carrier'=>17,'contractParties'=>['carrier'=>17,'carrierInn'=>'7700000001']]];
+$changedCarrier=['data'=>[],'stamp'=>['carrier'=>17,'nativeCarrierRevision'=>'new','contractParties'=>['carrier'=>17,'carrierInn'=>'7700000002']]];
+check_ezz_reply(array_keys(workspace_ezz_review_errors($draftContract['data'],$draftContract,$changedCarrier,['carrier'=>'changed'],[]))
+    ===WORKSPACE_EZZ_CARRIER_CONTRACT,'Changing the INN of the same carrier invalidates the previously selected contract.');
 
 echo "EZZ carrier reply checks passed\n";
