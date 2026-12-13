@@ -29,6 +29,7 @@ function diadoc_invoice_service_display(array $invoice,array $registers,array $r
         $reading['serviceReview']='revoked';
         foreach ($reading['services']??[] as $index=>$service) {
             $reading['services'][$index]['fields']=[];
+            unset($reading['services'][$index]['fieldLabel']);
             $reading['services'][$index]['type']='review';
         }
     }
