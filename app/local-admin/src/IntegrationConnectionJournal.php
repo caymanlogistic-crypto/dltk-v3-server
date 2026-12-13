@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/IntegrationOnec.php';
 require_once __DIR__.'/IntegrationKontur.php';
 require_once __DIR__.'/IntegrationDiadoc.php';
+require_once __DIR__.'/IntegrationIpReports.php';
 
 function integration_connection_outcome(string $outcome,bool $kontur): string {
     $labels=$kontur ? INTEGRATION_KONTUR_OUTCOMES : INTEGRATION_ONEC_OUTCOMES;

@@ -42,6 +42,9 @@ function workspace_role_matrix_rows(): array {
                 'trip.row-menu.delete'=>['Удалить строку',null],
                 'trip.row-menu.restore'=>['Восстановить строку',null],
             ],
+            'ИП'=>[
+                'ip.reports.view'=>['Отчёты ИП',$super],
+            ],
             'Сводный отчёт'=>[
                 'analytics.view'=>['Сводный отчёт',['directory_analytics','superadmin']],
                 'analytics.share'=>['Управлять доступом к разделам отчёта',['head','directory_analytics','superadmin']],

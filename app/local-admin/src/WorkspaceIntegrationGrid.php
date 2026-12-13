@@ -11,6 +11,7 @@ const WORKSPACE_INTEGRATION_ROWS=[
     5=>['provider'=>'onec-demo','title'=>'1С ДЛТК (Демо)','fields'=>['B'=>['login','Логин 1С'],'C'=>['password','Пароль 1С']]],
     6=>['provider'=>'kontur-logistics','title'=>'Контур.Логистика','fields'=>['B'=>['apiKey','API-ключ']]],
     7=>['provider'=>'diadoc','title'=>'Контур.Диадок','fields'=>['B'=>['clientId','Client ID'],'C'=>['clientSecret','Client Secret'],'G'=>['refreshToken','Refresh-токен']]],
+    8=>['provider'=>INTEGRATION_IP_REPORTS_PROVIDER,'title'=>INTEGRATION_IP_REPORTS_TITLE,'fields'=>['B'=>['apiUrl','Адрес API'],'C'=>['token','Токен API']]],
 ];
 
 function workspace_integration_require(): void {
