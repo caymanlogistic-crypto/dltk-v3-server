@@ -1,0 +1,430 @@
+(() => {
+  const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
+  const controls = new WeakMap();
+  const request = async (url, body) => {
+    const options = {headers: {'Accept': 'application/json'}, cache: 'no-store'};
+    if (body) {
+      options.method = 'POST';
+      options.headers['Content-Type'] = 'application/json';
+      options.headers['X-CSRF-Token'] = csrf();
+      options.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, options);
+    const result = await response.json();
+    if (!response.ok) {
+      const error = result.error;
+      throw Object.assign(new Error(error?.message || 'Не удалось прочитать данные ЭЗЗ.'), error?.details, {code:error?.code});
+    }
+    return result;
+  };
+  const tripButtons = id => [...document.querySelectorAll('[data-ezz-open]')]
+    .filter(button => button.dataset.ezzOpen === String(id));
+  const detailUrl = (dialog, id) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id);
+  const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
+  const eventTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Moscow'});
+  const sourceFields = {
+    carrier:['carrierName','carrierInn','carrierBox','recipientParticipant'],
+    loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
+    cargo:['cargoName','cargoPlaces','cargoGross'],
+    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant']
+  };
+  const carrierContract = ['contractNumber','contractDate'];
+
+  function showHistory(dialog, history) {
+    const control = controls.get(dialog);
+    const revision = history.at(-1)?.revision ?? 0;
+    if (control.historyRevision === revision) return;
+    control.historyRevision = revision;
+    const rows = history.map(event => {
+      const row = document.createElement('tr');
+      row.insertCell().textContent = event.title;
+      row.insertCell().textContent = event.reason ? event.label + ' · ' + event.reason : event.label;
+      const when = document.createElement('time');
+      when.dateTime = event.observedAt;
+      when.textContent = eventTime.format(new Date(event.observedAt));
+      row.insertCell().append(when);
+      return row;
+    });
+    dialog.querySelector('[data-ezz-events]').replaceChildren(...rows);
+    dialog.querySelector('[data-ezz-history]').hidden = rows.length===0;
+  }
+
+  function showState(dialog, model) {
+    const status = dialog.querySelector('[data-ezz-status]');
+    const label = model.reason ? model.label + ' · ' + model.reason : model.label;
+    if ((!controls.get(dialog).sourceChanges || !model.editable) && status.textContent !== label) status.textContent = label;
+    const link = dialog.querySelector('[data-ezz-provider]');
+    link.hidden = !model.providerUrl;
+    if (model.providerUrl) link.href = model.providerUrl;
+    else link.removeAttribute('href');
+    if (model.state) for (const button of tripButtons(model.recordId)) button.textContent = model.label;
+    showHistory(dialog, model.history);
+  }
+
+  function renderErrors(dialog, errors, focus = false) {
+    let first;
+    for (const [key, {field, hint}] of controls.get(dialog).fields) {
+      const error = errors?.[key];
+      hint.textContent = error || '';
+      hint.hidden = !error;
+      if (error) {
+        first ??= field;
+        field.setAttribute('aria-invalid', 'true');
+      } else {
+        field.removeAttribute('aria-invalid');
+      }
+    }
+    if (focus) first?.focus();
+  }
+
+  function fieldValue(data, key) {
+    const [name, index, fieldName] = key.split('.');
+    return index === undefined ? data[name] : data[name]?.[index]?.[fieldName];
+  }
+
+  function renderFields(dialog, model) {
+    const host = dialog.querySelector('[data-ezz-fields]');
+    const fields = controls.get(dialog).fields;
+    fields.clear();
+    host.replaceChildren();
+    let lastGroup;
+    let block;
+    for (const definition of model.fields) {
+      const {key, group, label, type, max, required, options} = definition;
+      if (group !== lastGroup) {
+        lastGroup = group;
+        const section = document.createElement('section');
+        section.className = 'vitrine-invoice-party';
+        const heading = document.createElement('h3');
+        heading.textContent = group;
+        heading.id = 'ezz-group-' + key;
+        section.setAttribute('aria-labelledby', heading.id);
+        block = document.createElement('div');
+        block.className = 'vitrine-invoice-party-fields';
+        section.append(heading, block);
+        host.append(section);
+      }
+      const value = fieldValue(model.data, key);
+      const container = document.createElement('div');
+      container.className = 'vitrine-invoice-field';
+      const caption = document.createElement('label');
+      caption.className = 'field-label';
+      const hint = document.createElement('small');
+      hint.className = 'vitrine-invoice-difference';
+      const id = 'ezz-' + key;
+      caption.htmlFor = id;
+      caption.textContent = label + (required && model.editable ? ' *' : '');
+      hint.id = id + '-error';
+      container.append(caption);
+      let field;
+      let read;
+      const editable = model.editable && !(model.state && key === 'shipperBox');
+      if (options && editable) {
+        const choices = [{value:'', label:'Выберите'}, ...Object.entries(options).map(([code, title]) => ({
+          value:code, label:title
+        }))];
+        const select = VitrineSelect.create(choices, value || '', {showLabels:true});
+        field = select.field;
+        read = select.resolveValue;
+        container.append(select.element);
+      } else {
+        field = document.createElement('input');
+        field.className = 'field-input';
+        field.type = editable && ['date','datetime-local'].includes(type) ? type : 'text';
+        field.value = options && !editable ? options[value] || '' : value || '';
+        field.maxLength = max;
+        field.readOnly = !editable;
+        if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
+        read = () => field.value;
+        container.append(field);
+      }
+      field.id = id;
+      field.setAttribute('aria-describedby', hint.id);
+      if (required && editable) field.setAttribute('aria-required', 'true');
+      container.append(hint);
+      block.append(container);
+      fields.set(key, {field, hint, read});
+    }
+    renderErrors(dialog, model.editable ? model.errors : {});
+    const saveButton=dialog.querySelector('[data-ezz-save]');
+    saveButton.hidden = !model.editable;
+    saveButton.textContent = 'Сохранить черновик';
+  }
+
+  function showSourceReview(dialog, changes, message) {
+    const status = dialog.querySelector('[data-ezz-status]');
+    status.textContent = message + ' Проверьте «' + Object.values(changes).join('», «') + '».';
+    dialog.querySelector('[data-ezz-save]').textContent = 'Обновить данные рейса';
+    return status.textContent;
+  }
+
+  function render(dialog, model, reviewed = false) {
+    const control = controls.get(dialog);
+    control.model = model;
+    control.sourceStamp = !reviewed && model.sourceReview ? model.draftSourceStamp ?? {revision:{},points:[]} : model.sourceStamp;
+    control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
+    control.reviewToken = reviewed ? model.sourceReview?.token : null;
+    control.verifiedFields = new Set();
+    dialog.querySelector('[data-ezz-summary]').textContent = ['Рейс ' + model.recordId, model.planDate, model.container]
+      .filter(Boolean).join(' · ');
+    showState(dialog, model);
+    renderFields(dialog, model);
+    if (control.sourceChanges) {
+      showSourceReview(dialog, control.sourceChanges, model.draftSourceStamp
+        ? 'Рейс изменился после сохранения этой версии.' : 'У этой версии нет сохранённой сверки с рейсом.');
+    }
+  }
+
+  async function open(dialog, button) {
+    if (dialog.open) return;
+    const control = {id: button.dataset.ezzOpen, button, fields: new Map(), saving:false};
+    controls.set(dialog, control);
+    dialog.querySelector('[data-ezz-fields]').replaceChildren();
+    dialog.querySelector('[data-ezz-summary]').textContent = '';
+    dialog.querySelector('[data-ezz-status]').textContent = 'Загрузка…';
+    dialog.querySelector('[data-ezz-provider]').hidden = true;
+    dialog.querySelector('[data-ezz-history]').hidden = true;
+    dialog.querySelector('[data-ezz-save]').hidden = true;
+    dialog.showModal();
+    try {
+      const model = await request(detailUrl(dialog, control.id));
+      if (dialog.open && controls.get(dialog) === control) render(dialog, model);
+    } catch (error) {
+      if (dialog.open && controls.get(dialog) === control) dialog.querySelector('[data-ezz-status]').textContent = error.message;
+    }
+  }
+
+  function readFields(control) {
+    const data = {points: control.model.data.points.map(() => ({}))};
+    for (const [key, {read}] of control.fields) {
+      const [name, index, fieldName] = key.split('.');
+      if (index === undefined) data[name] = read();
+      else data.points[index][fieldName] = read();
+    }
+    return data;
+  }
+
+  async function refreshSources(dialog, control, data) {
+    const latest = await request(detailUrl(dialog, control.id));
+    if (!latest.editable || latest.revision !== control.model.revision) {
+      throw new Error('Черновик уже изменился. Откройте актуальный документ.');
+    }
+    const current = latest.sourceStamp;
+    const previous = control.sourceStamp;
+    const changed = key => current.revision[key] !== previous.revision[key];
+    const changeCarrier = changed('carrier') && previous.carrier !== current.carrier;
+    for (const [group, keys] of Object.entries(sourceFields)) {
+      if (!changed(group)) continue;
+      for (const key of keys) {
+        if (key.startsWith('points.') || (key === 'shipperBox' && latest.state)) continue;
+        data[key] = latest.sourceData[key] || '';
+      }
+    }
+    if (changeCarrier) for (const key of carrierContract) data[key] = '';
+    if (changed('loading')) data.points[0] = latest.sourceData.points[0];
+    const replacedStops = new Set();
+    if (changed('unloading')) {
+      const bySignature = new Map(previous.points.slice(1).map((key, index) => [key, data.points[index+1]]));
+      const stops = latest.sourceData.points.slice(1).map((point, index) => {
+        const key = current.points[index+1];
+        if (key && bySignature.get(key)) return bySignature.get(key);
+        replacedStops.add(String(index+1));
+        return point;
+      });
+      data.points = [data.points[0], ...stops];
+    }
+    const fields = changed('unloading') ? latest.sourceFields : control.model.fields;
+    const errors = Object.fromEntries(fields.filter(field => field.required && !fieldValue(data, field.key))
+      .map(field => [field.key, 'Заполните поле.']));
+    const reviewFields = Object.fromEntries(fields.filter(field => {
+      const key = field.key;
+      const pointIndex = key.match(/^points\.(\d+)\./)?.[1];
+      return (pointIndex && replacedStops.has(pointIndex))
+        || (changeCarrier && carrierContract.includes(key))
+        || Object.entries(sourceFields).some(([group, keys]) => changed(group) && keys.includes(key)
+          && !(key === 'shipperBox' && latest.state));
+    }).map(field => [field.key, 'Сверьте обновлённое поле.']));
+    render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}}, true);
+    dialog.querySelector('[data-ezz-status]').textContent = 'Данные рейса обновлены. Сверьте поля перед сохранением.';
+    renderErrors(dialog, {...reviewFields,...errors}, true);
+    if (!Object.keys(reviewFields).length && !Object.keys(errors).length) dialog.querySelector('[data-ezz-close]').focus();
+  }
+
+  async function save(dialog) {
+    const control = controls.get(dialog);
+    if (!control?.model?.editable || control.saving) return;
+    const data = readFields(control);
+    const button = dialog.querySelector('[data-ezz-save]');
+    control.saving = true;
+    if (document.activeElement === button) dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
+    button.disabled = true;
+    try {
+      if (control.sourceChanges) {
+        await refreshSources(dialog, control, data);
+        return;
+      }
+      const model = await request(dialog.dataset.endpoint, {recordId:Number(control.id), revision:control.model.revision,
+        sourceRevision:control.model.sourceRevision, sourceReview:control.reviewToken,
+        verifiedFields:[...control.verifiedFields], data});
+      if (dialog.open) {
+        render(dialog, model);
+        const link = dialog.querySelector('[data-ezz-provider]');
+        (link.hidden ? dialog.querySelector('[data-ezz-close]') : link).focus();
+      }
+    } catch (error) {
+      if (dialog.open) {
+        const status = dialog.querySelector('[data-ezz-status]');
+        if (error.sourceChanges) {
+          control.sourceChanges = error.sourceChanges;
+          showSourceReview(dialog, error.sourceChanges, error.message);
+        } else {
+          status.textContent = error.message;
+        }
+        if (error.fields) renderErrors(dialog, error.fields, true);
+        else if (error.sourceChanges) notify(status.textContent);
+        else notify(error.message);
+      }
+    } finally {
+      control.saving = false;
+      button.disabled = false;
+    }
+  }
+
+  async function refresh() {
+    const dialog = document.querySelector('[data-ezz-dialog]');
+    const control = controls.get(dialog);
+    if (!dialog?.open || !control?.model?.state || control.saving || control.refreshing) return;
+    control.refreshing = true;
+    try {
+      const model = await request(detailUrl(dialog, control.id));
+      if (!dialog.open || controls.get(dialog) !== control || control.saving) return;
+      showState(dialog, model);
+      if (!model.editable && control.model.editable) {
+        control.model = {...control.model, editable:false};
+        dialog.querySelector('[data-ezz-save]').hidden = true;
+        for (const {field} of control.fields.values()) {
+          field.readOnly = true;
+          field.removeAttribute('aria-required');
+          if (field.getAttribute('role') !== 'combobox') continue;
+          const select = field.closest('.vitrine-select');
+          if (select?.contains(document.activeElement)) dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
+          if (select) select.inert = true;
+          field.disabled = true;
+        }
+      }
+    } catch {
+      // The current form stays open during a temporary failure.
+    } finally {
+      control.refreshing = false;
+    }
+  }
+  let gridRefreshing = false;
+  async function refreshView() {
+    if (document.hidden || gridRefreshing) return;
+    const dialog = document.querySelector('[data-ezz-dialog]');
+    if (dialog?.open) {
+      await refresh();
+      return;
+    }
+    const buttons = [...document.querySelectorAll('[data-ezz-open]')].slice(0,160);
+    if (!dialog || buttons.length===0) return;
+    gridRefreshing = true;
+    try {
+      const ids = buttons.map(button => button.dataset.ezzOpen);
+      const result = await request(dialog.dataset.endpoint + '?statuses=' + ids.join(','));
+      for (const button of buttons) {
+        const label = result.statuses[button.dataset.ezzOpen];
+        if (button.isConnected && label && label !== button.textContent) button.textContent = label;
+      }
+    } catch {
+      // The next refresh can recover without replacing the table.
+    } finally {
+      gridRefreshing = false;
+    }
+  }
+  window.setInterval(refreshView, 12000);
+  window.addEventListener('focus', refreshView);
+
+  function wrapTab(dialog, event) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const stops = [...dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')]
+      .filter(field => field.tabIndex >= 0 && !field.matches(':disabled') &&
+        !field.closest('[hidden],[inert]') && field.getClientRects().length > 0);
+    const current = stops.indexOf(document.activeElement);
+    if (!stops.length || (current >= 0 && (event.shiftKey ? current > 0 : current < stops.length-1))) return;
+    event.preventDefault();
+    (event.shiftKey ? stops.at(-1) : stops[0]).focus();
+  }
+
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Tab') {
+      const dialog = document.querySelector('[data-ezz-dialog][open]');
+      if (dialog) wrapTab(dialog, event);
+      return;
+    }
+    const button = event.target.closest?.('[data-ezz-open]');
+    if (!button || !['Enter', ' '].includes(event.key)) return;
+    const dialog = document.querySelector('[data-ezz-dialog]');
+    if (!dialog) return;
+    event.preventDefault();
+    event.stopPropagation();
+    open(dialog, button);
+  }, true);
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-ezz-open]');
+    if (button) {
+      const dialog = document.querySelector('[data-ezz-dialog]');
+      if (dialog) open(dialog, button);
+      return;
+    }
+    const dialog = event.target.closest('[data-ezz-dialog]');
+    if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) dialog.close();
+  });
+  document.addEventListener('cancel', event => {
+    if (event.target.matches('[data-ezz-dialog]') && controls.get(event.target)?.saving) event.preventDefault();
+  }, true);
+  document.addEventListener('input', event => {
+    const dialog = event.target.closest?.('[data-ezz-dialog]');
+    const control = controls.get(dialog);
+    const key = event.target.id?.replace(/^ezz-/,'');
+    if (control?.reviewToken && control.fields.has(key)) control.verifiedFields.add(key);
+  });
+  document.addEventListener('close', event => {
+    if (!event.target.matches('[data-ezz-dialog]')) return;
+    const control = controls.get(event.target);
+    if (!control) return;
+    const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];
+    (opener ?? document.querySelector('#workspace'))?.focus({preventScroll:true});
+    controls.delete(event.target);
+  }, true);
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (form.matches('[data-ezz-form]')) {
+      event.preventDefault();
+      save(form.closest('dialog'));
+    }
+    if (form.matches('[data-ezz-fixture-form]')) {
+      event.preventDefault();
+      const button = event.submitter;
+      if (!button || button.disabled) return;
+      const status = document.querySelector('[data-ezz-fixture-status]');
+      const buttons = [...form.querySelectorAll('button[type="submit"]')];
+      buttons.forEach(action => { action.disabled = true; });
+      request(location.pathname, {recordId:Number(form.dataset.recordId), action:button.value,
+        expectedRevision:Number(form.dataset.revision), expectedMessageId:form.dataset.messageId,
+        reason:form.elements.reason?.value || ''})
+        .then(() => location.reload()).catch(error => {
+          status.textContent = error.message;
+          if (error.code === 'ezz_fixture_version_changed') {
+            const reload = document.querySelector('[data-ezz-fixture-reload]');
+            reload.hidden = false;
+            reload.focus();
+          } else {
+            buttons.forEach(action => { action.disabled = false; });
+            button.focus();
+          }
+        });
+    }
+  });
+  document.querySelectorAll('[data-ezz-fixture-form] button[type="submit"]').forEach(button => { button.disabled = false; });
+})();
