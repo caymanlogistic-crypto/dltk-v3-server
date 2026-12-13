@@ -20,7 +20,8 @@ function client_invoice_text_markup(string $text): string {
 }
 
 function client_invoice_catalog(bool $write=false): int {
-    crone_require_admin();
+    workspace_role_matrix_require('accounting.templates.view');
+    if ($write) crone_require_admin();
     workspace_role_matrix_require('catalog.clients');
     $directory=workspace_client_grid_catalog();
     if (!$directory) throw new ApiError('forbidden','Справочник «Клиенты» недоступен.',403);
@@ -31,7 +32,8 @@ function client_invoice_catalog(bool $write=false): int {
 }
 
 function client_invoice_can_edit(int $catalog): bool {
-    return workspace_role_matrix_can('catalog.edit') && workspace_can('catalog',(string)$catalog,'edit');
+    return in_array('superadmin',workspace_current_role_codes(),true)
+        && workspace_role_matrix_can('catalog.edit') && workspace_can('catalog',(string)$catalog,'edit');
 }
 
 function client_invoice_context(int $clientId,bool $write=false): array {
@@ -78,7 +80,9 @@ function client_invoice_page(array $query): array {
     $baseSources=null;
     $baseState=null;
     if ($view==='base' || $editorClient!==null) {
-        $baseState=client_invoice_state($editorClient??client_invoice_context(0));
+        $baseClient=$editorClient??client_invoice_context(0);
+        $baseState=$editorClient!==null || !$canEdit
+            ? client_invoice_saved_state($baseClient) : client_invoice_state($baseClient);
         if ($editorClient!==null && ($baseState['revision']===0 || $baseState['archived'])) {
             throw new ApiError('not_found','Индивидуальный шаблон не найден.',404);
         }
@@ -407,6 +411,27 @@ function client_invoice_line_order(mixed $order): array {
     return array_keys($refs);
 }
 
+function client_invoice_saved_state(array $client): array {
+    $id=$client['id'];
+    $row=client_invoice_template($id);
+    $template=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
+    $archived=$id!==0 && ($template['archived']??false)===true;
+    $lines=$template['lines']??[];
+    if ($id!==0) {
+        $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
+        $lines=client_invoice_ordered_lines(client_invoice_inherited_lines($lines,$base['lines']??[]),$template['lineOrder']??[]);
+    }
+    $references=[];
+    foreach (['contract'=>'contracts','seller'=>'organizations','currency'=>'currencies'] as $field=>$resource) {
+        $value=$template[$field]??'';
+        $references[$resource]=(object)($value!=='' ? [$value=>$template[$field.'Label']??''] : []);
+    }
+    $buyer=$template['buyer']??'';
+    return ['client'=>$client,'revision'=>(int)$row['revision'],'template'=>$template,'invoiceLines'=>$lines,
+        'archived'=>$archived,'buyers'=>(object)($buyer!=='' ? [$buyer=>$template['buyerDetails']??[]] : []),
+        'references'=>$references,'initial'=>['lines'=>[]],'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
+}
+
 function client_invoice_state(array $client,mixed $requestedBuyer=null): array {
     $id=$client['id'];
     $row=client_invoice_template($id);
@@ -539,6 +564,16 @@ function client_invoice_api(string $method): never {
         throw new ApiError('not_found','Отдельные черновики счетов недоступны.',404);
     }
     if ($method==='GET') {
+        if (!$client['canEdit']) {
+            if (isset($input['search']) || isset($input['buyer'])) {
+                throw new ApiError('forbidden','Доступен только просмотр сохранённого шаблона.',403);
+            }
+            $state=client_invoice_saved_state($client);
+            if ($id!==0 && ($state['revision']===0 || $state['archived'])) {
+                throw new ApiError('not_found','Индивидуальный шаблон не найден.',404);
+            }
+            json_response($state);
+        }
         if (isset($input['search'])) {
             $search=client_invoice_text($input['search'],100,'Поиск номенклатуры');
             json_response(['products'=>(object)($search==='' && ($input['browse']??null)!=='1'
