@@ -224,6 +224,8 @@
     }
     if (connectionView) {
       const reading=item.tripReading;
+      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading);
+      if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
       if ((reading?.pairs?.length || reading?.undated?.length) && find('trip-reading')) {
         const source=reading.source==='register' ? 'из реестра' : 'из счёта';
         find('trip-heading').textContent='Даты и контейнеры '+source+(reading.state==='partial' ? ' · частично' : '');
