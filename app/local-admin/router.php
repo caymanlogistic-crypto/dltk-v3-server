@@ -153,6 +153,12 @@ try {
         header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
         return;
     }
+    if ($path==='/api/carrier-received-inbox') {
+        $GLOBALS['workspaceCarrierInvoicesView']=true;
+        require_once __DIR__.'/src/Vitrine.php';
+        require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
+        carrier_inbox_api(workspace_carrier_registers_access());
+    }
     if (in_array($path,['/carrier-registers','/api/carrier-registers','/carrier-invoices','/api/carrier-invoices'],true)) {
         $GLOBALS['workspaceCarrierInvoicesView']=true;
         require_once __DIR__.'/src/Vitrine.php';
@@ -162,6 +168,7 @@ try {
             workspace_carrier_registers_api();
         }
         workspace_carrier_registers_access();
+        if (workspace_carrier_register_tab()==='incoming') carrier_inbox_require();
         if (workspace_carrier_register_tab()==='adjustments') workspace_role_matrix_require('trip.carrier-invoice-adjustments');
         render_vitrine(carrierRegisterView:true);
         return;

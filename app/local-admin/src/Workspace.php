@@ -724,12 +724,13 @@ function workspace_api(string $path): never {
             $grid=terminal_invoice_grid($_GET['table']==='terminal-invoice-lines',$_GET['table']==='terminal-received-invoices');
             json_response(terminal_invoice_preferences($grid,$method==='POST' ? wbody() : null));
         }
-        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments'],true)) {
+        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox'],true)) {
             $GLOBALS['workspaceCarrierInvoicesView']=true;
             $_GET['tab']=match ($_GET['table']) {
-                'carrier-registers'=>'registers','carrier-invoice-adjustments'=>'adjustments',default=>'invoices',
+                'carrier-registers'=>'registers','carrier-invoice-adjustments'=>'adjustments','carrier-received-inbox'=>'incoming',default=>'invoices',
             };
             require_once __DIR__.'/WorkspaceCarrierRegisters.php';
+            if ($_GET['tab']==='incoming') carrier_inbox_require();
             header('Cache-Control: no-store');
             $model=workspace_carrier_register_grid(workspace_carrier_registers_access());
             json_response(workspace_preferences($model,$method==='POST' ? wbody() : null));

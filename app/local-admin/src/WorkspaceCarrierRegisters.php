@@ -9,6 +9,7 @@ require_once __DIR__.'/WorkspaceCarrierInvoices.php';
 require_once __DIR__.'/WorkspaceCarrierInvoicePreview.php';
 require_once __DIR__.'/WorkspaceCarrierInvoicePayments.php';
 require_once __DIR__.'/WorkspaceCarrierInvoiceDiadoc.php';
+require_once __DIR__.'/WorkspaceCarrierInbox.php';
 
 function workspace_carrier_registers_access(): array {
     workspace_role_matrix_require(workspace_carrier_invoices_view() ? 'trip.carrier-invoices' : 'trip.carrier-registers');
@@ -20,6 +21,7 @@ function workspace_carrier_registers_access(): array {
 function workspace_carrier_register_grid(array $table): array {
     $tab=workspace_carrier_register_tab();
     $labels=match ($tab) {
+        'incoming'=>['A'=>'Документ','B'=>'Дата в Диадоке','C'=>'Перевозчик','D'=>'Вид документа','E'=>'Возможный рейс','F'=>'Распознавание'],
         'invoices'=>['A'=>'Счёт','B'=>'Дата счёта','C'=>'Перевозчик','D'=>'Реестр','E'=>'Сумма','F'=>'Сверка','G'=>'Оплачено','H'=>'Остаток'],
         'adjustments'=>['A'=>'Счёт','B'=>'Перевозчик','C'=>'Сумма счёта','D'=>'Прежняя согласованная сумма',
             'E'=>'Новая принятая сумма','F'=>'Принял','G'=>'Дата и время','H'=>'Причина'],
@@ -27,15 +29,15 @@ function workspace_carrier_register_grid(array $table): array {
     };
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
-    $slug=match ($tab) {'invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
+    $slug=match ($tab) {'incoming'=>'carrier-received-inbox','invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
     return ['id'=>$table['id'],'slug'=>$slug,'sourceTable'=>'vyvoz',
-        'directoryKey'=>$slug,'title'=>match ($tab) {'invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
+        'directoryKey'=>$slug,'title'=>match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
         'columns'=>$columns];
 }
 
 function workspace_carrier_register_tab(): string {
     return match ($_GET['tab']??null) {
-        'invoices'=>'invoices','registers'=>'registers','adjustments'=>'adjustments',
+        'incoming'=>'incoming','invoices'=>'invoices','registers'=>'registers','adjustments'=>'adjustments',
         default=>!workspace_carrier_invoices_view() || str_contains($_SERVER['REQUEST_URI']??'','carrier-registers')
             || (!isset($_GET['id']) && !isset($_GET['diadoc'])
                 && workspace_carrier_invoice_can_prepare() && !workspace_role_matrix_can('trip.carrier-invoice-review'))

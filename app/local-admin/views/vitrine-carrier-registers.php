@@ -2,6 +2,7 @@
 declare(strict_types=1);
 $tripViewQuery=['table'=>'vyvoz'];
 $registerTab=workspace_carrier_register_tab();
+if ($registerTab==='incoming') { require __DIR__.'/vitrine-carrier-received-inbox.php'; return; }
 $registerGrid=static function(string $body,string $caption,array $columns,bool $selectable=false,?string $empty=null) use ($escape): void {
     ?>
     <div class="table-card vitrine-table-card">
@@ -40,7 +41,8 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
     <h1>Таблица: <strong>Автовывоз</strong></h1>
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
     <nav class="vitrine-catalog-actions" aria-label="Счета и реестры">
-      <?php foreach (['invoices'=>'Счета','registers'=>'Реестры','adjustments'=>'Согласованные превышения'] as $tab=>$label):
+      <?php foreach (['incoming'=>'Полученные счета','invoices'=>'Счета','registers'=>'Реестры','adjustments'=>'Согласованные превышения'] as $tab=>$label):
+          if ($tab==='incoming' && !carrier_inbox_available()) continue;
           if ($tab==='adjustments' && !workspace_role_matrix_can('trip.carrier-invoice-adjustments')) continue; ?>
         <a class="vitrine-cell-link" href="<?= $escape($viewUrl('/carrier-invoices?tab='.$tab)) ?>"
            <?= $tab===$registerTab ? 'aria-current="page"' : '' ?> data-register-tab-link>
