@@ -406,7 +406,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1&cancelled-status=3&static-rows=2&transit-draft-status=1&invoice-template-menu=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView || $billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=2')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=3')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$billingView && !$directory && workspace_role_matrix_can('trip.billing.view')): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-billing-repair-route.js?v=2')) ?>"></script>

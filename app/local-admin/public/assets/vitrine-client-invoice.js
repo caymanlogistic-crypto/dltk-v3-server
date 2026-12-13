@@ -127,6 +127,9 @@
     const chosenProduct=()=>opener.dataset.billingRepairProduct;
     const query=()=>({client,[sourceMode()?'billingSource':'billingRequisites']:1});
     const previousSources=()=>Object.entries(snapshot?.billingSources?.products[selection]??{});
+    const previousProduct=()=>Object.entries(snapshot?.billingSources?.products??{})
+      .find(([,sources])=>Object.hasOwn(sources,sourceField))?.[0]??null;
+    const replacesUnavailableProduct=()=>Boolean(selection && previousProduct() && previousProduct()!==selection);
     const replacesSource=()=>previousSources().some(([key])=>key!==sourceField);
 
     function picker(label,items,value,onSelect,empty='Не выбрано') {
@@ -139,12 +142,15 @@
 
     function updateSave() {
       const missing=sourceMode() || lineMode() ? !selection : !details?.buyer || !details.contract || !details.seller || !details.currency;
-      const needsConfirmation=sourceMode() && replacesSource();
+      const needsConfirmation=sourceMode() && (replacesSource() || replacesUnavailableProduct());
       replacement.hidden=!needsConfirmation;
       if (needsConfirmation) {
         const from=previousSources().map(([,label])=>label).join(', ');
         const target=snapshot.billingSources.options[sourceField];
-        replaceText.textContent='Заменить '+from+' на '+target+' для всех рейсов этого клиента';
+        const changes=[];
+        if (replacesUnavailableProduct()) changes.push('Заменить недоступную услугу для '+target);
+        if (replacesSource()) changes.push('Перенести выбранную услугу с '+from+' на '+target);
+        replaceText.textContent=changes.join('. ')+'. Изменение действует для всех рейсов этого клиента.';
       }
       save.textContent=needsConfirmation ? 'Заменить привязку' : 'Сохранить';
       save.disabled=saving || !snapshot || missing || (needsConfirmation && !confirmReplacement.checked);
@@ -242,7 +248,7 @@
           throw new Error('Для этой графы откройте шаблон счёта.');
         }
         if (lineMode()) {
-          const line=snapshot.invoiceLines.find(item=>item.product===chosenProduct());
+          const line=snapshot.invoiceLines.findLast(item=>item.product===chosenProduct());
           if (!line) {
             snapshot=null;
             throw new Error('Услуга больше не входит в шаблон счёта.');
@@ -277,11 +283,11 @@
       try {
         const common={client,revision:snapshot.revision};
         if (sourceMode()) {
-          const line=snapshot.invoiceLines.find(item=>item.product===selection);
+          const selectedLines=snapshot.invoiceLines.filter(item=>item.product===selection);
           const expected=previousSources().map(([key])=>key);
-          const lines=snapshot.templateKind==='history' ? snapshot.invoiceLines : [line];
+          const lines=snapshot.templateKind==='history' ? snapshot.invoiceLines : selectedLines;
           await request({},{...common,action:'tripSource',product:selection,fields:[sourceField],expected,billingRepair:true,
-            confirmReplacement:confirmReplacement.checked,
+            expectedSource:previousProduct(),confirmReplacement:confirmReplacement.checked,
             details:{...details,lines}});
         } else if (lineMode()) {
           await request({},{...common,action:'billingService',product:chosenProduct(),field:sourceField,value:selection});

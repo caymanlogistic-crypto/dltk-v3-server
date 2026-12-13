@@ -33,7 +33,7 @@ if (trip_billing_print_text($text,$trip)!==[
     'text'=>'Организация автодоставки контейнера RBGU4278585 по маршруту Электроугли - Набережные Челны / Казань',
     'missing'=>[],
 ]) throw new RuntimeException('Unexpected trip wording for an invoice.');
-if (trip_billing_print_text($text,['H'=>'RBGU4278585','E'=>'Электроугли','K'=>'—'])['missing']!==['K «Адрес выгрузки»']) {
+if (trip_billing_print_text($text,['H'=>'RBGU4278585','E'=>'Электроугли','K'=>'—'])['missing']!==['K'=>'K «Адрес выгрузки»']) {
     throw new RuntimeException('A missing route endpoint must block preparation of the invoice.');
 }
 if (trip_billing_print_text('Терминальная обработка контейнера {контейнер}',$trip)!==
@@ -45,7 +45,7 @@ $transportText=$text.', {дата рейса}, {госномер}';
 if (trip_billing_print_text($transportText,$trip+['F'=>'24.11.26','O'=>'У 498 ОЕ 48 / АА1234 77'])!==[
     'text'=>'Организация автодоставки контейнера RBGU4278585 по маршруту Электроугли - Набережные Челны / Казань, 24.11.2026, У498ОЕ48',
     'missing'=>[],
-] || trip_billing_print_text($transportText,$trip+['F'=>'—','O'=>'АА1234 77'])['missing']!==['F «Дата рейса»','O «АМ»']) {
+] || trip_billing_print_text($transportText,$trip+['F'=>'—','O'=>'АА1234 77'])['missing']!==['F'=>'F «Дата рейса»','O'=>'O «АМ»']) {
     throw new RuntimeException('An invoice must use the trip date and the tractor plate from their standard fields.');
 }
 $claim=['draft_id'=>73];
@@ -96,5 +96,18 @@ if (client_invoice_inherited_lines($individualLines,$baseLines)!==[...$individua
 if (client_invoice_ordered_lines([...$individualLines,$baseLines[1]],['gone','crane','transport'])
     !==[$baseLines[1],...$individualLines]) {
     throw new RuntimeException('Individual ordering must include inherited lines and keep unmatched lines.');
+}
+
+$variants=[
+    array_replace($baseLines[0],['text'=>'Первая услуга перевозки']),
+    array_replace($baseLines[0],['text'=>'Вторая услуга перевозки']),
+];
+$changedCrane=array_replace($baseLines[1],['vat'=>'20']);
+$changedLast=array_replace($variants[1],['text'=>'Уточнённая вторая услуга перевозки']);
+$stored=[$variants[0],$baseLines[1],$variants[1]];
+if (client_invoice_replace_billing_service_line($stored,$stored,$changedCrane)!==[$variants[0],$changedCrane,$variants[1]]
+    || client_invoice_replace_billing_service_line($stored,$stored,$changedLast)!==[$variants[0],$baseLines[1],$changedLast]
+    || client_invoice_replace_billing_service_line([$baseLines[1]],$stored,$changedLast)!==[$baseLines[1],$variants[0],$changedLast]) {
+    throw new RuntimeException('Editing a billing service must preserve duplicate rows and use the last effective variant.');
 }
 echo "Client invoice totals, wording, and billing sources checks passed.\n";
