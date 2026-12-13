@@ -182,7 +182,8 @@
   const fixedColumns = originalOrder.filter(letter=>headersByColumn.get(letter).hasAttribute('data-column-settings-fixed'));
   const configurableOrder = originalOrder.filter(letter=>!fixedColumns.includes(letter));
   function displayLetterForHeader(header) {
-    const displayed=tableSlug==='international' ? header.querySelector('.vitrine-column-letter')?.textContent.trim() : '';
+    const displayed=['international','international-requests'].includes(tableSlug)
+      ? header.querySelector('.vitrine-column-letter')?.textContent.trim() : '';
     return displayed || header.dataset.column;
   }
   const columns = configurableOrder.map(letter=>{

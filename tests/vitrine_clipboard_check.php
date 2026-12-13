@@ -607,10 +607,23 @@ $internationalColumns=array_column(workspace_international_register_columns('mai
 verify($internationalColumns['AC']['displayLetter']==='AB' &&
     $internationalColumns['AC']['label']==='ATA (ETA другим цветом/шрифтом)' &&
     !isset($internationalColumns['AC']['colorGroup']) &&
-    $internationalColumns['AB']['displayLetter']==='AC' &&
+    $internationalColumns['AB']['displayLetter']==='AU' &&
     $internationalColumns['AB']['label']==='ETA' && $internationalColumns['AB']['colorGroup']==='blue' &&
     array_search('AC',array_keys($internationalColumns),true)<array_search('AB',array_keys($internationalColumns),true),
     'International keeps original actual and estimated arrival keys with the new display order');
+$legacyMain=array_values($internationalColumns);
+$layout=workspace_international_register_layout(['slug'=>'international','columns'=>array_reverse($legacyMain)]);
+verify(count($layout['columns'])===47 && $layout['defaultHiddenColumns']===['Z','AB'] &&
+    array_column($layout['columns'],'letter')===array_column($legacyMain,'letter') &&
+    array_column(array_slice($layout['columns'],0,5),'displayLetter')===['A','B','C','D','E'] &&
+    array_column(array_slice($layout['columns'],26,4),'letter')===['AA','AC','AD','AE'],
+    'International main layout restores sheet order while keeping planned date fields available');
+$requestLayout=workspace_international_register_layout(['slug'=>'international-requests',
+    'columns'=>workspace_international_register_columns('req')]);
+verify(array_column(array_slice($requestLayout['columns'],0,6),'letter')===['F','B','C','D','E','A'] &&
+    array_column(array_slice($requestLayout['columns'],0,6),'displayLetter')===['A','B','C','D','E','F'] &&
+    !isset($requestLayout['defaultHiddenColumns']),
+    'International requests retain original storage keys behind the sheet order');
 verify($internationalColumns['W']['label']==='SD / авто-вывоз ДЛТК' &&
     $internationalColumns['W']['editor']==='pickup' && $internationalColumns['X']['label']==='маршрут заявки' &&
     !isset($internationalColumns['X']['editor']),
