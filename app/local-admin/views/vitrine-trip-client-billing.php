@@ -4,6 +4,7 @@ $billing=$data['billing'];
 $params=['table'=>'vyvoz','tripView'=>'client-billing'];
 $filters=array_filter(['billingClient'=>$billing['client'],'q'=>$billing['search'],'billingGroup'=>$billing['group']]);
 $billingUrl=static fn(array $query): string=>$viewUrl('/vitrine?'.http_build_query($query,'','&',PHP_QUERY_RFC3986));
+$templateUrl=static fn(array $query): string=>$viewUrl('/accounting/invoice-templates?'.http_build_query($query,'','&',PHP_QUERY_RFC3986));
 $labels=['A'=>TRIP_BILLING_COLUMNS['A']]+array_column($data['table']['columns'],'label','letter');
 $serviceLabels=array_diff_key($labels,TRIP_BILLING_COLUMNS);
 $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем результат','rejected'=>'Ошибка сохранения','saved'=>'Сохранён'];
@@ -90,9 +91,42 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             <td data-column="B"><?= $escape($row['date'] ?: '—') ?></td>
             <td data-column="C"><?= $escape($row['container'] ?: '—') ?></td>
             <td data-column="D"><?= $escape($row['client']) ?></td>
-            <td data-column="E"<?= $row['reason'] ? ' data-multiline' : '' ?>>
-              <?= $escape($row['status']) ?>
-              <?php if ($row['reason']): ?><small class="vitrine-trip-tariff-source"><?= $escape(implode(' · ',$row['reason'])) ?></small><?php endif; ?>
+            <td data-column="E" data-billing-readiness<?= $row['reason'] ? ' data-multiline' : '' ?>>
+              <?php if (!$row['repairs'] && !$row['reason']): ?><?= $escape($row['status']) ?><?php endif; ?>
+              <?php $templateRoute=$row['individual'] ? ['tab'=>'individual','client'=>(int)$group['id']] : ['tab'=>'base']; ?>
+              <?php foreach ($row['repairs'] as $repair):
+                  $action=$repair['action'];
+                  $field=$repair['field'];
+                  $message=$repair['message'];
+                  $canRepair=$billing['canRepairTemplate'];
+              ?>
+                <?php if ($action==='trip'):
+                    $view=in_array($field,['BL','BO','BR','BM','BN','BP','BQ','BS','BT'],true) ? 'terminal-expenses' : 'main';
+                    $query=['table'=>'vyvoz','q'=>$row['row'],'tripView'=>$view];
+                    if ($view==='terminal-expenses') $query+=['tripExpensesAllColumns'=>1,'tripServiceColumns'=>1];
+                    $href=$billingUrl($query).'#billing-trip-'.$row['row'].'-'.$field;
+                ?>
+                <a class="vitrine-cell-link" href="<?= $escape($href) ?>"><?= $escape($message) ?></a>
+                <?php elseif ($canRepair && in_array($action,['requisites','service','template'],true)): ?>
+                <button type="button" class="vitrine-client-relations-cell vitrine-cell-link" data-billing-repair="<?= $escape($action) ?>"
+                  data-billing-repair-field="<?= $escape($field) ?>" data-billing-repair-product="<?= $escape($repair['product']??'') ?>"
+                  data-billing-repair-reason="<?= $escape($message) ?>"
+                  data-billing-template-url="<?= $escape($templateUrl($templateRoute)) ?>"
+                  data-billing-client-url="<?= $escape($billingUrl(['catalog'=>'clients','q'=>$row['client']])) ?>"
+                  aria-haspopup="dialog" aria-controls="trip-client-billing-repair"><?= $escape($action==='requisites' ? 'Исправить реквизиты' : $message) ?></button>
+                <?php else: ?><span><?= $escape($message) ?></span><?php endif; ?>
+              <?php endforeach; ?>
+              <?php $handled=array_column($row['repairs'],'message'); ?>
+              <?php foreach (array_diff($row['reason'],$handled) as $message): ?>
+                <?php if (str_starts_with($message,'Для текста счёта заполните ')) continue; ?>
+                <?php if ($row['status']==='Услуги зарезервированы' && $message==='Результат выставления счёта ещё проверяется'):
+                  $pending=array_values(array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='pending'))[0]??null;
+                  if ($pending): ?>
+                    <button class="vitrine-client-relations-cell vitrine-cell-link" type="button" data-billing-open="<?= (int)$pending['draft_id'] ?>"
+                      aria-haspopup="dialog" aria-controls="trip-client-billing-dialog">Проверить счёт в 1С</button>
+                  <?php else: ?><span><?= $escape($message) ?></span><?php endif; ?>
+                <?php else: ?><span><?= $escape($message) ?></span><?php endif; ?>
+              <?php endforeach; ?>
             </td>
             <td data-column="F" class="registry-ui-number"><?= $row['gross']===null ? '—' : $escape(workspace_trip_amount_label($row['gross']).' ₽') ?></td>
             <td data-column="G">
@@ -160,7 +194,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     </div>
     <footer class="modal-foot">
       <div class="vitrine-services-footer-actions" data-billing-result-actions hidden>
-        <a class="btn btn-success" data-billing-diadoc-pdf target="_blank" rel="noopener" hidden>Посмотреть счёт в Диадоке</a>
+        <a class="btn btn-success-solid" data-billing-diadoc-pdf target="_blank" rel="noopener" hidden>Посмотреть счёт в Диадоке</a>
         <button class="btn btn-danger" type="button" data-billing-rollback hidden>Откатить счёт</button>
       </div>
       <div data-billing-totals role="status"></div>
@@ -172,5 +206,27 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     </footer>
   </form>
 </dialog>
+<?php if ($billing['canRepairTemplate']): ?>
+<dialog class="vitrine-status-dialog vitrine-catalog-dialog" id="trip-client-billing-repair" aria-labelledby="trip-client-billing-repair-title">
+  <form novalidate>
+    <header class="modal-head"><h2 class="modal-title" id="trip-client-billing-repair-title" tabindex="-1">Исправить счёт</h2></header>
+    <div class="modal-body">
+      <p data-billing-repair-reason></p>
+      <div class="vitrine-invoice-party-fields" data-billing-repair-fields></div>
+      <label class="checkbox-inline" data-billing-repair-replacement hidden>
+        <input type="checkbox" class="ui-checkbox" data-billing-repair-confirm>
+        <span data-billing-repair-replacement-text></span>
+      </label>
+      <a class="vitrine-cell-link" data-billing-repair-template hidden>Открыть шаблон счёта</a>
+      <a class="vitrine-cell-link" data-billing-repair-client hidden>Проверить ИНН в карточке клиента</a>
+      <a class="vitrine-cell-link" data-billing-repair-sync href="<?= $escape($viewUrl('/system/crone#crone-job-onec-sync')) ?>" hidden>Открыть синхронизацию с 1С</a>
+    </div>
+    <footer class="modal-foot"><div class="modal-foot-actions">
+      <button type="submit" class="btn btn-primary" disabled>Сохранить</button>
+      <button type="button" class="btn btn-secondary" data-billing-repair-close>Отмена</button>
+    </div></footer>
+  </form>
+</dialog>
+<?php endif; ?>
 <script type="application/json" id="trip-billing-vat-options"><?= json_encode(WORKSPACE_EXPENSE_VAT_OPTIONS,
     JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_THROW_ON_ERROR) ?></script>

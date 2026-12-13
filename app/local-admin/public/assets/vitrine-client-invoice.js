@@ -1,8 +1,8 @@
 'use strict';
 (window.VitrineViewLifecycle?.register ?? (start => start()))(scope => {
   const list=document.querySelector('[data-invoice-register]');
-  if (!list) return;
-  const invoiceTextTokens=new Set(JSON.parse(list.dataset.invoiceTextTokens));
+  const billingRepair=document.getElementById('trip-client-billing-repair');
+  if (!list && !billingRepair) return;
   const on = scope?.on ?? ((target,...event) => target.addEventListener(...event));
   const fetch = scope?.request ?? window.fetch.bind(window);
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
@@ -10,6 +10,11 @@
   const searchForm = document.querySelector('[data-invoice-search]');
   const notice = (message,tone) => window.PlanexNotifications.show({message,tone});
   const errorNotice = error => notice(error.message || 'Не удалось сохранить счёт.','danger');
+  if (billingRepair) {
+    bindBillingRepair(billingRepair);
+    return;
+  }
+  const invoiceTextTokens=new Set(JSON.parse(list.dataset.invoiceTextTokens));
   const templateRequisites=document.getElementById('invoice-template-requisites');
   const deleteDialog=document.getElementById('invoice-template-delete-dialog');
   let companyPicker, pendingDelete;
@@ -100,6 +105,199 @@
       throw error;
     }
     return result;
+  }
+
+  function bindBillingRepair(dialog) {
+    const grid=document.querySelector('[data-trip-billing]');
+    const form=dialog.querySelector('form');
+    const title=dialog.querySelector('h2');
+    const reason=dialog.querySelector('[data-billing-repair-reason]');
+    const fields=dialog.querySelector('[data-billing-repair-fields]');
+    const templateLink=dialog.querySelector('[data-billing-repair-template]');
+    const clientLink=dialog.querySelector('[data-billing-repair-client]');
+    const syncLink=dialog.querySelector('[data-billing-repair-sync]');
+    const replacement=dialog.querySelector('[data-billing-repair-replacement]');
+    const replaceText=dialog.querySelector('[data-billing-repair-replacement-text]');
+    const confirmReplacement=dialog.querySelector('[data-billing-repair-confirm]');
+    const save=form.querySelector('button[type="submit"]');
+    const close=form.querySelector('[data-billing-repair-close]');
+    let opener, snapshot, details, selection, client, sourceField, saving=false, version=0;
+    const sourceMode=()=>opener?.dataset.billingRepair==='service';
+    const lineMode=()=>opener?.dataset.billingRepair==='template';
+    const chosenProduct=()=>opener.dataset.billingRepairProduct;
+    const query=()=>({client,[sourceMode()?'billingSource':'billingRequisites']:1});
+    const previousSources=()=>Object.entries(snapshot?.billingSources?.products[selection]??{});
+    const replacesSource=()=>previousSources().some(([key])=>key!==sourceField);
+
+    function picker(label,items,value,onSelect,empty='Не выбрано') {
+      const options=[{value:'',label:empty},...Object.entries(items).map(([value,label])=>({value,label}))];
+      const control=window.VitrineSelect.create(options,value,{searchable:true,showLabels:true,floating:true,onSelect});
+      control.field.setAttribute('aria-label',label);
+      openSelectOnEnter(control);
+      return control;
+    }
+
+    function updateSave() {
+      const missing=sourceMode() || lineMode() ? !selection : !details?.buyer || !details.contract || !details.seller || !details.currency;
+      const needsConfirmation=sourceMode() && replacesSource();
+      replacement.hidden=!needsConfirmation;
+      if (needsConfirmation) {
+        const from=previousSources().map(([,label])=>label).join(', ');
+        const target=snapshot.billingSources.options[sourceField];
+        replaceText.textContent='Заменить '+from+' на '+target+' для всех рейсов этого клиента';
+      }
+      save.textContent=needsConfirmation ? 'Заменить привязку' : 'Сохранить';
+      save.disabled=saving || !snapshot || missing || (needsConfirmation && !confirmReplacement.checked);
+    }
+
+    function render() {
+      fields.replaceChildren();
+      if (sourceMode()) {
+        const products=Object.fromEntries(Object.entries(snapshot.billingProducts)
+          .filter(([ref])=>sourceField==='X' || !snapshot.billingSources.products[ref]?.X)
+          .map(([ref,product])=>[ref,product.name+' · '+product.code]));
+        if (!Object.hasOwn(products,selection)) selection='';
+        const label='Услуга 1С';
+        const control=picker(label,products,selection,value=>{selection=value;confirmReplacement.checked=false;updateSave();},
+          Object.keys(products).length ? 'Выберите услугу из шаблона' : 'В шаблоне нет доступных услуг');
+        fields.append(namedField(label,control.element));
+      } else if (lineMode()) {
+        const label=sourceField==='I' ? 'НДС' : 'Текст в счёте';
+        if (sourceField==='I') {
+          fields.append(namedField(label,picker(label,snapshot.vatOptions,selection,value=>{selection=value;updateSave();}).element));
+        } else {
+          const input=document.createElement('textarea');
+          input.className='field-input';
+          input.value=selection;
+          input.maxLength=1000;
+          input.rows=3;
+          input.addEventListener('input',()=>{selection=input.value.trim();updateSave();});
+          fields.append(namedField(label,input));
+        }
+      } else {
+        const noContracts=Boolean(details.buyer) && Object.keys(snapshot.references.contracts).length===0;
+        syncLink.hidden=!noContracts;
+        reason.textContent=noContracts
+          ? 'У покупателя нет доступного договора. Если договор уже завели в 1С, обновите данные. Если его ещё нет, заведите договор в 1С.'
+          : opener.dataset.billingRepairReason;
+        renderPartyFields(fields,snapshot,details,picker,async buyer=>{
+          const current=++version;
+          saving=true;
+          fields.inert=true;
+          updateSave();
+          try {
+            const refreshed=await request({...query(),buyer});
+            if (current!==version || !dialog.open) return;
+            snapshot={...snapshot,references:refreshed.references};
+            applyBuyer(details,buyer,refreshed.defaults);
+          } catch (error) {
+            if (current===version) errorNotice(error);
+          } finally {
+            if (current===version) {
+              saving=false;
+              fields.inert=false;
+              render();
+              fields.querySelector('[role="combobox"]')?.focus();
+            }
+          }
+        },updateSave);
+      }
+      updateSave();
+    }
+
+    on(grid,'click',async event=>{
+      const button=event.target.closest('[data-billing-repair]');
+      if (!button || dialog.open || document.getElementById('trip-client-billing-dialog')?.open) return;
+      const current=++version;
+      opener=button;
+      client=Number(button.closest('[data-billing-client]').dataset.billingClient);
+      sourceField=button.dataset.billingRepairField;
+      selection=button.dataset.billingRepairProduct;
+      snapshot=null;
+      fields.replaceChildren();
+      confirmReplacement.checked=false;
+      title.textContent=sourceMode() ? 'Привязка услуги в шаблоне клиента' : lineMode() ? 'Услуга в шаблоне клиента' : 'Реквизиты счёта';
+      reason.textContent=sourceMode() ? button.dataset.billingRepairReason+' для всех рейсов этого клиента.' : button.dataset.billingRepairReason;
+      templateLink.href=button.dataset.billingTemplateUrl;
+      templateLink.hidden=!sourceMode() && !lineMode();
+      clientLink.href=button.dataset.billingClientUrl;
+      clientLink.hidden=true;
+      syncLink.hidden=true;
+      updateSave();
+      dialog.showModal();
+      close.focus();
+      fields.setAttribute('aria-busy','true');
+      try {
+        const loaded=await request(query());
+        if (current!==version || !dialog.open) return;
+        if (!loaded.client.canEdit || loaded.archived) throw new Error('Шаблон этого клиента недоступен для правки.');
+        snapshot=loaded;
+        details={...(loaded.revision ? loaded.template : loaded.initial)};
+        clientLink.hidden=sourceMode() || lineMode() || Object.keys(snapshot.buyers).length>0;
+        if (!details.contract && Object.keys(snapshot.references.contracts).length===1) {
+          details.contract=Object.keys(snapshot.references.contracts)[0];
+        }
+        if (sourceMode() && !snapshot.billingSources?.options?.[sourceField]) {
+          snapshot=null;
+          throw new Error('Для этой графы откройте шаблон счёта.');
+        }
+        if (lineMode()) {
+          const line=snapshot.invoiceLines.find(item=>item.product===chosenProduct());
+          if (!line) {
+            snapshot=null;
+            throw new Error('Услуга больше не входит в шаблон счёта.');
+          }
+          selection=line[sourceField==='I' ? 'vat' : 'text'] || '';
+        }
+        const restoreFocus=document.activeElement===close;
+        render();
+        if (restoreFocus) fields.querySelector('[role="combobox"],textarea')?.focus();
+      } catch (error) {
+        if (current===version && dialog.open) errorNotice(error);
+      } finally {
+        if (current===version) fields.removeAttribute('aria-busy');
+      }
+    });
+
+    on(close,'click',()=>{ if (!saving) dialog.close(); });
+    on(confirmReplacement,'change',updateSave);
+    on(dialog,'cancel',event=>{ if (saving) event.preventDefault(); });
+    on(dialog,'close',()=>{
+      version++;
+      fields.removeAttribute('aria-busy');
+      opener?.focus({preventScroll:true});
+    });
+    on(form,'submit',async event=>{
+      event.preventDefault();
+      if (save.disabled) return;
+      saving=true;
+      updateSave();
+      fields.inert=true;
+      close.disabled=true;
+      try {
+        const common={client,revision:snapshot.revision};
+        if (sourceMode()) {
+          const line=snapshot.invoiceLines.find(item=>item.product===selection);
+          const expected=previousSources().map(([key])=>key);
+          const lines=snapshot.templateKind==='history' ? snapshot.invoiceLines : [line];
+          await request({},{...common,action:'tripSource',product:selection,fields:[sourceField],expected,billingRepair:true,
+            confirmReplacement:confirmReplacement.checked,
+            details:{...details,lines}});
+        } else if (lineMode()) {
+          await request({},{...common,action:'billingService',product:chosenProduct(),field:sourceField,value:selection});
+        } else await request({},{...common,action:'billingRequisites',details});
+        const row=opener.closest('[data-trip-billing-row]').dataset.tripBillingRow;
+        try { sessionStorage.setItem('vitrine-billing-repair-row',row); } catch {}
+        location.reload();
+      } catch (error) {
+        errorNotice(error);
+        fields.inert=false;
+        close.disabled=false;
+        saving=false;
+        updateSave();
+        fields.querySelector('[role="combobox"],textarea')?.focus();
+      }
+    });
   }
 
   function wireCellEditor(form,firstInput,submit,cancel,saveLabel='Сохранить',enterSubmits=false) {
