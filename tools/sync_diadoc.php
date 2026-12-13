@@ -16,6 +16,13 @@ try {
         } catch (Throwable) {
             fwrite(STDERR,"Не удалось обновить входящие документы терминалов.\n");
         }
+        try {
+            require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
+            require_once __DIR__.'/../app/local-admin/src/WorkspaceCarrierRegisters.php';
+            fwrite(STDOUT,wjson(['carrierReceived'=>carrier_inbox_archive_batch(true,24,timeBudget:6)]).PHP_EOL);
+        } catch (Throwable) {
+            fwrite(STDERR,"Не удалось обновить входящие документы перевозчиков.\n");
+        }
     }
     exit(in_array($result,['idle','busy','ok','partial'],true) ? 0 : 1);
 } catch (Throwable) {
