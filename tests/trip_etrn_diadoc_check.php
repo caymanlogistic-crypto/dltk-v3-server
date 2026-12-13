@@ -74,5 +74,9 @@ $body=workspace_trip_etrn_diadoc_post_body($box,base64_encode($xml),$entity);
 expect_draft($body['FromBoxId']===$box && $body['IsDraft']===true && !isset($body['ToBoxId']) && !isset($body['DelaySend']),
     'Creation has only the draft flag and the exact own box');
 expect_draft(array_keys($body['DocumentAttachments'][0]['SignedContent'])===['Content'],'Signature is absent');
+$manualSources=['loaderInn'=>'current-loader','loadingOwnerName'=>'current-owner'];
+[, , , $missing]=workspace_trip_etrn_effective_fields(['loaderMode'=>'2','loadingOwnerMode'=>'2','origin'=>'Терминал'],
+    $manualSources,[],['pairConfirmation'=>$manualSources],['loaderMode'=>'1','loadingOwnerMode'=>'3']);
+expect_draft($missing===[],'Unselected loading parties do not prevent preparing the draft');
 
 echo "Diadoc unsigned T1 checks passed.\n";

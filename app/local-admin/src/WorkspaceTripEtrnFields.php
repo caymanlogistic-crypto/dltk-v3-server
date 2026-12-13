@@ -78,6 +78,7 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
     foreach ($partyFields as $party=>$credentials) {
         $role=match($party) {'loaderName'=>'loader', 'loadingOwnerName'=>'loadingOwner', default=>$party};
         $usesLoadingAddress=$role!==$party;
+        if ($usesLoadingAddress && ($values[$role.'Mode']??'')!=='2') continue;
         $inn=$role.'Inn';
         $original=[$sources[$party]??'',$sources[$inn]??''];
         $needsName=isset($manualSources[$party]) && ($input['pairConfirmation'][$party]??null)===$manualSources[$party];

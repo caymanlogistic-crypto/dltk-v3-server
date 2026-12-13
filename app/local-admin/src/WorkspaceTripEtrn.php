@@ -275,7 +275,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             $sources[$name]=preg_match('/^\+?[0-9 ()-]{7,20}$/D',$raw) ? $raw : '';
         }
         $driverCatalog=vitrine_catalog_links($table)['P']['id']??null;
-        if ($driverCatalog && $sources['driver']!=='' && workspace_can('catalog',(string)$driverCatalog,'view',$table['id'])) {
+        if ($driverCatalog && $sources['driver']!=='' && workspace_fleet_trip_documents_can_view((int)$table['id'])
+            && workspace_can('catalog',(string)$driverCatalog,'view',$table['id'])) {
             $permit=wquery("SELECT d.license_number,d.license_issued FROM record_references r
                 JOIN catalog_entries e ON e.id=r.entry_id AND e.catalog_id=? AND e.active=1
                 JOIN fleet_driver_documents d ON d.driver_id=e.id WHERE r.record_id=? AND r.field_key='P'",
@@ -325,6 +326,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $fields=[];
     foreach ($canDraft ? $definitions : [] as $name=>[$label,$column,$required]) {
         if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
+        if ($column==='R' && !workspace_fleet_trip_documents_can_view((int)$table['id'])) continue;
         $stale=array_key_exists($name,$previous);
         $fields[$name]=['label'=>$label,'source'=>$sourceLabels[$name]??$columnLabels[$column??'']??null,'required'=>$required,
             'sourceStamp'=>hash('sha256',wjson([$sources[$name]??null,$manualSources[$name]??null,
