@@ -16,13 +16,26 @@ const DIADOC_ORIGINAL_OTHER_HEADING='~^\h*(?:акт\b|универсальный
 const DIADOC_ORIGINAL_SELLER_LABEL='(?:поставщик|продавец|исполнитель)';
 const DIADOC_ORIGINAL_NEXT_PARTY='(?:покупатель|заказчик|грузополучатель|грузоотправитель|плательщик|поставщик|продавец|исполнитель)';
 
+function diadoc_invoice_recognized_payable_sql(): string {
+    return 'recognized.document_id=d.id AND recognized.archive_version=m.archive_version
+        AND recognized.recognition_version BETWEEN '.DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION.'
+            AND '.DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION.'
+        AND recognized.is_invoice=1';
+}
+
+function diadoc_invoice_payable_for_exclusion_sql(): string {
+    $recognized=diadoc_invoice_recognized_payable_sql();
+    return "(d.document_type IN ('ProformaInvoice','XmlProformaInvoice')
+        OR (d.document_type='Nonformalized' AND EXISTS (
+            SELECT 1 FROM diadoc_invoice_recognition recognized WHERE $recognized)))";
+}
+
 function diadoc_invoice_exclusion_source_sql(string $inn): string {
-    $recognized='(SELECT recognized.seller_inn FROM diadoc_invoice_recognition recognized
-        WHERE recognized.document_id=d.id AND recognized.archive_version=m.archive_version
-            AND recognized.recognition_version BETWEEN '.DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION.'
-                AND '.DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION.'
-            AND recognized.seller_conflict=0)';
-    return diadoc_invoice_exclusion_sql("COALESCE($recognized,$inn)");
+    $payable=diadoc_invoice_payable_for_exclusion_sql();
+    $recognized=diadoc_invoice_recognized_payable_sql();
+    $seller="(SELECT recognized.seller_inn FROM diadoc_invoice_recognition recognized
+        WHERE $recognized AND recognized.seller_conflict=0)";
+    return diadoc_invoice_exclusion_sql("CASE WHEN $payable THEN COALESCE($seller,$inn) END");
 }
 
 function diadoc_original_invoice_candidate_condition(): string {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTerminalInvoices.php';
 require_once __DIR__.'/WorkspaceTerminalTariffs.php';
 require_once __DIR__.'/WorkspaceCarrierRegisterDocuments.php';
+require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
 function terminal_invoice_import_document(int $id): array {
     $document=wquery('SELECT d.*,m.archive_version FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)

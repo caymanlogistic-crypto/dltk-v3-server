@@ -81,9 +81,10 @@ function carrier_inbox_document_sql(bool $invoiceConnection=false,bool $scanByTy
     $filter=$invoiceConnection ? diadoc_invoice_connection_condition()
         : "d.document_direction='Inbound' AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')";
+    $payable=diadoc_invoice_payable_for_exclusion_sql();
     return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,d.type_label,d.document_type,
         d.payload->>'$.Title' AS title,$partner AS partner,m.archive_version,
-        a.document_id AS analyzed,a.seller_inn,a.facts,i.register_id$fields
+        a.document_id AS analyzed,a.seller_inn,a.facts,i.register_id,($payable) AS exclusion_payable$fields
         FROM diadoc_documents d$indexHint LEFT JOIN diadoc_messages m USING (box_id,message_id)
         LEFT JOIN carrier_inbox_document_analysis a ON a.document_id=d.id AND a.archive_version=m.archive_version
             AND a.analysis_version=".CARRIER_INBOX_ANALYSIS_VERSION."
@@ -103,7 +104,7 @@ function carrier_inbox_document_carriers(array $row,array $directory,array $maps
         return array_values(array_intersect($explicit,$ids));
     }
     $ids=$explicit ?: ($maps[1][$key]??[]);
-    if (!$ids) return [];
+    if (!$ids || empty($row['exclusion_payable'])) return $ids;
     static $exclusions;
     $exclusions??=diadoc_invoice_exclusions();
     $supplierInns=array_unique(array_map(static fn(int $id): ?string=>$directory[0][$id]['inn']??null,$ids));

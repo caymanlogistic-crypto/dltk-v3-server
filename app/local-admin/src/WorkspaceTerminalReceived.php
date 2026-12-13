@@ -20,7 +20,9 @@ function terminal_received_directory(int $catalog): array {
 
 function terminal_received_query(array $directory,bool $invoiceConnection=false): string {
     $inns=implode(',',array_fill(0,count($directory),'?'));
-    $fields=$invoiceConnection ? ',ci.register_id,ca.seller_inn,'.carrier_inbox_partner_expr().' AS partner' : '';
+    $payable=diadoc_invoice_payable_for_exclusion_sql();
+    $fields=$invoiceConnection ? ',ci.register_id,ca.seller_inn,'.carrier_inbox_partner_expr()
+        ." AS partner,($payable) AS exclusion_payable" : '';
     $joins=$invoiceConnection ? ' LEFT JOIN carrier_invoice_diadoc_intake ci ON ci.document_id=d.id
         LEFT JOIN carrier_inbox_document_analysis ca ON ca.document_id=d.id AND ca.archive_version=m.archive_version
             AND ca.analysis_version='.CARRIER_INBOX_ANALYSIS_VERSION : '';
