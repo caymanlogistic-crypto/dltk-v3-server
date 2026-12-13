@@ -54,6 +54,36 @@ $stored=['phase'=>'linked','diadoc_box_id'=>$box,'diadoc_message_id'=>$draft,'di
     'updated_at'=>'2026-12-13 12:00:00'];
 expect_draft(workspace_trip_etrn_stage($stored,'dltk')['label']==='Создан черновик в Диадоке',
     'A confirmed Diadoc draft retains its distinct status after reopening');
+$konturStored=['phase'=>'linked','document_id'=>$box,'title_id'=>$draft,'transportation_id'=>$box,
+    'provider_snapshot'=>null,'document_input'=>wjson(['draftProvider'=>'kontur']),'updated_at'=>'2026-12-13 12:00:00',
+    'mirror'=>['state'=>'new','titles'=>[],'updatedAt'=>'2026-12-13T12:00:00Z']];
+expect_draft(workspace_trip_etrn_kontur_saved($konturStored)
+    && workspace_trip_etrn_stage($konturStored,'dltk')['label']==='Создан черновик в Контур.Логистике',
+    'An active draft retains its Logistics label with synced data');
+$signedKontur=['mirror'=>['state'=>'on-the-way','titles'=>[],'updatedAt'=>'2026-12-13T12:05:00Z']]+$konturStored;
+expect_draft(workspace_trip_etrn_stage($signedKontur,'dltk')['label']==='Ждём получателя · Т3',
+    'A signed Logistics draft follows the synced stage');
+$fileId='ON_TRNACLGROT_0_'.$f['consignorEdo'].'_0_20261213_'.$draft;
+$generated='<Файл ИдФайл="'.$fileId.'" ВерсФорм="5.01"><Документ КНД="1110339"><СодИнфГО><СвГО>'
+    .'<РекИдентГО><ИдСв><СвЮЛУч ИННЮЛ="'.$f['consignorInn'].'"/></ИдСв></РекИдентГО></СвГО></СодИнфГО></Документ></Файл>';
+$submission=workspace_trip_etrn_kontur_submission($generated,$f['consignorEdo'],$f['consignorInn'],$entity);
+expect_draft($submission['filename']==='ON_TRNACLGROT_0_'.$f['consignorEdo'].'_0_20261213_'.$entity.'.xml'
+    && str_contains($submission['xml'],$entity) && !str_contains($submission['xml'],$draft),
+    'A Logistics upload uses the same operation ID in its XML and multipart filename');
+try {
+    workspace_trip_etrn_kontur_submission($generated,'2BM-OTHERBOX',$f['consignorInn'],$entity);
+    throw new RuntimeException('An XML for a different sender was accepted');
+} catch (ApiError $error) {
+    expect_draft($error->publicCode==='etrn_kontur_title','Logistics XML must contain the exact sender FNS ID');
+}
+expect_draft(workspace_trip_etrn_kontur_parse_saved(['transportationId'=>$box,'draftId'=>$draft,'draftAction'=>'SavedDraft'])
+    ===['transportation'=>$box,'draft'=>$draft],'Storage response must retain the exact Logistics IDs');
+try {
+    workspace_trip_etrn_kontur_parse_saved(['transportationId'=>$box,'draftId'=>$draft,'draftAction'=>'ApprovedForSignature']);
+    throw new RuntimeException('A different Logistics action was accepted as storage');
+} catch (IntegrationServiceError $error) {
+    expect_draft($error->kind==='response','Never show successful storage for a different operation');
+}
 expect_draft(!workspace_trip_etrn_diadoc_is_linked(['diadoc_entity_id'=>null]+$stored)
     && !workspace_trip_etrn_diadoc_is_linked(['phase'=>'pending']+$stored)
     && !workspace_trip_etrn_diadoc_is_linked(['phase'=>'discarded']+$stored),
