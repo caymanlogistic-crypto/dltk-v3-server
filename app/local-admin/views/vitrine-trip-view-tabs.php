@@ -2,7 +2,7 @@
 declare(strict_types=1);
 $views=WORKSPACE_TRIP_VIEW_LABELS;
 if (in_array('superadmin',workspace_current_role_codes(),true)) {
-    $views=[''=>'Основное','terminal-expenses'=>WORKSPACE_TRIP_VIEW_LABELS['terminal-expenses'],
+    $views=[''=>'Основное','etrn'=>WORKSPACE_TRIP_VIEW_LABELS['etrn'],'terminal-expenses'=>WORKSPACE_TRIP_VIEW_LABELS['terminal-expenses'],
         'carrier-registers'=>'Счета перевозчиков','terminal-invoices'=>'Счета терминалов']+$views;
 }
 $firstView=true;
