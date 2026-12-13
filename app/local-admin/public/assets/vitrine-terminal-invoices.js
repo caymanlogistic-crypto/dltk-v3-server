@@ -107,6 +107,10 @@
       if (item.invoiceId) {
         const invoice=new URL(root.dataset.savedInvoices,location.href);
         invoice.searchParams.set('id',item.invoiceId);
+        invoice.searchParams.set('returnTo','received');
+        const q=filter.value.trim();
+        if (q) invoice.searchParams.set('q',q);
+        if (recent) invoice.searchParams.set('current','1');
         files.append(link('Сверка счёта',invoice));
       }
       const status=linked.length ? 'Рейс привязан' : candidates.length>1 ? 'Несколько вариантов'

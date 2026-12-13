@@ -1,17 +1,25 @@
 <?php
 declare(strict_types=1);
-if (($_GET['tab']??null)==='received') {
+if ($terminalReceivedView) {
     require __DIR__.'/vitrine-terminal-received.php';
     return;
 }
 $terminalDetail=isset($_GET['id']);
 $searchValue=is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
+$terminalAdmin=in_array('superadmin',workspace_current_role_codes(),true);
+$backToReceived=$terminalAdmin && ($_GET['returnTo']??null)==='received';
 $terminalQuery=$searchValue==='' ? [] : ['q'=>$searchValue];
 if ($systemLayout) $terminalQuery['layoutScope']='system';
-if ($terminalDetail && is_string($_GET['id'])) $terminalQuery['from']=$_GET['id'];
+if ($backToReceived) {
+    if (($_GET['current']??null)==='1') $terminalQuery['current']='1';
+} else {
+    $terminalQuery=['tab'=>'saved']+$terminalQuery;
+    if ($terminalDetail && is_string($_GET['id'])) $terminalQuery['from']=$_GET['id'];
+}
 $terminalList='/terminal-invoices'.($terminalQuery ? '?'.http_build_query($terminalQuery) : '');
 $tripViewQuery=['table'=>'vyvoz'];
 if ($systemLayout) $tripViewQuery['layoutScope']='system';
+$receivedList='/terminal-invoices'.($systemLayout ? '?layoutScope=system' : '');
 require __DIR__.'/vitrine-hide-column-dialog.php';
 ?>
 <section class="vitrine-grid-region" data-terminal-invoices data-page="<?= $escape($viewUrl('/terminal-invoices')) ?>"
@@ -21,12 +29,18 @@ require __DIR__.'/vitrine-hide-column-dialog.php';
     <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
     <?php if (!$terminalDetail): ?>
     <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/terminal-invoices')) ?>" data-terminal-invoice-search data-terminal-invoice-tools>
+      <input type="hidden" name="tab" value="saved">
       <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
       <?php $searchLabel='Номер счёта или терминал'; $searchProgress='Поиск счетов…'; require __DIR__.'/vitrine-search-field.php'; ?>
       <?php $settingsViewLabel=$currentTable['title']; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
     </form>
     <?php endif; ?>
   </section>
+  <?php if (!$terminalDetail && $terminalAdmin): ?>
+  <section class="vitrine-catalog-toolbar" aria-label="Сверка счетов терминалов">
+    <a class="btn btn-secondary" href="<?= $escape($viewUrl($receivedList)) ?>">Входящие из Диадока</a>
+  </section>
+  <?php endif; ?>
   <?php if ($terminalDetail): ?>
   <section class="vitrine-catalog-toolbar" aria-label="Карточка счёта терминала">
     <a class="vitrine-cell-link" href="<?= $escape($viewUrl($terminalList)) ?>">К списку счетов</a>

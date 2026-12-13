@@ -2,25 +2,31 @@
 declare(strict_types=1);
 $searchValue=is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,120) : '';
 $recent=($_GET['current']??null)==='1';
-$params=['tab'=>'received']+($searchValue==='' ? [] : ['q'=>$searchValue])+($systemLayout ? ['layoutScope'=>'system'] : []);
-$switch='/terminal-invoices?'.http_build_query($params+($recent ? [] : ['current'=>'1']));
+$layout=$systemLayout ? ['layoutScope'=>'system'] : [];
+$tripViewQuery=['table'=>'vyvoz']+$layout;
+$switchQuery=http_build_query(($searchValue==='' ? [] : ['q'=>$searchValue])+$layout+($recent ? [] : ['current'=>'1']));
+$switch='/terminal-invoices'.($switchQuery==='' ? '' : '?'.$switchQuery);
+$savedList='/terminal-invoices?'.http_build_query(['tab'=>'saved']+$layout);
 require __DIR__.'/vitrine-hide-column-dialog.php';
 ?>
 <section class="vitrine-grid-region" data-terminal-invoices data-terminal-received
-    data-page="<?= $escape($viewUrl('/terminal-invoices?tab=received')) ?>"
+    data-page="<?= $escape($viewUrl('/terminal-invoices')) ?>"
     data-endpoint="<?= $escape($viewUrl('/api/terminal-invoices?tab=received')) ?>"
     data-archive="<?= $escape($viewUrl('/diadoc-data/archive')) ?>"
-    data-saved-invoices="<?= $escape($viewUrl('/terminal-invoices')) ?>" aria-label="Полученные счета терминалов">
-  <section class="vitrine-catalog-toolbar" aria-label="Полученные счета терминалов">
-    <h1>Терминалы · <strong>Полученные счета</strong></h1>
+    data-saved-invoices="<?= $escape($viewUrl($savedList)) ?>" aria-label="Счета терминалов">
+  <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды и настройки Автовывоза">
+    <h1>Таблица: <strong>Автовывоз</strong></h1>
+    <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
+  </section>
+  <section class="vitrine-catalog-toolbar" aria-label="Входящие документы терминалов">
     <div class="vitrine-catalog-actions">
+      <a class="btn btn-secondary" href="<?= $escape($viewUrl($savedList)) ?>">К сверке счетов</a>
       <?php if ($recent): ?><span role="status">Рейсы с 09.12.2026</span><?php endif; ?>
       <a class="btn btn-secondary" href="<?= $escape($viewUrl($switch)) ?>" data-terminal-invoice-cutoff>
         <?= $recent ? 'Все документы' : 'Показать рейсы с 09.12.2026' ?>
       </a>
     </div>
     <form class="vitrine-catalog-search" method="get" action="<?= $escape($viewUrl('/terminal-invoices')) ?>" data-terminal-invoice-search>
-      <input type="hidden" name="tab" value="received">
       <?php if ($recent): ?><input type="hidden" name="current" value="1"><?php endif; ?>
       <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
       <?php $searchLabel='Номер, терминал или контейнер'; $searchProgress='Поиск документов…'; require __DIR__.'/vitrine-search-field.php'; ?>
