@@ -58,13 +58,25 @@ function trip_billing_require_source_access(array $table): void {
 function trip_billing_grid(array $table): array {
     $grid=['id'=>$table['id'],'slug'=>'vyvoz','title'=>$table['title'],'tripView'=>TRIP_BILLING_VIEW,
         'directoryKey'=>'vyvoz-client-billing','defaultHiddenColumns'=>[],'columns'=>[]];
-    foreach (array_slice(TRIP_BILLING_COLUMNS,1) as $letter=>$label) $grid['columns'][]=['letter'=>$letter,'label'=>$label];
+    foreach (array_slice(trip_billing_columns($table),1) as $letter=>$label) {
+        $grid['columns'][]=['letter'=>$letter,'label'=>$label];
+    }
     return $grid;
+}
+
+function trip_billing_columns(array $table): array {
+    $labels=array_column($table['columns'],'label','letter');
+    $services=['X'=>'Автодоставка','BF'=>'Хранение','BC'=>'Хранение до выпуска','BE'=>'Хранение после выпуска'];
+    foreach (WORKSPACE_TRIP_SERVICE_FIELDS as $letter) $services[$letter]=$labels[$letter]??$letter;
+    $services+=TRIP_BILLING_TRANSPORT_EXTRAS;
+    return TRIP_BILLING_COLUMNS+$services;
 }
 
 function trip_billing_preferences(array $grid,?array $body=null): array {
     $result=workspace_preferences($grid,$body);
-    $result['layoutDefaults']['settings']['widths']=(array)($result['layoutDefaults']['settings']['widths']??[])+TRIP_BILLING_WIDTHS;
+    $serviceWidths=array_fill_keys(array_column($grid['columns'],'letter'),150);
+    $result['layoutDefaults']['settings']['widths']=(array)($result['layoutDefaults']['settings']['widths']??[])
+        +TRIP_BILLING_WIDTHS+['BC'=>190,'BE'=>190,'BT'=>180]+$serviceWidths;
     return $result;
 }
 
@@ -298,6 +310,10 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $allClaims=array_filter($allClaims,static fn(string $key): bool=>trip_billing_service_group($key)==='terminal',ARRAY_FILTER_USE_KEY);
             $legacy=array_intersect_key($legacy,['terminal'=>true]);
         }
+        $serviceAmounts=$amounts;
+        foreach (TRIP_BILLING_STORAGE_PARTS as $key=>[$column]) {
+            $serviceAmounts[$column]=$amounts[$key]??null;
+        }
         $otherClaims=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
         $issued=(bool)$legacy || in_array('saved',array_column($otherClaims,'onec_status'),true);
         $pending=in_array('pending',array_column($otherClaims,'onec_status'),true);
@@ -385,7 +401,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             'ready'=>$ready,'eligible'=>$hasAct && !$issued && !$cancelled,'status'=>$state,
             'reason'=>array_values(array_unique($reason)),
             'gross'=>workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
-            'documents'=>$documents,'lines'=>$lines];
+            'documents'=>$documents,'lines'=>$lines,'serviceAmounts'=>$serviceAmounts];
     }
     return [$rows,$template];
 }
@@ -427,11 +443,13 @@ function trip_billing_present(array $record): array {
     $demo=trip_billing_demo_enabled()
         && (isset($details['demoPayload']) || in_array($record['onec_status'],['ready','rejected'],true));
     $fixture=trip_billing_fixture_enabled() && !isset($details['demoPayload']);
+    $diadocPdf=trip_billing_demo_diadoc_pdf_ready($record,$details);
     unset($details['demoPayload'],$details['demoDraft']);
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
         'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
         'totals'=>client_invoice_totals($details['lines']),'onec'=>$record['onec_status'],
         'onecNumber'=>$record['onec_number'],'diadoc'=>$record['diadoc_status'],'diadocId'=>$record['diadoc_id'],
+        'diadocPdf'=>$diadocPdf,
         'rollback'=>$details['rollback']??null,
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'canPrepare'=>trip_billing_can_edit($record),
@@ -879,7 +897,19 @@ function trip_billing_api(string $method): never {
     if (!$clientId) throw new ApiError('invalid_billing','Выберите клиента.');
     $client=trip_billing_client($clientId);
     $id=filter_var($input['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    if ($method==='GET') json_response(trip_billing_present(trip_billing_draft($id?:0,$clientId)));
+    if ($method==='GET') {
+        $record=trip_billing_draft($id?:0,$clientId);
+        if (($_GET['format']??null)==='diadoc-pdf') {
+            [$name,$pdf]=trip_billing_demo_diadoc_pdf($record);
+            header('Content-Type: application/pdf');
+            header("Content-Disposition: inline; filename=\"invoice.pdf\"; filename*=UTF-8''".rawurlencode($name));
+            header('Cache-Control: private, no-store');
+            header('X-Content-Type-Options: nosniff');
+            echo $pdf;
+            exit;
+        }
+        json_response(trip_billing_present($record));
+    }
     $action=$input['action']??null;
     if ($action==='save') {
         workspace_role_matrix_require('trip.billing.prepare');

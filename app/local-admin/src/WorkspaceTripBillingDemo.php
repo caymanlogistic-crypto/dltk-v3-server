@@ -143,7 +143,7 @@ function trip_billing_demo_pdf(array $record): string {
 
 function trip_billing_demo_diadoc(string $ref,string $number,string $pdf,bool $lookup,string $box): array {
     $access=integration_diadoc_access(true);
-    $file='Счёт '.preg_replace('/[^\p{L}\d.-]+/u','-',trim($number)).'.pdf';
+    $file=trip_billing_demo_diadoc_filename($number);
     $payload=['FromBoxId'=>$box,'IsDraft'=>true,'DocumentAttachments'=>[[
         'TypeNamedId'=>'Nonformalized','SignedContent'=>['Content'=>base64_encode($pdf)],
         'Metadata'=>[['Key'=>'FileName','Value'=>$file]],
@@ -163,13 +163,59 @@ function trip_billing_demo_diadoc(string $ref,string $number,string $pdf,bool $l
     if (!trip_billing_demo_diadoc_clean_draft($stored,$box) || !empty($stored['DraftIsRecycled'])) {
         return ['status'=>'pending'];
     }
-    $entities=array_values(array_filter($stored['Entities']??[],static fn(array $entity): bool=>
-        ($entity['EntityType']??'')==='Attachment' && ($entity['FileName']??'')===$file));
-    $entityId=$entities[0]['EntityId']??null;
-    if (count($entities)!==1 || !is_string($entityId) || $entityId==='') return ['status'=>'pending'];
+    $entityId=trip_billing_demo_diadoc_attachment($stored,$file);
+    if ($entityId===null) return ['status'=>'pending'];
     $content=integration_diadoc_request($access,'/V4/GetEntityContent',$query+['entityId'=>$entityId],null,true);
     if ($content!==$pdf) return ['status'=>'pending'];
     return ['status'=>'saved','id'=>$id];
+}
+
+function trip_billing_demo_diadoc_filename(string $number): string {
+    return 'Счёт '.preg_replace('/[^\p{L}\d.-]+/u','-',trim($number)).'.pdf';
+}
+
+function trip_billing_demo_diadoc_attachment(array $draft,string $filename): ?string {
+    $entities=array_values(array_filter($draft['Entities']??[],static fn(array $entity): bool=>
+        ($entity['EntityType']??'')==='Attachment' && ($entity['FileName']??'')===$filename));
+    $id=$entities[0]['EntityId']??null;
+    return count($entities)===1 && is_string($id) && $id!=='' ? $id : null;
+}
+
+function trip_billing_demo_diadoc_pdf_ready(array $record,array $details): bool {
+    return $record['onec_status']==='saved' && $record['diadoc_status']==='saved'
+        && empty($details['rollback']) && !empty($record['onec_number'])
+        && onec_data_guid($record['diadoc_id'])!==null
+        && onec_data_guid($details['demoDraft']['box']??null)!==null
+        && preg_match('/^[a-f0-9]{64}$/D',(string)($details['demoDraft']['sha256']??''))===1;
+}
+
+function trip_billing_demo_diadoc_pdf(array $record): array {
+    $details=trip_billing_details($record);
+    $unavailable='В Диадоке нет сохранённого черновика этого счёта.';
+    if (!trip_billing_demo_diadoc_pdf_ready($record,$details)) {
+        throw new ApiError('not_found',$unavailable,404);
+    }
+    $box=$details['demoDraft']['box'];
+    $query=['boxId'=>$box,'messageId'=>$record['diadoc_id']];
+    $name=trip_billing_demo_diadoc_filename($record['onec_number']);
+    try {
+        $access=integration_diadoc_access(true);
+        $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
+        if (!trip_billing_demo_diadoc_clean_draft($draft,$box) || !empty($draft['DraftIsRecycled'])) {
+            throw new ApiError('not_found',$unavailable,404);
+        }
+        $entityId=trip_billing_demo_diadoc_attachment($draft,$name);
+        if ($entityId===null) throw new ApiError('not_found','PDF счёта отсутствует в черновике Диадока.',404);
+        $pdf=integration_diadoc_request($access,'/V4/GetEntityContent',$query+['entityId'=>$entityId],null,true);
+    } catch (IntegrationServiceError $error) {
+        if ($error->httpStatus===404) throw new ApiError('not_found',$unavailable,404);
+        throw new ApiError('billing_pdf','Диадок не открыл счёт. Попробуйте ещё раз.',503);
+    }
+    if (strlen($pdf)>8000000 || !str_starts_with($pdf,'%PDF-')
+        || !hash_equals($details['demoDraft']['sha256'],hash('sha256',$pdf))) {
+        throw new ApiError('billing_pdf','PDF в черновике Диадока отличается от сохранённого счёта.',409);
+    }
+    return [$name,$pdf];
 }
 
 function trip_billing_demo_diadoc_clean_draft(array $draft,string $box): bool {

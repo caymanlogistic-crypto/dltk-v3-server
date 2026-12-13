@@ -4,10 +4,11 @@ $billing=$data['billing'];
 $params=['table'=>'vyvoz','tripView'=>'client-billing'];
 $filters=array_filter(['billingClient'=>$billing['client'],'q'=>$billing['search'],'billingGroup'=>$billing['group']]);
 $billingUrl=static fn(array $query): string=>$viewUrl('/vitrine?'.http_build_query($query,'','&',PHP_QUERY_RFC3986));
-$labels=TRIP_BILLING_COLUMNS;
+$labels=['A'=>TRIP_BILLING_COLUMNS['A']]+array_column($data['table']['columns'],'label','letter');
+$serviceLabels=array_diff_key($labels,TRIP_BILLING_COLUMNS);
 $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем результат','rejected'=>'Ошибка сохранения','saved'=>'Сохранён'];
 ?>
-<section class="vitrine-catalog-toolbar" aria-label="Управление таблицей">
+<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" data-billing-toolbar aria-label="Управление таблицей">
   <h1>Таблица: <strong><?= $escape($currentTable['title']) ?></strong></h1>
   <?php $tripViewQuery=['table'=>'vyvoz']+array_filter(['q'=>$billing['search']]); ?>
   <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
@@ -109,6 +110,9 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             </td>
             <td data-column="H"><?php $issued=array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='saved'); ?>
               <?= $escape($issued ? implode(' · ',array_map(static fn(array $item): string=>$diadocLabels[$item['diadoc_status']],$issued)) : '—') ?></td>
+            <?php foreach ($serviceLabels as $letter=>$label): $amount=$row['serviceAmounts'][$letter]??0; ?>
+            <td data-column="<?= $escape($letter) ?>" class="registry-ui-number"><?= $amount===0 ? '—' : $escape(workspace_trip_amount_label($amount).' ₽') ?></td>
+            <?php endforeach; ?>
           </tr>
           <?php endforeach; ?>
         <?php endforeach; ?>
@@ -155,10 +159,13 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
       </div>
     </div>
     <footer class="modal-foot">
+      <div class="vitrine-services-footer-actions" data-billing-result-actions hidden>
+        <a class="btn btn-success" data-billing-diadoc-pdf target="_blank" rel="noopener" hidden>Посмотреть счёт в Диадоке</a>
+        <button class="btn btn-danger" type="button" data-billing-rollback hidden>Откатить счёт</button>
+      </div>
       <div data-billing-totals role="status"></div>
       <div class="vitrine-catalog-actions vitrine-services-footer-actions">
         <button class="btn btn-secondary" type="button" data-billing-back>К отбору</button>
-        <button class="btn btn-secondary" type="button" data-billing-rollback hidden>Откатить счёт</button>
         <button class="btn btn-primary" type="submit" data-billing-primary>Выставить счёт</button>
         <button class="btn btn-secondary" type="button" data-billing-close>Закрыть</button>
       </div>

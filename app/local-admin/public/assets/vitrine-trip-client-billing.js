@@ -26,6 +26,8 @@
   const close = dialog.querySelector('[data-billing-close]');
   const primary = dialog.querySelector('[data-billing-primary]');
   const rollback = dialog.querySelector('[data-billing-rollback]');
+  const resultActions = dialog.querySelector('[data-billing-result-actions]');
+  const diadocPdf = dialog.querySelector('[data-billing-diadoc-pdf]');
   const prepare = filter.querySelector('[data-trip-billing-prepare]');
   const table = grid.querySelector('table');
   let checks = [...grid.querySelectorAll('[data-billing-select]')];
@@ -144,6 +146,7 @@
     close.disabled = value;
     back.disabled = value;
     rollback.disabled = value;
+    diadocPdf.inert = value;
     remember();
     if (!value && !dialog.open) scheduleFilteredSearch?.();
   }
@@ -361,7 +364,13 @@
     rollback.hidden = !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
       || state.rollback === 'done' || confirmingRollback;
     rollback.textContent = state.rollback ? 'Продолжить откат' : 'Откатить счёт';
+    diadocPdf.hidden = !state.diadocPdf || confirmingRollback;
+    if (diadocPdf.hidden) diadocPdf.removeAttribute('href');
+    else diadocPdf.href = endpoint + '?' + new URLSearchParams({client, id:state.id, format:'diadoc-pdf'});
+    resultActions.hidden = rollback.hidden && diadocPdf.hidden;
     primary.hidden = !state.canIssue || !state.transport || (!confirmingRollback && (state.diadoc === 'saved' || state.rollback));
+    primary.classList.toggle('btn-primary',!confirmingRollback);
+    primary.classList.toggle('btn-danger',confirmingRollback);
     if (state.onec === 'saved') {
       primary.textContent = state.diadoc === 'pending' ? 'Проверить черновик Диадока' : 'Сохранить черновик Диадока';
     } else {
