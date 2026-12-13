@@ -7,6 +7,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceCarrierRegisters.php';
 require_once __DIR__.'/WorkspaceTerminalReceived.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceTripReadings.php';
+require_once __DIR__.'/WorkspaceDiadocServiceReviews.php';
 
 function diadoc_invoice_catalog_query(bool $point=false): string {
     $partner=carrier_inbox_partner_expr();
@@ -16,6 +17,7 @@ function diadoc_invoice_catalog_query(bool $point=false): string {
         NULLIF(d.payload->>'$.Title','null') AS provider_title,
         NULLIF(d.payload->>'$.CounteragentName','null') AS sender_name,
         $partner AS partner,m.archive_version,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
+        (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
         d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags
         FROM diadoc_documents d$index
@@ -128,6 +130,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
     $matches=diadoc_invoice_register_matches($lookups);
     $reviews=diadoc_package_register_reviews(array_column($selected,0));
     $readingRows=$bucket!=='unclassified' ? diadoc_invoice_trip_readings(array_map(static fn(array $item): int=>(int)$item[0]['id'],$selected)) : [];
+    $serviceReviews=$bucket==='carriers' ? diadoc_invoice_service_reviews(array_column(array_column($selected,0),'id')) : [];
     $documents=[];
     $key=$bucket==='terminals' ? 'id' : 'document';
     foreach ($selected as [$row,$inn,$name,$state]) {
@@ -144,6 +147,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket): 
             $source=!$hasRegister && isset($reviews[$document['id']]) ? 'awaiting_register' : diadoc_invoice_trip_source($row,$registers);
             $reading=diadoc_invoice_trip_display($row,$source,
                 $document['archive'] ? ($readingRows[$document['id']]??null) : null);
+            $reading=diadoc_invoice_service_display($row,$registers,$reading,$document['archive'] ? ($serviceReviews[$document['id']]??null) : null);
             $reading['pairCount']=count($reading['pairs']);
             $reading['pairs']=array_slice($reading['pairs'],0,1);
             $reading['undatedCount']=count($reading['undated']??[]);
@@ -286,6 +290,10 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $saved=$item['archive'] ? diadoc_invoice_trip_readings([$id]) : [];
         $keyReading=$bucket==='carriers' ? 'tripReading' : 'serviceReading';
         $item[$keyReading]=diadoc_invoice_trip_display($row,$source,$saved[$id]??null);
+        if ($bucket==='carriers') {
+            $reviewed=$item['archive'] ? diadoc_invoice_service_reviews([$id]) : [];
+            $item[$keyReading]=diadoc_invoice_service_display($row,$related ? [$related] : [],$item[$keyReading],$reviewed[$id]??null);
+        }
     }
     if ($related) {
         $parameters=[

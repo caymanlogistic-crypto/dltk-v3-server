@@ -286,5 +286,18 @@ foreach (['Автоперевозка и простой','Транспортны
     'Автоперевозка и складское хранение','Транспортные услуги и погрузка','Транспортные услуги, включая экспедирование'] as $mixed) {
     check_invoice_connection(diadoc_carrier_service_mapping($mixed)['fields']===[],'A mixed amount or a different service requires review');
 }
+$serviceReview=['invoice_archive_version'=>'invoice-v1','register_version'=>'register-v1',
+    'evidence'=>wjson(['lines'=>[['label'=>'Простой','amountMinor'=>150000,'fields'=>['DL','DM']]],
+        'status'=>'recognized','note'=>'Проверен реестр','totalMinor'=>150000])];
+$invoice=['archive_version'=>'invoice-v1','register_flags'=>0,'revoked'=>false];
+$live=diadoc_invoice_service_display($invoice,[['archive_version'=>'register-v1']],[],$serviceReview);
+check_invoice_connection($live['services'][0]['fields']===['DL','DM'] && $live['serviceReview']==='recognized',
+    'Reviewed services are displayed for the same invoice and register versions');
+check_invoice_connection(diadoc_invoice_service_display($invoice,[['archive_version'=>'register-v2']],[],$serviceReview)===[],
+    'A replaced register hides previous manual mappings');
+$invoice['revoked']=true;
+$history=diadoc_invoice_service_display($invoice,[['archive_version'=>'register-v1']],[],$serviceReview);
+check_invoice_connection($history['services'][0]['fields']===[] && $history['serviceReview']==='revoked',
+    'An accepted revocation retains service history without suggested fields');
 
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";

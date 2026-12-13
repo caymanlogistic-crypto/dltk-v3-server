@@ -48,17 +48,24 @@
   function renderServices(reading) {
     if (!services || !reading) return;
     const rows=reading.services??[];
-    if (!rows.length && reading.state!=='review') return;
+    if (!rows.length && reading.state!=='review' && !reading.serviceReview) return;
     const list=services.querySelector('[data-diadoc-preview-service-list]');
+    const note=services.querySelector('[data-diadoc-preview-service-note]');
+    note.textContent=[reading.serviceReview==='revoked' ? 'Счёт аннулирован' : '',
+      Number.isFinite(reading.serviceInvoiceTotal) ? `Итого по счёту ${currency.format(reading.serviceInvoiceTotal/100)}` : '',
+      reading.serviceReviewNote].filter(Boolean).join(' · ');
+    note.hidden=!note.textContent;
     const mapping={transport:'Y Расход · CW/CX Счёт перевозчика',
       idle:'DL/DM Полученный счёт за простой',overweight:'DL/DM Доплата по сверке'};
     list.replaceChildren(...rows.map(service=>{
       const item=document.createElement('li');
       const start=service.date?.split('-').reverse().join('.');
       const end=service.dateTo && service.dateTo!==service.date ? service.dateTo.split('-').reverse().join('.') : '';
-      const fields=service.fieldLabel ? `${service.fields.join(' / ')} ${service.fieldLabel}` : mapping[service.type];
+      const fields=service.fieldLabel ? `${service.fields.join(' / ')} ${service.fieldLabel}`
+        : (mapping[service.type]??service.fields?.join(' / '));
       item.textContent=[service.label,service.container,[start,end].filter(Boolean).join('–'),
-        currency.format(service.amountMinor/100),fields,service.note||(!fields ? 'Поле требует проверки' : '')].filter(Boolean).join(' · ');
+        Number.isFinite(service.amountMinor) ? currency.format(service.amountMinor/100) : 'Сумма требует проверки',fields,
+        service.note||(!fields && reading.serviceReview!=='revoked' ? 'Поле требует проверки' : '')].filter(Boolean).join(' · ');
       return item;
     }));
     if (!rows.length) {

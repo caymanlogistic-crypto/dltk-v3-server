@@ -148,11 +148,11 @@
   });
   function tripReadingCell(item,title) {
     const reading=item.tripReading;
-    if (!reading || reading.state==='pending') return 'Ожидает распознавания';
-    if (reading.state==='awaiting_register') return 'Ожидает реестра';
+    if (!reading || (reading.state==='pending' && !reading.serviceCount)) return 'Ожидает распознавания';
+    if (reading.state==='awaiting_register' && !reading.serviceCount) return 'Ожидает реестра';
     const first=reading.pairs[0];
     const undated=reading.undated?.[0];
-    const services=reading.serviceCount ? `Услуги (${reading.serviceCount})` : '';
+    const services=reading.serviceCount ? `${reading.serviceReview==='revoked' ? 'Аннулирован · ' : ''}Услуги (${reading.serviceCount})` : '';
     if (!first && !undated && !services) return 'Нет распознанных данных';
     const label=first ? date(first.date)+' · '+first.container : (undated??'');
     const more=reading.pairCount+reading.undatedCount-1;
