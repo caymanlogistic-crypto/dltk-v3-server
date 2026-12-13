@@ -3941,19 +3941,23 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-trip-services-dialog [data-services-client-name] { overflow-wrap:anywhere; }
 .vitrine-trip-services-dialog :is([data-services-tariff-open],[data-services-client-open]) { flex:none; }
-.vitrine-trip-services-dialog [data-tariff-discount] {
+.vitrine-trip-services-dialog [data-tariff-discount],
+.vitrine-trip-services-dialog .btn.btn-success-solid {
   background:color-mix(in srgb,var(--p-success) 72%,var(--p-nav));
   border-color:var(--p-success);
   color:var(--p-inverse);
   box-shadow:none;
 }
-.vitrine-trip-services-dialog [data-tariff-discount]:hover {
+.vitrine-trip-services-dialog [data-tariff-discount]:hover,
+.vitrine-trip-services-dialog .btn.btn-success-solid:hover {
   background:color-mix(in srgb,var(--p-success) 83%,var(--p-nav));
 }
-:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount] {
+:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount],
+:root[data-color-preset="night"] .vitrine-trip-services-dialog .btn.btn-success-solid {
   background:var(--p-success-fill);
 }
-:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount]:hover {
+:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount]:hover,
+:root[data-color-preset="night"] .vitrine-trip-services-dialog .btn.btn-success-solid:hover {
   background:color-mix(in srgb,var(--p-success-fill) 90%,var(--p-success));
 }
 .vitrine-services-tariff-edition { color:var(--accent); }
@@ -4204,6 +4208,18 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   text-decoration:none;
 }
 #trip-client-billing-dialog .modal-foot .btn:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
+.vitrine [data-billing-readiness] :is(button,a,span) {
+  display:block;
+}
+.vitrine [data-billing-readiness] button {
+  padding:0;
+  text-align:start;
+  white-space:normal;
+}
+.vitrine :is([data-billing-readiness],#trip-client-billing-repair) :is(a,button):focus-visible {
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
 }

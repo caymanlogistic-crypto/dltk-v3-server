@@ -21,18 +21,21 @@ MONTHS = (
     "января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
 )
-WIDTH = 170 * mm
+WIDTH = 482
+LEFT = 34
+HEADER_WIDTHS = [147.6, 131.4, 34.6, 181]
+ITEM_WIDTHS = [24.1, 245.5, 40.7, 31.6, 64.9, 75.2]
 
 
 def money(minor):
     return f"{Decimal(minor) / 100:,.2f}".replace(",", " ").replace(".", ",")
 
 
-def paragraph(value, size=10, *, bold=False, align=0, leading=None):
+def paragraph(value, size=9.8, *, bold=False, align=0, leading=None, indent=0):
     style = ParagraphStyle(
         "Invoice", fontName="InvoiceBold" if bold else "InvoiceRegular",
         fontSize=size, leading=leading or size * 1.1, alignment=align,
-        splitLongWords=True,
+        splitLongWords=True, leftIndent=indent,
     )
     return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
 
@@ -60,19 +63,19 @@ def bank_table(seller, bank):
          paragraph("Сч. №", 9), paragraph(bank["account"], 9)],
         [paragraph(seller["name"], 9), "", "", ""],
         [paragraph("Получатель", 8), "", "", ""],
-    ], [52 * mm, 46 * mm, 12 * mm, 64 * mm], [
+    ], HEADER_WIDTHS, [
         ("SPAN", (0, 0), (1, 0)), ("SPAN", (0, 1), (1, 1)),
         ("SPAN", (0, 3), (1, 3)), ("SPAN", (0, 4), (1, 4)),
         ("SPAN", (2, 2), (2, 4)), ("SPAN", (3, 2), (3, 4)),
-        ("BOX", (0, 0), (-1, -1), 0.6, colors.black),
-        ("LINEAFTER", (1, 0), (1, -1), 0.5, colors.black),
-        ("LINEAFTER", (2, 0), (2, -1), 0.5, colors.black),
-        ("LINEAFTER", (0, 2), (0, 2), 0.5, colors.black),
-        ("LINEBELOW", (2, 0), (2, 0), 0.5, colors.black),
-        ("LINEBELOW", (0, 1), (-1, 1), 0.5, colors.black),
-        ("LINEBELOW", (0, 2), (1, 2), 0.5, colors.black),
+        ("BOX", (0, 0), (-1, -1), 0.75, colors.black),
+        ("LINEAFTER", (1, 0), (1, -1), 0.75, colors.black),
+        ("LINEAFTER", (2, 0), (2, -1), 0.75, colors.black),
+        ("LINEAFTER", (0, 2), (0, 2), 0.75, colors.black),
+        ("LINEBELOW", (2, 0), (2, 0), 0.75, colors.black),
+        ("LINEBELOW", (0, 1), (-1, 1), 0.75, colors.black),
+        ("LINEBELOW", (0, 2), (1, 2), 0.75, colors.black),
         bottom,
-    ], padding=1, min_heights=[13, 22, 13, 20, 13])
+    ], padding=1, min_heights=[13, 22, 13, 19, 13])
 
 
 def party_details(party):
@@ -91,14 +94,14 @@ def items_table(lines):
     for index, line in enumerate(lines, start=1):
         quantity = line["quantity"].replace(".", ",")
         rows.append([
-            paragraph(index, 8.5, align=TA_CENTER), paragraph(line["text"], 8.5),
-            paragraph(quantity, 8.5, align=TA_RIGHT), paragraph(line["unit"], 8.5),
-            paragraph(money(line["price"]), 8.5, align=TA_RIGHT),
-            paragraph(money(line["net"]), 8.5, align=TA_RIGHT),
+            paragraph(index, 8, align=TA_CENTER, leading=9.2), paragraph(line["text"], 8, leading=9.2),
+            paragraph(quantity, 8, align=TA_RIGHT, leading=9.2), paragraph(line["unit"], 8, leading=9.2),
+            paragraph(money(line["price"]), 8, align=TA_RIGHT, leading=9.2),
+            paragraph(money(line["net"]), 8, align=TA_RIGHT, leading=9.2),
         ])
-    return table(rows, [8 * mm, 86.8 * mm, 14.5 * mm, 8.7 * mm, 25.5 * mm, 26.5 * mm], [
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
-        ("BOX", (0, 0), (-1, -1), 0.9, colors.black),
+    return table(rows, ITEM_WIDTHS, [
+        ("GRID", (0, 0), (-1, -1), 0.75, colors.black),
+        ("BOX", (0, 0), (-1, -1), 1.5, colors.black),
     ], repeat=1, padding=0.8, split_in_row=1)
 
 
@@ -113,21 +116,21 @@ def summary(invoice, director, accountant):
     words = num2words(Decimal(invoice["gross"]) / 100, lang="ru", to="currency", currency="RUB", cents=False)
     names = len(invoice["lines"])
     blocks = [
-        Spacer(1, 5),
-        table(totals, [144 * mm, 26 * mm], padding=0.6),
-        paragraph(f"Всего наименований {names}, на сумму {money(invoice['gross'])} руб."),
+        Spacer(1, 5.5),
+        table(totals, [407, 75], padding=1.1),
+        paragraph(f"Всего наименований {names}, на сумму {money(invoice['gross'])} руб.", indent=1.5),
         Spacer(1, 2),
-        paragraph(words.replace(", ", " ").capitalize(), bold=True),
+        paragraph(words.replace(", ", " ").capitalize(), bold=True, indent=1.5),
         Spacer(1, 7),
-        HRFlowable(width=WIDTH, thickness=1.2, color=colors.black, hAlign="LEFT"),
+        HRFlowable(width=WIDTH, thickness=1.5, color=colors.black, hAlign="LEFT"),
     ]
     if not training:
         blocks.extend([Spacer(1, 20), table([[
             paragraph("Руководитель", bold=True), paragraph(director, 8.5, align=TA_RIGHT), "",
             paragraph("Бухгалтер", bold=True), paragraph(accountant, 8.5, align=TA_RIGHT),
-        ]], [29 * mm, 64 * mm, 6 * mm, 23 * mm, 48 * mm], [
-            ("LINEBELOW", (1, 0), (1, 0), 0.6, colors.black),
-            ("LINEBELOW", (4, 0), (4, 0), 0.6, colors.black),
+        ]], [83.5, 182.3, 16.8, 63.3, 136.1], [
+            ("LINEBELOW", (1, 0), (1, 0), 0.75, colors.black),
+            ("LINEBELOW", (4, 0), (4, 0), 0.75, colors.black),
         ])])
     return KeepTogether(blocks)
 
@@ -135,7 +138,7 @@ def summary(invoice, director, accountant):
 def training_footer(canvas, _document):
     canvas.saveState()
     canvas.setFont("InvoiceBold", 9)
-    canvas.drawString(12 * mm, 9 * mm, "Учебный документ. Оплате не подлежит.")
+    canvas.drawString(LEFT, 9 * mm, "Учебный документ. Оплате не подлежит.")
     canvas.restoreState()
 
 
@@ -143,8 +146,8 @@ def render(invoice, output):
     issue = date.fromisoformat(invoice["date"][:10])
     training = invoice.get("training", False)
     label = "Учебный счёт" if training else "Счет на оплату"
-    title = f"{label} № {invoice['number']} от {issue.day} {MONTHS[issue.month - 1]} {issue.year} г."
-    frame = Frame(12 * mm, 15 * mm, 174 * mm, A4[1] - 32.5 * mm,
+    title = f"{label} № {invoice['number']} от {issue.day:02d} {MONTHS[issue.month - 1]} {issue.year} г."
+    frame = Frame(LEFT, 42, sum(HEADER_WIDTHS), A4[1] - 64,
                   topPadding=0, rightPadding=0, bottomPadding=0, leftPadding=0)
     template = PageTemplate(frames=[frame], **({"onPage": training_footer} if training else {}))
     document = BaseDocTemplate(output, pagesize=A4, title=title, invariant=True, pageTemplates=[template])
@@ -153,12 +156,14 @@ def render(invoice, output):
         [paragraph("Покупатель\n(Заказчик):", 9.5), paragraph(party_details(invoice["buyer"]), bold=True)],
         [paragraph("Основание:", 9.5), paragraph(invoice["contract"], bold=True)],
     ]
-    header = [] if training else [bank_table(invoice["seller"], invoice["bank"]), Spacer(1, 14)]
+    header = [Spacer(1, 28)]
+    if not training:
+        header.extend([bank_table(invoice["seller"], invoice["bank"]), Spacer(1, 10.5)])
     document.build([
-        *header, paragraph(title, 14, bold=True), Spacer(1, 10),
-        HRFlowable(width=WIDTH, thickness=1.2, color=colors.black, hAlign="LEFT"),
-        Spacer(1, 4), table(details, [26 * mm, 144 * mm], padding=3.5),
-        Spacer(1, 4), items_table(invoice["lines"]),
+        *header, paragraph(title, 14.3, bold=True, indent=3), Spacer(1, 11),
+        HRFlowable(width=WIDTH, thickness=1.5, color=colors.black, hAlign="LEFT"),
+        Spacer(1, 2), table(details, [74, 408], padding=4),
+        Spacer(1, 5), items_table(invoice["lines"]),
         summary(invoice, invoice["director"], invoice["accountant"]),
     ])
 
