@@ -6,7 +6,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRegisters.php';
 require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=7;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=8;
 const DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
@@ -85,7 +85,9 @@ function diadoc_original_invoice_text(string $text): array {
     preg_match(DIADOC_ORIGINAL_INVOICE_HEADING,$text,$invoice,PREG_OFFSET_CAPTURE);
     preg_match(DIADOC_ORIGINAL_OTHER_HEADING,$text,$other,PREG_OFFSET_CAPTURE);
     $contrary=isset($other[0]) && (!isset($invoice[0]) || $other[0][1]<$invoice[0][1]);
-    $heading=isset($invoice[1]) && !$contrary ? trim($invoice[1][0]) : null;
+    $printed=diadoc_invoice_printed_references($text);
+    $numbered=count($printed)===1 ? reset($printed)['title'] : null;
+    $heading=isset($invoice[1]) && !$contrary ? ($numbered??trim($invoice[1][0])) : null;
     $sellers=[];
     preg_match_all('~^\h*'.DIADOC_ORIGINAL_SELLER_LABEL.'\b(?<block>.*?)'
         .'(?=(?:^\h*|\h{2,})'.DIADOC_ORIGINAL_NEXT_PARTY.'\b|\h+'.DIADOC_ORIGINAL_NEXT_PARTY.'\b\h*[:(]|\z)~msiu',$text,$blocks);
@@ -102,16 +104,21 @@ function diadoc_original_invoice_text(string $text): array {
         $register['seller']=count($sellers)===1 ? $sellers[0] : null;
         $register['total']=diadoc_invoice_register_total($text);
     }
-    return ['heading'=>$heading,'contrary'=>$contrary,'sellers'=>$sellers,'register'=>$register,'register_requested'=>diadoc_invoice_mentions_register($text),
-        'readable'=>preg_match('/[\p{L}\d]{4}/u',$text)===1];
+    return ['heading'=>$heading,'contrary'=>$contrary,'sellers'=>$sellers,'register'=>$register,'register_requested'=>diadoc_invoice_mentions_register($text),'payable_total'=>diadoc_invoice_payable_total($text),
+        'printed_references'=>$printed,'readable'=>preg_match('/[\p{L}\d]{4}/u',$text)===1];
 }
 
 function diadoc_original_invoice_merge_pdf_text(array $facts,string $raw,bool $bankLayout): array {
     $other=diadoc_original_invoice_text($raw);
     $facts['register']??=$other['register'];
     $facts['register_requested']=$facts['register_requested'] || $other['register_requested'];
+    $facts['payable_total']??=$other['payable_total'];
     $needsFallback=!$facts['sellers'] || !$facts['heading'];
-    if (!$facts['contrary'] && !$other['contrary']) $facts['heading']??=$other['heading'];
+    $facts['printed_references']+=$other['printed_references'];
+    if (!$facts['contrary'] && !$other['contrary']) {
+        $numbered=count($facts['printed_references'])===1 ? reset($facts['printed_references'])['title'] : null;
+        $facts['heading']=$numbered??$facts['heading']??$other['heading'];
+    }
     if ($bankLayout && count($facts['sellers'])<=1 && !$other['contrary'] && $other['sellers']
         && $other['sellers']===diadoc_original_invoice_payee($raw,beforeSeller:true)) {
         $facts['sellers']=$other['sellers'];
@@ -202,7 +209,8 @@ function diadoc_original_invoice_file(string $name,string $bytes,int $depth=0,?i
             $layout=workspace_carrier_register_tool('pdftotext',['-layout','-l','1','-enc','UTF-8',$path,'-'],$deadline);
             $facts=diadoc_original_invoice_text($layout);
             $bankLayout=preg_match('/^\h*банк\h+получателя\b/miu',$layout)===1;
-            if ($facts['readable'] && ($bankLayout || !$facts['sellers'] || !$facts['heading'])
+            $splitTotal=$facts['payable_total']===null && preg_match('/^\h*(?:всего|итого)\h+к\h+оплате\b/miu',$layout);
+            if ($facts['readable'] && ($bankLayout || $splitTotal || !$facts['sellers'] || !$facts['heading'])
                 && ($deadline===null || hrtime(true)<$deadline)) {
                 $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','1','-enc','UTF-8',$path,'-'],$deadline);
                 $facts=diadoc_original_invoice_merge_pdf_text($facts,$raw,$bankLayout);
@@ -283,6 +291,13 @@ function diadoc_original_invoice_extract(array $row,?int $deadline=null): ?array
                 if ($row['document_type']==='Nonformalized' && $original['register']!==null
                     && preg_match('/\.(?:pdf|xlsx?|jpe?g|png|webp)$/iD',$name)) {
                     $register=$original['register']+['index'=>$index];
+                }
+                if ($row['document_type']==='Nonformalized' && preg_match('/\.xls$/iD',$name)) {
+                    $register=diadoc_invoice_workbook_register($zip,$name,$bytes,$index,$deadline);
+                    if ($register!==null) {
+                        $original['heading']=null;
+                        $original['contrary']=true;
+                    }
                 }
             }
             break;

@@ -114,6 +114,29 @@ check_recognition(!diadoc_invoice_mentions_register('Пять рейсов за 
 check_recognition(!diadoc_invoice_mentions_register('Реестр не прилагается к счёту.'),
     'A denial is not an express register reference');
 
+$registerBook=[
+    ['name'=>' Реестр ','rows'=>[['ИНН 1234567894'],['ООО Проверяемая компания','Реестр к счёту № 000352 от 11.12.2026'],['Итого','571557']]],
+    ['name'=>'Счёт','rows'=>[['Счёт №000352 от 11.12.2026'],['Всего к оплате','544340']]],
+];
+check_recognition(diadoc_invoice_workbook_register_reference($registerBook)===
+    ['number'=>'000352','date'=>'2026-12-11','total'=>57155700,'seller'=>'1234567894'],
+    'Register evidence comes only from the register sheet including its gross total and supplier');
+$ambiguousBook=$registerBook;
+$ambiguousBook[0]['rows'][]=['Итого','544340'];
+check_recognition(diadoc_invoice_workbook_register_reference($ambiguousBook)===null,'Conflicting register totals are not paired');
+$unknownSeller=$registerBook;
+$unknownSeller[0]['rows'][0]=['Без реквизитов'];
+check_recognition(diadoc_invoice_workbook_register_reference($unknownSeller)===null,'A register without a proven seller cannot suppress another invoice');
+check_recognition(diadoc_invoice_payable_total("Счёт на оплату №69 от 06.12.2026\nИтого: 544340\nВсего к оплате: 571 557.00")===57155700,
+    'The amount payable is distinct from a subtotal');
+
+$numberAndDate=diadoc_original_invoice_text("Счёт № 12345678901234567890\nСчёт на оплату №69 от 06.12.2026\nПоставщик: ИНН 1234567894");
+check_recognition($numberAndDate['heading']==='Счёт на оплату №69 от 06.12.2026',
+    'An explicit bill number and date take precedence over a bank account header');
+
+$twoPrinted=diadoc_invoice_printed_references("Счёт №69 от 06.12.2026\nСчёт №70 от 06.12.2026");
+check_recognition(count($twoPrinted)===2,'Two distinct printed invoices are not treated as one payable reference');
+
 $scope=diadoc_original_invoice_candidate_condition();
 check_recognition(str_contains($scope,"d.document_date>='2026-12-09'"),
     'Only the document date controls the period of the recognition queue');

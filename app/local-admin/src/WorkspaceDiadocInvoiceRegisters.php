@@ -32,6 +32,19 @@ function diadoc_invoice_register_reference(string $text): ?array {
     return $date===null ? null : ['number'=>mb_strtoupper($references[0]['number']),'date'=>$date];
 }
 
+function diadoc_invoice_printed_references(string $text): array {
+    preg_match_all('~^\h*(?<title>сч[её]т\h*(?:на\h+оплату\h*)?№\h*'.DIADOC_INVOICE_REFERENCE.'[^\r\n]{0,60})~imu',
+        $text,$headings,PREG_SET_ORDER);
+    $references=[];
+    foreach ($headings as $heading) {
+        $day=diadoc_invoice_reference_date($heading);
+        if ($day===null) continue;
+        $number=mb_strtoupper($heading['number']);
+        $references[$number."\0".$day]=['number'=>$number,'date'=>$day,'title'=>trim($heading['title'])];
+    }
+    return $references;
+}
+
 function diadoc_invoice_document_reference(array $row): ?array {
     $formal=in_array($row['document_type'],['ProformaInvoice','XmlProformaInvoice'],true);
     $number=trim($row['document_number']??'');
@@ -89,6 +102,62 @@ function diadoc_invoice_register_sellers(ZipArchive $zip,array $row,array $paylo
     return array_values(array_unique(array_filter($sellers,'diadoc_original_invoice_inn_checksum')));
 }
 
+function diadoc_invoice_payable_total(string $text): ?int {
+    if (preg_match_all('~^\h*(?:всего|итого)\h+к\h+оплате\h*:?\h*([\d\h]+(?:[,.]\d{1,2})?)\h*(?:руб\.?|р\.?|₽)?\h*\r?$~imu',
+        $text,$amounts)!==1) return null;
+    return diadoc_invoice_register_minor($amounts[1][0]);
+}
+
+function diadoc_invoice_workbook_register_reference(array $sheets): ?array {
+    $registers=array_values(array_filter($sheets,static fn(array $sheet): bool=>mb_strtolower(trim($sheet['name']))==='реестр'));
+    if (count($registers)!==1) return null;
+    $references=$totals=$sellers=[];
+    foreach ($registers[0]['rows'] as $cells) {
+        $line=trim(implode(' ',$cells));
+        if (!$references && preg_match_all('~\bИНН\h*[:№]?\h*(\d{12}|\d{10})(?!\d)~iu',$line,$inns)) {
+            array_push($sellers,...array_filter($inns[1],'diadoc_original_invoice_inn_checksum'));
+        }
+        if (preg_match('~\b(реестр\h+к\h+сч[её]ту\h+№.*)$~iuD',$line,$heading)) {
+            $reference=diadoc_invoice_register_reference($heading[1]);
+            if ($reference!==null) $references[]=$reference;
+        }
+        if (preg_match('~^итого\h*:?\h+((?:[0-9][\d\h]*)(?:[,.]\d{1,2})?)$~iuD',$line,$amount)) {
+            $total=diadoc_invoice_register_minor($amount[1]);
+            if ($total!==null) $totals[]=$total;
+        }
+    }
+    $sellers=array_values(array_unique($sellers));
+    return count($references)===1 && count($totals)===1 && count($sellers)===1
+        ? $references[0]+['total'=>$totals[0],'seller'=>$sellers[0]] : null;
+}
+
+function diadoc_invoice_workbook_register(ZipArchive $zip,string $name,string $bytes,int $index,?int $deadline): ?array {
+    if (!preg_match('~^\h*реестр\h+к\h+сч[её]ту\h+№~iu',$name)) return null;
+    [$members,$parents]=workspace_carrier_register_diadoc_members($zip,PHP_INT_MAX);
+    $bills=$registers=[];
+    foreach ($members as $slot=>[$size,$filename,$entity]) {
+        if (isset($parents[$entity])) continue;
+        if (preg_match('~\.pdf$~iD',$filename)) $bills[$slot]=[$size,$filename,$entity];
+        if (preg_match('~\.xlsx?$~iD',$filename)) $registers[]=$slot;
+    }
+    if (count($bills)!==1 || $registers!==[$index]) return null;
+    $workbook=diadoc_invoice_presentation_workbook_stream($bytes);
+    if ($workbook===null) return null;
+    $reference=diadoc_invoice_workbook_register_reference(diadoc_invoice_presentation_xls($workbook));
+    if ($reference===null) return null;
+    [$size,$filename,$target]=reset($bills);
+    if ($size>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT) return null;
+    $pdf=$zip->getFromIndex(array_key_first($bills));
+    if (!is_string($pdf) || !str_starts_with($pdf,'%PDF-')) return null;
+    $invoice=diadoc_original_invoice_file($filename,$pdf,deadline:$deadline);
+    $identified=count($invoice['printed_references'])===1 ? reset($invoice['printed_references']) : null;
+    if (!$invoice['contrary'] && $identified!==null && $identified['number']===$reference['number'] && $identified['date']===$reference['date']
+        && $invoice['sellers']===[$reference['seller']] && $invoice['payable_total']===$reference['total']) {
+        return $reference+['index'=>$index,'target'=>$target];
+    }
+    return null;
+}
+
 function diadoc_invoice_register_store(array $row,?array $register): void {
     $partner=integration_diadoc_id($row['partner']??null);
     if ($register===null || $partner===null) {
@@ -96,12 +165,12 @@ function diadoc_invoice_register_store(array $row,?array $register): void {
         return;
     }
     wquery('INSERT INTO diadoc_invoice_registers (document_id,archive_version,box_id,partner_box_id,invoice_number,invoice_date,
-        seller_inn,total_minor,archive_member) VALUES (?,?,?,?,?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE
+        seller_inn,total_minor,archive_member,target_entity_id) VALUES (?,?,?,?,?,?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE
         archive_version=incoming.archive_version,box_id=incoming.box_id,partner_box_id=incoming.partner_box_id,
         invoice_number=incoming.invoice_number,invoice_date=incoming.invoice_date,seller_inn=incoming.seller_inn,
-        total_minor=incoming.total_minor,archive_member=incoming.archive_member',
+        total_minor=incoming.total_minor,archive_member=incoming.archive_member,target_entity_id=incoming.target_entity_id',
         [(int)$row['id'],$row['archive_version'],$row['box_id'],$partner,$register['number'],$register['date'],
-            $register['seller'],$register['total'],$register['index']]);
+            $register['seller'],$register['total'],$register['index'],$register['target']??null]);
 }
 
 function diadoc_invoice_package_document_ids(array $documents,string $message): ?array {
@@ -213,7 +282,7 @@ function diadoc_invoice_register_lookup(array $invoice,?string $inn): ?array {
     $partner=integration_diadoc_id($invoice['partner']??null);
     if ($reference===null || $partner===null || $inn===null || $invoice['seller_conflict']) return null;
     return ['id'=>(int)$invoice['id'],'box'=>$invoice['box_id'],'partner'=>$partner,'inn'=>$inn,
-        'total'=>diadoc_invoice_register_meta_total($invoice)]+$reference;
+        'total'=>diadoc_invoice_register_meta_total($invoice),'message'=>$invoice['message_id'],'entity'=>$invoice['entity_id']]+$reference;
 }
 
 function diadoc_invoice_register_matches(array $requests): array {
@@ -223,7 +292,7 @@ function diadoc_invoice_register_matches(array $requests): array {
         FROM JSON_TABLE(?, '$[*]' COLUMNS (
             invoice_id BIGINT UNSIGNED PATH '$.id', box_id CHAR(32) PATH '$.box', partner_box_id CHAR(32) PATH '$.partner',
             invoice_number VARCHAR(80) PATH '$.number', invoice_date DATE PATH '$.date', seller_inn VARCHAR(12) PATH '$.inn',
-            total_minor BIGINT UNSIGNED PATH '$.total')) AS q
+            total_minor BIGINT UNSIGNED PATH '$.total', message_id CHAR(32) PATH '$.message', entity_id CHAR(32) PATH '$.entity')) AS q
         JOIN diadoc_invoice_registers r ON r.box_id=CONVERT(q.box_id USING ascii) COLLATE ascii_bin
           AND r.partner_box_id=CONVERT(q.partner_box_id USING ascii) COLLATE ascii_bin
           AND r.invoice_number=CONVERT(q.invoice_number USING utf8mb4) COLLATE utf8mb4_0900_bin AND r.invoice_date=q.invoice_date
@@ -233,7 +302,9 @@ function diadoc_invoice_register_matches(array $requests): array {
           AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
           AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')
           AND (r.seller_inn IS NULL OR r.seller_inn=CONVERT(q.seller_inn USING ascii) COLLATE ascii_bin)
-          AND (q.total_minor IS NULL OR r.total_minor IS NULL OR r.total_minor=q.total_minor)",
+          AND (q.total_minor IS NULL OR r.total_minor IS NULL OR r.total_minor=q.total_minor)
+          AND (r.target_entity_id IS NULL OR (r.target_entity_id=CONVERT(q.entity_id USING ascii) COLLATE ascii_bin
+              AND d.message_id=CONVERT(q.message_id USING ascii) COLLATE ascii_bin))",
         [json_encode(array_values($requests),JSON_THROW_ON_ERROR)]);
     foreach ($rows as $row) $related[(int)$row['invoice_id']][]=$row;
     return $related;
