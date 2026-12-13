@@ -11,6 +11,7 @@ const DIADOC_PRESENTATION_SHEET_LIMIT=12;
 const DIADOC_PRESENTATION_CELL_LIMIT=8000;
 const DIADOC_PRESENTATION_TEXT_BYTES=500_000;
 const DIADOC_PRESENTATION_XLSX_PART_BYTES=4_000_000;
+const DIADOC_PRESENTATION_INDEX_VERSION=1;
 
 function diadoc_invoice_presentation_xml(string $data): ?DOMElement {
     $xml=new DOMDocument();
@@ -94,17 +95,53 @@ function diadoc_invoice_presentation_files(array $row): array {
 }
 
 function diadoc_invoice_presentation_single(array $row): ?int {
-    $zip=diadoc_invoice_connection_open_archive($row);
-    if (!$zip) return null;
+    $value=diadoc_invoice_presentation_index_read(diadoc_invoice_presentation_index_path($row));
+    return is_int($value) ? $value : null;
+}
+
+function diadoc_invoice_presentation_index_path(array $row): string {
+    $root=implode("\0",[$row['box_id'],$row['message_id'],$row['archive_version'],$row['entity_id']]);
+    return private_dir().'/diadoc-preview-v'.DIADOC_PRESENTATION_INDEX_VERSION.'/'.hash('sha256',$root);
+}
+
+function diadoc_invoice_presentation_index_read(string $path): int|false|null {
+    $value=@file_get_contents($path,false,null,0,24);
+    if ($value==='-') return null;
+    return filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+}
+
+function diadoc_invoice_presentation_archive_single(array $row,ZipArchive $zip): ?int {
+    $single=null;
+    foreach (diadoc_invoice_connection_members($row,$zip) as $index=>$member) {
+        if (diadoc_invoice_presentation_kind($zip,$index,$member)===null) continue;
+        if ($single!==null) return null;
+        $single=$index;
+    }
+    return $single;
+}
+
+function diadoc_invoice_presentation_prime(array $row,?ZipArchive $zip=null): string {
+    $path=diadoc_invoice_presentation_index_path($row);
+    if (diadoc_invoice_presentation_index_read($path)!==false) return 'cached';
+    $owned=$zip===null;
+    $zip??=diadoc_invoice_connection_open_archive($row);
+    if ($zip===null) return 'unavailable';
     try {
-        $single=null;
-        foreach (diadoc_invoice_connection_members($row,$zip) as $index=>$member) {
-            if (diadoc_invoice_presentation_kind($zip,$index,$member)===null) continue;
-            if ($single!==null) return null;
-            $single=$index;
-        }
-        return $single;
-    } finally { $zip->close(); }
+        $index=diadoc_invoice_presentation_archive_single($row,$zip);
+    } catch (Throwable) {
+        return 'error';
+    } finally { if ($owned) $zip->close(); }
+
+    $folder=dirname($path);
+    if (!is_dir($folder) && !@mkdir($folder,0700) && !is_dir($folder)) return 'error';
+    $temp=@tempnam($folder,'index-');
+    if ($temp===false) return 'error';
+    $value=$index===null ? '-' : (string)$index;
+    try {
+        if (@file_put_contents($temp,$value)!==strlen($value)) return 'error';
+        if (@rename($temp,$path)) return 'indexed';
+        return diadoc_invoice_presentation_index_read($path)!==false ? 'cached' : 'error';
+    } finally { if (is_file($temp)) @unlink($temp); }
 }
 
 function diadoc_invoice_presentation_escape(mixed $value): string {

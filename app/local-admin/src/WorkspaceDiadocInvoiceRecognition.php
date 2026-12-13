@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
+require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 
 const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
@@ -257,7 +258,9 @@ function diadoc_original_invoice_extract(array $row,?int $deadline=null): ?array
             if (is_string($bytes)) $original=diadoc_original_invoice_file($name,$bytes,deadline:$deadline);
             break;
         }
-        return diadoc_original_invoice_facts($row['document_type'],json_decode($row['payload'],true,128,JSON_THROW_ON_ERROR),$original);
+        $facts=diadoc_original_invoice_facts($row['document_type'],json_decode($row['payload'],true,128,JSON_THROW_ON_ERROR),$original);
+        if ($facts['is_invoice']) diadoc_invoice_presentation_prime($row,$zip);
+        return $facts;
     } finally { $zip->close(); }
 }
 
@@ -299,5 +302,23 @@ function diadoc_original_invoice_batch(int $limit=40,int $timeBudget=25): array 
         if ($facts['is_invoice']) $result['invoices']++;
         if ($facts['seller_conflict']) $result['conflicts']++;
     }
+    return $result;
+}
+
+function diadoc_original_invoice_preview_backfill(): array {
+    $result=['indexed'=>0,'cached'=>0,'unavailable'=>0,'error'=>0];
+    $before=PHP_INT_MAX;
+    do {
+        $rows=wquery('SELECT d.id,d.box_id,d.message_id,d.entity_id,m.archive_version
+            FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
+            JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version
+                AND r.recognition_version=? AND r.is_invoice=1
+            WHERE d.id<? AND '.diadoc_original_invoice_candidate_condition().' ORDER BY d.id DESC LIMIT 100',
+            [DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION,$before])->fetchAll();
+        foreach ($rows as $row) {
+            $before=(int)$row['id'];
+            $result[diadoc_invoice_presentation_prime($row)]++;
+        }
+    } while (count($rows)===100);
     return $result;
 }
