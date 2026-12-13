@@ -74,8 +74,6 @@
     gross:'Укажите брутто груза в кг.',
     net:'Из поля нетто в колонке AI.',
     carrierEdo:'Из карточки перевозчика.',
-    consigneeEdo:'Из справочника «Контрагенты ЭДО».',
-    customerContract:'Из действующего договора заказчика.',
   };
   const issuerOptions = [{value:'dltk',label:'ДЛТК'},{value:'client',label:'Клиент'}];
 
@@ -352,6 +350,8 @@
     for (const party of ['consignor','carrier','consignee','customer']) {
       if (/^\d{12}$/.test(value(party+'Inn'))) inactive.add(party+'Kpp');
     }
+    const carrierKpp = fields.querySelector('#trip-etrn-carrierKpp');
+    if (carrierKpp) carrierKpp.placeholder = inactive.has('carrierKpp') ? 'Не применяется' : '';
     for (const name of ['loaderName','loaderInn','loaderPhone','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']) {
       const wrapper = state.inputs.get(name)?.input.closest('.vitrine-invoice-field');
@@ -379,7 +379,7 @@
       note.append('Ранее введено вручную: '+(field.previousManual || 'пусто')+'. Сверьте с '+(field.source ? '«'+field.source+'»' : 'текущими данными')+'. ');
     }
     if (field.confirmPartyIdentity) note.append(field.confirmPartyIdentity);
-    if (!field.value && missingHelp[name] && (name!=='customerContract' || state.result.fields.forwarder?.value==='Да')) {
+    if (!field.value && missingHelp[name]) {
       if (note.textContent) note.append(' ');
       note.append(missingHelp[name]);
     }
@@ -396,6 +396,7 @@
       input.type = ['loadingPlan','loadingArrival','loadingDeparture'].includes(name) ? 'datetime-local'
         : ['deliveryDate','orderDate','waybillDate','driverLicenseDate'].includes(name) ? 'date' : 'text';
       input.value = field.value;
+      if (name==='trailer') input.placeholder = 'Не назначен';
       input.maxLength = 1000;
       input.readOnly = field.readOnly;
       control = input;
