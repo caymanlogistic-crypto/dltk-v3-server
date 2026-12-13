@@ -19,7 +19,7 @@ function vitrine_save_range(?string $directory, array $body): array {
     $orderTable=$directory===null && ($clearing || $insertAnchor!==null) ? workspace_table() : null;
     $slug=$orderTable['slug']??'';
     $active=!in_array($_GET['archive']??null,['1','all'],true);
-    $flatInsert=$slug===WORKSPACE_INTERNATIONAL_TABLE && $wholeRows!==null && $insertBefore!==null && $insertAfter===null;
+    $flatInsert=workspace_international_table($slug) && $wholeRows!==null && $insertBefore!==null && $insertAfter===null;
     if ($clearing && (!workspace_vitrine_supports_row_selection($slug) || !$active || isset($body['pasteRequestId']))) {
         throw new ApiError('invalid_range','Выберите ячейки в активной таблице.');
     }

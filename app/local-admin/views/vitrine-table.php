@@ -47,7 +47,7 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
           <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): $displayLetter=$column['displayLetter']??$column['letter']; ?>
-              <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['export']??true) ? '' : ' data-no-export' ?><?= ($column['copy']??true)===false ? ' data-no-copy' : '' ?><?= isset($column['tripInvoiceGroup']) ? ' data-no-row-copy' : '' ?> class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>
+              <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= isset($column['colorGroup']) ? ' data-international-legend="'.$escape($column['colorGroup']).'"' : '' ?><?= ($column['export']??true) ? '' : ' data-no-export' ?><?= ($column['copy']??true)===false ? ' data-no-copy' : '' ?><?= isset($column['tripInvoiceGroup']) ? ' data-no-row-copy' : '' ?> class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>
                 <?php if (!empty($column['carrierTemplateDraft'])): ?>data-column-settings-fixed<?php endif; ?>
                 <?php if (isset($column['templateHeading'])): ?>data-column-settings-label="<?= $escape($column['templateHeading']) ?>"<?php endif; ?>>
                 <span class="vitrine-column-letter"><?= $escape(empty($column['carrierTemplateDraft']) ? $displayLetter : '') ?><?php if (!$isAvtovyvoz && isset($column['derivedSource'])): ?>
@@ -57,7 +57,7 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
                   <?php if (empty($column['carrierTemplateDraft'])): ?>
                   <?php require __DIR__.'/vitrine-column-controls.php'; ?>
                   <?php endif; ?>
-                <span class="vitrine-column-label"<?php if (empty($column['carrierTemplateDraft']) && array_key_exists($column['letter'],$filterColumns)): ?> data-column-filter-trigger role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-pressed="<?= isset($columnFilters[$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Фильтр столбца '.$displayLetter.' '.$column['label']) ?>"<?php endif; ?>><?= $escape($column['label']!=='' ? $column['label'] : "\u{00A0}") ?></span>
+                <span class="vitrine-column-label"<?php if (!empty($column['help'])): ?> title="<?= $escape($column['help']) ?>"<?php endif; ?><?php if (empty($column['carrierTemplateDraft']) && array_key_exists($column['letter'],$filterColumns)): ?> data-column-filter-trigger role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-pressed="<?= isset($columnFilters[$column['letter']]) ? 'true' : 'false' ?>" aria-label="<?= $escape('Фильтр столбца '.$displayLetter.' '.$column['label']) ?>"<?php endif; ?>><?= $escape($column['label']!=='' ? $column['label'] : "\u{00A0}") ?></span>
               </th>
             <?php endforeach; ?>
           </tr></thead>

@@ -55,7 +55,6 @@
   const draftCount=()=>deferredDraftKeys?.length ?? drafts.length;
   const dateLayout=window.VitrineTripDateGroups?.create(ids,tripDraftBody?.hasAttribute('data-trip-day-drafts'));
   const tripDateMeta=document.getElementById('vitrine-trip-date-groups');
-  const monthSummaryColumns=tripDateMeta?.dataset.monthSummaryColumns?.split(' ')??[];
   let manifestToday=tripDateMeta?.dataset.today;
   if (dateLayout) {
     const checkTripDay=()=>{
@@ -1374,6 +1373,9 @@
         const filterChanged=tripFilter!==appliedTripFilter || columnFilters!==appliedColumnFilters || pickupFilterChanged;
         const selectionChanged=searchChanged || filterChanged;
         window.VitrineColumnFilters?.sync(result.columnFilters??{});
+        if (internationalRegister && Array.isArray(result.internationalRequestChoices)) {
+          window.VitrineGrid?.updateInternationalRequestChoices?.(result.internationalRequestChoices);
+        }
         const generalDraftsChanged=tripDraftBody && result.tripGeneralDrafts &&
           result.tripGeneralDrafts.join(',')!==draftKeys().join(',');
         const structureChanged=next.join(',')!==ids.join(',') || (dateLayout && !dateLayout.agrees(nextDateGroups));
@@ -1499,11 +1501,6 @@
     if (!dateLayout) return;
     localDateEdits.add(Number(cell.dataset.row));
     queueTripManifestRefresh();
-  }
-  function refreshMonthSummary(column) {
-    if (!monthSummaryColumns.includes(column)) return false;
-    queueTripManifestRefresh();
-    return true;
   }
   function queueTripManifestRefresh() {
     manifestWriteEpoch++;
@@ -1712,7 +1709,7 @@
     moveRow,
     visibleRowRect,
     flashInsertedTrips,
-    refreshTripDates,refreshMonthSummary,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
+    refreshTripDates,rowViewport,resolvePasteCell,refreshScopedWindow,refreshDriverProfiles,
     jumpToTripDay,tripDayJumpBlocked,
     currentTripDay:()=>captureViewport().day ?? null,
     dayPasteRows:(anchor,count,insertBefore)=>activeTrips ? dateLayout?.pasteRows(anchor,count,insertBefore) : undefined,

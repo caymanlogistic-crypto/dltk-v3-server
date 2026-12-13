@@ -1,14 +1,14 @@
 NOT EXISTS (
     SELECT 1
     FROM table_definitions intl
-    WHERE intl.slug='international' AND (
+    WHERE intl.slug IN ('international','international-requests') AND (
         e.payload->>'$._internationalPrivate'='true'
-        OR e.payload->>'$.tableSlug'='international'
+        OR e.payload->>'$.tableSlug'=intl.slug
         OR LEFT(e.payload->>'$.kind',14)='international-'
         OR e.payload->>'$.scopeTableId'=CAST(intl.id AS CHAR)
         OR e.payload->>'$.tableId'=CAST(intl.id AS CHAR)
         OR e.payload->>'$.layoutDefaultsKey'=CONCAT('table_layout_defaults_',intl.id)
-        OR JSON_SEARCH(e.payload,'one','international',NULL,
+        OR JSON_SEARCH(e.payload,'one',intl.slug,NULL,
             '$.bindings[*].tableSlug','$.viewChange.tables[*].slug','$.viewChange.statusTables[*]') IS NOT NULL
         OR JSON_CONTAINS(e.payload,JSON_QUOTE(CONCAT('table_layout_defaults_',intl.id)),
             '$.viewChange.systemLayouts')
@@ -28,7 +28,7 @@ NOT EXISTS (
         )
         OR EXISTS (
             SELECT 1 FROM user_roles iur JOIN roles ir ON ir.id=iur.role_id
-            WHERE ir.code='directory_intl_senior_manager'
+            WHERE ir.code IN ('directory_intl_senior_manager','directory_intl_logist','directory_intl_groupage')
                 AND CAST(iur.user_id AS CHAR) IN (e.payload->>'$.actorId',e.payload->>'$._undoActor')
         )
     )

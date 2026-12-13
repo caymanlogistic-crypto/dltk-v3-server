@@ -7,6 +7,8 @@ const WORKSPACE_EMPLOYEE_ROSTER_RECEIPT = 'employee_roster_import_v1';
 const WORKSPACE_ROSTER_ROLES = [
     'directory_senior_manager'=>'Старший менеджер',
     WORKSPACE_INTERNATIONAL_SENIOR_MANAGER=>WORKSPACE_INTERNATIONAL_SENIOR_MANAGER_NAME,
+    WORKSPACE_INTERNATIONAL_LOGIST=>'Логист международки',
+    WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST=>'Логист Сборные',
     'directory_senior_logist'=>'Старший логист',
     'directory_analytics'=>'Аналитика',
 ];
@@ -20,7 +22,7 @@ function workspace_roster_role_id(string $code, bool $createOnly = false): int {
     if ($role || $name === null) throw new ApiError('invalid_role','Эта роль недоступна.');
     foreach (workspace_employee_roles() as $option) {
         if (vitrine_status_key($option['name']) !== vitrine_status_key($name)) continue;
-        if ($code === WORKSPACE_INTERNATIONAL_SENIOR_MANAGER) {
+        if (in_array($code,workspace_international_role_codes(),true)) {
             throw new ApiError('invalid_role','Название роли Международки уже используется для другой роли.',409);
         }
         if ($code === 'directory_analytics' && $createOnly) {
