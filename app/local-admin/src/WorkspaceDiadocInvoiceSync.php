@@ -2,14 +2,11 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocSync.php';
-require_once __DIR__.'/WorkspaceDiadocInvoices.php';
-require_once __DIR__.'/WorkspaceTerminalReceivedIndex.php';
-require_once __DIR__.'/Vitrine.php';
-require_once __DIR__.'/WorkspaceCarrierRegisters.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 
 function diadoc_invoice_archive_scope(): string {
     return 'EXISTS (SELECT 1 FROM diadoc_documents d WHERE d.box_id=m.box_id AND d.message_id=m.message_id AND '
-        .diadoc_invoice_connection_condition().')';
+        .diadoc_original_invoice_candidate_condition().')';
 }
 
 function diadoc_invoice_archive_status(string $scope,bool $requeue): array {
@@ -23,8 +20,8 @@ function diadoc_invoice_archive_status(string $scope,bool $requeue): array {
             continue;
         }
         $pending++;
-        if ($requeue && !$row['pending'] && $path!==null) {
-            wquery('UPDATE diadoc_messages SET pending=1,retry_at=NULL WHERE box_id=? AND message_id=? AND archive_version=? AND pending=0',
+        if ($requeue && !$row['pending']) {
+            wquery('UPDATE diadoc_messages SET pending=1,retry_at=NULL WHERE box_id=? AND message_id=? AND archive_version<=>? AND pending=0',
                 [$row['box_id'],$row['message_id'],$row['archive_version']]);
         }
     }
@@ -67,14 +64,18 @@ function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,boo
                 [$available,$pending]=diadoc_invoice_archive_status($scope,false);
             }
             if ($pending>0) $outcome='partial';
-            $checks[]=['resource'=>"Комплекты счетов: сохранено $available, ожидают $pending, ошибок $errors",
+            $checks[]=['resource'=>"Входящие комплекты для распознавания: сохранено $available, ожидают $pending, ошибок $errors",
                 'outcome'=>$outcome,'updated'=>$archived];
 
-            $carrier=carrier_inbox_archive_batch(true,24,timeBudget:6,invoiceConnection:true);
-            $terminal=terminal_received_tick(12,offline:$offline,invoiceConnection:true);
-            if ($terminal['status']!=='ok') $outcome='partial';
-            $checks[]=['resource'=>'Распознавание счетов перевозчиков','outcome'=>'ok','updated'=>$carrier['analyzed']];
-            $checks[]=['resource'=>'Распознавание счетов терминалов','outcome'=>$terminal['status'],'updated'=>$terminal['indexed']??0];
+            $processed=$invoices=$conflicts=0;
+            do {
+                $recognition=diadoc_original_invoice_batch();
+                $processed+=$recognition['processed'];
+                $invoices+=$recognition['invoices'];
+                $conflicts+=$recognition['conflicts'];
+            } while ($drain && $recognition['processed']>0);
+            $checks[]=['resource'=>"Распознавание оригиналов: счетов $invoices, конфликтов продавца $conflicts",
+                'outcome'=>'ok','updated'=>$processed];
         } catch (Throwable $error) {
             $outcome=$error instanceof IntegrationServiceError ? $error->kind : 'unavailable';
             $checks[]=['resource'=>'Синхронизация счетов','outcome'=>$outcome,

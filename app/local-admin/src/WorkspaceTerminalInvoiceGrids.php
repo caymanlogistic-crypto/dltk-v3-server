@@ -12,6 +12,10 @@ function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceC
         ? ['A'=>'Услуга','B'=>'Контейнер','C'=>'Дата услуги','D'=>'Рейс','E'=>'Предъявлено','F'=>'Терминал · план',
             'G'=>'Разница, ₽','H'=>'Клиенту · план','I'=>'Клиенту · факт','J'=>'Счёт клиенту']
         : ['A'=>'Счёт','B'=>'Дата счёта','C'=>'Терминал','D'=>'Рейсов','E'=>'Сумма, ₽','F'=>'Статус']);
+    if ($invoiceConnection) {
+        $labels['D']='ИНН поставщика';
+        unset($labels['E']);
+    }
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
     $key=$invoiceConnection ? 'diadoc-invoice-terminals'

@@ -725,16 +725,23 @@ function workspace_api(string $path): never {
                 in_array($_GET['table'],['terminal-received-invoices','diadoc-invoice-terminals'],true),$_GET['table']==='diadoc-invoice-terminals');
             json_response(terminal_invoice_preferences($grid,$method==='POST' ? wbody() : null));
         }
-        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox','diadoc-invoice-carriers'],true)) {
+        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'],true)) {
             $GLOBALS['workspaceCarrierInvoicesView']=true;
             $_GET['tab']=match ($_GET['table']) {
                 'carrier-registers'=>'registers','carrier-invoice-adjustments'=>'adjustments',
-                'carrier-received-inbox','diadoc-invoice-carriers'=>'incoming',default=>'invoices',
+                'carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'=>'incoming',default=>'invoices',
             };
             require_once __DIR__.'/WorkspaceCarrierRegisters.php';
             if ($_GET['tab']==='incoming') carrier_inbox_require();
             header('Cache-Control: no-store');
-            $model=workspace_carrier_register_grid(workspace_carrier_registers_access(),$_GET['table']==='diadoc-invoice-carriers');
+            $invoiceBucket=match ($_GET['table']) {
+                'diadoc-invoice-carriers'=>'carriers','diadoc-invoice-unclassified'=>'unclassified',default=>null,
+            };
+            if ($invoiceBucket!==null) {
+                require_once __DIR__.'/WorkspaceCrone.php';
+                crone_require_admin();
+            }
+            $model=workspace_carrier_register_grid(workspace_carrier_registers_access(),$invoiceBucket);
             json_response(workspace_preferences($model,$method==='POST' ? wbody() : null));
         }
         if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing' && !isset($_GET['catalog'])) {
