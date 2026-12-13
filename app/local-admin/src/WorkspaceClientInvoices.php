@@ -185,14 +185,19 @@ function client_invoice_history(?string $buyer,bool $latestOnly=false): array {
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Posted'))='true'
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'";
     $columns='ref_key,payload,record_date,record_key';
+    $compare=static fn(array $left,array $right): int=>
+        strcmp((string)$right['record_date'],(string)$left['record_date']) ?: strcmp($left['record_key'],$right['record_key']);
     if ($latestOnly) {
-        return wquery("SELECT $columns FROM onec_data_records WHERE resource='outgoing' AND record_key=(
-            SELECT record_key FROM onec_data_records $where ORDER BY record_date DESC,record_key LIMIT 1)",[$buyer,$buyer])->fetchAll();
+        $latest=null;
+        foreach (wquery("SELECT record_date,record_key FROM onec_data_records $where",[$buyer,$buyer]) as $record) {
+            if ($latest===null || $compare($record,$latest)<0) $latest=$record;
+        }
+        return $latest ? wquery("SELECT $columns FROM onec_data_records WHERE resource='outgoing' AND record_key=?",
+            [$latest['record_key']])->fetchAll() : [];
     }
     $rows=wquery("SELECT $columns FROM onec_data_records $where",[$buyer,$buyer])->fetchAll();
     // Keep wide JSON documents out of the MySQL sort buffer.
-    usort($rows,static fn(array $left,array $right): int=>
-        strcmp((string)$right['record_date'],(string)$left['record_date']) ?: strcmp($left['record_key'],$right['record_key']));
+    usort($rows,$compare);
     return $rows;
 }
 
