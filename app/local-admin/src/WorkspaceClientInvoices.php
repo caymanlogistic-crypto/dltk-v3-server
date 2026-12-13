@@ -666,7 +666,9 @@ function client_invoice_api(string $method): never {
     if (!in_array($method,['GET','POST'],true)) throw new ApiError('method','Метод не поддерживается.',405);
     $input=$method==='POST' ? wbody(4000000) : $_GET;
     $billingRead=$method==='GET' && (($input['billingRequisites']??null)==='1' || ($input['billingSource']??null)==='1');
-    $billingWrite=$method==='POST' && in_array($input['action']??null,['billingRequisites','billingService'],true);
+    $action=$input['action']??null;
+    $billingWrite=$method==='POST' && (in_array($action,['billingRequisites','billingService'],true)
+        || ($action==='tripSource' && ($input['billingRepair']??false)===true));
     if ($billingRead) workspace_role_matrix_require('trip.billing.view');
     if ($billingWrite) workspace_role_matrix_require('trip.billing.prepare');
     if ($method==='GET' && isset($input['companySearch'])) {
@@ -702,7 +704,6 @@ function client_invoice_api(string $method): never {
         }
         json_response($state);
     }
-    $action=$input['action']??null;
     if ($action==='tripSource') {
         json_response($id===0 ? trip_billing_save_source($input) : trip_billing_save_client_source($client,$input));
     }
@@ -773,10 +774,20 @@ function client_invoice_save_billing_service(array $client,array $input): array 
     }
     $details=$state['revision'] ? $state['template'] : $state['initial'];
     $lines=$state['revision'] ? ($details['lines']??[]) : ($state['templateKind']==='history' ? $state['invoiceLines'] : []);
-    $lines=array_column($lines,null,'product');
-    $lines[$product]=$line;
-    $details['lines']=array_values($lines);
+    $details['lines']=client_invoice_replace_billing_service_line($lines,$state['invoiceLines'],$line);
     return ['revision'=>client_invoice_store_template($client,$input['revision'],$details)];
+}
+
+function client_invoice_replace_billing_service_line(array $lines,array $effective,array $line): array {
+    $matches=static fn(array $candidate): bool=>$candidate['product']===$line['product'];
+    $index=array_key_last(array_filter($lines,$matches));
+    if ($index===null) {
+        $inherited=array_values(array_filter($effective,$matches));
+        $index=count($lines)+count($inherited)-1;
+        $lines=[...$lines,...$inherited];
+    }
+    $lines[$index]=$line;
+    return $lines;
 }
 
 function client_invoice_save_template(array $client,int $revision,array $input): array {

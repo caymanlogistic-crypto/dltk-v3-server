@@ -136,10 +136,12 @@ function trip_billing_save_client_source(array $client,array $input): array {
         if ($revision!==$input['revision']) throw new ApiError('stale_invoice','Шаблон уже изменён. Обновите список.',409);
         $details=$revision ? json_decode($row['details'],true,64,JSON_THROW_ON_ERROR)
             : client_invoice_details($client,$input['details']??[],allowIncompleteRequisites:true);
+        $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
+        $effective=client_invoice_inherited_lines($details['lines'],$base['lines']??[]);
         if (!in_array($product,array_column($details['lines'],'product'),true) && $revision>0) {
-            $base=json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
-            $inherited=array_column($base['lines']??[],null,'product')[$product]??null;
-            if ($inherited!==null) $details['lines'][]=$inherited;
+            foreach ($effective as $line) {
+                if ($line['product']===$product) $details['lines'][]=$line;
+            }
         }
         if (!in_array($product,array_column($details['lines'],'product'),true) || !client_invoice_products([$product])) {
             throw new ApiError('not_found','Услуга недоступна в шаблоне.',404);
@@ -158,11 +160,23 @@ function trip_billing_save_client_source(array $client,array $input): array {
                 throw new ApiError('invalid_invoice','Подтвердите замену действующей привязки услуги.');
             }
         }
+        $replaced=[];
         foreach ($fields as $field) {
-            if (isset($scope[$field]) && $scope[$field]!==$product) {
+            $occupied=$scope[$field]??null;
+            if (($input['billingRepair']??false)===true && $occupied!==($input['expectedSource']??null)) {
+                throw new ApiError('stale_invoice','Привязка графы уже изменилась. Обновите список.',409);
+            }
+            if ($occupied===null || $occupied===$product) continue;
+            $stillAvailable=in_array($occupied,array_column($effective,'product'),true) && client_invoice_products([$occupied]);
+            if (($input['billingRepair']??false)!==true || ($input['confirmReplacement']??false)!==true || $stillAvailable) {
                 throw new ApiError('invalid_invoice',$options[$field].' уже привязана к другой услуге.');
             }
+            $replaced[$field]=$occupied;
+            if (isset($overrides[$occupied])) {
+                $overrides[$occupied]=array_values(array_diff($overrides[$occupied],[$field]));
+            }
         }
+        unset($overrides[$product]);
         $overrides[$product]=$fields;
         $scope=trip_billing_client_scope($mapping,$client['id'],$overrides);
         if (isset($scope['BF']) && array_intersect_key($scope,TRIP_BILLING_STORAGE_PARTS)) {
@@ -170,7 +184,7 @@ function trip_billing_save_client_source(array $client,array $input): array {
         }
         client_invoice_store_template($client,$revision,$details,$overrides);
         workspace_audit(['row'=>$client['id'],'label'=>'Графа Автовывоза','category'=>'client_invoice','action'=>'save_invoice_trip_source',
-            'before'=>['product'=>$product,'fields'=>$before],'after'=>['product'=>$product,'fields'=>$fields]]);
+            'before'=>['product'=>$product,'fields'=>$before,'replaced'=>$replaced],'after'=>['product'=>$product,'fields'=>$fields]]);
         return ['fields'=>$fields];
     });
 }
