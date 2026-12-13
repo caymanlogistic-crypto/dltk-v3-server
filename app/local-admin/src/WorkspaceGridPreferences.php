@@ -456,6 +456,19 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if ($staleOrder) unset($submitted['order']);
         $optional=$visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion
             ? workspace_grid_new_hidden_columns($grid,$body['columnVisibilityVersion']??null) : [];
+        if (($grid['tripView']??null)==='etrn' && ($_GET['tripEtrnAllColumns']??null)!=='1') {
+            $optional=$grid['defaultHiddenColumns'];
+            if (is_array($submitted['widths']??null)) {
+                $submitted['widths']=array_diff_key($submitted['widths'],array_fill_keys($optional,true));
+            }
+            if ($patch===null) {
+                if (isset($prior['hidden'])) $submitted['hidden']??=$prior['hidden'];
+                $legacyWidths=array_intersect_key($prior['widths']??[],array_fill_keys($optional,true));
+                if ($legacyWidths && (!isset($submitted['widths']) || is_array($submitted['widths']))) {
+                    $submitted['widths']=($submitted['widths']??[])+$legacyWidths;
+                }
+            }
+        }
         if ($grid['slug']==='vyvoz' && ($_GET['tripServiceColumns']??null)!=='1') {
             $optional=array_unique([...$optional,...array_intersect($columns,WORKSPACE_TRIP_SERVICE_NEW_COLUMNS)]);
         }

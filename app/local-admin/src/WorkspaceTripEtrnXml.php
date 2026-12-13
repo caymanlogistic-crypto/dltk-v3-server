@@ -58,14 +58,13 @@ function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
         'loadingTimezone'=>preg_match('/^\+(?:0[2-9]|1[0-2]):00$/D',$value)===1,
         'loaderInn','loadingOwnerInn'=>preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$value)===1,
         'driverInn'=>preg_match('/^[0-9]{12}$/D',$value)===1,
-        'driverLicenseSeries'=>preg_match('/^[0-9]{4}$/D',$value)===1,
-        'driverLicenseNumber'=>preg_match('/^[0-9]{6}$/D',$value)===1,
+        'driverLicenseSeries','driverLicenseNumber'=>preg_match('/^[\p{L}0-9][\p{L}0-9 -]{0,19}$/uD',$value)===1,
         'vehicleMaxWeight','vehicleCapacity','trailerMaxWeight','trailerCapacity'=>preg_match('/^[0-9]{1,3}(?:[.,][0-9]{1,2})?$/D',$value)===1,
         'loadingPlaces','cargoPlaces'=>preg_match('/^[1-9][0-9]{0,3}$/D',$value)===1,
         'driverPhone','redirectPhone','consignorPhone','carrierPhone','consigneePhone','customerPhone','loaderPhone','loadingOwnerPhone'
             =>preg_match('/^\+?[0-9 ()-]{7,20}$/D',$value)===1,
         'signer','driver'=>preg_match('/^\S{1,60}\h+\S{1,60}(?:\h+\S{1,60})?$/uD',$value)===1,
-        'consignorEdo','carrierEdo','consigneeEdo'=>preg_match('/^2[A-Z0-9]{2}-?[A-Z0-9][A-Z0-9@.\-]{0,155}$/iD',$value)===1,
+        'consignorEdo','carrierEdo','consigneeEdo','customerEdo'=>preg_match('/^2[A-Z0-9]{2}-?[A-Z0-9][A-Z0-9@.\-]{0,155}$/iD',$value)===1,
         default=>true,
     };
     if (!$ok) {

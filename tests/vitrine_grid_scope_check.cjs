@@ -45,4 +45,12 @@ const invoiceEditor = new URL(grid('invoice-templates', '?tab=individual&client=
   .url('/api/workspace/preferences'), 'http://localhost');
 assert.equal(invoiceEditor.searchParams.get('tab'), 'base');
 assert.equal(invoiceEditor.searchParams.has('client'), false);
+const tripGrid = grid(undefined, '');
+for (const path of ['/api/vitrine/rows', '/api/workspace/preferences']) {
+  const etrn = new URL(tripGrid.url(path, {tripView: 'etrn'}), 'http://localhost');
+  assert.equal(etrn.searchParams.get('tripView'), 'etrn');
+  assert.equal(etrn.searchParams.get('tripEtrnAllColumns'), '1');
+  const main = new URL(tripGrid.url(path), 'http://localhost');
+  assert.equal(main.searchParams.has('tripEtrnAllColumns'), false);
+}
 console.log('Connection and invoice template grids retain their display scope.');

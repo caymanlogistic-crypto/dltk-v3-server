@@ -11,7 +11,8 @@ const WORKSPACE_TRIP_ETRN_FIELDS=[
     'consignorKpp'=>['КПП грузоотправителя','AA',false], 'consignorEdo'=>['ID ЭДО грузоотправителя','AA',true],
     'forwarder'=>['Грузоотправитель принял груз как экспедитор','AC',false],
     'customer'=>['Заказчик','AC',false], 'customerInn'=>['ИНН заказчика','AC',false],
-    'customerKpp'=>['КПП заказчика','AC',false], 'customerContract'=>['Договор заказчика','AC',false],
+    'customerKpp'=>['КПП заказчика','AC',false], 'customerEdo'=>['ID ЭДО заказчика','AC',false],
+    'customerContract'=>['Договор заказчика','AC',false],
     'carrier'=>['Перевозчик','S',true], 'carrierInn'=>['ИНН перевозчика','S',true],
     'carrierKpp'=>['КПП перевозчика','S',false], 'carrierEdo'=>['ID ЭДО перевозчика','S',true],
     'consignee'=>['Грузополучатель','AE',true], 'consigneeInn'=>['ИНН грузополучателя','AE',true],
@@ -31,9 +32,20 @@ const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','o
 
 function workspace_trip_etrn_manual_sources(array $sources,array $record,array $route): array {
     $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+    if (isset($sources['waybillDate'])) {
+        // Keep stamps tied to the trip and compatible with drafts saved before provider enrichment.
+        $sources['waybillDate']=$sources['orderNumber']=$sources['orderDate']='';
+        foreach (['origin','destination'] as $name) {
+            preg_match('/^\s*(\d{6})(?:\D|$)/u',$sources[$name]??'',$postal);
+            $sources[$name.'Zip']=$postal[1]??'';
+            foreach (['Region','City','Street','Building'] as $part) unset($sources[$name.$part]);
+        }
+        unset($sources['loadingTimezone'],$sources['loaderMode'],$sources['loaderName'],$sources['loaderInn']);
+    }
     $groups=[
         [['AA'],['consignor','consignorInn','consignorKpp','consignorEdo','consignorPhone','signer','signerPosition','directives','redirectPhone']],
         [['AC'],['customer','customerInn','customerKpp','customerContract','customerPhone']],
+        [['AC'],['customerEdo']],
         [['AA','AC'],['forwarder']],
         [['S'],['carrier','carrierInn','carrierKpp','carrierEdo','carrierPhone']],
         [['AE','L','tripConsigneeIds'],['consignee','consigneeInn','consigneeKpp','consigneeEdo','consigneePhone']],
@@ -74,7 +86,7 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
     $values=array_replace($before,$edits);
     $partyFields=[
         'consignor'=>['consignorKpp','consignorEdo','consignorPhone','signer','signerPosition','directives','redirectPhone'],
-        'customer'=>['customerKpp','customerContract','customerPhone'],
+        'customer'=>['customerKpp','customerEdo','customerContract','customerPhone'],
         'carrier'=>['carrierKpp','carrierEdo','carrierPhone'], 'consignee'=>['consigneeKpp','consigneeEdo','consigneePhone'],
         'loaderName'=>['loaderPhone'], 'loadingOwnerName'=>['loadingOwnerPhone'],
     ];
@@ -283,7 +295,7 @@ function workspace_trip_etrn_driver_sources(array $table,int $recordId,int $cata
     ],true);
     if ($matched) {
         $sources['driver']=$driver['name'];
-        if ($tripPhone==='' && workspace_can('field','Q','view',$tableId)) {
+        if ($sources['driverPhone']==='' && workspace_can('field','Q','view',$tableId)) {
             $sources['driverPhone']=workspace_trip_etrn_contact_phone($driver['phone']);
         }
     }
@@ -292,13 +304,19 @@ function workspace_trip_etrn_driver_sources(array $table,int $recordId,int $cata
         : (!$reference && $legacyDocuments!=='' ? workspace_fleet_legacy_trip_documents($legacyDocuments)['values'] : []);
     $inn=$documents['N']??'';
     if ($matched && preg_match('/^[0-9]{12}$/D',$inn)) $sources['driverInn']=$inn;
-    if (preg_match('/^\s*(\d{2})[\h-]*(\d{2})[\h№-]*(\d{6})\s*$/uD',$documents['K']??'',$license)) {
-        $sources['driverLicenseSeries']=$license[1].$license[2];
-        $sources['driverLicenseNumber']=$license[3];
-        $date=implode('-',array_reverse(explode('.',$documents['L']??'')));
-        if (workspace_trip_move_date_valid($date)) $sources['driverLicenseDate']=$date;
+    return $sources+workspace_trip_etrn_license_fields($documents['K']??'',$documents['L']??'');
+}
+
+function workspace_trip_etrn_license_fields(string $number,string $issued): array {
+    $fields=[];
+    if (preg_match('/^\s*([0-9]{2}[\h-]*[0-9]{2})[\h№-]*([0-9]{6})\s*$/uD',$number,$license)
+        || preg_match('/^\s*([0-9]{0,2}\h*\p{L}{2})[\h№-]*([0-9]{6,8})\s*$/uD',$number,$license)) {
+        $fields['driverLicenseSeries']=preg_replace('/[\h-]+/u','',$license[1]);
+        $fields['driverLicenseNumber']=$license[2];
     }
-    return $sources;
+    $date=implode('-',array_reverse(explode('.',$issued)));
+    if (workspace_trip_move_date_valid($date)) $fields['driverLicenseDate']=$date;
+    return $fields;
 }
 
 function workspace_trip_etrn_contact_phone(string $value): string {
@@ -411,13 +429,20 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $parties['carrier']=$carrier;
     $destination=$read('K');
     $deliveries=array_values(array_filter(array_map('trim',preg_split('/\R/u',$destination)?:[])));
+    $consigneePhone='';
     $unloadCatalog=$links['K']['id']??null;
     if ($destination!=='' && $unloadCatalog && workspace_can('catalog',(string)$unloadCatalog,'view',$table['id'])) {
         $selections=$values['tripUnloadPoints']??[];
         if (!$selections && !empty($references['K'])) $selections=[['pointId'=>(int)$references['K'],'redirected'=>false]];
         if ($selections) {
-            $pointView=workspace_trip_unload_view($selections,workspace_unload_points($unloadCatalog),[],false);
+            $points=workspace_unload_points($unloadCatalog);
+            $pointView=workspace_trip_unload_view($selections,$points,[],false);
             if ($pointView['details']) $deliveries=array_column($pointView['details'],'address');
+            $point=$points[$pointView['pointId']]??null;
+            if (count($selections)===1 && $point && $point['active'] && !$point['review_required']
+                && workspace_can('field','L','view',$table['id'])) {
+                $consigneePhone=workspace_trip_etrn_contact_phone(workspace_phone_display((string)$point['phone']));
+            }
         }
     }
     $destination=count($deliveries)===1 ? $deliveries[0] : '';
@@ -468,6 +493,15 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
                     'operatorCode'=>$showOperator ? strtoupper($profile['operatorCode']??'') : '',
                 ],static fn(string $value): bool=>$value!=='');
             }
+            if ($diadoc && $showOperator && $observer['inn']!=='') {
+                $revision=wquery('SELECT revision FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',
+                    [$id,$observerLink['id']])->fetchColumn();
+                if ($revision!==false) {
+                    $partyCards['observer'.count($observerDetails)]=['id'=>$id,'catalogId'=>$observerLink['id'],
+                        'kind'=>$observerLink['kind'],'revision'=>(int)$revision,'inn'=>$observer['inn'],
+                        'kpp'=>$observer['kpp']??'','edo'=>$observer['participantId']??'','cardRole'=>$observerLink['role']];
+                }
+            }
             $observerDetails[]=$observer;
         }
         if (!$ids) {
@@ -491,11 +525,22 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     }
     $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
     if ($diadoc) {
+        $orgInn=workspace_trip_etrn_identity()['inn'];
+        if ($orgInn!=='' && $fields['consignorInn']!=='') {
+            $fields['loaderMode']=$fields['consignorInn']===$orgInn ? '1' : '2';
+            if ($fields['loaderMode']==='2') {
+                $fields['loaderName']=$fields['loadingParty'];
+                $fields['loaderInn']=$orgInn;
+            }
+            foreach (['loaderMode','loaderName','loaderInn'] as $name) $sourceLabels[$name]='Погрузку выполняет ДЛТК';
+        }
         $fields=array_replace($fields,workspace_trip_etrn_driver_sources($table,(int)$record['id'],(int)($links['P']['id']??0),
             (int)($references['P']??0),$fields['driver'],$read('Q'),$read('R')));
         $fields+=workspace_trip_etrn_vehicle_sources($table,$values,$links,$fields,$carrierId);
-        $phone=$read('L');
-        $fields['consigneePhone']=preg_match('/^\+?[0-9 ()-]{7,20}$/D',$phone) ? $phone : '';
+        if ($destination!=='') {
+            $fields['consigneePhone']=$consigneePhone ?: workspace_trip_etrn_contact_phone($read('L'));
+            if ($consigneePhone!=='') $sourceLabels['consigneePhone']='Основной телефон выбранной точки выгрузки';
+        }
         foreach (['driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'] as $name) {
             if (!empty($fields[$name])) $sourceLabels[$name]='Документы водителя';
         }
