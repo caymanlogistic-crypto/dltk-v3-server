@@ -76,7 +76,9 @@ def bank_table(seller, bank):
 
 
 def party_details(party):
-    values = [party["name"], f"ИНН {party['inn']}"]
+    values = [party["name"]]
+    if party["inn"]:
+        values.append(f"ИНН {party['inn']}")
     if party["kpp"]:
         values.append(f"КПП {party['kpp']}")
     values.extend(value for value in (party["address"], f"тел.: {party['phone']}" if party["phone"] else "") if value)
@@ -101,15 +103,16 @@ def items_table(lines):
 
 
 def summary(invoice, director, accountant):
+    training = invoice.get("training", False)
     amounts = [("Итого:", invoice["net"])]
     for rate, total in invoice["taxes"].items():
         amounts.append(("Без НДС:" if rate == "none" else f"Сумма НДС {rate}%:", total))
-    amounts.append(("Всего к оплате:", invoice["gross"]))
+    amounts.append(("Сумма учебного счёта:" if training else "Всего к оплате:", invoice["gross"]))
     totals = [[paragraph(label, bold=True, align=TA_RIGHT), paragraph(money(total), bold=True, align=TA_RIGHT)]
               for label, total in amounts]
     words = num2words(Decimal(invoice["gross"]) / 100, lang="ru", to="currency", currency="RUB", cents=False)
     names = len(invoice["lines"])
-    return KeepTogether([
+    blocks = [
         Spacer(1, 5),
         table(totals, [144 * mm, 26 * mm], padding=0.6),
         paragraph(f"Всего наименований {names}, на сумму {money(invoice['gross'])} руб."),
@@ -117,32 +120,42 @@ def summary(invoice, director, accountant):
         paragraph(words.replace(", ", " ").capitalize(), bold=True),
         Spacer(1, 7),
         HRFlowable(width=WIDTH, thickness=1.2, color=colors.black, hAlign="LEFT"),
-        Spacer(1, 20),
-        table([[
+    ]
+    if not training:
+        blocks.extend([Spacer(1, 20), table([[
             paragraph("Руководитель", bold=True), paragraph(director, 8.5, align=TA_RIGHT), "",
             paragraph("Бухгалтер", bold=True), paragraph(accountant, 8.5, align=TA_RIGHT),
         ]], [29 * mm, 64 * mm, 6 * mm, 23 * mm, 48 * mm], [
             ("LINEBELOW", (1, 0), (1, 0), 0.6, colors.black),
             ("LINEBELOW", (4, 0), (4, 0), 0.6, colors.black),
-        ]),
-    ])
+        ])])
+    return KeepTogether(blocks)
+
+
+def training_footer(canvas, _document):
+    canvas.saveState()
+    canvas.setFont("InvoiceBold", 9)
+    canvas.drawString(12 * mm, 9 * mm, "Учебный документ. Оплате не подлежит.")
+    canvas.restoreState()
 
 
 def render(invoice, output):
     issue = date.fromisoformat(invoice["date"][:10])
-    title = f"Счет на оплату № {invoice['number']} от {issue.day} {MONTHS[issue.month - 1]} {issue.year} г."
+    training = invoice.get("training", False)
+    label = "Учебный счёт" if training else "Счет на оплату"
+    title = f"{label} № {invoice['number']} от {issue.day} {MONTHS[issue.month - 1]} {issue.year} г."
     frame = Frame(12 * mm, 15 * mm, 174 * mm, A4[1] - 32.5 * mm,
                   topPadding=0, rightPadding=0, bottomPadding=0, leftPadding=0)
-    document = BaseDocTemplate(output, pagesize=A4, title=title, invariant=True,
-                               pageTemplates=[PageTemplate(frames=[frame])])
+    template = PageTemplate(frames=[frame], **({"onPage": training_footer} if training else {}))
+    document = BaseDocTemplate(output, pagesize=A4, title=title, invariant=True, pageTemplates=[template])
     details = [
         [paragraph("Поставщик\n(Исполнитель):", 9.5), paragraph(party_details(invoice["seller"]), bold=True)],
         [paragraph("Покупатель\n(Заказчик):", 9.5), paragraph(party_details(invoice["buyer"]), bold=True)],
         [paragraph("Основание:", 9.5), paragraph(invoice["contract"], bold=True)],
     ]
+    header = [] if training else [bank_table(invoice["seller"], invoice["bank"]), Spacer(1, 14)]
     document.build([
-        bank_table(invoice["seller"], invoice["bank"]),
-        Spacer(1, 14), paragraph(title, 14, bold=True), Spacer(1, 10),
+        *header, paragraph(title, 14, bold=True), Spacer(1, 10),
         HRFlowable(width=WIDTH, thickness=1.2, color=colors.black, hAlign="LEFT"),
         Spacer(1, 4), table(details, [26 * mm, 144 * mm], padding=3.5),
         Spacer(1, 4), items_table(invoice["lines"]),
