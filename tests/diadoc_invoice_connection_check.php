@@ -333,5 +333,15 @@ check_invoice_connection($terminalHistory['services'][0]['label']==='Хране�
     && !isset($terminalHistory['services'][0]['fieldLabel'])
     && $terminalHistory['serviceReview']==='revoked',
     'An accepted terminal revocation hides both the suggested field and its label');
+$terminalReading=['state'=>'recognized','services'=>[
+    ['label'=>'Хранение','amountMinor'=>150000,'fields'=>['BF'],'fieldLabel'=>'Хранение'],
+]];
+check_invoice_connection(diadoc_invoice_catalog_terminal_service_summary(['revoked'=>false]+$invoice,$terminalReading)
+    ===['serviceCount'=>1,'serviceMatchedCount'=>1,'serviceState'=>'recognized'],
+    'An active terminal invoice includes mapped services in its list summary');
+check_invoice_connection(diadoc_invoice_catalog_terminal_service_summary($invoice,$terminalReading)
+    ===['serviceCount'=>1,'serviceMatchedCount'=>0,'serviceState'=>'recognized'],
+    'A revoked terminal invoice keeps history in the list without advertising mappings');
+
 
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";
