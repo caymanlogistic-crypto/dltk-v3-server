@@ -3,7 +3,6 @@ const diadocDisplayDate=value=>value?.split('-').reverse().join('.');
 const diadocDateHintLabel=reading=>'По дате счёта'+(reading.invoiceDateToleranceDays ? ` (±${reading.invoiceDateToleranceDays} дней)` : '');
 const diadocTripLabel=result=>({
   found:result?.row ? `№${result.row}` : '',
-  possible:result?.row ? `Возможен №${result.row}` : '',
   old_period:'До 09.12.2026',date_review:'Проверить дату',date_missing:'Нет даты',
   container_missing:'Нет контейнера',ambiguous:'Несколько рейсов',not_found:'Не найден',
 }[result?.state]??'');
@@ -40,16 +39,21 @@ window.VitrineDiadocRenderTrips=(section,reading)=>{
   section.hidden=false;
 };
 
-window.VitrineDiadocRenderServices=(services,reading)=>{
+window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
   if (!services) return;
   services.hidden=true;
   if (!reading) return;
   const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
-  const rows=reading.services??[];
-  if (!rows.length && reading.state!=='review' && !reading.serviceReview) return;
+  const rows=(reading.services??[]).filter((_,index)=>matched===null || matched.rows?.services?.includes(index));
+  const rateRows=(reading.carrierRates??[]).filter((_,index)=>matched===null || matched.rows?.carrierRates?.includes(index));
+  if (matched===null && !rows.length && !rateRows.length && reading.state!=='review' && !reading.serviceReview) return;
+  const heading=services.querySelector('h3');
+  heading.dataset.originalTitle??=heading.textContent;
+  heading.textContent=matched===null ? heading.dataset.originalTitle : 'Услуги по рейсам новой базы';
   const list=services.querySelector('[data-diadoc-preview-service-list]');
   const note=services.querySelector('[data-diadoc-preview-service-note]');
-  const showTotal=Number.isFinite(reading.serviceInvoiceTotal) && !(rows.length===1 && rows[0].amountMinor===reading.serviceInvoiceTotal);
+  const showTotal=matched===null && Number.isFinite(reading.serviceInvoiceTotal) &&
+    !(rows.length===1 && rows[0].amountMinor===reading.serviceInvoiceTotal);
   note.textContent=[reading.serviceReview==='revoked' ? 'Счёт аннулирован' : '',
     showTotal ? `Итого по счёту ${currency.format(reading.serviceInvoiceTotal/100)}` : ''].filter(Boolean).join(' · ');
   note.hidden=!note.textContent;
@@ -65,7 +69,7 @@ window.VitrineDiadocRenderServices=(services,reading)=>{
     estimate.append(diadocDisplayDate(reading.invoiceDateHint),document.createElement('br'),source);
     return estimate;
   };
-  const rates=(reading.carrierRates??[]).map(rate=>diadocPreviewRow(['Ставка с выездом за МКАД',rate.container,dateOf(rate.date),
+  const rates=rateRows.map(rate=>diadocPreviewRow(['Ставка с выездом за МКАД',rate.container,dateOf(rate.date),
     currency.format(rate.amountMinor/100),mapping.transport,diadocTripLabel(rate.tripResult),
     currency.format(rate.baseMinor/100)+' + '+currency.format(rate.extraMinor/100)],3));
   list.replaceChildren(...rates,...rows.map(service=>{
@@ -73,16 +77,17 @@ window.VitrineDiadocRenderServices=(services,reading)=>{
       : (mapping[service.type]??service.fields?.join(' / '));
     const difference=/^доплат[аы] без денежной разбивки$/iu.test(service.label);
     const sharedAmount=/общая сумма[^.]*контейнер|сумм по каждому контейнеру/iu.test(service.label+' '+(service.note??''));
-    const check=reading.serviceReview==='revoked' ? 'Аннулирован'
+    const check=reading.serviceReview==='revoked' ? 'Аннулирован' : service.amountMinor===0 ? 'Распознано'
       : service.type==='part_of_carrier_rate' ? 'В общей ставке' : difference ? 'Причина не указана'
       : sharedAmount ? 'Нет сумм по контейнерам'
       : !Number.isFinite(service.amountMinor) ? 'Нет суммы' : !fields ? 'Поле не найдено' : 'Распознано';
-    return diadocPreviewRow([difference ? 'Разница по рейсу' : service.label,service.container,
+    const tripReference=service.container || (service.transportReference ? 'ТРН '+service.transportReference : '');
+    return diadocPreviewRow([difference ? 'Разница по рейсу' : service.label,tripReference,
       service.dateConflict ? 'Даты расходятся' : dateOf(service.date,service.dateTo),
       Number.isFinite(service.amountMinor) ? currency.format(service.amountMinor/100) : '',fields,diadocTripLabel(service.tripResult),check],3);
   }));
-  if (!rows.length) {
-    const empty=diadocPreviewRow(['Услуги не распознаны']);
+  if (!rows.length && !rates.length) {
+    const empty=diadocPreviewRow([matched===null ? 'Услуги не распознаны' : 'Нет услуг по рейсам новой базы']);
     empty.firstElementChild.colSpan=7;
     list.append(empty);
   }
@@ -150,8 +155,9 @@ window.VitrineDiadocRenderServices=(services,reading)=>{
         files.append(row);
       }
       files.hidden=!files.children.length;
-      window.VitrineDiadocRenderTrips(trips,item.tripReading);
-      window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading);
+      const matched=opener.hasAttribute('data-diadoc-invoice-matched') ? item.matchedServices : null;
+      if (!matched) window.VitrineDiadocRenderTrips(trips,item.tripReading);
+      window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched);
       status.textContent=item.needsRegister ? 'Нужен реестр.' : (files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : '');
