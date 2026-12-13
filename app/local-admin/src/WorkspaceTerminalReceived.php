@@ -64,7 +64,7 @@ function terminal_received_recent_index(array $table,array $directory): array {
     $names=implode(',',array_fill(0,count($byName),'?'));
     $index=[];
     $rows=wquery("SELECT r.id,r.row_num,r.archived,rr.entry_id,r.values_json->>'$.E' AS location,
-        r.values_json->>'$.F' AS trip_date,r.values_json->>'$.H' AS container,r.values_json->>'$.A' AS raw_status,
+        r.values_json->'$.F' AS trip_date,r.values_json->>'$.H' AS container,r.values_json->>'$.A' AS raw_status,
         v.value AS edited_status,v.active AS status_edited,status_entry.name AS selected_status
         FROM records r LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='E'
         LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
@@ -73,7 +73,7 @@ function terminal_received_recent_index(array $table,array $directory): array {
         AND (rr.entry_id IN ($ids) OR (rr.entry_id IS NULL AND r.values_json->>'$.E' COLLATE utf8mb4_bin IN ($names)))",
         [$table['id'],...array_keys($byId),...array_keys($byName)]);
     foreach ($rows as $record) {
-        $date=terminal_invoice_date($record['trip_date']);
+        $date=terminal_invoice_date(json_decode($record['trip_date']??'null',true,4,JSON_THROW_ON_ERROR));
         if ($date===null || $date<TERMINAL_RECEIVED_FROM) continue;
         $container=terminal_invoice_container($record['container']);
         if ($container==='') continue;
@@ -216,6 +216,7 @@ function terminal_received_list(array $table,array $directory,string $search,int
             OR EXISTS (SELECT 1 FROM terminal_received_trips l WHERE l.document_id=d.id)
             OR REGEXP_LIKE(COALESCE(d.payload->>'$.Title',''),'[[:alpha:]]{4}[[:space:]-]*[[:digit:]]{7}'))";
     }
+    $chunkSize=$cutoff ? 500 : 100;
     do {
         $limit='';
         $range=[];
@@ -226,7 +227,7 @@ function terminal_received_list(array $table,array $directory,string $search,int
             $range=[$date,$date,$before];
         }
         $records=wquery(terminal_received_query($directory).$filter.$limit.
-            ' ORDER BY d.document_date DESC,d.id DESC LIMIT 100',[...$args,...$range])->fetchAll();
+            " ORDER BY d.document_date DESC,d.id DESC LIMIT $chunkSize",[...$args,...$range])->fetchAll();
         $byId=[];
         foreach ($records as $row) $byId[(int)$row['id']][]=$row;
         $links=[];
@@ -245,7 +246,7 @@ function terminal_received_list(array $table,array $directory,string $search,int
             $documents[]=$item;
             if (count($documents)===50) return ['documents'=>$documents,'nextBefore'=>$before];
         }
-    } while (count($records)===100);
+    } while (count($records)===$chunkSize);
     return ['documents'=>$documents,'nextBefore'=>null];
 }
 
