@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/IntegrationClients.php';
+require_once __DIR__.'/IntegrationIpReports.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const WORKSPACE_IP_REPORTS=[
@@ -20,24 +20,18 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
 ];
 
 function workspace_ip_reports_request(string $suffix=''): array {
+    require_once __DIR__.'/Integrations.php';
+    $settings=integrations_read()[INTEGRATION_IP_REPORTS_PROVIDER];
+    if ($settings['version']!==0) {
+        if (!$settings['enabled']) throw new ApiError('ip_reports_disabled','Интеграция ИП Яковлев приостановлена.',503);
+        return integration_ip_reports_get($settings['keys'],$suffix,true);
+    }
     $config=runtime_config();
-    $base=rtrim($config['IP_REPORTS_API_URL']??'','/');
-    $token=$config['IP_REPORTS_API_TOKEN']??'';
-    if ($base==='' || $token==='') {
+    $keys=['apiUrl'=>rtrim($config['IP_REPORTS_API_URL']??'','/'),'token'=>$config['IP_REPORTS_API_TOKEN']??''];
+    if ($keys['apiUrl']==='' || $keys['token']==='') {
         throw new ApiError('ip_reports_unconfigured','Подключение к отчётам ИП ещё не настроено.',503);
     }
-
-    $url=parse_url($base);
-    $localHosts=['127.0.0.1','[::1]'];
-    $allowLocal=in_array(parse_url($config['APP_URL'],PHP_URL_HOST),$localHosts,true)
-        && in_array($url['host']??null,$localHosts,true);
-    if (empty($url['host']) || ($url['path']??null)!=='/api/v1/reports'
-        || array_intersect(['user','pass','query','fragment'],array_keys($url))
-        || (($url['scheme']??null)!=='https' && !($allowLocal && ($url['scheme']??null)==='http'))
-        || !preg_match('/^[a-f0-9]{64}$/D',$token)) {
-        throw new ApiError('ip_reports_unconfigured','Проверьте серверное подключение к отчётам ИП.',503);
-    }
-    return integration_http_json('Источник отчётов ИП',$base.$suffix,null,['Authorization: Bearer '.$token],$allowLocal);
+    return integration_ip_reports_get($keys,$suffix,false);
 }
 
 function workspace_ip_reports_page(array $query,?callable $read=null): array {
@@ -63,7 +57,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
         }
         $reports=array_column($catalog['reports'],null,'id');
         if (!isset($reports[$report])) {
-            throw new ApiError('ip_report_unavailable','Источник пока не предоставил этот отчёт.',503);
+            throw new ApiError('ip_report_unlisted','Источник пока не предоставил этот отчёт.',503);
         }
         if (($reports[$report]['schema_version']??null)!==1) {
             throw new IntegrationServiceError('response','Неподдерживаемая версия отчёта.');
@@ -97,8 +91,11 @@ function workspace_ip_reports_page(array $query,?callable $read=null): array {
             throw new IntegrationServiceError('response','Некорректный ответ отчёта.');
         }
     } catch (IntegrationServiceError $error) {
-        $message=$error->kind==='credentials' ? 'Источник отклонил доступ к отчёту ИП.'
-            : 'Источник отчётов ИП временно недоступен. Обновите страницу позднее.';
+        $message=match ($error->kind) {
+            'credentials'=>'Источник отклонил доступ к отчёту ИП.',
+            'configuration'=>'Проверьте серверное подключение к отчётам ИП.',
+            default=>'Источник отчётов ИП временно недоступен. Обновите страницу позднее.',
+        };
         throw new ApiError('ip_report_unavailable',$message,503);
     }
 

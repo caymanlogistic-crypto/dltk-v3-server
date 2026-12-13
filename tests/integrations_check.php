@@ -62,7 +62,7 @@ try {
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
     $legacy=integrations_read();
-    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc']);
+    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -71,6 +71,7 @@ try {
     verify(integrations_status('mail',integrations_read()['mail'])['canCheck']===false,'Legacy store adds empty mail on read');
     verify(integrations_status('max',integrations_read()['max'])['saved']['token']===false,'Legacy store adds empty MAX on read');
     verify(integrations_status('diadoc',integrations_read()['diadoc'])['canCheck']===false,'Legacy store adds empty Diadoc on read');
+    verify(integrations_status('ip-reports',integrations_read()['ip-reports'])['canCheck']===false,'Legacy store adds empty IP on read');
     verify(file_get_contents($directory.'/integrations.enc')===$legacyEnvelope,'Legacy envelope is unmodified by read');
     $stored=file_get_contents($directory.'/integrations.enc');
     foreach ([$fakeToken,$fakeApiKey,$fakeSecret] as $credential) {
@@ -116,7 +117,7 @@ try {
 
     $previous=integrations_read();
     $legacy=$previous;
-    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc']);
+    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -248,7 +249,7 @@ try {
     verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
     $current=integrations_read();
     $legacy=$current;
-    unset($legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc']);
+    unset($legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports']);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -314,6 +315,49 @@ try {
         $rows=iterator_to_array(kontur_sync_transportations($fakeApiKey,$begin,$limit,$splitTransport),false);
         verify($rows===[$first,$second],'Capped and changing windows are both split without yielding partial pages');
     }
+    $ipUrl=INTEGRATION_IP_REPORTS_URL;
+    $ipToken=str_repeat('a',64);
+    foreach (['https://other.invalid/api/v1/reports',$ipUrl.'?token=secret','http://ui.89.208.213.14.sslip.io/api/v1/reports'] as $url) {
+        verify(!integration_ip_reports_field_valid('apiUrl',$url),'IP rejects unapproved origins, query and non-local HTTP');
+    }
+    verify(integration_ip_reports_field_valid('apiUrl','http://127.0.0.1:40971/api/v1/reports'),'IP test allows loopback API');
+    $ip=integrations_save('ip-reports',0,true,['apiUrl'=>$ipUrl,'token'=>$ipToken]);
+    $status=integrations_status('ip-reports',$ip);
+    verify($status['canCheck'] && !str_contains(json_encode($status),$ipToken),'IP connection status redacts credentials');
+    $calls=[];
+    $transport=static function(string $service,string $url,?array $payload,array $headers) use (&$calls,$ipToken,$ipUrl): array {
+        verify($service===INTEGRATION_IP_REPORTS_TITLE && $payload===null && $headers===['Authorization: Bearer '.$ipToken],
+            'IP checking only uses GET with scoped bearer credentials');
+        $calls[]=$url;
+        if ($url===$ipUrl) return ['api_version'=>1,'reports'=>[
+            ['id'=>'vacant-areas','schema_version'=>1],
+            ['id'=>'variable-expenses-part-one','schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-11']]]],
+        ]];
+        $expense=str_contains($url,'variable-expenses-part-one');
+        return ['api_version'=>1,'schema_version'=>1,'report_id'=>$expense ? 'variable-expenses-part-one' : 'vacant-areas',
+            'parameters'=>$expense ? ['month'=>'2026-11'] : [],'data'=>['currency'=>'RUB','as_of'=>'2026-12-13','rows'=>[],'totals'=>[]]];
+    };
+    $ipCheck=integrations_check('ip-reports',1,$transport)['lastCheck'];
+    verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===2
+        && $calls===[$ipUrl,$ipUrl.'/vacant-areas',$ipUrl.'/variable-expenses-part-one?month=2026-11'],
+        'IP checks the catalogue once and both report scopes');
+    $singleScope=static function(string $service,string $url,?array $payload,array $headers) use ($transport,$ipUrl): array {
+        $result=$transport($service,$url,$payload,$headers);
+        if ($url===$ipUrl) $result['reports']=array_slice($result['reports'],1);
+        return $result;
+    };
+    $partialIpCheck=integrations_check('ip-reports',1,$singleScope)['lastCheck'];
+    verify($partialIpCheck['outcome']==='forbidden'
+        && array_column($partialIpCheck['checks'],'outcome')===['forbidden','ok'],
+        'IP checks an available report even if the token lacks another report scope');
+    $rejected=integrations_check('ip-reports',1,static function() use ($ipToken): never {
+        throw new IntegrationServiceError('credentials',$ipToken,403);
+    })['lastCheck'];
+    verify($rejected['outcome']==='credentials' && $rejected['checks'][0]['http']===403 &&
+        !str_contains(json_encode($rejected),$ipToken),'IP connection failure keeps HTTP code without revealing tokens');
+    integrations_save('ip-reports',1,false,[]);
+    try { workspace_ip_reports_request(); throw new RuntimeException('Unexpected access while paused'); }
+    catch (ApiError $error) { verify($error->publicCode==='ip_reports_disabled','Pausing a managed IP connection blocks report requests'); }
     echo "Integration checks passed.\n";
 } finally {
     foreach (['runtime.ini','integrations.enc','integrations.key','integrations.lock'] as $name) {
