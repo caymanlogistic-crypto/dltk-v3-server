@@ -76,13 +76,47 @@
     find('error').hidden=!message;
   }
   if (root.hasAttribute('data-terminal-received')) {
+    const connectionView=root.hasAttribute('data-diadoc-invoices');
+    const packageLink=item=>link('Скачать комплект Диадока',endpoint({id:item.id,archive:'1',version:item.archiveVersion}));
+    if (connectionView && !search) {
+      if (!/^[1-9]\d*$/.test(id||'')) {
+        pageError('Входящий счёт терминала не найден.');
+        return;
+      }
+      async function loadSource() {
+        const status=find('file-status');
+        status.hidden=false;
+        status.textContent='Загружаем файлы счёта…';
+        pageError();
+        try {
+          const item=await send({id});
+          const title=find('title');
+          title.textContent=item.number ? 'Счёт №'+item.number : item.title||'Счёт терминала';
+          find('meta').textContent=[item.terminal,date(item.date)].join(' · ');
+          const files=find('files');
+          files.replaceChildren(...item.files.map(file=>link(file.original ? 'Скачать счёт · '+file.name : file.name,
+            endpoint({id:item.id,file:file.index,version:item.archiveVersion}))));
+          if (item.archivedDocument && item.archiveVersion) files.append(packageLink(item));
+          files.hidden=!files.childElementCount;
+          status.hidden=Boolean(files.childElementCount);
+          if (!status.hidden) status.textContent='Ожидает загрузки оригинала из Диадока.';
+          if (document.activeElement===document.body) title.focus();
+        } catch (error) {
+          status.hidden=true;
+          pageError(error.message);
+        }
+      }
+      find('retry').addEventListener('click',loadSource);
+      void loadSource();
+      return;
+    }
     const dialog=find('received-picker');
-    const form=dialog.querySelector('form');
-    const confirm=form.querySelector('[value="confirm"]');
+    const form=dialog?.querySelector('form');
+    const confirm=form?.querySelector('[value="confirm"]');
     const tripSearch=find('trip-search');
     const tripOptions=find('trip-options');
     const hint=find('trip-hint');
-    const recent=params.get('current')==='1';
+    const recent=!connectionView && params.get('current')==='1';
     const showMore=find('more');
     let items=[],nextBefore,opened,selected,tripTimer;
     const tripLabel=trip=>`№${trip.row} · ${date(trip.date)} · ${trip.container}`;
@@ -95,15 +129,26 @@
         trips.append(node('span',(trip.linked ? 'Привязан ' : 'Подходит ')+tripLabel(trip)));
       }
       if (linked.length+candidates.length>3) trips.append(node('span','Ещё '+(linked.length+candidates.length-3)));
-      const choose=button(linked.length ? 'Привязки' : 'Выбрать рейс',()=>openTripPicker(item,choose));
-      choose.id='terminal-received-trip-'+item.id;
-      trips.append(choose);
+      if (!connectionView) {
+        const choose=button(linked.length ? 'Привязки' : 'Выбрать рейс',()=>openTripPicker(item,choose));
+        choose.id='terminal-received-trip-'+item.id;
+        trips.append(choose);
+      }
       const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
-      const label=[item.type,number,item.title].filter(Boolean).join(' · ');
-      const original=new URL(root.dataset.archive,location.href);
-      original.searchParams.set('id',item.id);
+      const description=[number,item.title].filter(Boolean).join(' · ');
+      const label=connectionView ? description||'Счёт без номера' : [item.type,description].filter(Boolean).join(' · ');
+      const source=connectionView ? link(label,endpoint({id:item.id,q:filter.value.trim(),layoutScope:params.get('layoutScope')},true)) : label;
+      if (connectionView) source.id='terminal-received-document-'+item.id;
       const files=node('div','','vitrine-catalog-actions');
-      if (item.archivedDocument) files.append(link('Архив',original));
+      if (item.archivedDocument) {
+        if (connectionView) {
+          if (item.archiveVersion) files.append(packageLink(item));
+        } else {
+          const original=new URL(root.dataset.archive,location.href);
+          original.searchParams.set('id',item.id);
+          files.append(link('Архив',original));
+        }
+      }
       if (item.invoiceId) {
         const invoice=new URL(root.dataset.savedInvoices,location.href);
         invoice.searchParams.set('id',item.invoiceId);
@@ -116,7 +161,7 @@
       const status=linked.length ? 'Рейс привязан' : candidates.length>1 ? 'Несколько вариантов'
         : candidates.length ? 'Рейс предложен' : item.recognized ? 'Рейс не найден'
           : item.archivedDocument ? 'Ожидает распознавания' : 'Архив загружается';
-      return row(index+1,[date(item.date),label,item.terminal,item.containers.join(', ')||'—',trips,status,files]);
+      return row(index+1,[date(item.date),source,item.terminal,item.containers.join(', ')||'—',trips,status,files]);
     }
 
     async function loadReceived(before=null,restore=null) {
@@ -130,13 +175,19 @@
         if (key!==request || q!==filter.value.trim()) return;
         items=before ? [...items,...data.documents] : data.documents;
         nextBefore=data.nextBefore;
-        setRows(items.map(receivedRow),recent ? 'Документы с рейсами с 09.12.2026 не найдены.' : 'Входящие документы терминалов не найдены.');
+        const emptyMessage=connectionView ? 'Счета терминалов не найдены.'
+          : recent ? 'Документы с рейсами с 09.12.2026 не найдены.' : 'Входящие документы терминалов не найдены.';
+        setRows(items.map(receivedRow),emptyMessage);
         find('pagination').hidden=!nextBefore;
         const url=new URL(location.href);
         if (q) url.searchParams.set('q',q); else url.searchParams.delete('q');
+        if (connectionView) url.searchParams.delete('from');
         history.replaceState(history.state,'',url);
-        find('cutoff').href=endpoint({q,layoutScope:params.get('layoutScope'),current:recent ? null : '1'},true);
-        if (restore) (document.getElementById('terminal-received-trip-'+restore)??filter).focus();
+        if (!connectionView) find('cutoff').href=endpoint({q,layoutScope:params.get('layoutScope'),current:recent ? null : '1'},true);
+        if (restore && (!connectionView || document.activeElement===document.body)) {
+          const target='terminal-received-'+(connectionView ? 'document-' : 'trip-')+restore;
+          (document.getElementById(target)??filter).focus();
+        }
       } catch (error) {
         if (key===request) pageError(error.message);
       } finally {
@@ -200,20 +251,20 @@
       } finally { saving=false; }
     }
 
-    form.addEventListener('submit',event=>{
+    form?.addEventListener('submit',event=>{
       if (saving || event.submitter?.value==='confirm' || !event.submitter) {
         event.preventDefault();
         if (document.activeElement===tripSearch) void reloadTrips();
         else void saveTrip(selected);
       }
     });
-    dialog.addEventListener('cancel',event=>{ if (saving) event.preventDefault(); });
-    dialog.addEventListener('close',()=>{
+    dialog?.addEventListener('cancel',event=>{ if (saving) event.preventDefault(); });
+    dialog?.addEventListener('close',()=>{
       clearTimeout(tripTimer);
       pickerRequest++;
       if (opener?.isConnected) opener.focus();
     });
-    tripSearch.addEventListener('input',()=>{
+    tripSearch?.addEventListener('input',()=>{
       pickerRequest++;
       selected=null;
       confirm.disabled=true;
@@ -221,7 +272,7 @@
       clearTimeout(tripTimer);
       tripTimer=setTimeout(reloadTrips,220);
     });
-    tripSearch.addEventListener('keydown',event=>{
+    tripSearch?.addEventListener('keydown',event=>{
       if (event.key!=='Enter' || event.isComposing) return;
       event.preventDefault();
       clearTimeout(tripTimer);
@@ -232,7 +283,7 @@
     showMore.addEventListener('click',()=>{ if (nextBefore) void loadReceived(nextBefore); });
     find('retry').addEventListener('click',()=>loadReceived());
     scope?.cleanup(()=>{clearTimeout(timer);clearTimeout(tripTimer);});
-    void loadReceived();
+    void loadReceived(null,connectionView ? params.get('from') : null);
     return;
   }
   function listRow(invoice,index,q) {

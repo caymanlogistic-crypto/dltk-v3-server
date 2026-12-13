@@ -165,7 +165,7 @@ try {
     }
     $tabIssue = $_GET['tabIssue'] ?? null;
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
-        && (in_array($path, ['/vitrine', '/vitrine/'], true)
+        && (in_array($path, ['/vitrine', '/vitrine/', '/diadoc-invoices'], true)
             || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
         $tabMessageEmbedded = $path !== '/workspace' && isset($_GET['quickCatalog']);
         if ($tabMessageEmbedded) {
@@ -204,6 +204,30 @@ try {
         header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
         return;
     }
+    if (in_array($path,['/diadoc-invoices','/api/diadoc-invoices'],true)) {
+        require_once __DIR__.'/src/WorkspaceCrone.php';
+        require_once __DIR__.'/src/WorkspaceDiadocInvoices.php';
+        require_once __DIR__.'/src/Vitrine.php';
+        crone_require_admin();
+        $bucket=$_GET['tab']??'carriers';
+        if (!in_array($bucket,['carriers','terminals'],true)) {
+            throw new ApiError('not_found','Вкладка счетов Диадока не найдена.',404);
+        }
+        header('Cache-Control: no-store');
+        if ($bucket==='carriers') {
+            $GLOBALS['workspaceCarrierInvoicesView']=true;
+            require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
+            $table=workspace_carrier_registers_access();
+            if ($path==='/api/diadoc-invoices') carrier_inbox_api($table,invoiceConnection:true);
+            $_GET['tab']='incoming';
+            render_vitrine(carrierRegisterView:true,diadocInvoiceTab:$bucket);
+        } else {
+            require_once __DIR__.'/src/WorkspaceTerminalReceived.php';
+            if ($path==='/api/diadoc-invoices') terminal_received_api(invoiceConnection:true);
+            render_vitrine(terminalInvoiceView:true,terminalReceivedView:true,diadocInvoiceTab:$bucket);
+        }
+        return;
+    }
     if($path==='/api/vitrine/directory-excel') { require __DIR__.'/src/Vitrine.php'; workspace_directory_excel_endpoint(); }
     if($path==='/api/vitrine/terminal-tariff-excel') {
         require __DIR__.'/src/WorkspaceTerminalTariffExcel.php';
@@ -221,7 +245,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/diadoc-invoices','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

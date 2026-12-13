@@ -18,7 +18,7 @@ function workspace_carrier_registers_access(): array {
     return $table;
 }
 
-function workspace_carrier_register_grid(array $table): array {
+function workspace_carrier_register_grid(array $table,bool $invoiceConnection=false): array {
     $tab=workspace_carrier_register_tab();
     $labels=match ($tab) {
         'incoming'=>['A'=>'Документ','B'=>'Дата в Диадоке','C'=>'Перевозчик','D'=>'Вид документа','E'=>'Возможный рейс','F'=>'Распознавание'],
@@ -29,7 +29,8 @@ function workspace_carrier_register_grid(array $table): array {
     };
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
-    $slug=match ($tab) {'incoming'=>'carrier-received-inbox','invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
+    $slug=$invoiceConnection ? 'diadoc-invoice-carriers'
+        : match ($tab) {'incoming'=>'carrier-received-inbox','invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
     return ['id'=>$table['id'],'slug'=>$slug,'sourceTable'=>'vyvoz',
         'directoryKey'=>$slug,'title'=>match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
         'columns'=>$columns];

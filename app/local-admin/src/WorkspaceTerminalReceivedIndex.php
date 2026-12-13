@@ -55,10 +55,10 @@ function terminal_received_document_text(array $file): string {
     } finally { unlink($path); }
 }
 
-function terminal_received_index(array $directory,int $limit): int {
+function terminal_received_index(array $directory,int $limit,bool $invoiceConnection=false): int {
     if (!$directory) return 0;
     if ($limit<1 || $limit>500) throw new InvalidArgumentException('Invalid index batch limit');
-    $rows=wquery(terminal_received_query($directory)." AND m.archive_version IS NOT NULL
+    $rows=wquery(terminal_received_query($directory,$invoiceConnection)." AND m.archive_version IS NOT NULL
         AND (e.document_id IS NULL OR e.retry_at<=UTC_TIMESTAMP())
         ORDER BY d.document_date DESC,d.id DESC LIMIT $limit",array_keys($directory))->fetchAll();
     $processed=0;
@@ -98,7 +98,7 @@ function terminal_received_index(array $directory,int $limit): int {
     return $processed;
 }
 
-function terminal_received_tick(int $limit=12,bool $refresh=false,bool $offline=false): array {
+function terminal_received_tick(int $limit=12,bool $refresh=false,bool $offline=false,bool $invoiceConnection=false): array {
     $lock='dltk.terminals.incoming.'.substr(hash('sha256',runtime_config()['DB_NAME']),0,30);
     if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) return ['status'=>'busy'];
     try {
@@ -116,7 +116,7 @@ function terminal_received_tick(int $limit=12,bool $refresh=false,bool $offline=
             catch (IntegrationServiceError $error) { $partnerError=$error->kind; }
         }
         return ['status'=>$partnerError===null ? 'ok' : 'partial','partners'=>$boxes,
-            'indexed'=>terminal_received_index($directory,$limit),'partnerError'=>$partnerError];
+            'indexed'=>terminal_received_index($directory,$limit,$invoiceConnection),'partnerError'=>$partnerError];
     } finally {
         wquery('SELECT RELEASE_LOCK(?)',[$lock]);
     }
