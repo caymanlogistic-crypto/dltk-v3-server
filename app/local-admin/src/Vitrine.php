@@ -1032,6 +1032,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
             require_once __DIR__.'/WorkspaceIpReports.php';
             $ipReport=workspace_ip_reports_page($_GET);
+        } elseif ($directory==='database-dumps') {
+            $data['table']=['id'=>0,'slug'=>'database-dumps','title'=>'Дамп БД','directoryKey'=>'database-dumps','columns'=>[]];
+            $data['dumpGroup']=database_dump_group();
+            $data['dumps']=database_dump_page($data['dumpGroup']);
         } elseif ($billingView) {
             require_once __DIR__.'/WorkspaceTripBilling.php';
             $data=trip_billing_page($_GET);

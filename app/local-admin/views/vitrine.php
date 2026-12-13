@@ -21,6 +21,7 @@ $invoiceTemplatesView=$invoiceTemplatesView??false;
 $directory = $directory ?? null;
 $isIntegrationDirectory = $directory==='integrations';
 $isCroneDirectory = $directory==='crone';
+$isDatabaseDumpDirectory = $directory==='database-dumps';
 $isOnecData = $directory==='onec-data';
 $isKonturData = $directory==='kontur-data';
 $isDiadocData = $directory==='diadoc-data';
@@ -51,7 +52,7 @@ $showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive'];
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
-    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','onec-data'=>'Данные 1С','kontur-data'=>'Контур.Логистика','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
+    ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','database-dumps'=>'Дамп БД','onec-data'=>'Данные 1С','kontur-data'=>'Контур.Логистика','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
 $managementTable = $currentTable['sourceTable'] ?? ($directory ? 'vyvoz' : $currentTable['slug']);
 $directoryUrl = $catalogGrid ? '/vitrine?catalog='.$directory.match ($directory) {
     'entries','terminal-discounts' => '&id='.$catalogGrid['id'],
@@ -161,7 +162,7 @@ $ipReportsView=$ipReportsView??false;
 $showIpReportsMenu=workspace_role_matrix_can('ip.reports.view');
 $showRoleMatrix=workspace_role_matrix_is_admin();
 $showOnecMenu=in_array('superadmin',workspace_current_role_codes(),true);
-$isSystemDirectory = $isCroneDirectory || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
+$isSystemDirectory = $isCroneDirectory || $isDatabaseDumpDirectory || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
 $showActivityMenu = workspace_role_matrix_can('activity.top');
@@ -307,6 +308,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1&opening-steps=1')) ?>"></script><?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&invoice-template-layout=2')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=feedback-tickets'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <?php if ($isDatabaseDumpDirectory && ($_GET['unavailable']??null)==='1'): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-database-dumps.js')) ?>"></script><?php endif; ?>
   <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-tickets.js?v=attachments-highlight&reopen=1&close-message=2')) ?>"></script>
   <?php endif; ?>
@@ -449,6 +451,8 @@ if ($tripViewFragment) ob_start();
     <?php require __DIR__.'/vitrine-role-access.php'; ?>
     <?php elseif (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
+    <?php elseif ($isDatabaseDumpDirectory): ?>
+    <?php require __DIR__.'/vitrine-database-dumps.php'; ?>
     <?php elseif ($invoiceTemplatesView): ?>
     <?php require __DIR__.'/vitrine-invoice-templates.php'; ?>
     <?php elseif ($terminalInvoiceView): ?>

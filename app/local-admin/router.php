@@ -88,6 +88,11 @@ try {
         integrations_route($path);
         return;
     }
+    if (in_array($path,['/system/database-dumps','/system/database-dumps/download'],true)) {
+        require_once __DIR__.'/src/WorkspaceDatabaseDumps.php';
+        database_dump_route($path);
+        return;
+    }
     if (in_array($path,['/onec-data','/system/crone','/api/system/crone'],true)) {
         require_once __DIR__.'/src/WorkspaceOnecPages.php';
         onec_pages_route($path);
@@ -266,7 +271,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/accounting/invoice-templates','/carrier-registers','/carrier-invoices','/terminal-invoices','/diadoc-invoices','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/accounting/invoice-templates','/carrier-registers','/carrier-invoices','/terminal-invoices','/diadoc-invoices','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone','/system/database-dumps'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

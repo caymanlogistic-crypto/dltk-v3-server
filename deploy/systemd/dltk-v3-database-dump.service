@@ -1,0 +1,15 @@
+[Unit]
+Description=Run the DLTK database dump when scheduled in CRONE
+After=mysql.service
+ConditionPathExists=/srv/dltk-v3-test/current/tools/backup_database.php
+
+[Service]
+Type=oneshot
+User=dltk-v3-test
+Group=dltk-v3-test
+Environment=DLTK_CONFIG_FILE=/srv/dltk-v3-test/shared/runtime.ini
+Environment=DLTK_DB_DUMP_CNF=/srv/dltk-v3-test/shared/database-dump.cnf
+ExecStart=/usr/bin/php8.4 /srv/dltk-v3-test/current/tools/backup_database.php
+TimeoutStartSec=45min
+UMask=0077
+NoNewPrivileges=true
