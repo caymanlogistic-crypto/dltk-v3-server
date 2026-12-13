@@ -14,10 +14,6 @@ function carrier_inbox_require(): void {
     if (!carrier_inbox_available()) throw new ApiError('forbidden','Полученные счета доступны суперадминистратору.',403);
 }
 
-function carrier_inbox_partner_expr(string $alias='d'): string {
-    return "LOWER(REPLACE(SUBSTRING_INDEX($alias.payload->>'$.CounteragentBoxId','@',1),'-',''))";
-}
-
 function carrier_inbox_directory(): array {
     $entries=[];
     $byInn=[];

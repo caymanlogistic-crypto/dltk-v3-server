@@ -13,6 +13,10 @@ const DIADOC_INVOICE_CONNECTION_TITLE='^[[:space:]]*Сч[её]т([[:space:]_.-]+
 
 const DIADOC_INVOICE_EXCLUSION_PREFIX='diadoc-invoice-ignore:';
 
+function carrier_inbox_partner_expr(string $alias='d'): string {
+    return "LOWER(REPLACE(SUBSTRING_INDEX($alias.payload->>'$.CounteragentBoxId','@',1),'-',''))";
+}
+
 function diadoc_invoice_exclusions(): array {
     return array_fill_keys(wquery('SELECT `key` FROM workspace_meta WHERE `key` LIKE ?',
         [DIADOC_INVOICE_EXCLUSION_PREFIX.'%'])->fetchAll(PDO::FETCH_COLUMN),true);
