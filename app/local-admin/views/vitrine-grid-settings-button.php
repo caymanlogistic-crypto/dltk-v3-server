@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 $tripSettings=$isAvtovyvoz??false;
-$viewSettings=$tripSettings || ($showTerminalViews??false) || ($isOnecData??false) || ($isKonturData??false);
+$viewSettings=$tripSettings || ($showTerminalViews??false) || ($isOnecData??false) || ($isKonturData??false)
+    || !empty($diadocInvoiceTab);
 $settingsLabel='Настройки «'.($settingsViewLabel??$currentTable['title']).'»';
 ?>
 <button type="button" class="btn btn-icon <?= $viewSettings ? 'vitrine-tariff-back' : 'btn-secondary vitrine-excel-button' ?>"
