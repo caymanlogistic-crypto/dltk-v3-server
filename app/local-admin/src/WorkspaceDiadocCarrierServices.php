@@ -47,9 +47,13 @@ function diadoc_carrier_rate_proposals(array $reading): array {
         $amount=$service['amountMinor']??null;
         if (!preg_match('/^[A-Z]{4}[0-9]{7}$/D',$container)) continue;
         $ambiguous=false;
-        $labelDate=$date===null ? diadoc_carrier_invoice_position_date($service['label']??'',$ambiguous) : null;
-        if ($ambiguous || $labelDate!==null || $dateTo!==$date) {
-            $uncertainDates[$container][]=$dateTo<$date ? [null,null] : [$date??$labelDate,$dateTo??$labelDate];
+        $labelDate=diadoc_carrier_invoice_position_date($service['label']??'',$ambiguous);
+        if ($ambiguous || ($labelDate!==null && $labelDate!==$date)) {
+            $uncertainDates[$container][]=[null,null];
+            continue;
+        }
+        if ($dateTo!==$date) {
+            $uncertainDates[$container][]=$dateTo<$date ? [null,null] : [$date,$dateTo];
             continue;
         }
         if ($date===null) $undatedContainers[$container]=true;
