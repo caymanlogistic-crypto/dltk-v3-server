@@ -47,6 +47,16 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
+foreach (['trip.billing.view','trip.billing.prepare','trip.billing.issue'] as $permission) {
+    if (!workspace_role_matrix_effective($permission,['superadmin'],[])) {
+        throw new RuntimeException('Superadmin must retain access to trip billing.');
+    }
+    foreach (array_keys(workspace_role_matrix_roles()) as $role) {
+        if ($role!=='superadmin' && workspace_role_matrix_effective($permission,[$role],[$permission=>[$role=>true]])) {
+            throw new RuntimeException('Trip billing visibility cannot be granted to '.$role);
+        }
+    }
+}
 foreach (workspace_international_role_codes() as $role) {
     foreach (['trip.archive','trip.restore','trip.row-menu.archive','trip.row-menu.restore'] as $permission) {
         if (workspace_role_matrix_effective($permission,[$role],[])) {

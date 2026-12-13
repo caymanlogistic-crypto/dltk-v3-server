@@ -198,6 +198,7 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
     $definition=workspace_role_matrix_definitions()[$permission]??null;
     if ($definition===null) throw new LogicException('Unknown role permission: '.$permission);
     if ($permission==='account.logout') return true;
+    if (workspace_role_matrix_billing_locked($permission,$role)) return false;
     if (in_array($role,[WORKSPACE_INTERNATIONAL_LOGIST,WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST],true)) {
         return in_array($permission,['trip.main','trip.edit','status.trips','display.personal','display.colors',
             'display.lines','display.width','colors.personal'],true);
@@ -208,6 +209,10 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
     }
     return $overrides[$permission][$role]??($role==='superadmin' || $definition[1]===null ||
         in_array($role,$definition[1],true));
+}
+
+function workspace_role_matrix_billing_locked(string $permission,string $role): bool {
+    return $role!=='superadmin' && str_starts_with($permission,'trip.billing.');
 }
 
 function workspace_role_matrix_effective(string $permission,array $roles,array $overrides): bool {
@@ -314,6 +319,9 @@ function workspace_role_matrix_save(array $body): array {
         }
         foreach ($values as $role=>$value) {
             if (!isset($roles[$role]) || !is_bool($value)) throw new ApiError('invalid_permissions','Неизвестная роль или отметка.');
+            if ($value && workspace_role_matrix_billing_locked($permission,$role)) {
+                throw new ApiError('forbidden','Выставление счетов доступно только суперадмину.',403);
+            }
         }
     }
     $_SERVER['DLTK_UNDO_REQUEST']=true;

@@ -180,6 +180,10 @@ function workspace_history_catalog_requisites(mixed $value): mixed {
 
 function workspace_history_event(array $r,bool $fleetDocuments,bool $perService=false): ?array {
     if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))return null;
+    if ($r['category']==='client_invoice' && in_array($r['action'],['save_trip_invoice_draft',
+        'refresh_trip_invoice_requisites','trip_invoice_onec','trip_invoice_diadoc',
+        'rollback_trip_invoice_onec','rollback_trip_invoice_diadoc'],true)
+        && !workspace_role_matrix_can('trip.billing.view')) return null;
     if ($r['category']==='trip-etrn-issuer' && (!workspace_role_matrix_can('trip.etrn')
         || !workspace_history_field_visible($r,'AA') || !workspace_history_field_visible($r,'DX'))) return null;
     if ($r['field_key'] !== null && $r['table_id'] && !workspace_history_field_visible($r,$r['field_key'])) return null;

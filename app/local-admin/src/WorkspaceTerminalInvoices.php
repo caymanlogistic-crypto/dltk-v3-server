@@ -158,7 +158,8 @@ function terminal_invoice_trip_matches(array $trip,array $line,bool $automatic):
 }
 
 function terminal_invoice_client_bills(array $table,array $ids): array {
-    if (!$ids || !(terminal_invoice_visible($table,'CY') || terminal_invoice_visible($table,'CZ'))) return [];
+    if (!$ids || !workspace_role_matrix_can('trip.billing.view')
+        || !(terminal_invoice_visible($table,'CY') || terminal_invoice_visible($table,'CZ'))) return [];
     if (!wquery("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
         AND TABLE_NAME='trip_client_billing_claims'")->fetchColumn()) return [];
     require_once __DIR__.'/WorkspaceTripBilling.php';
@@ -226,7 +227,7 @@ function terminal_invoice_project_trips(array $table,array $records,bool $billin
                 : (terminal_invoice_visible($table,'CZ') && $actual['known'] ? $actual['amount'] : null),
             'clientInvoiceNumber'=>$actual===null ? (($values['CY']??'')!=='' ? $values['CY'] : null)
                 : (terminal_invoice_visible($table,'CY') ? implode(', ',array_keys($actual['numbers'])) : null),
-            'billingLabel'=>$canBill && !trip_billing_transport_enabled() ? 'К подготовке счёта' : 'К выставлению клиенту',
+            'billingLabel'=>$canBill ? (trip_billing_transport_enabled() ? 'К выставлению клиенту' : 'К подготовке счёта') : null,
             'billingUrl'=>$canBill ? ($actual['url']??$links[0]['url']??app_url_path('/vitrine?'.http_build_query($billingArgs))) : null,
             'expectedMinor'=>workspace_trip_amount_minor($values['DD']??null),'serviceAmounts'=>$row['terminalItems']['terminal']??[],
             'providerInvoiceNumber'=>($values['DA']??'')!=='' ? $values['DA'] : null,
@@ -389,6 +390,7 @@ function terminal_invoice_detail(array $table,array $invoice,bool $suggestions=t
         }
     }
     $groupSearch=[];
+    $canSeeBilling=workspace_role_matrix_can('trip.billing.view');
     foreach ($lines as $index=>$line) {
         $id=$index+1;
         $tripId=(int)($assignments[$id]??0);
@@ -397,6 +399,7 @@ function terminal_invoice_detail(array $table,array $invoice,bool $suggestions=t
             foreach (['CY'=>'clientInvoiceNumber','CZ'=>'clientInvoiceMinor','DC'=>'clientExpectedMinor','DD'=>'expectedMinor'] as $field=>$property) {
                 if (!terminal_invoice_visible($table,$field)) $trip[$property]=null;
                 elseif ($field!=='DD' && isset($trips[$tripId])) $trip[$property]=$trips[$tripId][$property];
+                elseif (!$canSeeBilling && in_array($field,['CY','CZ'],true)) $trip[$property]=null;
             }
             $trip['billingUrl']=$trips[$tripId]['billingUrl']??null;
             $trip['billingLabel']=$trips[$tripId]['billingLabel']??null;

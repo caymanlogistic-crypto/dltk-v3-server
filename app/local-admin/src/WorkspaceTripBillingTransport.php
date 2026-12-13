@@ -14,8 +14,12 @@ function trip_billing_fixture_enabled(): bool {
 
 function trip_billing_demo_enabled(): bool {
     $runtime=runtime_config();
+    $app=parse_url($runtime['APP_URL']);
+    $local=in_array($app['host']??null,['localhost','127.0.0.1'],true);
+    $server=($app['scheme']??null)==='https' && ($_SERVER['HTTPS']??null)==='on'
+        && ($runtime['TRIP_BILLING_SERVER_DEMO']??'')==='1';
     return ($runtime['TRIP_BILLING_TRANSPORT']??'')==='onec-demo'
-        && in_array(parse_url($runtime['APP_URL'],PHP_URL_HOST),['localhost','127.0.0.1'],true)
+        && ($local || $server)
         && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di',$runtime['TRIP_BILLING_DIADOC_BOX_ID']??'')===1;
 }
 
