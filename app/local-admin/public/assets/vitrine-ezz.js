@@ -363,16 +363,16 @@
           sourceReview:control.reviewToken, verifiedFields:[...control.verifiedFields], data};
       const model = await request(dialog.dataset.endpoint, body);
       if (dialog.open) {
-        if (['ezz_pending','ezz_external_version'].includes(error.code)) {
-          control.awaitingSave = true;
-          control.model.remoteRefresh = true;
-        }
         render(dialog, model);
         const link = dialog.querySelector('[data-ezz-provider]');
         (link.hidden ? dialog.querySelector('[data-ezz-close]') : link).focus();
       }
     } catch (error) {
       if (dialog.open) {
+        if (['ezz_pending','ezz_external_version'].includes(error.code)) {
+          control.awaitingSave = true;
+          control.model.remoteRefresh = true;
+        }
         if (error.sourceChanges) {
           control.sourceChanges = error.sourceChanges;
           showSourceReview(dialog, error.sourceChanges, error.message);
