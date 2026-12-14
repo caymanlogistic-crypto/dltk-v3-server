@@ -4707,8 +4707,14 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 :is(#trip-etrn-dialog,#ezz-dialog) details > .vitrine-invoice-party-fields {
   display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
 }
-#trip-etrn-dialog [data-etrn-party-details] > .vitrine-invoice-party-fields {
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));
+#trip-etrn-dialog [data-etrn-party-row] {
+  display:grid;
+  grid-template-columns:minmax(0,1.45fr) repeat(2,minmax(0,.85fr)) minmax(0,1.55fr) minmax(0,1fr) minmax(0,1.25fr);
+}
+#trip-etrn-dialog [data-etrn-party-row] + [data-etrn-party-row] { border-block-start:1px solid var(--line-soft); }
+#trip-etrn-dialog [data-etrn-party-name] { display:block; line-height:var(--control-h); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media(max-width:760px) {
+  #trip-etrn-dialog [data-etrn-party-row] { grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr)); }
 }
 :is(#trip-etrn-dialog [data-etrn-progress],#ezz-dialog [data-ezz-progress]) {
   float:inline-end; margin-inline-start:8px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap;
