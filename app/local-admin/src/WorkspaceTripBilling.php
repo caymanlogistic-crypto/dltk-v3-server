@@ -371,7 +371,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $preset=['product'=>$product,'text'=>$printed['text'],'quantity'=>'1','unit'=>$line['unit'],
                 'price'=>$price,'vat'=>$vat,'included'=>true];
             $lines[$id.':'.$key]=['record'=>$id,'row'=>$number,'service'=>$key,'original'=>$amount,
-                'basis'=>hash('sha256',wjson([$preset,$amount])),'line'=>$preset];
+                'basis'=>hash('sha256',wjson([$preset,$amount])),'line'=>trip_billing_source_gross_line($preset,$amount)];
         }
         $documents=array_values(array_column($allClaims,null,'draft_id'));
         if (!$lines && !$documents && !$legacy && !$reason) $report('Нет услуг к выставлению','trip',$group==='terminal' ? 'BL' : 'X');
@@ -423,8 +423,30 @@ function trip_billing_draft(int $id,int $clientId,bool $lock=false): array {
     return $record;
 }
 
+function trip_billing_source_gross_line(array $line,?int $original): array {
+    unset($line['sourceGross']);
+    $vat=workspace_expense_vat_rate($line['vat']??null);
+    if ($original!==null && $original>0 && $vat!==null && preg_match('/^0{0,5}1(?:\.0{1,3})?$/D',$line['quantity']??'')
+        && workspace_trip_amount_minor($line['price']??null)===workspace_trip_gross_to_net_minor($original,(int)$vat)) {
+        $line['sourceGross']=$original;
+    }
+    return $line;
+}
+
+function trip_billing_source_gross_lines(array $lines,array $sources): array {
+    foreach ($lines as $index=>&$line) {
+        $line=trip_billing_source_gross_line($line,$sources[$index]['original']??null);
+    }
+    unset($line);
+    return $lines;
+}
+
 function trip_billing_details(array $record): array {
-    return json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
+    $details=json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
+    if (isset($details['lines'],$details['tripSources']) && in_array($record['onec_status']??null,['ready','rejected'],true)) {
+        $details['lines']=trip_billing_source_gross_lines($details['lines'],$details['tripSources']);
+    }
+    return $details;
 }
 
 function trip_billing_present(array $record): array {
@@ -496,8 +518,8 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
         $lines[]=$line;
     }
     unset($source);
-    $details['lines']=client_invoice_lines($lines);
     $details['tripSources']=array_values($sources);
+    $details['lines']=trip_billing_source_gross_lines(client_invoice_lines($lines),$details['tripSources']);
     return [$template['revision'],$details];
 }
 
@@ -668,6 +690,12 @@ function trip_billing_dispatch(array $table,array $client,int $id,string $provid
         // The fixture uses this transaction for admission, its ledger and the local outcome.
         // A network transport cannot take part in this transaction.
         $details=trip_billing_details($record);
+        if ($provider==='onec' && !$lookup) {
+            $stored=json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
+            if ($stored['lines']!==$details['lines']) {
+                wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
+            }
+        }
         $details['onecId']=$record['onec_id'];
         $details['onecNumber']=$record['onec_number'];
         $result=trip_billing_fixture($provider,$id,$record['request_key'],$details,$lookup,$token);
