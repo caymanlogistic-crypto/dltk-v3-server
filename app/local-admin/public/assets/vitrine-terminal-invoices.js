@@ -90,7 +90,7 @@
         status.textContent='Загружаем файлы счёта…';
         pageError();
         try {
-          const item=await send({id});
+          const item=await send({id,comparison:'1'});
           const title=find('title');
           title.textContent=item.number ? 'Счёт №'+item.number : item.title||'Счёт терминала';
           find('meta').textContent=[item.partyName,date(item.date),item.sellerInn ? 'ИНН '+item.sellerInn : null]
@@ -98,10 +98,10 @@
           const files=find('files');
           files.replaceChildren(...item.files.map(file=>link(file.original ? 'Скачать счёт · '+file.name : file.name,
             endpoint({id:item.id,file:file.index,version:item.archiveVersion}))));
-          if (item.archive && item.archiveVersion) files.append(packageLink(item));
+          if (item.rawArchive && item.archive && item.archiveVersion) files.append(packageLink(item));
           if (item.bundleUrl) files.append(link('Скачать счёт и реестр',item.bundleUrl));
           const matched=params.get('services')==='matched' ? item.matchedServices : null;
-          window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),item.serviceReading,matched);
+          window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),item.serviceReading,matched,item.rateComparison);
           files.hidden=!files.childElementCount;
           status.hidden=Boolean(files.childElementCount);
           if (!status.hidden) status.textContent='Ожидает загрузки оригинала из Диадока.';
@@ -157,13 +157,15 @@
         const matches=item.serviceCount>0 && item.serviceCount===item.serviceMatchedCount
           ? node('strong','Полное','vitrine-invoice-recognition-complete') : count;
         let matched='—';
-        if (item.newServiceCount) {
-          matched=link(`Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`,
+        if (item.newServiceCount || item.rateState==='posted') {
+          const label=item.newServiceCount ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Разнесено';
+          matched=link(label,
             endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope'),services:'matched'},true));
           matched.dataset.diadocInvoiceDocument=item.id;
           matched.dataset.diadocInvoiceTrips=title;
           matched.dataset.diadocInvoiceMatched='';
           matched.setAttribute('aria-haspopup','dialog');
+          window.VitrineDiadocMarkMatched(matched,item.rateFullyMatched);
         }
         let original=item.archive ? packageLink(item) : '—';
         if (item.archive && !item.rawArchive) {
@@ -173,8 +175,7 @@
           original.setAttribute('aria-haspopup','dialog');
         }
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
-          status,matches,matched,window.VitrineDiadocRateButton(item,title),original],
-          [],['A','B','C','D','E','F','H','I','J','G']);
+          status,matches,matched,original],[],['A','B','C','D','E','F','H','I','G']);
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);

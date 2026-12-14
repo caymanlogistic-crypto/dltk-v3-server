@@ -4303,14 +4303,20 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-status-dialog::backdrop { background:rgb(0 0 0 / .38); }
 .vitrine .vitrine-status-dialog[open] { display:flex; flex-direction:column; }
 .vitrine .vitrine-status-body { padding:16px; min-height:0; overflow:auto; }
-.vitrine .vitrine-diadoc-services-dialog { width:900px; }
+.vitrine .vitrine-diadoc-services-dialog { width:1400px; }
 .vitrine-diadoc-services { margin-block:12px; }
 .vitrine [data-diadoc-invoices] .vitrine-invoice-recognition-complete { color:var(--p-success); }
 .vitrine-diadoc-trips-table.registry-ui-data { min-width:0; table-layout:auto; }
-.vitrine-diadoc-services-table.registry-ui-data { min-width:760px; table-layout:auto; }
+.vitrine-diadoc-services-table.registry-ui-data { min-width:1020px; table-layout:auto; }
 .vitrine :is(.vitrine-diadoc-services-table,.vitrine-diadoc-trips-table) thead th { background:var(--tone-e3ded5); }
 .vitrine-diadoc-services-table :is(td:nth-child(2),td:nth-child(3)) { white-space:nowrap; }
 .vitrine-diadoc-services-table td { vertical-align:top; }
+.vitrine-diadoc-services-table td.registry-ui-number { white-space:nowrap; }
+.vitrine .vitrine-diadoc-preview-footer { flex-wrap:wrap; }
+@media (max-width:1100px) {
+  .vitrine-diadoc-services-table.registry-ui-data { min-width:920px; }
+  .vitrine-diadoc-services-table.registry-ui-data :is(th,td) { padding-inline:7px; }
+}
 .vitrine .vitrine-diadoc-services .table-scroll:focus-visible {
   outline:2px solid var(--accent); outline-offset:-2px;
 }
@@ -4615,12 +4621,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine :is([data-carrier-registers],[data-terminal-invoices],[data-carrier-received-inbox],[data-invoice-templates]) .vitrine-table .vitrine-cell-link:hover { color:var(--accent-hover); }
 .vitrine [data-diadoc-invoice-selector] .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
 .vitrine [data-diadoc-invoice-selector] .vitrine-cell-link:hover { color:var(--accent-hover); }
-.vitrine .vitrine-table .vitrine-diadoc-rate-action { padding:0; border:0; background:none; font:inherit; font-weight:700; cursor:pointer; }
-.vitrine .vitrine-table .vitrine-diadoc-rate-action:is([data-rate-state="matched"],[data-rate-state="posted"]) { color:var(--p-success); }
-.vitrine .vitrine-table .vitrine-diadoc-rate-action[data-rate-difference],
+.vitrine .vitrine-table .vitrine-cell-link[data-diadoc-invoice-matched].vitrine-invoice-recognition-complete { color:var(--p-success); font-weight:700; }
 .vitrine [data-diadoc-rate-error] { color:var(--p-error); }
-.vitrine .vitrine-table .vitrine-diadoc-rate-action:focus-visible { outline:2px solid var(--p-accent); outline-offset:2px; }
-.vitrine [data-diadoc-rate-preview] .registry-ui-secondary { display:inline-block; white-space:normal; }
 .vitrine a[data-terminal-price-link][data-terminal-price-open]:hover { color:var(--accent-hover); }
 .vitrine [data-terminal-price-link] > span {
   display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
