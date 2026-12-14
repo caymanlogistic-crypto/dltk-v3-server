@@ -9,6 +9,7 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'unloading'=>'«Основное» → K «Выгрузка»',
     'planDate'=>'«Основное» → C «Слот», F «Дата» и G «Время»',
     'container'=>'«Основное» → H «Номер ктк» и I «Тип»',
+    'containerCatalog'=>'Справочник «Типы контейнеров»',
     'cargo'=>'«Основное» → AI «Вес груза (нетто)», AJ «Места», AK «Характеристики» и I «Тип»',
     'shipper'=>'Настройки организации-отправителя',
     'vehicle'=>'Типовые требования к перевозке по данным груза',
@@ -40,8 +41,12 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         }
     }
     $data=workspace_ezz_initial_fields($table,$trip,$row,$details);
+    $containerDimensions=workspace_ezz_trip_container_dimensions($table,$row);
+    $containerType=trim((string)($values['I']??''));
     $containerPlaces=isset($visible['AJ']) ? workspace_ezz_container_place_choices(vitrine_container_input((string)($values['H']??'')),
-        trim((string)($values['I']??'')),trim((string)($values['AJ']??''))) : [];
+        $containerType,trim((string)($values['AJ']??'')),$containerDimensions) : [];
+    $defaultPlace=$data['cargoPlaces']==='1' ? array_column($containerPlaces,null,'id')[$containerType.'-2.591']??null : null;
+    if ($defaultPlace) $data+=$defaultPlace['fields'];
     $carrierIdentity=[$trip['carrier_id'],$values['S']??null];
     $carrierKpp=$data['carrierInn']==='' ? '' : workspace_carrier_entry_details((int)$trip['carrier_id'])['kpp'];
     $contractParties=['carrier'=>(int)$trip['carrier_id'],'carrierInn'=>$data['carrierInn'],
@@ -66,7 +71,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         }
     }
     $archiveCarrierFields=array_keys($notes);
-    $vehicleDefaults=workspace_ezz_vehicle_defaults($data);
+    $vehicleDefaults=workspace_ezz_vehicle_defaults($data,$containerDimensions['volume']??'');
     $data+=$vehicleDefaults;
     if ($vehicleDefaults) $notes['vehicleType']='Типовые требования из отправленных ЭЗЗ. Сверьте с условиями рейса.';
     $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
@@ -77,6 +82,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
             $selection,$details],
         'planDate'=>[$values['F']??null,$trip['values']['F']??null,$values['C']??null,$values['G']??null],
         'container'=>[$values['H']??null,$trip['values']['H']??null,$values['I']??null],
+        'containerCatalog'=>$containerDimensions,
         'cargo'=>$fromFields(WORKSPACE_EZZ_CARGO_FIELDS),
         'shipper'=>$fromFields(WORKSPACE_EZZ_SHIPPER_FIELDS),
         'vehicle'=>$vehicleDefaults,
@@ -100,7 +106,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         'archiveCarrierFields'=>$archiveCarrierFields,
         'vehicleDefaults'=>$vehicleDefaults,
         'contractParties'=>$contractParties,'containerProfiles'=>array_column($containerPlaces,'fields','id')],
-        'containerPlaces'=>$containerPlaces,'notes'=>$notes,'context'=>['slot'=>(string)($values['C']??''),'time'=>(string)($values['G']??''),
+        'containerPlaces'=>$containerPlaces,'defaultPlace'=>$defaultPlace,'notes'=>$notes,'context'=>['slot'=>(string)($values['C']??''),'time'=>(string)($values['G']??''),
             'containerType'=>(string)($values['I']??'')]];
 }
 
@@ -125,7 +131,7 @@ function workspace_ezz_single_unload(array $table,array $row): ?array {
 function workspace_ezz_source_changes(mixed $submitted,array $current): array {
     $changes=[];
     foreach ($current as $key=>$revision) {
-        if ($key==='vehicle' && is_array($submitted) && !array_key_exists($key,$submitted)) continue;
+        if (in_array($key,['vehicle','containerCatalog'],true) && is_array($submitted) && !array_key_exists($key,$submitted)) continue;
         if (!is_array($submitted) || ($submitted[$key]??null)!==$revision) {
             $changes[$key]=WORKSPACE_EZZ_SOURCE_GROUPS[$key];
         }
@@ -202,7 +208,7 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
     }
     $placesChanged=isset($changes['cargo'])
         && ($previous['cargo']['cargoPlaces']??null)!==($current['cargo']['cargoPlaces']??null);
-    if (isset($changes['container']) || $placesChanged) {
+    if (isset($changes['container']) || isset($changes['containerCatalog']) || $placesChanged) {
         $keys=$previous['selections']['cargoLength']['keys']??[];
         if ($keys===[]) {
             foreach ($previous['containerProfiles']??[] as $profile) {
@@ -301,6 +307,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
         'cargoPlaces'=>preg_match('/^[0-9]{1,4}$/D',$places) && (int)$places>0 ? $places : '',
         'cargoGross'=>$decimal($gross),'cargoNet'=>$decimal($net),
         'cargoPackaging'=>$container && in_array($type,['20','40'],true) ? 'CN' : '',
+        'cargoCondition'=>'Новое','divisibility'=>'Indivisible','distribution'=>'NotPossible',
         'points'=>[['address'=>$terminalAddress,'time'=>'']]];
     foreach ($details as $point) $fields['points'][]=['address'=>$point['address'],'time'=>''];
     if (count($fields['points'])===1) $fields['points'][]=['address'=>'','time'=>''];

@@ -234,6 +234,10 @@ function workspace_ezz_endpoint(string $method): never {
         && !$changes && ($state!=='draft' || !$errors) && $canPrepare
         ? workspace_ezz_provider_url($document) : null;
     $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика'));
+    $selectedSources=$saved['source']['selections']??[];
+    if (!$saved && $sources['defaultPlace']) {
+        $selectedSources['cargoLength']=['id'=>$sources['defaultPlace']['id'],'keys'=>WORKSPACE_EZZ_PLACE_DIMENSIONS];
+    }
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,'preview'=>$canPreview,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
@@ -245,7 +249,7 @@ function workspace_ezz_endpoint(string $method): never {
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
         'contractChoices'=>$showSources && in_array('superadmin',workspace_current_role_codes(),true)
             ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [],
-        'selectedSources'=>$canEdit ? (object)($saved['source']['selections']??[]) : (object)[],
+        'selectedSources'=>$showSources ? (object)$selectedSources : (object)[],
         'containerPlaceChoices'=>$showSources ? $sources['containerPlaces'] : [],
         'sourceNotes'=>(object)$notes,
         'history'=>workspace_ezz_history($id,$revision),
