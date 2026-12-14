@@ -620,6 +620,21 @@ function trip_billing_reserve(array $record): void {
     }
 }
 
+function trip_billing_verify_confirmed_totals(array $record,mixed $confirmed): void {
+    $lines=trip_billing_details($record)['lines'];
+    $current=client_invoice_totals($lines);
+    if ($confirmed===null) {
+        // Older tabs calculate totals from the rounded unit price without the source gross.
+        foreach ($lines as &$line) unset($line['sourceGross']);
+        unset($line);
+        $confirmed=client_invoice_totals($lines);
+    }
+    if ($current===null || !is_array($confirmed) || ($confirmed['gross']??null)!==$current['gross']
+        || ($confirmed['vat']??null)!==$current['vat']) {
+        throw new ApiError('billing_totals_changed','Сумма счёта или НДС изменились. Обновите страницу и заново подтвердите счёт.',409);
+    }
+}
+
 function trip_billing_prepare_submission(array $client,int $id,array $input,string $provider): array {
     return workspace_transaction(static function() use ($client,$id,$input,$provider): array {
         $record=trip_billing_draft($id,$client['id'],true);
@@ -639,8 +654,11 @@ function trip_billing_prepare_submission(array $client,int $id,array $input,stri
         $status=$record[$field];
         if ($status==='saved') return [$record,null];
         if ($record['busy']) throw new ApiError('billing_pending','Запрос ещё выполняется. Проверьте результат позже.',409);
-        if ($provider==='onec' && in_array($status,['ready','rejected'],true) && ($input['confirmed']??null)!==true) {
-            throw new ApiError('billing_confirmation','Подтвердите выставление счёта.');
+        if ($provider==='onec' && in_array($status,['ready','rejected'],true)) {
+            if (($input['confirmed']??null)!==true) {
+                throw new ApiError('billing_confirmation','Подтвердите выставление счёта.');
+            }
+            trip_billing_verify_confirmed_totals($record,$input['confirmedTotals']??null);
         }
         $token=bin2hex(random_bytes(16));
         wquery('UPDATE trip_client_billing SET lease_token=?,lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND

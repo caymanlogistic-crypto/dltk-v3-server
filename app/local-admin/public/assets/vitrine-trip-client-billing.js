@@ -631,7 +631,8 @@
         state.onec === 'saved' ? 'Проверяем черновик Диадока'
           : state.onec === 'pending' ? 'Проверяем счёт в 1С' : 'Создаём счёт в 1С',async()=>{
           const issue = state.onec !== 'saved';
-          if (issue) state = await request({action:'issue',onecOnly:true,id:state.id,revision:state.revision,confirmed:confirming});
+          if (issue) state = await request({action:'issue',onecOnly:true,id:state.id,revision:state.revision,
+            confirmed:confirming,confirmedTotals:state.totals});
           if (state.onec === 'saved' && (!issue || state.diadoc === 'ready')) {
             operationStep(1,state.diadoc === 'pending' ? 'Проверяем черновик Диадока' : 'Сохраняем черновик Диадока');
             state = await request({action:'diadoc',id:state.id,revision:state.revision});

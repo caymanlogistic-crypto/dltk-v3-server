@@ -66,6 +66,23 @@ $manual=trip_billing_source_gross_line(array_replace($roundedPrice,['price'=>'37
 if (isset($manual['sourceGross']) || client_invoice_totals([$manual])!==['net'=>'37','vat'=>'8,14','gross'=>'45,14']) {
     throw new RuntimeException('Changing the price must recalculate the total.');
 }
+
+$unconfirmedLine=array_replace($roundedPrice,['quantity'=>'2']);
+$readyRecord=['onec_status'=>'ready','details'=>json_encode(['lines'=>[$unconfirmedLine],
+    'tripSources'=>[['original'=>4500]]],JSON_THROW_ON_ERROR)];
+$readyTotals=client_invoice_totals(trip_billing_details($readyRecord)['lines']);
+trip_billing_verify_confirmed_totals($readyRecord,$readyTotals);
+foreach ([null,client_invoice_totals([$unconfirmedLine]),array_replace($readyTotals,['vat'=>'16,24']),false] as $staleTotals) {
+    try {
+        trip_billing_verify_confirmed_totals($readyRecord,$staleTotals);
+        throw new RuntimeException('Issuing must stop before creating an invoice with different gross or VAT.');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==409 || $error->publicCode!=='billing_totals_changed') throw $error;
+    }
+}
+$manualRecord=array_replace($readyRecord,['details'=>json_encode(['lines'=>[$manual],
+    'tripSources'=>[['original'=>4500]]],JSON_THROW_ON_ERROR)]);
+trip_billing_verify_confirmed_totals($manualRecord,null);
 $marked=client_invoice_text_markup('<контейнер> {контейнер} (примечание) {неизвестно} {дата рейса}');
 if ($marked!=='&lt;контейнер&gt; <strong class="vitrine-invoice-token">{контейнер}</strong> (примечание) {неизвестно} <strong class="vitrine-invoice-token">{дата рейса}</strong>') {
     throw new RuntimeException('Template display must escape literal text and mark only supported substitutions.');
