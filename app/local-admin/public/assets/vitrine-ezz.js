@@ -1,6 +1,7 @@
 (() => {
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
   const controls = new WeakMap();
+  const canChangeForm = model => model.editable || model.preview;
   const request = async (url, body) => {
     const options = {headers: {'Accept': 'application/json'}, cache: 'no-store'};
     if (body) {
@@ -29,6 +30,7 @@
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone']
   };
   const carrierContract = ['contractNumber','contractDate'];
+  const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
   const reviewHint = 'Сверьте обновлённое поле.';
   const requiredHint = 'Заполните поле.';
 
@@ -68,7 +70,9 @@
   function showState(dialog, model, opening = false) {
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      setStatus(dialog, [label, model.reason, model.sourceMessage].filter(Boolean).join(' · '));
+      const message = model.preview ? 'Предпросмотр · Ввод действует до закрытия'
+        : [label, model.reason, model.sourceMessage].filter(Boolean).join(' · ');
+      setStatus(dialog, message);
     }
     const link = dialog.querySelector('[data-ezz-provider]');
     link.hidden = !model.providerUrl || Boolean(controls.get(dialog).sourceChanges);
@@ -104,7 +108,7 @@
       const {filled,total} = counts.get(group);
       const complete = filled === total;
       const percent = complete ? 100 : Math.floor(100 * filled / total);
-      indicator.hidden = !model.editable;
+      indicator.hidden = !canChangeForm(model);
       indicator.textContent = percent + '%';
       indicator.setAttribute('aria-label', 'Заполнено ' + filled + ' из ' + total + ' обязательных полей, ' + percent + '%');
       indicator.classList.toggle('is-complete', complete);
@@ -120,6 +124,7 @@
       if (visibleIssue) first ??= item.field;
     }
     updateProgress(dialog);
+    for (const sync of controls.get(dialog).sourcePickers) sync();
     if (focus && first) {
       first.closest('details').open = true;
       first.focus();
@@ -131,9 +136,88 @@
     return index === undefined ? data[name] : data[name]?.[index]?.[fieldName];
   }
 
+  function appendSourcePicker(dialog, anchor, title, choices, eligible, selectable = () => true) {
+    if (!choices?.length) return;
+    const control = controls.get(dialog);
+    const {fields} = control;
+    const valueOf = key => String(fields.get(key)?.read() ?? '').trim();
+    const write = values => {
+      const changed = Object.entries(values).map(([key,value]) => {
+        const input = fields.get(key).field;
+        input.value = value;
+        return input;
+      });
+      for (const input of changed) input.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    const reset = () => {
+      const current = control.selectedSources[anchor];
+      if (!current) return;
+      delete control.selectedSources[anchor];
+      const keys = Object.keys(current.values).filter(key => valueOf(key) === current.values[key]);
+      write(Object.fromEntries(keys.map(key => [key,''])));
+    };
+    const getOptions = () => {
+      const current = control.selectedSources[anchor];
+      return [{value:'',label:current ? 'Сбросить выбор' : 'Выберите'},
+        ...choices.filter(selectable).map(choice => ({value:choice.id,label:choice.label}))];
+    };
+    let options = getOptions();
+    const selected = () => {
+      const current = control.selectedSources[anchor];
+      if (anchor === 'contractNumber' && current && Object.keys(current.values).length < 2) return '';
+      return options.some(option => option.value === current?.id) ? current.id : '';
+    };
+    const picker = VitrineSelect.create(options, selected(), {searchable:false,showLabels:true,floating:true,onSelect(value) {
+      if (control.sourceChanges) return;
+      if (!value) {
+        reset();
+        return;
+      }
+      const option = choices.find(choice => choice.id === value);
+      if (!option || !eligible() || !selectable(option)) return;
+      const values = {...option.fields};
+      // An existing AJ value belongs to the trip even when choosing its container subtype.
+      if (anchor === 'cargoLength' && valueOf('cargoPlaces') === option.fields.cargoPlaces
+        && !control.selectedSources[anchor]?.values.cargoPlaces) delete values.cargoPlaces;
+      control.selectedSources[anchor] = {id:option.id,values};
+      write(option.fields);
+    }});
+    const wrapper = document.createElement('div');
+    wrapper.className = 'vitrine-invoice-field vitrine-ezz-source-picker';
+    const label = document.createElement('label');
+    label.className = 'field-label';
+    label.textContent = title;
+    picker.field.id = 'ezz-source-' + anchor;
+    label.htmlFor = picker.field.id;
+    wrapper.append(label,picker.element);
+    fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
+    control.sourcePickers.push(() => {
+      const current = control.selectedSources[anchor];
+      const canChooseSource = canChangeForm(control.model) && !control.sourceChanges;
+      const active = canChooseSource && eligible();
+      if (canChooseSource && current && (!active || !choices.some(option => option.id === current.id && selectable(option)))) {
+        reset();
+      }
+      const next = getOptions();
+      const different = next.length !== options.length
+        || next.some((option,index) => option.label !== options[index]?.label || option.value !== options[index]?.value);
+      options = next;
+      const value = selected();
+      if (different || picker.resolveValue() !== value) picker.replaceOptions(options,value);
+      const visible = active && options.length > 1;
+      if (!visible && wrapper.contains(document.activeElement)) {
+        dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
+      }
+      wrapper.hidden = !visible;
+    });
+  }
+
   function renderFields(dialog, model) {
     const host = dialog.querySelector('[data-ezz-fields]');
-    const {fields, sections} = controls.get(dialog);
+    const control = controls.get(dialog);
+    const {fields, sections} = control;
+    const editableFields = canChangeForm(model);
+    control.sourcePickers = [];
     const opening = sections.size === 0;
     const expanded = [...sections].find(([, item]) => item.section.open)?.[0];
     fields.clear();
@@ -142,7 +226,7 @@
     for (const definition of model.fields) {
       const {key, group, label, type, max, required, options} = definition;
       const value = fieldValue(model.data, key);
-      if (!model.editable && !value) continue;
+      if (!editableFields && !value) continue;
       if (!sections.has(group)) {
         const section = document.createElement('details');
         section.className = 'vitrine-invoice-party';
@@ -154,7 +238,6 @@
         const indicator = document.createElement('strong');
         indicator.dataset.ezzProgress = '';
         indicator.hidden = true;
-        if (key === 'cargoName' || key === 'vehicleType') section.dataset.ezzCompact = key;
         const block = document.createElement('div');
         block.className = 'vitrine-invoice-party-fields';
         block.toggleAttribute('data-ezz-party', group === 'Контрагенты');
@@ -174,12 +257,12 @@
       hint.className = 'vitrine-invoice-difference';
       const id = 'ezz-' + key;
       caption.htmlFor = id;
-      caption.textContent = label + (required && model.editable ? ' *' : '');
+      caption.textContent = label + (required && editableFields ? ' *' : '');
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
         || !carrierFieldChanged(model.draftSourceStamp, model.sourceStamp, key));
-      const note = model.editable && sourceValue && model.sourceNotes?.[key] && !boxConfirmed
+      const note = editableFields && sourceValue && model.sourceNotes?.[key] && !boxConfirmed
         ? document.createElement('small') : null;
       if (note) {
         note.id = id + '-source';
@@ -192,12 +275,12 @@
       container.append(caption, entry);
       let field;
       let read;
-      const editable = model.editable && !(model.state && key === 'shipperBox');
+      const editable = editableFields && !(model.state && key === 'shipperBox');
       if (options && editable) {
         const choices = [{value:'', label:'Выберите'}, ...Object.entries(options).map(([code, title]) => ({
           value:code, label:title
         }))];
-        const select = VitrineSelect.create(choices, value || '', {showLabels:true});
+        const select = VitrineSelect.create(choices, value || '', {searchable:false,showLabels:true,floating:true});
         field = select.field;
         read = select.resolveValue;
         entry.append(select.element);
@@ -221,9 +304,17 @@
       sections.get(group).block.append(container);
       fields.set(key, {field, hint, read, group, required, note, sourceValue});
     }
+    if (editableFields) {
+      const value = key => String(fields.get(key)?.read() ?? '').trim();
+      appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С',model.contractChoices,
+        () => ['shipperInn','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
+        option => option.fields.contractDate <= value('date') && (!option.expires || option.expires >= value('date')));
+      appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
+        () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');
+    }
     renderErrors(dialog, model.editable ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
-    saveButton.hidden = !model.editable && !model.pendingRemote;
+    saveButton.hidden = model.preview || (!model.editable && !model.pendingRemote);
     saveButton.textContent = model.pendingRemote ? 'Проверить сохранение' : 'Сохранить черновик';
   }
 
@@ -233,12 +324,15 @@
     error.textContent = message + ' Где проверить: ' + Object.values(changes).join('; ') + '.';
     dialog.querySelector('[data-ezz-provider]').hidden = true;
     dialog.querySelector('[data-ezz-save]').textContent = 'Обновить данные рейса';
+    for (const sync of controls.get(dialog).sourcePickers) sync();
     return error.textContent;
   }
 
   function render(dialog, model, reviewed = false) {
     const control = controls.get(dialog);
     control.model = model;
+    control.selectedSources = Object.fromEntries(Object.entries(model.selectedSources ?? {}).map(([name,{id,keys}]) =>
+      [name,{id,values:Object.fromEntries(keys.map(key => [key,fieldValue(model.data,key)]))}]));
     control.sourceStamp = !reviewed && model.sourceReview ? model.draftSourceStamp ?? {revision:{},points:[]} : model.sourceStamp;
     control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
     control.reviewToken = reviewed ? model.sourceReview?.token : null;
@@ -312,6 +406,22 @@
     const previous = control.sourceStamp;
     const changed = key => current.revision[key] !== previous.revision[key];
     const changeCarrier = changed('carrier') && previous.carrier !== current.carrier;
+    const contractChanged = previous.contractParties
+      ? Object.keys(current.contractParties).some(key => previous.contractParties[key] !== current.contractParties[key])
+      : changeCarrier || (changed('carrier') && carrierFieldChanged(previous,current,'carrierInn'))
+        || (changed('shipper') && (control.model.data.shipperInn || '') !== (latest.sourceData.shipperInn || ''));
+    const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
+    if (changed('container') || placesChanged) {
+      const copied = control.selectedSources.cargoLength?.values ?? Object.values(previous.containerProfiles ?? {}).find(profile =>
+        Object.entries(profile).every(([key,value]) => data[key] === value));
+      for (const key of placeDimensions) if (copied?.[key] && copied[key] === data[key]) data[key] = '';
+      if (copied && copied.cargoPlaces === data.cargoPlaces) data.cargoPlaces = latest.sourceData.cargoPlaces || '';
+      delete control.selectedSources.cargoLength;
+    }
+    if (contractChanged) {
+      for (const key of carrierContract) data[key] = '';
+      delete control.selectedSources.contractNumber;
+    }
     const fieldChanged = (group, key) => {
       if (!changed(group)) return false;
       if (group === 'cargo') return previous.cargo?.[key] !== current.cargo?.[key];
@@ -323,7 +433,6 @@
         data[key] = latest.sourceData[key] || '';
       }
     }
-    if (changeCarrier) for (const key of carrierContract) data[key] = '';
     if (changed('loading')) data.points[0] = latest.sourceData.points[0];
     const replacedStops = new Set();
     if (changed('unloading')) {
@@ -343,19 +452,24 @@
       const key = field.key;
       const pointIndex = key.match(/^points\.(\d+)\./)?.[1];
       return (pointIndex && replacedStops.has(pointIndex))
-        || (changeCarrier && carrierContract.includes(key))
+        || (contractChanged && carrierContract.includes(key))
         || Object.entries(sourceFields).some(([group, keys]) => keys.includes(key) && fieldChanged(group,key)
           && !(key === 'shipperBox' && latest.state));
     }).map(field => [field.key, reviewHint]));
-    render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors}}, true);
+    render(dialog, {...latest,data,fields,errors:{...reviewFields,...errors},selectedSources:selectedSources(control)}, true);
     setStatus(dialog, 'Данные рейса обновлены. Сверьте поля перед сохранением.');
     renderErrors(dialog, {...reviewFields,...errors}, true);
     if (!Object.keys(reviewFields).length && !Object.keys(errors).length) dialog.querySelector('[data-ezz-close]').focus();
   }
 
+  function selectedSources(control) {
+    return Object.fromEntries(Object.entries(control.selectedSources)
+      .map(([name,{id,values}]) => [name,{id,keys:Object.keys(values)}]));
+  }
+
   async function save(dialog) {
     const control = controls.get(dialog);
-    if (!control?.model || (!control.model.editable && !control.model.pendingRemote) || control.saving) return;
+    if (!control?.model || control.model.preview || (!control.model.editable && !control.model.pendingRemote) || control.saving) return;
     const data = readFields(control);
     const button = dialog.querySelector('[data-ezz-save]');
     control.saving = true;
@@ -369,7 +483,7 @@
       const recordId=Number(control.id);
       const body=control.model.pendingRemote ? {action:'refresh',recordId}
         : {recordId, revision:control.model.revision, sourceRevision:control.model.sourceRevision,
-          sourceReview:control.reviewToken, verifiedFields:[...control.verifiedFields], data};
+          sourceReview:control.reviewToken, verifiedFields:[...control.verifiedFields], selectedSources:selectedSources(control), data};
       const model = await request(dialog.dataset.endpoint, body);
       if (dialog.open) {
         render(dialog, model);
@@ -514,9 +628,14 @@
     const control = controls.get(dialog);
     const key = event.target.id?.replace(/^ezz-/,'');
     const item = control?.fields.get(key);
-    if (!control?.model?.editable || !item) return;
+    if (!control?.model || !canChangeForm(control.model) || !item) return;
     if (control.reviewToken) control.verifiedFields.add(key);
     const input = String(item.read() ?? '').trim();
+    for (const [name,selection] of Object.entries(control.selectedSources)) {
+      if (!Object.hasOwn(selection.values,key) || selection.values[key] === input) continue;
+      delete selection.values[key];
+      if (Object.keys(selection.values).length === 0) delete control.selectedSources[name];
+    }
     if (item.note) {
       item.note.hidden = input !== item.sourceValue;
       item.field.setAttribute('aria-describedby', item.note.hidden ? item.hint.id : item.hint.id + ' ' + item.note.id);
@@ -525,6 +644,7 @@
     if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
     else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
     updateProgress(dialog);
+    for (const sync of control.sourcePickers) sync();
   }
   document.addEventListener('input', updateFieldFeedback);
   document.addEventListener('change', updateFieldFeedback);
