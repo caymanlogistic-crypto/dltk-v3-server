@@ -22,6 +22,11 @@ $reading=[
     'carrierRates'=>[['amountMinor'=>103500,'fields'=>['Y','CW','CX'],'tripResult'=>$active,'sourceRows'=>[0,1]]],
 ];
 $input=diadoc_rate_input($document,$row,$reading,false);
+assert_rate_posting(diadoc_rate_fully_matched(['state'=>'matched','lines'=>[['differenceMinor'=>0,'issue'=>null]]]),
+    'Only all matched invoice amounts get the green marker');
+assert_rate_posting(!diadoc_rate_fully_matched(['state'=>'matched','lines'=>[
+    ['differenceMinor'=>0,'issue'=>null],['differenceMinor'=>null,'issue'=>'Рейс до 09.12.2026.'],
+]]),'Older positions keep the invoice from showing full correspondence');
 assert_rate_posting(!$input['messages'] && $input['reference']['date']==='2026-12-10','Short invoice date and verified total');
 assert_rate_posting(count($input['groups'])===2,'Zero amounts and already combined components do not produce charges');
 assert_rate_posting($input['groups'][0]['incomingMinor']===103500 && $input['groups'][0]['trip']===199,'Base rate includes distance once');

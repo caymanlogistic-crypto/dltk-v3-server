@@ -214,9 +214,18 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $rates=diadoc_rate_trip_state($table,$inputs,$terminal);
         foreach ($documents as &$document) {
             $id=$document['id'];
-            $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$receipts[$id]??null);
+            $saved=$receipts[$id]??null;
+            $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
+            $fullyMatched=diadoc_rate_fully_matched($comparison);
+            if ($fullyMatched && $saved===null) {
+                $row=$originals[$id];
+                $fullyMatched=diadoc_rate_preview_currency($row,false)===true
+                    && !diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories);
+                if (!$fullyMatched) $comparison['state']='review';
+            }
             $document['rateState']=$comparison['state'];
             $document['rateDifference']=$comparison['hasDifference'];
+            $document['rateFullyMatched']=$fullyMatched;
         }
         unset($document);
     }
@@ -358,22 +367,6 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     if ($archive && !diadoc_rate_full_archive_allowed()) {
         throw new ApiError('forbidden','Откройте оригиналы этого счёта в карточке.',403);
     }
-    if (($_GET['rates']??null)==='1' && $bucket!=='unclassified' && $file===null && $preview===null
-        && !$archive && $register===null && $bundle===null) {
-        [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
-        $saved=diadoc_rate_receipts([$id])[$id]??null;
-        $table=workspace_table('vyvoz');
-        $terminal=$bucket==='terminals';
-        if ($saved===null) {
-            $row['rate_currency']=diadoc_rate_currency_original($row);
-            $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$inn,$directories);
-        }
-        $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal) : [];
-        $rates=diadoc_rate_trip_state($table,$input ? [$input] : [],$terminal);
-        $comparison=diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved);
-        unset($comparison['identity']);
-        json_response(['comparison'=>$comparison]);
-    }
     if ($file!==null || $archive) {
         diadoc_invoice_connection_download($row,$file===null ? null : (int)$file,
             is_string($_GET['version']??null) ? $_GET['version'] : null);
@@ -396,6 +389,23 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             'version'=>$version,'registerVersion'=>$registerVersion]));
         diadoc_invoice_presentation_send($related,$bucket,$index,$registerVersion,$downloadUrl);
     }
-    [$item]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories);
+    $ratesOnly=$bucket!=='unclassified' && ($_GET['rates']??null)==='1';
+    [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,!$ratesOnly);
+    if ($bucket!=='unclassified' && ($ratesOnly || ($_GET['comparison']??null)==='1')) {
+        $saved=diadoc_rate_receipts([$id])[$id]??null;
+        $table=workspace_table('vyvoz');
+        $terminal=$bucket==='terminals';
+        if ($saved===null) {
+            $row['rate_currency']=diadoc_rate_preview_currency($row,true);
+            $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$inn,$directories);
+        }
+        $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal) : [];
+        $rates=diadoc_rate_trip_state($table,$input ? [$input] : [],$terminal);
+        $comparison=diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved);
+        unset($comparison['identity']);
+        if ($ratesOnly) json_response(['comparison'=>$comparison]);
+        $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);
+        $item['rateComparison']=$comparison;
+    }
     json_response($bucket==='terminals' ? $item : ['document'=>$item]);
 }
