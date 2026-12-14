@@ -4314,6 +4314,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-diadoc-services-table td { vertical-align:top; }
 .vitrine-diadoc-services-table td.registry-ui-number { white-space:nowrap; }
 .vitrine .vitrine-diadoc-preview-footer { flex-wrap:wrap; }
+.vitrine .vitrine-diadoc-preview-footer .btn-success {
+  color:var(--p-inverse); font-weight:700; border:1px solid var(--tone-1c6340);
+  background:var(--tone-1c6340);
+}
+.vitrine .vitrine-diadoc-preview-footer .btn-success:hover { background:var(--tone-267c50); }
+:root[data-color-preset="night"] .vitrine .vitrine-diadoc-preview-footer .btn-success {
+  color:var(--p-canvas); background:var(--p-success);
+}
+:root[data-color-preset="night"] .vitrine .vitrine-diadoc-preview-footer .btn-success:hover {
+  background:var(--tone-84b898);
+}
 @media (max-width:1100px) {
   .vitrine-diadoc-services-table.registry-ui-data { min-width:920px; }
   .vitrine-diadoc-services-table.registry-ui-data :is(th,td) { padding-inline:7px; }

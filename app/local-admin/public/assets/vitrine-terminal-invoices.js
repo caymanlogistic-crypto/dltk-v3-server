@@ -157,8 +157,9 @@
         const matches=item.serviceCount>0 && item.serviceCount===item.serviceMatchedCount
           ? node('strong','Полное','vitrine-invoice-recognition-complete') : count;
         let matched='—';
-        if (item.newServiceCount || item.rateState==='posted') {
-          const label=item.newServiceCount ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Разнесено';
+        if (item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
+          const label=item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
+            ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Проверить рейсы';
           matched=link(label,
             endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope'),services:'matched'},true));
           matched.dataset.diadocInvoiceDocument=item.id;

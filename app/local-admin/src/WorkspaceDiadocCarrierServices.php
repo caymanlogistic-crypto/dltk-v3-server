@@ -327,7 +327,7 @@ function diadoc_carrier_pdf_register_services(string $text): array {
         $idleText=$idleColumn===null ? '' : trim(mb_substr($line,$idleColumn,6));
         $idle=$idleText==='' ? 0 : diadoc_invoice_register_minor($idleText);
         if ($base===null || $total===null || $idle===null || $base+$idle>$total) return [];
-        $services[]=diadoc_carrier_service_item('Ставка за рейс',$base,$id,$date,'register');
+        $services[]=diadoc_carrier_service_item('Ставка за рейс',$base,$id,$date,'register')+['registerTripTotalMinor'=>$total];
         if ($idle>0) $services[]=diadoc_carrier_service_item('Простой',$idle,$id,$date,'register');
         if ($total>$base+$idle) {
             $services[]=diadoc_carrier_service_item('Доплаты без денежной разбивки',$total-$base-$idle,$id,$date,'register');
