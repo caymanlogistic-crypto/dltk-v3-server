@@ -164,6 +164,11 @@ function workspace_trip_storage_result(
 }
 
 function workspace_trip_storage_adjusted_total(array $calculation,array $overrides,string $scope='terminal'): array {
+    [$amounts,$days]=workspace_trip_storage_adjusted_parts($calculation,$overrides,$scope);
+    return [array_sum($amounts),$days];
+}
+
+function workspace_trip_storage_adjusted_parts(array $calculation,array $overrides,string $scope): array {
     $days=$amounts=array_fill_keys(array_keys(WORKSPACE_TRIP_STORAGE_PERIODS),0);
     $columns=array_flip(WORKSPACE_TRIP_STORAGE_PERIODS);
     foreach ($calculation['segments'] as $segment) {
@@ -178,7 +183,7 @@ function workspace_trip_storage_adjusted_total(array $calculation,array $overrid
         $days[$column]=array_sum(array_column($lines,'days'));
         $amounts[$column]=array_sum(array_map(static fn(array $line): int=>$line['days']*($line['rate']??0),$lines));
     }
-    return [array_sum($amounts),array_map(static fn(int $amount): string=>(string)$amount,$days)];
+    return [$amounts,array_map(static fn(int $amount): string=>(string)$amount,$days)];
 }
 
 function workspace_trip_total_fields(bool $services,bool $serviceExtras=false): array {
