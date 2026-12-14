@@ -6,7 +6,8 @@ require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
 if (client_invoice_service_unit(null)!=='усл.' || client_invoice_service_unit(' ')!=='усл.'
-    || client_invoice_service_unit('шт')!=='шт' || client_invoice_service_unit('ч')!=='ч') {
+    || client_invoice_service_unit('шт')!=='шт' || client_invoice_service_unit('ч','БП-00004671')!=='ч'
+    || client_invoice_service_unit('','БП-00004671')!=='' || client_invoice_service_unit(null,'БП-00004812')!=='') {
     throw new RuntimeException('An empty service unit uses the default and an explicit unit is preserved.');
 }
 

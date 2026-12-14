@@ -356,9 +356,10 @@ function client_invoice_grid_details(array $state): array {
     return $state['client']['id']===0 || isset($state['template']['lines']) ? $state['template'] : $state['initial'];
 }
 
-function client_invoice_service_unit(?string $unit): string {
+function client_invoice_service_unit(?string $unit,?string $code=null): string {
     $unit=trim($unit??'');
-    return $unit==='' ? CLIENT_INVOICE_DEFAULT_UNIT : $unit;
+    if ($unit!=='' || in_array($code,['БП-00004671','БП-00004812'],true)) return $unit;
+    return CLIENT_INVOICE_DEFAULT_UNIT;
 }
 
 function client_invoice_base_rows(string $search,array $lines,?array $sourceData,?array $individualLines=null): array {
