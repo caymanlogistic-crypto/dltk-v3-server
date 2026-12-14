@@ -207,6 +207,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
   const ratePost=dialog.querySelector('[data-diadoc-rate-post]');
   const summaryButton=dialog.querySelector('[data-diadoc-summary-action]');
+  const summaryCancel=dialog.querySelector('[data-diadoc-summary-cancel]');
   const rateError=dialog.querySelector('[data-diadoc-rate-error]');
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const party=dialog.querySelector('[data-diadoc-preview-party]');
@@ -240,6 +241,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (services) services.hidden=true;
     if (ratePost) ratePost.hidden=true;
     if (summaryButton) summaryButton.hidden=true;
+    if (summaryCancel) summaryCancel.hidden=true;
     comparison=null;
     summary=null;
     try {
@@ -328,10 +330,21 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     close.focus();
     void load();
   });
+  if (summaryCancel) on(summaryCancel,'click',()=>{
+    summaryCancel.hidden=true;
+    summaryButton.textContent='Скрыть из сводки';
+    summaryButton.focus();
+  });
   if (summaryButton) on(summaryButton,'click',async ()=>{
     if (posting || !summary) return;
+    if (summary.hidden && summaryCancel.hidden) {
+      summaryCancel.hidden=false;
+      summaryButton.textContent='Подтвердить старый период';
+      return;
+    }
     posting=true;
     summaryButton.disabled=true;
+    summaryCancel.disabled=true;
     close.disabled=true;
     try {
       const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
@@ -348,6 +361,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     } finally {
       posting=false;
       summaryButton.disabled=false;
+      summaryCancel.disabled=false;
       close.disabled=false;
       if (dialog.open) summaryButton.focus();
     }
