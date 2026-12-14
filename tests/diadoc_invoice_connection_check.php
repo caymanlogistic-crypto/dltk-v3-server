@@ -33,6 +33,17 @@ check_invoice_connection(diadoc_invoice_trip_result([$trip,array_replace($trip,[
     '2026-12-09',null,false)['state']==='ambiguous','Multiple current flights stay ambiguous');
 check_invoice_connection(diadoc_invoice_trip_result([array_replace($trip,['archived'=>true])],
     '2026-12-09',null,false)['state']==='not_found','Archived flights never count as current');
+$otherCarrier=array_replace($trip,['id'=>2,'row'=>189,'carrierIssue'=>'carrier_mismatch']);
+check_invoice_connection(diadoc_invoice_trip_result([$otherCarrier],'2026-12-09',null,false)
+    ===['state'=>'carrier_mismatch','row'=>189],'A matching container and date expose the carrier conflict');
+check_invoice_connection(diadoc_invoice_trip_result([$otherCarrier,array_replace($trip,['date'=>'2026-12-16'])],
+    '2026-12-09',null,false)===['state'=>'found','row'=>188],'The verified carrier takes priority within the date tolerance');
+check_invoice_connection(diadoc_invoice_trip_result([$otherCarrier,array_replace($otherCarrier,['id'=>3,'row'=>190])],
+    '2026-12-09',null,false)===['state'=>'ambiguous','row'=>null],'Multiple other carriers never select a trip');
+check_invoice_connection(diadoc_invoice_trip_result([array_replace($otherCarrier,['carrierIssue'=>'carrier_unverified','row'=>null])],
+    '2026-12-09',null,false)===['state'=>'carrier_unverified','row'=>null],'A missing INN is distinct and the hidden trip number stays hidden');
+check_invoice_connection(diadoc_invoice_trip_result([$otherCarrier],'2026-12-17',null,false)['state']==='not_found',
+    'A trip beyond the tolerance is not reported as a carrier conflict');
 
 $title='~'.DIADOC_INVOICE_CONNECTION_TITLE.'~iu';
 foreach (['Счет на оплату №1675','Счёт 352.pdf','  Счет_на_оплату_24.pdf','Счет№112','Счёт.pdf'] as $label) {
