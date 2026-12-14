@@ -443,6 +443,7 @@
       button.type = 'button';
       button.className = 'vitrine-client-relations-cell';
       button.dataset.billingOpen = state.id;
+      button.dataset.billingOpenClient = client;
       button.setAttribute('aria-haspopup','dialog');
       button.setAttribute('aria-controls',dialog.id);
       if (state.onec === 'pending') button.dataset.billingReserved = '';
@@ -463,7 +464,8 @@
         const check = row.querySelector('[data-billing-select]');
         if (check) check.closest('label').replaceWith(document.createTextNode(check.closest('label').textContent.trim()));
         status.textContent = reserved ? 'Услуги зарезервированы' : 'Счёт выставлен';
-        row.querySelector('[data-column="F"]').textContent = '—';
+        const gross = state.tripGross?.[row.dataset.tripBillingRow];
+        row.querySelector('[data-column="F"]').textContent = gross == null ? '—' : gross + ' ₽';
       } else if (previousStatus === 'pending' && !reserved && status.textContent.trim() === 'Услуги зарезервированы') {
         status.textContent = 'Счёт выставлен';
       }
@@ -506,7 +508,7 @@
   grid.addEventListener('click', event => {
     const button = event.target.closest('[data-billing-open]');
     if (!button || busy) return;
-    const id = rowClient(button);
+    const id = Number(button.dataset.billingOpenClient) || rowClient(button);
     if (id !== client) switchClient(id);
     open(button.dataset.billingOpen,button);
   });
