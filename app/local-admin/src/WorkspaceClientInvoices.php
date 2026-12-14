@@ -197,7 +197,7 @@ function client_invoice_latest_history(array $buyers): array {
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Posted'))='true'
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'",[...$buyers,...$buyers]) as $record) {
         foreach ([$record['buyer_key'],$record['legacy_buyer_key']] as $buyer) {
-            if (!isset($known[$buyer])) continue;
+            if ($buyer===null || !isset($known[$buyer])) continue;
             $previous=$latest[$buyer]??null;
             $dateOrder=strcmp((string)$record['record_date'],(string)($previous['record_date']??''));
             if ($previous===null || $dateOrder>0 || ($dateOrder===0 && strcmp($record['record_key'],$previous['record_key'])>0)) {
@@ -607,7 +607,10 @@ function client_invoice_queue_contexts(array $clients): array {
     }
     $history=client_invoice_latest_history(array_keys($latestBuyers));
     foreach ($contexts as &$context) {
-        if (isset($base['lines'])) $context['history']=$history[$context['buyer']]??[];
+        if (isset($base['lines'])) {
+            $buyer=$context['buyer'];
+            $context['history']=$buyer===null ? [] : ($history[$buyer]??[]);
+        }
     }
     unset($context);
     return $contexts;
