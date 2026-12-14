@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
-$invoiceTabs=DIADOC_INVOICE_CONNECTION_TABS;
+$invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,'diadoc_rate_tab_allowed',ARRAY_FILTER_USE_KEY);
+$firstInvoiceTab=array_key_first($invoiceTabs);
 $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
 ?>
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="Контур.Диадок — Счета">
@@ -9,7 +10,7 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
   </div>
   <nav class="vitrine-catalog-actions" aria-label="Полученные счета">
     <?php foreach ($invoiceTabs as $kind=>$label): ?>
-      <?php if ($kind!=='carriers'): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
+      <?php if ($kind!==$firstInvoiceTab): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
       <span class="vitrine-catalog-actions">
         <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/diadoc-invoices?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
           <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
@@ -33,6 +34,21 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
     <?php if ($diadocInvoiceTab!=='unclassified') require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
+    <?php if ($diadocInvoiceTab!=='unclassified'): ?>
+    <section class="vitrine-diadoc-services" data-diadoc-rate-preview hidden>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Сверка ставок">
+        <table class="registry-ui-data registry-ui-table vitrine-diadoc-services-table">
+          <thead><tr><th scope="col">Контрагент</th><th scope="col">Услуга</th>
+            <th scope="col" class="registry-ui-number">Входящая стоимость</th>
+            <th scope="col" class="registry-ui-number">Стоимость в базе</th>
+            <th scope="col" class="registry-ui-number">Разница</th></tr></thead>
+          <tbody data-diadoc-rate-rows></tbody>
+        </table>
+      </div>
+      <p data-diadoc-rate-message hidden></p>
+      <p data-diadoc-rate-error role="alert" hidden></p>
+    </section>
+    <?php endif; ?>
     <?php if ($diadocInvoiceTab==='carriers'): ?>
     <section data-diadoc-preview-trips hidden>
       <h3 data-diadoc-preview-trips-heading></h3>
@@ -43,6 +59,9 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
   <footer class="modal-foot" data-diadoc-preview-footer hidden>
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>
     <a class="vitrine-cell-link" data-diadoc-preview-bundle hidden>Скачать счёт и реестр</a>
+  </footer>
+  <footer class="modal-foot" data-diadoc-rate-footer hidden>
+    <div class="modal-foot-actions"><button class="btn btn-primary" type="button" data-diadoc-rate-post>Разнести</button></div>
   </footer>
 </dialog>
 <?php endif; ?>

@@ -185,9 +185,15 @@
         } else {
           documentLink.setAttribute('aria-haspopup','dialog');
         }
-        const archive=item.archive && item.archiveVersion
+        let archive=item.rawArchive && item.archive && item.archiveVersion
           ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion}))
           : item.archive ? 'Доступен' : 'Ожидает загрузки';
+        if (item.archive && !item.rawArchive) {
+          archive=link('Оригиналы',local({document:item.id,before:filters.before}));
+          archive.dataset.diadocInvoiceDocument=item.id;
+          archive.dataset.diadocInvoiceTrips=item.title||title;
+          archive.setAttribute('aria-haspopup','dialog');
+        }
         const original=node('span');
         original.append(archive);
         if (item.needsRegister) original.append(' · Нужен реестр');
@@ -204,6 +210,7 @@
             matched.setAttribute('aria-haspopup','dialog');
             cells.push(matched);
           } else cells.push('—');
+          cells.push(window.VitrineDiadocRateButton(item,item.title||title));
         }
         if (decisionDialog) cells.push(decisionCell(item));
         return row(index,cells);

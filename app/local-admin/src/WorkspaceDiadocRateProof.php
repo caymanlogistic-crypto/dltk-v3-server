@@ -1,0 +1,116 @@
+<?php
+declare(strict_types=1);
+
+function diadoc_rate_currency_value(mixed $value): ?bool {
+    if ($value===null || $value==='') return null;
+    if (!is_string($value) && !is_int($value)) return false;
+    $value=mb_strtoupper(trim((string)$value));
+    if ($value==='') return null;
+    return preg_match('/\A(?:643|RUB|RUR|₽|РУБ\.?|РУБЛЬ|РУБЛИ|РУБЛЯ|РУБЛЕЙ|РОССИЙСКИЙ РУБЛЬ|РОССИЙСКИЕ РУБЛИ)\z/uD',$value)===1;
+}
+
+function diadoc_rate_currency_merge(?bool ...$values): ?bool {
+    if (in_array(false,$values,true)) return false;
+    return in_array(true,$values,true) ? true : null;
+}
+
+function diadoc_rate_currency_metadata(array $row): ?bool {
+    $codes=['currency','currencycode','currencyname','currencyid','currencyiso','валюта','кодвалюты'];
+    $currency=null;
+    foreach (['proforma_metadata','document_metadata'] as $field) {
+        $items=json_decode($row[$field]??'null',true);
+        if (!is_array($items)) continue;
+        foreach ($items as $key=>$value) {
+            if (is_int($key) && is_array($value)) {
+                $key=(string)($value['Key']??'');
+                $value=$value['Value']??null;
+            }
+            $name=mb_strtolower(str_replace(['_',' ','-'],'',(string)$key));
+            if (in_array($name,$codes,true)) $currency=diadoc_rate_currency_merge($currency,diadoc_rate_currency_value($value));
+        }
+    }
+    return $currency;
+}
+
+function diadoc_rate_currency_text(string $text): ?bool {
+    $code='(?:[A-Z]{3}|[₽$€£¥]|(?:российский\h+рубль|российские\h+рубли|руб(?:\.|ль|ли|ля|лей)?|доллар(?:ы|ов)?(?:\h+США)?|долл\.?|евро|тенге|юан(?:ь|ей|я)|сом(?:ов)?))';
+    $patterns=[
+        '/(?:^|\R|\h{2,})\h*валюта(?:\h+(?:документа|сч[её]та|платежа))?\h*[:=,]?\h*('.$code.'|[0-9]{3})(?![\p{L}\d])/imu',
+        '/(?:^|\R|\h{2,})(?:итого|всего(?:\h+к\h+оплате)?|к\h+оплате|цена|сумма)(?:\h+(?:с\h+НДС|без\h+НДС|к\h+оплате))?'
+            .'\h*[:,]?\h*(?:[+\-]?\d[\d\h.,]*\h*)?('.$code.')(?![\p{L}\d])/imu',
+        '/(?:^|\R|\h{2,})\h*всего\h+наименований\h+\d+\h*[,;]?\h*на\h+сумму\h+\d[\d\h.,]*\h*('.$code.')(?![\p{L}\d])/imu',
+        '/(?:^|\R)\h*[\p{L}\h-]{3,250}\h+(рубль|рубля|рублей)\h+\d{1,2}\h+копе(?:йка|йки|ек)(?!\p{L})/imu',
+        '/\d(?:[.,]\d{2})?\h*([₽$€£¥])(?:\h|$)/mu',
+    ];
+    $currency=null;
+    foreach ($patterns as $pattern) {
+        preg_match_all($pattern,$text,$found);
+        foreach ($found[1]??[] as $value) $currency=diadoc_rate_currency_merge($currency,diadoc_rate_currency_value($value));
+    }
+    return $currency;
+}
+
+function diadoc_rate_currency_original(array $row): ?bool {
+    $structured=diadoc_rate_currency_metadata($row);
+    if ($structured===false) return false;
+    $file=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
+    if ($file===null) return $structured;
+    $ext=strtolower(pathinfo($file['name'],PATHINFO_EXTENSION));
+    $bytes=$file['bytes'];
+    $printed=null;
+    if ($ext==='pdf' && str_starts_with($bytes,'%PDF-')) {
+        $deadline=hrtime(true)+2_000_000_000;
+        $printed=diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-raw',10,$deadline));
+        if ($printed!==false && hrtime(true)<$deadline) {
+            $printed=diadoc_rate_currency_merge($printed,
+                diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-layout',10,$deadline)));
+        }
+    } elseif ($ext==='xml' && strlen($bytes)<=DIADOC_PRESENTATION_XML_BYTES) {
+        $invoice=diadoc_invoice_presentation_xml($bytes);
+        if ($invoice!==null) {
+            $xpath=new DOMXPath($invoice->ownerDocument);
+            $nodes=$xpath->query('@Currency | @CurrencyCode | ./*[local-name()="Currency" or local-name()="CurrencyCode"]'
+                .' | .//*[local-name()="ДенИзм"]/@КодОКВ | .//*[local-name()="ДенИзм"]/@НаимОКВ',$invoice);
+            foreach ($nodes as $node) $printed=diadoc_rate_currency_merge($printed,diadoc_rate_currency_value($node->nodeValue));
+        }
+    } elseif (in_array($ext,['xls','xlsx'],true)) {
+        $truncated=false;
+        try {
+            $book=$ext==='xlsx' ? diadoc_invoice_presentation_xlsx($bytes,$truncated)
+                : (($workbook=diadoc_invoice_presentation_workbook_stream($bytes))===null ? []
+                    : diadoc_invoice_presentation_xls($workbook,$truncated));
+        } catch (ApiError) {
+            return $structured;
+        }
+        foreach ($book as $sheet) {
+            foreach ($sheet['rows']??[] as $rowCells) {
+                $text=implode(' ',$rowCells);
+                $printed=diadoc_rate_currency_merge($printed,diadoc_rate_currency_text($text));
+            }
+        }
+        if ($truncated && $printed!==false) $printed=null;
+    }
+    return diadoc_rate_currency_merge($structured,$printed);
+}
+
+function diadoc_rate_conflicting_original(array $row,?string $inn,array $directories): bool {
+    $reference=diadoc_rate_reference($row);
+    if ($inn===null || $reference===null) return false;
+    $boxes=[];
+    $first=null;
+    foreach (wquery(diadoc_invoice_catalog_query().' AND d.id<>? AND (r.seller_inn=? OR r.seller_inn IS NULL)',
+        [$row['id'],$inn])->fetchAll() as $candidate) {
+        if (!empty($candidate['revoked']) || !empty($candidate['seller_conflict'])
+            || diadoc_rate_reference($candidate)!==$reference) continue;
+        [, $seller]=diadoc_invoice_catalog_party($candidate,$directories,$boxes);
+        if ($seller!==$inn) continue;
+        if ($first===null) {
+            $original=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
+            if ($original===null) return true;
+            $first=hash('sha256',$original['bytes']);
+        }
+        $second=diadoc_separate_register_original($candidate,DIADOC_PRESENTATION_WORKBOOK_BYTES);
+        if ($second===null || $first!==hash('sha256',$second['bytes'])) return true;
+    }
+    return false;
+}

@@ -60,20 +60,20 @@ function workspace_user(int $id): ?array {
     $u['id']=(int)$u['id'];$u['active']=(bool)$u['active'];$u['roles']=wquery('SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.id',[$id])->fetchAll(PDO::FETCH_COLUMN);
     return $u;
 }
-function workspace_current_user(): array {
+function workspace_current_user(bool $refresh=false): array {
     if (class_exists(WorkspaceVyvozDocumentBot::class,false) &&
         ($actor=WorkspaceVyvozDocumentBot::actor())!==null) return $actor;
     static $user;
-    if($user)return $user;
+    if($user && !$refresh)return $user;
     $u=isset($_SESSION['user_id'])?workspace_user((int)$_SESSION['user_id']):null;
     if(!$u||!$u['active']||$u['access_paused']||(int)$u['auth_version']!==(int)($_SESSION['auth_version']??0))throw new ApiError('unauthenticated','Войдите в систему.',401);
     return $user=$u;
 }
-function workspace_current_role_codes(): array {
+function workspace_current_role_codes(bool $refresh=false): array {
     static $codes;
-    if ($codes!==null) return $codes;
+    if ($codes!==null && !$refresh) return $codes;
     $assigned=wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
-        [workspace_current_user()['id']])->fetchAll(PDO::FETCH_COLUMN);
+        [workspace_current_user($refresh)['id']])->fetchAll(PDO::FETCH_COLUMN);
     $international=array_values(array_intersect($assigned,workspace_international_role_codes()));
     return $codes=$international ?: $assigned;
 }
@@ -829,8 +829,6 @@ function workspace_api(string $path): never {
             json_response(workspace_preferences($grid,$method==='POST'?wbody():null)+['columns'=>$grid['columns']]);
         }
         if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'],true)) {
-            require_once __DIR__.'/WorkspaceCrone.php';
-            crone_require_admin();
             $GLOBALS['workspaceCarrierInvoicesView']=true;
             $_GET['tab']=match ($_GET['table']) {
                 'carrier-registers'=>'registers','carrier-invoice-adjustments'=>'adjustments',
@@ -842,19 +840,30 @@ function workspace_api(string $path): never {
                 'diadoc-invoice-carriers'=>'carriers','diadoc-invoice-unclassified'=>'unclassified',default=>null,
             };
             if ($invoiceBucket!==null) {
+                require_once __DIR__.'/WorkspaceDiadocRateAccess.php';
+                diadoc_rate_require_tab($invoiceBucket);
+                $table=workspace_table('vyvoz');
+            } else {
                 require_once __DIR__.'/WorkspaceCrone.php';
                 crone_require_admin();
+                $table=workspace_carrier_registers_access();
             }
-            $grid=workspace_carrier_register_grid(workspace_carrier_registers_access(),$invoiceBucket);
+            $grid=workspace_carrier_register_grid($table,$invoiceBucket);
             json_response(workspace_carrier_register_preferences($grid,$method==='POST' ? wbody() : null));
         }
         if (in_array($_GET['table']??null,['terminal-invoices','terminal-invoice-lines','terminal-received-invoices','diadoc-invoice-terminals'],true)) {
-            require_once __DIR__.'/WorkspaceCrone.php';
-            crone_require_admin();
+            $diadoc=$_GET['table']==='diadoc-invoice-terminals';
+            if ($diadoc) {
+                require_once __DIR__.'/WorkspaceDiadocRateAccess.php';
+                diadoc_rate_require_tab('terminals');
+            } else {
+                require_once __DIR__.'/WorkspaceCrone.php';
+                crone_require_admin();
+            }
             require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
             header('Cache-Control: no-store');
             $grid=terminal_invoice_grid($_GET['table']==='terminal-invoice-lines',
-                in_array($_GET['table'],['terminal-received-invoices','diadoc-invoice-terminals'],true),$_GET['table']==='diadoc-invoice-terminals');
+                $diadoc || $_GET['table']==='terminal-received-invoices',$diadoc);
             json_response(terminal_invoice_preferences($grid,$method==='POST' ? wbody() : null));
         }
         if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing' && !isset($_GET['catalog'])) {

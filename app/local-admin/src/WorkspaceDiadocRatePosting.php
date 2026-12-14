@@ -1,0 +1,363 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceDiadocRateAccess.php';
+require_once __DIR__.'/WorkspaceDiadocRateProof.php';
+require_once __DIR__.'/WorkspaceTripInvoices.php';
+require_once __DIR__.'/WorkspaceTripExpenseMax.php';
+
+function diadoc_rate_storage_ready(): bool {
+    static $ready=null;
+    return $ready??= (int)wquery("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+        AND table_name IN ('diadoc_invoice_rate_postings','diadoc_invoice_rate_claims','diadoc_invoice_rate_max_texts')")->fetchColumn()===3;
+}
+
+function diadoc_rate_receipts(array $ids): array {
+    if (!$ids || !diadoc_rate_storage_ready()) return [];
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    return array_column(wquery("SELECT * FROM diadoc_invoice_rate_postings WHERE document_id IN ($slots)",$ids)->fetchAll(),null,'document_id');
+}
+
+function diadoc_rate_reference(array $row): ?array {
+    $row['invoice_title']=preg_replace('/(\bот\h+\d{1,2}\.\d{1,2}\.)(\d{2})(?!\d)/iu','${1}20${2}',$row['invoice_title']??'');
+    $printed=diadoc_invoice_printed_references($row['invoice_title']??'');
+    if (count($printed)>1) return null;
+    $formal=in_array($row['document_type'],['ProformaInvoice','XmlProformaInvoice'],true);
+    if ($formal) {
+        $structured=workspace_carrier_register_date($row['provider_document_date']??null);
+        if ($structured===null && !$printed) return null;
+        $row['document_date']=$structured??reset($printed)['date'];
+    }
+    return diadoc_invoice_document_reference($row);
+}
+
+function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal): array {
+    $positions=[];
+    $messages=[];
+    $sourceTotal=$reading['serviceInvoiceTotal']??null;
+    $metadataTotal=diadoc_invoice_register_meta_total($row);
+    $total=$sourceTotal??$metadataTotal;
+    $reference=diadoc_rate_reference($row);
+    $inn=$item['sellerInn'];
+    if ($reference===null || $inn===null) $messages['identity']='Нет номера, даты или ИНН в счёте.';
+    if (!$item['archive']) $messages['archive']='Оригинал счёта ещё не загружен.';
+    if (($reading['serviceReview']??null)==='revoked' || !empty($row['revoked'])) $messages['revoked']='Счёт аннулирован.';
+    if ($item['needsRegister']) $messages['register']='Нужен реестр.';
+    $currency=array_key_exists('rate_currency',$row) ? $row['rate_currency'] : diadoc_rate_currency_metadata($row);
+    if ($currency===false) $messages['currency']='Счёт в другой валюте или валюты в источниках расходятся.';
+    elseif (array_key_exists('rate_currency',$row) && $currency!==true) $messages['currency']='Валюта исходного счёта не подтверждена.';
+    if (!empty($row['rate_duplicate'])) $messages['duplicate']='Есть разные оригиналы счёта с теми же реквизитами. Проверьте покупателя.';
+    $services=$reading['services']??[];
+    $combined=[];
+    foreach ($reading['carrierRates']??[] as $rate) {
+        $parts=$rate['sourceRows']??[];
+        $sum=0;
+        if (!$parts) $messages['amount']='Проверьте суммы услуг.';
+        foreach ($parts as $index) {
+            $part=$services[$index]??[];
+            if (isset($combined[$index]) || ($part['type']??null)!=='part_of_carrier_rate' || !is_int($part['amountMinor']??null)) {
+                $messages['amount']='Проверьте суммы услуг.';
+                continue;
+            }
+            $combined[$index]=true;
+            $sum+=$part['amountMinor'];
+        }
+        if ($sum!==($rate['amountMinor']??null)) $messages['amount']='Проверьте суммы услуг.';
+        $positions[]=$rate+['label'=>'Ставка с выездом за МКАД'];
+    }
+    foreach ($services as $index=>$service) {
+        if (!isset($combined[$index]) && ($service['amountMinor']??null)!==0) $positions[]=$service;
+    }
+    if (!$positions) $messages['empty']='Нет услуг к разнесению.';
+    if (!is_int($total) || $total<=0 || ($metadataTotal!==null && $metadataTotal!==$total)
+        || array_sum(array_column($positions,'amountMinor'))!==$total || array_sum(array_column($services,'amountMinor'))!==$total) {
+        $messages['amount']='Итог услуг не подтверждён.';
+    }
+    $groups=[];
+    foreach ($positions as $position) {
+        $fields=$position['fields']??[];
+        $key=$terminal ? ($fields[0]??null) : match ($fields) {
+            ['Y','CW','CX']=>'transport',
+            ['DL','DM']=>'idle',
+            default=>null,
+        };
+        if ($terminal && !in_array($key,['BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true)) $key=null;
+        $trip=$position['tripResult']??[];
+        $number=(int)($trip['row']??0);
+        $state=$trip['state']??null;
+        $amount=$position['amountMinor']??null;
+        $issue=match (true) {
+            !is_int($amount) || $amount<0=>'Проверьте сумму услуги.',
+            $state==='old_period'=>'Рейс до 09.12.2026.',
+            $key===null=>'Нет соответствия в ЛК.',
+            $state==='ambiguous'=>'Найдено несколько рейсов.',
+            !$number || $state!=='found'=>'Рейс в новой базе не найден.',
+            default=>null,
+        };
+        $id=$issue===null ? $number.':'.$key : 'unmatched:'.count($groups);
+        $groups[$id]??=['serviceLabels'=>[],'incomingMinor'=>0,'trip'=>$number ?: null,'key'=>$key,'issue'=>$issue,
+            'old'=>$state==='old_period' && is_int($amount) && $amount>=0];
+        $groups[$id]['serviceLabels'][$position['label']??'Услуга']=true;
+        $groups[$id]['incomingMinor']=is_int($amount) ? ($groups[$id]['incomingMinor']??0)+$amount : null;
+    }
+    foreach ($groups as &$line) {
+        $line['service']=implode(' + ',array_keys($line['serviceLabels']));
+        unset($line['serviceLabels']);
+    }
+    unset($line);
+    return ['groups'=>array_values($groups),'messages'=>array_values($messages),'reference'=>$reference,
+        'identity'=>$reference!==null && $inn!==null ? hash('sha256',wjson([$inn,$reference])) : null,
+        'total'=>$total];
+}
+
+function diadoc_rate_trip_state(array $table,array $inputs,bool $terminal): array {
+    $numbers=[];
+    foreach ($inputs as $input) foreach ($input['groups'] as $line) {
+        if ($line['issue']===null) $numbers[$line['trip']]=true;
+    }
+    if (!$numbers) return [];
+    $actualFields=$terminal ? ['DA','DB'] : ['CW','CX','DL','DM'];
+    $fields=array_fill_keys($terminal ? ['BF',...WORKSPACE_TRIP_SERVICE_FIELDS,...$actualFields] : ['Y',...$actualFields],true);
+    $rows=[];
+    foreach (array_chunk(array_keys($numbers),200) as $chunk) {
+        foreach (vitrine_data($chunk,false,$fields,$table,false,$terminal)['rows'] as $trip) $rows[$trip['rowIndex']]=$trip;
+        $slots=implode(',',array_fill(0,count($chunk),'?'));
+        foreach (wquery("SELECT id,row_num,updated_at,archived,values_json FROM records WHERE table_id=? AND archived=FALSE AND row_num IN ($slots)",
+            [$table['id'],...$chunk]) as $record) {
+            $number=(int)$record['row_num'];
+            if (!isset($rows[$number])) continue;
+            $rows[$number]['record']=$record;
+            $raw=json_decode($record['values_json'],true,64,JSON_THROW_ON_ERROR);
+            foreach ($actualFields as $field) $rows[$number]['actual'][$field]=trim((string)($raw[$field]??''));
+        }
+    }
+    $records=array_column(array_column($rows,'record'),'id');
+    if (!$records || !diadoc_rate_storage_ready()) return $rows;
+    $slots=implode(',',array_fill(0,count($records),'?'));
+    $claims=$legacy=[];
+    foreach (wquery("SELECT c.record_id,c.service_key,c.amount_minor,p.snapshot FROM diadoc_invoice_rate_claims c
+        JOIN diadoc_invoice_rate_postings p ON p.document_id=c.document_id WHERE c.record_id IN ($slots) ORDER BY c.document_id,c.service_key",$records) as $claim) {
+        $saved=json_decode($claim['snapshot'],true,64,JSON_THROW_ON_ERROR);
+        $claims[$claim['record_id']][$claim['service_key']]=['number'=>$saved['number'],'amount'=>(int)$claim['amount_minor']];
+    }
+    if ($terminal) {
+        foreach (wquery("SELECT record_id,service_key FROM terminal_invoice_claims WHERE record_id IN ($slots)",$records) as $claim) {
+            $legacy[$claim['record_id']][$claim['service_key']]=true;
+        }
+    } else {
+        foreach (wquery("SELECT t.record_id,r.status,r.snapshot FROM carrier_trip_register_trips t
+            JOIN carrier_trip_registers r ON r.id=t.register_id
+            WHERE r.status<>'cancelled' AND t.record_id IN ($slots)",$records) as $register) {
+            $id=(int)$register['record_id'];
+            if ($register['status']==='posted') {
+                $legacy[$id]=['transport'=>true,'idle'=>true];
+                continue;
+            }
+            $snapshot=json_decode($register['snapshot'],true,64,JSON_THROW_ON_ERROR);
+            $plan=array_column($snapshot['trips']??[],null,'id')[$id]??[];
+            $legacy[$id]['idlePlan']=($plan['idle']??0)+($plan['overweight']??0);
+        }
+    }
+    foreach ($rows as &$row) {
+        $id=$row['record']['id']??0;
+        $row['claims']=$claims[$id]??[];
+        $row['legacy']=$legacy[$id]??[];
+    }
+    unset($row);
+    return $rows;
+}
+
+function diadoc_rate_terminal_written(array $claims): array {
+    $services=array_diff_key($claims,['transport'=>true,'idle'=>true]);
+    $numbers=array_values(array_unique(array_column($services,'number')));
+    sort($numbers,SORT_STRING);
+    return [implode(' / ',$numbers),array_sum(array_column($services,'amount'))];
+}
+
+function diadoc_rate_comparison(array $item,array $input,array $rows,array $table,string $bucket,?array $saved=null): array {
+    if ($saved!==null) {
+        $snapshot=json_decode($saved['snapshot'],true,64,JSON_THROW_ON_ERROR);
+        foreach ($snapshot['lines'] as &$line) {
+            $field=$bucket==='terminals' ? $line['key'] : ($line['key']==='transport' ? 'Y' : 'DM');
+            if ($field!==null && !terminal_invoice_visible($table,$field)) {
+                $line['baseMinor']=$line['differenceMinor']=null;
+            }
+        }
+        unset($line);
+        $snapshot['hasDifference']=(bool)array_filter(array_column($snapshot['lines'],'differenceMinor'));
+        return array_replace($snapshot,['state'=>'posted','canPost'=>false,'postedAt'=>$saved['posted_at']]);
+    }
+    $terminal=$bucket==='terminals';
+    $canPost=workspace_role_matrix_can('trip.invoices') && workspace_can('table',(string)$table['id'],'edit',$table['id']);
+    $senior=diadoc_rate_override_allowed($bucket);
+    $messages=$input['messages'];
+    $different=false;
+    $fingerprints=[];
+    $lines=$input['groups'];
+    foreach ($lines as &$line) {
+        $row=$rows[$line['trip']]??[];
+        $key=$line['key'];
+        $group=$terminal ? 'terminal' : $key;
+        $line['baseMinor']=$line['differenceMinor']=null;
+        if ($line['issue']!==null) continue;
+        if (!isset($row['record'])) {
+            $line['issue']='Рейс недоступен.';
+            continue;
+        }
+        $claims=$row['claims']??[];
+        $definition=WORKSPACE_TRIP_INVOICE_GROUPS[$group]['provider'];
+        foreach ([$definition['number'],$definition['amount']] as $field) {
+            $canPost=$canPost && terminal_invoice_visible($table,$field) && workspace_trip_invoice_field_allowed($field,'edit',$table['id']);
+        }
+        $base=$terminal ? ($row['terminalItems']['terminal'][$key]??null)
+            : ($key==='transport' ? workspace_trip_amount_minor($row['values']['Y']??null)
+                : (terminal_invoice_visible($table,'DM') ? ($row['legacy']['idlePlan']??0) : null));
+        // A visible, empty cost field is an unset charge. An inaccessible field cannot be compared.
+        if ($terminal && $base===null && array_key_exists($key,$row['terminalItems']['terminal']??[])
+            && trim((string)($row['values'][$key]??''))==='') $base=0;
+        if ($base===null || $base<0) {
+            $line['issue']='Нет стоимости в базе.';
+            continue;
+        }
+        $line['baseMinor']=$base;
+        $line['differenceMinor']=$line['incomingMinor']-$base;
+        $different=$different || $line['differenceMinor']!==0;
+        $numberValue=$row['actual'][$definition['number']]??'';
+        $amountValue=$row['actual'][$definition['amount']]??'';
+        $already=$numberValue!=='' || $amountValue!=='';
+        $legacy=$row['legacy']??[];
+        if ($terminal) {
+            [$knownNumbers,$knownAmount]=diadoc_rate_terminal_written($claims);
+            if ($knownNumbers!=='') {
+                $already=$numberValue!==$knownNumbers || workspace_trip_amount_minor($amountValue)!==$knownAmount;
+            }
+        }
+        if (isset($claims[$key]) || isset($legacy[$key]) || isset($legacy['*']) || $already) {
+            $line['issue']='Расход уже учтён в рейсе.';
+        }
+        $fingerprints[$line['trip']]=[workspace_table_row_token($row['record']),$claims];
+    }
+    unset($line);
+    if (!diadoc_rate_storage_ready()) $messages[]='Разнесение пока недоступно.';
+    $eligible=array_values(array_filter($lines,static fn(array $line): bool=>!$line['old']));
+    $blocked=(bool)($messages || !$eligible || array_filter(array_column($eligible,'issue')));
+    $state=$blocked ? 'review' : ($different ? 'different' : 'matched');
+    return ['state'=>$state,'hasDifference'=>$different,'canPost'=>!$blocked && $canPost && (!$different || $senior),'lines'=>$lines,
+        'supplier'=>$item['partyName'],'messages'=>$messages,'number'=>$input['reference']['number']??null,
+        'date'=>$input['reference']['date']??null,'identity'=>$input['identity'],'total'=>$input['total'],
+        'revision'=>hash('sha256',wjson([$item['id'],$item['archiveVersion'],$bucket,$input,$lines,$fingerprints]))];
+}
+
+function diadoc_rate_queue_max(int $document,array $preview,string $actor): void {
+    $header="Принят счёт №".$preview['number'].' от '.implode('.',array_reverse(explode('-',$preview['date'])))
+        ." с расхождениями\n".$preview['supplier']."\nПринял: ".$actor."\nДокумент Диадока №".$document."\n";
+    $message=$header;
+    $firstTrip=null;
+    $format=static fn(int $amount): string=>workspace_trip_amount_label($amount).' ₽';
+    foreach ($preview['lines'] as $line) {
+        if ($line['differenceMinor']===null || $line['differenceMinor']===0) continue;
+        $service=mb_substr($line['service'],0,640);
+        $detail="\nРейс №".$line['trip'].' · '.$service."\nВ базе ".$format($line['baseMinor'])
+            .' · принято '.$format($line['incomingMinor']).' · разница '.$format($line['differenceMinor'])."\n";
+        if ($firstTrip!==null && mb_strlen($message.$detail)>3000) {
+            workspace_diadoc_rate_max_enqueue($firstTrip,$actor,$message);
+            $message=$header;
+            $firstTrip=null;
+        }
+        $firstTrip??=$line['trip'];
+        $message.=$detail;
+    }
+    if ($firstTrip!==null) workspace_diadoc_rate_max_enqueue($firstTrip,$actor,$message);
+}
+
+function diadoc_rate_post(string $bucket,array $body): array {
+    $id=filter_var($body['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $revision=$body['revision']??null;
+    if (($body['action']??null)!=='post-rates' || !$id || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)) {
+        throw new ApiError('invalid_rate_posting','Откройте сверку этого счёта.',400);
+    }
+    if (!diadoc_rate_storage_ready()) throw new ApiError('rate_posting_unavailable','Разнесение пока недоступно.',409);
+    $table=workspace_table('vyvoz');
+    $directories=diadoc_invoice_catalog_directories($table);
+    [$sourceRow,$sourceInn]=diadoc_invoice_catalog_find($id,$bucket,$directories);
+    $currency=diadoc_rate_receipts([$id]) ? null : diadoc_rate_currency_original($sourceRow);
+    $undo=$_SERVER['DLTK_UNDO_REQUEST']??false;
+    $_SERVER['DLTK_UNDO_REQUEST']=true;
+    try {
+        return workspace_transaction(static function() use ($bucket,$id,$revision,$sourceRow,$sourceInn,$currency): array {
+            workspace_current_role_codes(true);
+            workspace_role_matrix_state(true);
+            diadoc_rate_require_tab($bucket);
+            $table=workspace_table('vyvoz');
+            $directories=diadoc_invoice_catalog_directories($table);
+            [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
+            $saved=diadoc_rate_receipts([$id])[$id]??null;
+            if ($saved!==null) return ['state'=>'posted'];
+            if ($sourceRow['archive_version']!==$row['archive_version'] || $sourceInn!==$inn
+                || diadoc_rate_reference($sourceRow)!==diadoc_rate_reference($row)
+                || diadoc_rate_currency_metadata($sourceRow)!==diadoc_rate_currency_metadata($row)) {
+                throw new ApiError('revision_conflict','Данные изменились. Проверьте обновлённые суммы.',409);
+            }
+            $row['rate_currency']=$currency;
+            $row['rate_duplicate']=$currency===true && diadoc_rate_conflicting_original($row,$inn,$directories);
+            [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
+            $terminal=$bucket==='terminals';
+            $input=diadoc_rate_input($item,$row,$reading,$terminal);
+            $rows=diadoc_rate_trip_state($table,[$input],$terminal);
+            $preview=diadoc_rate_comparison($item,$input,$rows,$table,$bucket);
+            if (!hash_equals($preview['revision'],$revision)) {
+                throw new ApiError('revision_conflict','Данные изменились. Проверьте обновлённые суммы.',409);
+            }
+            if ($preview['state']==='review') throw new ApiError('rate_posting_review','Проверьте строки счёта.',409);
+            if (!$preview['canPost']) throw new ApiError('forbidden','У вас нет права разнести этот счёт.',403);
+            $duplicate=wquery('SELECT document_id FROM diadoc_invoice_rate_postings WHERE identity_hash=?',[$preview['identity']])->fetchColumn();
+            if ($duplicate!==false) throw new ApiError('rate_posting_duplicate','Этот счёт уже разнесён по другому документу Диадока.',409);
+            $grouped=[];
+            foreach ($preview['lines'] as $line) {
+                if ($line['old']) continue;
+                $group=$terminal ? 'terminal' : $line['key'];
+                $grouped[$line['trip']][$group][]=$line;
+            }
+            $expected=[];
+            foreach (array_keys($grouped) as $number) {
+                $record=$rows[$number]['record'];
+                $expected[(int)$record['id']]=workspace_table_row_token($record);
+            }
+            $slots=implode(',',array_fill(0,count($expected),'?'));
+            foreach (wquery("SELECT id,updated_at,archived,values_json FROM records
+                WHERE id IN ($slots) AND archived=FALSE ORDER BY id FOR UPDATE",array_keys($expected)) as $record) {
+                if (hash_equals($expected[(int)$record['id']],workspace_table_row_token($record))) {
+                    unset($expected[(int)$record['id']]);
+                }
+            }
+            if ($expected) throw new ApiError('revision_conflict','Рейс изменился. Откройте сверку заново.',409);
+            $actor=workspace_current_user();
+            $snapshot=$preview+['bucket'=>$bucket,'actor'=>$actor['name']];
+            foreach ($grouped as $number=>$groups) foreach ($groups as $group=>$lines) {
+                $record=wquery('SELECT * FROM records WHERE id=? AND archived=FALSE FOR UPDATE',[$rows[$number]['record']['id']])->fetch();
+                if (!$record) throw new ApiError('revision_conflict','Рейс изменился. Откройте сверку заново.',409);
+                $state=workspace_trip_invoice_state($table,$number,$group,$record,false);
+                $invoice=$preview['number'];
+                $amount=array_sum(array_column($lines,'incomingMinor'));
+                if ($terminal) {
+                    $claims=$rows[$number]['claims']??[];
+                    foreach ($lines as $line) $claims[$line['key']]=['number'=>$invoice,'amount'=>$line['incomingMinor']];
+                    [$invoice,$amount]=diadoc_rate_terminal_written($claims);
+                }
+                workspace_trip_invoices_save(['row'=>$number,'group'=>$group,'version'=>$state['version'],
+                    'requestId'=>'diadoc-'.substr(hash('sha256',wjson([$id,$record['id'],$group])),0,32),
+                    'sides'=>['provider'=>['number'=>$invoice,'amount'=>workspace_trip_amount_label($amount)]]],$table,true);
+                foreach ($lines as $line) wquery('INSERT INTO diadoc_invoice_rate_claims VALUES (?,?,?,?)',
+                    [$record['id'],$line['key'],$id,$line['incomingMinor']]);
+            }
+            wquery('INSERT INTO diadoc_invoice_rate_postings (document_id,identity_hash,revision,actor_id,snapshot) VALUES (?,?,?,?,?)',
+                [$id,$preview['identity'],$revision,$actor['id'],wjson($snapshot)]);
+            workspace_audit(['tableId'=>$table['id'],'label'=>'Счёт Диадока разнесён','category'=>'diadoc-rate-posting',
+                'after'=>['document'=>$id,'number'=>$preview['number'],'supplier'=>$preview['supplier'],'lines'=>$preview['lines']]]);
+            if ($preview['state']==='different') diadoc_rate_queue_max($id,$snapshot,$actor['name']);
+            return ['state'=>'posted'];
+        },true);
+    } finally {
+        $_SERVER['DLTK_UNDO_REQUEST']=$undo;
+    }
+}
