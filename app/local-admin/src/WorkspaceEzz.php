@@ -7,6 +7,7 @@ require_once __DIR__.'/WorkspaceEzzCarrierReply.php';
 require_once __DIR__.'/WorkspaceEzzDiadoc.php';
 
 const WORKSPACE_EZZ_COLUMNS=['EZR','F','H','I','E','K','S','EZS','C','G','AI','AJ','AK'];
+const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_STATUS=[
     'draft'=>'Черновик в Контуре',
     'sent'=>'Ждём подтверждения',
@@ -102,6 +103,10 @@ function workspace_ezz_restriction(array $trip): string {
     return '';
 }
 
+function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
+    return $canPrepare && !$transport && in_array('superadmin',workspace_current_role_codes(),true);
+}
+
 function workspace_ezz_project_grid(array $data): array {
     $ids=array_column($data['rows'],'rowIndex');
     $trips=workspace_ezz_trips($data['table'],$ids);
@@ -114,6 +119,7 @@ function workspace_ezz_project_grid(array $data): array {
     }
     $allowed=workspace_role_matrix_can('trip.ezz.prepare');
     $transport=workspace_ezz_transport_enabled();
+    $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
     $projected=[];
     foreach ($data['rows'] as $row) {
@@ -124,11 +130,16 @@ function workspace_ezz_project_grid(array $data): array {
         $restriction=workspace_ezz_restriction($trip);
         $label=WORKSPACE_EZZ_STATUS[$state??'']??$restriction;
         $canPrepare=$restriction==='' && $allowed && $transport;
-        if ($label==='') $label=$canPrepare ? 'Подготовить черновик'
-            : ($allowed ? 'Испытательный контур не подключён' : 'Нет права на подготовку');
+        $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
+        if ($label==='') $label=match (true) {
+            $canPrepare=>'Подготовить черновик',
+            $canPreview=>WORKSPACE_EZZ_PREVIEW_LABEL,
+            $allowed=>'Испытательный контур не подключён',
+            default=>'Нет права на подготовку',
+        };
         $values=array_intersect_key($row['values'],$visible);
         if (array_key_exists('K',$values)) $values['K']=$row['tripUnload']['label']??$values['K'];
-        $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $state!==null,
+        $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
             'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
     $data['rows']=$projected;
@@ -198,8 +209,12 @@ function workspace_ezz_endpoint(string $method): never {
     $pendingRemote=!empty($document['pending_json']) && !empty($queue['post_attempted']);
     $reviewDraft=workspace_ezz_version($queue['review_draft_json']??null);
     $reviewKind=$queue['review_kind']??null;
-    $canEdit=$canPrepare && workspace_ezz_transport_enabled() && !$pendingRemote && $reviewKind!=='conflict'
-        && workspace_ezz_restriction($trip)==='' && ($document===null || $document['state']===null || $document['state']==='draft');
+    $transport=workspace_ezz_transport_enabled();
+    $eligible=workspace_ezz_restriction($trip)==='';
+    $canEdit=$canPrepare && $transport && !$pendingRemote && $reviewKind!=='conflict'
+        && $eligible && ($document===null || $document['state']===null || $document['state']==='draft');
+    $canPreview=$document===null && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
+    $showSources=$canEdit || $canPreview;
     $sources=workspace_ezz_source_snapshot($table,$trip);
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
         : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
@@ -214,21 +229,21 @@ function workspace_ezz_endpoint(string $method): never {
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
         && !$changes && ($state!=='draft' || !$errors) && $canPrepare
         ? workspace_ezz_provider_url($document) : null;
-    $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??'Подготовка черновика');
+    $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика'));
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
-        'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,
+        'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,'preview'=>$canPreview,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'context'=>$sources['context'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
-        'sourceData'=>$canEdit ? $sources['data'] : null,
+        'sourceData'=>$showSources ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
-        'contractChoices'=>$canEdit && in_array('superadmin',workspace_current_role_codes(),true)
+        'contractChoices'=>$showSources && in_array('superadmin',workspace_current_role_codes(),true)
             ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [],
         'selectedSources'=>$canEdit ? (object)($saved['source']['selections']??[]) : (object)[],
-        'containerPlaceChoices'=>$canEdit ? $sources['containerPlaces'] : [],
-        'sourceNotes'=>$canEdit ? (object)$sources['notes'] : (object)[],
+        'containerPlaceChoices'=>$showSources ? $sources['containerPlaces'] : [],
+        'sourceNotes'=>$showSources ? (object)$sources['notes'] : (object)[],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
         'sourceMessage'=>match ($reviewKind) {
