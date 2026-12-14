@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceOnecPages.php';
 require_once __DIR__.'/WorkspaceClientInvoiceSources.php';
 
 const CLIENT_INVOICE_BASE_HISTORY_START='2026-11-01';
+const CLIENT_INVOICE_DEFAULT_UNIT='усл.';
 const TRIP_BILLING_TEXT_FIELDS = [
     '{контейнер}'=>['H'], '{маршрут}'=>['E','K'], '{откуда}'=>['E'], '{куда}'=>['K'],
     '{дата рейса}'=>['F'], '{госномер}'=>['O'],
@@ -50,7 +51,7 @@ function client_invoice_context(int $clientId,bool $write=false): array {
 
 function client_invoice_base_grid(?array $client=null): array {
     $labels=['A'=>'Код 1С','B'=>'Услуга 1С','C'=>$client===null ? 'Текст в базовом шаблоне' : 'Текст в шаблоне',
-        'E'=>'Графа Автовывоза','I'=>'НДС'];
+        'E'=>'Графа Автовывоза','G'=>'Ед.','I'=>'НДС'];
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
     return ['id'=>0,'slug'=>'invoice-templates','title'=>$client===null ? 'Базовый шаблон' : 'Шаблон счёта · '.$client['name'],
@@ -353,6 +354,12 @@ function client_invoice_base_history_products(): array {
 
 function client_invoice_grid_details(array $state): array {
     return $state['client']['id']===0 || isset($state['template']['lines']) ? $state['template'] : $state['initial'];
+}
+
+function client_invoice_service_unit(?string $unit,?string $code=null): string {
+    $unit=trim($unit??'');
+    if ($unit!=='' || in_array($code,['БП-00004671','БП-00004812'],true)) return $unit;
+    return CLIENT_INVOICE_DEFAULT_UNIT;
 }
 
 function client_invoice_base_rows(string $search,array $lines,?array $sourceData,?array $individualLines=null): array {
