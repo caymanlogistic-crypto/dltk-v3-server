@@ -240,14 +240,16 @@ function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $r
     }
     foreach ($totals as $total) {
         $trip=$total['trip'];
+        if (!$trip) continue;
         $transport=$expected[$trip]['transport']??null;
-        if ($trip && ($total['issue']===null || (!empty($transport['compareOnly']) && $total['issue']===$transport['issue']))) {
+        if ($total['issue']===null || (!empty($transport['compareOnly']) && $total['issue']===$transport['issue'])) {
             $byTrip[$trip]=($byTrip[$trip]??0)+1;
         }
     }
     foreach ($totals as &$total) {
         $total['baseMinor']=$total['differenceMinor']=null;
         $trip=$total['trip'];
+        if (!$trip) continue;
         $transport=$expected[$trip]['transport']??null;
         if ($total['issue']!==null && (empty($transport['compareOnly']) || $total['issue']!==$transport['issue'])) continue;
         if (($byTrip[$trip]??0)>1) {
@@ -296,7 +298,7 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
     $fingerprints=[];
     $lines=$input['groups'];
     foreach ($lines as &$line) {
-        $row=$rows[$line['trip']]??[];
+        $row=$rows[$line['trip']??0]??[];
         $key=$line['key'];
         $group=$terminal ? 'terminal' : $key;
         $line['baseMinor']=$line['differenceMinor']=null;
