@@ -201,16 +201,17 @@
         const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
-          if (item.newServiceCount) {
-            const matched=link(`Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`,
+          if (item.newServiceCount || item.rateState==='posted') {
+            const label=item.newServiceCount ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Разнесено';
+            const matched=link(label,
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;
             matched.dataset.diadocInvoiceTrips=item.title||title;
             matched.dataset.diadocInvoiceMatched='';
             matched.setAttribute('aria-haspopup','dialog');
+            window.VitrineDiadocMarkMatched(matched,item.rateFullyMatched);
             cells.push(matched);
           } else cells.push('—');
-          cells.push(window.VitrineDiadocRateButton(item,item.title||title));
         }
         if (decisionDialog) cells.push(decisionCell(item));
         return row(index,cells);
@@ -240,13 +241,13 @@
     const original=find('files');
     original.replaceChildren(...item.files.map(file=>link(connectionView && file.original ? 'Скачать счёт · '+file.name : file.name,
       url(root.dataset.endpoint,{document:item.id,file:file.index,version:item.archiveVersion}))));
-    if (connectionView && item.archive && item.archiveVersion) {
+    if (connectionView && item.rawArchive && item.archive && item.archiveVersion) {
       original.append(link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion})));
     }
     if (connectionView) {
       const reading=item.tripReading;
       const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
-      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading,matched);
+      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading,matched,item.rateComparison);
       if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
       if (!matched) window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
@@ -277,7 +278,8 @@
     const options=recognize ? {method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},
       body:JSON.stringify({document:Number(filters.document)})} : {};
     try {
-      const response=await fetchPage(url(root.dataset.endpoint,filters),options);
+      const query=connectionView && filters.document && inboxTab==='carriers' ? {...filters,comparison:'1'} : filters;
+      const response=await fetchPage(url(root.dataset.endpoint,query),options);
       const data=await response.json();
       if (!response.ok) throw new Error(data.error?.message||'Не удалось открыть входящие документы.');
       if (data.document) {
