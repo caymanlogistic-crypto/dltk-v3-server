@@ -165,8 +165,16 @@
           matched.dataset.diadocInvoiceMatched='';
           matched.setAttribute('aria-haspopup','dialog');
         }
+        let original=item.archive ? packageLink(item) : '—';
+        if (item.archive && !item.rawArchive) {
+          original=link('Оригиналы',endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
+          original.dataset.diadocInvoiceDocument=item.id;
+          original.dataset.diadocInvoiceTrips=title;
+          original.setAttribute('aria-haspopup','dialog');
+        }
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
-          status,matches,matched,item.archive ? packageLink(item) : '—'],[],['A','B','C','D','E','F','H','I','G']);
+          status,matches,matched,window.VitrineDiadocRateButton(item,title),original],
+          [],['A','B','C','D','E','F','H','I','J','G']);
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);

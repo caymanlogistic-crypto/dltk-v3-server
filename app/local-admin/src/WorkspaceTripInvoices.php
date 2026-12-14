@@ -9,13 +9,13 @@ function workspace_trip_invoice_title(string $group): string {
     };
 }
 
-function workspace_trip_invoice_target(array $body): array {
+function workspace_trip_invoice_target(array $body,?array $table=null): array {
     $number=$body['row']??null;
     $group=$body['group']??null;
     if (!is_int($number) || $number<2 || !is_string($group) || !isset(WORKSPACE_TRIP_INVOICE_GROUPS[$group])) {
         throw new ApiError('invalid_trip_invoice','Выберите рейс и группу счетов.');
     }
-    $table=workspace_table();
+    $table??=workspace_table();
     if ($table['slug']!=='vyvoz') throw new ApiError('not_found','Счета рейса не найдены.',404);
     return [$table,$number,$group];
 }
@@ -137,7 +137,7 @@ function workspace_trip_invoice_derived_cells(array $state,array $record,int $ta
     return $cells;
 }
 
-function workspace_trip_invoices_save(array $body): array {
+function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromDiadoc=false): array {
     workspace_role_matrix_require('trip.invoices');
     if (in_array($_GET['archive']??null,['1','all'],true)) throw new ApiError('forbidden','Счета архивного рейса доступны только для просмотра.',403);
     $version=$body['version']??null;
@@ -147,8 +147,8 @@ function workspace_trip_invoices_save(array $body): array {
         !preg_match('/^[a-z0-9-]{8,48}$/Di',$request) || !is_array($submitted) || !$submitted) {
         throw new ApiError('invalid_trip_invoice','Проверьте данные для сохранения счетов.');
     }
-    return workspace_transaction(static function() use ($body,$version,$request,$submitted): array {
-        [$table,$number,$group]=workspace_trip_invoice_target($body);
+    return workspace_transaction(static function() use ($body,$version,$request,$submitted,$table,$fromDiadoc): array {
+        [$table,$number,$group]=workspace_trip_invoice_target($body,$table);
         $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$table['id'],$number])->fetch();
         if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
         $state=workspace_trip_invoice_state($table,$number,$group,$record,false);
@@ -167,6 +167,16 @@ function workspace_trip_invoices_save(array $body): array {
             throw new ApiError('revision_conflict',$group==='idle'
                 ? 'Счета изменились. Проверьте данные и сохраните ещё раз.'
                 : 'Рейс или суммы изменились. Проверьте обновлённый расчёт и сохраните ещё раз.',409);
+        }
+        if (!$fromDiadoc && array_filter($writes,static fn(array $write): bool=>$write['side']==='provider'
+            && $write['value']!==$write['previous'])) {
+            require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
+            $condition=$group==='terminal' ? "service_key NOT IN ('transport','idle')" : 'service_key=?';
+            $parameters=$group==='terminal' ? [$record['id']] : [$record['id'],$group];
+            if (diadoc_rate_storage_ready() && wquery('SELECT 1 FROM diadoc_invoice_rate_claims WHERE record_id=? AND '.
+                $condition.' LIMIT 1',$parameters)->fetchColumn()) {
+                throw new ApiError('diadoc_rate_posted','Расход разнесён по счёту Диадока.',409);
+            }
         }
 
         $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);

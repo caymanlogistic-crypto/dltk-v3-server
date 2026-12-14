@@ -35,6 +35,7 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         if ($invoiceBucket==='carriers') {
             $labels['G']='Дата перевозки · контейнер';
             $labels['H']='Услуги по рейсам новой базы';
+            $labels['I']='Разнесение ставок';
         }
     }
     $columns=[];
@@ -43,14 +44,14 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         : match ($tab) {'incoming'=>'carrier-received-inbox','invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
     return ['id'=>$table['id'],'slug'=>$slug,'sourceTable'=>'vyvoz',
         'directoryKey'=>$slug,'title'=>match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
-        'columns'=>$columns]+($invoiceBucket==='carriers' ? ['columnOrderVersion'=>1,'columnOrderAfter'=>['G'=>['H']]] : []);
+        'columns'=>$columns]+($invoiceBucket==='carriers' ? ['columnOrderVersion'=>2,'columnOrderAfter'=>['G'=>['H'],'H'=>['I']]] : []);
 }
 
 function workspace_carrier_register_preferences(array $grid,?array $body=null): array {
     $preferences=workspace_preferences($grid,$body);
     if ($grid['slug']==='diadoc-invoice-carriers') {
         $widths=$preferences['layoutDefaults']['settings']['widths']??[];
-        $preferences['layoutDefaults']['settings']['widths']=$widths+['G'=>312,'H'=>228];
+        $preferences['layoutDefaults']['settings']['widths']=$widths+['G'=>312,'H'=>228,'I'=>166];
     }
     return $preferences;
 }

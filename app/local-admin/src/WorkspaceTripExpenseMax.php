@@ -58,6 +58,12 @@ function workspace_trip_expense_max_enqueue(array $record,string $actor,array $v
         [(int)$record['row_num'],$actor,$text]);
 }
 
+function workspace_diadoc_rate_max_enqueue(int $row,string $actor,string $message): void {
+    wquery('INSERT INTO workspace_trip_expense_max_outbox (row_num,actor_name) VALUES (?,?)',[$row,$actor]);
+    wquery('INSERT INTO diadoc_invoice_rate_max_texts (notification_id,message_text) VALUES (?,?)',
+        [(int)workspace_db()->lastInsertId(),$message]);
+}
+
 function workspace_trip_expense_max_run(?callable $transport=null): array {
     $config=runtime_config();
     $destination=$config['TICKETS_MAX_CHAT_ID']??'';
@@ -82,9 +88,21 @@ function workspace_trip_expense_max_run(?callable $transport=null): array {
             if ($wouldBlock) return $counts;
             throw new RuntimeException('Cannot lock the MAX expense delivery queue.');
         }
-        $pending=wquery('SELECT id,row_num,actor_name,message_text,attempts FROM workspace_trip_expense_max_outbox
-            WHERE sent_at IS NULL AND next_attempt_at<=UTC_TIMESTAMP(6)
-            ORDER BY next_attempt_at,id LIMIT 10')->fetchAll();
+        $custom=(bool)wquery("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()
+            AND table_name='diadoc_invoice_rate_max_texts'")->fetchColumn();
+        $existingText=(bool)wquery("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+            AND table_name='workspace_trip_expense_max_outbox' AND column_name='message_text'")->fetchColumn();
+        $textColumn=match (true) {
+            $custom && $existingText=>',COALESCE(t.message_text,o.message_text) AS message_text',
+            $custom=>',t.message_text',
+            $existingText=>',o.message_text',
+            default=>'',
+        };
+        $pending=wquery('SELECT o.id,o.row_num,o.actor_name,o.attempts'.$textColumn.
+            ' FROM workspace_trip_expense_max_outbox o'.
+            ($custom ? ' LEFT JOIN diadoc_invoice_rate_max_texts t ON t.notification_id=o.id' : '').
+            ' WHERE o.sent_at IS NULL AND o.next_attempt_at<=UTC_TIMESTAMP(6)
+            ORDER BY o.next_attempt_at,o.id LIMIT 10')->fetchAll();
         foreach ($pending as $index=>$notification) {
             if ($index>0) usleep(600000);
             $id=(int)$notification['id'];

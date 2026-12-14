@@ -328,6 +328,13 @@ function terminal_invoice_claim_conflicts(array $groups): bool {
     foreach (wquery("SELECT record_id,service_key FROM terminal_invoice_claims WHERE record_id IN ($slots)",$records) as $claim) {
         $claims[(int)$claim['record_id']][$claim['service_key']]=true;
     }
+    require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
+    if (diadoc_rate_storage_ready()) {
+        foreach (wquery("SELECT record_id,service_key FROM diadoc_invoice_rate_claims
+            WHERE service_key NOT IN ('transport','idle') AND record_id IN ($slots)",$records) as $claim) {
+            $claims[(int)$claim['record_id']][$claim['service_key']]=true;
+        }
+    }
     foreach ($groups as $group) {
         $occupied=$claims[$group['tripId']]??[];
         $service=$group['serviceKey'];

@@ -137,6 +137,8 @@ function workspace_role_matrix_rows(): array {
                 'trip.carrier-invoice-review'=>['Сверять счета закреплённых перевозчиков',$super],
                 'trip.carrier-invoice-payments'=>['Просматривать оплаты счетов перевозчиков',$super],
                 'trip.terminal-invoices.approve'=>['Связывать рейсы и согласовывать счета терминалов',$super],
+                'diadoc.rates.carriers'=>['Диадок · сверка и разнесение счетов перевозчиков',['logist','directory_senior_logist']],
+                'diadoc.rates.terminals'=>['Диадок · сверка и разнесение счетов терминалов',['manager','directory_senior_manager']],
                 'trip.billing.prepare'=>['Готовить счета клиентам',$super],
                 'trip.billing.issue'=>['Выставлять счета клиентам',$super],
             ],
