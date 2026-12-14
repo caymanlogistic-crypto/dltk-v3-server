@@ -70,6 +70,12 @@ $foreignTripRate=array_replace($reading['carrierRates'][0],['tripResult'=>['stat
 $foreignTrip=diadoc_rate_input($document,$row,array_replace($reading,['carrierRates'=>[$foreignTripRate]]),false)['groups'][0];
 assert_rate_posting(!empty($foreignTrip['compareOnly']) && $foreignTrip['trip']===199
     && $foreignTrip['issue']==='ИНН перевозчика не совпадает','Another carrier is visible for comparison with a blocking issue');
+$foreignTotal=array_replace($registryTotals[0],['trip'=>199,'issue'=>$foreignTrip['issue']]);
+$foreignTotals=diadoc_rate_compare_registry_totals([$foreignTotal,$foreignTotal],
+    [array_replace($foreignTrip,['baseMinor'=>110000]),['trip'=>199,'key'=>'idle','baseMinor'=>0]],[],[]);
+assert_rate_posting(array_column($foreignTotals,'baseMinor')===[null,null]
+    && array_column($foreignTotals,'issue')===[$foreignTrip['issue'],$foreignTrip['issue']],
+    'Duplicate registry totals keep the carrier conflict and never compare the same planned cost twice');
 $foreignTripRate['tripResult']['row']=null;
 $hiddenTrip=diadoc_rate_input($document,$row,array_replace($reading,['carrierRates'=>[$foreignTripRate]]),false)['groups'][0];
 assert_rate_posting(empty($hiddenTrip['compareOnly']) && $hiddenTrip['trip']===null && $hiddenTrip['issue']===$foreignTrip['issue'],
