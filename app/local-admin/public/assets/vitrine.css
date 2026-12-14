@@ -4723,21 +4723,15 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 #ezz-dialog .vitrine-invoice-party-fields .field-label { line-height:1.25; overflow-wrap:anywhere; }
 #ezz-dialog .vitrine-ezz-field-entry { display:grid; align-content:start; gap:3px; min-inline-size:0; }
+#ezz-dialog .vitrine-ezz-source-picker { grid-column:1 / -1; max-inline-size:520px; }
 #trip-etrn-dialog [data-etrn-observers] { margin:0 8px 5px; }
 #trip-etrn-dialog [data-etrn-observers] ol { margin:0 10px 4px; padding-inline-start:20px; }
 #trip-etrn-dialog [data-etrn-observers] p { padding:2px 8px 5px; }
 @media(min-width:900px) {
   #ezz-dialog details > [data-ezz-party] { grid-template-columns:repeat(4,minmax(0,1fr)); }
   #ezz-dialog [data-ezz-party] > [data-ezz-wide] { grid-column:span 2; }
-  :is(#trip-etrn-dialog [data-etrn-fields],#ezz-dialog [data-ezz-fields]):not([hidden]) {
-    display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
-  }
-  :is(#trip-etrn-dialog [data-etrn-fields],#ezz-dialog [data-ezz-fields]) > :not([data-etrn-compact],[data-ezz-compact]) {
-    grid-column:1 / -1;
-  }
-  #ezz-dialog [data-ezz-fields] > [data-ezz-compact="cargoName"] + [data-ezz-compact="vehicleType"] {
-    border-block-start:1px solid var(--line-soft); border-inline-start:0;
-  }
+  #trip-etrn-dialog [data-etrn-fields]:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #trip-etrn-dialog [data-etrn-fields] > :not([data-etrn-compact]) { grid-column:1 / -1; }
   #trip-etrn-dialog [data-etrn-compact="transport"] { border-inline-start:0; }
   #trip-etrn-dialog [data-etrn-compact] .vitrine-invoice-field { flex-basis:100px; }
 }
