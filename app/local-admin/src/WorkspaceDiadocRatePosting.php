@@ -234,12 +234,16 @@ function diadoc_rate_terminal_written(array $claims): array {
 function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $rows,array $table): array {
     $expected=[];
     $byTrip=[];
-    foreach ($totals as $total) {
-        if ($total['issue']===null && $total['trip']) $byTrip[$total['trip']]=($byTrip[$total['trip']]??0)+1;
-    }
     foreach ($lines as $line) {
         if (!$line['trip'] || !in_array($line['key'],['transport','idle'],true)) continue;
         $expected[$line['trip']][$line['key']]=$line;
+    }
+    foreach ($totals as $total) {
+        $trip=$total['trip'];
+        $transport=$expected[$trip]['transport']??null;
+        if ($trip && ($total['issue']===null || (!empty($transport['compareOnly']) && $total['issue']===$transport['issue']))) {
+            $byTrip[$trip]=($byTrip[$trip]??0)+1;
+        }
     }
     foreach ($totals as &$total) {
         $total['baseMinor']=$total['differenceMinor']=null;
@@ -247,7 +251,7 @@ function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $r
         $transport=$expected[$trip]['transport']??null;
         if ($total['issue']!==null && (empty($transport['compareOnly']) || $total['issue']!==$transport['issue'])) continue;
         if (($byTrip[$trip]??0)>1) {
-            $total['issue']='Несколько строк реестра относятся к одному рейсу';
+            $total['issue']??='Несколько строк реестра относятся к одному рейсу';
             continue;
         }
         $idle=$expected[$trip]['idle']??null;
