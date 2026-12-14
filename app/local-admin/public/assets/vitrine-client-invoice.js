@@ -857,7 +857,7 @@
         fieldInput.type='text';
         fieldInput.className='field-input vitrine-editor-field';
         fieldInput.value=line.unit??'';
-        if (!fieldInput.value.trim()) fieldInput.placeholder=cell.textContent.trim();
+        if (!fieldInput.value.trim() && cell.textContent.trim()!=='—') fieldInput.placeholder=cell.textContent.trim();
         fieldInput.maxLength=30;
         fieldInput.setAttribute('aria-label',label);
         form.append(fieldInput);

@@ -564,12 +564,14 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
             if (!is_array($edits[$key]??[])) throw new ApiError('invalid_billing','Проверьте правку услуги.');
             $line=array_replace($priorLines[$key],array_intersect_key($edits[$key]??[],array_fill_keys(['text','quantity','price','vat'],true)));
         }
-        $line['unit']=client_invoice_service_unit($line['unit']??null);
         $lines[]=$line;
     }
     unset($source);
     $details['tripSources']=array_values($sources);
-    $details['lines']=trip_billing_source_gross_lines(client_invoice_lines($lines),$details['tripSources']);
+    $lines=client_invoice_lines($lines);
+    foreach ($lines as &$line) $line['unit']=client_invoice_service_unit($line['unit'],$line['code']);
+    unset($line);
+    $details['lines']=trip_billing_source_gross_lines($lines,$details['tripSources']);
     return [$template['revision'],$details];
 }
 
