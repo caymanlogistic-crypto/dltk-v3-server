@@ -138,8 +138,8 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
         ORDER BY $order$lock",$args)->fetchAll();
 }
 
-function trip_billing_template(array $client): array {
-    $state=client_invoice_state($client,tripBilling:true);
+function trip_billing_template(array $client,?array $queue=null): array {
+    $state=client_invoice_state($client,tripBilling:true,queue:$queue);
     $individual=$state['templateKind']==='individual';
     $details=$individual ? $state['template'] : $state['initial'];
     $details['lines']=$state['invoiceLines'];
@@ -225,12 +225,13 @@ function trip_billing_projection(array $table,array $records,bool $includeDrafts
         $includeDrafts ? trip_billing_saved_by_record($ids) : []];
 }
 
-function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null,?array $projection=null): array {
+function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null,
+    ?array $projection=null,?array $queue=null,?array $mapping=null): array {
     [$values,$claims,$saved]=$projection??trip_billing_projection($table,$records,$draftId===null);
-    $mapping=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
+    $mapping??=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     $templateError='';
     try {
-        $template=trip_billing_template($client);
+        $template=trip_billing_template($client,$queue);
     } catch (ApiError $error) {
         $template=null;
         $templateError=$error->publicMessage;
@@ -904,10 +905,19 @@ function trip_billing_page(array $query): array {
     $projection=trip_billing_projection($table,$records,$group===null);
     $clientRecords=[];
     foreach ($records as $record) $clientRecords[(int)$record['client_id']][]=$record;
+    $entries=[];
+    if ($clientRecords) {
+        $requisites=$selectedClient ? [] : workspace_client_requisites($catalog,array_keys($clientRecords));
+        foreach ($clientRecords as $id=>$customerRecords) {
+            $entries[$id]=$selectedClient??['id'=>$id,'name'=>$customerRecords[0]['client_name'],'inn'=>$requisites[$id]['D']??''];
+        }
+    }
+    $contexts=client_invoice_queue_contexts($entries);
+    $mapping=$entries ? trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides()) : [];
     $groups=[];
     foreach ($clientRecords as $id=>$customerRecords) {
-        $entry=$selectedClient??trip_billing_client($id);
-        [$rows]=trip_billing_rows($table,$entry,$customerRecords,group:$group,projection:$projection);
+        $entry=$entries[$id];
+        [$rows]=trip_billing_rows($table,$entry,$customerRecords,group:$group,projection:$projection,queue:$contexts[$id],mapping:$mapping);
         if ($group===null) {
             $rows=array_filter($rows,static fn(array $row): bool=>$row['eligible']);
             uasort($rows,static fn(array $a,array $b): int=>
