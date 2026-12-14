@@ -21,8 +21,12 @@ function diadocPreviewRow(values,amountColumn=-1) {
   return row;
 }
 
-window.VitrineDiadocMarkMatched=(link,fullyMatched)=>{
+window.VitrineDiadocMarkRateCheck=(link,fullyMatched,hasDifference)=>{
   link.classList.toggle('vitrine-invoice-recognition-complete',fullyMatched===true);
+  const different=hasDifference===true && fullyMatched!==true;
+  link.toggleAttribute('data-diadoc-invoice-difference',different);
+  if (different) link.setAttribute('aria-label',link.textContent+' · Есть расхождение');
+  else link.removeAttribute('aria-label');
 };
 
 window.VitrineDiadocRenderTrips=(section,reading)=>{
@@ -268,7 +272,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       files.hidden=!files.children.length;
       const matched=matchedView ? item.matchedServices : null;
       comparison=item.rateComparison??null;
-      if (matchedView && comparison) window.VitrineDiadocMarkMatched(opener,comparison.fullyMatched);
+      if (matchedView && comparison) window.VitrineDiadocMarkRateCheck(opener,comparison.fullyMatched,
+        comparison.state!=='posted' && comparison.hasDifference);
       window.VitrineDiadocRenderTrips(trips,item.tripReading);
       window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison);
       if (ratePost && comparison?.canPost) {
@@ -328,6 +333,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (!response.ok || data.state!=='posted') {
         if (response.status===409) await load();
         throw new Error(data.error?.message || 'Не удалось разнести счёт.');
+      }
+      if (opener.hasAttribute('data-diadoc-invoice-matched')) {
+        window.VitrineDiadocMarkRateCheck(opener,comparison.fullyMatched,false);
       }
       dialog.close();
       window.PlanexNotifications?.show({tone:'success',message:'Счёт разнесён.'});

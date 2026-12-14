@@ -166,7 +166,7 @@
           matched.dataset.diadocInvoiceTrips=title;
           matched.dataset.diadocInvoiceMatched='';
           matched.setAttribute('aria-haspopup','dialog');
-          window.VitrineDiadocMarkMatched(matched,item.rateFullyMatched);
+          window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
         }
         let original=item.archive ? packageLink(item) : '—';
         if (item.archive && !item.rawArchive) {

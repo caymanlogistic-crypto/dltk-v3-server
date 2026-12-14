@@ -210,7 +210,7 @@
             matched.dataset.diadocInvoiceTrips=item.title||title;
             matched.dataset.diadocInvoiceMatched='';
             matched.setAttribute('aria-haspopup','dialog');
-            window.VitrineDiadocMarkMatched(matched,item.rateFullyMatched);
+            window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
             cells.push(matched);
           } else cells.push('—');
         }
