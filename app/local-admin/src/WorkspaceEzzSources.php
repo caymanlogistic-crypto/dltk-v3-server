@@ -107,7 +107,10 @@ function workspace_ezz_vehicle_defaults(array $fields,string $volume=''): array 
     $name=$fields['cargoName'];
     if ($fields['cargoPackaging']!=='CN' || $name==='' || preg_match(
         '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return [];
-    $defaults=['vehicleType'=>'Тягач','sanitary'=>'Отсутствуют','food'=>'Отсутствуют','other'=>'Отсутствуют'];
+    $defaults=['vehicleType'=>'Тягач','other'=>'Отсутствуют'];
+    if (!preg_match('/(?:\bпищ|продукт[ыо]|питан|напит|сок\b|молоч|мяс|рыб|морепродукт|фрукт|овощ|круп|мук[аи]|зерн|сахар|вермишел|кондитер|шоколад|кофе|чай\b|корм|\bпив|\bвин[оа]|вод[аы]\b|консерв)/iu',$name)) {
+        $defaults+=['sanitary'=>'Отсутствуют','food'=>'Отсутствуют'];
+    }
     if ($volume!=='') $defaults['vehicleVolume']=$volume;
     if ($fields['cargoGross']!=='' && (float)$fields['cargoGross']>0 && (float)$fields['cargoGross']<=20000) {
         $defaults['vehicleWeight']='20';
