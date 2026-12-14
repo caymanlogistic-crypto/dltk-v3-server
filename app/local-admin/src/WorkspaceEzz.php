@@ -216,6 +216,10 @@ function workspace_ezz_endpoint(string $method): never {
     $canPreview=$document===null && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
     $showSources=$canEdit || $canPreview;
     $sources=workspace_ezz_source_snapshot($table,$trip);
+    $notes=$showSources ? $sources['notes'] : [];
+    if ($canPreview && isset($notes['carrierBox'])) {
+        $notes['carrierBox']='Ящик из архивной ЭЗЗ. Сверьте его с реквизитами перевозчика.';
+    }
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
         : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
     $fields=$saved['data']??$sources['data'];
@@ -243,7 +247,7 @@ function workspace_ezz_endpoint(string $method): never {
             ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [],
         'selectedSources'=>$canEdit ? (object)($saved['source']['selections']??[]) : (object)[],
         'containerPlaceChoices'=>$showSources ? $sources['containerPlaces'] : [],
-        'sourceNotes'=>$showSources ? (object)$sources['notes'] : (object)[],
+        'sourceNotes'=>(object)$notes,
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
         'sourceMessage'=>match ($reviewKind) {
