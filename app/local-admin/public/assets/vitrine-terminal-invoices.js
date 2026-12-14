@@ -78,6 +78,8 @@
   if (root.hasAttribute('data-terminal-received')) {
     const connectionView=root.hasAttribute('data-diadoc-invoices');
     const pendingCount=root.querySelector('[data-diadoc-invoice-pending-count]');
+    const summaryToggle=root.querySelector('[data-diadoc-summary-toggle]');
+    const showHidden=connectionView && params.get('hidden')==='1';
     const packageLink=item=>link('Скачать комплект Диадока',endpoint({id:item.id,archive:'1',version:item.archiveVersion}));
     if (connectionView && params.has('id')) {
       if (!/^[1-9]\d*$/.test(id||'')) {
@@ -166,7 +168,7 @@
           matched.dataset.diadocInvoiceTrips=title;
           matched.dataset.diadocInvoiceMatched='';
           matched.setAttribute('aria-haspopup','dialog');
-          window.VitrineDiadocMarkMatched(matched,item.rateFullyMatched);
+          window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
         }
         let original=item.archive ? packageLink(item) : '—';
         if (item.archive && !item.rawArchive) {
@@ -220,12 +222,13 @@
       showMore.disabled=true;
       pageError();
       try {
-        const data=await send({q,before,current:recent ? '1' : null});
+        const data=await send({q,before,current:recent ? '1' : null,hidden:showHidden ? '1' : null});
         if (key!==request || q!==receivedSearch()) return;
         if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
+        if (summaryToggle) summaryToggle.hidden=!showHidden && !data.hasHidden;
         items=before ? [...items,...data.documents] : data.documents;
         nextBefore=data.nextBefore;
-        const emptyMessage=connectionView ? 'Счета терминалов не найдены.'
+        const emptyMessage=connectionView ? (showHidden ? 'Скрытых счетов нет.' : 'Счета терминалов не найдены.')
           : recent ? 'Документы с рейсами с 09.12.2026 не найдены.' : 'Входящие документы терминалов не найдены.';
         setRows(items.map(receivedRow),emptyMessage);
         find('pagination').hidden=!nextBefore;
@@ -336,6 +339,10 @@
     filter?.addEventListener('input',()=>{clearTimeout(timer); timer=setTimeout(loadReceived,220);});
     showMore.addEventListener('click',()=>{ if (nextBefore) void loadReceived(nextBefore); });
     find('retry').addEventListener('click',()=>loadReceived());
+    root.addEventListener('diadoc-summary-changed',async ()=>{
+      await loadReceived();
+      (root.querySelector('[data-diadoc-invoice-matched]')??root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
+    });
     scope?.cleanup(()=>{clearTimeout(timer);clearTimeout(tripTimer);});
     void loadReceived(null,connectionView ? params.get('from') : null);
     return;
