@@ -337,7 +337,7 @@ function carrier_inbox_trip_index(int $tableId,array $directory,array $container
     foreach (carrier_inbox_trip_candidates($tableId,$directory,$containers) as $trip) {
         if ($trip['carrierId']===null) continue;
         $id=$trip['carrierId'];
-        unset($trip['carrierId']);
+        unset($trip['carrierId'],$trip['logistId']);
         $index[$id][$trip['container']][]=$trip;
     }
     return $index;
@@ -367,7 +367,8 @@ function carrier_inbox_trip_candidates(int $tableId,array $directory,array $cont
         $date=workspace_carrier_register_date($raw['F']??null);
         if ($container==='' || $date===null) continue;
         $ids=$row['entry_id'] ? [(int)$row['entry_id']] : ($byName[vitrine_catalog_key((string)($raw['S']??''))]??[]);
-        yield ['carrierId'=>count($ids)===1 ? $ids[0] : null,'id'=>(int)$row['id'],'row'=>(int)$row['row_num'],'date'=>$date,
+        yield ['carrierId'=>count($ids)===1 ? $ids[0] : null,'logistId'=>(int)($raw['tripLogistAccountId']??0),
+            'id'=>(int)$row['id'],'row'=>(int)$row['row_num'],'date'=>$date,
             'container'=>$container,'archived'=>(bool)$row['archived']];
     }
 }
