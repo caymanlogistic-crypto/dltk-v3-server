@@ -160,8 +160,8 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
   </section>
 </div>
 <?php require __DIR__.'/vitrine-hide-column-dialog.php'; ?>
-<?php if ($billing['next'] || $billing['before']): ?>
-<nav class="vitrine-catalog-toolbar" aria-label="Страницы рейсов">
+<?php if ($billing['group']): ?>
+<nav class="vitrine-catalog-toolbar" aria-label="Страницы рейсов" data-trip-billing-pages<?= !$billing['next'] && !$billing['before'] ? ' hidden' : '' ?>>
   <?php if ($billing['before']): ?><a class="btn btn-secondary analytics-tab" href="<?= $escape($billingUrl($params+$filters)) ?>">К последним</a><?php endif; ?>
   <?php if ($billing['next']): ?><a class="btn btn-secondary analytics-tab" href="<?= $escape($billingUrl($params+$filters+['before'=>$billing['next']])) ?>">Показать более ранние</a><?php endif; ?>
 </nav>
