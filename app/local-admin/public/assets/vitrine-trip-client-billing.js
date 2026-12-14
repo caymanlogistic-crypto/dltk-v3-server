@@ -80,7 +80,8 @@
 
   let rememberedClient = 0;
   try { rememberedClient = Number(sessionStorage.getItem(activeQueueKey)); } catch {}
-  switchClient(filteredClient || Number(grid.dataset.draftClient) || rememberedClient);
+  const draftClient = Number(grid.dataset.draftClient);
+  switchClient(draftClient || filteredClient || rememberedClient);
 
   function remember() {
     resume.trips = [...chosen];
@@ -109,7 +110,8 @@
     const url = new URL(location.href);
     if (id) {
       url.searchParams.set('bill', id);
-      if (!filteredClient) url.searchParams.set('billClient', client);
+      if (client !== filteredClient) url.searchParams.set('billClient', client);
+      else url.searchParams.delete('billClient');
     } else {
       url.searchParams.delete('bill');
       url.searchParams.delete('billClient');
@@ -501,7 +503,10 @@
     if (busy) return;
     setBusy(true);
     try { activate(await request(null,id),opener); }
-    catch (error) { showError(error); }
+    catch (error) {
+      if (filteredClient && client !== filteredClient) switchClient(filteredClient);
+      showError(error);
+    }
     finally { setBusy(false); }
   }
 
@@ -582,6 +587,10 @@
       else url.searchParams.delete('q');
       location.replace(url);
       return;
+    }
+    if (filteredClient && client !== filteredClient) {
+      switchClient(filteredClient);
+      remember();
     }
     if (source?.isConnected && !source.disabled) source.focus();
     else if (source === prepare && chosen.size) prepare.focus();

@@ -942,7 +942,9 @@ function trip_billing_page(array $query): array {
     $group=($query['billingGroup']??null)==='terminal' ? 'terminal' : null;
     $before=$group ? filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>2]]) : false;
     $next=null;
-    $draftClient=$clientId ?: filter_var($query['billClient']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $draftClient=$current
+        ? (filter_var($query['billClient']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: $clientId)
+        : null;
     $selectedClient=$clientId ? trip_billing_client($clientId) : null;
     $keepIssued=$group===null;
     $records=$group && !$selectedClient ? [] : trip_billing_records($table,$selectedClient,
