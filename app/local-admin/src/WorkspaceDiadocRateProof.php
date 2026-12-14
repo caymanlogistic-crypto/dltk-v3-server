@@ -50,7 +50,7 @@ function diadoc_rate_currency_text(string $text): ?bool {
     return $currency;
 }
 
-function diadoc_rate_currency_original(array $row): ?bool {
+function diadoc_rate_currency_original(array $row,?int $budgetDeadline=null): ?bool {
     $structured=diadoc_rate_currency_metadata($row);
     if ($structured===false) return false;
     $file=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
@@ -59,7 +59,7 @@ function diadoc_rate_currency_original(array $row): ?bool {
     $bytes=$file['bytes'];
     $printed=null;
     if ($ext==='pdf' && str_starts_with($bytes,'%PDF-')) {
-        $deadline=hrtime(true)+2_000_000_000;
+        $deadline=min($budgetDeadline??PHP_INT_MAX,hrtime(true)+2_000_000_000);
         $printed=diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-raw',10,$deadline));
         if ($printed!==false && hrtime(true)<$deadline) {
             $printed=diadoc_rate_currency_merge($printed,
@@ -93,16 +93,27 @@ function diadoc_rate_currency_original(array $row): ?bool {
     return diadoc_rate_currency_merge($structured,$printed);
 }
 
-function diadoc_rate_preview_currency(array $row,bool $checkOriginal): ?bool {
+function diadoc_rate_currency_marker_path(array $row): string {
     $metadata=diadoc_rate_currency_metadata($row);
-    $path=diadoc_invoice_presentation_index_path($row).'.rate-currency-v1-'.($metadata===null ? 'unknown' : (int)$metadata);
-    if (!$checkOriginal) return @file_get_contents($path,false,null,0,1)==='1' ? true : null;
-    $currency=diadoc_rate_currency_original($row);
+    return diadoc_invoice_presentation_index_path($row).'.rate-currency-v2-'.($metadata===null ? 'unknown' : (int)$metadata);
+}
+
+function diadoc_rate_currency_marker(array $row): string|false {
+    return @file_get_contents(diadoc_rate_currency_marker_path($row),false,null,0,1);
+}
+
+function diadoc_rate_store_currency_marker(array $row,?bool $currency): bool {
     // The marker is derived from the archive and current currency metadata. The posting path still checks the original.
+    $path=diadoc_rate_currency_marker_path($row);
     $folder=dirname($path);
-    if (!empty($row['archive_version']) && (is_dir($folder) || @mkdir($folder,0700) || is_dir($folder))) {
-        @file_put_contents($path,$currency===true ? '1' : '0',LOCK_EX);
-    }
+    return !empty($row['archive_version']) && (is_dir($folder) || @mkdir($folder,0700,true) || is_dir($folder))
+        && @file_put_contents($path,$currency===null ? '?' : (string)(int)$currency,LOCK_EX)===1;
+}
+
+function diadoc_rate_preview_currency(array $row,bool $checkOriginal): ?bool {
+    if (!$checkOriginal) return diadoc_rate_currency_marker($row)==='1' ? true : null;
+    $currency=diadoc_rate_currency_original($row);
+    diadoc_rate_store_currency_marker($row,$currency);
     return $currency;
 }
 
