@@ -60,10 +60,10 @@ function diadoc_rate_currency_original(array $row): ?bool {
     $printed=null;
     if ($ext==='pdf' && str_starts_with($bytes,'%PDF-')) {
         $deadline=hrtime(true)+2_000_000_000;
-        $printed=diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-layout',10,$deadline));
+        $printed=diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-raw',10,$deadline));
         if ($printed!==false && hrtime(true)<$deadline) {
             $printed=diadoc_rate_currency_merge($printed,
-                diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-raw',10,$deadline)));
+                diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-layout',10,$deadline)));
         }
     } elseif ($ext==='xml' && strlen($bytes)<=DIADOC_PRESENTATION_XML_BYTES) {
         $invoice=diadoc_invoice_presentation_xml($bytes);
