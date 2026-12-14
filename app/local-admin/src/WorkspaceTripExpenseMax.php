@@ -58,8 +58,19 @@ function workspace_trip_expense_max_enqueue(array $record,string $actor,array $v
         [(int)$record['row_num'],$actor,$text]);
 }
 
+function workspace_trip_expense_max_has_message_text(): bool {
+    static $available=null;
+    return $available??=(bool)wquery("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+        AND table_name='workspace_trip_expense_max_outbox' AND column_name='message_text'")->fetchColumn();
+}
+
 function workspace_diadoc_rate_max_enqueue(int $row,string $actor,string $message): void {
-    wquery('INSERT INTO workspace_trip_expense_max_outbox (row_num,actor_name) VALUES (?,?)',[$row,$actor]);
+    if (workspace_trip_expense_max_has_message_text()) {
+        wquery('INSERT INTO workspace_trip_expense_max_outbox (row_num,actor_name,message_text) VALUES (?,?,?)',
+            [$row,$actor,$message]);
+    } else {
+        wquery('INSERT INTO workspace_trip_expense_max_outbox (row_num,actor_name) VALUES (?,?)',[$row,$actor]);
+    }
     wquery('INSERT INTO diadoc_invoice_rate_max_texts (notification_id,message_text) VALUES (?,?)',
         [(int)workspace_db()->lastInsertId(),$message]);
 }
@@ -90,8 +101,7 @@ function workspace_trip_expense_max_run(?callable $transport=null): array {
         }
         $custom=(bool)wquery("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()
             AND table_name='diadoc_invoice_rate_max_texts'")->fetchColumn();
-        $existingText=(bool)wquery("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
-            AND table_name='workspace_trip_expense_max_outbox' AND column_name='message_text'")->fetchColumn();
+        $existingText=workspace_trip_expense_max_has_message_text();
         $textColumn=match (true) {
             $custom && $existingText=>',COALESCE(t.message_text,o.message_text) AS message_text',
             $custom=>',t.message_text',
