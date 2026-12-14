@@ -106,6 +106,7 @@ function diadoc_invoice_trip_lookup(array $containers,bool $terminal,array $dire
     } else {
         $directory=$directories[0];
         $scope=diadoc_rate_carrier_scope($table);
+        $actor=$scope===null ? null : (int)workspace_current_user()['id'];
         $index=[];
         foreach (carrier_inbox_trip_candidates((int)$table['id'],$directory,$all) as $trip) {
             $index[$trip['container']][]=$trip;
@@ -116,8 +117,11 @@ function diadoc_invoice_trip_lookup(array $containers,bool $terminal,array $dire
                 $carrierInn=$directory[0][$carrierId]['inn']??null;
                 if ($carrierInn!==(string)$inn) {
                     $trip['carrierIssue']=$carrierInn===null ? 'carrier_unverified' : 'carrier_mismatch';
-                    if ($scope!==null && !isset($scope[$carrierId])) $trip['row']=null;
+                    if ($scope!==null && (!isset($scope[$carrierId]) || ($trip['logistId'] && $trip['logistId']!==$actor))) {
+                        $trip['row']=null;
+                    }
                 }
+                unset($trip['logistId']);
                 $trips[$inn][$container][]=$trip;
             }
         }
