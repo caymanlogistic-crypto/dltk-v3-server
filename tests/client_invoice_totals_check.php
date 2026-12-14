@@ -83,6 +83,13 @@ foreach ([null,client_invoice_totals([$unconfirmedLine]),array_replace($readyTot
 $manualRecord=array_replace($readyRecord,['details'=>json_encode(['lines'=>[$manual],
     'tripSources'=>[['original'=>4500]]],JSON_THROW_ON_ERROR)]);
 trip_billing_verify_confirmed_totals($manualRecord,null);
+$savedInvoice=[
+    'tripSources'=>[['record'=>31],['record'=>64],['record'=>31]],
+    'lines'=>[$resolved['lines'][0],$manual,$double],
+];
+if (trip_billing_gross_by_record($savedInvoice)!==[31=>13500,64=>4514]) {
+    throw new RuntimeException('Each billed trip must show its own saved amounts in a multi-trip invoice.');
+}
 $marked=client_invoice_text_markup('<контейнер> {контейнер} (примечание) {неизвестно} {дата рейса}');
 if ($marked!=='&lt;контейнер&gt; <strong class="vitrine-invoice-token">{контейнер}</strong> (примечание) {неизвестно} <strong class="vitrine-invoice-token">{дата рейса}</strong>') {
     throw new RuntimeException('Template display must escape literal text and mark only supported substitutions.');
