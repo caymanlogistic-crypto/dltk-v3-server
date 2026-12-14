@@ -86,6 +86,20 @@ function workspace_ezz_container_place_choices(?string $container,string $type,s
     return $options;
 }
 
+function workspace_ezz_vehicle_defaults(array $fields): array {
+    $name=$fields['cargoName'];
+    if ($fields['cargoPackaging']!=='CN' || $name==='' || preg_match(
+        '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return [];
+    $defaults=['vehicleType'=>'Тягач','vehicleVolume'=>'67.7'];
+    $food=preg_match('/(?:\bпищ|продукт[ыо]|питан|напит|сок\b|молоч|мяс|рыб|морепродукт|фрукт|овощ|круп|мук[аи]|зерн|сахар|вермишел|кондитер|шоколад|кофе|чай\b|корм|\bпив|\bвин[оа]|вод[аы]\b|консерв)/iu',$name);
+    $nonFood=preg_match('/(?:\bнепищев|плиткорез|лифтов|металлопрокат|станк[иов]|мебел|запчаст|автозапчаст|полиметилметакрилат|керамическ.{0,12}плитк)/iu',$name);
+    if (!$food && $nonFood) $defaults+=['sanitary'=>'Отсутствуют','food'=>'Отсутствуют'];
+    if ($fields['cargoGross']!=='' && (float)$fields['cargoGross']>0 && (float)$fields['cargoGross']<=20000) {
+        $defaults['vehicleWeight']='20';
+    }
+    return $defaults;
+}
+
 function workspace_ezz_contract_covers(array $option,string $date): bool {
     return workspace_ezz_date_valid($date) && $option['fields']['contractDate']<=$date
         && ($option['expires']==='' || $option['expires']>=$date);

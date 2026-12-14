@@ -27,7 +27,8 @@
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
-    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone']
+    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'],
+    vehicle:['vehicleType','vehicleWeight','vehicleVolume','sanitary','food']
   };
   const carrierContract = ['contractNumber','contractDate'];
   const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
@@ -422,9 +423,23 @@
       for (const key of carrierContract) data[key] = '';
       delete control.selectedSources.contractNumber;
     }
+    const changedVehicleDefaults = new Set(sourceFields.vehicle.filter(key =>
+      previous.vehicleDefaults?.[key] && previous.vehicleDefaults[key] === data[key]
+      && previous.vehicleDefaults[key] !== current.vehicleDefaults?.[key]));
+    const formerShipperInn = control.model.data.shipperInn || '';
+    const shipperIdentityChanged = previous.shipperFields
+      ? previous.shipperFields.shipperInn !== current.shipperFields?.shipperInn
+      : formerShipperInn !== '' && formerShipperInn !== (latest.sourceData.shipperInn || '');
+    const changedShipperDefaults = new Set(sourceFields.shipper.filter(key => {
+      const formerValue = previous.shipperFields?.[key];
+      const currentValue = current.shipperFields?.[key];
+      return currentValue !== formerValue && (!data[key] || data[key] === formerValue);
+    }));
     const fieldChanged = (group, key) => {
       if (!changed(group)) return false;
       if (group === 'cargo') return previous.cargo?.[key] !== current.cargo?.[key];
+      if (group === 'vehicle') return changedVehicleDefaults.has(key);
+      if (group === 'shipper') return shipperIdentityChanged || changedShipperDefaults.has(key);
       return group !== 'carrier' || carrierFieldChanged(previous, current, key);
     };
     for (const [group, keys] of Object.entries(sourceFields)) {
