@@ -10,7 +10,7 @@ function ezz_defaults_assert(bool $passed,string $message): void {
 
 $cargo=['cargoPackaging'=>'CN','cargoName'=>'Комплектующие для лифтов','cargoGross'=>'20000'];
 $defaults=workspace_ezz_vehicle_defaults($cargo,workspace_container_type_dimensions('40')['volume']);
-ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','sanitary'=>'Отсутствуют','food'=>'Отсутствуют','other'=>'Отсутствуют',
+ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
     'vehicleVolume'=>'67.7','vehicleWeight'=>'20'],'The standard request uses editable equipment requirements.');
 $dimensions=workspace_container_type_dimensions('20',['length'=>'6.1','volume'=>'33.5']);
 $choice=workspace_ezz_container_place_choices('ZZXU0945576','20','1',$dimensions)[0];
@@ -29,6 +29,11 @@ foreach (['','Мороженые продукты','Стекло, ADR','UN3480',
 $requirements=workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>'Генеральный груз']));
 ezz_defaults_assert($requirements['sanitary']==='Отсутствуют' && $requirements['food']==='Отсутствуют'
     && $requirements['other']==='Отсутствуют','Ordinary trips get the agreed default values for all three fields.');
+foreach (['Пиво','Вино','Минеральная вода','Консервы','Комплектующие для лифтов и консервы'] as $name) {
+    $requirements=workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]));
+    ezz_defaults_assert(!isset($requirements['sanitary']) && !isset($requirements['food']),
+        'Explicitly edible cargo still requires manual sanitary and food conditions.');
+}
 ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoPackaging'=>'BX']))===[],
     'The container template is limited to container trips.');
 ezz_defaults_assert(workspace_ezz_source_changes(['cargo'=>'same'],['cargo'=>'same','vehicle'=>'new'])===[],
