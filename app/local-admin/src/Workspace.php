@@ -60,20 +60,20 @@ function workspace_user(int $id): ?array {
     $u['id']=(int)$u['id'];$u['active']=(bool)$u['active'];$u['roles']=wquery('SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.id',[$id])->fetchAll(PDO::FETCH_COLUMN);
     return $u;
 }
-function workspace_current_user(): array {
+function workspace_current_user(bool $refresh=false): array {
     if (class_exists(WorkspaceVyvozDocumentBot::class,false) &&
         ($actor=WorkspaceVyvozDocumentBot::actor())!==null) return $actor;
     static $user;
-    if($user)return $user;
+    if($user && !$refresh)return $user;
     $u=isset($_SESSION['user_id'])?workspace_user((int)$_SESSION['user_id']):null;
     if(!$u||!$u['active']||$u['access_paused']||(int)$u['auth_version']!==(int)($_SESSION['auth_version']??0))throw new ApiError('unauthenticated','Войдите в систему.',401);
     return $user=$u;
 }
-function workspace_current_role_codes(): array {
+function workspace_current_role_codes(bool $refresh=false): array {
     static $codes;
-    if ($codes!==null) return $codes;
+    if ($codes!==null && !$refresh) return $codes;
     $assigned=wquery('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?',
-        [workspace_current_user()['id']])->fetchAll(PDO::FETCH_COLUMN);
+        [workspace_current_user($refresh)['id']])->fetchAll(PDO::FETCH_COLUMN);
     $international=array_values(array_intersect($assigned,workspace_international_role_codes()));
     return $codes=$international ?: $assigned;
 }
@@ -814,16 +814,19 @@ function workspace_api(string $path): never {
                 'carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'=>'incoming',default=>'invoices',
             };
             require_once __DIR__.'/WorkspaceCarrierRegisters.php';
-            if ($_GET['tab']==='incoming') carrier_inbox_require();
             header('Cache-Control: no-store');
             $invoiceBucket=match ($_GET['table']) {
                 'diadoc-invoice-carriers'=>'carriers','diadoc-invoice-unclassified'=>'unclassified',default=>null,
             };
             if ($invoiceBucket!==null) {
-                require_once __DIR__.'/WorkspaceCrone.php';
-                crone_require_admin();
+                require_once __DIR__.'/WorkspaceDiadocRateAccess.php';
+                diadoc_rate_require_tab($invoiceBucket);
+                $table=workspace_table('vyvoz');
+            } else {
+                if ($_GET['tab']==='incoming') carrier_inbox_require();
+                $table=workspace_carrier_registers_access();
             }
-            $model=workspace_carrier_register_grid(workspace_carrier_registers_access(),$invoiceBucket);
+            $model=workspace_carrier_register_grid($table,$invoiceBucket);
             json_response(workspace_carrier_register_preferences($model,$method==='POST' ? wbody() : null));
         }
         if (($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing' && !isset($_GET['catalog'])) {

@@ -4615,6 +4615,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine :is(.vitrine-table,[data-diadoc-invoice-selector]) .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
 .vitrine :is(.vitrine-table,[data-diadoc-invoice-selector]) .vitrine-cell-link:hover { color:var(--accent-hover); }
+.vitrine .vitrine-table .vitrine-diadoc-rate-action { padding:0; border:0; background:none; font:inherit; font-weight:700; cursor:pointer; }
+.vitrine .vitrine-table .vitrine-diadoc-rate-action:is([data-rate-state="matched"],[data-rate-state="posted"]) { color:var(--p-success); }
+.vitrine .vitrine-table .vitrine-diadoc-rate-action[data-rate-difference],
+.vitrine [data-diadoc-rate-error] { color:var(--p-error); }
+.vitrine .vitrine-table .vitrine-diadoc-rate-action:focus-visible { outline:2px solid var(--p-accent); outline-offset:2px; }
+.vitrine [data-diadoc-rate-preview] .registry-ui-secondary { display:inline-block; white-space:normal; }
 .vitrine [data-invoice-templates] .vitrine-table .vitrine-cell-link { color:var(--accent); font-weight:700; text-decoration:none; }
 .vitrine [data-invoice-templates] .vitrine-table .vitrine-cell-link:hover { color:var(--accent-hover); }
 .vitrine a[data-terminal-price-link][data-terminal-price-open]:hover { color:var(--accent-hover); }

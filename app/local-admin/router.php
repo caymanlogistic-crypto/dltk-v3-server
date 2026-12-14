@@ -130,8 +130,10 @@ try {
         && (in_array($path, ['/vitrine', '/vitrine/', '/diadoc-invoices', '/accounting/invoice-templates'], true)
             || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
         if ($path === '/diadoc-invoices') {
-            require_once __DIR__.'/src/WorkspaceCrone.php';
-            crone_require_admin();
+            require_once __DIR__.'/src/Vitrine.php';
+            require_once __DIR__.'/src/WorkspaceDiadocRateAccess.php';
+            $bucket=$_GET['tab']??(diadoc_rate_tab_allowed('carriers') ? 'carriers' : 'terminals');
+            diadoc_rate_require_tab(is_string($bucket) ? $bucket : '');
         }
         if ($path==='/accounting/invoice-templates') {
             require_once __DIR__.'/src/WorkspaceClientInvoices.php';
@@ -191,11 +193,12 @@ try {
         require_once __DIR__.'/src/WorkspaceCrone.php';
         require_once __DIR__.'/src/WorkspaceDiadocInvoices.php';
         require_once __DIR__.'/src/Vitrine.php';
-        crone_require_admin();
-        $bucket=$_GET['tab']??'carriers';
+        require_once __DIR__.'/src/WorkspaceDiadocRateAccess.php';
+        $bucket=$_GET['tab']??(diadoc_rate_tab_allowed('carriers') ? 'carriers' : 'terminals');
         if (!array_key_exists(is_string($bucket) ? $bucket : '',DIADOC_INVOICE_CONNECTION_TABS)) {
             throw new ApiError('not_found','Вкладка счетов Диадока не найдена.',404);
         }
+        diadoc_rate_require_tab($bucket);
         header('Cache-Control: no-store');
         if ($path==='/api/diadoc-invoices') {
             require_once __DIR__.'/src/WorkspaceDiadocInvoiceCatalog.php';
@@ -204,7 +207,6 @@ try {
         if ($bucket!=='terminals') {
             $GLOBALS['workspaceCarrierInvoicesView']=true;
             require_once __DIR__.'/src/WorkspaceCarrierRegisters.php';
-            workspace_carrier_registers_access();
             $_GET['tab']='incoming';
             render_vitrine(carrierRegisterView:true,diadocInvoiceTab:$bucket);
         } else {

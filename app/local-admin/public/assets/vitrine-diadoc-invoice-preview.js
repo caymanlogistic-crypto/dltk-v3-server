@@ -11,12 +11,34 @@ function diadocPreviewRow(values,amountColumn=-1) {
   const row=document.createElement('tr');
   for (const [index,value] of values.entries()) {
     const cell=document.createElement('td');
-    if (index===amountColumn) cell.className='registry-ui-number';
+    if ([amountColumn].flat().includes(index)) cell.className='registry-ui-number';
     cell.append(value instanceof Node ? value : value || '—');
     row.append(cell);
   }
   return row;
 }
+
+function diadocRateButton(item,title) {
+  const action=document.createElement('button');
+  action.type='button';
+  action.className='vitrine-cell-link vitrine-diadoc-rate-action';
+  action.dataset.diadocInvoiceDocument=item.id;
+  action.dataset.diadocInvoiceTrips=title;
+  action.dataset.diadocInvoiceRates='';
+  action.setAttribute('aria-haspopup','dialog');
+  setDiadocRateState(action,item.rateState,item.rateDifference);
+  return action;
+}
+
+function setDiadocRateState(action,state,different=false) {
+  action.dataset.rateState=state;
+  action.toggleAttribute('data-rate-difference',different && state!=='posted');
+  action.textContent=state==='posted' ? 'Разнесено' : 'Подробнее';
+  const status={matched:'Суммы совпадают',different:'Суммы расходятся',review:'Требуется сверка',posted:'Разнесено'};
+  action.setAttribute('aria-label',action.textContent+' · '+action.dataset.diadocInvoiceTrips+' · '+status[state]);
+}
+
+window.VitrineDiadocRateButton=diadocRateButton;
 
 window.VitrineDiadocRenderTrips=(section,reading)=>{
   if (!section) return;
@@ -108,11 +130,15 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
   const footer=dialog.querySelector('[data-diadoc-preview-footer]');
   const archive=dialog.querySelector('[data-diadoc-preview-archive]');
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
+  const ratePreview=dialog.querySelector('[data-diadoc-rate-preview]');
+  const rateFooter=dialog.querySelector('[data-diadoc-rate-footer]');
+  const ratePost=dialog.querySelector('[data-diadoc-rate-post]');
+  const rateError=dialog.querySelector('[data-diadoc-rate-error]');
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const close=dialog.querySelector('.modal-close');
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
-  let opener, pending;
+  let opener, pending, comparison, posting=false;
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
@@ -121,11 +147,43 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
     return target;
   }
 
+  function showRates(value) {
+    comparison=value;
+    setDiadocRateState(opener,value.state,value.hasDifference);
+    const format=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
+    const money=amount=>Number.isInteger(amount) ? format.format(amount/100) : '—';
+    const lines=value.lines.map(line=>{
+      const service=document.createElement('span');
+      service.append(line.service);
+      if (line.trip || line.issue) {
+        const detail=document.createElement('small');
+        detail.className='registry-ui-secondary';
+        detail.textContent=[line.trip ? `Рейс №${line.trip}` : '',line.issue].filter(Boolean).join(' · ');
+        service.append(document.createElement('br'),detail);
+      }
+      const row=diadocPreviewRow([value.supplier,service,money(line.incomingMinor),money(line.baseMinor),money(line.differenceMinor)],[2,3,4]);
+      if (line.differenceMinor) row.lastElementChild.classList.add('registry-ui-error');
+      return row;
+    });
+    const body=ratePreview.querySelector('[data-diadoc-rate-rows]');
+    body.replaceChildren(...lines);
+    const message=ratePreview.querySelector('[data-diadoc-rate-message]');
+    message.textContent=value.messages.join(' ') || (value.state==='different' && !value.canPost
+      ? 'Расхождение может принять только старший.' : value.state==='posted' ? 'Разнесено · '+value.actor : '');
+    message.hidden=!message.textContent;
+    body.closest('.table-scroll').hidden=!lines.length;
+    ratePreview.hidden=false;
+    rateFooter.hidden=!value.canPost;
+    ratePost.className=value.state==='different' ? 'btn btn-danger' : 'btn btn-primary';
+    status.textContent='';
+  }
+
   async function load() {
     pending?.abort();
     const controller=new AbortController();
     pending=controller;
-    status.textContent='Загружаем документы…';
+    const rates=opener.hasAttribute('data-diadoc-invoice-rates');
+    status.textContent=rates ? '' : 'Загружаем документы…';
     retry.hidden=true;
     footer.hidden=true;
     archive.hidden=true;
@@ -136,12 +194,19 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
     files.hidden=true;
     if (trips) trips.hidden=true;
     if (services) services.hidden=true;
+    if (ratePreview) ratePreview.hidden=true;
+    rateFooter.hidden=true;
+    comparison=null;
     try {
-      const response=await request(url(),{signal:controller.signal});
+      const response=await request(url(rates ? {rates:'1'} : {}),{signal:controller.signal});
       const data=await response.json().catch(()=>null);
       if (controller.signal.aborted || !dialog.open) return;
       if (!response.ok || !data) {
-        throw new Error(data?.error?.message || 'Не удалось открыть список документов.');
+        throw new Error(data?.error?.message || (rates ? 'Не удалось открыть сверку.' : 'Не удалось открыть список документов.'));
+      }
+      if (rates) {
+        showRates(data.comparison);
+        return;
       }
       const item=data.document??data;
       for (const file of item.previews??[]) {
@@ -154,6 +219,14 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
         preview.className='vitrine-cell-link';
         preview.setAttribute('aria-label',preview.textContent+' — открыть в новой вкладке');
         row.append(preview);
+        if (!item.rawArchive && Number.isInteger(file.index)) {
+          const download=document.createElement('a');
+          download.className='vitrine-cell-link';
+          download.textContent='Скачать';
+          download.setAttribute('aria-label','Скачать '+file.name);
+          download.href=url({file:file.index,version:item.archiveVersion});
+          row.append(' · ',download);
+        }
         files.append(row);
       }
       files.hidden=!files.children.length;
@@ -168,7 +241,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
         bundle.hidden=false;
         footer.hidden=false;
       }
-      if (item.archive && item.archiveVersion) {
+      if (item.rawArchive && item.archive && item.archiveVersion) {
         archive.hidden=false;
         archive.textContent=item.bundleUrl ? 'Архив сообщения Диадока' : 'Скачать комплект Диадока';
         archive.href=url({archive:'1',version:item.archiveVersion});
@@ -176,21 +249,56 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null)=>{
       }
     } catch (error) {
       if (controller.signal.aborted || !dialog.open) return;
-      status.textContent=error instanceof TypeError ? 'Не удалось открыть список документов.' : error.message;
+      status.textContent=error instanceof TypeError
+        ? (rates ? 'Не удалось открыть сверку.' : 'Не удалось открыть список документов.') : error.message;
       retry.hidden=false;
     }
   }
 
   on(root,'click',event=>{
-    const trigger=event.target.closest('a[data-diadoc-invoice-document]');
+    const trigger=event.target.closest('[data-diadoc-invoice-document]');
     if (!trigger || trigger.target==='_blank' || event.defaultPrevented || event.button!==0
         || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener=trigger;
-    title.textContent=trigger.dataset.diadocInvoiceTrips??trigger.textContent.trim();
+    const name=trigger.dataset.diadocInvoiceTrips??trigger.textContent.trim();
+    title.textContent=trigger.hasAttribute('data-diadoc-invoice-rates') ? 'Разнесение ставок · '+name : name;
+    if (rateError) rateError.hidden=true;
     dialog.showModal();
     close.focus();
     void load();
+  });
+  if (ratePost) on(ratePost,'click',async ()=>{
+    if (posting || !comparison?.canPost) return;
+    posting=true;
+    rateError.hidden=true;
+    ratePost.disabled=true;
+    close.disabled=true;
+    try {
+      const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
+        'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
+        body:JSON.stringify({action:'post-rates',document:Number(opener.dataset.diadocInvoiceDocument),revision:comparison.revision})});
+      const data=await response.json();
+      if (!response.ok || data.state!=='posted') {
+        if (response.status===409) await load();
+        throw new Error(data.error?.message || 'Не удалось разнести счёт.');
+      }
+      setDiadocRateState(opener,'posted');
+      dialog.close();
+      window.PlanexNotifications?.show({tone:'success',message:'Счёт разнесён.'});
+    } catch (error) {
+      rateError.textContent=error instanceof TypeError || error instanceof SyntaxError ? 'Не удалось разнести счёт.' : error.message;
+      rateError.hidden=false;
+      ratePreview.hidden=false;
+    } finally {
+      posting=false;
+      close.disabled=false;
+      ratePost.disabled=false;
+      if (dialog.open && document.activeElement===document.body) (rateFooter.hidden ? close : ratePost).focus();
+    }
+  });
+  on(dialog,'cancel',event=>{
+    if (posting) event.preventDefault();
   });
   on(retry,'click',()=>{
     close.focus();

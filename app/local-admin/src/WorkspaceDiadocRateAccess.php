@@ -1,0 +1,44 @@
+<?php
+declare(strict_types=1);
+
+function diadoc_rate_full_archive_allowed(): bool {
+    return in_array('superadmin',workspace_current_role_codes(),true);
+}
+
+function diadoc_rate_tab_allowed(string $bucket): bool {
+    if (diadoc_rate_full_archive_allowed()) return true;
+    return in_array($bucket,['carriers','terminals'],true) && workspace_role_matrix_can('diadoc.rates.'.$bucket);
+}
+
+function diadoc_rate_require_tab(string $bucket): void {
+    if (!diadoc_rate_tab_allowed($bucket)) throw new ApiError('forbidden','Эта вкладка счетов недоступна.',403);
+    if ($bucket==='unclassified') return;
+    $table=workspace_table('vyvoz');
+    workspace_require('table',(string)$table['id'],'view',$table['id']);
+    $partyField=$bucket==='terminals' ? 'E' : 'S';
+    foreach ([$partyField,'F','H'] as $field) workspace_require('field',$field,'view',$table['id']);
+    $catalog=vitrine_catalog_links($table)[$partyField]['id']??null;
+    if ($catalog===null) throw new ApiError('forbidden','Справочник поставщиков недоступен.',403);
+    workspace_require('catalog',(string)$catalog,'view',$table['id']);
+}
+
+function diadoc_rate_carrier_scope(array $table): ?array {
+    $roles=workspace_current_role_codes();
+    if (array_intersect(['superadmin','directory_senior_logist'],$roles)) return null;
+    $catalog=vitrine_catalog_links($table)['S']['id']??null;
+    $actor=(int)workspace_current_user()['id'];
+    return $catalog===null ? [] : array_filter(workspace_carrier_logist_accounts($catalog),
+        static fn($user): bool=>(int)$user===$actor);
+}
+
+function diadoc_rate_carrier_allowed(?string $inn,array $directory,?array $scope): bool {
+    if ($scope===null) return true;
+    $ids=$directory[1][$inn]??[];
+    return $ids!==[] && !array_diff_key(array_fill_keys($ids,true),$scope);
+}
+
+function diadoc_rate_override_allowed(string $bucket): bool {
+    $role=$bucket==='carriers' ? 'directory_senior_logist' : 'directory_senior_manager';
+    return in_array($role,workspace_current_role_codes(),true)
+        && workspace_role_matrix_can('diadoc.rates.'.$bucket);
+}
