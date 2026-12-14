@@ -171,7 +171,7 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
         ? $previous['contractParties']!==($current['contractParties']??null)
         : (($previous['carrier']??null)!==($current['carrier']??null)
             || (($previous['carrierFields']['carrierInn']??null)!==($current['carrierFields']['carrierInn']??null) && isset($changes['carrier']))
-            || isset($changes['shipper']));
+            || (isset($changes['shipper']) && ($old['shipperInn']??'')!==($sources['data']['shipperInn']??'')));
     if ($contractChanged) {
         foreach (WORKSPACE_EZZ_CARRIER_CONTRACT as $key) $rejectOld($key,[$old[$key]??''],$payload[$key]??'');
     }

@@ -127,4 +127,16 @@ $changedCarrier=['data'=>[],'stamp'=>['carrier'=>17,'nativeCarrierRevision'=>'ne
 check_ezz_reply(array_keys(workspace_ezz_review_errors($draftContract['data'],$draftContract,$changedCarrier,['carrier'=>'changed'],[]))
     ===WORKSPACE_EZZ_CARRIER_CONTRACT,'Changing the INN of the same carrier invalidates the previously selected contract.');
 
+
+$legacyData=$option['fields']+['shipperInn'=>'7700000001','shipperPhone'=>'+7 000 000 00 01'];
+$legacyDraft=['data'=>$legacyData,'source'=>['carrier'=>17,'revision'=>['shipper'=>'before']]];
+$shipperContact=array_replace($legacyData,['shipperPhone'=>'+7 000 000 00 02']);
+$contactSource=['data'=>$shipperContact,'stamp'=>['carrier'=>17]];
+check_ezz_reply(workspace_ezz_review_errors($shipperContact,$legacyDraft,$contactSource,['shipper'=>'changed'],[])===[],
+    'A legacy draft keeps its manual contract after a contact change for the same shipper.');
+$shipperIdentity=array_replace($shipperContact,['shipperInn'=>'7700000002']);
+$newShipper=['data'=>$shipperIdentity,'stamp'=>['carrier'=>17]];
+check_ezz_reply(array_keys(workspace_ezz_review_errors($shipperIdentity,$legacyDraft,$newShipper,['shipper'=>'changed'],[]))
+    ===WORKSPACE_EZZ_CARRIER_CONTRACT,'A new shipper INN still requires reviewing the manual contract in a legacy draft.');
+
 echo "EZZ carrier reply checks passed\n";
