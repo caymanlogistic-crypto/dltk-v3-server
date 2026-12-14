@@ -467,7 +467,13 @@
       const reserved = billCell.querySelector('[data-billing-reserved]');
       if (newIssue) {
         const check = row.querySelector('[data-billing-select]');
-        if (check) check.closest('label').replaceWith(document.createTextNode(check.closest('label').textContent.trim()));
+        if (check) {
+          const label = check.closest('label');
+          const number = document.createElement('span');
+          number.className = label.className;
+          number.append(label.querySelector('span'));
+          label.replaceWith(number);
+        }
         status.textContent = reserved ? 'Услуги зарезервированы' : 'Счёт выставлен';
         const gross = state.tripGross?.[row.dataset.tripBillingRow];
         row.querySelector('[data-column="F"]').textContent = gross == null ? '—' : gross + ' ₽';
