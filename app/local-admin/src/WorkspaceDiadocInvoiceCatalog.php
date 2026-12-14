@@ -364,6 +364,10 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $saved=diadoc_rate_receipts([$id])[$id]??null;
         $table=workspace_table('vyvoz');
         $terminal=$bucket==='terminals';
+        if ($saved===null) {
+            $row['rate_currency']=diadoc_rate_currency_original($row);
+            $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$inn,$directories);
+        }
         $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal) : [];
         $rates=diadoc_rate_trip_state($table,$input ? [$input] : [],$terminal);
         $comparison=diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved);

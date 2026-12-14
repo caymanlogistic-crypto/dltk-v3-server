@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocRateAccess.php';
+require_once __DIR__.'/WorkspaceDiadocRateProof.php';
 require_once __DIR__.'/WorkspaceTripInvoices.php';
 require_once __DIR__.'/WorkspaceTripExpenseMax.php';
 
@@ -42,8 +43,10 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal)
     if (!$item['archive']) $messages['archive']='Оригинал счёта ещё не загружен.';
     if (($reading['serviceReview']??null)==='revoked' || !empty($row['revoked'])) $messages['revoked']='Счёт аннулирован.';
     if ($item['needsRegister']) $messages['register']='Нужен реестр.';
-    $currency=json_decode($row['proforma_metadata']??'{}',true)['Currency']??null;
-    if (is_string($currency) && !in_array(strtoupper($currency),['RUB','RUR','643',''],true)) $messages['currency']='Счёт в другой валюте.';
+    $currency=array_key_exists('rate_currency',$row) ? $row['rate_currency'] : diadoc_rate_currency_metadata($row);
+    if ($currency===false) $messages['currency']='Счёт в другой валюте или валюты в источниках расходятся.';
+    elseif (array_key_exists('rate_currency',$row) && $currency!==true) $messages['currency']='Валюта исходного счёта не подтверждена.';
+    if (!empty($row['rate_duplicate'])) $messages['duplicate']='Есть разные оригиналы счёта с теми же реквизитами. Проверьте покупателя.';
     $services=$reading['services']??[];
     $combined=[];
     foreach ($reading['carrierRates']??[] as $rate) {
@@ -274,10 +277,14 @@ function diadoc_rate_post(string $bucket,array $body): array {
         throw new ApiError('invalid_rate_posting','Откройте сверку этого счёта.',400);
     }
     if (!diadoc_rate_storage_ready()) throw new ApiError('rate_posting_unavailable','Разнесение пока недоступно.',409);
+    $table=workspace_table('vyvoz');
+    $directories=diadoc_invoice_catalog_directories($table);
+    [$sourceRow,$sourceInn]=diadoc_invoice_catalog_find($id,$bucket,$directories);
+    $currency=diadoc_rate_receipts([$id]) ? null : diadoc_rate_currency_original($sourceRow);
     $undo=$_SERVER['DLTK_UNDO_REQUEST']??false;
     $_SERVER['DLTK_UNDO_REQUEST']=true;
     try {
-        return workspace_transaction(static function() use ($bucket,$id,$revision): array {
+        return workspace_transaction(static function() use ($bucket,$id,$revision,$sourceRow,$sourceInn,$currency): array {
             workspace_current_role_codes(true);
             workspace_role_matrix_state(true);
             diadoc_rate_require_tab($bucket);
@@ -286,6 +293,13 @@ function diadoc_rate_post(string $bucket,array $body): array {
             [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
             $saved=diadoc_rate_receipts([$id])[$id]??null;
             if ($saved!==null) return ['state'=>'posted'];
+            if ($sourceRow['archive_version']!==$row['archive_version'] || $sourceInn!==$inn
+                || diadoc_rate_reference($sourceRow)!==diadoc_rate_reference($row)
+                || diadoc_rate_currency_metadata($sourceRow)!==diadoc_rate_currency_metadata($row)) {
+                throw new ApiError('revision_conflict','Данные изменились. Проверьте обновлённые суммы.',409);
+            }
+            $row['rate_currency']=$currency;
+            $row['rate_duplicate']=$currency===true && diadoc_rate_conflicting_original($row,$inn,$directories);
             [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
             $terminal=$bucket==='terminals';
             $input=diadoc_rate_input($item,$row,$reading,$terminal);
