@@ -19,6 +19,17 @@ check_invoice_connection(diadoc_invoice_trip_date_hint(array_replace($historical
 check_invoice_connection(diadoc_invoice_trip_date_hint(array_replace($historical,['document_type'=>'ProformaInvoice']))===[],
     'Conflicting invoice dates do not supply a hint');
 $trip=['id'=>1,'row'=>188,'container'=>'ABCD1234567','date'=>'2026-12-09','archived'=>false];
+$oldReview=['services'=>[['tripResult'=>['state'=>'old_period']]],'pairResults'=>[['state'=>'not_found']]];
+check_invoice_connection(diadoc_invoice_summary_can_hide(['archive'=>true],$oldReview),
+    'A reviewed older invoice can be hidden from the summary');
+foreach (['found','ambiguous','carrier_mismatch','carrier_unverified'] as $state) {
+    check_invoice_connection(!diadoc_invoice_summary_can_hide(['archive'=>true],
+        array_replace($oldReview,['undatedResults'=>['ABCD1234567'=>['state'=>$state]]])),
+        'An invoice with a current trip candidate stays in the summary after review');
+}
+check_invoice_connection(!diadoc_invoice_summary_can_hide(['archive'=>true],['state'=>'pending'])
+    && !diadoc_invoice_summary_can_hide(['archive'=>false],$oldReview),
+    'An invoice without evidence or an original cannot be hidden');
 check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-09',null,false)===['state'=>'found','row'=>188],
     'Exact date and container show a current flight');
 check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-11-30',null,true)===['state'=>'old_period'],

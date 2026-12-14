@@ -4,7 +4,7 @@
   if (!root) return;
   const find=name=>root.querySelector('[data-carrier-inbox-'+name+']');
   const page=new URL(location.href);
-  const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope'].map(key=>[key,page.searchParams.get(key)]));
+  const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope','hidden'].map(key=>[key,page.searchParams.get(key)]));
   const inboxTab=root.dataset.inboxTab||'incoming';
   const connectionView=inboxTab!=='incoming';
   if (connectionView) filters.fromTrip=null;
@@ -16,6 +16,7 @@
   const decisionDialog=root.querySelector('[data-diadoc-invoice-decision]');
   const decisionField=name=>decisionDialog?.querySelector('[data-decision-'+name+']');
   const pendingCount=root.querySelector('[data-diadoc-invoice-pending-count]');
+  const summaryToggle=root.querySelector('[data-diadoc-summary-toggle]');
   let loading=false;
   let savingDecision=false;
   let decision=null;
@@ -32,7 +33,8 @@
   }
   function link(label,href) { const result=node('a',label,'vitrine-cell-link'); result.href=href; return result; }
   function status(text) { message.textContent=text;message.hidden=!text; }
-  function local(params) { return url(root.dataset.page,{tab:inboxTab,q:filters.q,fromTrip:filters.fromTrip,layoutScope:filters.layoutScope,...params}); }
+  function local(params) { return url(root.dataset.page,{tab:inboxTab,q:filters.q,fromTrip:filters.fromTrip,
+    layoutScope:filters.layoutScope,hidden:filters.hidden,...params}); }
   function row(index,values,detail=false) {
     const tr=node('tr');
     tr.dataset.vitrineRow='';
@@ -223,8 +225,9 @@
     tbody.replaceChildren(...rows);
     const empty=root.querySelector('[data-register-list-rows-empty]');
     empty.hidden=rows.length!==0;
-    empty.textContent=connectionView ? 'Счета не найдены.'
+    empty.textContent=connectionView ? (filters.hidden==='1' ? 'Скрытых счетов нет.' : 'Счета не найдены.')
       : filters.q ? 'По вашему запросу документы не найдены.' : 'Полученных документов перевозчиков пока нет.';
+    if (summaryToggle) summaryToggle.hidden=filters.hidden!=='1' && !data.hasHidden;
     const more=find('more');
     more.hidden=!data.nextBefore;
     if (data.nextBefore) more.querySelector('a').href=local({before:data.nextBefore});
@@ -295,6 +298,10 @@
     }
   }
   find('recognize')?.addEventListener('click',()=>load(true));
+  root.addEventListener('diadoc-summary-changed',async ()=>{
+    await load();
+    (root.querySelector('[data-diadoc-invoice-matched]')??root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
+  });
   find('cutoff')?.addEventListener('click',event=>{
     const field=find('search')?.elements.q;
     if (!field) return;
