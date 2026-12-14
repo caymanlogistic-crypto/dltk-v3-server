@@ -4211,6 +4211,20 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
 }
+.vitrine .vitrine-billing-row-number {
+  display:grid;
+  grid-template-columns:16px minmax(0,1fr);
+  gap:4px;
+  align-items:center;
+  font:inherit;
+  white-space:nowrap;
+}
+.vitrine .vitrine-billing-row-number > span { grid-column:2; }
+.vitrine [data-trip-billing] td[data-column="G"] :is([data-billing-diadoc],a) { font-weight:700; }
+.vitrine .vitrine-table td[data-billing-readiness] {
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
 .vitrine [data-billing-readiness] :is(button,a,span) {
   display:block;
 }
