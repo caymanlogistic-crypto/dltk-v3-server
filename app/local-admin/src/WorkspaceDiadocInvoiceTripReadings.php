@@ -136,7 +136,20 @@ function diadoc_invoice_service_recognized(array $line): bool {
 
 function diadoc_invoice_all_services_old(array $evidence): bool {
     $services=$evidence['services']??[];
-    return $services && array_all($services,static fn(array $line): bool=>($line['tripResult']['state']??null)==='old_period');
+    $total=$evidence['serviceInvoiceTotal']??null;
+    if (!$services || !is_int($total) || !empty($evidence['missing']) || ($evidence['state']??null)==='partial'
+        || ($evidence['serviceReview']??null)==='revoked') return false;
+    foreach (['pairResults','undatedResults'] as $group) {
+        foreach ($evidence[$group]??[] as $result) {
+            if (($result['state']??null)!=='old_period') return false;
+        }
+    }
+    $sum=0;
+    foreach ($services as $line) {
+        if (($line['tripResult']['state']??null)!=='old_period' || !is_int($line['amountMinor']??null)) return false;
+        $sum+=$line['amountMinor'];
+    }
+    return $sum===$total;
 }
 
 function diadoc_invoice_original_covers_services(array $reading): bool {
