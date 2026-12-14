@@ -227,8 +227,8 @@
     let valid = true;
     state.details.lines.forEach((base, index) => {
       const row = lines.rows[index];
-      const key = state.details.tripSources[index].key;
-      const current = {...base, ...edits.get(key)};
+      const sourceLine = state.details.tripSources[index];
+      const current = {...base, ...edits.get(sourceLine.key)};
       const price = asDecimal(current.price, 2);
       const count = asDecimal(current.quantity, 3);
       if (price === null || !count || !current.vat) {
@@ -236,8 +236,16 @@
         valid = false;
         return;
       }
-      const net = (price * count + 500n) / 1000n;
-      const tax = (net * BigInt(Number(current.vat) || 0) + 50n) / 100n;
+      const rate = BigInt(Number(current.vat) || 0);
+      const factor = 100n + rate;
+      let sourceGross = Number.isSafeInteger(base.sourceGross) ? BigInt(base.sourceGross) : null;
+      if (editing && !confirming) {
+        const original = Number.isSafeInteger(sourceLine.original) ? BigInt(sourceLine.original) : 0n;
+        sourceGross = original > 0n && price === (original * 100n + factor / 2n) / factor
+          ? (original * count + 500n) / 1000n : null;
+      }
+      const net = sourceGross === null ? (price * count + 500n) / 1000n : (sourceGross * 100n + factor / 2n) / factor;
+      const tax = sourceGross === null ? (net * rate + 50n) / 100n : sourceGross - net;
       row.lastElementChild.textContent = formatMinor(net + tax);
       vat += tax;
       gross += net + tax;
@@ -623,7 +631,8 @@
         state.onec === 'saved' ? 'Проверяем черновик Диадока'
           : state.onec === 'pending' ? 'Проверяем счёт в 1С' : 'Создаём счёт в 1С',async()=>{
           const issue = state.onec !== 'saved';
-          if (issue) state = await request({action:'issue',onecOnly:true,id:state.id,revision:state.revision,confirmed:confirming});
+          if (issue) state = await request({action:'issue',onecOnly:true,id:state.id,revision:state.revision,
+            confirmed:confirming,confirmedTotals:state.totals});
           if (state.onec === 'saved' && (!issue || state.diadoc === 'ready')) {
             operationStep(1,state.diadoc === 'pending' ? 'Проверяем черновик Диадока' : 'Сохраняем черновик Диадока');
             state = await request({action:'diadoc',id:state.id,revision:state.revision});

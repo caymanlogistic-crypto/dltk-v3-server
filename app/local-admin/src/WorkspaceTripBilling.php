@@ -371,7 +371,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $preset=['product'=>$product,'text'=>$printed['text'],'quantity'=>'1','unit'=>$line['unit'],
                 'price'=>$price,'vat'=>$vat,'included'=>true];
             $lines[$id.':'.$key]=['record'=>$id,'row'=>$number,'service'=>$key,'original'=>$amount,
-                'basis'=>hash('sha256',wjson([$preset,$amount])),'line'=>$preset];
+                'basis'=>hash('sha256',wjson([$preset,$amount])),'line'=>trip_billing_source_gross_line($preset,$amount)];
         }
         $documents=array_values(array_column($allClaims,null,'draft_id'));
         if (!$lines && !$documents && !$legacy && !$reason) $report('Нет услуг к выставлению','trip',$group==='terminal' ? 'BL' : 'X');
@@ -423,8 +423,31 @@ function trip_billing_draft(int $id,int $clientId,bool $lock=false): array {
     return $record;
 }
 
+function trip_billing_source_gross_line(array $line,?int $original): array {
+    unset($line['sourceGross']);
+    $vat=workspace_expense_vat_rate($line['vat']??null);
+    $quantity=client_invoice_quantity_thousandths($line['quantity']??'');
+    if ($original!==null && $original>0 && $vat!==null && $quantity>0
+        && workspace_trip_amount_minor($line['price']??null)===workspace_trip_gross_to_net_minor($original,(int)$vat)) {
+        $line['sourceGross']=intdiv($original*$quantity+500,1000);
+    }
+    return $line;
+}
+
+function trip_billing_source_gross_lines(array $lines,array $sources): array {
+    foreach ($lines as $index=>&$line) {
+        $line=trip_billing_source_gross_line($line,$sources[$index]['original']??null);
+    }
+    unset($line);
+    return $lines;
+}
+
 function trip_billing_details(array $record): array {
-    return json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
+    $details=json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
+    if (isset($details['lines'],$details['tripSources']) && in_array($record['onec_status']??null,['ready','rejected'],true)) {
+        $details['lines']=trip_billing_source_gross_lines($details['lines'],$details['tripSources']);
+    }
+    return $details;
 }
 
 function trip_billing_present(array $record): array {
@@ -496,8 +519,8 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
         $lines[]=$line;
     }
     unset($source);
-    $details['lines']=client_invoice_lines($lines);
     $details['tripSources']=array_values($sources);
+    $details['lines']=trip_billing_source_gross_lines(client_invoice_lines($lines),$details['tripSources']);
     return [$template['revision'],$details];
 }
 
@@ -600,6 +623,21 @@ function trip_billing_reserve(array $record): void {
     }
 }
 
+function trip_billing_verify_confirmed_totals(array $record,mixed $confirmed): void {
+    $lines=trip_billing_details($record)['lines'];
+    $current=client_invoice_totals($lines);
+    if ($confirmed===null) {
+        // Older tabs calculate totals from the rounded unit price without the source gross.
+        foreach ($lines as &$line) unset($line['sourceGross']);
+        unset($line);
+        $confirmed=client_invoice_totals($lines);
+    }
+    if ($current===null || !is_array($confirmed) || ($confirmed['gross']??null)!==$current['gross']
+        || ($confirmed['vat']??null)!==$current['vat']) {
+        throw new ApiError('billing_totals_changed','Сумма счёта или НДС изменились. Обновите страницу и заново подтвердите счёт.',409);
+    }
+}
+
 function trip_billing_prepare_submission(array $client,int $id,array $input,string $provider): array {
     return workspace_transaction(static function() use ($client,$id,$input,$provider): array {
         $record=trip_billing_draft($id,$client['id'],true);
@@ -619,8 +657,11 @@ function trip_billing_prepare_submission(array $client,int $id,array $input,stri
         $status=$record[$field];
         if ($status==='saved') return [$record,null];
         if ($record['busy']) throw new ApiError('billing_pending','Запрос ещё выполняется. Проверьте результат позже.',409);
-        if ($provider==='onec' && in_array($status,['ready','rejected'],true) && ($input['confirmed']??null)!==true) {
-            throw new ApiError('billing_confirmation','Подтвердите выставление счёта.');
+        if ($provider==='onec' && in_array($status,['ready','rejected'],true)) {
+            if (($input['confirmed']??null)!==true) {
+                throw new ApiError('billing_confirmation','Подтвердите выставление счёта.');
+            }
+            trip_billing_verify_confirmed_totals($record,$input['confirmedTotals']??null);
         }
         $token=bin2hex(random_bytes(16));
         wquery('UPDATE trip_client_billing SET lease_token=?,lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND
@@ -668,6 +709,12 @@ function trip_billing_dispatch(array $table,array $client,int $id,string $provid
         // The fixture uses this transaction for admission, its ledger and the local outcome.
         // A network transport cannot take part in this transaction.
         $details=trip_billing_details($record);
+        if ($provider==='onec' && !$lookup) {
+            $stored=json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
+            if ($stored['lines']!==$details['lines']) {
+                wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
+            }
+        }
         $details['onecId']=$record['onec_id'];
         $details['onecNumber']=$record['onec_number'];
         $result=trip_billing_fixture($provider,$id,$record['request_key'],$details,$lookup,$token);

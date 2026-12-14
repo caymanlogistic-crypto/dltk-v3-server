@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceClientInvoices.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
 $first=['price'=>'1 250,50','quantity'=>'2','vat'=>'22'];
 $second=['price'=>'500','quantity'=>'1','vat'=>'22'];
@@ -19,6 +19,69 @@ $cases=[
 foreach ($cases as [$lines,$expected]) {
     if (client_invoice_totals($lines)!==$expected) throw new RuntimeException('Unexpected client invoice totals.');
 }
+$roundedPrice=['product'=>'fixture-product','text'=>'Перевозка','price'=>'36,89','quantity'=>'1','vat'=>'22'];
+$roundingDetails=[
+    'lines'=>[$roundedPrice],'tripSources'=>[['original'=>4500]],
+    'seller'=>'fixture-seller','buyer'=>'fixture-buyer','contract'=>'fixture-contract','currency'=>'fixture-currency',
+];
+$record=['details'=>json_encode($roundingDetails,JSON_THROW_ON_ERROR),'onec_status'=>'ready'];
+$resolved=trip_billing_details($record);
+if (client_invoice_totals($resolved['lines'])!==['net'=>'36,89','vat'=>'8,11','gross'=>'45']
+    || client_invoice_totals(trip_billing_details(array_replace($record,['onec_status'=>'saved']))['lines'])['gross']!=='45,01') {
+    throw new RuntimeException('Pending preparation preserves the source total and leaves previously submitted results intact.');
+}
+$payload=trip_billing_demo_onec_payload('fixture-record','2026-01-01T10:00:00',$resolved);
+if ($payload['СуммаВключаетНДС']!==false || (float)$payload['СуммаДокумента']!==45.0
+    || $payload['Товары'][0]['Сумма']!==36.89 || $payload['Товары'][0]['СуммаНДС']!==8.11) {
+    throw new RuntimeException('The 1C request must preserve the gross amount while submitting the net price and VAT separately.');
+}
+$sameQuantity=trip_billing_source_gross_line(array_replace($roundedPrice,['quantity'=>'01.000']),4500);
+if (client_invoice_totals([$sameQuantity])['gross']!=='45') {
+    throw new RuntimeException('An equivalent quantity must preserve the gross amount.');
+}
+$quantities=['2'=>9000,'0.5'=>2250,'1.333'=>5999];
+foreach (array_keys(WORKSPACE_EXPENSE_VAT_OPTIONS) as $rate) {
+    foreach ([1,5,50,451,4500,27125,4500000] as $grossRate) {
+        foreach ($quantities as $quantity=>$expectedGrossAt45) {
+            $gross=intdiv($grossRate*client_invoice_quantity_thousandths((string)$quantity)+500,1000);
+            $net=workspace_trip_gross_to_net_minor($gross,(int)$rate);
+            $source=[...$roundedPrice,'quantity'=>(string)$quantity,'vat'=>(string)$rate,
+                'price'=>workspace_trip_amount_label(workspace_trip_gross_to_net_minor($grossRate,(int)$rate))];
+            $total=client_invoice_totals([trip_billing_source_gross_line($source,$grossRate)]);
+            if ($total!==['net'=>workspace_trip_amount_label($net),'vat'=>workspace_trip_amount_label($gross-$net),
+                'gross'=>workspace_trip_amount_label($gross)] || ($grossRate===4500 && $gross!==$expectedGrossAt45)) {
+                throw new RuntimeException('Any quantity must preserve the matching gross unit rate without adding a cent.');
+            }
+        }
+    }
+}
+$double=trip_billing_source_gross_line(array_replace($roundedPrice,['quantity'=>'2']),4500);
+$payload=trip_billing_demo_onec_payload('fixture-record','2026-01-01T10:00:00',array_replace($resolved,['lines'=>[$double]]));
+if ((float)$payload['СуммаДокумента']!==90.0 || $payload['Товары'][0]['Цена']!==36.89
+    || $payload['Товары'][0]['Сумма']!==73.77 || $payload['Товары'][0]['СуммаНДС']!==16.23) {
+    throw new RuntimeException('The 1C request must keep the original unit rate when quantity changes.');
+}
+$manual=trip_billing_source_gross_line(array_replace($roundedPrice,['price'=>'37']),4500);
+if (isset($manual['sourceGross']) || client_invoice_totals([$manual])!==['net'=>'37','vat'=>'8,14','gross'=>'45,14']) {
+    throw new RuntimeException('Changing the price must recalculate the total.');
+}
+
+$unconfirmedLine=array_replace($roundedPrice,['quantity'=>'2']);
+$readyRecord=['onec_status'=>'ready','details'=>json_encode(['lines'=>[$unconfirmedLine],
+    'tripSources'=>[['original'=>4500]]],JSON_THROW_ON_ERROR)];
+$readyTotals=client_invoice_totals(trip_billing_details($readyRecord)['lines']);
+trip_billing_verify_confirmed_totals($readyRecord,$readyTotals);
+foreach ([null,client_invoice_totals([$unconfirmedLine]),array_replace($readyTotals,['vat'=>'16,24']),false] as $staleTotals) {
+    try {
+        trip_billing_verify_confirmed_totals($readyRecord,$staleTotals);
+        throw new RuntimeException('Issuing must stop before creating an invoice with different gross or VAT.');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==409 || $error->publicCode!=='billing_totals_changed') throw $error;
+    }
+}
+$manualRecord=array_replace($readyRecord,['details'=>json_encode(['lines'=>[$manual],
+    'tripSources'=>[['original'=>4500]]],JSON_THROW_ON_ERROR)]);
+trip_billing_verify_confirmed_totals($manualRecord,null);
 $marked=client_invoice_text_markup('<контейнер> {контейнер} (примечание) {неизвестно} {дата рейса}');
 if ($marked!=='&lt;контейнер&gt; <strong class="vitrine-invoice-token">{контейнер}</strong> (примечание) {неизвестно} <strong class="vitrine-invoice-token">{дата рейса}</strong>') {
     throw new RuntimeException('Template display must escape literal text and mark only supported substitutions.');
