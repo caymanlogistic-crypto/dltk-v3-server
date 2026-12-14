@@ -312,15 +312,30 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
     if (empty($reading['structuredRows'])) $undated=array_diff($undated,array_column($reading['pairs'],'container'));
     $undated=array_values($undated);
     $state=$undated || ($reading['pairs'] && !$reading['complete']) ? 'partial' : ($reading['pairs'] ? 'ready' : 'empty');
-    return ['state'=>$state,'source'=>$register ? 'register' : 'invoice','pairs'=>$reading['pairs'],'undated'=>$undated,
+    $result=['state'=>$state,'source'=>$register ? 'register' : 'invoice','pairs'=>$reading['pairs'],'undated'=>$undated,
         'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null,'services'=>$services]
         +(!$register && $services ? ['serviceInvoiceTotal'=>array_sum(array_column($services,'amountMinor'))] : []);
+    return $register ? diadoc_invoice_trip_check_register_total($invoice,$result,$deadline) : $result;
+}
+
+function diadoc_invoice_trip_check_register_total(array $invoice,array $reading,int $deadline): array {
+    if (($reading['source']??null)!=='register' || !empty($reading['registerTotalChecked']) || hrtime(true)>=$deadline
+        || !diadoc_rate_registry_trip_totals($reading)) return $reading;
+    $file=diadoc_separate_register_original($invoice,DIADOC_PRESENTATION_WORKBOOK_BYTES);
+    if ($file===null) return $reading;
+    $original=diadoc_invoice_trip_file($file,false,$deadline);
+    if (hrtime(true)>=$deadline) return $reading;
+    $reading['registerTotalChecked']=true;
+    if (!empty($original['services'])) {
+        $reading['serviceInvoiceTotal']=array_sum(array_column($original['services'],'amountMinor'));
+    }
+    return $reading;
 }
 
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
     $all=wquery(diadoc_invoice_catalog_query().' ORDER BY d.id DESC')->fetchAll();
     $table=wquery("SELECT id,slug FROM table_definitions WHERE slug='vyvoz'")->fetch();
-    if (!$table) return ['processed'=>0,'pairs'=>0];
+    if (!$table) return ['processed'=>0,'pairs'=>0,'currencyChecked'=>0];
     $table['id']=(int)$table['id'];
     $directories=diadoc_invoice_catalog_directories($table);
     $boxes=[]; $exclusions=diadoc_invoice_exclusions(); $invoices=[]; $requests=[];
@@ -336,17 +351,29 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
     $reviews=diadoc_package_register_reviews(array_column($invoices,0));
     $cached=diadoc_invoice_trip_readings(array_keys($invoices));
     $deadline=hrtime(true)+$budget*1_000_000_000;
-    $outcome=['processed'=>0,'pairs'=>0];
+    $outcome=['processed'=>0,'pairs'=>0,'currencyChecked'=>0];
     foreach ($invoices as $id=>[$row,$inn,$party]) {
-        if ($outcome['processed']>=$limit || hrtime(true)>=$deadline) break;
+        if ($outcome['processed']+$outcome['currencyChecked']>=$limit || hrtime(true)>=$deadline) break;
         $source=diadoc_invoice_trip_source($row,$matches[$id]??[]);
         if ($source==='invoice' && isset($reviews[$id])) $source='awaiting_register';
         $path=diadoc_invoice_connection_archive_path($row);
         if ($path===null || !is_file($path)) continue;
-        if (($cached[$id]['invoice_archive_version']??null)===$row['archive_version'] && $cached[$id]['source_key']===$source) continue;
+        if (diadoc_rate_currency_marker($row)===false) {
+            $currency=diadoc_rate_currency_original($row,$deadline);
+            if (hrtime(true)<$deadline && diadoc_rate_store_currency_marker($row,$currency)) $outcome['currencyChecked']++;
+        }
+        if (hrtime(true)>=$deadline) break;
         $itemDeadline=min($deadline,hrtime(true)+8_000_000_000);
-        $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
-            : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+        $saved=$cached[$id]??null;
+        if (($saved['invoice_archive_version']??null)===$row['archive_version'] && $saved['source_key']===$source) {
+            if ($party!=='carriers') continue;
+            $previous=json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
+            $reading=diadoc_invoice_trip_check_register_total($row,$previous,$itemDeadline);
+            if ($reading===$previous) continue;
+        } else {
+            $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
+                : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+        }
         if ($reading===null) continue;
         if (hrtime(true)>=$itemDeadline && !$reading['pairs'] && !$reading['undated']) continue;
         wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)

@@ -165,17 +165,70 @@ function client_invoice_json(array $row): array {
 }
 
 function client_invoice_buyers(string $inn,?string $ref=null): array {
-    if ($inn==='') return [];
+    return $inn==='' ? [] : (client_invoice_buyers_by_inn([$inn],$ref)[$inn]??[]);
+}
+
+function client_invoice_buyers_by_inn(array $inns,?string $ref=null): array {
+    if (!$inns) return [];
     $buyers=[];
+    $slots=implode(',',array_fill(0,count($inns),'?'));
     $byRef=$ref===null ? '' : ' AND ref_key=?';
-    $params=$ref===null ? [$inn] : [$inn,$ref];
+    $params=$ref===null ? $inns : [...$inns,$ref];
+    static $indexedInn=null;
+    $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_billing_buyer_inn' LIMIT 1")->fetchColumn();
+    $inn="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
+    $indexFilter='';
+    if ($indexedInn && max(array_map('strlen',$inns))<=32) {
+        $indexFilter=" AND counterparty_inn IN ($slots)";
+        $params=[...$inns,...$params];
+    }
     foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='counterparties' AND source_present=1
-        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=?$byRef ORDER BY ref_key",$params) as $record) {
+        $indexFilter AND $inn IN ($slots)$byRef ORDER BY ref_key",$params) as $record) {
         $p=client_invoice_json($record);
         if (!empty($p['IsFolder']) || !empty($p['DeletionMark'])) continue;
-        $buyers[$record['ref_key']]=['name'=>$p['НаименованиеПолное']??$p['Description']??'','inn'=>$inn,'kpp'=>$p['КПП']??''];
+        $inn=(string)$p['ИНН'];
+        $buyers[$inn][$record['ref_key']]=['name'=>$p['НаименованиеПолное']??$p['Description']??'','inn'=>$inn,'kpp'=>$p['КПП']??''];
     }
     return $buyers;
+}
+
+function client_invoice_latest_history(array $buyers): array {
+    if (!$buyers) return [];
+    $known=array_fill_keys($buyers,true);
+    $slots=implode(',',array_fill(0,count($buyers),'?'));
+    $current="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент_Key\"'))";
+    $legacy="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент\"'))";
+    $latest=[];
+    foreach (wquery("SELECT record_date,record_key,$current AS buyer_key,$legacy AS legacy_buyer_key
+        FROM onec_data_records WHERE resource='outgoing' AND source_present=1
+        AND ($current IN ($slots) OR $legacy IN ($slots))
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Posted'))='true'
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'",[...$buyers,...$buyers]) as $record) {
+        foreach ([$record['buyer_key'],$record['legacy_buyer_key']] as $buyer) {
+            if ($buyer===null || !isset($known[$buyer])) continue;
+            $previous=$latest[$buyer]??null;
+            $dateOrder=strcmp((string)$record['record_date'],(string)($previous['record_date']??''));
+            if ($previous===null || $dateOrder>0 || ($dateOrder===0 && strcmp($record['record_key'],$previous['record_key'])>0)) {
+                $latest[$buyer]=$record;
+            }
+        }
+    }
+    if (!$latest) return [];
+    $keys=array_values(array_unique(array_column($latest,'record_key')));
+    $slots=implode(',',array_fill(0,count($keys),'?'));
+    $payloads=array_column(wquery("SELECT ref_key,payload,record_date,record_key,$current AS buyer_key,$legacy AS legacy_buyer_key
+        FROM onec_data_records WHERE resource='outgoing' AND source_present=1 AND record_key IN ($slots)
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Posted'))='true'
+        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'",$keys)->fetchAll(),null,'record_key');
+    $history=[];
+    foreach ($latest as $buyer=>$record) {
+        $row=$payloads[$record['record_key']]??null;
+        if (!$row || ($row['buyer_key']!==$buyer && $row['legacy_buyer_key']!==$buyer)) continue;
+        unset($row['buyer_key'],$row['legacy_buyer_key']);
+        $history[$buyer]=[$row];
+    }
+    return $history;
 }
 
 function client_invoice_history(?string $buyer,bool $latestOnly=false): array {
@@ -202,29 +255,51 @@ function client_invoice_history(?string $buyer,bool $latestOnly=false): array {
 }
 
 function client_invoice_references(?string $buyer,array $history): array {
-    $contractRefs=[];
-    foreach ($history as $record) {
-        $ref=onec_data_guid(client_invoice_json($record)['ДоговорКонтрагента_Key']??null);
-        if ($ref!==null) $contractRefs[$ref]=true;
+    return client_invoice_references_for_contexts([compact('buyer','history')])[0];
+}
+
+function client_invoice_references_for_contexts(array $contexts): array {
+    if (!$contexts) return [];
+    $byContext=$historyRefs=$buyers=[];
+    foreach ($contexts as $id=>$context) {
+        $byContext[$id]=[];
+        if ($context['buyer']!==null) $buyers[$context['buyer']]=true;
+        foreach ($context['history'] as $record) {
+            $ref=onec_data_guid(client_invoice_json($record)['ДоговорКонтрагента_Key']??null);
+            if ($ref===null) continue;
+            $byContext[$id][$ref]=$historyRefs[$ref]=true;
+        }
     }
-    $contracts=onec_data_catalog_labels(['contracts'=>$contractRefs])['contracts']??[];
-    $issuerFields=['organizations'=>'Организация_Key','currencies'=>'ВалютаДокумента_Key'];
-    $result=['contracts'=>$contracts,'organizations'=>[],'currencies'=>[]];
-    foreach ($issuerFields as $resource=>$field) {
+    $historyLabels=onec_data_catalog_labels(['contracts'=>$historyRefs])['contracts']??[];
+    $issuer=['organizations'=>[],'currencies'=>[]];
+    foreach (array_keys($issuer) as $resource) {
         foreach (wquery('SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1',[$resource]) as $row) {
             $p=client_invoice_json($row);
             if (empty($p['DeletionMark']) && empty($p['IsFolder'])) {
-                $result[$resource][$row['ref_key']]=$p['Description']??'';
+                $issuer[$resource][$row['ref_key']]=$p['Description']??'';
             }
         }
     }
-    if ($buyer!==null) {
-        foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
-            AND (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент_Key\"'))=?)",
-            [$buyer,$buyer]) as $row) {
+    $owned=[];
+    if ($buyers) {
+        $keys=array_keys($buyers);
+        $slots=implode(',',array_fill(0,count($keys),'?'));
+        $owner="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))";
+        $counterparty="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент_Key\"'))";
+        foreach (wquery("SELECT ref_key,payload,$owner AS owner_key,$counterparty AS counterparty_key
+            FROM onec_data_records WHERE resource='contracts' AND source_present=1
+            AND ($owner IN ($slots) OR $counterparty IN ($slots))", [...$keys,...$keys]) as $row) {
             $p=client_invoice_json($row);
-            if (empty($p['DeletionMark']) && empty($p['IsFolder'])) $result['contracts'][$row['ref_key']]=$p['Description']??'';
+            if (!empty($p['DeletionMark']) || !empty($p['IsFolder'])) continue;
+            foreach ([$row['owner_key'],$row['counterparty_key']] as $buyer) {
+                if (isset($buyers[$buyer])) $owned[$buyer][$row['ref_key']]=$p['Description']??'';
+            }
         }
+    }
+    $result=[];
+    foreach ($contexts as $id=>$context) {
+        $contracts=array_replace(array_intersect_key($historyLabels,$byContext[$id]),$owned[$context['buyer']]??[]);
+        $result[$id]=['contracts'=>$contracts]+$issuer;
     }
     return $result;
 }
@@ -546,11 +621,52 @@ function client_invoice_saved_state(array $client): array {
         'references'=>$references,'initial'=>['lines'=>[]],'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
 }
 
-function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tripBilling=false): array {
+function client_invoice_selected_buyer(array $buyers,array $template,mixed $requestedBuyer): ?string {
+    $buyer=onec_data_guid($requestedBuyer??$template['buyer']??null);
+    if ($buyer!==null && !isset($buyers[$buyer])) $buyer=null;
+    return $buyer===null && $requestedBuyer===null && count($buyers)===1 ? array_key_first($buyers) : $buyer;
+}
+
+function client_invoice_queue_contexts(array $clients): array {
+    if (!$clients) return [];
+    $inns=array_values(array_unique(array_filter(array_column($clients,'inn'),static fn(string $inn): bool=>$inn!=='')));
+    $buyersByInn=client_invoice_buyers_by_inn($inns);
+    $ids=[0,...array_keys($clients)];
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $templates=array_column(wquery("SELECT client_id,revision,details FROM client_invoice_templates WHERE client_id IN ($slots)",
+        $ids)->fetchAll(),null,'client_id');
+    $base=json_decode($templates[0]['details']??'{}',true,64,JSON_THROW_ON_ERROR);
+    $contexts=$latestBuyers=[];
+    foreach ($clients as $id=>$client) {
+        $row=$templates[$id]??['revision'=>0,'details'=>'{}'];
+        $template=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
+        $buyers=$buyersByInn[$client['inn']]??[];
+        $buyer=client_invoice_selected_buyer($buyers,$template,null);
+        $individual=(int)$row['revision']>0 && ($template['archived']??false)!==true;
+        if (!$individual && isset($base['lines']) && $buyer!==null) $latestBuyers[$buyer]=true;
+        $contexts[$id]=compact('row','template','buyers','buyer','base','individual');
+    }
+    $history=client_invoice_latest_history(array_keys($latestBuyers));
+    foreach ($contexts as &$context) {
+        if (isset($base['lines'])) {
+            $buyer=$context['buyer'];
+            $context['history']=$buyer===null || $context['individual'] ? [] : ($history[$buyer]??[]);
+        }
+    }
+    unset($context);
+    if (isset($base['lines'])) {
+        foreach (client_invoice_references_for_contexts($contexts) as $id=>$references) {
+            $contexts[$id]['references']=$references;
+        }
+    }
+    return $contexts;
+}
+
+function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tripBilling=false,?array $queue=null): array {
     $id=$client['id'];
-    $row=client_invoice_template($id);
+    $row=$queue['row']??client_invoice_template($id);
     $revision=(int)$row['revision'];
-    $template=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
+    $template=$queue['template']??json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
     $archived=$id!==0 && ($template['archived']??false)===true;
     $individual=$id!==0 && $revision>0 && !$archived;
     if ($id===0 && !empty($template['lines'])) {
@@ -558,14 +674,12 @@ function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tri
         foreach ($template['lines'] as &$line) $line['unavailable']=!isset($available[$line['product']]);
         unset($line);
     }
-    $buyers=client_invoice_buyers($client['inn']);
-    $buyer=onec_data_guid($requestedBuyer??$template['buyer']??null);
-    if ($buyer!==null && !isset($buyers[$buyer])) $buyer=null;
-    if ($buyer===null && $requestedBuyer===null && count($buyers)===1) $buyer=array_key_first($buyers);
-    $base=$id===0 ? $template : json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR);
+    $buyers=$queue['buyers']??client_invoice_buyers($client['inn']);
+    $buyer=client_invoice_selected_buyer($buyers,$template,$requestedBuyer);
+    $base=$queue['base']??($id===0 ? $template : json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR));
     $configured=$tripBilling && ($individual || isset($base['lines']));
-    $history=$tripBilling && $individual ? [] : client_invoice_history($buyer,$configured);
-    $references=client_invoice_references($buyer,$history);
+    $history=$tripBilling && $individual ? [] : ($queue['history']??client_invoice_history($buyer,$configured));
+    $references=$queue['references']??client_invoice_references($buyer,$history);
     $defaults=!$history ? ['lines'=>[]] : ($configured
         ? client_invoice_previous_requisites(client_invoice_json($history[0]))+['lines'=>[]]
         : client_invoice_suggestion($history));

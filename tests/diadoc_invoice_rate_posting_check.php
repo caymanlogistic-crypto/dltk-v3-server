@@ -22,6 +22,46 @@ $reading=[
     'carrierRates'=>[['amountMinor'=>103500,'fields'=>['Y','CW','CX'],'tripResult'=>$active,'sourceRows'=>[0,1]]],
 ];
 $input=diadoc_rate_input($document,$row,$reading,false);
+$registry=[];
+foreach ([
+    ['CICU1995117','2026-12-09',160,'Ставка за рейс',2970000,['Y','CW','CX'],3016000],
+    ['CICU1995117','2026-12-09',160,'Доплаты без денежной разбивки',46000,[],null],
+    ['CICU2738350','2026-12-10',206,'Ставка за рейс',2490000,['Y','CW','CX'],3635300],
+    ['CICU2738350','2026-12-10',206,'Простой',91300,['DL','DM'],null],
+    ['CICU2738350','2026-12-10',206,'Доплаты без денежной разбивки',1054000,[],null],
+] as [$container,$date,$trip,$label,$amount,$fields,$printed]) {
+    $registry[]=['container'=>$container,'date'=>$date,'label'=>$label,'amountMinor'=>$amount,
+        'fields'=>$fields,'source'=>'register','registerTripTotalMinor'=>$printed,'tripResult'=>['state'=>'found','row'=>$trip]];
+}
+$registryTotals=diadoc_rate_registry_trip_totals(['services'=>$registry]);
+assert_rate_posting(array_column($registryTotals,'incomingMinor')===[3016000,3635300]
+    && array_sum(array_column($registryTotals,'incomingMinor'))===6651300,
+    'PDF register finals include the downtime once and sum to the register total');
+assert_rate_posting(array_column($registryTotals,'needsBreakdown')===[true,true],'Unallocated charges are not relabelled as transport');
+unset($registry[0]['registerTripTotalMinor'],$registry[2]['registerTripTotalMinor']);
+assert_rate_posting(diadoc_rate_registry_trip_totals(['services'=>$registry])===$registryTotals,
+    'Previously parsed PDF register retains its row totals');
+$sameTrip=[$registryTotals[0],array_replace($registryTotals[1],['trip'=>160])];
+$repeated=diadoc_rate_compare_registry_totals($sameTrip,[],[],[]);
+assert_rate_posting(count(array_filter(array_column($repeated,'issue')))===2
+    && array_column($repeated,'baseMinor')===[null,null],
+    'Two registry rows assigned to one trip cannot each compare against the same planned amount');
+$registry[0]['registerTripTotalMinor']=2970000;
+assert_rate_posting(count(diadoc_rate_registry_trip_totals(['services'=>$registry]))===1,'Inconsistent row total is not reported');
+assert_rate_posting(diadoc_rate_trip_status(['state'=>'old_period'])==='Старый период · до 09.12.2026'
+    && diadoc_rate_trip_status(['state'=>'not_found'])==='Рейс не найден в новой базе'
+    && diadoc_rate_trip_status(['state'=>'found','row'=>160],true)==='Даты расходятся',
+    'Each unmatched trip retains its own reason');
+assert_rate_posting(diadoc_rate_fully_matched(['state'=>'matched','lines'=>[['differenceMinor'=>0,'issue'=>null]]]),
+    'Only all matched invoice amounts get the green marker');
+assert_rate_posting(!diadoc_rate_fully_matched(['state'=>'matched','lines'=>[
+    ['differenceMinor'=>0,'issue'=>null],['differenceMinor'=>null,'issue'=>'Рейс до 09.12.2026.'],
+]]),'Older positions keep the invoice from showing full correspondence');
+$onlyTotalDiffers=['state'=>'matched','lines'=>[['trip'=>199,'differenceMinor'=>0,'issue'=>null]],
+    'registryTripTotals'=>[['trip'=>199,'differenceMinor'=>-91300,'issue'=>null]]];
+assert_rate_posting(!diadoc_rate_fully_matched($onlyTotalDiffers)
+    && diadoc_rate_notification_lines($onlyTotalDiffers)[0]['differenceMinor']===-91300,
+    'A differing trip total prevents full match and is included in MAX even when individual services match');
 assert_rate_posting(!$input['messages'] && $input['reference']['date']==='2026-12-10','Short invoice date and verified total');
 assert_rate_posting(count($input['groups'])===2,'Zero amounts and already combined components do not produce charges');
 assert_rate_posting($input['groups'][0]['incomingMinor']===103500 && $input['groups'][0]['trip']===199,'Base rate includes distance once');

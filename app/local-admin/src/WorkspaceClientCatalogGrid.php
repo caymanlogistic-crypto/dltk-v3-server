@@ -38,10 +38,17 @@ function workspace_client_validate_requisites(array $values): array {
     return $requisites;
 }
 
-function workspace_client_requisites(int $catalogId): array {
+function workspace_client_requisites(int $catalogId,?array $clientIds=null): array {
+    if ($clientIds===[]) return [];
+    $args=[$catalogId];
+    $filter='';
+    if ($clientIds!==null) {
+        $filter=' AND e.id IN ('.implode(',',array_fill(0,count($clientIds),'?')).')';
+        array_push($args,...$clientIds);
+    }
     $rows=wquery("SELECT e.id,m.value FROM catalog_entries e
         JOIN workspace_meta m ON m.key=CONCAT('client_requisites_',e.id)
-        WHERE e.catalog_id=?",[$catalogId])->fetchAll();
+        WHERE e.catalog_id=?".$filter,$args)->fetchAll();
     $requisites=[];
     foreach ($rows as $row) $requisites[(int)$row['id']]=json_decode($row['value'],true) ?? [];
     return $requisites;
