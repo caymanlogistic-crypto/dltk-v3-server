@@ -456,18 +456,24 @@ function client_invoice_validate_billing_requisites(array $client,array $details
     return $details;
 }
 
+function client_invoice_quantity_thousandths(string $quantity): int {
+    [$whole,$fraction]=array_pad(explode('.',$quantity,2),2,'');
+    return (int)$whole*1000+(int)str_pad($fraction,3,'0');
+}
+
 function client_invoice_totals(array $lines): ?array {
     if (!$lines) return null;
     $net=0;
     $vat=0;
     foreach ($lines as $line) {
         if ($line['price']==='' || $line['vat']==='') return null;
-        [$whole,$fraction]=array_pad(explode('.',$line['quantity'],2),2,'');
-        $thousandths=(int)$whole*1000+(int)str_pad($fraction,3,'0');
-        $lineNet=intdiv(workspace_trip_amount_minor($line['price'])*$thousandths+500,1000);
         $rate=(int)$line['vat'];
+        $sourceGross=$line['sourceGross']??null;
+        $lineNet=$sourceGross===null
+            ? intdiv(workspace_trip_amount_minor($line['price'])*client_invoice_quantity_thousandths($line['quantity'])+500,1000)
+            : workspace_trip_gross_to_net_minor($sourceGross,$rate);
         $net+=$lineNet;
-        $vat+=isset($line['sourceGross']) ? $line['sourceGross']-$lineNet : intdiv($lineNet*$rate+50,100);
+        $vat+=$sourceGross===null ? intdiv($lineNet*$rate+50,100) : $sourceGross-$lineNet;
     }
     return ['net'=>workspace_trip_amount_label($net),'vat'=>workspace_trip_amount_label($vat),
         'gross'=>workspace_trip_amount_label($net+$vat)];
