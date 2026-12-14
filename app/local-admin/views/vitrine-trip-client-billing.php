@@ -82,16 +82,19 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
           <tr data-trip-billing-row="<?= (int)$row['id'] ?>" data-billing-client="<?= (int)$group['id'] ?>" data-vitrine-row>
             <th class="vitrine-row-number" scope="row">
               <?php if ($billing['canPrepare'] && $row['ready']): ?>
-              <label class="checkbox-inline">
+              <label class="vitrine-billing-row-number">
                 <input class="ui-checkbox" type="checkbox" data-billing-select value="<?= (int)$row['id'] ?>"
-                  aria-label="<?= $escape('Выбрать рейс '.$row['row']) ?>"><?= (int)$row['row'] ?>
+                  aria-label="<?= $escape('Выбрать рейс '.$row['row']) ?>">
+                <span><?= (int)$row['row'] ?></span>
               </label>
-              <?php else: ?><?= (int)$row['row'] ?><?php endif; ?>
+              <?php else: ?>
+              <span class="vitrine-billing-row-number"><span><?= (int)$row['row'] ?></span></span>
+              <?php endif; ?>
             </th>
             <td data-column="B"><?= $escape($row['date'] ?: '—') ?></td>
             <td data-column="C"><?= $escape($row['container'] ?: '—') ?></td>
             <td data-column="D"><?= $escape($row['client']) ?></td>
-            <td data-column="E" data-billing-readiness<?= $row['reason'] ? ' data-multiline' : '' ?>>
+            <td data-column="E" data-billing-readiness>
               <?php if (!$row['repairs'] && !$row['reason']): ?><?= $escape($row['status']) ?><?php endif; ?>
               <?php $templateRoute=$row['individual'] ? ['tab'=>'individual','client'=>(int)$group['id']] : ['tab'=>'base']; ?>
               <?php foreach ($row['repairs'] as $repair):
