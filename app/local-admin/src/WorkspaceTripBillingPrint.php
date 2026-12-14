@@ -121,7 +121,8 @@ function trip_billing_print_data(array $record): array {
         $vat=$line['vat'];
         $taxes[$vat]=($taxes[$vat]??0)+workspace_trip_amount_minor($row['СуммаНДС']);
         $net+=$amount;
-        $lines[]=['text'=>$row['Содержание'],'quantity'=>$line['quantity'],'unit'=>$line['unit'],
+        $lines[]=['text'=>$row['Содержание'],'quantity'=>$line['quantity'],
+            'unit'=>client_invoice_service_unit($line['unit']??null,$line['code']??null),
             'price'=>workspace_trip_amount_minor($row['Цена']),'net'=>$amount];
     }
     $gross=workspace_trip_amount_minor($invoice['СуммаДокумента']);

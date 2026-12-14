@@ -87,7 +87,7 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
             if ($templateGrid):
                 $saved=$entry['line']!==null;
                 $source=$entry['available'] ? $entry['sources'] : [];
-                $fieldByColumn=['C'=>'text','I'=>'vat'];
+                $fieldByColumn=['C'=>'text','G'=>'unit','I'=>'vat'];
         ?>
           <tr data-vitrine-row data-row-number="<?= $index+1 ?>" data-invoice-base-row="<?= $escape($entry['product']) ?>"<?= $saved ? ' data-invoice-base-line="'.(int)$entry['line'].'"' : '' ?>
             <?= $saved ? 'data-invoice-grid-index="'.(int)$entry['gridIndex'].'"' : '' ?>
@@ -120,6 +120,7 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
                   <?php break;
                 case 'E': ?><?= !$saved ? '—' : (!$entry['available'] ? 'Недоступна в 1С' : ($source===null ? 'Не определена' :
                     ($source ? $escape(implode($entry['sum'] ? ' + ' : ' / ',$source)) : 'Вручную'))) ?><?php break;
+                case 'G': ?><?= $saved ? $escape(client_invoice_service_unit($entry['details']['unit']??null,$entry['code']) ?: '—') : '—' ?><?php break;
                 case 'I': ?><?= $escape(WORKSPACE_EXPENSE_VAT_OPTIONS[$entry['details']['vat']??'']??'—') ?><?php break;
 
               endswitch; ?>
