@@ -225,7 +225,7 @@ function workspace_ezz_endpoint(string $method): never {
     $fields=$saved['data']??$sources['data'];
     $errors=workspace_ezz_validate($fields);
     $stamp=$sources['stamp']??null;
-    $changes=$canEdit && $saved ? workspace_ezz_source_changes($saved['source']['revision']??null,$stamp['revision']) : [];
+    $changes=$canEdit && $saved ? workspace_ezz_saved_source_changes($saved,$stamp) : [];
     $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
     $state=$document['state']??null;
     $revision=(int)($document['revision']??0);
@@ -312,7 +312,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         $saved=$document ? workspace_ezz_document_version($document) : null;
         $formVersion=workspace_ezz_version($queue['review_draft_json']??null)??$saved;
         $savedData=$formVersion['data']??$initial;
-        $changes=$formVersion ? workspace_ezz_source_changes($formVersion['source']['revision']??null,$stamp['revision']) : [];
+        $changes=$formVersion ? workspace_ezz_saved_source_changes($formVersion,$stamp) : [];
         $sourceCount=count($initial['points']);
         $submittedPoints=$input['data']['points']??null;
         $pointCount=is_array($submittedPoints) && count($submittedPoints)===$sourceCount

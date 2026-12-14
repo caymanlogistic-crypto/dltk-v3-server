@@ -40,6 +40,15 @@ ezz_defaults_assert(workspace_ezz_source_changes(['cargo'=>'same'],['cargo'=>'sa
     'Drafts saved before vehicle defaults existed remain usable.');
 ezz_defaults_assert(isset(workspace_ezz_source_changes(['vehicle'=>'old'],['vehicle'=>'new'])['vehicle']),
     'A change to source-backed vehicle requirements after opening is detected.');
+$legacyPlace=['data'=>['cargoLength'=>'6.058','cargoWidth'=>'2.6'],'source'=>['revision'=>['container'=>'same'],
+    'selections'=>['cargoLength'=>['id'=>'20-2.591','keys'=>['cargoLength']]]]];
+$newStamp=['revision'=>['container'=>'same','containerCatalog'=>'updated'],
+    'containerProfiles'=>['20-2.591'=>['cargoLength'=>'6.1','cargoWidth'=>'2.438']]];
+ezz_defaults_assert(isset(workspace_ezz_saved_source_changes($legacyPlace,$newStamp)['containerCatalog']),
+    'A legacy draft with an explicitly chosen dimension requires review when its catalog value changes.');
+$legacyPlace['data']['cargoLength']='6.1';
+ezz_defaults_assert(workspace_ezz_saved_source_changes($legacyPlace,$newStamp)===[],
+    'A legacy draft retains dimensions that the operator edited independently.');
 
 $ownValues=['shipperInn'=>'1234567890','shipperPhone'=>'+7 900 000 00 01','senderParticipant'=>'2BM-OLD'];
 $ownAfter=array_replace($ownValues,['shipperPhone'=>'+7 900 000 00 02','senderParticipant'=>'2BM-NEW']);
