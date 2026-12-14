@@ -2342,6 +2342,7 @@
   const terminalServicesAttempts=new Map();
   async function pasteTerminalServices(target,source) {
     if (window.VitrineTripDelivered?.blocked(target)) return;
+    const focusOrigin=document.activeElement;
     const row=Number(target.dataset.row);
     const previous=terminalServicesAttempts.get(row);
     if (previous?.pending || pendingCells.has(target)) { report('Дождитесь сохранения ячейки.'); return; }
@@ -2369,6 +2370,11 @@
       for (const patch of result.cells) window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(row,'BL');
       window.VitrineRange?.pasted();
+      const mountedTarget=window.VitrineRows?.resolveCell?.(target)??target;
+      if (mountedTarget.isConnected && mountedTarget!==focusOrigin && document.activeElement===focusOrigin) {
+        select(mountedTarget);
+        mountedTarget.focus({preventScroll:true});
+      }
       await window.VitrineClipboardHistory?.refreshAfterWrite();
       report('Расчёт ТО перенесён.','success');
     } catch (error) {
