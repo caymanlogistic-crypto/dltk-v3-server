@@ -258,8 +258,9 @@
       statusGeneration++;
       setActions(result);
       statusCurrent=true;
+      // The calculation may disappear while only its stored fields are listed as restored.
       const focus = table==='vyvoz' && origin?.dataset.column==='BL' &&
-        result.restoredCells?.some(cell=>String(cell.row)===origin.dataset.row && cell.columns.includes('BL')) ? origin : null;
+        result.restoredCells?.some(cell=>String(cell.row)===origin.dataset.row) ? origin : null;
       const restoration = values ? {values,targets:table ? result.restoredCells : undefined,
         slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined,focus} : null;
       const change = {...result,actorId:document.body.dataset.workspaceUser,restoration};
