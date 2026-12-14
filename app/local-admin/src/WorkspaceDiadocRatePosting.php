@@ -304,6 +304,19 @@ function diadoc_rate_post(string $bucket,array $body): array {
                 $group=$terminal ? 'terminal' : $line['key'];
                 $grouped[$line['trip']][$group][]=$line;
             }
+            $expected=[];
+            foreach (array_keys($grouped) as $number) {
+                $record=$rows[$number]['record'];
+                $expected[(int)$record['id']]=workspace_table_row_token($record);
+            }
+            $slots=implode(',',array_fill(0,count($expected),'?'));
+            foreach (wquery("SELECT id,updated_at,archived,values_json FROM records
+                WHERE id IN ($slots) AND archived=FALSE ORDER BY id FOR UPDATE",array_keys($expected)) as $record) {
+                if (hash_equals($expected[(int)$record['id']],workspace_table_row_token($record))) {
+                    unset($expected[(int)$record['id']]);
+                }
+            }
+            if ($expected) throw new ApiError('revision_conflict','Рейс изменился. Откройте сверку заново.',409);
             $actor=workspace_current_user();
             $snapshot=$preview+['bucket'=>$bucket,'actor'=>$actor['name']];
             foreach ($grouped as $number=>$groups) foreach ($groups as $group=>$lines) {
