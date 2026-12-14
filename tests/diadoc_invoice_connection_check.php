@@ -34,6 +34,23 @@ check_invoice_connection(diadoc_invoice_trip_result([$trip,array_replace($trip,[
 check_invoice_connection(diadoc_invoice_trip_result([array_replace($trip,['archived'=>true])],
     '2026-12-09',null,false)['state']==='not_found','Archived flights never count as current');
 
+$oldService=['tripResult'=>['state'=>'old_period'],'amountMinor'=>10000];
+$oldInvoice=['services'=>[$oldService,$oldService],'serviceInvoiceTotal'=>20000];
+check_invoice_connection(diadoc_invoice_all_services_old($oldInvoice)
+    && !diadoc_invoice_all_services_old(array_replace($oldInvoice,['services'=>[$oldService]]))
+    && !diadoc_invoice_all_services_old(array_replace($oldInvoice,['serviceReview'=>'revoked']))
+    && !diadoc_invoice_all_services_old(array_replace($oldInvoice,['state'=>'partial']))
+    && !diadoc_invoice_all_services_old(array_replace($oldInvoice,['missing'=>1]))
+    && !diadoc_invoice_all_services_old(array_replace($oldInvoice,['pairResults'=>[['state'=>'found']]]))
+    && !diadoc_invoice_all_services_old(array_replace($oldInvoice,['undatedResults'=>[['state'=>'date_missing']]]))
+    && !diadoc_invoice_all_services_old(['services'=>[],'serviceInvoiceTotal'=>0]),
+    'Only invoices with all service dates in the old period get the old-period label');
+foreach (['found','not_found','date_missing'] as $state) {
+    $mixedServices=[$oldService,array_replace($oldService,['tripResult'=>['state'=>$state]])];
+    check_invoice_connection(!diadoc_invoice_all_services_old(array_replace($oldInvoice,['services'=>$mixedServices])),
+        'Other service outcomes keep the standard comparison link');
+}
+
 $title='~'.DIADOC_INVOICE_CONNECTION_TITLE.'~iu';
 foreach (['Счет на оплату №1675','Счёт 352.pdf','  Счет_на_оплату_24.pdf','Счет№112','Счёт.pdf'] as $label) {
     check_invoice_connection(preg_match($title,$label)===1,'Payable bill title was excluded: '.$label);
