@@ -80,7 +80,8 @@
 
   let rememberedClient = 0;
   try { rememberedClient = Number(sessionStorage.getItem(activeQueueKey)); } catch {}
-  switchClient(filteredClient || Number(grid.dataset.draftClient) || rememberedClient);
+  const draftClient = Number(grid.dataset.draftClient);
+  switchClient(draftClient || filteredClient || rememberedClient);
 
   function remember() {
     resume.trips = [...chosen];
@@ -109,7 +110,8 @@
     const url = new URL(location.href);
     if (id) {
       url.searchParams.set('bill', id);
-      if (!filteredClient) url.searchParams.set('billClient', client);
+      if (client !== filteredClient) url.searchParams.set('billClient', client);
+      else url.searchParams.delete('billClient');
     } else {
       url.searchParams.delete('bill');
       url.searchParams.delete('billClient');
@@ -443,6 +445,7 @@
       button.type = 'button';
       button.className = 'vitrine-client-relations-cell';
       button.dataset.billingOpen = state.id;
+      button.dataset.billingOpenClient = client;
       button.setAttribute('aria-haspopup','dialog');
       button.setAttribute('aria-controls',dialog.id);
       if (state.onec === 'pending') button.dataset.billingReserved = '';
@@ -463,7 +466,8 @@
         const check = row.querySelector('[data-billing-select]');
         if (check) check.closest('label').replaceWith(document.createTextNode(check.closest('label').textContent.trim()));
         status.textContent = reserved ? 'Услуги зарезервированы' : 'Счёт выставлен';
-        row.querySelector('[data-column="F"]').textContent = '—';
+        const gross = state.tripGross?.[row.dataset.tripBillingRow];
+        row.querySelector('[data-column="F"]').textContent = gross == null ? '—' : gross + ' ₽';
       } else if (previousStatus === 'pending' && !reserved && status.textContent.trim() === 'Услуги зарезервированы') {
         status.textContent = 'Счёт выставлен';
       }
@@ -499,14 +503,17 @@
     if (busy) return;
     setBusy(true);
     try { activate(await request(null,id),opener); }
-    catch (error) { showError(error); }
+    catch (error) {
+      if (filteredClient && client !== filteredClient) switchClient(filteredClient);
+      showError(error);
+    }
     finally { setBusy(false); }
   }
 
   grid.addEventListener('click', event => {
     const button = event.target.closest('[data-billing-open]');
     if (!button || busy) return;
-    const id = rowClient(button);
+    const id = Number(button.dataset.billingOpenClient) || rowClient(button);
     if (id !== client) switchClient(id);
     open(button.dataset.billingOpen,button);
   });
@@ -580,6 +587,10 @@
       else url.searchParams.delete('q');
       location.replace(url);
       return;
+    }
+    if (filteredClient && client !== filteredClient) {
+      switchClient(filteredClient);
+      remember();
     }
     if (source?.isConnected && !source.disabled) source.focus();
     else if (source === prepare && chosen.size) prepare.focus();
