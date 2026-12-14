@@ -1,6 +1,7 @@
 (() => {
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
   const controls = new WeakMap();
+  const canChangeForm = model => model.editable || model.preview;
   const request = async (url, body) => {
     const options = {headers: {'Accept': 'application/json'}, cache: 'no-store'};
     if (body) {
@@ -69,7 +70,9 @@
   function showState(dialog, model, opening = false) {
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      setStatus(dialog, [label, model.reason, model.sourceMessage].filter(Boolean).join(' · '));
+      const message = model.preview ? 'Предпросмотр · Ввод действует до закрытия'
+        : [label, model.reason, model.sourceMessage].filter(Boolean).join(' · ');
+      setStatus(dialog, message);
     }
     const link = dialog.querySelector('[data-ezz-provider]');
     link.hidden = !model.providerUrl || Boolean(controls.get(dialog).sourceChanges);
@@ -105,7 +108,7 @@
       const {filled,total} = counts.get(group);
       const complete = filled === total;
       const percent = complete ? 100 : Math.floor(100 * filled / total);
-      indicator.hidden = !model.editable;
+      indicator.hidden = !canChangeForm(model);
       indicator.textContent = percent + '%';
       indicator.setAttribute('aria-label', 'Заполнено ' + filled + ' из ' + total + ' обязательных полей, ' + percent + '%');
       indicator.classList.toggle('is-complete', complete);
@@ -190,7 +193,7 @@
     fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
     control.sourcePickers.push(() => {
       const current = control.selectedSources[anchor];
-      const canChooseSource = control.model.editable && !control.sourceChanges;
+      const canChooseSource = canChangeForm(control.model) && !control.sourceChanges;
       const active = canChooseSource && eligible();
       if (canChooseSource && current && (!active || !choices.some(option => option.id === current.id && selectable(option)))) {
         reset();
@@ -213,6 +216,7 @@
     const host = dialog.querySelector('[data-ezz-fields]');
     const control = controls.get(dialog);
     const {fields, sections} = control;
+    const editableFields = canChangeForm(model);
     control.sourcePickers = [];
     const opening = sections.size === 0;
     const expanded = [...sections].find(([, item]) => item.section.open)?.[0];
@@ -222,7 +226,7 @@
     for (const definition of model.fields) {
       const {key, group, label, type, max, required, options} = definition;
       const value = fieldValue(model.data, key);
-      if (!model.editable && !value) continue;
+      if (!editableFields && !value) continue;
       if (!sections.has(group)) {
         const section = document.createElement('details');
         section.className = 'vitrine-invoice-party';
@@ -253,12 +257,12 @@
       hint.className = 'vitrine-invoice-difference';
       const id = 'ezz-' + key;
       caption.htmlFor = id;
-      caption.textContent = label + (required && model.editable ? ' *' : '');
+      caption.textContent = label + (required && editableFields ? ' *' : '');
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
         || !carrierFieldChanged(model.draftSourceStamp, model.sourceStamp, key));
-      const note = model.editable && sourceValue && model.sourceNotes?.[key] && !boxConfirmed
+      const note = editableFields && sourceValue && model.sourceNotes?.[key] && !boxConfirmed
         ? document.createElement('small') : null;
       if (note) {
         note.id = id + '-source';
@@ -271,7 +275,7 @@
       container.append(caption, entry);
       let field;
       let read;
-      const editable = model.editable && !(model.state && key === 'shipperBox');
+      const editable = editableFields && !(model.state && key === 'shipperBox');
       if (options && editable) {
         const choices = [{value:'', label:'Выберите'}, ...Object.entries(options).map(([code, title]) => ({
           value:code, label:title
@@ -300,7 +304,7 @@
       sections.get(group).block.append(container);
       fields.set(key, {field, hint, read, group, required, note, sourceValue});
     }
-    if (model.editable) {
+    if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
       appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С',model.contractChoices,
         () => ['shipperInn','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
@@ -310,7 +314,7 @@
     }
     renderErrors(dialog, model.editable ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
-    saveButton.hidden = !model.editable && !model.pendingRemote;
+    saveButton.hidden = model.preview || (!model.editable && !model.pendingRemote);
     saveButton.textContent = model.pendingRemote ? 'Проверить сохранение' : 'Сохранить черновик';
   }
 
@@ -465,7 +469,7 @@
 
   async function save(dialog) {
     const control = controls.get(dialog);
-    if (!control?.model || (!control.model.editable && !control.model.pendingRemote) || control.saving) return;
+    if (!control?.model || control.model.preview || (!control.model.editable && !control.model.pendingRemote) || control.saving) return;
     const data = readFields(control);
     const button = dialog.querySelector('[data-ezz-save]');
     control.saving = true;
@@ -624,7 +628,7 @@
     const control = controls.get(dialog);
     const key = event.target.id?.replace(/^ezz-/,'');
     const item = control?.fields.get(key);
-    if (!control?.model?.editable || !item) return;
+    if (!control?.model || !canChangeForm(control.model) || !item) return;
     if (control.reviewToken) control.verifiedFields.add(key);
     const input = String(item.read() ?? '').trim();
     for (const [name,selection] of Object.entries(control.selectedSources)) {
