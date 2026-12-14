@@ -28,12 +28,11 @@
   };
   const partyFieldLabels = {Inn:'ИНН', Kpp:'КПП', Edo:'ID ЭДО', Phone:'Телефон', Contract:'Договор'};
   const partyRequisites = Object.keys(partyRoles).flatMap(role=>[
-    ...(role==='customer' ? [role] : []),
     role+'Inn', role+'Kpp', role+'Edo', role+'Phone',
     ...(role==='customer' ? ['customerContract'] : []),
   ]);
   const groups = [
-    ['Стороны',['consignor','carrier','consignee','forwarder']],
+    ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
     ['Груз',['cargoName','cargoPlaces','gross','net']],
     ['Транспорт и время',['driver','vehicle','trailer','loadingPlan']],
@@ -350,14 +349,12 @@
       row.dataset.etrnPartyRow = role;
       row.setAttribute('role','group');
       row.setAttribute('aria-label',label);
-      if (!names.includes(role)) {
-        const heading = node('div');
-        const name = node('strong');
-        name.dataset.etrnPartyName = '';
-        heading.append(node('span',label,'field-label'),name);
-        row.append(heading);
-        if (partyFields[role]) state.partyNames.set(role,name);
-      }
+      const heading = node('div');
+      const name = node('strong');
+      name.dataset.etrnPartyName = '';
+      heading.append(node('span',label,'field-label'),name);
+      row.append(heading);
+      if (partyFields[role]) state.partyNames.set(role,name);
       for (const name of names) {
         row.append(renderField(state,name,partyFields[name],partyFieldLabels[name.slice(role.length)] ?? label));
       }
