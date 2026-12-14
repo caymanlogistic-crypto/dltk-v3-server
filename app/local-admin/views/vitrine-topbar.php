@@ -11,8 +11,12 @@
           if ($table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) continue;
           $activeTable=$currentTable['id']===$table['id'] ||
               ($table['slug']===WORKSPACE_INTERNATIONAL_TABLE && $isInternational);
+          $tableSlug=$table['slug']===WORKSPACE_INTERNATIONAL_TABLE && $internationalCatalogSlug!==null
+              ? $internationalCatalogSlug : $table['slug'];
+          $tableQuery=['table'=>$tableSlug];
+          if ($tableSlug==='vyvoz') $tableQuery['tripView']='main';
       ?>
-        <a class="nav-item <?= !$isDiadocInvoiceData && $activeTable?'is-active':'' ?>" href="<?= htmlspecialchars(app_url_path('/vitrine?table='),ENT_QUOTES,'UTF-8') ?><?= $escape($table['slug']===WORKSPACE_INTERNATIONAL_TABLE && $internationalCatalogSlug!==null ? $internationalCatalogSlug : $table['slug']) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
+        <a class="nav-item <?= !$isDiadocInvoiceData && $activeTable?'is-active':'' ?>" href="<?= $escape($viewUrl('/vitrine?'.http_build_query($tableQuery))) ?>"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M10 3v18"/></svg><span class="nav-label"><?= $escape($table['title']) ?></span></a>
       <?php endforeach; ?>
       <?php if ($showIpReportsMenu??workspace_role_matrix_can('ip.reports.view')): ?>
         <a class="nav-item<?= !empty($ipReportsView) ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/ip-reports')) ?>"<?= !empty($ipReportsView) ? ' aria-current="page"' : '' ?>><span class="nav-label">ИП</span></a>
