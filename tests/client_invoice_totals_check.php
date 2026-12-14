@@ -40,6 +40,28 @@ $sameQuantity=trip_billing_source_gross_line(array_replace($roundedPrice,['quant
 if (client_invoice_totals([$sameQuantity])['gross']!=='45') {
     throw new RuntimeException('An equivalent quantity must preserve the gross amount.');
 }
+$quantities=['2'=>9000,'0.5'=>2250,'1.333'=>5999];
+foreach (array_keys(WORKSPACE_EXPENSE_VAT_OPTIONS) as $rate) {
+    foreach ([1,5,50,451,4500,27125,4500000] as $grossRate) {
+        foreach ($quantities as $quantity=>$expectedGrossAt45) {
+            $gross=intdiv($grossRate*client_invoice_quantity_thousandths((string)$quantity)+500,1000);
+            $net=workspace_trip_gross_to_net_minor($gross,(int)$rate);
+            $source=[...$roundedPrice,'quantity'=>(string)$quantity,'vat'=>(string)$rate,
+                'price'=>workspace_trip_amount_label(workspace_trip_gross_to_net_minor($grossRate,(int)$rate))];
+            $total=client_invoice_totals([trip_billing_source_gross_line($source,$grossRate)]);
+            if ($total!==['net'=>workspace_trip_amount_label($net),'vat'=>workspace_trip_amount_label($gross-$net),
+                'gross'=>workspace_trip_amount_label($gross)] || ($grossRate===4500 && $gross!==$expectedGrossAt45)) {
+                throw new RuntimeException('Any quantity must preserve the matching gross unit rate without adding a cent.');
+            }
+        }
+    }
+}
+$double=trip_billing_source_gross_line(array_replace($roundedPrice,['quantity'=>'2']),4500);
+$payload=trip_billing_demo_onec_payload('fixture-record','2026-01-01T10:00:00',array_replace($resolved,['lines'=>[$double]]));
+if ((float)$payload['СуммаДокумента']!==90.0 || $payload['Товары'][0]['Цена']!==36.89
+    || $payload['Товары'][0]['Сумма']!==73.77 || $payload['Товары'][0]['СуммаНДС']!==16.23) {
+    throw new RuntimeException('The 1C request must keep the original unit rate when quantity changes.');
+}
 $manual=trip_billing_source_gross_line(array_replace($roundedPrice,['price'=>'37']),4500);
 if (isset($manual['sourceGross']) || client_invoice_totals([$manual])!==['net'=>'37','vat'=>'8,14','gross'=>'45,14']) {
     throw new RuntimeException('Changing the price must recalculate the total.');

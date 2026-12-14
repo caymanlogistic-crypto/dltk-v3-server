@@ -236,18 +236,16 @@
         valid = false;
         return;
       }
-      const net = (price * count + 500n) / 1000n;
       const rate = BigInt(Number(current.vat) || 0);
-      let tax = (net * rate + 50n) / 100n;
+      const factor = 100n + rate;
+      let sourceGross = Number.isSafeInteger(base.sourceGross) ? BigInt(base.sourceGross) : null;
       if (editing && !confirming) {
         const original = Number.isSafeInteger(sourceLine.original) ? BigInt(sourceLine.original) : 0n;
-        const factor = 100n + rate;
-        if (original > 0n && count === 1000n && price === (original * 100n + factor / 2n) / factor) {
-          tax = original - net;
-        }
-      } else if (Number.isSafeInteger(base.sourceGross)) {
-        tax = BigInt(base.sourceGross) - net;
+        sourceGross = original > 0n && price === (original * 100n + factor / 2n) / factor
+          ? (original * count + 500n) / 1000n : null;
       }
+      const net = sourceGross === null ? (price * count + 500n) / 1000n : (sourceGross * 100n + factor / 2n) / factor;
+      const tax = sourceGross === null ? (net * rate + 50n) / 100n : sourceGross - net;
       row.lastElementChild.textContent = formatMinor(net + tax);
       vat += tax;
       gross += net + tax;

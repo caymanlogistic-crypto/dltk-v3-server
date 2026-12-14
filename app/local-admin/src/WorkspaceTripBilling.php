@@ -423,9 +423,10 @@ function trip_billing_draft(int $id,int $clientId,bool $lock=false): array {
 function trip_billing_source_gross_line(array $line,?int $original): array {
     unset($line['sourceGross']);
     $vat=workspace_expense_vat_rate($line['vat']??null);
-    if ($original!==null && $original>0 && $vat!==null && preg_match('/^0{0,5}1(?:\.0{1,3})?$/D',$line['quantity']??'')
+    $quantity=client_invoice_quantity_thousandths($line['quantity']??'');
+    if ($original!==null && $original>0 && $vat!==null && $quantity>0
         && workspace_trip_amount_minor($line['price']??null)===workspace_trip_gross_to_net_minor($original,(int)$vat)) {
-        $line['sourceGross']=$original;
+        $line['sourceGross']=intdiv($original*$quantity+500,1000);
     }
     return $line;
 }
