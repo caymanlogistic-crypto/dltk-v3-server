@@ -139,6 +139,21 @@ function workspace_ezz_source_changes(mixed $submitted,array $current): array {
     return $changes;
 }
 
+function workspace_ezz_saved_source_changes(array $saved,array $stamp): array {
+    $previous=$saved['source']??null;
+    $changes=workspace_ezz_source_changes($previous['revision']??null,$stamp['revision']);
+    $selection=$previous['selections']['cargoLength']??null;
+    if ($selection && !isset($previous['revision']['containerCatalog'])) {
+        $profile=$stamp['containerProfiles'][$selection['id']]??[];
+        foreach (array_intersect(WORKSPACE_EZZ_PLACE_DIMENSIONS,$selection['keys']) as $key) {
+            if (($saved['data'][$key]??null)===($profile[$key]??null)) continue;
+            $changes['containerCatalog']=WORKSPACE_EZZ_SOURCE_GROUPS['containerCatalog'];
+            break;
+        }
+    }
+    return $changes;
+}
+
 function workspace_ezz_check_source_revision(array $changes): void {
     if ($changes) {
         throw new ApiError('ezz_sources_changed','Данные рейса изменились. Сверьте изменения перед сохранением.',
