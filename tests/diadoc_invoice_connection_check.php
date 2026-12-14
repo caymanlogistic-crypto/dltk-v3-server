@@ -34,6 +34,14 @@ check_invoice_connection(diadoc_invoice_trip_result([$trip,array_replace($trip,[
 check_invoice_connection(diadoc_invoice_trip_result([array_replace($trip,['archived'=>true])],
     '2026-12-09',null,false)['state']==='not_found','Archived flights never count as current');
 
+$oldService=['tripResult'=>['state'=>'old_period']];
+check_invoice_connection(diadoc_invoice_all_services_old(['services'=>[$oldService,$oldService]])
+    && !diadoc_invoice_all_services_old(['services'=>[$oldService,['tripResult'=>['state'=>'found']]]])
+    && !diadoc_invoice_all_services_old(['services'=>[$oldService,['tripResult'=>['state'=>'not_found']]]])
+    && !diadoc_invoice_all_services_old(['services'=>[$oldService,[]]])
+    && !diadoc_invoice_all_services_old(['services'=>[]]),
+    'Only invoices with all service dates in the old period get the old-period label');
+
 $title='~'.DIADOC_INVOICE_CONNECTION_TITLE.'~iu';
 foreach (['Счет на оплату №1675','Счёт 352.pdf','  Счет_на_оплату_24.pdf','Счет№112','Счёт.pdf'] as $label) {
     check_invoice_connection(preg_match($title,$label)===1,'Payable bill title was excluded: '.$label);

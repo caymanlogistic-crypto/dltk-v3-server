@@ -202,9 +202,7 @@
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
           if (item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
-            const label=item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
-              ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Проверить рейсы';
-            const matched=link(label,
+            const matched=link(window.VitrineDiadocRateLinkLabel(item),
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;
             matched.dataset.diadocInvoiceTrips=item.title||title;

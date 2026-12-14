@@ -22,6 +22,12 @@ window.VitrineDiadocMarkMatched=(link,fullyMatched)=>{
   link.classList.toggle('vitrine-invoice-recognition-complete',fullyMatched===true);
 };
 
+window.VitrineDiadocRateLinkLabel=item=>{
+  if (item.rateState==='posted' && !item.newServiceCount) return 'Разнесено';
+  if (item.newServiceCount) return `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`;
+  return item.allServicesOld ? 'Старый период' : 'Проверить рейсы';
+};
+
 window.VitrineDiadocRenderTrips=(section,reading)=>{
   if (!section) return;
   section.hidden=true;

@@ -134,6 +134,11 @@ function diadoc_invoice_service_recognized(array $line): bool {
     return is_int($line['amountMinor']??null) && ($line['amountMinor']===0 || !empty($line['fields']));
 }
 
+function diadoc_invoice_all_services_old(array $evidence): bool {
+    $services=$evidence['services']??[];
+    return $services && array_all($services,static fn(array $line): bool=>($line['tripResult']['state']??null)==='old_period');
+}
+
 function diadoc_invoice_original_covers_services(array $reading): bool {
     $services=$reading['services']??[];
     $total=$reading['serviceInvoiceTotal']??null;
