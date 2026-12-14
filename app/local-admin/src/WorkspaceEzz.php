@@ -224,6 +224,10 @@ function workspace_ezz_endpoint(string $method): never {
         'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
         'sourceData'=>$canEdit ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
+        'contractChoices'=>$canEdit && in_array('superadmin',workspace_current_role_codes(),true)
+            ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [],
+        'selectedSources'=>$canEdit ? (object)($saved['source']['selections']??[]) : (object)[],
+        'containerPlaceChoices'=>$canEdit ? $sources['containerPlaces'] : [],
         'sourceNotes'=>$canEdit ? (object)$sources['notes'] : (object)[],
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
@@ -310,6 +314,9 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             && $payload['carrierInn']!==$initial['carrierInn']) {
             $errors['carrierBox']='Ящик из архива принадлежит другому ИНН. Укажите ящик перевозчика.';
         }
+        [$selections,$sourceErrors]=workspace_ezz_source_selections($table,$current,$sources,$payload,$input['selectedSources']??null);
+        $errors=$sourceErrors+$errors;
+        if ($selections) $wanted['source']['selections']=$selections;
         if ($changes) $errors=workspace_ezz_review_errors($payload,$formVersion,$sources,$changes,$input['verifiedFields']??null)+$errors;
         if ($state!==null && $payload['shipperBox']!==$savedData['shipperBox']) {
             $errors['shipperBox']='Ящик указан при создании черновика.';
