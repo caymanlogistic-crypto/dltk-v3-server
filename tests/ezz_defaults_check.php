@@ -1,0 +1,69 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzArchive.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzDraft.php';
+
+function ezz_defaults_assert(bool $passed,string $message): void {
+    if (!$passed) throw new RuntimeException($message);
+}
+
+$cargo=['cargoPackaging'=>'CN','cargoName'=>'Комплектующие для лифтов','cargoGross'=>'20000'];
+$defaults=workspace_ezz_vehicle_defaults($cargo);
+ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','vehicleVolume'=>'67.7','sanitary'=>'Отсутствуют',
+    'food'=>'Отсутствуют','vehicleWeight'=>'20'],'The standard request uses editable equipment requirements.');
+foreach (['20000.01',''] as $gross) {
+    ezz_defaults_assert(!isset(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoGross'=>$gross]))['vehicleWeight']),
+        'Unknown or heavier cargo does not get the 20-tonne requirement.');
+}
+foreach (['','Мороженые продукты','Стекло, ADR','UN3480','IMO8','Холодовая цепь'] as $name) {
+    ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]))===[],
+        'Unknown or special cargo should not get the standard template.');
+}
+foreach (['Генеральный груз','Пиво','Вино','Минеральная вода','Консервы','Комплектующие для лифтов и консервы'] as $name) {
+    $requirements=workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]));
+    ezz_defaults_assert(!isset($requirements['sanitary']) && !isset($requirements['food']),
+        'The absence of sanitary and food rules is only suggested for identified non-food cargo.');
+}
+ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoPackaging'=>'BX']))===[],
+    'The container template is limited to container trips.');
+ezz_defaults_assert(workspace_ezz_source_changes(['cargo'=>'same'],['cargo'=>'same','vehicle'=>'new'])===[],
+    'Drafts saved before vehicle defaults existed remain usable.');
+ezz_defaults_assert(isset(workspace_ezz_source_changes(['vehicle'=>'old'],['vehicle'=>'new'])['vehicle']),
+    'A change to source-backed vehicle requirements after opening is detected.');
+
+$ownValues=['shipperInn'=>'1234567890','shipperPhone'=>'+7 900 000 00 01','senderParticipant'=>'2BM-OLD'];
+$ownAfter=array_replace($ownValues,['shipperPhone'=>'+7 900 000 00 02','senderParticipant'=>'2BM-NEW']);
+$oldShipper=array_replace($ownValues,['shipperPhone'=>'+7 900 000 00 09']);
+$newShipper=$ownAfter;
+$review=workspace_ezz_review_errors($ownValues,['data'=>$ownValues,'source'=>['shipperFields'=>$oldShipper]],
+    ['data'=>$ownAfter,'stamp'=>['shipperFields'=>$newShipper]],['shipper'=>true],[]);
+ezz_defaults_assert(array_keys($review)===['senderParticipant'],
+    'A new sender identifier requires review while the independent manual phone survives.');
+$legacy=workspace_ezz_review_errors($ownValues,['data'=>$ownValues,'source'=>[]],
+    ['data'=>$ownAfter,'stamp'=>['shipperFields'=>$newShipper]],['shipper'=>true],[]);
+ezz_defaults_assert($legacy===[],'Legacy values of the same shipper survive source review.');
+
+$sender='11111111-2222-4333-8444-555555555555';
+$recipient='22222222-3333-4444-8555-666666666666';
+$message='33333333-4444-4555-8666-777777777777';
+$file='ON_ZAKZVGO_2AE-TEST-CARRIER_2BM-TEST-SENDER_0_20261214_33333333-4444-4555-8666-777777777777';
+$xml='<Файл ИдФайл="'.$file.'"><Документ КНД="1110361"><СодИнфГО>'
+    .'<СвГО><ИдСв><СвЮЛУч ИННЮЛ="1234567890" /></ИдСв></СвГО>'
+    .'<СвПрв><ИдСв><СвЮЛУч ИННЮЛ="1234567891" /></ИдСв></СвПрв></СодИнфГО></Документ></Файл>';
+$payload=['MessageId'=>$message,'SenderSignatureStatus'=>'SenderSignatureCheckedAndValid',
+    'Content'=>['Data'=>base64_encode($xml)],'FileName'=>$file.'.xml','CounteragentBoxId'=>$recipient,
+    'Participants'=>[['Participant'=>['Type'=>'Sender','IsCurrentBox'=>true,'BoxId'=>$sender]],
+        ['Participant'=>['Type'=>'Recipient','BoxId'=>$recipient,'ParticipantId'=>'00000000-0000-0000-0000-000000000000']]]];
+$inspect=static fn(array $p): ?array=>workspace_ezz_mirror_title(['message_id'=>$message,
+    'payload'=>json_encode($p,JSON_THROW_ON_ERROR)],'1234567890',$sender);
+$title=$inspect($payload);
+ezz_defaults_assert($title!==null && $title['carrierBox']===$recipient && $title['recipientParticipant']==='2AE-TEST-CARRIER'
+    && $title['senderParticipant']==='2BM-TEST-SENDER' && $title['carrierInn']==='1234567891',
+    'A verified title supplies INN, routing box and actual FNS identifiers.');
+foreach ([['SenderSignatureStatus'=>'SenderSignatureCheckedAndInvalid'],['IsTest'=>true],['CounteragentBoxId'=>$sender],
+    ['Content'=>['Data'=>base64_encode('<Файл><Документ КНД="1110361" /></Файл>')]],
+    ['Content'=>['Data'=>base64_encode('<!DOCTYPE Файл SYSTEM "example.xml">'.$xml)]]] as $change) {
+    ezz_defaults_assert($inspect(array_replace($payload,$change))===null,'Invalid or mismatched XML must not supply a party.');
+}
+echo "EZZ defaults, party routing and XML safeguards passed.\n";

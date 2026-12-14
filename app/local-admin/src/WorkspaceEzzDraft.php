@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceEzzSources.php';
+require_once __DIR__.'/WorkspaceEzzParties.php';
 
 const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'carrier'=>'«Основное» → S «Перевозчик» и карточка перевозчика',
@@ -10,8 +11,10 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'container'=>'«Основное» → H «Номер ктк» и I «Тип»',
     'cargo'=>'«Основное» → AI «Вес груза (нетто)», AJ «Места», AK «Характеристики» и I «Тип»',
     'shipper'=>'Настройки организации-отправителя',
+    'vehicle'=>'Типовые требования к перевозке по данным груза',
 ];
 const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'];
+const WORKSPACE_EZZ_SHIPPER_FIELDS=['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'];
 const WORKSPACE_EZZ_CARRIER_CONTRACT=['contractNumber','contractDate'];
 const WORKSPACE_EZZ_PLACE_DIMENSIONS=['cargoLength','cargoWidth','cargoHeight'];
 const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
@@ -45,15 +48,27 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         'carrierKpp'=>$carrierKpp,'shipperInn'=>$data['shipperInn']];
     $nativeCarrier=[...$carrierIdentity,array_intersect_key($data,array_fill_keys(WORKSPACE_EZZ_CARRIER_FIELDS,true))];
     $notes=[];
+    $mirrorFields=workspace_ezz_mirror_parties($data);
+    foreach (['carrierBox','senderParticipant'] as $key) {
+        $value=$mirrorFields[$key]??null;
+        if ($value===null || $data[$key]!=='') continue;
+        $data[$key]=$value;
+        if ($key==='carrierBox') $notes[$key]='Ящик из архивной ЭЗЗ. Сверьте его перед сохранением.';
+    }
     if ($data['carrierInn']!=='' && ($data['carrierBox']==='' || $data['carrierName']==='')) {
         $proof=workspace_ezz_archive_carrier((int)$trip['carrier_id'],$data);
         foreach ($proof as $key=>$value) {
-            if ($data[$key]!=='') continue;
+            if ($data[$key]!=='' || array_key_exists($key,$mirrorFields)) continue;
+            if ($key==='carrierBox' && ($mirrorFields['unconfirmedCarrierBox']??$value)!==$value) continue;
             $data[$key]=$value;
             if ($key==='carrierBox') $notes[$key]='Ящик из архивной ЭЗЗ. Сверьте его перед сохранением.';
             if ($key==='carrierName') $notes[$key]='Юридическое наименование из Т1 с таким же ИНН.';
         }
     }
+    $archiveCarrierFields=array_keys($notes);
+    $vehicleDefaults=workspace_ezz_vehicle_defaults($data);
+    $data+=$vehicleDefaults;
+    if ($vehicleDefaults) $notes['vehicleType']='Типовые требования из отправленных ЭЗЗ. Сверьте с условиями рейса.';
     $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
     $groups=[
         'carrier'=>[...$carrierIdentity,$fromFields(WORKSPACE_EZZ_CARRIER_FIELDS)],
@@ -63,7 +78,8 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         'planDate'=>[$values['F']??null,$trip['values']['F']??null,$values['C']??null,$values['G']??null],
         'container'=>[$values['H']??null,$trip['values']['H']??null,$values['I']??null],
         'cargo'=>$fromFields(WORKSPACE_EZZ_CARGO_FIELDS),
-        'shipper'=>$fromFields(['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone']),
+        'shipper'=>$fromFields(WORKSPACE_EZZ_SHIPPER_FIELDS),
+        'vehicle'=>$vehicleDefaults,
     ];
     if ($carrierKpp!=='') {
         $groups['carrier'][]=$carrierKpp;
@@ -80,7 +96,9 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
     $cargo=array_map(static fn(string $value): string=>hash('sha256',$value),$groups['cargo']);
     $carrierFields=array_map(static fn(string $value): string=>hash('sha256',$value),$groups['carrier'][2]);
     return ['data'=>$data,'stamp'=>['revision'=>$revision,'carrier'=>(int)$trip['carrier_id'],'points'=>$points,'cargo'=>$cargo,
-        'carrierFields'=>$carrierFields,'nativeCarrierRevision'=>$digest($nativeCarrier),'archiveCarrierFields'=>array_keys($notes),
+        'carrierFields'=>$carrierFields,'shipperFields'=>$groups['shipper'],'nativeCarrierRevision'=>$digest($nativeCarrier),
+        'archiveCarrierFields'=>$archiveCarrierFields,
+        'vehicleDefaults'=>$vehicleDefaults,
         'contractParties'=>$contractParties,'containerProfiles'=>array_column($containerPlaces,'fields','id')],
         'containerPlaces'=>$containerPlaces,'notes'=>$notes,'context'=>['slot'=>(string)($values['C']??''),'time'=>(string)($values['G']??''),
             'containerType'=>(string)($values['I']??'')]];
@@ -107,6 +125,7 @@ function workspace_ezz_single_unload(array $table,array $row): ?array {
 function workspace_ezz_source_changes(mixed $submitted,array $current): array {
     $changes=[];
     foreach ($current as $key=>$revision) {
+        if ($key==='vehicle' && is_array($submitted) && !array_key_exists($key,$submitted)) continue;
         if (!is_array($submitted) || ($submitted[$key]??null)!==$revision) {
             $changes[$key]=WORKSPACE_EZZ_SOURCE_GROUPS[$key];
         }
@@ -197,8 +216,20 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
         }
     }
     if (isset($changes['shipper'])) {
-        foreach (['creator','shipperName','shipperInn','senderParticipant','shipperPhone'] as $key) {
+        $shipperIdentityChanged=isset($previous['shipperFields'])
+            ? ($previous['shipperFields']['shipperInn']??null)!==($current['shipperFields']['shipperInn']??null)
+            : ($old['shipperInn']??'')!=='' && $old['shipperInn']!==($sources['data']['shipperInn']??'');
+        foreach (array_diff(WORKSPACE_EZZ_SHIPPER_FIELDS,['shipperBox']) as $key) {
+            $formerValue=$previous['shipperFields'][$key]??null;
+            if (!$shipperIdentityChanged && ($formerValue===null || ($old[$key]??'')!==$formerValue
+                || $formerValue===($current['shipperFields'][$key]??null))) continue;
             $rejectOld($key,[$old[$key]??''],$payload[$key]??'',$sources['data'][$key]??'');
+        }
+    }
+    if (isset($changes['vehicle'])) {
+        foreach ($previous['vehicleDefaults']??[] as $key=>$default) {
+            if (($old[$key]??'')!==$default) continue;
+            $rejectOld($key,[$default],$payload[$key]??'',$sources['data'][$key]??'');
         }
     }
     if (isset($changes['loading'])) {
@@ -228,7 +259,7 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
 }
 
 function workspace_ezz_initial_fields(array $table,array $trip,array $row,array $details): array {
-    $settings=workspace_client_catalog_metadata('ezz_sender');
+    $settings=workspace_ezz_sender();
     $links=vitrine_catalog_links($table);
     $carrierId=(int)($trip['carrier_id']??0);
     $carrierVisible=$carrierId && isset($links['S']) && workspace_can('catalog',(string)$links['S']['id'],'view',$table['id']);
@@ -261,7 +292,8 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
         'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>trim((string)($fleet['legalName']??'')),
         'carrierInn'=>(string)($carrier['B']??''),'carrierBox'=>(string)($boxes[$carrierId]??''),
         'shipperPhone'=>trim((string)($settings['phone']??'')),
-        'carrierPhone'=>trim((string)($contacts[$carrierId]??'')),
+        'carrierPhone'=>trim((string)($contacts[$carrierId]??''))
+            ?: workspace_ezz_onec_phone('counterparties',(string)($carrier['B']??''),(string)($carrier['kpp']??'')),
         'senderParticipant'=>(string)($settings['participantId']??''),
         'recipientParticipant'=>(string)($carrier['edoId']??''),
         'supplyAddress'=>$terminalAddress,'supplyTime'=>'',

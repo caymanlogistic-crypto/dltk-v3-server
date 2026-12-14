@@ -329,6 +329,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             if (($input['sourceReview']??null)!==$review) workspace_ezz_check_source_revision($changes);
         }
         $errors=workspace_ezz_validate($payload);
+        if (($initial['vehicleWeight']??'')==='20' && (float)$payload['vehicleWeight']===20.0
+            && (float)$payload['cargoGross']>20000) {
+            $errors['vehicleWeight']='Типовые 20 т меньше массы брутто. Уточните требуемую грузоподъёмность.';
+        }
         if (isset($sources['notes']['carrierBox']) && workspace_ezz_archive_guid($payload['carrierBox'])===$initial['carrierBox']
             && $payload['carrierInn']!==$initial['carrierInn']) {
             $errors['carrierBox']='Ящик из архива принадлежит другому ИНН. Укажите ящик перевозчика.';
