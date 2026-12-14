@@ -852,6 +852,17 @@
         form.append(control.element);
         firstInput=control.field;
         submit=()=>commit(value);
+      } else if (field==='unit') {
+        const fieldInput=document.createElement('input');
+        fieldInput.type='text';
+        fieldInput.className='field-input vitrine-editor-field';
+        fieldInput.value=line.unit??'';
+        if (!fieldInput.value.trim()) fieldInput.placeholder=cell.textContent.trim();
+        fieldInput.maxLength=30;
+        fieldInput.setAttribute('aria-label',label);
+        form.append(fieldInput);
+        firstInput=fieldInput;
+        submit=()=>commit(fieldInput.value.trim());
       } else {
         const fieldInput=document.createElement('textarea');
         fieldInput.className='field-input vitrine-editor-field';
@@ -867,7 +878,7 @@
         firstInput=fieldInput;
         submit=()=>commit(fieldInput.value);
       }
-      wireCellEditor(form,firstInput,submit,cancelCellEdit,'Сохранить',field==='text');
+      wireCellEditor(form,firstInput,submit,cancelCellEdit,'Сохранить',field==='text' || field==='unit');
       document.body.append(panel);
       positionBaseEditor();
       firstInput.focus({preventScroll:true});

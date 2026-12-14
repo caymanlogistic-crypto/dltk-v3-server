@@ -5,6 +5,11 @@ require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
+if (client_invoice_service_unit(null)!=='усл.' || client_invoice_service_unit(' ')!=='усл.'
+    || client_invoice_service_unit('шт')!=='шт' || client_invoice_service_unit('ч')!=='ч') {
+    throw new RuntimeException('An empty service unit uses the default and an explicit unit is preserved.');
+}
+
 $first=['price'=>'1 250,50','quantity'=>'2','vat'=>'22'];
 $second=['price'=>'500','quantity'=>'1','vat'=>'22'];
 $fraction=['price'=>'0,15','quantity'=>'0.1','vat'=>'none'];
