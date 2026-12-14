@@ -2,10 +2,22 @@
 declare(strict_types=1);
 require_once __DIR__.'/VitrineClipboard.php';
 
+const WORKSPACE_CONTAINER_DIMENSIONS=['E'=>'volume','F'=>'length','G'=>'width','H'=>'height','I'=>'highHeight'];
+const WORKSPACE_CONTAINER_DIMENSION_LABELS=['E'=>'Кубатура, м³','F'=>'Длина, м','G'=>'Ширина, м','H'=>'Высота, м','I'=>'Высота High Cube, м'];
+
+function workspace_container_type_dimensions(string $name,array $stored=[]): array {
+    $standard=match ($name) {
+        '20'=>['volume'=>'33.2','length'=>'6.058','width'=>'2.438','height'=>'2.591','highHeight'=>'2.896'],
+        '40'=>['volume'=>'67.7','length'=>'12.192','width'=>'2.438','height'=>'2.591','highHeight'=>'2.896'],
+        default=>[],
+    };
+    return array_intersect_key($stored,array_flip(WORKSPACE_CONTAINER_DIMENSIONS))+$standard;
+}
+
 function workspace_container_type_profile(string $name,array $stored=[]): array {
     $palette=array_column(workspace_palette(),'fill','name');
     $threshold=match ($name) {'20'=>20000,'40'=>24000,default=>null};
-    return $stored+['typeColor'=>$name==='20' ? $palette['Бирюзовый'] : null,
+    return $stored+workspace_container_type_dimensions($name)+['typeColor'=>$name==='20' ? $palette['Бирюзовый'] : null,
         'threshold'=>$threshold,'warningColor'=>$threshold===null ? null : $palette['Красный']];
 }
 
@@ -25,7 +37,8 @@ function workspace_container_type_rule_values(array $rule): array {
     $names=array_column(workspace_palette(),'name','fill');
     return ['B'=>$names[$rule['typeColor']??'']??'',
         'C'=>$rule['threshold']===null ? '' : vitrine_compact_display((string)$rule['threshold'],'weight'),
-        'D'=>$names[$rule['warningColor']??'']??''];
+        'D'=>$names[$rule['warningColor']??'']??'']+array_map(
+            static fn(string $key): string=>str_replace('.',',',$rule[$key]??''),WORKSPACE_CONTAINER_DIMENSIONS);
 }
 
 function workspace_container_type_input(array $values,array $rule): array {
@@ -40,6 +53,9 @@ function workspace_container_type_input(array $values,array $rule): array {
             throw new ApiError('invalid_weight_threshold','Укажите порог от 1 000 до 50 000 кг.');
         }
         $rule['threshold']=$value==='' ? null : (int)str_replace(' ','',$value);
+    }
+    foreach (WORKSPACE_CONTAINER_DIMENSIONS as $column=>$key) {
+        if (array_key_exists($column,$values)) $rule[$key]=str_replace(',','.',trim($values[$column]));
     }
     return workspace_container_type_validate_rule($rule);
 }
@@ -59,5 +75,13 @@ function workspace_container_type_validate_rule(mixed $rule): array {
     if ($threshold!==null && (!is_int($threshold) || $threshold<1000 || $threshold>50000)) {
         throw new ApiError('invalid_weight_threshold','Укажите порог от 1 000 до 50 000 кг.');
     }
-    return array_intersect_key($rule,['typeColor'=>true,'threshold'=>true,'warningColor'=>true]);
+    foreach (WORKSPACE_CONTAINER_DIMENSIONS as $key) {
+        if (!array_key_exists($key,$rule) || $rule[$key]==='') continue;
+        $precision=$key==='volume' ? 2 : 3;
+        if (!is_string($rule[$key]) || !preg_match('/^\d{1,3}(?:\.\d{1,'.$precision.'})?$/D',$rule[$key])
+            || (float)$rule[$key]<=0) {
+            throw new ApiError('invalid_container_dimensions','Укажите положительный размер или кубатуру контейнера.');
+        }
+    }
+    return array_intersect_key($rule,array_fill_keys(['typeColor','threshold','warningColor',...WORKSPACE_CONTAINER_DIMENSIONS],true));
 }

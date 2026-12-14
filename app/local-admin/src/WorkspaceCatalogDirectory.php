@@ -65,7 +65,7 @@ function workspace_catalog_directory_model(): array {
         'assignment-statuses','etrn-statuses','etrn-signing-statuses'=>['A'=>'Статус','B'=>'Цвет'],
         'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Тарифы','D'=>'Скидки']+
             (workspace_catalog_shows_terminal_requisites($catalog['kind']) ? WORKSPACE_TERMINAL_REQUISITE_LABELS : []),
-        'container-types'=>['A'=>'Тип контейнера','B'=>'Цвет типа','C'=>'Порог веса, кг','D'=>'Цвет превышения'],
+        'container-types'=>['A'=>'Тип контейнера','B'=>'Цвет типа','C'=>'Порог веса, кг','D'=>'Цвет превышения']+WORKSPACE_CONTAINER_DIMENSION_LABELS,
         'trip-customs-modes'=>['A'=>'Режим'],
         'unload-points'=>['A'=>'Клиент','B'=>'Адрес','C'=>'Контакты','D'=>'Цвет'],
         'dropoff-points'=>['A'=>'Точка сдачи','B'=>'Адрес','C'=>'Контакты','D'=>'Постоянная инструкция'],
@@ -574,7 +574,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $payload['active']=(bool)$entry['active'];
         $payload['containerRule']=$rule;
         $value=workspace_container_type_rule_values($rule)[$column];
-        if ($column!=='C') $catalogStyle=['catalogFill'=>$rule[$column==='B' ? 'typeColor' : 'warningColor']];
+        if (in_array($column,['B','D'],true)) $catalogStyle=['catalogFill'=>$rule[$column==='B' ? 'typeColor' : 'warningColor']];
     } elseif ($column === 'A') $payload['name'] = $value = workspace_catalog_validate_name($value);
     elseif (workspace_is_document_status_catalog($kind)) {
         $payload['color']=$value==='' ? null : workspace_directory_color($value);

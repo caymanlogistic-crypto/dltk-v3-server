@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceOnecSync.php';
+require_once __DIR__.'/WorkspaceContainerTypeRules.php';
 
 function workspace_ezz_date_valid(string $value): bool {
     return preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)
@@ -72,28 +73,42 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
     return array_values($options);
 }
 
-function workspace_ezz_container_place_choices(?string $container,string $type,string $places): array {
+function workspace_ezz_trip_container_dimensions(array $table,array $row): array {
+    $catalogId=vitrine_catalog_links($table)['I']['id']??null;
+    $type=trim((string)($row['values']['I']??''));
+    if (!$catalogId || !in_array($type,['20','40'],true) || !workspace_can('catalog',(string)$catalogId,'view',$table['id'])) return [];
+    $entryId=(int)($row['references']['I']['id']??0);
+    if ($entryId) {
+        $entries=wquery('SELECT id FROM catalog_entries WHERE catalog_id=? AND id=? AND name=? AND active=1',[$catalogId,$entryId,$type])->fetchAll(PDO::FETCH_COLUMN);
+    } else {
+        $entries=wquery('SELECT id FROM catalog_entries WHERE catalog_id=? AND name=? AND active=1 LIMIT 2',[$catalogId,$type])->fetchAll(PDO::FETCH_COLUMN);
+    }
+    return count($entries)===1
+        ? workspace_container_type_dimensions($type,workspace_client_catalog_metadata('container_type_rule_'.$entries[0])) : [];
+}
+
+function workspace_ezz_container_place_choices(?string $container,string $type,string $places,array $dimensions): array {
     if (!$container || !in_array($type,['20','40'],true) || !in_array($places,['','1'],true)) return [];
-    // ISO 668, general-purpose container, external dimensions. This is not cargo volume.
-    $typical=['Стандартный · 8′6″'=>'2.591','Высокий · 9′6″'=>'2.896'];
+    if (empty($dimensions['length']) || empty($dimensions['width'])) return [];
+    $typical=['Стандартный · 8′6″'=>'height','Высокий · 9′6″'=>'highHeight'];
     $options=[];
-    foreach ($typical as $label=>$height) {
-        $options[]=['id'=>$type.'-'.$height,'label'=>$type.' футов · '.$label,'fields'=>[
-            'cargoPlaces'=>'1','cargoLength'=>$type==='20' ? '6.058' : '12.192',
-            'cargoWidth'=>'2.438','cargoHeight'=>$height,
+    foreach ($typical as $label=>$key) {
+        if (empty($dimensions[$key])) continue;
+        $legacyHeight=$key==='height' ? '2.591' : '2.896';
+        $options[]=['id'=>$type.'-'.$legacyHeight,'label'=>$type.' футов · '.$label,'fields'=>[
+            'cargoPlaces'=>'1','cargoLength'=>$dimensions['length'],
+            'cargoWidth'=>$dimensions['width'],'cargoHeight'=>$dimensions[$key],
         ]];
     }
     return $options;
 }
 
-function workspace_ezz_vehicle_defaults(array $fields): array {
+function workspace_ezz_vehicle_defaults(array $fields,string $volume=''): array {
     $name=$fields['cargoName'];
     if ($fields['cargoPackaging']!=='CN' || $name==='' || preg_match(
         '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return [];
-    $defaults=['vehicleType'=>'Тягач','vehicleVolume'=>'67.7'];
-    $food=preg_match('/(?:\bпищ|продукт[ыо]|питан|напит|сок\b|молоч|мяс|рыб|морепродукт|фрукт|овощ|круп|мук[аи]|зерн|сахар|вермишел|кондитер|шоколад|кофе|чай\b|корм|\bпив|\bвин[оа]|вод[аы]\b|консерв)/iu',$name);
-    $nonFood=preg_match('/(?:\bнепищев|плиткорез|лифтов|металлопрокат|станк[иов]|мебел|запчаст|автозапчаст|полиметилметакрилат|керамическ.{0,12}плитк)/iu',$name);
-    if (!$food && $nonFood) $defaults+=['sanitary'=>'Отсутствуют','food'=>'Отсутствуют'];
+    $defaults=['vehicleType'=>'Тягач','sanitary'=>'Отсутствуют','food'=>'Отсутствуют','other'=>'Отсутствуют'];
+    if ($volume!=='') $defaults['vehicleVolume']=$volume;
     if ($fields['cargoGross']!=='' && (float)$fields['cargoGross']>0 && (float)$fields['cargoGross']<=20000) {
         $defaults['vehicleWeight']='20';
     }

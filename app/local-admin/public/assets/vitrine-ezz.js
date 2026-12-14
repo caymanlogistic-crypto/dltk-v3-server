@@ -28,7 +28,7 @@
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'],
-    vehicle:['vehicleType','vehicleWeight','vehicleVolume','sanitary','food']
+    vehicle:['vehicleType','vehicleWeight','vehicleVolume','sanitary','food','other']
   };
   const carrierContract = ['contractNumber','contractDate'];
   const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
@@ -412,7 +412,7 @@
       : changeCarrier || (changed('carrier') && carrierFieldChanged(previous,current,'carrierInn'))
         || (changed('shipper') && (control.model.data.shipperInn || '') !== (latest.sourceData.shipperInn || ''));
     const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
-    if (changed('container') || placesChanged) {
+    if (changed('container') || changed('containerCatalog') || placesChanged) {
       const copied = control.selectedSources.cargoLength?.values ?? Object.values(previous.containerProfiles ?? {}).find(profile =>
         Object.entries(profile).every(([key,value]) => data[key] === value));
       for (const key of placeDimensions) if (copied?.[key] && copied[key] === data[key]) data[key] = '';
