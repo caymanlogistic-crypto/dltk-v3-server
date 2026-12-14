@@ -10,6 +10,55 @@ require_once __DIR__.'/WorkspaceDiadocInvoiceTripReadings.php';
 require_once __DIR__.'/WorkspaceDiadocServiceReviews.php';
 require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
 
+const DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX='diadoc-invoice-summary-hidden:';
+
+function diadoc_invoice_summary_manage_allowed(string $bucket): bool {
+    return $bucket!=='unclassified' && (diadoc_rate_full_archive_allowed() || diadoc_rate_override_allowed($bucket));
+}
+
+function diadoc_invoice_summary_can_hide(array $item,array $reading): bool {
+    if (!$item['archive'] || ($reading['serviceReview']??null)==='revoked') return false;
+    $results=[...($reading['pairResults']??[]),...array_values($reading['undatedResults']??[]),
+        ...array_column($reading['services']??[],'tripResult'),...array_column($reading['carrierRates']??[],'tripResult')];
+    return $results!==[] && !array_any($results,static fn(array $result): bool=>
+        in_array($result['state']??null,['found','ambiguous','carrier_mismatch','carrier_unverified'],true));
+}
+
+function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void {
+    if (!diadoc_invoice_summary_manage_allowed($bucket)) {
+        throw new ApiError('forbidden','Скрывать и возвращать счета может старший сотрудник.',403);
+    }
+    $id=filter_var($body['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $hidden=$body['hidden']??null;
+    $version=$body['archiveVersion']??null;
+    if (!$id || !is_bool($hidden) || !is_string($version) || !preg_match('/^[a-f0-9]{64}$/D',$version)) {
+        throw new ApiError('invalid_decision','Откройте счёт заново.',400);
+    }
+    workspace_transaction(static function() use ($bucket,$id,$hidden,$version): void {
+        $directories=diadoc_invoice_catalog_directories();
+        [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
+        if ($row['archive_version']!==$version) {
+            throw new ApiError('archive_changed','Архив обновился. Откройте счёт заново.',409);
+        }
+        $key=DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$id;
+        $current=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
+        if (($current===wjson($version))===$hidden) return;
+        if ($hidden) {
+            [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
+            if (!empty($row['revoked']) || !diadoc_invoice_summary_can_hide($item,$reading) || diadoc_rate_receipts([$id])) {
+                throw new ApiError('invoice_summary_changed','Счёт требует сверки в рабочей сводке.',409);
+            }
+            wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+                [$key,wjson($version)]);
+        } else {
+            wquery('DELETE FROM workspace_meta WHERE `key`=?',[$key]);
+        }
+        workspace_audit(['label'=>$hidden ? 'Счёт Диадока скрыт из сводки' : 'Счёт Диадока возвращён в сводку',
+            'category'=>'diadoc-invoice-summary','before'=>['document'=>$id,'hidden'=>!$hidden],
+            'after'=>['document'=>$id,'hidden'=>$hidden]]);
+    },true);
+}
+
 function diadoc_invoice_catalog_query(bool $point=false): string {
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
@@ -255,6 +304,10 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $scope=$byCarrier ? diadoc_rate_carrier_scope(workspace_table('vyvoz')) : null;
     $boxes=[];
     $exclusions=diadoc_invoice_exclusions();
+    $hidden=$bucket==='unclassified' ? [] : wquery('SELECT `key`,value FROM workspace_meta WHERE `key` LIKE ?',
+        [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.'%'])->fetchAll(PDO::FETCH_KEY_PAIR);
+    $showHidden=$bucket!=='unclassified' && ($query['hidden']??null)==='1';
+    $hasHidden=false;
     $selected=[];
     $pending=0;
     $nextBefore=null;
@@ -267,8 +320,12 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $cursor=(int)$row['id'];
             [$party,$inn,$name,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
             if ($party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
-            if ($bucket!==$party || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
+            if ($bucket!==$party) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
+            $isHidden=$row['archive_version']!==null
+                && ($hidden[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$cursor]??null)===wjson($row['archive_version']);
+            $hasHidden=$hasHidden || $isHidden;
+            if ($showHidden!==$isHidden || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
             $haystack=implode(' ',[$row['title'],$row['provider_title'],$row['document_number'],$name,$inn]);
             if ($search!=='' && !str_contains(diadoc_invoice_catalog_search($haystack),$search)) continue;
             if (!$byCarrier && count($selected)===50) {
@@ -280,7 +337,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     } while (count($rows)===$chunk);
     if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
     return ['documents'=>diadoc_invoice_catalog_list_documents($selected,$bucket,$directories),
-        'nextBefore'=>$nextBefore,'pendingCount'=>$pending];
+        'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'hasHidden'=>$hasHidden];
 }
 
 function diadoc_invoice_catalog_search(string $text): string {
@@ -341,7 +398,14 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         diadoc_invoice_catalog_update_decision(wbody(),diadoc_invoice_catalog_directories());
         json_response(['saved'=>true]);
     }
-    if ($method==='POST') json_response(diadoc_rate_post($bucket,wbody()));
+    if ($method==='POST') {
+        $body=wbody();
+        if (($body['action']??null)==='summary-visibility') {
+            diadoc_invoice_summary_set_visibility($bucket,$body);
+            json_response(['saved'=>true]);
+        }
+        json_response(diadoc_rate_post($bucket,$body));
+    }
     if ($method!=='GET') {
         header('Allow: GET, POST');
         throw new ApiError('method_not_allowed','Метод не поддерживается.',405);
@@ -407,6 +471,14 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         if ($ratesOnly) json_response(['comparison'=>$comparison]);
         $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);
         $item['rateComparison']=$comparison;
+        if (diadoc_invoice_summary_manage_allowed($bucket) && $row['archive_version']!==null) {
+            $mark=wquery('SELECT value FROM workspace_meta WHERE `key`=?',
+                [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$id])->fetchColumn();
+            if ($mark===wjson($row['archive_version'])) $item['summaryAction']='restore';
+            elseif (!$saved && empty($row['revoked']) && diadoc_invoice_summary_can_hide($item,$reading)) {
+                $item['summaryAction']='hide';
+            }
+        }
     }
     json_response($bucket==='terminals' ? $item : ['document'=>$item]);
 }
