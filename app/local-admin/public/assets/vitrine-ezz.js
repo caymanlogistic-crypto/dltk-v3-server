@@ -404,7 +404,8 @@
     const changeCarrier = changed('carrier') && previous.carrier !== current.carrier;
     const contractChanged = previous.contractParties
       ? Object.keys(current.contractParties).some(key => previous.contractParties[key] !== current.contractParties[key])
-      : changeCarrier || changed('shipper') || (changed('carrier') && carrierFieldChanged(previous,current,'carrierInn'));
+      : changeCarrier || (changed('carrier') && carrierFieldChanged(previous,current,'carrierInn'))
+        || (changed('shipper') && (control.model.data.shipperInn || '') !== (latest.sourceData.shipperInn || ''));
     const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
     if (changed('container') || placesChanged) {
       const copied = control.selectedSources.cargoLength?.values ?? Object.values(previous.containerProfiles ?? {}).find(profile =>
