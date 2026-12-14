@@ -66,6 +66,14 @@ assert_rate_posting(!$input['messages'] && $input['reference']['date']==='2026-1
 assert_rate_posting(count($input['groups'])===2,'Zero amounts and already combined components do not produce charges');
 assert_rate_posting($input['groups'][0]['incomingMinor']===103500 && $input['groups'][0]['trip']===199,'Base rate includes distance once');
 assert_rate_posting($input['groups'][1]['old'] && $input['groups'][1]['trip']===null,'Older charge stays visible outside new trips');
+$foreignTripRate=array_replace($reading['carrierRates'][0],['tripResult'=>['state'=>'carrier_mismatch','row'=>199]]);
+$foreignTrip=diadoc_rate_input($document,$row,array_replace($reading,['carrierRates'=>[$foreignTripRate]]),false)['groups'][0];
+assert_rate_posting(!empty($foreignTrip['compareOnly']) && $foreignTrip['trip']===199
+    && $foreignTrip['issue']==='ИНН перевозчика не совпадает','Another carrier is visible for comparison with a blocking issue');
+$foreignTripRate['tripResult']['row']=null;
+$hiddenTrip=diadoc_rate_input($document,$row,array_replace($reading,['carrierRates'=>[$foreignTripRate]]),false)['groups'][0];
+assert_rate_posting(empty($hiddenTrip['compareOnly']) && $hiddenTrip['trip']===null && $hiddenTrip['issue']===$foreignTrip['issue'],
+    'Users without trip access get the reason without access to the other rate');
 $duplicate=diadoc_rate_input($document,array_replace($row,['box_id'=>'second']),$reading,false);
 assert_rate_posting($duplicate['identity']===$input['identity'],'Second copy across mailboxes has the same financial identity');
 $rubles=['document_metadata'=>'[{"Key":"Currency","Value":643}]'];

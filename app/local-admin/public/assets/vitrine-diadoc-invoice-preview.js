@@ -1,11 +1,14 @@
 'use strict';
 const diadocDisplayDate=value=>value?.split('-').reverse().join('.');
 const diadocDateHintLabel=reading=>'По дате счёта'+(reading.invoiceDateToleranceDays ? ` (±${reading.invoiceDateToleranceDays} дней)` : '');
+const diadocTripNumber=result=>result?.row ? `№${result.row}` : '';
 const diadocTripLabel=result=>({
-  found:result?.row ? `№${result.row}` : '',
+  found:diadocTripNumber(result),
   old_period:'Старый период · до 09.12.2026',date_review:'Даты расходятся',date_missing:'Нет даты рейса',
   container_missing:'Нет номера контейнера',ambiguous:'Найдено несколько рейсов',not_found:'Рейс не найден в новой базе',
+  carrier_mismatch:'ИНН перевозчика не совпадает',carrier_unverified:'ИНН перевозчика рейса не подтверждён',
 }[result?.state]??'');
+const diadocTripSummary=result=>[...new Set([diadocTripNumber(result),diadocTripLabel(result)].filter(Boolean))].join(' · ');
 
 function diadocPreviewRow(values,amountColumn=-1) {
   const row=document.createElement('tr');
@@ -32,11 +35,11 @@ window.VitrineDiadocRenderTrips=(section,reading)=>{
   const services=reading.services??[];
   const rows=reading.pairs.flatMap((pair,index)=>services.some(item=>item.container===pair.container && item.date===pair.date)
     ? [] : [diadocPreviewRow([pair.container,diadocDisplayDate(pair.date),reading.dateField ? source+' · '+reading.dateField : source,
-      diadocTripLabel(reading.pairResults?.[index])])]);
+      diadocTripSummary(reading.pairResults?.[index])])]);
   for (const container of reading.undated??[]) {
     if (services.some(item=>item.container===container)) continue;
     rows.push(diadocPreviewRow([container,diadocDisplayDate(reading.invoiceDateHint),
-      reading.invoiceDateHint ? diadocDateHintLabel(reading) : 'Дата не найдена',diadocTripLabel(reading.undatedResults?.[container])]));
+      reading.invoiceDateHint ? diadocDateHintLabel(reading) : 'Дата не найдена',diadocTripSummary(reading.undatedResults?.[container])]));
   }
   if (!rows.length) return;
   section.querySelector('[data-diadoc-preview-trips-list]').replaceChildren(...rows);
@@ -144,7 +147,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     const difference=/^доплат[аы] без денежной разбивки$/iu.test(service.label);
     const sharedAmount=/общая сумма[^.]*контейнер|сумм по каждому контейнеру/iu.test(service.label+' '+(service.note??''));
     const tripReference=service.container || (service.transportReference ? 'ТРН '+service.transportReference : '');
-    const trip=diadocTripLabel(service.tripResult);
+    const trip=diadocTripNumber(service.tripResult);
     const line=amounts.get(service),total=totals.get(service);
     const check=service.dateConflict ? 'Даты расходятся' : service.type==='part_of_carrier_rate' && service.tripResult?.state==='found'
       ? 'В общей ставке' : groupedServices.has(service) ? 'Сверка в итоге по услуге'

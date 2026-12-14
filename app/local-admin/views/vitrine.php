@@ -382,7 +382,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=20')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=22')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=23')) ?>"></script>
