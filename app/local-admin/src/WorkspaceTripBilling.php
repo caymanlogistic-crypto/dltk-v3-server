@@ -94,7 +94,8 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
     $ids=$options['ids']??[];
     $terminal=($options['group']??null)==='terminal';
     $where='r.table_id=? AND r.archived=0';
-    $args=[(int)workspace_client_grid_catalog()['id'],$table['id']];
+    $catalog=(int)workspace_client_grid_catalog()['id'];
+    $args=[$catalog,$table['id']];
     $demoScope=trip_billing_demo_record_scope();
     if ($demoScope!==null) {
         $where.=' AND r.id IN ('.implode(',',array_fill(0,count($demoScope),'?')).')';
@@ -129,6 +130,17 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
     }
     $order=$ids ? 'r.id' : ($terminal ? 'r.row_num DESC LIMIT '.(TRIP_BILLING_PAGE_SIZE+1) : 'e.name,e.id,r.row_num');
     $lock=empty($options['lock']) ? '' : ' FOR UPDATE';
+    if (!$terminal && !empty($options['keepIssued']) && $lock==='') {
+        return wquery("SELECT r.id,r.row_num,e.id AS client_id,e.name AS client_name FROM records r
+            LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='B'
+            LEFT JOIN (
+                SELECT name,MIN(id) AS id FROM catalog_entries
+                WHERE catalog_id=? AND active=1 GROUP BY name HAVING COUNT(*)=1
+            ) named ON rr.entry_id IS NULL AND named.name=JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.B'))
+            JOIN catalog_entries e ON e.id=COALESCE(rr.entry_id,named.id) AND e.catalog_id=? AND e.active=1
+            WHERE $where AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))
+            ORDER BY $order",[$catalog,...$args])->fetchAll();
+    }
     return wquery("SELECT r.id,r.row_num,e.id AS client_id,e.name AS client_name FROM records r
         LEFT JOIN record_references rr ON rr.record_id=r.id AND rr.field_key='B'
         JOIN catalog_entries e ON e.catalog_id=? AND e.active=1

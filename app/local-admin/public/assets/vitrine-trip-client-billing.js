@@ -40,7 +40,7 @@
   let confirming = false;
   let confirmingRollback = false;
   let busy = false;
-  let refreshSelection = false;
+  let refreshRequired = false;
   let scheduleFilteredSearch;
   let searchPending = false;
   let resume = {};
@@ -150,7 +150,10 @@
     rollback.disabled = value;
     diadocPdf.inert = value;
     remember();
-    if (!value && !dialog.open) scheduleFilteredSearch?.();
+    if (!value && !dialog.open) {
+      if (refreshRequired) applySearch();
+      else scheduleFilteredSearch?.();
+    }
   }
 
   function operationStep(value,text) {
@@ -435,7 +438,7 @@
       delete resume.request;
     }
     const newIssue = ['ready','rejected'].includes(previousStatus);
-    if (state.onec === 'saved' && previousStatus !== 'saved') refreshSelection = true;
+    if (state.onec === 'saved' && previousStatus !== 'saved') refreshRequired = true;
     const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён'};
     for (const id of new Set(state.details.tripSources.map(line => line.record))) {
       if (newIssue || state.onec === 'saved') chosen.delete(id);
@@ -578,23 +581,15 @@
   });
   dialog.addEventListener('close',()=>{
     setPageDraft(null);
-    if (refreshSelection) {
-      resume.restoreSelection = true;
-      remember();
-      const url = new URL(location.href);
-      const query = filter.elements.q.value.trim();
-      if (query) url.searchParams.set('q',query);
-      else url.searchParams.delete('q');
-      location.replace(url);
-      return;
-    }
     if (filteredClient && client !== filteredClient) {
       switchClient(filteredClient);
       remember();
     }
     if (source?.isConnected && !source.disabled) source.focus();
     else if (source === prepare && chosen.size) prepare.focus();
-    else (grid.querySelector('[data-billing-open="' + state.id + '"]') || picker.field).focus();
+    else (grid.querySelector('[data-billing-open="' + state.id + '"]') || picker.field).focus({preventScroll:true});
+    if (refreshRequired) applySearch();
+    else scheduleFilteredSearch?.();
   });
 
   form.addEventListener('submit',async event=>{
@@ -618,7 +613,7 @@
             if (state.rollback === 'done') {
               editing = false;
               if (resume.id === state.id) resume = {};
-              refreshSelection = true;
+              refreshRequired = true;
               operationStep(2,'Откат завершён');
             }
           });
@@ -655,7 +650,7 @@
       confirming = false;
       editing = state.canPrepare && state.onec === 'rejected';
       if (editing && previousStatus==='pending') {
-        refreshSelection = true;
+        refreshRequired = true;
         resume.id = state.id;
         resume.revision = state.revision;
         chosen.clear();
@@ -678,66 +673,96 @@
   });
 
   const search = filter.elements.q;
-  if (!billingGroup) {
-    const progress = filter.querySelector('[data-vitrine-search-progress]');
-    const fetchPage = scope?.request ?? window.fetch.bind(window);
-    const schedule = scope?.delay ?? window.setTimeout.bind(window);
-    const cancel = scope?.clearDelay ?? window.clearTimeout.bind(window);
-    let timer, sequence = 0;
-    const setSearching = value => {
-      progress.hidden = !value;
-      if (value) search.setAttribute('aria-busy','true');
-      else search.removeAttribute('aria-busy');
-    };
-    async function applySearch() {
-      cancel(timer);
-      const current = ++sequence;
-      const query = search.value.trim();
-      const url = new URL(location.href);
-      if (query === (url.searchParams.get('q') || '')) {
-        searchPending = false;
-        remember();
-        setSearching(false);
-        return;
+  const progress = filter.querySelector('[data-vitrine-search-progress]');
+  const fetchPage = scope?.request ?? window.fetch.bind(window);
+  const schedule = scope?.delay ?? window.setTimeout.bind(window);
+  const cancel = scope?.clearDelay ?? window.clearTimeout.bind(window);
+  let timer, sequence = 0;
+  const setSearching = value => {
+    progress.hidden = !value;
+    for (const element of [search,grid]) {
+      if (value) element.setAttribute('aria-busy','true');
+      else element.removeAttribute('aria-busy');
+    }
+  };
+  async function applySearch() {
+    cancel(timer);
+    const query = search.value.trim();
+    const url = new URL(location.href);
+    if (dialog.open || busy) return;
+    const current = ++sequence;
+    const originalQuery = url.searchParams.get('q') || '';
+    const updating = refreshRequired;
+    if (!updating && query === originalQuery) {
+      searchPending = false;
+      remember();
+      setSearching(false);
+      return;
+    }
+    if (query) url.searchParams.set('q',query);
+    else url.searchParams.delete('q');
+    url.searchParams.delete('bill');
+    url.searchParams.delete('billClient');
+    searchPending = true;
+    remember();
+    setSearching(true);
+    const isCurrent = () => !scope?.inactive && current === sequence && search.value.trim() === query;
+    try {
+      const options = {headers:{Accept:'text/html'}};
+      let response = await fetchPage(url,options).catch(error=>{
+        if (!updating || !isCurrent()) throw error;
+        return null;
+      });
+      if (updating && isCurrent() && (!response || response.status >= 500)) {
+        response = await fetchPage(url,options);
       }
-      if (dialog.open || busy) {
-        setSearching(false);
-        return;
+      if (!isCurrent()) return;
+      if (!response.ok) throw new Error('Не удалось обновить список рейсов.');
+      const page = new DOMParser().parseFromString(await response.text(),'text/html');
+      const result = page.querySelector('[data-trip-billing] tbody');
+      if (!result) throw new Error('Не удалось обновить список рейсов.');
+      if (!isCurrent() || busy || dialog.open) return;
+      const active = document.activeElement;
+      const activeRow = active?.closest('[data-trip-billing-row]')?.dataset.tripBillingRow;
+      const activeBill = active?.dataset.billingOpen;
+      const rows = [...result.rows];
+      window.VitrineDisplay?.prepareRows?.(rows);
+      const scroller = table.parentElement;
+      const scrollTop = scroller.scrollTop;
+      table.tBodies[0].replaceChildren(...rows);
+      scroller.scrollTop = scrollTop;
+      if (billingGroup) {
+        const pages = document.querySelector('[data-trip-billing-pages]');
+        const updated = page.querySelector('[data-trip-billing-pages]');
+        pages.replaceChildren(...updated.children);
+        pages.hidden = updated.hidden;
       }
-      if (query) url.searchParams.set('q',query);
-      else url.searchParams.delete('q');
-      url.searchParams.delete('bill');
-      url.searchParams.delete('billClient');
-      setSearching(true);
-      try {
-        const response = await fetchPage(url,{headers:{Accept:'text/html'}});
-        if (!response.ok) throw new Error('Не удалось выполнить поиск.');
-        const page = new DOMParser().parseFromString(await response.text(),'text/html');
-        const result = page.querySelector('[data-trip-billing] tbody');
-        if (!result) throw new Error('Не удалось загрузить список рейсов.');
-        if (scope?.inactive || current!==sequence || search.value.trim()!==query || busy || dialog.open) return;
-        const rows = [...result.rows];
-        window.VitrineDisplay?.prepareRows?.(rows);
-        table.tBodies[0].replaceChildren(...rows);
-        checks = [...grid.querySelectorAll('[data-billing-select]')];
-        const visible = new Set(checks.map(check=>Number(check.value)));
-        chosen = new Set([...chosen].filter(id=>visible.has(id)));
+      checks = [...grid.querySelectorAll('[data-billing-select]')];
+      const visible = new Set(checks.map(check=>Number(check.value)));
+      chosen = new Set([...chosen].filter(id=>visible.has(id)));
+      syncGroupWidths();
+      history.replaceState(history.state,'',url);
+      refreshRequired = false;
+      if (activeRow) {
+        const row = grid.querySelector('[data-trip-billing-row="' + activeRow + '"]');
+        const target = activeBill && row?.querySelector('[data-billing-open="' + activeBill + '"]')
+          || row?.querySelector('[data-billing-select],[data-billing-open]') || picker.field;
+        target.focus({preventScroll:true});
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        search.value = originalQuery;
+        notices(error.message);
+      }
+    } finally {
+      if (current === sequence) {
+        setSearching(false);
+        searchPending = search.value.trim() !== (new URL(location.href).searchParams.get('q') || '');
         remember();
-        syncGroupWidths();
-        history.replaceState(history.state,'',url);
-      } catch (error) {
-        if (!scope?.inactive && sequence === current && search.value.trim()===query) {
-          search.value = new URL(location.href).searchParams.get('q') || '';
-          notices(error.message || 'Не удалось выполнить поиск.');
-        }
-      } finally {
-        if (sequence === current) {
-          setSearching(false);
-          searchPending = search.value.trim() !== (new URL(location.href).searchParams.get('q') || '');
-          remember();
-        }
       }
     }
+  }
+  if (!billingGroup) {
     const scheduleSearch = () => {
       cancel(timer);
       searchPending = search.value.trim() !== (new URL(location.href).searchParams.get('q') || '');
@@ -750,7 +775,6 @@
     search.addEventListener('input',event=>{ if (!event.isComposing) scheduleSearch(); });
     search.addEventListener('compositionstart',()=>cancel(timer));
     search.addEventListener('compositionend',scheduleSearch);
-    dialog.addEventListener('close',scheduleFilteredSearch);
     filter.addEventListener('submit',event=>{
       event.preventDefault();
       applySearch();
@@ -780,22 +804,6 @@
     if (grid.closest('[data-vitrine-tab-workspace]')?.inert) {
       window.addEventListener('vitrine-tab-ready',restoreRepair,{once:true});
     } else restoreRepair();
-  }
-  if (resume.restoreSelection) {
-    delete resume.restoreSelection;
-    const target = checks.find(check=>check.checked) || picker.field;
-    const workspace = grid.closest('[data-vitrine-tab-workspace]');
-    const restoreFocus = () => target.focus({preventScroll:true});
-    if (workspace?.inert || workspace?.hidden) {
-      const observer = new MutationObserver(() => {
-        if (workspace.inert || workspace.hidden) return;
-        observer.disconnect();
-        restoreFocus();
-      });
-      observer.observe(workspace,{attributes:true,attributeFilter:['inert','hidden']});
-    } else {
-      restoreFocus();
-    }
   }
   remember();
   if (Number(grid.dataset.draft) && client) open(grid.dataset.draft,null);
