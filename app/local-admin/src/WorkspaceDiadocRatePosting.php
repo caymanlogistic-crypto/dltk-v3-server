@@ -47,6 +47,8 @@ function diadoc_rate_trip_status(array $result,bool $dateConflict=false): ?strin
         'date_review'=>'Даты расходятся',
         'date_missing'=>'Нет даты рейса',
         'container_missing'=>'Нет номера контейнера',
+        'carrier_mismatch'=>'ИНН перевозчика не совпадает',
+        'carrier_unverified'=>'ИНН перевозчика рейса не подтверждён',
         default=>'Рейс не найден в новой базе',
     };
 }
@@ -145,9 +147,12 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal)
             $key===null=>'Не определено поле ЛК для услуги',
             default=>null,
         };
-        $id=$issue===null ? $number.':'.$key : 'unmatched:'.count($groups);
+        $compareOnly=!$terminal && $number>0 && $key!==null && is_int($amount) && $amount>=0
+            && in_array($state,['carrier_mismatch','carrier_unverified'],true);
+        $id=$issue===null || $compareOnly ? $number.':'.$key : 'unmatched:'.count($groups);
         $groups[$id]??=['serviceLabels'=>[],'incomingMinor'=>0,'trip'=>$number ?: null,'key'=>$key,'issue'=>$issue,
             'old'=>$state==='old_period' && is_int($amount) && $amount>=0];
+        if ($compareOnly) $groups[$id]['compareOnly']=true;
         $groups[$id]['serviceLabels'][$position['label']??'Услуга']=true;
         $groups[$id]['incomingMinor']=is_int($amount) ? ($groups[$id]['incomingMinor']??0)+$amount : null;
     }
@@ -165,7 +170,7 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal)
 function diadoc_rate_trip_state(array $table,array $inputs,bool $terminal): array {
     $numbers=[];
     foreach ($inputs as $input) foreach ($input['groups'] as $line) {
-        if ($line['issue']===null) $numbers[$line['trip']]=true;
+        if ($line['issue']===null || !empty($line['compareOnly'])) $numbers[$line['trip']]=true;
     }
     if (!$numbers) return [];
     $actualFields=$terminal ? ['DA','DB'] : ['CW','CX','DL','DM'];
@@ -229,27 +234,33 @@ function diadoc_rate_terminal_written(array $claims): array {
 function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $rows,array $table): array {
     $expected=[];
     $byTrip=[];
-    foreach ($totals as $total) {
-        if ($total['issue']===null && $total['trip']) $byTrip[$total['trip']]=($byTrip[$total['trip']]??0)+1;
-    }
     foreach ($lines as $line) {
         if (!$line['trip'] || !in_array($line['key'],['transport','idle'],true)) continue;
         $expected[$line['trip']][$line['key']]=$line;
     }
+    foreach ($totals as $total) {
+        $trip=$total['trip'];
+        if (!$trip) continue;
+        $transport=$expected[$trip]['transport']??null;
+        if ($total['issue']===null || (!empty($transport['compareOnly']) && $total['issue']===$transport['issue'])) {
+            $byTrip[$trip]=($byTrip[$trip]??0)+1;
+        }
+    }
     foreach ($totals as &$total) {
         $total['baseMinor']=$total['differenceMinor']=null;
-        if ($total['issue']!==null) continue;
         $trip=$total['trip'];
+        if (!$trip) continue;
+        $transport=$expected[$trip]['transport']??null;
+        if ($total['issue']!==null && (empty($transport['compareOnly']) || $total['issue']!==$transport['issue'])) continue;
         if (($byTrip[$trip]??0)>1) {
-            $total['issue']='Несколько строк реестра относятся к одному рейсу';
+            $total['issue']??='Несколько строк реестра относятся к одному рейсу';
             continue;
         }
-        $transport=$expected[$trip]['transport']??null;
         $idle=$expected[$trip]['idle']??null;
         $idlePlan=$idle===null && terminal_invoice_visible($table,'DM') ? ($rows[$trip]['legacy']['idlePlan']??0)
             : ($idle['baseMinor']??null);
         if (!is_int($transport['baseMinor']??null) || !is_int($idlePlan)) {
-            $total['issue']='Нет стоимости в базе';
+            $total['issue']??='Нет стоимости в базе';
             continue;
         }
         $total['baseMinor']=$transport['baseMinor']+$idlePlan;
@@ -287,18 +298,19 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
     $fingerprints=[];
     $lines=$input['groups'];
     foreach ($lines as &$line) {
-        $row=$rows[$line['trip']]??[];
+        $row=$rows[$line['trip']??0]??[];
         $key=$line['key'];
         $group=$terminal ? 'terminal' : $key;
         $line['baseMinor']=$line['differenceMinor']=null;
-        if ($line['issue']!==null) continue;
+        $compareOnly=!empty($line['compareOnly']);
+        if ($line['issue']!==null && !$compareOnly) continue;
         if (!isset($row['record'])) {
-            $line['issue']='Рейс недоступен.';
+            $line['issue']??='Рейс недоступен.';
             continue;
         }
         $claims=$row['claims']??[];
         $definition=WORKSPACE_TRIP_INVOICE_GROUPS[$group]['provider'];
-        foreach ([$definition['number'],$definition['amount']] as $field) {
+        if (!$compareOnly) foreach ([$definition['number'],$definition['amount']] as $field) {
             $canPost=$canPost && terminal_invoice_visible($table,$field) && workspace_trip_invoice_field_allowed($field,'edit',$table['id']);
         }
         $base=$terminal ? ($row['terminalItems']['terminal'][$key]??null)
@@ -308,12 +320,13 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
         if ($terminal && $base===null && array_key_exists($key,$row['terminalItems']['terminal']??[])
             && trim((string)($row['values'][$key]??''))==='') $base=0;
         if ($base===null || $base<0) {
-            $line['issue']='Нет стоимости в базе.';
+            $line['issue']??='Нет стоимости в базе.';
             continue;
         }
         $line['baseMinor']=$base;
         $line['differenceMinor']=$line['incomingMinor']-$base;
         $different=$different || $line['differenceMinor']!==0;
+        if ($compareOnly) continue;
         $numberValue=$row['actual'][$definition['number']]??'';
         $amountValue=$row['actual'][$definition['amount']]??'';
         $already=$numberValue!=='' || $amountValue!=='';

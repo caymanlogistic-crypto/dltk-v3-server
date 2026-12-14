@@ -60,15 +60,27 @@ function diadoc_invoice_trip_result(array $trips,?string $from,?string $to,bool 
     $earliest=(new DateTimeImmutable($from))->modify('-'.DIADOC_INVOICE_TRIP_TOLERANCE_DAYS.' days')->format('Y-m-d');
     $latest=(new DateTimeImmutable($to))->modify('+'.DIADOC_INVOICE_TRIP_TOLERANCE_DAYS.' days')->format('Y-m-d');
     if (($estimated ? $latest : $to)<CARRIER_INBOX_CUTOFF) return ['state'=>'old_period'];
-    $exact=$withinTolerance=[];
+    $exact=$withinTolerance=$otherExact=$otherWithinTolerance=[];
     foreach ($trips as $trip) {
         if ($trip['archived'] || $trip['date']<CARRIER_INBOX_CUTOFF) continue;
-        if ($trip['date']>=$from && $trip['date']<=$to) $exact[$trip['id']]=$trip['row'];
-        if ($trip['date']>=$earliest && $trip['date']<=$latest) $withinTolerance[$trip['id']]=$trip['row'];
+        $inPeriod=$trip['date']>=$from && $trip['date']<=$to;
+        if ($trip['date']<$earliest || $trip['date']>$latest) continue;
+        if (isset($trip['carrierIssue'])) {
+            if ($inPeriod) $otherExact[$trip['id']]=$trip;
+            $otherWithinTolerance[$trip['id']]=$trip;
+        } else {
+            if ($inPeriod) $exact[$trip['id']]=$trip;
+            $withinTolerance[$trip['id']]=$trip;
+        }
     }
     $candidates=!$estimated && $exact ? $exact : $withinTolerance;
-    return ['state'=>count($candidates)>1 ? 'ambiguous' : ($candidates ? 'found' : 'not_found'),
-        'row'=>count($candidates)===1 ? reset($candidates) : null];
+    if ($candidates) return ['state'=>count($candidates)>1 ? 'ambiguous' : 'found',
+        'row'=>count($candidates)===1 ? reset($candidates)['row'] : null];
+    $other=!$estimated && $otherExact ? $otherExact : $otherWithinTolerance;
+    if (count($other)>1) return ['state'=>'ambiguous','row'=>null];
+    if (!$other) return ['state'=>'not_found','row'=>null];
+    $candidate=reset($other);
+    return ['state'=>$candidate['carrierIssue'],'row'=>$candidate['row']];
 }
 
 function diadoc_invoice_trip_containers(array $reading): array {
@@ -92,10 +104,25 @@ function diadoc_invoice_trip_lookup(array $containers,bool $terminal,array $dire
             }
         }
     } else {
-        $index=carrier_inbox_trip_index((int)$table['id'],$directories[0],$all);
-        foreach ($containers as $inn=>$values) foreach ($directories[0][1][$inn]??[] as $id) {
-            foreach ($values as $container) foreach ($index[$id][$container]??[] as $trip) {
-                $trips[$inn][$container][$trip['id']]=$trip;
+        $directory=$directories[0];
+        $scope=diadoc_rate_carrier_scope($table);
+        $actor=$scope===null ? null : (int)workspace_current_user()['id'];
+        $index=[];
+        foreach (carrier_inbox_trip_candidates((int)$table['id'],$directory,$all) as $trip) {
+            $index[$trip['container']][]=$trip;
+        }
+        foreach ($containers as $inn=>$values) foreach ($values as $container) {
+            foreach ($index[$container]??[] as $trip) {
+                $carrierId=$trip['carrierId'];
+                $carrierInn=$directory[0][$carrierId]['inn']??null;
+                if ($carrierInn!==(string)$inn) {
+                    $trip['carrierIssue']=$carrierInn===null ? 'carrier_unverified' : 'carrier_mismatch';
+                    if ($scope!==null && (!isset($scope[$carrierId]) || ($trip['logistId'] && $trip['logistId']!==$actor))) {
+                        $trip['row']=null;
+                    }
+                }
+                unset($trip['logistId']);
+                $trips[$inn][$container][]=$trip;
             }
         }
     }
