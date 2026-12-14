@@ -199,6 +199,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $summary=diadoc_invoice_trip_matched_services($evidence);
         $document['newServiceCount']=$summary['serviceCount'];
         $document['newTripCount']=$summary['tripCount'];
+        $document['hasTripReview']=!empty($evidence['services']) || !empty($evidence['pairs']) || !empty($evidence['undated']);
         if ($terminal) continue;
         $reading['pairCount']=count($reading['pairs']);
         $reading['pairs']=array_slice($reading['pairs'],0,1);

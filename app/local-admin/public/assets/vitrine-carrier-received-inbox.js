@@ -201,8 +201,9 @@
         const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
-          if (item.newServiceCount || item.rateState==='posted') {
-            const label=item.newServiceCount ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Разнесено';
+          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
+            const label=item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
+              ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Проверить рейсы';
             const matched=link(label,
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;
@@ -249,7 +250,7 @@
       const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
       window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading,matched,item.rateComparison);
       if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
-      if (!matched) window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
+      window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
       status(item.archive ? '' : 'Ожидает загрузки оригинала из Диадока.');
       return;

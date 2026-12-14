@@ -27,7 +27,8 @@
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
-    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone']
+    shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'],
+    vehicle:['vehicleType','vehicleWeight','vehicleVolume','sanitary','food','other']
   };
   const carrierContract = ['contractNumber','contractDate'];
   const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
@@ -411,7 +412,7 @@
       : changeCarrier || (changed('carrier') && carrierFieldChanged(previous,current,'carrierInn'))
         || (changed('shipper') && (control.model.data.shipperInn || '') !== (latest.sourceData.shipperInn || ''));
     const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
-    if (changed('container') || placesChanged) {
+    if (changed('container') || changed('containerCatalog') || placesChanged) {
       const copied = control.selectedSources.cargoLength?.values ?? Object.values(previous.containerProfiles ?? {}).find(profile =>
         Object.entries(profile).every(([key,value]) => data[key] === value));
       for (const key of placeDimensions) if (copied?.[key] && copied[key] === data[key]) data[key] = '';
@@ -422,9 +423,23 @@
       for (const key of carrierContract) data[key] = '';
       delete control.selectedSources.contractNumber;
     }
+    const changedVehicleDefaults = new Set(sourceFields.vehicle.filter(key =>
+      previous.vehicleDefaults?.[key] && previous.vehicleDefaults[key] === data[key]
+      && previous.vehicleDefaults[key] !== current.vehicleDefaults?.[key]));
+    const formerShipperInn = control.model.data.shipperInn || '';
+    const shipperIdentityChanged = previous.shipperFields
+      ? previous.shipperFields.shipperInn !== current.shipperFields?.shipperInn
+      : formerShipperInn !== '' && formerShipperInn !== (latest.sourceData.shipperInn || '');
+    const changedShipperDefaults = new Set(sourceFields.shipper.filter(key => {
+      const formerValue = previous.shipperFields?.[key];
+      const currentValue = current.shipperFields?.[key];
+      return currentValue !== formerValue && (!data[key] || data[key] === formerValue);
+    }));
     const fieldChanged = (group, key) => {
       if (!changed(group)) return false;
       if (group === 'cargo') return previous.cargo?.[key] !== current.cargo?.[key];
+      if (group === 'vehicle') return changedVehicleDefaults.has(key);
+      if (group === 'shipper') return shipperIdentityChanged || changedShipperDefaults.has(key);
       return group !== 'carrier' || carrierFieldChanged(previous, current, key);
     };
     for (const [group, keys] of Object.entries(sourceFields)) {

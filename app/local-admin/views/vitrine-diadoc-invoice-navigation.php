@@ -48,7 +48,7 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>
     <a class="vitrine-cell-link" data-diadoc-preview-bundle hidden>Скачать счёт и реестр</a>
     <?php if ($diadocInvoiceTab!=='unclassified'): ?>
-    <button class="btn btn-primary" type="button" data-diadoc-rate-post hidden>Разнести</button>
+    <button class="btn btn-primary btn-success" type="button" data-diadoc-rate-post hidden>Разнести</button>
     <?php endif; ?>
   </footer>
 </dialog>

@@ -3,8 +3,8 @@ const diadocDisplayDate=value=>value?.split('-').reverse().join('.');
 const diadocDateHintLabel=reading=>'По дате счёта'+(reading.invoiceDateToleranceDays ? ` (±${reading.invoiceDateToleranceDays} дней)` : '');
 const diadocTripLabel=result=>({
   found:result?.row ? `№${result.row}` : '',
-  old_period:'До 09.12.2026',date_review:'Проверить дату',date_missing:'Нет даты',
-  container_missing:'Нет контейнера',ambiguous:'Несколько рейсов',not_found:'Не найден',
+  old_period:'Старый период · до 09.12.2026',date_review:'Даты расходятся',date_missing:'Нет даты рейса',
+  container_missing:'Нет номера контейнера',ambiguous:'Найдено несколько рейсов',not_found:'Рейс не найден в новой базе',
 }[result?.state]??'');
 
 function diadocPreviewRow(values,amountColumn=-1) {
@@ -49,13 +49,13 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   if (!reading) return;
   const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
   const money=amount=>Number.isInteger(amount) ? currency.format(amount/100) : '';
-  const rows=(reading.services??[]).filter((_,index)=>matched===null || matched.rows?.services?.includes(index));
-  const rateRows=(reading.carrierRates??[]).filter((_,index)=>matched===null || matched.rows?.carrierRates?.includes(index));
+  const rows=reading.services??[];
+  const rateRows=reading.carrierRates??[];
   if (matched===null && !rows.length && !rateRows.length && reading.state!=='review' && !reading.serviceReview
     && comparison?.state!=='posted') return;
   const heading=services.querySelector('h3');
   heading.dataset.originalTitle??=heading.textContent;
-  heading.textContent=matched===null ? heading.dataset.originalTitle : 'Услуги по рейсам новой базы';
+  heading.textContent=matched===null ? heading.dataset.originalTitle : 'Сверка по рейсам';
   services.querySelector('[data-diadoc-preview-service-container]').textContent=rows.some(row=>row.transportReference)
     ? 'Контейнер / ТРН' : 'Контейнер';
   const list=services.querySelector('[data-diadoc-preview-service-list]');
@@ -77,8 +77,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     estimate.append(diadocDisplayDate(reading.invoiceDateHint),document.createElement('br'),source);
     return estimate;
   };
-  const viewRows=[...rateRows.map(rate=>({...rate,label:'Ставка с выездом за МКАД',type:'transport',
-    check:money(rate.baseMinor)+' + '+money(rate.extraMinor)})),...rows];
+  const registryTotals=new Map((comparison?.registryTripTotals??[]).map(total=>[`${total.container}|${total.date}`,total]));
+  const viewRows=[...rateRows.map(rate=>({...rate,label:'Ставка с выездом за МКАД',type:'transport'})),...rows];
   const rateKey=(entry,trip)=>{
     const letters=(entry.fields??[]).join('/');
     const group={'Y/CW/CX':'transport','DL/DM':'idle'}[letters]??entry.fields?.[0];
@@ -93,13 +93,21 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   }
   const amounts=new Map();
   const totals=new Map();
+  const groupedServices=new Set();
   const historical=[];
+  const byTrip=new Map();
   for (const line of comparison?.lines??[]) {
-    if (!line.trip || !line.key || line.old) continue;
+    if (!line.trip || line.old) continue;
+    if (!byTrip.has(line.trip)) byTrip.set(line.trip,[]);
+    byTrip.get(line.trip).push(line);
+    if (!line.key) continue;
     const entries=positions.get(`${line.trip}:${line.key}`)??[];
     if (entries.length && entries.reduce((sum,entry)=>sum+entry.amountMinor,0)===line.incomingMinor) {
       if (entries.length===1) amounts.set(entries[0],line);
-      else if (Number.isInteger(line.baseMinor)) totals.set(entries.at(-1),line);
+      else {
+        entries.forEach(entry=>groupedServices.add(entry));
+        totals.set(entries.at(-1),line);
+      }
     } else if (comparison.state==='posted') historical.push(line);
   }
   function serviceRow(values,difference) {
@@ -107,24 +115,61 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (difference) row.cells[5].classList.add('registry-ui-error');
     return row;
   }
+  function checkText(line,tripResult,amount,hasField) {
+    if (reading.serviceReview==='revoked') return 'Счёт аннулирован';
+    if (line?.issue) return line.issue;
+    if (tripResult?.state && tripResult.state!=='found') return diadocTripLabel(tripResult);
+    if (line?.differenceMinor===0) return 'Совпало';
+    if (Number.isInteger(line?.differenceMinor)) return 'Расхождение';
+    if (amount===0) return 'Без начисления';
+    if (!Number.isInteger(amount)) return 'Нет суммы по счёту';
+    if (!hasField) return 'Не определено поле ЛК для услуги';
+    return 'Стоимость не сверена';
+  }
+  const registryRows=[...registryTotals.values()].map(total=>{
+    const status=checkText(total,total.trip ? {state:'found'} : null,total.incomingMinor,true);
+    return serviceRow(['Итого за рейс по реестру',total.container,dateOf(total.date),money(total.incomingMinor),
+      money(total.baseMinor),money(total.differenceMinor),'',total.trip ? `№${total.trip}` : '',
+      total.needsBreakdown ? status+' · нужна разбивка доплат' : status],total.differenceMinor);
+  });
+  const registryTrips=new Set([...registryTotals.values()].map(total=>total.trip));
+  const lastServices=new Map();
+  for (const service of viewRows) if (service.tripResult?.state==='found') lastServices.set(service.tripResult.row,service);
+  const sumField=(group,field)=>group.every(line=>Number.isInteger(line[field]))
+    ? group.reduce((sum,line)=>sum+line[field],0) : null;
   list.replaceChildren(...viewRows.flatMap(service=>{
+    if (registryTotals.has(`${service.container}|${service.date}`)) return [];
     const fields=service.fieldLabel ? `${service.fields.join(' / ')} ${service.fieldLabel}`
       : (mapping[service.type]??service.fields?.join(' / '));
     const difference=/^доплат[аы] без денежной разбивки$/iu.test(service.label);
     const sharedAmount=/общая сумма[^.]*контейнер|сумм по каждому контейнеру/iu.test(service.label+' '+(service.note??''));
-    const check=service.check ?? (reading.serviceReview==='revoked' ? 'Аннулирован' : service.amountMinor===0 ? 'Распознано'
-      : service.type==='part_of_carrier_rate' ? 'В общей ставке' : difference ? 'Причина не указана'
-      : sharedAmount ? 'Нет сумм по контейнерам'
-      : !Number.isFinite(service.amountMinor) ? 'Нет суммы' : !fields ? 'Поле не найдено' : 'Распознано');
     const tripReference=service.container || (service.transportReference ? 'ТРН '+service.transportReference : '');
     const trip=diadocTripLabel(service.tripResult);
     const line=amounts.get(service),total=totals.get(service);
+    const check=service.dateConflict ? 'Даты расходятся' : service.type==='part_of_carrier_rate' && service.tripResult?.state==='found'
+      ? 'В общей ставке' : groupedServices.has(service) ? 'Сверка в итоге по услуге'
+      : checkText(line,service.tripResult,service.amountMinor,fields);
     const rendered=serviceRow([difference ? 'Разница по рейсу' : service.label,tripReference,
       service.dateConflict ? 'Даты расходятся' : dateOf(service.date,service.dateTo),
-      money(service.amountMinor),money(line?.baseMinor),money(line?.differenceMinor),fields,trip,line?.issue??check],line?.differenceMinor);
-    return total ? [rendered,serviceRow(['Итого по услуге',tripReference,'',
-      money(total.incomingMinor),money(total.baseMinor),money(total.differenceMinor),fields,trip,total.issue],total.differenceMinor)] : [rendered];
-  }),...historical.map(line=>serviceRow([line.service,'','',money(line.incomingMinor),money(line.baseMinor),
+      money(service.amountMinor),money(line?.baseMinor),money(line?.differenceMinor),fields,service.tripResult?.row ? trip : '',
+      sharedAmount && service.tripResult?.state==='found' && !line ? 'Нет сумм по контейнерам' : check],line?.differenceMinor);
+    const result=[rendered];
+    if (total) result.push(serviceRow(['Итого по услуге',tripReference,'',
+      money(total.incomingMinor),money(total.baseMinor),money(total.differenceMinor),fields,trip,
+      checkText(total,service.tripResult,total.incomingMinor,fields)],total.differenceMinor));
+    const tripNumber=service.tripResult?.row;
+    const group=byTrip.get(tripNumber)??[];
+    if (group.length>1 && !registryTrips.has(tripNumber) && lastServices.get(tripNumber)===service) {
+      const incoming=sumField(group,'incomingMinor');
+      const base=sumField(group,'baseMinor');
+      const delta=incoming===null || base===null ? null : incoming-base;
+      const issue=group.find(entry=>entry.issue)?.issue;
+      const status=issue ?? (group.some(entry=>entry.differenceMinor!==null && entry.differenceMinor!==0) ? 'Расхождение по услугам'
+        : checkText({differenceMinor:delta},service.tripResult,incoming,true));
+      result.push(serviceRow(['Итого по рейсу',tripReference,'',money(incoming),money(base),money(delta),'',trip,status],delta));
+    }
+    return result;
+  }),...registryRows,...historical.map(line=>serviceRow([line.service,'','',money(line.incomingMinor),money(line.baseMinor),
     money(line.differenceMinor),mapping[line.key]??line.key,`№${line.trip}`,'Разнесено'],line.differenceMinor)));
   if (!list.children.length) {
     const empty=diadocPreviewRow([matched===null ? 'Услуги не распознаны' : 'Нет услуг по рейсам новой базы']);
@@ -132,10 +177,11 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     list.append(empty);
   }
   const message=services.querySelector('[data-diadoc-rate-message]');
-  const issues=(comparison?.lines??[]).filter(line=>line.issue!==null && !line.old).map(line=>line.issue);
   const result=comparison?.state==='different' && !comparison.canPost
     ? 'Расхождение может принять только старший.' : comparison?.state==='posted' ? 'Разнесено · '+comparison.actor : '';
-  message.textContent=[...new Set([...(comparison?.messages??[]),...issues,result].filter(Boolean))].join(' ');
+  const messages=(comparison?.messages??[]).map(text=>text==='Нужен реестр.' && registryTotals.size
+    ? 'Нужен оригинал реестра.' : text);
+  message.textContent=[...messages,result].filter(Boolean).join(' ');
   message.hidden=!message.textContent;
   services.hidden=false;
 };
@@ -220,14 +266,15 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       const matched=matchedView ? item.matchedServices : null;
       comparison=item.rateComparison??null;
       if (matchedView && comparison) window.VitrineDiadocMarkMatched(opener,comparison.fullyMatched);
-      if (!matched) window.VitrineDiadocRenderTrips(trips,item.tripReading);
+      window.VitrineDiadocRenderTrips(trips,item.tripReading);
       window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison);
       if (ratePost && comparison?.canPost) {
         ratePost.hidden=false;
-        ratePost.className=comparison.state==='different' ? 'btn btn-danger' : 'btn btn-primary';
+        ratePost.className=comparison.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
         footer.hidden=false;
       }
-      status.textContent=item.needsRegister ? 'Нужен реестр.' : (files.hidden
+      const registerNotice=item.needsRegister && !comparison?.messages?.includes('Нужен реестр.');
+      status.textContent=registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : '');
       if (item.bundleUrl) {

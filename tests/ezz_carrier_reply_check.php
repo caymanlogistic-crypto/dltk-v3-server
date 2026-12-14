@@ -91,13 +91,13 @@ check_ezz_reply(!workspace_ezz_contract_covers($option,'2026-02-01')
     && !workspace_ezz_contract_covers($closedPeriod,'2026-12-14')
     && workspace_ezz_contract_covers($closedPeriod,'2026-12-13'),
     'Use the actual request date and treat the end of the period as inclusive.');
-$twenty=workspace_ezz_container_place_choices('ZZXU0945576','20','');
-$forty=workspace_ezz_container_place_choices('ZZXU0945581','40','1');
+$twenty=workspace_ezz_container_place_choices('ZZXU0945576','20','',workspace_container_type_dimensions('20'));
+$forty=workspace_ezz_container_place_choices('ZZXU0945581','40','1',workspace_container_type_dimensions('40'));
 check_ezz_reply($twenty[0]['fields']===['cargoPlaces'=>'1','cargoLength'=>'6.058','cargoWidth'=>'2.438','cargoHeight'=>'2.591']
     && $forty[1]['fields']===['cargoPlaces'=>'1','cargoLength'=>'12.192','cargoWidth'=>'2.438','cargoHeight'=>'2.896'],
     'Use the exterior dimensions only of the selected ISO container subtype.');
-check_ezz_reply(workspace_ezz_container_place_choices('ZZXU0945581','40','109')===[]
-    && workspace_ezz_container_place_choices(null,'40','1')===[],
+check_ezz_reply(workspace_ezz_container_place_choices('ZZXU0945581','40','109',workspace_container_type_dimensions('40'))===[]
+    && workspace_ezz_container_place_choices(null,'40','1',workspace_container_type_dimensions('40'))===[],
     'Do not offer one-container substitution for several recorded packages or unverified equipment.');
 $previous=['data'=>$twenty[0]['fields'],'source'=>['containerProfiles'=>array_column($twenty,'fields')]];
 $latest=['stamp'=>[],'data'=>[]];
