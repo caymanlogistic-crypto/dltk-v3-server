@@ -214,10 +214,18 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $rates=diadoc_rate_trip_state($table,$inputs,$terminal);
         foreach ($documents as &$document) {
             $id=$document['id'];
-            $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$receipts[$id]??null);
+            $saved=$receipts[$id]??null;
+            $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
+            $fullyMatched=diadoc_rate_fully_matched($comparison);
+            if ($fullyMatched && $saved===null) {
+                $row=$originals[$id];
+                $fullyMatched=diadoc_rate_preview_currency($row,false)===true
+                    && !diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories);
+                if (!$fullyMatched) $comparison['state']='review';
+            }
             $document['rateState']=$comparison['state'];
             $document['rateDifference']=$comparison['hasDifference'];
-            $document['rateFullyMatched']=diadoc_rate_fully_matched($comparison);
+            $document['rateFullyMatched']=$fullyMatched;
         }
         unset($document);
     }
@@ -388,7 +396,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $table=workspace_table('vyvoz');
         $terminal=$bucket==='terminals';
         if ($saved===null) {
-            $row['rate_currency']=diadoc_rate_currency_original($row);
+            $row['rate_currency']=diadoc_rate_preview_currency($row,true);
             $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$inn,$directories);
         }
         $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal) : [];

@@ -93,6 +93,19 @@ function diadoc_rate_currency_original(array $row): ?bool {
     return diadoc_rate_currency_merge($structured,$printed);
 }
 
+function diadoc_rate_preview_currency(array $row,bool $checkOriginal): ?bool {
+    $metadata=diadoc_rate_currency_metadata($row);
+    $path=diadoc_invoice_presentation_index_path($row).'.rate-currency-v1-'.($metadata===null ? 'unknown' : (int)$metadata);
+    if (!$checkOriginal) return @file_get_contents($path,false,null,0,1)==='1' ? true : null;
+    $currency=diadoc_rate_currency_original($row);
+    // The marker is derived from the archive and current currency metadata. The posting path still checks the original.
+    $folder=dirname($path);
+    if (!empty($row['archive_version']) && (is_dir($folder) || @mkdir($folder,0700) || is_dir($folder))) {
+        @file_put_contents($path,$currency===true ? '1' : '0',LOCK_EX);
+    }
+    return $currency;
+}
+
 function diadoc_rate_conflicting_original(array $row,?string $inn,array $directories): bool {
     $reference=diadoc_rate_reference($row);
     if ($inn===null || $reference===null) return false;
