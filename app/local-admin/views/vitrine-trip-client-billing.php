@@ -123,7 +123,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
                   $pending=array_values(array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='pending'))[0]??null;
                   if ($pending): ?>
                     <button class="vitrine-client-relations-cell vitrine-cell-link" type="button" data-billing-open="<?= (int)$pending['draft_id'] ?>"
-                      aria-haspopup="dialog" aria-controls="trip-client-billing-dialog">Проверить счёт в 1С</button>
+                      data-billing-open-client="<?= (int)$pending['draft_client_id'] ?>" aria-haspopup="dialog" aria-controls="trip-client-billing-dialog">Проверить счёт в 1С</button>
                   <?php else: ?><span><?= $escape($message) ?></span><?php endif; ?>
                 <?php else: ?><span><?= $escape($message) ?></span><?php endif; ?>
               <?php endforeach; ?>
@@ -132,6 +132,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             <td data-column="G">
               <?php foreach ($row['documents'] as $document): ?>
               <button type="button" class="vitrine-client-relations-cell" data-billing-open="<?= (int)$document['draft_id'] ?>"
+                data-billing-open-client="<?= (int)$document['draft_client_id'] ?>"
                 <?php if ($document['onec_status']==='pending'): ?>data-billing-reserved<?php endif; ?>
                 <?php if ($document['onec_status']==='saved'): ?>data-billing-diadoc="<?= $escape($document['diadoc_status']) ?>"<?php endif; ?>
                 aria-haspopup="dialog" aria-controls="trip-client-billing-dialog"><?= $escape($document['onec_number'] ?: 'Черновик №'.$document['draft_id']) ?></button>
@@ -151,7 +152,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
           <?php endforeach; ?>
         <?php endforeach; ?>
         <?php if (!$billing['groups']): ?>
-        <tr><td colspan="<?= count($labels) ?>"><?= $billing['group'] ? 'Нет подходящих рейсов.' : 'Нет рейсов без счёта с отметкой «Акт Пор».' ?></td></tr>
+        <tr><td colspan="<?= count($labels) ?>"><?= $billing['group'] ? 'Нет подходящих рейсов.' : 'Нет рейсов для выставления счетов.' ?></td></tr>
         <?php endif; ?>
         </tbody>
       </table>
