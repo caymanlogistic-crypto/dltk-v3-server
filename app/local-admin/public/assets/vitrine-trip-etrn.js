@@ -23,14 +23,20 @@
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   let active;
 
+  const partyRoles = {
+    consignor:'Грузоотправитель', carrier:'Перевозчик', consignee:'Грузополучатель', customer:'Заказчик',
+  };
+  const partyFieldLabels = {Inn:'ИНН', Kpp:'КПП', Edo:'ID ЭДО', Phone:'Телефон', Contract:'Договор'};
+  const partyRequisites = Object.keys(partyRoles).flatMap(role=>[
+    role+'Inn', role+'Kpp', role+'Edo', role+'Phone',
+    ...(role==='customer' ? ['customerContract'] : []),
+  ]);
   const groups = [
-    ['Стороны',['consignor','carrier','consignee','forwarder']],
+    ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
     ['Груз',['cargoName','cargoPlaces','gross','net']],
     ['Транспорт и время',['driver','vehicle','trailer','loadingPlan']],
-    ['Реквизиты сторон',['consignorInn','consignorKpp','consignorEdo','carrierInn','carrierKpp','carrierEdo',
-      'consigneeInn','consigneeKpp','consigneeEdo','customer','customerInn','customerKpp','customerEdo','customerContract',
-      'consignorPhone','carrierPhone','consigneePhone','customerPhone'],true],
+    ['Реквизиты сторон',partyRequisites,true],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
       'cargoCondition','package','seal','weightMethod'],true],
     ['Адреса для Диадока',['originZip','originRegion','originCity','originStreet','originBuilding',
@@ -168,6 +174,7 @@
     state.result = result;
     state.inputs = new Map();
     state.progress = [];
+    state.partyNames = new Map();
     const date = result.date?.split('-').reverse().join('.');
     summary.textContent = ['Рейс '+result.row,result.container,date,result.trial ? 'Учебный контур' : ''].filter(Boolean).join(' · ');
     summary.hidden = false;
@@ -311,12 +318,12 @@
         section.name = 'trip-etrn-details';
         heading.tabIndex = 0;
       }
-      const partyDetails = names.includes('carrierEdo');
-      section.toggleAttribute('data-etrn-party-details',partyDetails);
-      const block = node('div',null,'vitrine-invoice-party-fields');
+      const partyDetails = names===partyRequisites;
+      const block = node('div',null,partyDetails ? null : 'vitrine-invoice-party-fields');
       section.append(heading,block);
       const visible = names.filter(name=>result.fields[name]);
-      for (const name of visible) block.append(renderField(state,name,result.fields[name]));
+      if (partyDetails) renderPartyRequisites(state,block,visible,result.fields);
+      else for (const name of visible) block.append(renderField(state,name,result.fields[name]));
       if (names.includes('forwarder') && result.fields.observers) {
         const rows = result.observers.map(({label,inn,kpp,operator,participantId})=>[label,
           inn && !label.includes(inn) ? 'ИНН '+inn : '',kpp && !label.includes(kpp) ? 'КПП '+kpp : '',operator,participantId]);
@@ -334,8 +341,30 @@
     updateProgress(state);
   }
 
+  function renderPartyRequisites(state,block,visible,partyFields) {
+    for (const [role,label] of Object.entries(partyRoles)) {
+      const names = visible.filter(name=>name.startsWith(role));
+      if (!names.length) continue;
+      const row = node('div',null,'vitrine-invoice-party-fields');
+      row.dataset.etrnPartyRow = role;
+      row.setAttribute('role','group');
+      row.setAttribute('aria-label',label);
+      const heading = node('div');
+      const name = node('strong');
+      name.dataset.etrnPartyName = '';
+      heading.append(node('span',label,'field-label'),name);
+      row.append(heading);
+      if (partyFields[role]) state.partyNames.set(role,name);
+      for (const name of names) {
+        row.append(renderField(state,name,partyFields[name],partyFieldLabels[name.slice(role.length)] ?? label));
+      }
+      block.append(row);
+    }
+  }
+
   function updateProgress(state) {
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
     const customer = value('forwarder')==='Да' || Boolean(value('customer') || value('customerInn'));
     const trailer = Boolean(value('trailer'));
     const driverInn = Boolean(value('driverInn'));
@@ -368,9 +397,9 @@
     }
   }
 
-  function renderField(state,name,field) {
+  function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label) {
     const wrap = node('div',null,'vitrine-invoice-field');
-    const label = node('label',(fieldLabels[name] ?? field.label)+(field.required && !field.readOnly ? ' *' : ''),'field-label');
+    const label = node('label',displayLabel+(field.required && !field.readOnly ? ' *' : ''),'field-label');
     const note = node('small',null,'vitrine-invoice-difference');
     const changed = state.changedFields?.has(name);
     if (changed && field.source) note.append('Обновлено из «'+field.source+'». ');
