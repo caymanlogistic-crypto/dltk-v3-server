@@ -757,7 +757,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             && workspace_trip_cancelled_name($selectedStatus['name']??'');
         if ($isAvtovyvoz && !$tripCancelled && workspace_trip_cancelled_name($status['name']??'')) $status=null;
         if ($status) $values['A']=$status['name'];
-        $clientTotal=$clientItems=$pendingClientProcessing=null;
+        $clientTotal=$clientItems=$clientStorage=$pendingClientProcessing=null;
         if ($clientCatalog!==null && ($values['BL']??'')!=='' &&
             (!$projecting || isset($filterColumns['BL']) || $terminalTotalsRequested)) {
             $services=$tripServices??workspace_trip_services_legacy($values,$tripChargeOptions);
@@ -810,6 +810,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
                     'client'=>isset($projection['DC']) ? array_intersect_key($clientItems??[],$fields,$visibleFields) : [],
                     'terminal'=>array_map('workspace_trip_amount_minor',array_intersect_key($projection,$fields)),
                 ];
+                if ($clientStorage!==null && isset($projection['DC'],$visibleFields['BF'],$clientItems['BF'])) {
+                    [$projectedRow['terminalItems']['clientStorage']]=workspace_trip_storage_adjusted_parts($clientStorage,$storageOverrides,'client');
+                }
             }
             $rows[]=$projectedRow;
             continue;

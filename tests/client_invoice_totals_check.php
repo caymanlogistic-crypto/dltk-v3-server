@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceClientInvoices.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
 $first=['price'=>'1 250,50','quantity'=>'2','vat'=>'22'];
 $second=['price'=>'500','quantity'=>'1','vat'=>'22'];
@@ -22,6 +22,39 @@ foreach ($cases as [$lines,$expected]) {
 $marked=client_invoice_text_markup('<контейнер> {контейнер} (примечание) {неизвестно} {дата рейса}');
 if ($marked!=='&lt;контейнер&gt; <strong class="vitrine-invoice-token">{контейнер}</strong> (примечание) {неизвестно} <strong class="vitrine-invoice-token">{дата рейса}</strong>') {
     throw new RuntimeException('Template display must escape literal text and mark only supported substitutions.');
+}
+$claim=['draft_id'=>73];
+$storage=['BC'=>120000,'BE'=>430000];
+
+$stages=WORKSPACE_TRIP_STORAGE_PERIODS;
+$calculation=['segments'=>[
+    ['stage'=>$stages['BC'],'days'=>1,'rate'=>120000,'amount'=>120000],
+    ['stage'=>$stages['BE'],'days'=>2,'rate'=>200000,'amount'=>400000],
+]];
+$overrides=['client:BE'=>[['days'=>2,'rate'=>215000]]];
+[$parts,$days]=workspace_trip_storage_adjusted_parts($calculation,$overrides,'client');
+if ($parts!==$storage || $days!==['BC'=>'1','BE'=>'2']
+    || workspace_trip_storage_adjusted_total($calculation,$overrides,'client')!==[550000,$days]) {
+    throw new RuntimeException('Client storage projection has the same total after edits and exposes both periods.');
+}
+$scope=['BF_SVH'=>'svh','BF_TERMINAL'=>'terminal'];
+[$parts,$coverage]=trip_billing_storage_sources(['BF'=>550000,'BK'=>100000],$storage,$scope,['BF'=>$claim]);
+if ($parts!==['BK'=>100000,'BF_SVH'=>120000,'BF_TERMINAL'=>430000]
+    || $coverage!==['BF'=>$claim,'BF_SVH'=>$claim,'BF_TERMINAL'=>$claim]) {
+    throw new RuntimeException('An old combined storage claim must cover both new billing sources.');
+}
+[$parts,$coverage]=trip_billing_storage_sources(['BF'=>550000],$storage,['BF'=>'old'],['BF_SVH'=>$claim]);
+if ($parts!==['BF_SVH'=>120000,'BF_TERMINAL'=>430000] || $coverage!==['BF_SVH'=>$claim]) {
+    throw new RuntimeException('Do not recombine storage after a period has been billed.');
+}
+[$parts]=trip_billing_storage_sources(['BF'=>550000],$storage,['BF'=>'old'],[]);
+if ($parts!==['BF'=>550000]) throw new RuntimeException('The old combined source must remain available.');
+[$storageParts]=workspace_trip_storage_adjusted_parts($calculation,[
+    'client:BC'=>[['days'=>3,'rate'=>50000],['days'=>1,'rate'=>90000]],
+    'client:BE'=>[['days'=>0,'rate'=>45000]],
+],'client');
+if ($storageParts!==['BC'=>240000,'BE'=>0]) {
+    throw new RuntimeException('A saved zero-day period must not acquire a storage charge.');
 }
 $mappings=['default'=>['X'=>'transport','BO'=>'delay','BS'=>'reroute','BT'=>'reroute'],'38'=>['BK'=>'handling']];
 $clientFields=['delay'=>[],'reroute'=>['BT'],'seal'=>['DN']];
