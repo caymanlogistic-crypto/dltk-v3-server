@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=4&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1&ip-reports=4&carrier-register-link=1&carrier-register-focus=1&carrier-register-search=1&carrier-register-validation=1&terminal-invoice-tools=4&carrier-received-inbox=1&invoice-templates=2&etrn-diadoc=6&international-registers=6&client-billing-queue=2&ezz-dialog=5&billing-result-actions=2&diadoc-services-table=2&diadoc-rate-posting=1&billing-print-repair=2'),ENT_QUOTES,'UTF-8') ?>">
+  <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?v=trip-transport-add-fleet&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&role-access=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=4&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1&ip-reports=4&carrier-register-link=1&carrier-register-focus=1&carrier-register-search=1&carrier-register-validation=1&terminal-invoice-tools=4&carrier-received-inbox=1&invoice-templates=2&etrn-diadoc=6&international-registers=6&client-billing-queue=2&ezz-dialog=5&billing-result-actions=2&diadoc-services-table=2&diadoc-rate-posting=1&diadoc-comparison-popup=1&billing-print-repair=2'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -382,13 +382,13 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=16')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=18')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=21')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=22')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=23')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=24')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>

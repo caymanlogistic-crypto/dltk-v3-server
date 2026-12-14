@@ -18,6 +18,14 @@ function diadoc_rate_receipts(array $ids): array {
     return array_column(wquery("SELECT * FROM diadoc_invoice_rate_postings WHERE document_id IN ($slots)",$ids)->fetchAll(),null,'document_id');
 }
 
+function diadoc_rate_fully_matched(array $comparison): bool {
+    if (!in_array($comparison['state'],['matched','posted'],true) || !$comparison['lines']) return false;
+    foreach ($comparison['lines'] as $line) {
+        if ($line['differenceMinor']!==0 || $line['issue']!==null) return false;
+    }
+    return true;
+}
+
 function diadoc_rate_reference(array $row): ?array {
     $row['invoice_title']=preg_replace('/(\bот\h+\d{1,2}\.\d{1,2}\.)(\d{2})(?!\d)/iu','${1}20${2}',$row['invoice_title']??'');
     $printed=diadoc_invoice_printed_references($row['invoice_title']??'');
