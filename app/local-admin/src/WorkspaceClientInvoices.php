@@ -467,7 +467,7 @@ function client_invoice_totals(array $lines): ?array {
         $lineNet=intdiv(workspace_trip_amount_minor($line['price'])*$thousandths+500,1000);
         $rate=(int)$line['vat'];
         $net+=$lineNet;
-        $vat+=intdiv($lineNet*$rate+50,100);
+        $vat+=isset($line['sourceGross']) ? $line['sourceGross']-$lineNet : intdiv($lineNet*$rate+50,100);
     }
     return ['net'=>workspace_trip_amount_label($net),'vat'=>workspace_trip_amount_label($vat),
         'gross'=>workspace_trip_amount_label($net+$vat)];

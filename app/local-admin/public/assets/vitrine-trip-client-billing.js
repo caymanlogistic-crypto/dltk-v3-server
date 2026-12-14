@@ -227,8 +227,8 @@
     let valid = true;
     state.details.lines.forEach((base, index) => {
       const row = lines.rows[index];
-      const key = state.details.tripSources[index].key;
-      const current = {...base, ...edits.get(key)};
+      const sourceLine = state.details.tripSources[index];
+      const current = {...base, ...edits.get(sourceLine.key)};
       const price = asDecimal(current.price, 2);
       const count = asDecimal(current.quantity, 3);
       if (price === null || !count || !current.vat) {
@@ -237,7 +237,17 @@
         return;
       }
       const net = (price * count + 500n) / 1000n;
-      const tax = (net * BigInt(Number(current.vat) || 0) + 50n) / 100n;
+      const rate = BigInt(Number(current.vat) || 0);
+      let tax = (net * rate + 50n) / 100n;
+      if (editing && !confirming) {
+        const original = Number.isSafeInteger(sourceLine.original) ? BigInt(sourceLine.original) : 0n;
+        const factor = 100n + rate;
+        if (original > 0n && count === 1000n && price === (original * 100n + factor / 2n) / factor) {
+          tax = original - net;
+        }
+      } else if (Number.isSafeInteger(base.sourceGross)) {
+        tax = BigInt(base.sourceGross) - net;
+      }
       row.lastElementChild.textContent = formatMinor(net + tax);
       vat += tax;
       gross += net + tax;
