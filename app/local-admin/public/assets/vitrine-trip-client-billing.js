@@ -748,6 +748,19 @@
   picker.field.setAttribute('aria-label','Клиент');
   nativeClient.hidden = true;
   nativeClient.after(picker.element);
+  let repairedRow;
+  try {
+    repairedRow=sessionStorage.getItem('vitrine-billing-repair-row');
+    sessionStorage.removeItem('vitrine-billing-repair-row');
+  } catch {}
+  if (repairedRow) {
+    const row=grid.querySelector(`[data-trip-billing-row="${CSS.escape(repairedRow)}"]`);
+    const target=row?.querySelector('[data-billing-repair],[data-billing-readiness] a,[data-billing-select]')||picker.field;
+    const restoreRepair=()=>target.focus();
+    if (grid.closest('[data-vitrine-tab-workspace]')?.inert) {
+      window.addEventListener('vitrine-tab-ready',restoreRepair,{once:true});
+    } else restoreRepair();
+  }
   if (resume.restoreSelection) {
     delete resume.restoreSelection;
     const target = checks.find(check=>check.checked) || picker.field;

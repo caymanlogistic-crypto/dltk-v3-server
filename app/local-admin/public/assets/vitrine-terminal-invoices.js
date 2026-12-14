@@ -100,7 +100,8 @@
             endpoint({id:item.id,file:file.index,version:item.archiveVersion}))));
           if (item.archive && item.archiveVersion) files.append(packageLink(item));
           if (item.bundleUrl) files.append(link('Скачать счёт и реестр',item.bundleUrl));
-          window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),item.serviceReading);
+          const matched=params.get('services')==='matched' ? item.matchedServices : null;
+          window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),item.serviceReading,matched);
           files.hidden=!files.childElementCount;
           status.hidden=Boolean(files.childElementCount);
           if (!status.hidden) status.textContent='Ожидает загрузки оригинала из Диадока.';
@@ -151,8 +152,21 @@
           services.setAttribute('aria-haspopup','dialog');
           status.append(' · ',services);
         }
+        const count=item.serviceCount && Number.isInteger(item.serviceMatchedCount)
+          ? `${item.serviceMatchedCount} из ${item.serviceCount} услуг` : '—';
+        const matches=item.serviceCount>0 && item.serviceCount===item.serviceMatchedCount
+          ? node('strong','Полное','vitrine-invoice-recognition-complete') : count;
+        let matched='—';
+        if (item.newServiceCount) {
+          matched=link(`Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`,
+            endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope'),services:'matched'},true));
+          matched.dataset.diadocInvoiceDocument=item.id;
+          matched.dataset.diadocInvoiceTrips=title;
+          matched.dataset.diadocInvoiceMatched='';
+          matched.setAttribute('aria-haspopup','dialog');
+        }
         return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
-          status,item.archive ? packageLink(item) : '—']);
+          status,matches,matched,item.archive ? packageLink(item) : '—'],[],['A','B','C','D','E','F','H','I','G']);
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);

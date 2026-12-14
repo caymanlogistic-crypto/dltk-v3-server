@@ -3941,19 +3941,23 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-trip-services-dialog [data-services-client-name] { overflow-wrap:anywhere; }
 .vitrine-trip-services-dialog :is([data-services-tariff-open],[data-services-client-open]) { flex:none; }
-.vitrine-trip-services-dialog [data-tariff-discount] {
+.vitrine-trip-services-dialog [data-tariff-discount],
+.vitrine-trip-services-dialog .btn.btn-success-solid {
   background:color-mix(in srgb,var(--p-success) 72%,var(--p-nav));
   border-color:var(--p-success);
   color:var(--p-inverse);
   box-shadow:none;
 }
-.vitrine-trip-services-dialog [data-tariff-discount]:hover {
+.vitrine-trip-services-dialog [data-tariff-discount]:hover,
+.vitrine-trip-services-dialog .btn.btn-success-solid:hover {
   background:color-mix(in srgb,var(--p-success) 83%,var(--p-nav));
 }
-:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount] {
+:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount],
+:root[data-color-preset="night"] .vitrine-trip-services-dialog .btn.btn-success-solid {
   background:var(--p-success-fill);
 }
-:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount]:hover {
+:root[data-color-preset="night"] .vitrine-trip-services-dialog [data-tariff-discount]:hover,
+:root[data-color-preset="night"] .vitrine-trip-services-dialog .btn.btn-success-solid:hover {
   background:color-mix(in srgb,var(--p-success-fill) 90%,var(--p-success));
 }
 .vitrine-services-tariff-edition { color:var(--accent); }
@@ -4206,6 +4210,18 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
 }
+.vitrine [data-billing-readiness] :is(button,a,span) {
+  display:block;
+}
+.vitrine [data-billing-readiness] button {
+  padding:0;
+  text-align:start;
+  white-space:normal;
+}
+.vitrine :is([data-billing-readiness],#trip-client-billing-repair) :is(a,button):focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
 .vitrine-trip-services-dialog [data-services-cancel] { min-inline-size:73px; }
 .vitrine-trip-services-dialog [data-services-save] { min-inline-size:97px; }
 
@@ -4287,6 +4303,17 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-status-dialog::backdrop { background:rgb(0 0 0 / .38); }
 .vitrine .vitrine-status-dialog[open] { display:flex; flex-direction:column; }
 .vitrine .vitrine-status-body { padding:16px; min-height:0; overflow:auto; }
+.vitrine .vitrine-diadoc-services-dialog { width:900px; }
+.vitrine-diadoc-services { margin-block:12px; }
+.vitrine [data-diadoc-invoices] .vitrine-invoice-recognition-complete { color:var(--p-success); }
+.vitrine-diadoc-trips-table.registry-ui-data { min-width:0; table-layout:auto; }
+.vitrine-diadoc-services-table.registry-ui-data { min-width:760px; table-layout:auto; }
+.vitrine :is(.vitrine-diadoc-services-table,.vitrine-diadoc-trips-table) thead th { background:var(--tone-e3ded5); }
+.vitrine-diadoc-services-table :is(td:nth-child(2),td:nth-child(3)) { white-space:nowrap; }
+.vitrine-diadoc-services-table td { vertical-align:top; }
+.vitrine .vitrine-diadoc-services .table-scroll:focus-visible {
+  outline:2px solid var(--accent); outline-offset:-2px;
+}
 .vitrine .vitrine-status-dialog .modal-title { margin:0; }
 .vitrine .vitrine-status-dialog .modal-foot-actions { display:flex; align-items:center; gap:7px; }
 .vitrine .vitrine-status-dialog .btn { width:auto; flex:none; margin:0; border-radius:2px; }

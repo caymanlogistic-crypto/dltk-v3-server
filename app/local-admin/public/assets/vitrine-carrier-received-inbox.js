@@ -154,13 +154,15 @@
     const undated=reading.undated?.[0];
     const services=reading.serviceCount ? `${reading.serviceReview==='revoked' ? 'Аннулирован · ' : ''}Услуги (${reading.serviceCount})` : '';
     if (!first && !undated && !services) return 'Нет распознанных данных';
-    const label=first ? date(first.date)+' · '+first.container : (undated??'');
+    const estimated=!first && undated && reading.invoiceDateHint;
+    const label=first ? date(first.date)+' · '+first.container
+      : estimated ? date(estimated)+' · по дате счёта · '+undated : (undated??'');
     const more=reading.pairCount+reading.undatedCount-1;
-    const note=first ? (reading.state==='partial' ? ' · частично' : '') : (undated ? ' · дата не найдена' : '');
+    const note=first ? (reading.state==='partial' ? ' · частично' : '') : (undated && !estimated ? ' · дата не найдена' : '');
     const text=[label+(more>0 ? ` · ещё ${more}` : '')+note,services].filter(Boolean).join(' · ');
     const result=link(text,local({document:item.id,before:filters.before}));
     result.dataset.diadocInvoiceDocument=item.id;
-    result.dataset.diadocInvoiceTrips=title;
+    result.dataset.diadocInvoiceTrips=item.title||title;
     result.setAttribute('aria-haspopup','dialog');
     if (reading.dateField) result.title=reading.dateField;
     return result;
@@ -191,7 +193,18 @@
         if (item.needsRegister) original.append(' · Нужен реестр');
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
         const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
-        if (inboxTab==='carriers') cells.push(tripReadingCell(item,title));
+        if (inboxTab==='carriers') {
+          cells.push(tripReadingCell(item,title));
+          if (item.newServiceCount) {
+            const matched=link(`Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`,
+              local({document:item.id,before:filters.before,services:'matched'}));
+            matched.dataset.diadocInvoiceDocument=item.id;
+            matched.dataset.diadocInvoiceTrips=item.title||title;
+            matched.dataset.diadocInvoiceMatched='';
+            matched.setAttribute('aria-haspopup','dialog');
+            cells.push(matched);
+          } else cells.push('—');
+        }
         if (decisionDialog) cells.push(decisionCell(item));
         return row(index,cells);
       }
@@ -213,7 +226,8 @@
     }
   }
   function renderDetail(item) {
-    find('title').textContent=item.number ? 'Документ №'+item.number : item.title||'Входящий документ';
+    const numberTitle=item.number ? 'Документ №'+item.number : '';
+    find('title').textContent=(connectionView ? item.title||numberTitle : numberTitle||item.title)||'Входящий документ';
     find('meta').textContent=[connectionView ? item.partyName : item.carrier,item.type,date(item.date),
       item.sellerInn ? 'ИНН '+item.sellerInn : null].filter(Boolean).join(' · ');
     const original=find('files');
@@ -224,15 +238,10 @@
     }
     if (connectionView) {
       const reading=item.tripReading;
-      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading);
+      const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
+      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading,matched);
       if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
-      if ((reading?.pairs?.length || reading?.undated?.length) && find('trip-reading')) {
-        const source=reading.source==='register' ? 'из реестра' : 'из счёта';
-        find('trip-heading').textContent='Даты и контейнеры '+source+(reading.state==='partial' ? ' · частично' : '');
-        find('trip-pairs').replaceChildren(...reading.pairs.map(pair=>node('li',date(pair.date)+' · '+pair.container)),
-          ...(reading.undated??[]).map(container=>node('li','Дата не найдена · '+container)));
-        find('trip-reading').hidden=false;
-      }
+      if (!matched) window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
       status(item.archive ? '' : 'Ожидает загрузки оригинала из Диадока.');
       return;

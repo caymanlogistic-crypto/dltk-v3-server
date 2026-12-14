@@ -10,6 +10,20 @@ function check_pdf_carrier_services(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$datedTransportReference=<<<'TEXT'
+№ Товары (работы, услуги) Кол-во Ед. Цена Сумма
+  1 Оказание транспортных услуг на основании реестра № 07/30 от 27.11.2026 1,000 Рейс 41 000,00 41 000,00
+    по маршруту Электроугли - Белый Раст, дата загрузки 24.11.26,
+    дата разгрузки 25.11.26, груз - контейнер 40', ТРН №ZXRU1234567
+Итого: 41 000,00
+Всего наименований 1, на сумму 41 000,00 руб.
+TEXT;
+$referenceRows=diadoc_carrier_invoice_services($datedTransportReference);
+check_pdf_carrier_services(count($referenceRows)===1 && $referenceRows[0]['date']==='2026-11-24'
+    && $referenceRows[0]['transportReference']==='ZXRU1234567' && $referenceRows[0]['container']===null
+    && $referenceRows[0]['fields']===['Y','CW','CX'] && $referenceRows[0]['amountMinor']===4100000,
+    'Read the original transport invoice while preserving a waybill reference as a document number');
+
 $vatRows=<<<'TEXT'
 №
 Наименование

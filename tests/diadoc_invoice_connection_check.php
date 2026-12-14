@@ -7,6 +7,33 @@ function check_invoice_connection(bool $value,string $message): void {
     if (!$value) throw new RuntimeException($message);
 }
 
+$historical=['invoice_title'=>'Счёт на оплату № 1364 от 30 ноября 2026 г.','document_type'=>'Nonformalized',
+    'provider_document_date'=>'2026-12-09','document_date'=>'2026-12-09'];
+check_invoice_connection(diadoc_invoice_trip_date_hint($historical)===['invoiceDateHint'=>'2026-11-30',
+    'invoiceDateToleranceDays'=>7],'Original invoice date and approved tolerance');
+check_invoice_connection(diadoc_invoice_trip_date_hint(array_replace($historical,['invoice_title'=>'']))===[],
+    'Never use the delivery date for an undated nonformalized invoice');
+check_invoice_connection(diadoc_invoice_trip_date_hint(array_replace($historical,[
+    'invoice_title'=>'Счёт №19483 от 10.12.26','provider_document_date'=>'10.12.2026','document_type'=>'ProformaInvoice',
+]))['invoiceDateHint']==='2026-12-10','Short printed year agrees with structured invoice date');
+check_invoice_connection(diadoc_invoice_trip_date_hint(array_replace($historical,['document_type'=>'ProformaInvoice']))===[],
+    'Conflicting invoice dates do not supply a hint');
+$trip=['id'=>1,'row'=>188,'container'=>'ABCD1234567','date'=>'2026-12-09','archived'=>false];
+check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-09',null,false)===['state'=>'found','row'=>188],
+    'Exact date and container show a current flight');
+check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-11-30',null,true)===['state'=>'old_period'],
+    'An estimated range entirely before the cutoff is old');
+check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-04',null,true)===['state'=>'found','row'=>188],
+    'A unique flight within the approved tolerance matches the invoice date');
+check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-08','2026-12-10',false)===['state'=>'found','row'=>188],
+    'A service period spanning the cutoff can match a current flight');
+check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-16',null,false)===['state'=>'found','row'=>188]
+    && diadoc_invoice_trip_result([$trip],'2026-12-17',null,false)['state']==='not_found','The tolerance is exactly seven days');
+check_invoice_connection(diadoc_invoice_trip_result([$trip,array_replace($trip,['id'=>2,'row'=>189])],
+    '2026-12-09',null,false)['state']==='ambiguous','Multiple current flights stay ambiguous');
+check_invoice_connection(diadoc_invoice_trip_result([array_replace($trip,['archived'=>true])],
+    '2026-12-09',null,false)['state']==='not_found','Archived flights never count as current');
+
 $title='~'.DIADOC_INVOICE_CONNECTION_TITLE.'~iu';
 foreach (['Счет на оплату №1675','Счёт 352.pdf','  Счет_на_оплату_24.pdf','Счет№112','Счёт.pdf'] as $label) {
     check_invoice_connection(preg_match($title,$label)===1,'Payable bill title was excluded: '.$label);
@@ -310,5 +337,33 @@ check_invoice_connection($terminalHistory['services'][0]['label']==='Хране�
     && !isset($terminalHistory['services'][0]['fieldLabel'])
     && $terminalHistory['serviceReview']==='revoked',
     'An accepted terminal revocation hides both the suggested field and its label');
+$terminalReading=['state'=>'recognized','services'=>[
+    ['label'=>'Хранение','amountMinor'=>150000,'fields'=>['BF'],'fieldLabel'=>'Хранение'],
+]];
+check_invoice_connection(diadoc_invoice_catalog_terminal_service_summary(['revoked'=>false]+$invoice,$terminalReading)
+    ===['serviceCount'=>1,'serviceMatchedCount'=>1,'serviceState'=>'recognized'],
+    'An active terminal invoice includes mapped services in its list summary');
+check_invoice_connection(diadoc_invoice_catalog_terminal_service_summary($invoice,$terminalReading)
+    ===['serviceCount'=>1,'serviceMatchedCount'=>0,'serviceState'=>'recognized'],
+    'A revoked terminal invoice keeps history in the list without advertising mappings');
+$terminalReading['services'][]=['label'=>'Сбор','amountMinor'=>0,'fields'=>[]];
+check_invoice_connection(diadoc_invoice_catalog_terminal_service_summary(['revoked'=>false]+$invoice,$terminalReading)['serviceMatchedCount']===2
+    && diadoc_invoice_catalog_terminal_service_summary($invoice,$terminalReading)['serviceMatchedCount']===0,
+    'Zero is recognised without a mapping, but revoked services are never counted as matching');
+$oldLine=['label'=>'Транспортные услуги','amountMinor'=>4100000,'date'=>'2026-11-24','dateTo'=>null,
+    'fields'=>['Y','CW','CX'],'container'=>null,'transportReference'=>'NEPU4510317','source'=>'invoice'];
+$fromInvoice=['source'=>'invoice','serviceInvoiceTotal'=>4100000,'services'=>[$oldLine]];
+check_invoice_connection(diadoc_invoice_original_covers_services($fromInvoice),'An old, individually priced transport reference is enough');
+$fromInvoice['services'][0]['date']='2026-12-09';
+check_invoice_connection(!diadoc_invoice_original_covers_services($fromInvoice),
+    'A new service needs a real container when the printed code is only a waybill reference');
+$fromInvoice['services'][0]['container']='NEPU4510317';
+$fromInvoice['services'][0]['tripResult']=['state'=>'found','row'=>188];
+$fromInvoice['services'][]=['label'=>'Сбор','amountMinor'=>0,'fields'=>[],'tripResult'=>['state'=>'found','row'=>188]];
+$fromInvoice['services'][]=['label'=>'Доплата','amountMinor'=>4200,'fields'=>[],'tripResult'=>['state'=>'found','row'=>188]];
+check_invoice_connection(diadoc_invoice_trip_matched_services($fromInvoice)
+    ===['serviceCount'=>2,'tripCount'=>1,'rows'=>['services'=>[0,1]]],
+    'The new-base column counts recognised lines, including zero, and distinct current flights');
+
 
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";
