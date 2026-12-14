@@ -413,7 +413,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
                 $report('Сократите текст счёта до 1 000 знаков','template','C',$product);
                 continue;
             }
-            $preset=['product'=>$product,'text'=>$printed['text'],'quantity'=>'1','unit'=>$line['unit'],
+            $preset=['product'=>$product,'text'=>$printed['text'],'quantity'=>'1','unit'=>$line['unit']??'',
                 'price'=>$price,'vat'=>$vat,'included'=>true];
             $lines[$id.':'.$key]=['record'=>$id,'row'=>$number,'service'=>$key,'original'=>$amount,
                 'basis'=>hash('sha256',wjson([$preset,$amount])),'line'=>trip_billing_source_gross_line($preset,$amount)];
@@ -564,6 +564,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
             if (!is_array($edits[$key]??[])) throw new ApiError('invalid_billing','Проверьте правку услуги.');
             $line=array_replace($priorLines[$key],array_intersect_key($edits[$key]??[],array_fill_keys(['text','quantity','price','vat'],true)));
         }
+        $line['unit']=client_invoice_service_unit($line['unit']??null);
         $lines[]=$line;
     }
     unset($source);
