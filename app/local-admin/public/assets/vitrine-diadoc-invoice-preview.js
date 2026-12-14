@@ -21,8 +21,12 @@ function diadocPreviewRow(values,amountColumn=-1) {
   return row;
 }
 
-window.VitrineDiadocMarkMatched=(link,fullyMatched)=>{
+window.VitrineDiadocMarkRateCheck=(link,fullyMatched,hasDifference)=>{
   link.classList.toggle('vitrine-invoice-recognition-complete',fullyMatched===true);
+  const different=hasDifference===true && fullyMatched!==true;
+  link.toggleAttribute('data-diadoc-invoice-difference',different);
+  if (different) link.setAttribute('aria-label',link.textContent+' · Есть расхождение');
+  else link.removeAttribute('aria-label');
 };
 
 window.VitrineDiadocRenderTrips=(section,reading)=>{
@@ -202,13 +206,15 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const archive=dialog.querySelector('[data-diadoc-preview-archive]');
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
   const ratePost=dialog.querySelector('[data-diadoc-rate-post]');
+  const summaryButton=dialog.querySelector('[data-diadoc-summary-action]');
+  const summaryCancel=dialog.querySelector('[data-diadoc-summary-cancel]');
   const rateError=dialog.querySelector('[data-diadoc-rate-error]');
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const party=dialog.querySelector('[data-diadoc-preview-party]');
   const close=dialog.querySelector('.modal-close');
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
-  let opener, pending, comparison, posting=false;
+  let opener, pending, comparison, summary, posting=false;
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
@@ -234,7 +240,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (trips) trips.hidden=true;
     if (services) services.hidden=true;
     if (ratePost) ratePost.hidden=true;
+    if (summaryButton) summaryButton.hidden=true;
+    if (summaryCancel) summaryCancel.hidden=true;
     comparison=null;
+    summary=null;
     try {
       const response=await request(url(services ? {comparison:'1'} : {}),{signal:controller.signal});
       const data=await response.json().catch(()=>null);
@@ -268,9 +277,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       files.hidden=!files.children.length;
       const matched=matchedView ? item.matchedServices : null;
       comparison=item.rateComparison??null;
-      if (matchedView && comparison) window.VitrineDiadocMarkMatched(opener,comparison.fullyMatched);
+      if (matchedView && comparison) window.VitrineDiadocMarkRateCheck(opener,comparison.fullyMatched,
+        comparison.state!=='posted' && comparison.hasDifference);
       window.VitrineDiadocRenderTrips(trips,item.tripReading);
       window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison);
+      if (matchedView && summaryButton && item.summaryAction) {
+        summary={archiveVersion:item.archiveVersion,hidden:item.summaryAction==='hide'};
+        summaryButton.textContent=summary.hidden ? 'Скрыть из сводки' : 'Вернуть в сводку';
+        summaryButton.hidden=false;
+        footer.hidden=false;
+      }
       if (ratePost && comparison?.canPost) {
         ratePost.hidden=false;
         ratePost.className=comparison.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
@@ -314,6 +330,42 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     close.focus();
     void load();
   });
+  if (summaryCancel) on(summaryCancel,'click',()=>{
+    summaryCancel.hidden=true;
+    summaryButton.textContent='Скрыть из сводки';
+    summaryButton.focus();
+  });
+  if (summaryButton) on(summaryButton,'click',async ()=>{
+    if (posting || !summary) return;
+    if (summary.hidden && summaryCancel.hidden) {
+      summaryCancel.hidden=false;
+      summaryButton.textContent='Подтвердить старый период';
+      return;
+    }
+    posting=true;
+    summaryButton.disabled=true;
+    summaryCancel.disabled=true;
+    close.disabled=true;
+    try {
+      const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
+        'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
+        body:JSON.stringify({action:'summary-visibility',document:Number(opener.dataset.diadocInvoiceDocument),...summary})});
+      const data=await response.json();
+      if (!response.ok || !data.saved) throw new Error(data.error?.message || 'Не удалось обновить сводку.');
+      dialog.close();
+      root.dispatchEvent(new Event('diadoc-summary-changed'));
+      window.PlanexNotifications?.show({tone:'success',message:summary.hidden ? 'Счёт скрыт из сводки.' : 'Счёт возвращён в сводку.'});
+    } catch (error) {
+      window.PlanexNotifications?.show({tone:'danger',message:error instanceof TypeError || error instanceof SyntaxError
+        ? 'Не удалось обновить сводку.' : error.message});
+    } finally {
+      posting=false;
+      summaryButton.disabled=false;
+      summaryCancel.disabled=false;
+      close.disabled=false;
+      if (dialog.open) summaryButton.focus();
+    }
+  });
   if (ratePost) on(ratePost,'click',async ()=>{
     if (posting || !comparison?.canPost) return;
     posting=true;
@@ -328,6 +380,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (!response.ok || data.state!=='posted') {
         if (response.status===409) await load();
         throw new Error(data.error?.message || 'Не удалось разнести счёт.');
+      }
+      if (opener.hasAttribute('data-diadoc-invoice-matched')) {
+        window.VitrineDiadocMarkRateCheck(opener,comparison.fullyMatched,false);
       }
       dialog.close();
       window.PlanexNotifications?.show({tone:'success',message:'Счёт разнесён.'});

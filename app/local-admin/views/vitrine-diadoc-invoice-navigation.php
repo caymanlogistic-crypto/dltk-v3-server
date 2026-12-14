@@ -3,10 +3,18 @@ declare(strict_types=1);
 $invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,'diadoc_rate_tab_allowed',ARRAY_FILTER_USE_KEY);
 $firstInvoiceTab=array_key_first($invoiceTabs);
 $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
+$summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='1';
 ?>
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="Контур.Диадок — Счета">
   <div class="vitrine-catalog-actions">
     <h1>Таблица: <strong>Контур.Диадок — Счета</strong></h1>
+    <?php if ($diadocInvoiceTab!=='unclassified' && !$connectionDetail): ?>
+    <a class="vitrine-tariff-back vitrine-cell-link" data-diadoc-summary-toggle<?= $summaryHidden ? '' : ' hidden' ?>
+       href="<?= $escape($viewUrl('/diadoc-invoices?'.http_build_query(
+           ['tab'=>$diadocInvoiceTab]+$invoiceLayout+($summaryHidden ? [] : ['hidden'=>'1'])))) ?>">
+      <?= $summaryHidden ? 'Вернуться к сводке' : 'Скрытые счета' ?>
+    </a>
+    <?php endif; ?>
   </div>
   <nav class="vitrine-catalog-actions" aria-label="Полученные счета">
     <?php foreach ($invoiceTabs as $kind=>$label): ?>
@@ -48,6 +56,8 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>
     <a class="vitrine-cell-link" data-diadoc-preview-bundle hidden>Скачать счёт и реестр</a>
     <?php if ($diadocInvoiceTab!=='unclassified'): ?>
+    <button class="btn btn-secondary" type="button" data-diadoc-summary-cancel hidden>Отмена</button>
+    <button class="btn btn-secondary" type="button" data-diadoc-summary-action hidden>Скрыть из сводки</button>
     <button class="btn btn-primary btn-success" type="button" data-diadoc-rate-post hidden>Разнести</button>
     <?php endif; ?>
   </footer>
