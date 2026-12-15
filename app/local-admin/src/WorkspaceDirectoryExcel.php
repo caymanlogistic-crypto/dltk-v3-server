@@ -76,7 +76,7 @@ function workspace_directory_excel_entries(array $schema): array {
     $clientRequisites=$kind==='clients' ? workspace_client_requisites($id) : [];
     $emptyClientRequisites=array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
     $terminalDetails=$kind==='terminals-main' && isset($schema['labels']['E'])
-        ? workspace_client_catalog_metadata('catalog_details_'.$id) : null;
+        ? workspace_terminal_directory_details($id) : null;
     $palette=array_column(workspace_palette(),'name','fill');
     $marginClients=$kind==='margin-rules' ? workspace_margin_rule_clients() : [];
     foreach ($entries as $entryId=>&$entry) {

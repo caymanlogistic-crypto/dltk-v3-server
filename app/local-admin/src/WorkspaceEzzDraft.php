@@ -291,7 +291,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $terminalId=(int)($row['references']['E']['id']??0);
     $terminalAddress='';
     if ($terminalId && isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
-        $terminal=workspace_client_catalog_metadata('catalog_details_'.$links['E']['id']);
+        $terminal=workspace_terminal_directory_details((int)$links['E']['id'],$terminalId);
         $addresses=[];
         foreach ($terminal['entries'][$terminalId]??[] as $occurrence) {
             $address=trim((string)($occurrence['values'][1]??''));

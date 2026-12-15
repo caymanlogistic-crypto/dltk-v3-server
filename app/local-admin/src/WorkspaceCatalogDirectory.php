@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 const WORKSPACE_TERMINAL_REQUISITE_LABELS = ['E'=>'Адрес','F'=>'ИНН'];
+const WORKSPACE_TERMINAL_ADDRESS_LIMIT = 1024;
+const WORKSPACE_TERMINAL_REQUISITE_READ_ONLY = 'Реквизит доступен для просмотра.';
 const WORKSPACE_MARGIN_RULE_LABELS = ['A'=>'Дата начала','D'=>'Юрлицо','E'=>'Граница дохода, ₽',
     'B'=>'Ниже границы, %','C'=>'Ниже границы, минимум ₽',
     'F'=>'От границы, %','G'=>'От границы, минимум ₽'];
@@ -12,6 +14,37 @@ function workspace_catalog_shows_terminal_requisites(string $kind): bool {
 
 function workspace_terminal_requisite_text(string $value): string {
     return str_replace(["\r\n","\r"],"\n",$value);
+}
+
+function workspace_terminal_address_input(mixed $value): string {
+    if (!is_string($value) || !mb_check_encoding($value,'UTF-8')) {
+        throw new ApiError('invalid_terminal_address','Проверьте адрес терминала.');
+    }
+    $value=workspace_terminal_requisite_text($value);
+    if (mb_strlen($value)>WORKSPACE_TERMINAL_ADDRESS_LIMIT || preg_match('/[\x00-\x09\x0B-\x1F\x7F]/u',$value)) {
+        throw new ApiError('invalid_terminal_address','Укажите адрес терминала длиной до 1024 символов.');
+    }
+    return trim($value);
+}
+
+function workspace_terminal_address_editable(array $details,int $entryId): bool {
+    return count($details['entries'][$entryId]??[])<=1;
+}
+
+function workspace_terminal_directory_details(int $catalogId,?int $entryId=null): array {
+    $details=workspace_client_catalog_metadata('catalog_details_'.$catalogId);
+    $where=$entryId===null ? '' : ' AND e.id=?';
+    $args=$entryId===null ? [$catalogId] : [$catalogId,$entryId];
+    foreach (wquery("SELECT e.id,m.value FROM catalog_entries e
+        JOIN workspace_meta m ON m.`key`=CONCAT('terminal_address_',e.id)
+        WHERE e.catalog_id=?".$where,$args) as $row) {
+        $id=(int)$row['id'];
+        $address=json_decode($row['value'],true)['address']??null;
+        if (!is_string($address) || !workspace_terminal_address_editable($details,$id)) continue;
+        $details['entries'][$id][0]??=['values'=>['','','']];
+        $details['entries'][$id][0]['values'][1]=$address;
+    }
+    return $details;
 }
 
 function workspace_terminal_requisite_values(array $details,int $entryId): array {
@@ -95,7 +128,7 @@ function workspace_catalog_directory_model(): array {
         }
         if ($kind==='terminals-main' && isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$letter])) {
             $column['multiline']=true;
-            $column['readOnly']='Реквизит доступен для просмотра.';
+            if ($letter==='F') $column['readOnly']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
         }
         if ($kind==='carriers' && isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$letter])) {
             $column['readOnly']='Реквизит доступен для просмотра.';
@@ -164,7 +197,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     $dropoffProfiles=$kind==='dropoff-points' ? workspace_dropoff_profiles($id) : [];
     $containerRules=$kind==='container-types' ? workspace_container_type_rules($id) : [];
     $terminalDetails=workspace_catalog_shows_terminal_requisites($kind)
-        ? workspace_client_catalog_metadata('catalog_details_'.$id) : null;
+        ? workspace_terminal_directory_details($id) : null;
     if ($kind==='terminals-main' && ($_GET['tariffs']??null)!=='1' && ($_GET['discounts']??null)!=='1') {
         require_once __DIR__.'/WorkspaceTerminalTariffs.php';
         $terminalPrices=workspace_terminal_tariff_directory_dates($id);
@@ -232,7 +265,11 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         if (isset($terminalPrices)) unset($row['singleLine']['D'],$row['edits']['D']);
         if ($kind==='carriers') unset($row['singleLine']['I'],$row['edits']['I']);
         if ($terminalDetails!==null) {
-            unset($row['singleLine']['E'],$row['singleLine']['F'],$row['edits']['E'],$row['edits']['F']);
+            unset($row['singleLine']['E'],$row['singleLine']['F'],$row['edits']['F']);
+            if (!workspace_terminal_address_editable($terminalDetails,$entryId)) {
+                unset($row['edits']['E']);
+                $row['readOnly']['E']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
+            }
         }
         if ($clientManagerCard) $row['kinds']['B']='client-managers';
         if ($logistChoices) $row['choices']['E']=$logistChoices;
@@ -390,8 +427,8 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if ($kind==='terminals-main' && $column==='D') {
         throw new ApiError('forbidden','Скидки редактируются на вкладке «Скидки» в справочнике «Терминалы».',403);
     }
-    if ($kind==='terminals-main' && isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$column])) {
-        throw new ApiError('forbidden','Реквизит доступен для просмотра.',403);
+    if ($kind==='terminals-main' && $column==='F') {
+        throw new ApiError('forbidden',WORKSPACE_TERMINAL_REQUISITE_READ_ONLY,403);
     }
     if ($kind==='clients' && $column==='B' && workspace_client_account_managers_enabled() &&
         (int)(workspace_client_grid_catalog()['id']??0)===$id) workspace_client_guard_manager_cell($body,$pasteCheck);
@@ -564,6 +601,16 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $payload['containerRule']=$rule;
         $value=workspace_container_type_rule_values($rule)[$column];
         if (in_array($column,['B','D'],true)) $catalogStyle=['catalogFill'=>$rule[$column==='B' ? 'typeColor' : 'warningColor']];
+    } elseif ($kind==='terminals-main' && $column==='E') {
+        $details=workspace_terminal_directory_details($id,(int)$entry['id']);
+        if (!workspace_terminal_address_editable($details,(int)$entry['id'])) {
+            throw new ApiError('forbidden',WORKSPACE_TERMINAL_REQUISITE_READ_ONLY,403);
+        }
+        $payload['terminalAddress']=workspace_terminal_address_input($value);
+        // Keep the address aligned with its imported INN in the shared grid.
+        $details['entries'][$entry['id']][0]??=['values'=>['','','']];
+        $details['entries'][$entry['id']][0]['values'][1]=$payload['terminalAddress'];
+        $value=workspace_terminal_requisite_values($details,(int)$entry['id'])['E'];
     } elseif ($column === 'A') $payload['name'] = $value = workspace_catalog_validate_name($value);
     elseif (workspace_is_document_status_catalog($kind)) {
         $payload['color']=$value==='' ? null : workspace_directory_color($value);

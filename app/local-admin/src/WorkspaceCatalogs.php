@@ -148,6 +148,12 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
     }
     $containerRule=$catalog['kind']==='container-types' && array_key_exists('containerRule',$b)
         ? workspace_container_type_validate_rule($b['containerRule']) : null;
+    $terminalAddress=null;
+    if ($catalog['kind']==='terminals-main' && array_key_exists('terminalAddress',$b)) {
+        workspace_role_matrix_require('terminal.main');
+        workspace_require('catalog',(string)$cid,'view');
+        $terminalAddress=workspace_terminal_address_input($b['terminalAddress']);
+    }
     try{
         $old=isset($b['id'])?wquery('SELECT * FROM catalog_entries WHERE id=? AND catalog_id=? FOR UPDATE',[(int)$b['id'],$cid])->fetch():null;
         if(isset($b['id'])&&!$old)throw new ApiError('not_found','Запись не найдена.',404);
@@ -233,7 +239,17 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         $beforeContainer=$containerRule!==null && $old ? workspace_container_type_profile($old['name'],
             workspace_client_catalog_metadata('container_type_rule_'.$old['id'])) : null;
         $containerChanged=$containerRule!==null && $containerRule!=$beforeContainer;
-        if($deleteReason===null&&$old&&$old['name']===$name&&$old['normalized']===$norm&&$old['color']===$color&&(bool)$old['active']===$active&&!$managerChanged&&!$requisitesChanged&&!$logistChanged&&!$dropoffChanged&&!$carrierChanged&&!$ruleChanged&&!$partyChanged&&!$containerChanged){return ['id'=>(int)$old['id'],'revision'=>(int)$old['revision']];}
+        $beforeTerminalAddress='';
+        if ($terminalAddress!==null && $old) {
+            $entryId=(int)$old['id'];
+            $details=workspace_terminal_directory_details($cid,$entryId);
+            if (!workspace_terminal_address_editable($details,$entryId)) {
+                throw new ApiError('forbidden',WORKSPACE_TERMINAL_REQUISITE_READ_ONLY,403);
+            }
+            $beforeTerminalAddress=workspace_terminal_requisite_text((string)($details['entries'][$entryId][0]['values'][1]??''));
+        }
+        $terminalAddressChanged=$terminalAddress!==null && $terminalAddress!==$beforeTerminalAddress;
+        if($deleteReason===null&&$old&&$old['name']===$name&&$old['normalized']===$norm&&$old['color']===$color&&(bool)$old['active']===$active&&!$managerChanged&&!$requisitesChanged&&!$logistChanged&&!$dropoffChanged&&!$carrierChanged&&!$ruleChanged&&!$partyChanged&&!$containerChanged&&!$terminalAddressChanged){return ['id'=>(int)$old['id'],'revision'=>(int)$old['revision']];}
         if($old){wquery('UPDATE catalog_entries SET name=?,normalized=?,color=?,active=?,revision=? WHERE id=?',[$name,$norm,$color,(int)$active,$revision,$old['id']]);$id=(int)$old['id'];}
         else{wquery('INSERT INTO catalog_entries(catalog_id,name,normalized,color,active) VALUES(?,?,?,?,?)',[$cid,$name,$norm,$color,(int)$active]);$id=(int)workspace_db()->lastInsertId();}
         if($managerChanged)workspace_client_set_manager($cid,$id,$manager);
@@ -245,6 +261,12 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         if($old&&!$edoOperator&&!$partyCatalog&&!in_array($catalog['kind'],['status','margin-rules'],true)&&$old['normalized']!==$norm)workspace_client_remember_alias($cid,$id,$old['normalized']);
         $before=$old?['id'=>$id,'name'=>$old['name'],'color'=>$old['color'],'active'=>(bool)$old['active']]:null;
         $after=['id'=>$id,'name'=>$name,'color'=>$color,'active'=>$active];
+        if ($terminalAddressChanged) {
+            wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+                ['terminal_address_'.$id,wjson(['address'=>$terminalAddress])]);
+            if ($before!==null) $before['terminalAddress']=$beforeTerminalAddress;
+            $after['terminalAddress']=$terminalAddress;
+        }
         if ($edoOperator) {
             if ($before!==null) $before['code']=strtoupper($old['normalized']);
             $after['code']=strtoupper($norm);
