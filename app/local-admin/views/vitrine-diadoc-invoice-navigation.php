@@ -1,16 +1,33 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../src/WorkspaceDiadocInvoiceApproval.php';
+
 $invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,'diadoc_rate_tab_allowed',ARRAY_FILTER_USE_KEY);
 $firstInvoiceTab=array_key_first($invoiceTabs);
 $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
-$summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='1';
+$categoryTab=in_array($diadocInvoiceTab,['carriers','terminals'],true);
+$summaryHidden=$categoryTab && ($_GET['hidden']??null)==='1';
+$workingInbox=!empty($diadocInvoiceInbox);
+$invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
+$batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_rate_full_archive_allowed();
+$batchRecall=$diadocInvoiceTab==='sent' && diadoc_rate_full_archive_allowed() && diadoc_invoice_recall_enabled();
+$batchAction=$batchRecall ? 'recall-approval-batch' : ($batchTransfer ? 'approve-batch' : null);
+$batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать в работу';
 ?>
-<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="Контур.Диадок — Счета">
+<?php if ($workingInbox): ?>
+<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды и настройки Автовывоза">
+  <h1>Таблица: <strong>Автовывоз</strong></h1>
+  <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
+</section>
+<?php endif; ?>
+<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="<?= $workingInbox ? 'Входящие счета' : 'Контур.Диадок — Счета' ?>">
   <div class="vitrine-catalog-actions">
+    <?php if (!$workingInbox): ?>
     <h1>Таблица: <strong>Контур.Диадок — Счета</strong></h1>
-    <?php if ($diadocInvoiceTab!=='unclassified' && !$connectionDetail): ?>
+    <?php endif; ?>
+    <?php if ($categoryTab && !$connectionDetail && ($workingInbox || $summaryHidden)): ?>
     <a class="vitrine-tariff-back vitrine-cell-link" data-diadoc-summary-toggle<?= $summaryHidden ? '' : ' hidden' ?>
-       href="<?= $escape($viewUrl('/diadoc-invoices?'.http_build_query(
+       href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(
            ['tab'=>$diadocInvoiceTab]+$invoiceLayout+($summaryHidden ? [] : ['hidden'=>'1'])))) ?>">
       <?= $summaryHidden ? 'Вернуться к сводке' : 'Скрытые счета' ?>
     </a>
@@ -20,8 +37,8 @@ $summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='
     <?php foreach ($invoiceTabs as $kind=>$label): ?>
       <?php if ($kind!==$firstInvoiceTab): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
       <span class="vitrine-catalog-actions">
-        <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/diadoc-invoices?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
-          <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
+        <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
+          <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php elseif ($kind==='sent'): ?><span data-diadoc-invoice-sent-count aria-live="polite"></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
         </a>
         <?php if ($diadocInvoiceTab===$kind && !$connectionDetail): ?>
           <?php $settingsViewLabel=$label; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
@@ -29,7 +46,29 @@ $summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='
       </span>
     <?php endforeach; ?>
   </nav>
+  <?php if ($batchAction!==null): ?>
+  <div class="vitrine-grid-tools">
+    <button class="btn btn-primary" type="button" data-diadoc-batch-open aria-haspopup="dialog" disabled><?= $escape($batchLabel) ?></button>
+  </div>
+  <?php endif; ?>
 </section>
+<?php if ($batchAction!==null): ?>
+<dialog class="vitrine-status-dialog" data-diadoc-batch="<?= $escape($batchAction) ?>" aria-labelledby="diadoc-batch-title">
+  <form>
+    <header class="modal-head">
+      <h2 class="modal-title" id="diadoc-batch-title"><?= $batchRecall ? 'Вернуть счета с работы?' : 'Передать счета в работу?' ?></h2>
+    </header>
+    <div class="modal-body vitrine-status-body">
+      <ul data-diadoc-batch-documents></ul>
+      <div data-diadoc-batch-error hidden></div>
+    </div>
+    <footer class="modal-foot"><div class="modal-foot-actions">
+      <button class="btn btn-secondary" type="button" data-diadoc-batch-cancel autofocus>Отмена</button>
+      <button class="btn btn-primary" type="submit"><?= $escape($batchLabel) ?></button>
+    </div></footer>
+  </form>
+</dialog>
+<?php endif; ?>
 <?php if (!$connectionDetail): ?>
 <dialog class="vitrine-status-dialog<?= $diadocInvoiceTab==='unclassified' ? '' : ' vitrine-diadoc-services-dialog' ?>" data-diadoc-invoice-selector data-detail-key="<?= $diadocInvoiceTab==='terminals' ? 'id' : 'document' ?>"
         aria-labelledby="diadoc-invoice-selector-title">
@@ -43,9 +82,16 @@ $summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='
   <div class="modal-body vitrine-status-body">
     <div role="status" data-diadoc-preview-status></div>
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
+    <?php if ($workingInbox): ?>
+    <div role="status" data-diadoc-workflow-status hidden>
+      <strong data-diadoc-workflow-state></strong>
+      <div data-diadoc-workflow-block hidden></div>
+      <div data-diadoc-workflow-comment hidden></div>
+    </div>
+    <?php endif; ?>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
     <?php if ($diadocInvoiceTab!=='unclassified') require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
-    <?php if ($diadocInvoiceTab==='carriers'): ?>
+    <?php if ($diadocInvoiceTab==='carriers' || in_array($diadocInvoiceTab,DIADOC_INVOICE_OVERVIEW_TABS,true)): ?>
     <section data-diadoc-preview-trips hidden>
       <h3 data-diadoc-preview-trips-heading></h3>
       <?php require __DIR__.'/vitrine-diadoc-trip-dates.php'; ?>
@@ -58,9 +104,40 @@ $summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='
     <?php if ($diadocInvoiceTab!=='unclassified'): ?>
     <button class="btn btn-secondary" type="button" data-diadoc-summary-cancel hidden>Отмена</button>
     <button class="btn btn-secondary" type="button" data-diadoc-summary-action hidden>Скрыть из сводки</button>
+    <?php if ($workingInbox): ?>
+    <button class="btn btn-danger" type="button" data-diadoc-workflow-action="reject" hidden>Отклонить в Диадоке</button>
+    <button class="btn btn-primary" type="button" data-diadoc-workflow-action="escalate" hidden>Передать на согласование</button>
+    <button class="btn btn-primary" type="button" data-diadoc-workflow-action="prepare" hidden>Подготовить к подписи</button>
+    <button class="btn btn-primary" type="button" data-diadoc-workflow-action="approve" hidden>Согласовать</button>
     <button class="btn btn-primary btn-success" type="button" data-diadoc-rate-post hidden>Разнести</button>
+    <?php else: ?>
+    <button class="btn btn-primary btn-success" type="button" data-diadoc-invoice-approve hidden>Передать в работу</button>
+    <?php endif; ?>
     <?php endif; ?>
   </footer>
+</dialog>
+<?php endif; ?>
+<?php if ($workingInbox && !$connectionDetail): ?>
+<dialog class="vitrine-status-dialog" data-diadoc-workflow-dialog aria-labelledby="diadoc-workflow-title">
+  <form>
+    <header class="modal-head">
+      <h2 class="modal-title" id="diadoc-workflow-title" data-diadoc-workflow-title></h2>
+    </header>
+    <div class="modal-body vitrine-status-body">
+      <p data-diadoc-workflow-document></p>
+      <label class="vitrine-editor-field-group" data-diadoc-workflow-reason hidden>
+        <span class="field-label" data-diadoc-workflow-reason-label></span>
+        <textarea class="field-input vitrine-editor-field" name="comment" rows="3" maxlength="1000"></textarea>
+      </label>
+      <p data-diadoc-workflow-error role="alert" hidden></p>
+    </div>
+    <footer class="modal-foot">
+      <div class="modal-foot-actions">
+        <button class="btn btn-secondary" type="button" data-diadoc-workflow-cancel autofocus>Отмена</button>
+        <button class="btn btn-primary" type="submit" data-diadoc-workflow-confirm></button>
+      </div>
+    </footer>
+  </form>
 </dialog>
 <?php endif; ?>
 <?php if ($diadocInvoiceTab==='unclassified' && !$connectionDetail): ?>
