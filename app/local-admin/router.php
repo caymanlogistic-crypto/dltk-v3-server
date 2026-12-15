@@ -178,7 +178,7 @@ try {
     }
     $tabIssue = $_GET['tabIssue'] ?? null;
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && in_array($tabIssue, ['session-changed', 'startup-failed'], true)
-        && (in_array($path, ['/vitrine', '/vitrine/', '/diadoc-invoices', '/accounting/invoice-templates'], true)
+        && (in_array($path, ['/vitrine', '/vitrine/', '/trip-registry', '/diadoc-invoices', '/accounting/invoice-templates'], true)
             || ($path === '/workspace' && $workspaceSection === 'catalogs'))) {
         if ($path === '/diadoc-invoices') {
             require_once __DIR__.'/src/Vitrine.php';
@@ -225,6 +225,16 @@ try {
     if ($path==='/' || $path==='/index.php') {
         $defaultTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         header('Location: '.app_url_path('/vitrine?table='.$defaultTable),true,302);
+        return;
+    }
+    if ($path==='/trip-registry' || $path==='/api/trip-registry') {
+        require_once __DIR__.'/src/Vitrine.php';
+        require_once __DIR__.'/src/WorkspaceTripRegistry.php';
+        if ($_SERVER['REQUEST_METHOD']!=='GET') throw new ApiError('method_not_allowed','Доступен только просмотр.',405);
+        header('Cache-Control: no-store');
+        $source=trip_registry_source();
+        if ($path==='/api/trip-registry') json_response(trip_registry_rows($source,$_GET));
+        render_vitrine(tripRegistrySource:$source);
         return;
     }
     if ($path==='/accounting/invoice-templates') {
@@ -283,7 +293,7 @@ try {
 }catch(ApiError $e){
     if ($e->httpStatus===403 && $e->publicCode==='forbidden' && app_is_html_navigation()
         && !isset($_GET['quickCatalog'])
-        && in_array($path??null,['/vitrine','/vitrine/','/accounting/invoice-templates','/diadoc-invoices','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone','/system/database-dumps'],true)) {
+        && in_array($path??null,['/vitrine','/vitrine/','/trip-registry','/accounting/invoice-templates','/diadoc-invoices','/workspace','/ip-reports','/system/diagnostics','/system/integrations','/system/role-access','/onec-data','/kontur-data','/system/crone','/system/database-dumps'],true)) {
         $workingTable=workspace_international_only() ? WORKSPACE_INTERNATIONAL_TABLE : 'vyvoz';
         $workingTableId=wquery('SELECT id FROM table_definitions WHERE slug=?',[$workingTable])->fetchColumn();
         $canOpenWorkingTable=$workingTableId!==false && workspace_can('table',(string)$workingTableId,'view',(int)$workingTableId)

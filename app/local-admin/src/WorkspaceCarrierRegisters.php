@@ -186,16 +186,7 @@ function workspace_carrier_register_minor(mixed $value,bool $blankZero=false): ?
 }
 
 function workspace_carrier_register_columns_for_report(array $table): array {
-    $catalog=(int)wquery("SELECT c.id FROM catalogs c JOIN catalog_bindings b ON b.catalog_id=c.id
-        WHERE c.kind='carrier-register-template' AND b.table_id=?",[$table['id']])->fetchColumn();
-    if (!$catalog) throw new ApiError('template_missing','Настройте справочник «Шаблон реестра рейсов для перевозчика».',409);
-    $state=workspace_carrier_register_state($catalog);
-    $columns=workspace_carrier_register_columns($catalog,$state);
-    $model=['id'=>0,'slug'=>'catalog-entries','title'=>'Шаблон реестра рейсов для перевозчика',
-        'catalogKind'=>'carrier-register-template','catalogId'=>$catalog,'carrierTemplate'=>true,
-        'directoryKey'=>'carrier-register-template-'.$catalog,'columns'=>$columns];
-    $layout=workspace_grid_initial_columns($columns,workspace_preferences($model));
-    $entries=array_column($state,null,'id');
+    [$layout,$entries]=workspace_carrier_register_report_layout($table);
     $result=[];
     foreach ($layout['columns'] as $column) {
         if (empty($column['carrierTemplateDraft']) && !isset($layout['hidden'][$column['letter']])) {

@@ -27,6 +27,7 @@ $isOnecData = $directory==='onec-data';
 $isKonturData = $directory==='kontur-data';
 $isDiadocData = $directory==='diadoc-data';
 $clientCatalog = $directory === 'clients';
+$tripRegistryView = $tripRegistryView ?? false;
 $ezzView=($data['table']['tripView']??null)==='ezz';
 $catalogGrid = $data['catalogGrid'] ?? null;
 $terminalTariffs = $data['terminalTariffs'] ?? null;
@@ -35,7 +36,7 @@ $canManageDiscountRows = !empty($terminalDiscountDirectory['canEdit']);
 $canManageDirectory = $catalogGrid['canEdit'] ?? false;
 $canReorderCatalogRows = ($catalogGrid['canReorder'] ?? $canManageDirectory)
     && !in_array($_GET['archive']??null,['1','all'],true);
-$canManageRows = $canManageDirectory || (!$ezzView && !$carrierRegisterView && !$terminalInvoiceView && !$billingView && !$directory && !empty($data['table']['id']) &&
+$canManageRows = $canManageDirectory || (!$ezzView && !$tripRegistryView && !$carrierRegisterView && !$terminalInvoiceView && !$billingView && !$directory && !empty($data['table']['id']) &&
     workspace_can('table',(string)$data['table']['id'],'edit',$data['table']['id']));
 $canDeleteRows = $canManageRows || !empty($catalogGrid['canDelete']);
 $rowArchive = $catalogGrid['archive'] ?? (($_GET['archive']??null)==='1');
@@ -74,6 +75,8 @@ $catalogFolders = [
         'carriers' => null,
         'fleet-drivers' => null,
         'edo-counterparties' => null,
+        'trip-registry'=>trip_registry_allowed() && in_array('vyvoz',array_column($workspaceTables,'slug'),true)
+            ? ['title'=>'Реестр рейсов','url'=>'/trip-registry','current'=>$tripRegistryView] : null,
     ],
     'Тех. справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
 ];
@@ -208,7 +211,7 @@ $invoiceResults = array_filter($columns,static fn(array $column): bool=>!empty($
 $invoiceGroups = array_values(array_unique(array_column($invoiceResults,'tripInvoiceGroup')));
 $initialLayout = workspace_grid_initial_columns($columns,$preferences);
 $columnFilters = (array)($data['columnFilters'] ?? []);
-$filterColumns = $columns && !$carrierRegisterView && !$terminalInvoiceView ? workspace_column_filter_columns($currentTable) : [];
+$filterColumns = $columns && !$tripRegistryView && !$carrierRegisterView && !$terminalInvoiceView ? workspace_column_filter_columns($currentTable) : [];
 $rows = $data['rows'] ?? [];
 $initialTripWindow = $data['initialTripWindow'] ?? null;
 $tripDraft = $data['tripDraft'] ?? null;
@@ -401,7 +404,11 @@ if ($tripViewFragment) ob_start();
   <?php if (($terminalTariffs['canEditDiscount']??false) || ($terminalDiscountDirectory['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-discounts.js?v=grid-drafts&tab-ownership=1&row-actions=1')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=directory-visible-columns&view-mount=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-table-export.js?v=directory-visible-columns&view-mount=1&trip-registry=1')) ?>"></script>
+  <?php if ($tripRegistryView): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-registry.js?v=2')) ?>"></script>
+  <?php endif; ?>
+
   <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
@@ -461,6 +468,8 @@ if ($tripViewFragment) ob_start();
     <?php require __DIR__.'/vitrine-role-access.php'; ?>
     <?php elseif (!empty($error)): ?>
     <section class="vitrine-message" role="alert"><h2>Не удалось загрузить таблицу</h2><p><?= $escape($error) ?></p><p>Обновите страницу, чтобы повторить загрузку.</p></section>
+    <?php elseif ($tripRegistryView): ?>
+    <?php require __DIR__.'/vitrine-trip-registry.php'; ?>
     <?php elseif ($invoiceTemplatesView): ?>
     <?php require __DIR__.'/vitrine-invoice-templates.php'; ?>
     <?php elseif ($terminalInvoiceView): ?>
