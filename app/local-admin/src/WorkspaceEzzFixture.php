@@ -82,6 +82,12 @@ function workspace_ezz_record_observation(array $document,array $provider): void
     wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',
         [$recordId,$provider['revision'],$provider['state'],wjson($reference),$provider['reason']]);
     if ($provider['state']==='draft') {
+        $version=workspace_ezz_version($provider['payload_json']);
+        $choice=$version['source']['contractChoice']??null;
+        if ($choice && isset($document['pending_json'])
+            && (workspace_ezz_version($document['pending_json'])['source']['contractChoice']??null)==$choice) {
+            workspace_contract_remember($choice);
+        }
         wquery('UPDATE trip_ezz_carrier_replies SET trip_snapshot=pending_trip_snapshot,pending_trip_snapshot=NULL
             WHERE record_id=? AND pending_trip_snapshot IS NOT NULL',[$recordId]);
     }
