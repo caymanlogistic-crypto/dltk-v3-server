@@ -371,6 +371,7 @@ async function checkPendingGrid(retire, pause = false) {
   const draft = buildRow(-1);
   const laterTrip = buildRow(942);
   const context = {
+    document:{activeElement:body,body},
     scope:{get inactive(){return state.paused;}},
     window:{dispatchEvent() {}, VitrineTabGate:{active:() => state.active}},
     CustomEvent:class {},
