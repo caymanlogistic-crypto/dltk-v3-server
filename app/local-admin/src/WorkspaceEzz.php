@@ -52,8 +52,10 @@ function workspace_ezz_columns(array $columns): array {
 function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool $lock=false): array {
     $trips=[];
     $key=$byRecord ? 'id' : 'row_num';
-    $actor=workspace_current_user()['id'];
-    $all=in_array('superadmin',workspace_current_role_codes(),true);
+    $actor=(int)workspace_current_user()['id'];
+    $roles=workspace_current_role_codes();
+    $isSuperadmin=in_array('superadmin',$roles,true);
+    $readAll=$isSuperadmin || in_array('directory_senior_logist',$roles,true);
     $catalogId=(int)(vitrine_catalog_links($table)['S']['id']??0);
     $carrierLogists=null;
     foreach (array_chunk(array_values(array_unique(array_filter($keys,static fn(int $id): bool=>$id>0))),500) as $chunk) {
@@ -67,17 +69,27 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
                 LEFT JOIN catalog_entries e ON e.id=v.status_id AND e.active
                 WHERE r.table_id=? AND r.archived=0 AND r.{$key} IN (".implode(',',array_fill(0,count($chunk),'?')).')'
                 .($lock ? ' FOR UPDATE OF r' : ''),$arguments)->fetchAll();
-        $carrierLogists??=$all || !$catalogId ? [] : workspace_carrier_logist_accounts($catalogId);
         foreach ($records as $record) {
             $values=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
-            $logist=(int)($values['tripLogistAccountId']??0) ?: (int)($carrierLogists[$record['carrier_id']??0]??0);
-            if (!$all && $logist!==(int)$actor) continue;
+            $logist=(int)($values['tripLogistAccountId']??0);
+            if (!$isSuperadmin && !$logist && $record['carrier_id']) {
+                $carrierLogists??=workspace_carrier_logist_accounts($catalogId,$lock);
+                $logist=(int)($carrierLogists[$record['carrier_id']]??0);
+            }
+            $record['mayManage']=$isSuperadmin || $logist===$actor;
+            if (!$readAll && !$record['mayManage']) continue;
             $record['values']=$values;
             unset($record['values_json']);
             $trips[(int)$record[$key]]=$record;
         }
     }
     return $trips;
+}
+
+function workspace_ezz_require_manageable(?array $trip): array {
+    if ($trip===null) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+    if (!$trip['mayManage']) throw new ApiError('forbidden','ЭЗЗ этого рейса доступна только для просмотра.',403);
+    return $trip;
 }
 
 function workspace_ezz_manifest(array $table,bool $archive): array {
@@ -129,12 +141,12 @@ function workspace_ezz_project_grid(array $data): array {
         $state=$documents[$id]??null;
         $restriction=workspace_ezz_restriction($trip);
         $label=WORKSPACE_EZZ_STATUS[$state??'']??$restriction;
-        $canPrepare=$restriction==='' && $allowed && $transport;
+        $canPrepare=$restriction==='' && $allowed && $transport && $trip['mayManage'];
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
         if ($label==='') $label=match (true) {
             $canPrepare=>'Подготовить черновик',
             $canPreview=>WORKSPACE_EZZ_PREVIEW_LABEL,
-            $allowed=>'Испытательный контур не подключён',
+            $allowed && $trip['mayManage']=>'Испытательный контур не подключён',
             default=>'Нет права на подготовку',
         };
         $values=array_intersect_key($row['values'],$visible);
@@ -189,8 +201,11 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$id) throw new ApiError('ezz_trip','Укажите рейс.');
     $trip=workspace_ezz_trips($table,[$id],true)[$id]??null;
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+    $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
+    $mayManage=$canPrepare && $trip['mayManage'];
     if ($method==='POST') {
         workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_ezz_require_manageable($trip);
         if (!workspace_ezz_transport_enabled()) throw new ApiError('ezz_transport','Испытательный контур не подключён.',503);
         if (($input['action']??null)==='refresh') {
             if (workspace_ezz_diadoc_enabled()) workspace_ezz_diadoc_observe($table,$id);
@@ -201,9 +216,8 @@ function workspace_ezz_endpoint(string $method): never {
     if ($archive=workspace_ezz_archived_trips([$id])[$id]??null) {
         json_response(workspace_ezz_archived_detail($trip,$archive));
     }
-    if ($method==='GET' && workspace_ezz_fixture_enabled()) workspace_ezz_observe($id);
+    if ($method==='GET' && $trip['mayManage'] && workspace_ezz_fixture_enabled()) workspace_ezz_observe($table,$id);
     $document=workspace_ezz_document($id);
-    $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
     $queue=workspace_ezz_diadoc_enabled()
         ? wquery('SELECT post_attempted,review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
     $pendingRemote=!empty($document['pending_json']) && !empty($queue['post_attempted']);
@@ -211,7 +225,7 @@ function workspace_ezz_endpoint(string $method): never {
     $reviewKind=$queue['review_kind']??null;
     $transport=workspace_ezz_transport_enabled();
     $eligible=workspace_ezz_restriction($trip)==='';
-    $canEdit=$canPrepare && $transport && !$pendingRemote && $reviewKind!=='conflict'
+    $canEdit=$mayManage && $transport && !$pendingRemote && $reviewKind!=='conflict'
         && $eligible && ($document===null || $document['state']===null || $document['state']==='draft');
     $canPreview=$document===null && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
     $showSources=$canEdit || $canPreview;
@@ -242,7 +256,7 @@ function workspace_ezz_endpoint(string $method): never {
     $revision=(int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery('SELECT application_message FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn() : false;
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
-        && !$changes && ($state!=='draft' || !$errors) && $canPrepare
+        && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
     $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика'));
     if (!$saved && $sources['defaultPlace']) {
@@ -273,9 +287,9 @@ function workspace_ezz_endpoint(string $method): never {
                 : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
             default=>$reply ?: '',
         },
-        'pendingRemote'=>$canPrepare && $pendingRemote,
+        'pendingRemote'=>$mayManage && $pendingRemote,
         'remoteReview'=>$reviewDraft!==null,
-        'remoteRefresh'=>$canPrepare && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
+        'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
         'providerUrl'=>$providerUrl]);
 }
 
@@ -296,6 +310,7 @@ function workspace_ezz_statuses(array $table,mixed $raw): never {
 }
 
 function workspace_ezz_save(array $table,array $trip,array $input): void {
+    workspace_ezz_require_manageable($trip);
     $recordId=(int)$trip['id'];
     $remote=workspace_ezz_diadoc_enabled();
     if ($remote) workspace_ezz_diadoc_observe($table,$recordId);
@@ -304,8 +319,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
     $db=workspace_db();
     $db->beginTransaction();
     try {
-        $current=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
-        if (!$current) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+        $current=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null);
         workspace_ezz_require_unissued($recordId);
         $sources=workspace_ezz_source_snapshot($table,$current);
         $stamp=$sources['stamp'];
@@ -374,7 +388,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             $provider=$remote ? null : workspace_ezz_fixture_message($operation,true);
             if ($provider && (int)$provider['revision']>$expected) {
                 $db->commit();
-                workspace_ezz_observe($recordId);
+                workspace_ezz_observe($table,$recordId);
                 throw new ApiError('ezz_changed','Предыдущее сохранение завершилось. Откройте актуальный документ.',409);
             }
         }
@@ -391,10 +405,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         throw $error;
     }
     if ($remote) {
-        workspace_ezz_diadoc_save($recordId,$operation,$expected,$wanted);
+        workspace_ezz_diadoc_save($table,$recordId,$operation,$expected,$wanted);
     } else {
-        workspace_ezz_fixture_draft($recordId,$operation,$expected,$wanted);
-        workspace_ezz_observe($recordId);
+        workspace_ezz_fixture_draft($table,$recordId,$operation,$expected,$wanted);
+        workspace_ezz_observe($table,$recordId);
     }
     $resolved=workspace_ezz_document($recordId);
     $resolvedVersion=$resolved ? workspace_ezz_document_version($resolved) : null;
