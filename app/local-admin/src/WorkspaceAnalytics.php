@@ -656,7 +656,7 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
     if ($sourceTable!==null && $report==='managers' && !$terminal && $primary!==null &&
         ($client=workspace_analytics_hair_manager_client($sourceTable,$trips,$primary))!==null) {
         $zero=workspace_analytics_money(0);
-        $rows[]=[workspace_analytics_drill($client,['primary'=>$primary,'secondary'=>$client]),0,0,$zero,$zero,$zero,null];
+        $rows[]=[$client,0,0,$zero,$zero,$zero,null];
     }
     $note=$terminal ? WORKSPACE_ANALYTICS_TERMINAL_NOTE
         : match($report) {
