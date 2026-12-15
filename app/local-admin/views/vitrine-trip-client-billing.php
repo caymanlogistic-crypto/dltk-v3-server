@@ -18,18 +18,12 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     <input type="hidden" name="tripView" value="client-billing">
     <?php if ($billing['group']==='terminal'): ?>
     <input type="hidden" name="billingGroup" value="terminal">
+    <?php if ($billing['client']): ?>
+    <input type="hidden" name="billingClient" value="<?= (int)$billing['client'] ?>">
+    <?php endif; ?>
     <strong>Терминальные услуги</strong>
     <?php endif; ?>
     <?php if ($systemLayout): ?><input type="hidden" name="layoutScope" value="system"><?php endif; ?>
-    <label data-trip-billing-client>
-      <span class="vitrine-sr-only">Клиент</span>
-      <select class="field-input" name="billingClient" aria-label="Клиент">
-        <option value="">Все клиенты</option>
-        <?php foreach ($billing['clients'] as $entry): ?>
-        <option value="<?= (int)$entry['id'] ?>"<?= (int)$entry['id']===$billing['client'] ? ' selected' : '' ?>><?= $escape($entry['name']) ?></option>
-        <?php endforeach; ?>
-      </select>
-    </label>
     <?php $searchValue=$billing['search']; $searchLabel=$billing['group'] ? 'Рейс или контейнер' : 'Название клиента'; $searchProgress='Обновляем список…';
       require __DIR__.'/vitrine-search-field.php'; ?>
     <?php if ($billing['canPrepare']): ?>

@@ -939,8 +939,6 @@ function trip_billing_page(array $query): array {
     $table=trip_billing_table();
     $grid=trip_billing_grid($table);
     $catalog=(int)workspace_client_grid_catalog()['id'];
-    $clients=wquery("SELECT e.id,e.name FROM catalog_entries e WHERE e.catalog_id=? AND e.active=1
-        AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id)) ORDER BY e.name",[$catalog])->fetchAll();
     $clientId=filter_var($query['billingClient']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $search=is_string($query['q']??null) ? mb_substr(trim($query['q']),0,120) : '';
     $current=filter_var($query['bill']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -985,7 +983,7 @@ function trip_billing_page(array $query): array {
     }
     // The projected rows are handled by this view and never mount the editable Avtovyvoz grid.
     return ['table'=>$grid,'preferences'=>trip_billing_preferences($grid),'billing'=>[
-        'groups'=>$groups,'clients'=>$clients,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
+        'groups'=>$groups,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
         'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
         'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare'),
         'canRepairTemplate'=>workspace_role_matrix_can('trip.billing.prepare')
