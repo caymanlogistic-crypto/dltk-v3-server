@@ -27,9 +27,6 @@ $batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_r
       <?= $summaryHidden ? 'Вернуться к сводке' : 'Скрытые счета' ?>
     </a>
     <?php endif; ?>
-    <?php if ($batchTransfer): ?>
-    <button class="btn btn-primary" type="button" data-diadoc-batch-open aria-haspopup="dialog" disabled>Передать в работу</button>
-    <?php endif; ?>
   </div>
   <nav class="vitrine-catalog-actions" aria-label="Полученные счета">
     <?php foreach ($invoiceTabs as $kind=>$label): ?>
@@ -44,6 +41,11 @@ $batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_r
       </span>
     <?php endforeach; ?>
   </nav>
+  <?php if ($batchTransfer): ?>
+  <div class="vitrine-grid-tools">
+    <button class="btn btn-primary" type="button" data-diadoc-batch-open aria-haspopup="dialog" disabled>Передать в работу</button>
+  </div>
+  <?php endif; ?>
 </section>
 <?php if ($batchTransfer): ?>
 <dialog class="vitrine-status-dialog" data-diadoc-batch aria-labelledby="diadoc-batch-title">
