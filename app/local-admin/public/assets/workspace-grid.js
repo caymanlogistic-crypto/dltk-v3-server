@@ -59,12 +59,13 @@
       }
       // The following trip.row.reordered event refreshes the filtered manifest.
       const moveRefreshesManifest=patch.tripMove===true && document.querySelector('[data-trip-row-order]');
-      if (!moveRefreshesManifest && Number(patch.actorId)!==Number(document.body.dataset.workspaceUser)) {
-        const orderDate=slug==='international' && patch.column===document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn;
-        if (orderDate) window.VitrineRows?.refreshTripDates({dataset:{row:patch.row}});
-        else {
-          window.VitrineRows?.refreshActiveColumnFilters({keepVisible:true,pickupChanged:patch.column==='E'});
-        }
+      if (!moveRefreshesManifest) {
+        const rows=window.VitrineRows;
+        rows?.refreshAfterCellChange(patch.requestId,()=>{
+          const orderDate=slug==='international' && patch.column===document.getElementById('vitrine-trip-date-groups')?.dataset.dateColumn;
+          if (orderDate) rows.refreshTripDates({dataset:{row:patch.row}});
+          else rows.refreshActiveColumnFilters({keepVisible:true,pickupChanged:patch.column==='E'});
+        });
       }
     }
     if(envelope.event==='fleet.trip_documents.changed'&&patch.tableSlug===slug)window.VitrineRows?.refreshFleetDocuments(patch.row,patch.action==='clear').catch(e=>error(e.message));
