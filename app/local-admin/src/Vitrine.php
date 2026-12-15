@@ -971,8 +971,9 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $carrierRegisterView=false,bool $terminalInvoiceView=false,bool $terminalReceivedView=false,?string $diadocInvoiceTab=null,bool $invoiceTemplatesView=false): void {
-    if (!$invoiceTemplatesView && !$terminalReceivedView && $diadocInvoiceTab===null && !$roleMatrixView && !$analyticsView && !$ipReportsView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !isset($_GET['catalog'])
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $carrierRegisterView=false,bool $terminalInvoiceView=false,bool $terminalReceivedView=false,?string $diadocInvoiceTab=null,bool $invoiceTemplatesView=false,?array $tripRegistrySource=null): void {
+    $tripRegistryView=$tripRegistrySource!==null;
+    if (!$tripRegistryView && !$invoiceTemplatesView && !$terminalReceivedView && $diadocInvoiceTab===null && !$roleMatrixView && !$analyticsView && !$ipReportsView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !isset($_GET['catalog'])
         && ($_GET['table']??'vyvoz')==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
         require_once __DIR__.'/WorkspaceTripEtrn.php';
         workspace_trip_etrn_require(workspace_table('vyvoz'));
@@ -981,10 +982,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         header('Allow: GET');
         throw new ApiError('method_not_allowed', 'Доступен только просмотр.', 405);
     }
-    $billingView=!$invoiceTemplatesView && !$terminalInvoiceView && $onecView===null && !$roleMatrixView && !$analyticsView && !$ipReportsView && !$carrierRegisterView
+    $billingView=!$tripRegistryView && !$invoiceTemplatesView && !$terminalInvoiceView && $onecView===null && !$roleMatrixView && !$analyticsView && !$ipReportsView && !$carrierRegisterView
         && ($_GET['table']??null)==='vyvoz' && ($_GET['tripView']??null)==='client-billing'
         && !isset($_GET['catalog']) && !isset($_GET['quickCatalog']);
-    $tripViewFragment=!$invoiceTemplatesView && !$terminalInvoiceView && $onecView===null && !$analyticsView && !$ipReportsView && !$carrierRegisterView && !$billingView
+    $tripViewFragment=!$tripRegistryView && !$invoiceTemplatesView && !$terminalInvoiceView && $onecView===null && !$analyticsView && !$ipReportsView && !$carrierRegisterView && !$billingView
         && ($_SERVER['HTTP_ACCEPT']??'')==='application/vnd.dltk.trip-view+json';
     if ($tripViewFragment) {
         $requested=$_GET['tripView']??null;
@@ -994,7 +995,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         }
         header('Cache-Control: no-store');
     }
-    if (!$terminalInvoiceView && !$carrierRegisterView && !$roleMatrixView && !$analyticsView
+    if (!$tripRegistryView && !$terminalInvoiceView && !$carrierRegisterView && !$roleMatrixView && !$analyticsView
         && !$ipReportsView && $onecView===null && !isset($_GET['catalog']) && !isset($_GET['quickCatalog'])
         && ($_GET['tripView']??null)==='ezz' && ($_GET['table']??null)==='vyvoz') {
         workspace_ezz_require(workspace_table('vyvoz'),($_GET['archive']??null)==='1');
@@ -1006,10 +1007,10 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     $data = ['columns'=>[], 'rows'=>[], 'lastSuccess'=>null, 'sheetTitle'=>'ВЫВОЗ'];
     $directory = match(true) {
         $onecView!==null=>$onecView, $roleMatrixView=>'role-access', $analyticsView=>'analytics', $ipReportsView=>'ip-reports',
-        $invoiceTemplatesView=>'invoice-templates', ($carrierRegisterView || $terminalInvoiceView)=>null,
+        $invoiceTemplatesView=>'invoice-templates', ($tripRegistryView || $carrierRegisterView || $terminalInvoiceView)=>null,
         default=>vitrine_directory_requested(),
     };
-    $embeddedCatalog = !$invoiceTemplatesView && !$terminalInvoiceView && $onecView===null && !$analyticsView && !$ipReportsView && !$carrierRegisterView && isset($_GET['quickCatalog']);
+    $embeddedCatalog = !$tripRegistryView && !$invoiceTemplatesView && !$terminalInvoiceView && $onecView===null && !$analyticsView && !$ipReportsView && !$carrierRegisterView && isset($_GET['quickCatalog']);
     if ($embeddedCatalog) {
         vitrine_quick_catalog_validate_directory($_GET['quickCatalog'],$directory);
         if ($_GET['quickCatalog']==='K' && !isset($_GET['client'])) {
@@ -1035,7 +1036,9 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         }
     }
     try {
-        if ($terminalInvoiceView) {
+        if ($tripRegistryView) {
+            $data=trip_registry_page($tripRegistrySource);
+        } elseif ($terminalInvoiceView) {
             require_once __DIR__.'/WorkspaceTerminalInvoiceGrids.php';
             $data['table']=terminal_invoice_grid(isset($_GET['id']),$terminalReceivedView,$diadocInvoiceTab==='terminals');
             $data['preferences']=terminal_invoice_preferences($data['table']);

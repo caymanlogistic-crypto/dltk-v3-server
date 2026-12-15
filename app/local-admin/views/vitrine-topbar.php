@@ -68,6 +68,7 @@
               if ($isDiadocInvoiceData) $layoutQuery['tab']=$diadocInvoiceTab;
               $layoutPath=match(true) {
                   $isDiadocInvoiceData=>'/diadoc-invoices',
+                  !empty($tripRegistryView)=>'/trip-registry',
                   !empty($invoiceTemplatesView)=>'/accounting/invoice-templates',
                   !empty($terminalInvoiceView)=>'/terminal-invoices',
                   !empty($carrierRegisterView)=>'/carrier-invoices',

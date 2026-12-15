@@ -39,6 +39,7 @@
           return '<c' + attrs + '><f>SUM(' + ref + '$'+firstRow+':INDEX(' + ref + ':' + ref + ',ROW()-1))</f><v>'+(print.filled ? value : 0)+'</v></c>';
         }
         if (print?.filled && index>(print.headerRow??0) && index<print.totalRow && print.fields[column]==='idle-overweight') {
+          if (value==='') return '<c'+attrs+'><f>IF(COUNT(Доплаты!A'+index+':B'+index+')=0,"",SUM(Доплаты!A'+index+':B'+index+'))</f></c>';
           return '<c'+attrs+'><f>SUM(Доплаты!A'+index+':B'+index+')</f><v>'+value+'</v></c>';
         }
         if (print && !print.filled && index === 1 && print.fields[column] === 'idle-overweight') {
@@ -201,14 +202,19 @@
 
   function downloadFilledCarrierRegister(register) {
     const {columns,trips}=register.snapshot;
+    downloadTripRegistry(columns,trips,register.number+' '+register.carrier,
+      register.number+' · '+register.carrier+' · '+register.from+' – '+register.to);
+  }
+
+  function downloadTripRegistry(columns,trips,name,title) {
     const fields=columns.map(column=>column.field);
     const rows=[
-      [register.number+' · '+register.carrier+' · '+register.from+' – '+register.to],
+      [title],
       columns.map(column=>column.label),
       ...trips.map((trip,index)=>fields.map(field=>{
         if (field==='number') return index+1;
-        if (field==='Y') return trip.rate/100;
-        if (field==='idle-overweight') return (trip.idle+trip.overweight)/100;
+        if (field==='Y' && trip.rate!=null) return trip.rate/100;
+        if (field==='idle-overweight') return trip.idle==null ? '' : (trip.idle+trip.overweight)/100;
         if (field==='F') return trip.date.split('-').reverse().join('.');
         return trip.values[field]??'';
       })),
@@ -218,7 +224,7 @@
     const total=fields.map((field,i)=>{
       if (field==='Y' || field==='idle-overweight') {
         totals.push(i);
-        return trips.reduce((sum,trip)=>sum+(field==='Y' ? trip.rate : trip.idle+trip.overweight),0)/100;
+        return trips.reduce((sum,trip)=>sum+(field==='Y' ? (trip.rate??0) : (trip.idle??0)+(trip.overweight??0)),0)/100;
       }
       return '';
     });
@@ -226,10 +232,10 @@
     if (label>=0) total[label]='Итого';
     rows.push(total);
     downloadBlob(workbook(rows,widths,{fields,totals,headerRow:1,totalRow:rows.length-1,filled:true,
-      charges:trips.map(trip=>[trip.idle/100,trip.overweight/100])}),register.number+' '+register.carrier);
+      charges:trips.map(trip=>trip.idle==null ? ['',''] : [trip.idle/100,trip.overweight/100])}),name);
   }
 
-  window.VitrineTableExport = Object.freeze({download,downloadFile,downloadFilledCarrierRegister});
+  window.VitrineTableExport = Object.freeze({download,downloadFile,downloadFilledCarrierRegister,downloadTripRegistry});
   if (!button || (!table && !button.dataset.carrierRegisterTemplate)) return;
   button.addEventListener('click', async () => {
     if (button.dataset.carrierRegisterTemplate) {
