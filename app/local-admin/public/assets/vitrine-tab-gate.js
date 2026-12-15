@@ -11,21 +11,17 @@
   const key = document.querySelector('meta[name="vitrine-tab-key"]').content;
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const channelName = 'dltk-vitrine-session:' + base;
-  const handoffKey = 'dltk-vitrine-handoff:' + base;
-  const handoffTimeout = 1500;
   const framed = window.parent !== window;
   const analyticsFrame = workspace.dataset?.vitrineTabEmbedded === 'analytics';
   const chrome = !framed && window.VitrinePageNavigation?.awaiting() ? document.documentElement : null;
   message.hidden = true;
   chrome?.setAttribute('data-vitrine-tab-checking','');
   let phase = 'waiting';
-  let release = null;
+  let releaseMarginEditor = null;
   let reloadOnReturn = false;
   let sessionCheck = null;
   let sessionGeneration = 0;
   let retirementUrl = null;
-  let resumingHandoff = false;
-  let acquiring = null;
 
   function closeDiscardedDialogs() {
     // Discard the old dialogs without invoking their application close handlers.
@@ -50,7 +46,7 @@
     if (phase === 'left') return;
     phase = 'blocked';
     window.WorkspaceLive?.stop();
-    lockMessage('Витрина недоступна', 'Не удалось получить доступ к рабочей вкладке. Для работы нужен браузер с поддержкой блокировки вкладок.');
+    lockMessage('Витрина недоступна', 'Не удалось открыть рабочее окно Витрины. Нажмите «Повторить», чтобы загрузить страницу снова.');
   }
 
   function ownerValid() {
@@ -72,30 +68,6 @@
   function active() {
     return (phase === 'starting' || phase === 'ready')
       && (analyticsFrame ? Boolean(analyticsDialog()) : !framed || ownerValid());
-  }
-
-  function rememberHandoff({activation}) {
-    if (framed || (!resumingHandoff && (!release || !active()))) return;
-    const from = activation?.from?.id;
-    const to = activation?.entry?.id;
-    if (!from || !to) return;
-    try {
-      window.sessionStorage.setItem(handoffKey, JSON.stringify([key, from, to, Date.now()]));
-    } catch { /* The lock still governs access when session storage is disabled. */ }
-  }
-
-  function comesFromHandoff() {
-    try {
-      const saved = window.sessionStorage.getItem(handoffKey);
-      if (!saved) return false;
-      window.sessionStorage.removeItem(handoffKey);
-      const [account, from, to, time] = JSON.parse(saved);
-      const activation = window.navigation?.activation;
-      const age = Date.now() - time;
-      // The browser reports both entries only for a navigation inside this context.
-      return account === key && Boolean(from && to) && from === activation?.from?.id
-        && to === activation?.entry?.id && age >= 0 && age < handoffTimeout;
-    } catch { return false; }
   }
 
   function checkSession() {
@@ -121,7 +93,7 @@
     const url = new URL(location.href);
     url.searchParams.set('tabIssue', issue);
     retirementUrl = url;
-    // Keep ownership until pagehide retires the document and its pending work together.
+    // The margin editor retains its lock until pagehide retires the document.
     location.replace(retirementUrl);
   }
 
@@ -159,7 +131,7 @@
       if (session !== 'current') {
         phase = 'blocked';
         lockMessage('Не удалось открыть Витрину', 'Нажмите «Повторить», чтобы загрузить страницу снова.');
-        release?.();
+        releaseMarginEditor?.();
         return;
       }
     }
@@ -196,27 +168,22 @@
       if (phase !== 'ready') event.stopImmediatePropagation();
     }, true);
   }
-  window.addEventListener('pageswap', rememberHandoff);
   window.addEventListener('pagehide', () => {
     chrome?.removeAttribute('data-vitrine-tab-checking');
     reloadOnReturn = active() || phase === 'waiting' || phase === 'blocked';
     if (phase === 'blocked') message.hidden = true;
     phase = 'left';
-    acquiring?.abort();
     workspace.inert = true;
     if (skip) skip.hidden = true;
     window.WorkspaceLive?.stop();
-    release?.();
+    releaseMarginEditor?.();
   });
   window.addEventListener('pageshow', event => {
     if (!event.persisted || (!reloadOnReturn && !retirementUrl)) return;
     workspace.hidden = true;
     closeDiscardedDialogs();
     if (retirementUrl) location.replace(retirementUrl);
-    else {
-      resumingHandoff = !analyticsFrame && comesFromHandoff();
-      location.reload();
-    }
+    else location.reload();
   });
 
   if (!/^[0-9a-f]{64}$/.test(key) || !('inert' in workspace)) { unavailable(); return; }
@@ -237,43 +204,21 @@
     window.addEventListener('pagehide', () => channel.close(), {once: true});
   } catch { /* The next focus still verifies the active session. */ }
 
-  async function acquire() {
+  async function openMarginEditor() {
     if (!window.isSecureContext || typeof navigator.locks?.request !== 'function') return unavailable();
-    const name = (analyticsFrame ? 'dltk-vitrine-margin-rules:' : 'dltk-vitrine:') + key;
-    const lockGranted = held => {
+    await navigator.locks.request('dltk-vitrine-margin-rules:' + key, {mode:'exclusive', ifAvailable:true}, held => {
       if (phase !== 'waiting') return;
       if (!held) {
         phase = 'blocked';
-        if (analyticsFrame) {
-          lockMessage('Редактор минимальной маржи уже открыт', 'Закройте окно редактора в другой вкладке и нажмите «Повторить».');
-        } else {
-          lockMessage('Витрина уже открыта в другой вкладке', 'Закройте рабочую вкладку и нажмите «Повторить».');
-        }
+        lockMessage('Редактор минимальной маржи уже открыт', 'Закройте окно редактора в другой вкладке и нажмите «Повторить».');
         return;
       }
-      const lifetime = new Promise(resolve => { release = resolve; });
+      const lifetime = new Promise(resolve => { releaseMarginEditor = resolve; });
       void start().catch(startupFailed);
       return lifetime;
-    };
-    if (!analyticsFrame && comesFromHandoff()) {
-      const controller = new AbortController();
-      acquiring = controller;
-      const timeout = window.setTimeout(() => controller.abort(), handoffTimeout);
-      try {
-        return await navigator.locks.request(name, {mode:'exclusive', signal:controller.signal}, held => {
-          window.clearTimeout(timeout);
-          acquiring = null;
-          return lockGranted(held);
-        });
-      } catch (error) {
-        if (error.name !== 'AbortError' || !controller.signal.aborted) throw error;
-      } finally {
-        window.clearTimeout(timeout);
-        acquiring = null;
-      }
-    }
-    if (phase === 'waiting') await navigator.locks.request(name, {mode:'exclusive', ifAvailable:true}, lockGranted);
+    });
   }
 
-  void acquire().catch(unavailable);
+  if (analyticsFrame) void openMarginEditor().catch(unavailable);
+  else void start().catch(startupFailed);
 })();
