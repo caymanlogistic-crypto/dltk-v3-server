@@ -444,7 +444,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-managers.js?v=row-deletion-1')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['carrierFleet'])): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-fleet.js')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-fleet.js?v=transport-search-1')) ?>"></script>
   <?php endif; ?>
   <?php if ($clientCatalog || $directory === 'entries'): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-catalog.js?v=carrier-fleet-cell')) ?>"></script>

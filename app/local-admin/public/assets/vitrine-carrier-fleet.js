@@ -4,7 +4,10 @@
   if (!dialog) return;
   const title=dialog.querySelector('h2');
   const list=dialog.querySelector('[data-carrier-fleet-list]');
+  const search=list.querySelector('[data-carrier-fleet-search]');
   const rows=list.querySelector('tbody');
+  const emptyRow=rows.querySelector('[data-carrier-fleet-empty]');
+  const emptyMessage=emptyRow.querySelector('[role="status"]');
   const add=Array.from(list.querySelectorAll('[data-carrier-fleet-add]'));
   const close=list.querySelector('[data-carrier-fleet-close]');
   const form=dialog.querySelector('[data-carrier-fleet-form]');
@@ -13,6 +16,7 @@
   const plate=form.elements.plate;
   const brand=form.elements.brand;
   const labels={tractors:'Тягач',trailers:'Полуприцеп'};
+  const plateLetters={'а':'a','в':'b','е':'e','і':'i','к':'k','м':'m','н':'h','о':'o','р':'p','с':'c','т':'t','у':'y','х':'x'};
   const catalogId=Number(dialog.dataset.catalogId);
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
   let opener,card,selected,returnFocus,menuSelection,menuTrigger;
@@ -73,6 +77,26 @@
     showOnly(form);
     field.focus({preventScroll:true});
   }
+  const searchKey=value=>value.trim().toLowerCase().replaceAll('ё','е');
+  const plateSearchKey=value=>value.replace(/[\s\p{Pd}]+/gu,'').replace(/[авеікмнорстух]/g,letter=>plateLetters[letter]);
+
+  function filterRows() {
+    const query=searchKey(search.value);
+    const plateQuery=plateSearchKey(query);
+    const fleetRows=rows.querySelectorAll('[data-relation-id]');
+    let hasMatches=false;
+    for (const row of fleetRows) {
+      const plateText=searchKey(row.cells[1].textContent);
+      const brandText=searchKey(row.cells[2].textContent);
+      const typeText=searchKey(row.cells[3].textContent);
+      const plateMatches=plateQuery!=='' && plateSearchKey(plateText).includes(plateQuery);
+      row.hidden=!(plateMatches || brandText.includes(query) || typeText.includes(query));
+      hasMatches ||= !row.hidden;
+    }
+    emptyRow.hidden=hasMatches;
+    emptyMessage.textContent=hasMatches ? '' : fleetRows.length ? 'Техника не найдена.' : 'У перевозчика пока нет транспорта.';
+  }
+
   function render() {
     rows.replaceChildren();
     for (const button of add) button.hidden=!card.canEdit;
@@ -102,18 +126,14 @@
         row.insertCell().append(node('span',label,'vitrine-client-relations-cell'));
       });
     }
-    if (!rows.rows.length) {
-      const empty=rows.insertRow().insertCell();
-      empty.colSpan=4;
-      empty.className='vitrine-client-relations-empty';
-      empty.textContent='У перевозчика пока нет транспорта.';
-    }
+    rows.append(emptyRow);
+    filterRows();
     const cell=window.VitrineRows?.resolveCell(opener)??opener;
     cell.textContent=cell.dataset.original=card.summary;
   }
   function focusList() {
-    if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
-    else keyboard.focusFirst(card.canEdit ? add[0] : close);
+    if (returnFocus?.isConnected && returnFocus.getClientRects().length) returnFocus.focus({preventScroll:true});
+    else keyboard.focusFirst(search.value.trim() ? search : card.canEdit ? add[0] : close);
   }
   async function open(cell) {
     if (busy || dialog.open) return;
@@ -127,6 +147,7 @@
       if (!cell.isConnected) return;
       returnFocus=null;
       restoreFocus=true;
+      search.value='';
       render();
       showOnly(list);
       dialog.show();
@@ -161,6 +182,11 @@
   for (const button of add) button.addEventListener('click',()=>{
     const type=button.dataset.carrierFleetAdd;
     edit({type,index:card[type].length},button);
+  });
+  search.addEventListener('input',()=>{
+    closeMenu();
+    filterRows();
+    position();
   });
   close.addEventListener('click',()=>dialog.close());
   form.addEventListener('submit',event=>{event.preventDefault();submit(form);});
