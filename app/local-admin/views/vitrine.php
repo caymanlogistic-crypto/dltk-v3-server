@@ -319,7 +319,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&invoice-template-layout=2&database-dump-group=1&etrn-columns=1&ezz-filter-scope=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=invoice-wide-6'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (diadoc_invoice_inbox_available()): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-notices.js?v=11')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-notices.js?v=12')) ?>"></script>
   <?php endif; ?>
   <?php if ($isDatabaseDumpDirectory && ($_GET['unavailable']??null)==='1'): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-database-dumps.js')) ?>"></script><?php endif; ?>
   <?php if (!$embeddedCatalog && workspace_tickets_can_create()): ?>

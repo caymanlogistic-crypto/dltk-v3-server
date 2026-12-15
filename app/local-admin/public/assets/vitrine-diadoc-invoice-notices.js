@@ -25,7 +25,7 @@
     if (location.pathname!==inboxPath) location.assign(inboxUrl);
   }
 
-  function showAnnouncements(items) {
+  function showAnnouncements(items,reviewTotal) {
     if (closing) return;
     const active=items.filter(item=>!dismissed.has(item.key));
     if (!active.length) {
@@ -33,7 +33,7 @@
       popup=null;
       return;
     }
-    const signature=JSON.stringify(active);
+    const signature=JSON.stringify([active,reviewTotal]);
     if (popup && signature===popupSignature) return;
     const content=document.createDocumentFragment();
     const rows=document.createElement('ul');
@@ -47,8 +47,8 @@
     }
     const count=document.createElement('div');
     const total=document.createElement('strong');
-    total.textContent=String(active.length);
-    count.append('Счетов на проверке: ',total);
+    total.textContent=String(reviewTotal);
+    count.append('Всего счетов на проверке: ',total);
     content.append(rows,count);
     if (popup) {
       popup.setContent(content);
@@ -137,7 +137,7 @@
           if (unread.hidden!==(state.unread===0)) unread.hidden=state.unread===0;
           if (badge.hidden) badge.hidden=false;
         }
-        if (!document.hidden) showAnnouncements(state.announcements);
+        if (!document.hidden) showAnnouncements(state.announcements,state.reviewTotal);
         const version=state.versions?.[bucket];
         if (version && version!==inboxVersion && !document.querySelector('dialog[open]')) {
           const detail={render:renderInbox,result:null};

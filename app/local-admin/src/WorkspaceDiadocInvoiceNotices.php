@@ -31,7 +31,7 @@ function diadoc_invoice_notice_supplier(string $name,string $inn): string {
 
 function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $persistent=false,array $dismissed=[]): array {
     $tabs=diadoc_invoice_notice_tabs();
-    $result=['total'=>0,'unread'=>0,'pending'=>false,'announcements'=>[],
+    $result=['total'=>0,'reviewTotal'=>0,'unread'=>0,'pending'=>false,'announcements'=>[],
         'versions'=>array_fill_keys($tabs,hash('sha256','[]')),'counts'=>array_fill_keys($tabs,0)];
     if (!$tabs) return $result;
     if ($viewed!==null && !in_array($viewed,$tabs,true)) {
@@ -66,9 +66,11 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
             || !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
         $versions[$bucket][]=[$id,$row['approved_at']];
         $result['total']++;
+        if (isset($posted[$id])) continue;
+        $result['reviewTotal']++;
+        if (!$row['notify_recipient']) continue;
         $receipt=$receipts[$id]??null;
         $before=(int)($receipt['flags']??0);
-        if (!$row['notify_recipient'] || isset($posted[$id])) continue;
         $after=$before;
         $claimed=null;
         $retained=(bool)($before & DIADOC_INVOICE_NOTICE_RETAINED);
