@@ -47,7 +47,8 @@ function diadoc_invoice_workflow_remote_inspect(
     $resolution=$flow['Resolution']??[];
     $revision=$resolution['ResolutionStatus']??null;
     $result['internallyApproved']=$revision==='Approved' && ($resolution['IsFinished']??false)===true;
-    $result['signatureRequestPending']=in_array($revision,['PrimarySignatureRequested','ApprovementSignatureRequested','ActionsRequested'],true)
+    $result['signatureRequestPending']=in_array($revision,
+        ['PrimarySignatureRequested','ApprovementRequested','ApprovementSignatureRequested','ActionsRequested'],true)
         && ($resolution['IsFinished']??null)===false;
     $revocation=$flow['Revocation']??[];
     $revocationStatus=$revocation['RevocationStatus']??null;

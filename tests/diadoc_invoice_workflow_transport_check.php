@@ -85,6 +85,11 @@ check_workflow_transport($pending['outcome']==='requested' && !$pending['signed'
 $remote['Docflow']['Resolution']['ResolutionEntities']['Requests'][0]['Target']['DepartmentId']=$supplier;
 $blocked=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'operation-1',$config,$request);
 check_workflow_transport($blocked['outcome']==='unsupported' && count($calls)===4,'A request for another target is not reused or overwritten');
+$remote['Docflow']['Resolution']['ResolutionStatus']='ApprovementRequested';
+$remote['Docflow']['Resolution']['ResolutionEntities']['Requests'][0]['RequestType']='ApprovementRequest';
+$blocked=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'operation-1',$config,$request);
+check_workflow_transport($blocked['outcome']==='unsupported' && !$blocked['canRequestAccounting'] && count($calls)===6,
+    'An existing approval request must be resolved before requesting a primary signature');
 
 $remote['Docflow']=$flow;
 $response=&$remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response'];
