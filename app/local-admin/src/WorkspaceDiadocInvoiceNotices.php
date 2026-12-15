@@ -29,10 +29,12 @@ function diadoc_invoice_notice_supplier(string $name,string $inn): string {
     return implode(' / ',array_unique(array_filter($names))) ?: $name;
 }
 
-function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $persistent=false,array $dismissed=[]): array {
+function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $persistent=false,array $dismissed=[],
+    array $dismissedSeniorReview=[]): array {
     $tabs=diadoc_invoice_notice_tabs();
     $result=['total'=>0,'reviewTotal'=>0,'unread'=>0,'pending'=>false,'announcements'=>[],
-        'versions'=>array_fill_keys($tabs,hash('sha256','[]')),'counts'=>array_fill_keys($tabs,0)];
+        'versions'=>array_fill_keys($tabs,hash('sha256','[]')),'counts'=>array_fill_keys($tabs,0),
+        'seniorReview'=>['total'=>0,'announcements'=>[]]];
     if (!$tabs) return $result;
     if ($viewed!==null && !in_array($viewed,$tabs,true)) {
         throw new ApiError('forbidden','Эта вкладка счетов недоступна.',403);
@@ -45,6 +47,17 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
     $rows=wquery(diadoc_invoice_catalog_query(true,true).
         " AND a.bucket IN ($slots) ORDER BY a.approved_at DESC,d.id DESC",$tabs)->fetchAll();
     if (!$rows) return $result;
+    $workflowReady=diadoc_invoice_workflow_storage_ready();
+    $roles=$workflowReady ? workspace_current_role_codes() : [];
+    $workflows=$workflowReady ? wquery("SELECT w.document_id,w.id,w.state,w.assigned_role,w.submitted_at,
+            w.comparison_revision,w.approved_at,w.accepted_at,w.has_difference,w.updated_at
+        FROM diadoc_invoice_workflow w JOIN diadoc_invoice_approvals a ON a.document_id=w.document_id
+            AND a.approved_at=w.approval_at AND a.source_revision=w.source_revision AND a.bucket=w.bucket
+        WHERE w.bucket IN ($slots)",$tabs)->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC) : [];
+    $dismissedReview=$workflowReady && $persistent && array_intersect(['directory_senior_logist','directory_senior_manager'],$roles)
+        ? wquery('SELECT d.workflow_id,d.submitted_at FROM diadoc_invoice_workflow_notice_dismissals d
+            JOIN diadoc_invoice_workflow w ON w.id=d.workflow_id AND w.submitted_at=d.submitted_at
+            WHERE d.user_id=? AND w.state=\'senior_review\'',[$actor])->fetchAll(PDO::FETCH_KEY_PAIR) : [];
     $receipts=wquery('SELECT receipts.document_id,receipts.flags,receipts.claim_until>UTC_TIMESTAMP(6) AS held
         FROM diadoc_invoice_notice_receipts receipts
         JOIN diadoc_invoice_approvals a ON a.document_id=receipts.document_id AND a.approved_at=receipts.approved_at
@@ -64,10 +77,31 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         [$bucket,$inn,$name]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
         if ($row['approved_bucket']!==$bucket || ($bucket==='carriers' && !diadoc_rate_carrier_allowed($inn,$directories[0],$carrierScope))
             || !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
-        $versions[$bucket][]=[$id,$row['approved_at']];
+        $workflow=$workflows[$id]??null;
+        $versions[$bucket][]=[$id,$row['approved_at'],$workflow];
         $result['total']++;
         if (isset($posted[$id])) continue;
-        $result['reviewTotal']++;
+        if ($workflow===null || in_array($workflow['state'],['senior_review','operation_failed'],true)) {
+            $result['reviewTotal']++;
+        }
+        $seniorReview=$persistent && ($workflow['state']??null)==='senior_review' && $workflow['submitted_at']!==null
+            && in_array($workflow['assigned_role'],$roles,true);
+        if ($seniorReview || ($workflowReady && $persistent && $workflow===null && $bucket==='terminals'
+            && in_array('directory_senior_manager',$roles,true))) $result['seniorReview']['total']++;
+        if ($seniorReview) {
+            $workflowId=(int)$workflow['id'];
+            $submittedAt=$workflow['submitted_at'];
+            $key=hash('sha256',wjson([$workflowId,$submittedAt]));
+            if (($dismissedReview[$workflowId]??null)!==$submittedAt) {
+                if (isset($dismissedSeniorReview[$key])) {
+                    wquery('INSERT INTO diadoc_invoice_workflow_notice_dismissals(user_id,workflow_id,submitted_at)
+                        VALUES (?,?,?) ON DUPLICATE KEY UPDATE user_id=user_id',[$actor,$workflowId,$submittedAt]);
+                } else {
+                    $result['seniorReview']['announcements'][]=['key'=>$key,'supplier'=>diadoc_invoice_notice_supplier($name,$inn),
+                        'document'=>diadoc_invoice_notice_document($row),'bucket'=>$bucket];
+                }
+            }
+        }
         if (!$row['notify_recipient']) continue;
         $receipt=$receipts[$id]??null;
         $before=(int)($receipt['flags']??0);
@@ -75,7 +109,8 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         $claimed=null;
         $retained=(bool)($before & DIADOC_INVOICE_NOTICE_RETAINED);
         $unshown=!($before & DIADOC_INVOICE_NOTICE_SHOWN);
-        if ($persistent && !($before & DIADOC_INVOICE_NOTICE_DISMISSED) && ($retained || $unshown)) {
+        $showBlue=$workflow===null && (!$workflowReady || $bucket!=='terminals' || in_array('directory_senior_manager',$roles,true));
+        if ($showBlue && $persistent && !($before & DIADOC_INVOICE_NOTICE_DISMISSED) && ($retained || $unshown)) {
             if ($retained || $announce) {
                 $after|=DIADOC_INVOICE_NOTICE_RETAINED;
                 $key=hash('sha256',wjson([$id,$row['approved_at']]));
@@ -88,7 +123,7 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
             } else {
                 $result['pending']=true;
             }
-        } elseif (!$persistent && !$retained && $unshown && empty($receipt['held'])) {
+        } elseif ($showBlue && !$persistent && !$retained && $unshown && empty($receipt['held'])) {
             if ($announce) {
                 $claim??=bin2hex(random_bytes(16));
                 $claimed=$claim;
@@ -128,6 +163,20 @@ function diadoc_invoice_notice_document(array $row): string {
     return $row['document_number'] ? 'Счёт № '.$row['document_number'] : ($row['title'] ?: 'Счёт без номера');
 }
 
+function diadoc_invoice_notice_keys(mixed $keys): array {
+    if (!is_array($keys) || !array_is_list($keys) || !$keys) {
+        throw new ApiError('invalid_notice_keys','Не удалось закрыть уведомление.',400);
+    }
+    $result=[];
+    foreach ($keys as $key) {
+        if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D',$key)) {
+            throw new ApiError('invalid_notice_keys','Не удалось закрыть уведомление.',400);
+        }
+        $result[$key]=true;
+    }
+    return $result;
+}
+
 function diadoc_invoice_notice_api(string $method): never {
     if (!diadoc_invoice_inbox_available()) throw new ApiError('forbidden','Входящие счета недоступны.',403);
     $persistent=($_GET['persistent']??null)==='1';
@@ -142,18 +191,9 @@ function diadoc_invoice_notice_api(string $method): never {
         throw new ApiError('method_not_allowed','Метод не поддерживается.',405);
     }
     $body=wbody();
-    $dismissed=[];
-    if ($persistent && array_key_exists('dismissed',$body)) {
-        if (!is_array($body['dismissed']) || !array_is_list($body['dismissed']) || !$body['dismissed']) {
-            throw new ApiError('invalid_notice_keys','Не удалось закрыть уведомление.',400);
-        }
-        foreach ($body['dismissed'] as $key) {
-            if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D',$key)) {
-                throw new ApiError('invalid_notice_keys','Не удалось закрыть уведомление.',400);
-            }
-            $dismissed[$key]=true;
-        }
-    }
+    $dismissed=$persistent && array_key_exists('dismissed',$body) ? diadoc_invoice_notice_keys($body['dismissed']) : [];
+    $dismissedSeniorReview=$persistent && array_key_exists('dismissedSeniorReview',$body)
+        ? diadoc_invoice_notice_keys($body['dismissedSeniorReview']) : [];
     if (array_key_exists('displayed',$body)) {
         $claim=$body['displayed'];
         if (!is_string($claim) || !preg_match('/^[a-f0-9]{32}$/D',$claim)) {
@@ -170,9 +210,9 @@ function diadoc_invoice_notice_api(string $method): never {
     if ($viewed!==null && !in_array($viewed,['carriers','terminals'],true)) {
         throw new ApiError('invalid_inbox_tab','Вкладка входящих счетов не найдена.',400);
     }
-    json_response(workspace_transaction(static function() use ($viewed,$persistent,$dismissed): array {
+    json_response(workspace_transaction(static function() use ($viewed,$persistent,$dismissed,$dismissedSeniorReview): array {
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
-        return diadoc_invoice_notice_snapshot($viewed,true,$persistent,$dismissed);
+        return diadoc_invoice_notice_snapshot($viewed,true,$persistent,$dismissed,$dismissedSeniorReview);
     },true));
 }

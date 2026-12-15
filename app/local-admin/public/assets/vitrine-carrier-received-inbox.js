@@ -180,14 +180,15 @@
       const title=item.number||item.title||'Документ №'+item.id;
       const documentLabel=connectionView && item.hasRegister ? title+' + Реестр' : title;
       const documentKey=item.bucket==='terminals' ? 'id' : 'document';
+      const previewUrl=item.workflow ? null : item.previewUrl;
       const documentLink=link(documentLabel,
-        item.previewUrl??(overview ? local({tab:item.bucket,[documentKey]:item.id,hidden:item.hidden ? '1' : null})
+        previewUrl??(overview ? local({tab:item.bucket,[documentKey]:item.id,hidden:item.hidden ? '1' : null})
           : local({document:item.id,before:filters.before})));
       documentLink.id='carrier-inbox-document-'+item.id;
       if (connectionView) {
         documentLink.dataset.diadocInvoiceDocument=item.id;
         if (overview) documentLink.dataset.diadocInvoiceBucket=item.bucket;
-        if (item.previewUrl) {
+        if (previewUrl) {
           documentLink.target='_blank';
           documentLink.rel='noopener';
           documentLink.setAttribute('aria-label',documentLink.textContent+' — открыть в новой вкладке');
@@ -208,7 +209,8 @@
         original.append(archive);
         if (item.needsRegister) original.append(' · Нужен реестр');
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
-        const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
+        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,item.workflow),date(item.date),
+          item.partyName,documentType,item.sellerInn,original];
         if (overview) cells.push(item.bucketLabel);
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));

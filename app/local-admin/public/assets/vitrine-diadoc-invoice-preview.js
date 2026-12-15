@@ -9,6 +9,31 @@ const diadocTripLabel=result=>({
   carrier_mismatch:'ИНН перевозчика не совпадает',carrier_unverified:'ИНН перевозчика рейса не подтверждён',
 }[result?.state]??'');
 const diadocTripSummary=result=>[...new Set([diadocTripNumber(result),diadocTripLabel(result)].filter(Boolean))].join(' · ');
+const diadocWorkflowStates={
+  review:'На проверке',
+  senior_review:'На согласовании',
+  prepare_pending:'Передача на подпись ожидает подтверждения',
+  reject_pending:'Отклонение ожидает подтверждения',
+  approved:'Согласовано',
+  accepted:'Принято бухгалтерией',
+  posted:'Разнесён ранее',
+  rejected:'Отклонено',
+  operation_failed:'Действие в Диадоке не подтверждено'
+};
+
+window.VitrineDiadocWorkflowLabel=workflow=>Object.hasOwn(diadocWorkflowStates,workflow?.state)
+  ? diadocWorkflowStates[workflow.state] : '';
+
+window.VitrineDiadocWorkflowDocument=(link,workflow)=>{
+  const label=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
+  if (!label) return link;
+  const status=document.createElement('span');
+  status.className='registry-ui-secondary';
+  status.textContent=label;
+  const cell=document.createElement('span');
+  cell.append(link,' · ',status);
+  return cell;
+};
 
 window.VitrineDiadocTransferChoice=(row,item)=>{
   const revision=item.transferRevision ?? item.recallRevision;
@@ -234,10 +259,47 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const party=dialog.querySelector('[data-diadoc-preview-party]');
   const close=dialog.querySelector('.modal-close');
+  const workflowStatus=dialog.querySelector('[data-diadoc-workflow-status]');
+  const workflowButtons=[...dialog.querySelectorAll('[data-diadoc-workflow-action]')];
+  const workflowDialog=root.querySelector('[data-diadoc-workflow-dialog]');
+  const workflowField=name=>workflowDialog?.querySelector('[data-diadoc-workflow-'+name+']');
+  const workflowForm=workflowDialog?.querySelector('form');
+  const workflowComment=workflowForm?.elements.comment;
+  const workflowConfirm=workflowField('confirm');
+  const workflowCancel=workflowField('cancel');
+  const workflowError=workflowField('error');
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
   const isReviewList=Boolean(root.querySelector('[data-diadoc-batch]'));
   let opener, pending, comparison, approval, summary, posting=false, refreshTransferList=false;
+  let invoiceWorkflow=null, workflowDraft=null, workflowTrigger=null, workflowNeedsReload=false, hasWorkflowRegister=false;
+
+  function renderWorkflow(workflow) {
+    invoiceWorkflow=workflow;
+    if (workflowStatus) {
+      const label=window.VitrineDiadocWorkflowLabel(workflow);
+      workflowStatus.hidden=!label;
+      workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=label;
+      const details=[
+        ['block',workflow?.blockReason],
+        ['comment',workflow?.comment ? `Комментарий · ${workflow.comment}` : '']
+      ];
+      for (const [field,text] of details) {
+        const element=workflowStatus.querySelector(`[data-diadoc-workflow-${field}]`);
+        element.textContent=text || '';
+        element.hidden=!text;
+      }
+    }
+    for (const button of workflowButtons) {
+      const operation=button.dataset.diadocWorkflowAction;
+      button.hidden=!workflow?.actions?.includes(operation);
+    }
+    if (ratePost) {
+      ratePost.hidden=!(comparison?.canPost && (!workflow || workflow.state==='accepted'));
+      ratePost.className=comparison?.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
+    }
+    if (workflowButtons.some(button=>!button.hidden) || ratePost && !ratePost.hidden) footer.hidden=false;
+  }
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
@@ -265,11 +327,11 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     files.hidden=true;
     if (trips) trips.hidden=true;
     if (services) services.hidden=true;
-    if (ratePost) ratePost.hidden=true;
     if (approve) approve.hidden=true;
     if (summaryButton) summaryButton.hidden=true;
     if (summaryCancel) summaryCancel.hidden=true;
     comparison=null;
+    renderWorkflow(null);
     approval=null;
     summary=null;
     try {
@@ -281,6 +343,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
       const item=data.document??data;
       approval=item.approval??null;
+      hasWorkflowRegister=Boolean(item.hasRegister || item.bundleUrl);
       party.textContent=item.partyName??'';
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
@@ -316,11 +379,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         summaryButton.hidden=false;
         footer.hidden=false;
       }
-      if (ratePost && comparison?.canPost) {
-        ratePost.hidden=false;
-        ratePost.className=comparison.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
-        footer.hidden=false;
-      }
+      renderWorkflow(item.workflow??null);
       if (approve && (approval?.revision || approval?.recallRevision)) {
         approve.textContent=approval.recallRevision ? 'Вернуть с работы' : 'Передать в работу';
         approve.className=approval.recallRevision ? 'btn btn-secondary' : 'btn btn-primary btn-success';
@@ -344,13 +403,31 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         archive.href=url({archive:'1',version:item.archiveVersion});
         footer.hidden=false;
       }
+      return true;
     } catch (error) {
       if (controller.signal.aborted || !dialog.open) return;
       status.textContent=error instanceof TypeError
         ? (matchedView ? 'Не удалось открыть сверку.' : 'Не удалось открыть список документов.') : error.message;
       retry.hidden=false;
+      return false;
     }
   }
+
+  on(document,'diadoc-workflow-refresh',event=>{
+    if (!dialog.open || !invoiceWorkflow) return;
+    if (posting || workflowDialog?.open) {
+      event.detail.result=false;
+      return;
+    }
+    const focused=document.activeElement;
+    event.detail.result=load().then(loaded=>{
+      if (dialog.open && !dialog.contains(document.activeElement)) {
+        const target=focused?.isConnected && !focused.hidden && dialog.contains(focused) ? focused : close;
+        target.focus();
+      }
+      return loaded;
+    });
+  });
 
   on(root,'click',event=>{
     const trigger=event.target.closest('[data-diadoc-invoice-document]');
@@ -358,6 +435,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener=trigger;
+    workflowDraft=null;
     const name=trigger.dataset.diadocInvoiceTrips??trigger.textContent.trim();
     title.textContent=name;
     party.hidden=true;
@@ -367,6 +445,82 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     close.focus();
     void load();
   });
+  if (workflowDialog) {
+    for (const button of workflowButtons) on(button,'click',()=>{
+      const operation=button.dataset.diadocWorkflowAction;
+      if (posting || !invoiceWorkflow?.actions?.includes(operation)) return;
+      if (workflowDraft?.operation!==operation) workflowDraft={operation,comment:''};
+      workflowTrigger=button;
+      workflowNeedsReload=false;
+      const withComment=operation!=='prepare';
+      const reasonLabel=operation==='reject' ? 'Причина'
+        : 'Комментарий (необязательно)';
+      workflowField('title').textContent=button.textContent+'?';
+      workflowField('document').textContent=[title.textContent,party.textContent,
+        hasWorkflowRegister ? 'Счёт и реестр целиком' : ''].filter(Boolean).join(' · ');
+      workflowField('reason').hidden=!withComment;
+      workflowField('reason-label').textContent=reasonLabel;
+      workflowComment.disabled=!withComment;
+      workflowComment.value=workflowDraft.comment;
+      workflowError.hidden=true;
+      workflowConfirm.disabled=false;
+      workflowConfirm.classList.toggle('btn-danger',operation==='reject');
+      workflowConfirm.classList.toggle('btn-primary',operation!=='reject');
+      workflowConfirm.textContent=button.textContent;
+      workflowDialog.showModal();
+    });
+    on(workflowCancel,'click',()=>workflowDialog.close());
+    on(workflowDialog,'cancel',event=>{
+      if (posting) event.preventDefault();
+    });
+    on(workflowDialog,'close',async ()=>{
+      if (workflowDraft) workflowDraft.comment=workflowComment.value;
+      if (!dialog.open) return;
+      if (workflowNeedsReload) await load();
+      if (dialog.open) (workflowTrigger?.hidden ? close : workflowTrigger??close).focus();
+    });
+    on(workflowComment,'input',()=>{
+      if (!workflowNeedsReload) workflowError.hidden=true;
+    });
+    on(workflowForm,'submit',async event=>{
+      event.preventDefault();
+      const operation=workflowDraft?.operation;
+      if (posting || workflowNeedsReload || !invoiceWorkflow?.actions?.includes(operation)) return;
+      const comment=workflowComment.disabled ? '' : workflowComment.value.trim();
+      posting=true;
+      workflowConfirm.disabled=true;
+      workflowCancel.disabled=true;
+      workflowComment.readOnly=true;
+      workflowError.hidden=true;
+      const failure='Не удалось выполнить действие со счётом.';
+      try {
+        const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
+          'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
+          body:JSON.stringify({action:'invoice-workflow',operation,document:Number(opener.dataset.diadocInvoiceDocument),
+            revision:invoiceWorkflow.revision,comment})});
+        const data=await response.json().catch(()=>null);
+        if (!response.ok || !data?.saved || !data.workflow) {
+          workflowNeedsReload=response.status===409;
+          throw new Error(data?.error?.message || failure);
+        }
+        workflowDraft=null;
+        renderWorkflow(data.workflow);
+        refreshTransferList=true;
+        workflowDialog.close();
+      } catch (error) {
+        if (!workflowDialog.open) return;
+        workflowError.textContent=error instanceof TypeError ? failure : error.message;
+        workflowError.hidden=false;
+        if (workflowNeedsReload) workflowError.textContent+=' Закройте подтверждение и проверьте обновлённый счёт.';
+      } finally {
+        posting=false;
+        workflowConfirm.disabled=workflowNeedsReload;
+        workflowCancel.disabled=false;
+        workflowComment.readOnly=false;
+        if (workflowDialog.open) (workflowNeedsReload ? workflowCancel : workflowConfirm).focus();
+      }
+    });
+  }
   if (summaryCancel) on(summaryCancel,'click',()=>{
     summaryCancel.hidden=true;
     summaryButton.textContent='Скрыть из сводки';

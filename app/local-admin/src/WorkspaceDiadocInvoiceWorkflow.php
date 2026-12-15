@@ -244,6 +244,10 @@ function diadoc_invoice_workflow_view(array $row,array $comparison,?array $recor
             WHERE workflow_id=? AND state='failed'",[$record['id']])->fetchColumn()
             ?: 'Диадок не подтвердил операцию. Проверьте комплект и повторите действие.';
     }
+    if ($reason===null && in_array($state,['prepare_pending','reject_pending','approved'],true)) {
+        $reason=wquery("SELECT last_error FROM diadoc_invoice_workflow_operations
+            WHERE workflow_id=? AND last_error IS NOT NULL ORDER BY id DESC LIMIT 1",[$record['id']])->fetchColumn() ?: null;
+    }
     return [
         'state'=>$state,
         'revision'=>hash('sha256',wjson([$row['approved_at'],$row['approved_revision'],

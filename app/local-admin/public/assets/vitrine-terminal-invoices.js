@@ -135,10 +135,11 @@
         const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
         const title=[number,item.title].filter(Boolean).join(' · ') || 'Счёт без номера';
         const documentLabel=item.hasRegister ? title+' + Реестр' : title;
-        const source=link(documentLabel,item.previewUrl??endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
+        const previewUrl=item.workflow ? null : item.previewUrl;
+        const source=link(documentLabel,previewUrl??endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
         source.id='terminal-received-document-'+item.id;
         source.dataset.diadocInvoiceDocument=item.id;
-        if (item.previewUrl) {
+        if (previewUrl) {
           source.target='_blank';
           source.rel='noopener';
           source.setAttribute('aria-label',source.textContent+' — открыть в новой вкладке');
@@ -178,7 +179,7 @@
           original.dataset.diadocInvoiceTrips=title;
           original.setAttribute('aria-haspopup','dialog');
         }
-        const entry=row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
+        const entry=row(index+1,[date(item.date),window.VitrineDiadocWorkflowDocument(source,item.workflow),item.partyName,item.sellerInn,documentType,
           status,matches,matched,original],[],['A','B','C','D','E','F','H','I','G']);
         return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }

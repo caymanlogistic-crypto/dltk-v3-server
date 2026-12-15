@@ -6,11 +6,6 @@
   const inboxUrl=window.DltkPaths.path('/incoming-invoices');
   const inboxPath=new URL(inboxUrl,location.href).pathname;
   const fetchPage=window.fetch.bind(window);
-  let popup=null;
-  let popupSignature='';
-  let visibleKeys=[];
-  let closing=false;
-  const dismissed=new Set();
 
   function noticeFocusTarget() {
     const dialogs=Array.from(document.querySelectorAll('dialog[open]'));
@@ -21,72 +16,101 @@
       ?? document.querySelector('.vitrine-skip,.ws-brand');
   }
 
-  function openInbox() {
-    if (location.pathname!==inboxPath) location.assign(inboxUrl);
+  function inboxTarget(bucket) {
+    if (!['carriers','terminals'].includes(bucket)) return inboxUrl;
+    const target=new URL(inboxUrl,location.href);
+    target.searchParams.set('tab',bucket);
+    return target.href;
   }
 
-  function showAnnouncements(items,reviewTotal) {
-    if (closing) return;
-    const active=items.filter(item=>!dismissed.has(item.key));
-    if (!active.length) {
+  function openInbox(destination) {
+    const targetBucket=new URL(destination,location.href).searchParams.get('tab');
+    const currentBucket=new URL(location.href).searchParams.get('tab')
+      ?? document.querySelector('[data-diadoc-inbox-count]')?.dataset.bucket;
+    if (location.pathname!==inboxPath || targetBucket && targetBucket!==currentBucket) {
+      location.assign(destination);
+    }
+  }
+
+  function announcements({title,countLabel,actionLabel,dismissField,workItem=false}) {
+    let popup=null, popupSignature='', visibleKeys=[], closing=false, destination=inboxUrl;
+    const dismissed=new Set();
+
+    function clear() {
       popup?.close();
       popup=null;
-      return;
     }
-    const signature=JSON.stringify([active,reviewTotal]);
-    if (popup && signature===popupSignature) return;
-    const content=document.createDocumentFragment();
-    const rows=document.createElement('ul');
-    rows.className='toast-invoice-list';
-    for (const item of active) {
-      const row=document.createElement('li');
-      const supplier=document.createElement('strong');
-      supplier.textContent=`${item.supplier} ·`;
-      row.append(supplier,` ${item.document}`);
-      rows.append(row);
+
+    async function dismiss() {
+      closing=true;
+      const keys=visibleKeys.filter(key=>!dismissed.has(key));
+      try {
+        for (let offset=0;offset<keys.length;offset+=500) {
+          const batch=keys.slice(offset,offset+500);
+          await updateNotices({[dismissField]:batch},fetchPage);
+          for (const key of batch) dismissed.add(key);
+        }
+        popup=null;
+      } catch (error) {
+        window.PlanexNotifications.show({tone:'danger',message:'Не удалось закрыть уведомление. Повторите попытку.'});
+        throw error;
+      } finally {
+        closing=false;
+      }
     }
-    const count=document.createElement('div');
-    const total=document.createElement('strong');
-    total.textContent=String(reviewTotal);
-    count.append('Всего счетов на проверке: ',total);
-    content.append(rows,count);
-    if (popup) {
-      popup.setContent(content);
-    } else {
-      popup=window.PlanexNotifications.show({tone:'info',large:true,persistent:true,
-        title:'Входящие счета',message:count.textContent,content,closeLabel:'Закрыть',
-        action:{label:'Перейти к проверке',href:inboxUrl,dismissThen:openInbox},onDismiss:closeAnnouncements,
-        focusFallback:noticeFocusTarget});
+
+    function show(items,reviewTotal) {
+      if (closing) return;
+      const active=items.filter(item=>!dismissed.has(item.key));
+      if (!active.length) {
+        clear();
+        return;
+      }
+      const signature=JSON.stringify([active,reviewTotal]);
+      if (popup && signature===popupSignature) return;
+      destination=workItem ? inboxTarget(active[0].bucket) : inboxUrl;
+      const content=document.createDocumentFragment();
+      const rows=document.createElement('ul');
+      rows.className='toast-invoice-list';
+      for (const item of active) {
+        const row=document.createElement('li');
+        const supplier=document.createElement('strong');
+        supplier.textContent=`${item.supplier} ·`;
+        row.append(supplier,` ${item.document}`);
+        rows.append(row);
+      }
+      const count=document.createElement('div');
+      const total=document.createElement('strong');
+      total.textContent=String(reviewTotal);
+      count.append(countLabel,total);
+      content.append(rows,count);
+      if (popup) {
+        popup.setContent(content,destination);
+      } else {
+        popup=window.PlanexNotifications.show({tone:workItem ? 'danger' : 'info',workItem,large:true,persistent:true,
+          title,message:count.textContent,content,closeLabel:'Закрыть',
+          action:{label:actionLabel,href:destination,dismissThen:()=>openInbox(destination)},onDismiss:dismiss,
+          focusFallback:noticeFocusTarget});
+      }
+      popupSignature=signature;
+      visibleKeys=active.map(item=>item.key);
     }
-    popupSignature=signature;
-    visibleKeys=active.map(item=>item.key);
+
+    return {show,clear};
   }
 
-  async function closeAnnouncements() {
-    closing=true;
-    const keys=visibleKeys.filter(key=>!dismissed.has(key));
-    try {
-      for (let offset=0;offset<keys.length;offset+=500) {
-        const batch=keys.slice(offset,offset+500);
-        await updateNotices({dismissed:batch},fetchPage);
-        for (const key of batch) dismissed.add(key);
-      }
-      popup=null;
-    } catch (error) {
-      window.PlanexNotifications.show({tone:'danger',message:'Не удалось закрыть уведомление. Повторите попытку.'});
-      throw error;
-    } finally {
-      closing=false;
-    }
-  }
+  const incoming=announcements({title:'Входящие счета',countLabel:'Всего счетов на проверке: ',
+    actionLabel:'Перейти к проверке',dismissField:'dismissed'});
+  const senior=announcements({title:'Счета на согласование',countLabel:'Всего счетов на согласовании: ',
+    actionLabel:'Перейти к согласованию',dismissField:'dismissedSeniorReview',workItem:true});
 
   async function fetchNotices(request,options) {
     const response=await request(endpoint,{cache:'no-store',...options,
       headers:{'X-CSRF-Token':csrf,...options?.headers}});
     if (!response.ok) {
       if (response.status===401 || response.status===403) {
-        popup?.close();
-        popup=null;
+        incoming.clear();
+        senior.clear();
       }
       throw new Error('Входящие счета недоступны');
     }
@@ -107,6 +131,7 @@
     let viewed=filters.get('q') || filters.get('before') ? null : bucket;
     let refreshing=false;
     let inboxVersion=null;
+    let workflowVersion=null;
 
     function renderInbox(render) {
       if (scope.inactive || document.hidden || document.querySelector('dialog[open]')) return false;
@@ -137,8 +162,16 @@
           if (unread.hidden!==(state.unread===0)) unread.hidden=state.unread===0;
           if (badge.hidden) badge.hidden=false;
         }
-        if (!document.hidden) showAnnouncements(state.announcements,state.reviewTotal);
+        if (!document.hidden) {
+          incoming.show(state.announcements,state.reviewTotal);
+          senior.show(state.seniorReview?.announcements??[],state.seniorReview?.total??0);
+        }
         const version=state.versions?.[bucket];
+        if (version && version!==workflowVersion) {
+          const detail={result:null};
+          document.dispatchEvent(new CustomEvent('diadoc-workflow-refresh',{detail}));
+          if (await detail.result!==false) workflowVersion=version;
+        }
         if (version && version!==inboxVersion && !document.querySelector('dialog[open]')) {
           const detail={render:renderInbox,result:null};
           document.dispatchEvent(new CustomEvent('diadoc-inbox-refresh',{detail}));

@@ -83,17 +83,19 @@
         toast.querySelector('.toast-desc')?.textContent === entry.message
     );
     if (duplicate) return;
-    if (entry.tone === 'danger') window.dispatchEvent(new Event('planex:notification-error'));
+    const technicalError = entry.tone === 'danger' && !options.workItem;
+    if (technicalError) window.dispatchEvent(new Event('planex:notification-error'));
 
     const toast = document.createElement('div');
     toast.className = `toast toast--system is-${entry.tone}${large ? ' toast--system-large' : ''}`;
+    if (options.workItem) toast.classList.add('toast--work-item');
     if (dedupeKey) toast.dataset.notificationKey = dedupeKey;
-    toast.setAttribute('role', entry.tone === 'danger' ? 'alert' : 'status');
+    toast.setAttribute('role', technicalError ? 'alert' : 'status');
 
     const icon = document.createElement('span');
     icon.className = 'toast-icon';
     icon.setAttribute('aria-hidden', 'true');
-    const graphic = drawIcon(iconData[labels[entry.tone].icon]);
+    const graphic = drawIcon(iconData[options.workItem ? 'alert-triangle' : labels[entry.tone].icon]);
     graphic.setAttribute('aria-hidden', 'true');
     graphic.setAttribute('focusable', 'false');
     icon.append(graphic);
@@ -226,7 +228,10 @@
       startTimer();
     }
     return {
-      setContent(content) { description.replaceChildren(content); },
+      setContent(content, href) {
+        description.replaceChildren(content);
+        if (actionLink && href) actionLink.href = href;
+      },
       close() { dismiss(true); }
     };
   }
@@ -237,13 +242,13 @@
       templateResolver = callback;
     },
     show({tone = 'success', title, message, eventKey, variables, large = false, dedupeKey,
-      content, action, closeLabel, persistent = false, onDismiss, focusFallback} = {}) {
+      content, action, closeLabel, persistent = false, onDismiss, focusFallback, workItem = false} = {}) {
       if (!Object.hasOwn(labels, tone)) throw new TypeError('Unknown notification tone');
       const body = String(message ?? '').trim();
       if (!body) return;
       const original = {tone, title: String(title ?? labels[tone].title), message: body};
       return present(resolveText(original, eventKey, variables),large,dedupeKey,
-        {content,action,closeLabel,persistent,onDismiss,focusFallback});
+        {content,action,closeLabel,persistent,onDismiss,focusFallback,workItem});
     }
   });
 })();
